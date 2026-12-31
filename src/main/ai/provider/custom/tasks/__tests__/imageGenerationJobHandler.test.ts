@@ -55,7 +55,7 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('../../imageTransportRegistry', () => ({ resolveImageTransport: resolveImageTransportMock }))
 vi.mock('../../../config', () => ({ resolveProviderAiSdkConfig: resolveProviderAiSdkConfigMock }))
 vi.mock('@main/data/services/ProviderService', () => ({
-  providerService: { getByProviderId: getByProviderIdMock, getApiKeys: getApiKeysMock }
+  providerService: { getByProviderId: getByProviderIdMock, getApiKeysForRuntime: getApiKeysMock }
 }))
 vi.mock('@main/data/services/ModelService', () => ({ modelService: { getByKey: getByKeyMock } }))
 vi.mock('@main/data/services/AiUsageRecordService', () => ({

@@ -1,12 +1,29 @@
 import { isQuotaExhaustionMessage } from '@shared/utils/errorCategory'
 
-import type { ScanRule } from '../types'
+import { SCAN_LEVELS, type ScanRule } from '../types'
 
 /** A provider that answers with an explicit 402/payment banner regardless of wording. */
 const PAYMENT_REQUIRED_STATUS = /(?:status(?:Code)?["\s:]{0,4}|\bHTTP[ /]?)402\b|payment required/i
+// Browser storage failures also mention quota, even when only the DOMException message is logged.
+const STORAGE_QUOTA_ERROR = /\bQuotaExceededError\b|\bsetItem['"]? on ['"]Storage['"]/i
 
 /** Model-provider API failures: credentials, quota, throttling, endpoints, request shape. */
+export const providerCredentialExposedRule = {
+  id: 'provider-credential-exposed',
+  domain: 'provider',
+  attribution: 'app-bug',
+  devMessage:
+    'A credential-shaped value appears in an application log; rotate it and review the log contents before sharing the bundle.',
+  levels: SCAN_LEVELS,
+  anchors: [
+    // `[\s"']*` is one merged run on purpose: two adjacent `\s*` runs around an
+    // optional quote backtrack quadratically on `key` + spaces without a separator.
+    /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b|\bghp_[A-Za-z0-9]{36,}\b|\bBearer\s+[A-Za-z0-9_.~+/=-]{20,}|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|(?:api[_-]?keys?|authorization|access[_-]?token|client[_-]?secret|secret[_-]?key)[\s"']*[:=]\s*["']?(?:Bearer\s+)?[A-Za-z0-9_~+/.=-]{20,}/i
+  ]
+} as const satisfies ScanRule
+
 export const providerRules: readonly ScanRule[] = [
+  providerCredentialExposedRule,
   {
     id: 'provider-auth-rejected',
     domain: 'provider',
@@ -27,7 +44,10 @@ export const providerRules: readonly ScanRule[] = [
       'A provider rejected the request over billing or quota (402/403): the account is out of balance, quota, or credits.',
     // Quota wording (including Chinese "额度不足" and its rate-limit precedence) is owned by the shared
     // classifier; duplicating the phrase list here left Doctor blind to the log lines the app classifies (#30757).
-    anchors: [(text) => PAYMENT_REQUIRED_STATUS.test(text) || isQuotaExhaustionMessage(text)],
+    anchors: [
+      (text) =>
+        PAYMENT_REQUIRED_STATUS.test(text) || (!STORAGE_QUOTA_ERROR.test(text) && isQuotaExhaustionMessage(text))
+    ],
     // A numbered reservation carries its own rule below; keep it out so Doctor counts one occurrence.
     exclude: [/you requested up to\s+\d+[\s\S]{0,120}?can only afford\s+\d+/i]
   },

@@ -1,5 +1,5 @@
 import { Check, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Kbd } from '@cherrystudio/ui'
@@ -100,7 +100,7 @@ export default function AskUserQuestionComposer({
   const rootRef = useRef<HTMLDivElement>(null)
   const [panelMaxHeight, setPanelMaxHeight] = useState<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const stage = rootRef.current?.closest<HTMLElement>('[data-composer-stage]')
     if (!stage) return
 
@@ -158,7 +158,15 @@ export default function AskUserQuestionComposer({
   const needsInterviewDecision = isLastQuestion && !!interviewActions?.length
   const customActionSubmitsAll = isLastQuestion && (form != null || hasAnyAnswerValue || needsInterviewDecision)
   const hasCurrentAnswer = hasAnswerAt(currentIndex)
-  const isPrimaryAction = form != null || hasCurrentAnswer || (isLastQuestion && hasAnyAnswerValue)
+  const isPrimaryAction = hasCurrentAnswer || (isLastQuestion && (form != null || hasAnyAnswerValue))
+  const isActionDisabled = isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)
+  const showActionShortcut = !(needsInterviewDecision && !hasAnyAnswerValue)
+  const actionLabel =
+    customActionSubmitsAll || isPrimaryAction
+      ? isLastQuestion
+        ? t('agent.askUserQuestion.submit')
+        : t('agent.askUserQuestion.next')
+      : t('agent.askUserQuestion.skip')
 
   const buildAnswers = useCallback(
     (answersByIndex: AnswersByIndex = selectedAnswers) => {
@@ -347,7 +355,7 @@ export default function AskUserQuestionComposer({
   )
 
   const handleCustomAction = useCallback(async () => {
-    if (isSubmitting) return
+    if (isActionDisabled) return
 
     if (customActionSubmitsAll) {
       await submitAnswers(selectedAnswers)
@@ -359,7 +367,7 @@ export default function AskUserQuestionComposer({
     } else {
       setCurrentIndex((index) => index + 1)
     }
-  }, [customActionSubmitsAll, handleDismiss, isLastQuestion, isSubmitting, selectedAnswers, submitAnswers])
+  }, [customActionSubmitsAll, handleDismiss, isActionDisabled, isLastQuestion, selectedAnswers, submitAnswers])
 
   if (!currentQuestion) return null
 
@@ -377,6 +385,11 @@ export default function AskUserQuestionComposer({
           const option = currentQuestion.options[index]
           if (!option || isSubmitting) return false
           handleSelectOption(option.id ?? option.label)
+          return true
+        }}
+        onEnterShortcut={() => {
+          if (isActionDisabled) return false
+          void handleCustomAction()
           return true
         }}
         title={
@@ -446,7 +459,18 @@ export default function AskUserQuestionComposer({
                   setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
                 },
                 onKeyDown: (event) => {
-                  if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                  if (
+                    event.key !== 'Enter' ||
+                    event.shiftKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.altKey ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    isActionDisabled
+                  )
+                    return
                   event.preventDefault()
                   void handleCustomAction()
                 }
@@ -473,23 +497,29 @@ export default function AskUserQuestionComposer({
               type="button"
               variant={isPrimaryAction ? 'emphasis' : 'ghost'}
               className={cn(
-                'h-8 font-medium text-sm shadow-none',
+                'h-8 text-sm font-medium shadow-none',
                 isPrimaryAction
                   ? 'rounded-lg px-3'
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
               )}
               loading={customActionSubmitsAll && isSubmitting}
-              disabled={isSubmitting || (needsInterviewDecision && !hasAnyAnswerValue)}
+              disabled={isActionDisabled}
               onClick={handleCustomAction}>
-              {customActionSubmitsAll || isPrimaryAction
-                ? isLastQuestion
-                  ? t('agent.askUserQuestion.submit')
-                  : t('agent.askUserQuestion.next')
-                : t('agent.askUserQuestion.skip')}
+              <span>{actionLabel}</span>
+              {showActionShortcut && (
+                <Kbd
+                  aria-hidden="true"
+                  className={cn(
+                    'shrink-0',
+                    isPrimaryAction ? 'bg-current/10 text-current' : 'bg-muted text-muted-foreground'
+                  )}>
+                  Enter
+                </Kbd>
+              )}
             </Button>
           </div>
         }>
-        <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+        <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
           {currentQuestion.question}
           {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
         </h2>
@@ -519,7 +549,7 @@ export default function AskUserQuestionComposer({
                   type="button"
                   variant="ghost"
                   className={cn(
-                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
+                    'group h-auto min-h-9 w-full max-w-full min-w-0 shrink justify-start gap-3 overflow-hidden rounded-lg px-1 py-1.5 text-left whitespace-normal shadow-none',
                     'hover:bg-muted focus-visible:bg-muted',
                     isSelected && 'bg-muted'
                   )}
@@ -536,12 +566,12 @@ export default function AskUserQuestionComposer({
                     {isSelected && <Check className="size-3" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+                    <span className="block text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground">
                       {displayLabel}
                       {isRecommended && <AskUserQuestionRecommendedIcon />}
                     </span>
                     {option.description && (
-                      <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">
+                      <span className="block text-xs leading-4 [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-muted-foreground">
                         {option.description}
                       </span>
                     )}
@@ -562,14 +592,14 @@ export default function AskUserQuestionComposer({
         {!!interviewActions?.length && (
           <div
             data-testid="ask-user-question-interview-actions"
-            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-border-subtle border-t pt-2">
+            className="mt-2 flex min-w-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle pt-2">
             {interviewActions.map((action) => (
               <Button
                 key={action}
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-w-0 max-w-full"
+                className="max-w-full min-w-0"
                 disabled={isSubmitting}
                 onClick={() => void finishInterview(action)}>
                 {action === 'discuss' ? t('agent.askUserQuestion.discuss') : t('agent.askUserQuestion.skipInterview')}

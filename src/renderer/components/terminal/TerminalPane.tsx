@@ -319,7 +319,7 @@ function TerminalOutput({
       )}
       {truncated && <p className="px-3 py-1 text-xs text-muted-foreground">{t('terminal.output_truncated')}</p>}
       <ScrollArea className="min-h-0 flex-1">
-        <pre className="whitespace-pre-wrap break-all p-3 font-mono text-xs" aria-label={t('terminal.output')}>
+        <pre className="p-3 font-mono text-xs break-all whitespace-pre-wrap" aria-label={t('terminal.output')}>
           {!needle || !matches.length ? (
             output
           ) : (
@@ -331,7 +331,7 @@ function TerminalOutput({
                     id={`terminal-output-${resource.id}-${match}`}
                     className={
                       match === selected % matches.length
-                        ? 'bg-warning text-warning-foreground'
+                        ? 'text-warning-foreground bg-warning'
                         : 'bg-warning-subtle text-warning-subtle-foreground'
                     }>
                     {output.slice(index, index + needle.length)}

@@ -1,23 +1,26 @@
 name: Publish official plugin
 
 on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths: ["plugins/*/plugin.json"]
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [append, renew, revoke, floor]
+        options: [renew, revoke, floor, bootstrap]
         required: true
-        description: Publish this main commit, renew expiry, revoke a digest or raise the version floor
-      bootstrap:
-        type: boolean
-        default: false
-        description: First append to a pre-provisioned catalog branch with no catalog.json
+        description: Renew expiry, revoke a digest, raise the version floor or create the first catalog entry
       plugin_id:
         type: string
-        description: Manifest ID for append, revoke or floor (for example, cherry.github)
+        description: Manifest ID for bootstrap, revoke or floor (for example, cherry.github)
       value:
         type: string
         description: npm SHA-512 integrity for revoke or published version for floor
+      approvals:
+        type: string
+        description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read
@@ -26,33 +29,71 @@ concurrency:
   queue: max
 
 env:
-  PLUGIN_ID: ${{ inputs.plugin_id }}
   PLUGIN_CATALOG_PUBLIC_KEY: ${{ vars.PLUGIN_CATALOG_PUBLIC_KEY }}
+  BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
 
 jobs:
+  approve:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: official-plugin-npm
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Catalog maintenance approved for $GITHUB_SHA"
+
   build:
-    if: github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected && inputs.operation == 'append'
+    needs: approve
+    if: >-
+      !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && ((github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'changeset-release/main' && github.sha == github.event.pull_request.merge_commit_sha) ||
+      (inputs.operation == 'bootstrap' && needs.approve.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      plugins: ${{ steps.targets.outputs.plugins }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: ./.github/actions/setup-validation
-      - name: Verify public schemas and catalog state before publishing to npm
+      - name: Select version increases from the merged Changesets PR
+        id: targets
         env:
-          ACTION: ${{ inputs.operation }}
-          BOOTSTRAP: ${{ inputs.bootstrap }}
+          PLUGIN_ID: ${{ inputs.plugin_id }}
+        run: |
+          if [[ $BOOTSTRAP == true ]]; then
+            plugins=$(jq -cn '[env.PLUGIN_ID]')
+          else
+            plugins=$(node --import tsx scripts/official-plugins/release.ts targets)
+          fi
+          echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+      - name: Verify public schemas and catalog state before publishing to npm
+        if: steps.targets.outputs.plugins != '[]'
+        env:
+          ACTION: append
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
           bash scripts/official-plugins/publish.sh verify-schemas
           bash scripts/official-plugins/publish.sh prepare
-      - name: Build from the dispatched commit and compare independent archives
-        run: node --import tsx scripts/official-plugins/reproduce.ts "$PLUGIN_ID" "$RUNNER_TEMP/unsigned"
+      - name: Build each plugin twice and compare independent archives
+        if: steps.targets.outputs.plugins != '[]'
+        env:
+          PLUGINS: ${{ steps.targets.outputs.plugins }}
+        run: |
+          mkdir "$RUNNER_TEMP/unsigned"
+          jq -r '.[]' <<< "$PLUGINS" | while IFS= read -r id; do
+            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned/$id"
+          done
       - uses: actions/upload-artifact@v7
+        id: upload
+        if: steps.targets.outputs.plugins != '[]'
         with:
-          name: unsigned-plugin
-          path: ${{ runner.temp }}/unsigned/package.tgz
+          name: unsigned-plugins
+          path: ${{ runner.temp }}/unsigned
           if-no-files-found: error
           overwrite: true
 
@@ -61,7 +102,12 @@ jobs:
       contents: read
       id-token: write
     needs: build
-    environment: official-plugin-npm
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.plugins != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.build.outputs.plugins) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -71,30 +117,40 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
       - uses: actions/download-artifact@v8
         with:
-          name: unsigned-plugin
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
           path: ${{ runner.temp }}/package
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
-      - name: Publish the verified archive through npm trusted publishing
-        run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/package.tgz"
+      - name: Publish the verified archive to npm
+        env:
+          PLUGIN_ID: ${{ matrix.plugin }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
 
   publish:
-    needs: npm
+    needs: [approve, build, npm]
     if: >-
-      always() && !cancelled() && github.repository == 'CherryHQ/cherry-studio' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      ((inputs.operation == 'append' && needs.npm.result == 'success') ||
-      (inputs.operation != 'append' && needs.npm.result == 'skipped'))
+      !cancelled() && (needs.npm.result == 'success' ||
+      (needs.approve.result == 'success' && inputs.operation != 'bootstrap'))
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.build.outputs.plugins || '[""]') }}
     environment: official-plugin-catalog
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      ACTION: ${{ inputs.operation }}
-      BOOTSTRAP: ${{ inputs.bootstrap }}
+      PLUGIN_ID: ${{ matrix.plugin || inputs.plugin_id }}
+      ACTION: ${{ needs.npm.result == 'success' && 'append' || inputs.operation }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -104,22 +160,23 @@ jobs:
           node-version-file: .node-version
       - uses: pnpm/action-setup@v5
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8
-        if: inputs.operation == 'append'
+        if: env.ACTION == 'append'
         with:
-          name: unsigned-plugin
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
           path: ${{ runner.temp }}/package
-      - name: Compare the public npm tarball with the approved package
-        if: inputs.operation == 'append'
-        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/package.tgz"
       - name: Sign the next catalog after verifying the previous checkpoint
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
+          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:

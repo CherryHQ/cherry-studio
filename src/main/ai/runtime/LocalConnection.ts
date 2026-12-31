@@ -20,7 +20,7 @@ import {
   elicitationValidator,
   type ElicitationContent
 } from '@shared/ai/elicitation'
-import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentModelSelection, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
@@ -133,6 +133,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       ])
     } finally {
       clearTimeout(timer)
+    }
+  }
+
+  syncLocalModelTarget(selection: LocalAgentModelSelection): void {
+    this.target = {
+      ...this.target,
+      sessionModelOverride: selection.kind !== 'native-default',
+      model: selection
     }
   }
 
@@ -521,6 +529,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           toolName: name,
           originalInput: input,
           contextId,
+          ...(providerMetadata !== undefined && { providerMetadata }),
           signal: AbortSignal.any([this.abort.signal, turn, ...(signal ? [signal] : [])]),
           resolve: (decision) => {
             if (signal?.aborted && !turn.aborted && !this.abort.signal.aborted)

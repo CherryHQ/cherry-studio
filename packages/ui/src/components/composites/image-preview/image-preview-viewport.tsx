@@ -178,7 +178,7 @@ export function ImagePreviewViewport({
   const isGeometryReady =
     imageSize.width > 0 && imageSize.height > 0 && viewportSize.width > 0 && viewportSize.height > 0
 
-  React.useLayoutEffect(() => {
+  React.useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
 

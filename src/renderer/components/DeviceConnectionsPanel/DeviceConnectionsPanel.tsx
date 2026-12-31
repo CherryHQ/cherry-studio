@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, QrCode, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { FC } from 'react'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
@@ -89,7 +89,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
   const viewportRef = useRef<HTMLDivElement>(null)
   const pairingHeadingRef = useRef<HTMLDivElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!resetScrollOnPairing || step !== 'connect' || !viewport) return
 
@@ -465,7 +465,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               <SelectGroup>
                 <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
                 {advertisedEndpoint && (
-                  <SelectItem value="configured" className="whitespace-normal break-all">
+                  <SelectItem value="configured" className="break-all whitespace-normal">
                     {advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)}
                   </SelectItem>
                 )}
@@ -475,7 +475,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
                   </SelectItem>
                 )}
                 {addresses.map(({ address, interfaceName }) => (
-                  <SelectItem key={address} value={address} className="whitespace-normal break-all">
+                  <SelectItem key={address} value={address} className="break-all whitespace-normal">
                     {address} ({interfaceName})
                   </SelectItem>
                 ))}
@@ -614,11 +614,11 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
             aria-label={t('deviceConnections.claims.title')}
             className="flex flex-col gap-3 rounded-lg border border-border p-3">
             <div className="min-w-0">
-              <div className="truncate font-medium text-sm">{claim.deviceName}</div>
-              <div className="text-muted-foreground text-xs">{claim.platform}</div>
+              <div className="truncate text-sm font-medium">{claim.deviceName}</div>
+              <div className="text-xs text-muted-foreground">{claim.platform}</div>
             </div>
             <div className="font-mono text-2xl tracking-[0.3em]">{claim.verificationCode}</div>
-            <div className="text-foreground-tertiary text-xs leading-5">{t('deviceConnections.claims.codeHint')}</div>
+            <div className="text-xs leading-5 text-foreground-tertiary">{t('deviceConnections.claims.codeHint')}</div>
             <div className="flex flex-col gap-2">
               {claim.capabilities.map((capability) => (
                 <div key={capability}>
@@ -785,7 +785,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
       }
     />
   ) : isLoadingDevices ? (
-    <div role="status" className="text-foreground-tertiary text-xs">
+    <div role="status" className="text-xs text-foreground-tertiary">
       {t('common.loading')}
     </div>
   ) : (

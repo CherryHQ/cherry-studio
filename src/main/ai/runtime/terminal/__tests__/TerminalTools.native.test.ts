@@ -15,6 +15,7 @@ import { AgentTaskNotificationService } from '@main/ai/agentSession/AgentTaskNot
 import { TerminalHost } from '@main/services/terminal/utilityEntries/TerminalHost'
 
 import { withDurableShellTimeout } from '../../piDurable/durableShellTimeout'
+import * as piSdk from '../../piDurable/piSdk'
 import { TerminalTools } from '../TerminalTools'
 
 describe.skipIf(process.platform === 'win32')('native terminal tool adapters', { tags: ['native/macos'] }, () => {
@@ -372,5 +373,25 @@ describe.skipIf(process.platform === 'win32')('native terminal tool adapters', {
     await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('prompt'))
     expect(await send('exit\n', 'late')).toMatchObject({ kind: 'rejected' })
     expect(service.list(tools.conversationId)[0]?.process.kind).toBe('running')
+  })
+
+  it('passes commands via SHELL_COMMAND_ENV_VAR when getShellConfig uses env transport', async () => {
+    const realSdk = await piSdk.loadPiSdk()
+    // Omit `--` because dash (/bin/sh on Ubuntu) treats it as a command name; `unset` never starts with `-`.
+    const runner = `: "\${${realSdk.SHELL_COMMAND_ENV_VAR}?missing}"; eval "unset ${realSdk.SHELL_COMMAND_ENV_VAR}; \$${realSdk.SHELL_COMMAND_ENV_VAR}"`
+    const start = vi.spyOn(service, 'start')
+    vi.spyOn(piSdk, 'loadPiSdk').mockResolvedValue({
+      ...realSdk,
+      getShellConfig: () => ({ shell: '/bin/sh', args: ['-c', runner], commandTransport: 'env' })
+    })
+
+    const result = await managedBash(10, 'printf env-transport-ok')
+    expect(result.structuredOutput).toMatchObject({ exitCode: 0, output: 'env-transport-ok' })
+    expect(start.mock.calls[0][0].launch).toMatchObject({
+      kind: 'pipe',
+      file: '/bin/sh',
+      args: ['-c', runner],
+      env: expect.objectContaining({ [realSdk.SHELL_COMMAND_ENV_VAR]: 'printf env-transport-ok' })
+    })
   })
 })

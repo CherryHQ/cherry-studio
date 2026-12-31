@@ -21,6 +21,17 @@ const logger = loggerService.withContext('ExportService')
 // oxlint-disable-next-line no-control-regex
 const INVALID_XML_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu
 
+// Raw HTML stays off so other tags keep their text, but a table cell has no other way to break a line.
+function htmlLineBreaks(md: MarkdownIt): void {
+  md.inline.ruler.before('html_inline', 'html_line_break', (state, silent) => {
+    const match = /^<br\s*\/?>\s*/i.exec(state.src.slice(state.pos, state.posMax))
+    if (!match) return false
+    if (!silent) state.push('hardbreak', 'br', 0)
+    state.pos += match[0].length
+    return true
+  })
+}
+
 export class ExportService {
   private convertMarkdownToDocxElements(markdown: string, md: MarkdownIt, docx: typeof Docx) {
     const {
@@ -407,7 +418,7 @@ export class ExportService {
       }
 
       const [{ default: MarkdownIt }, docx] = await Promise.all([import('markdown-it'), import('docx')])
-      const elements = this.convertMarkdownToDocxElements(markdown, new MarkdownIt(), docx)
+      const elements = this.convertMarkdownToDocxElements(markdown, new MarkdownIt().use(htmlLineBreaks), docx)
 
       const doc = new docx.Document({
         styles: {

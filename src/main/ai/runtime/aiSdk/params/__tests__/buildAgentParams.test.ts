@@ -298,16 +298,24 @@ describe('buildAgentParams provider resolution', () => {
       endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
       extraHeaders: Record<string, string> = {},
       headers?: Record<string, string | undefined>,
-      providerId = 'commandcode'
+      providerId = 'commandcode',
+      baseUrlOverride?: string
     ) {
       const { resolveProviderAiSdkConfig } =
         await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
       resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
       const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const endpointConfigs =
+        baseUrlOverride && preset.endpointConfigs
+          ? {
+              ...preset.endpointConfigs,
+              [endpoint]: { ...preset.endpointConfigs[endpoint], baseUrl: baseUrlOverride }
+            }
+          : (preset.endpointConfigs ?? undefined)
       const provider = makeProvider({
         id: providerId,
         defaultChatEndpoint: endpoint,
-        endpointConfigs: preset.endpointConfigs ?? undefined,
+        endpointConfigs,
         settings: { extraHeaders }
       })
       const built = await buildAgentParams({
@@ -381,11 +389,55 @@ describe('buildAgentParams provider resolution', () => {
       expect(sent.headers.get('X-Other')).toBe('kept')
     })
 
-    it('leaves unrelated compatible providers alone even on the same host', async () => {
-      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
-      expect(sent.headers.has(header)).toBe(false)
-      expect(sent.headers.get('X-Other')).toBe('kept')
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('sends a stable per-topic header for a custom provider on Command Code %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint, { 'X-Other': 'kept' }, undefined, 'custom')
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+      const overridden = await send('topic', endpoint, { [header]: 'custom', 'X-Other': 'kept' }, undefined, 'custom')
+      expect(overridden.headers.get(header)).toBe('custom')
+      expect(overridden.headers.get('X-Other')).toBe('kept')
+      const callerOverride = await send(
+        'topic',
+        endpoint,
+        { [header]: '', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerOverride.headers.get(header)).toBe('caller')
+      expect(callerOverride.headers.get('X-Other')).toBe('kept')
+      const callerWins = await send(
+        'topic',
+        endpoint,
+        { [header]: 'custom', 'X-Other': 'kept' },
+        { 'COMMANDCODE-SESSION-ID': 'caller' },
+        'custom'
+      )
+      expect(callerWins.headers.get(header)).toBe('caller')
+      expect(callerWins.headers.get('X-Other')).toBe('kept')
     })
+
+    it.each(['https://api.commandcode.ai.example.test/provider/v1', 'https://api.example.com/v1'])(
+      'leaves custom providers alone on non-official host %s',
+      async (baseUrlOverride) => {
+        const sent = await send(
+          'topic',
+          ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          { 'X-Other': 'kept' },
+          undefined,
+          'custom',
+          baseUrlOverride
+        )
+        expect(sent.headers.has(header)).toBe(false)
+        expect(sent.headers.get('X-Other')).toBe('kept')
+      }
+    )
   })
 
   it.each([
@@ -3018,14 +3070,108 @@ describe.each(['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-opus-4-6', 'claud
       } else {
         expect(body?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
       }
-      if (selection === 'default' || selection === 'none') {
+      if (modelId === 'claude-opus-4-6' || modelId === 'claude-sonnet-4-5' || selection === 'none') {
         expect(body).not.toHaveProperty('output_config')
+      } else if (selection === 'default') {
+        expect(body?.output_config).toEqual({ effort: modelId === 'claude-sonnet-5-5' ? 'high' : 'medium' })
       } else {
         expect(body?.output_config).toEqual({ effort: selection })
       }
     })
   }
 )
+
+describe('custom Anthropic-compatible provider with adaptive always-on models', () => {
+  const sendAndCaptureBody = async (model: Model, selection: 'default' | 'high' | 'max') => {
+    resolveProviderAiSdkConfigMock.mockResolvedValue({
+      config: { providerId: 'anthropic', providerSettings: {} },
+      credentialReceipt: { attribution: 'unknown' }
+    })
+    const { options } = await buildAgentParams({
+      request: { conversation: CONVERSATION, reasoningEffort: selection },
+      provider: makeProvider({
+        id: 'custom-anthropic',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+      }),
+      model,
+      assistant: makeAssistant(),
+      signal: undefined
+    })
+    let body: Record<string, unknown> | undefined
+    const sdkModel = createAnthropic({
+      apiKey: 'test',
+      fetch: async (_url, init) => {
+        body = JSON.parse(String(init?.body))
+        return new Response('{}')
+      }
+    })(model.apiModelId ?? model.id)
+    await sdkModel.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
+      providerOptions: options.providerOptions
+    })
+    return body
+  }
+
+  it.each([
+    [
+      'pure custom row without defaultEffort',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: null,
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+          selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+        }
+      })
+    ],
+    [
+      'catalog-derived row',
+      makeModel({
+        id: 'custom-anthropic::claude-fable-5-2',
+        providerId: 'custom-anthropic',
+        apiModelId: 'claude-fable-5-2',
+        presetModelId: 'claude-fable-5-2',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+        capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL]
+      })
+    ]
+  ] as const)('sends adaptive thinking with output_config.effort for claude-fable-5-2 (%s)', async (_label, model) => {
+    const defaultBody = await sendAndCaptureBody(model, 'default')
+    expect(defaultBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(defaultBody?.output_config).toEqual({ effort: 'high' })
+
+    const highBody = await sendAndCaptureBody(model, 'high')
+    expect(highBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(highBody?.output_config).toEqual({ effort: 'high' })
+
+    const maxBody = await sendAndCaptureBody(model, 'max')
+    expect(maxBody?.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+    expect(maxBody?.output_config).toEqual({ effort: 'max' })
+  })
+
+  it('omits both thinking and output_config at default for claude-fable-5-2-fast without defaultEffort', async () => {
+    const fastModel = makeModel({
+      id: 'custom-anthropic::claude-fable-5-2-fast',
+      providerId: 'custom-anthropic',
+      apiModelId: 'claude-fable-5-2-fast',
+      presetModelId: null,
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }],
+        selectableEfforts: ['low', 'medium', 'high', 'xhigh', 'max']
+      }
+    })
+    const defaultBody = await sendAndCaptureBody(fastModel, 'default')
+    expect(defaultBody).not.toHaveProperty('thinking')
+    expect(defaultBody).not.toHaveProperty('output_config')
+  })
+})
 
 describe('buildAgentParams web-tool routing', () => {
   const provider = makeProvider({
@@ -3447,6 +3593,91 @@ describe('buildAgentParams assistant-less reasoning', () => {
     expect(result.options.providerOptions?.openai).toMatchObject({ reasoningEffort: 'high' })
     expect(result.options.providerOptions?.openai).not.toHaveProperty('reasoningSummary')
   })
+
+  it.each([
+    {
+      label: 'custom reasoning.summary with UI effort high',
+      customReasoning: '{"summary":"detailed"}',
+      uiEffort: 'high' as const,
+      userDefaultReasoningEffort: undefined,
+      expectedReasoning: { effort: 'high', summary: 'detailed' }
+    },
+    {
+      label: 'custom reasoning.effort+summary with UI effort high',
+      customReasoning: '{"effort":"low","summary":"detailed"}',
+      uiEffort: 'high' as const,
+      userDefaultReasoningEffort: undefined,
+      expectedReasoning: { effort: 'high', summary: 'detailed' }
+    },
+    {
+      label: 'custom reasoning.summary with UI effort default and model default effort medium',
+      customReasoning: '{"summary":"detailed"}',
+      uiEffort: 'default' as const,
+      userDefaultReasoningEffort: 'medium' as const,
+      expectedReasoning: { effort: 'medium', summary: 'detailed' }
+    }
+  ])(
+    'merges custom reasoning with SDK reasoning on Responses ($label)',
+    async ({ customReasoning, uiEffort, userDefaultReasoningEffort, expectedReasoning }) => {
+      let requestBody: Record<string, unknown> | undefined
+      const captureFetch: typeof globalThis.fetch = async (_input, init) => {
+        requestBody = JSON.parse(String(init?.body))
+        throw new Error('request captured')
+      }
+      resolveProviderAiSdkConfigMock.mockResolvedValue({
+        config: { providerId: 'openai', providerSettings: { apiKey: 'sk-test', fetch: captureFetch } },
+        credentialReceipt: { attribution: 'unknown' }
+      })
+      const provider = makeProvider({
+        id: 'custom-responses',
+        presetProviderId: undefined,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+            adapterFamily: 'openai',
+            baseUrl: 'https://example.com/v1'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'custom-responses::gpt-5.6-sol',
+        providerId: 'custom-responses',
+        apiModelId: 'gpt-5.6-sol',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+          selectableEfforts: ['low', 'medium', 'high']
+        },
+        ...(userDefaultReasoningEffort ? { userDefaultReasoningEffort } : {}),
+        customParameters: [{ name: 'reasoning', type: 'json', value: customReasoning }]
+      })
+      const assistant = makeAssistant({
+        settings: { reasoning_effort: uiEffort }
+      })
+
+      const result = await buildAgentParams({
+        request: { conversation: CONVERSATION },
+        signal: undefined,
+        provider,
+        model,
+        assistant
+      })
+      const sdkModel = createOpenAI({
+        apiKey: 'sk-test',
+        baseURL: 'https://example.com/v1',
+        fetch: result.sdkConfig.providerSettings.fetch
+      }).responses('gpt-5.6-sol')
+
+      await expect(
+        sdkModel.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Run the task.' }] }],
+          providerOptions: result.options.providerOptions
+        })
+      ).rejects.toThrow('request captured')
+      expect(requestBody?.reasoning).toEqual(expectedReasoning)
+    }
+  )
 
   it.each([
     { selection: 'default', expectedEffort: undefined },

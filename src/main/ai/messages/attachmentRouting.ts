@@ -217,7 +217,7 @@ function audioOmission(part: FileUIPart, support: NativeFileSupport): { type: 't
   if (!support.audioInputPolicy || !part.mediaType.startsWith('audio/')) return
   const reason =
     support.audioInputPolicy === 'openai-responses'
-      ? openAIResponsesAudioRejection(part.mediaType, part.url.startsWith('data:') ? part.url.length : 0)
+      ? openAIResponsesAudioRejection(part.mediaType, /^data:/i.test(part.url) ? part.url.length : 0)
       : unsupportedOpenAIChatAudio(part.mediaType)
         ? `unsupported audio format ${part.mediaType}`
         : undefined

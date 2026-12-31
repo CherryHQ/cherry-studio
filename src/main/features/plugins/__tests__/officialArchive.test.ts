@@ -3,7 +3,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { Header } from 'tar'
 import { describe, expect, it } from 'vitest'
 
-import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '../package/official/archive'
+import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '@cherrystudio/agent-plugin-format/archive'
+
 import { capabilityDigest } from '../package/official/trust'
 import { npmFixture, packFixture } from './npmFixture'
 
@@ -63,7 +64,7 @@ describe('official npm package', () => {
     const missing = new Map(files)
     missing.delete(server)
     expect(() => packFixture(missing)).toThrow('Missing declared entry')
-    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Undeclared entry')
+    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Invalid package path')
     expect(() => packFixture(new Map(files).set(server, Buffer.from([0, 1])))).toThrow('Binary payload')
   })
 
@@ -118,6 +119,19 @@ describe('official Worker package', () => {
     ])
   }
 
+  it('preserves the signed v1 access digest regardless of Worker declaration order', () => {
+    const path = prefix + 'workers/header.mjs'
+    const header = { id: 'status', entry: './' + path }
+    for (const workers of [
+      { header, summary: entry, protocol: 1 },
+      { protocol: 1, summary: entry, header }
+    ]) {
+      const pkg = readOfficialArchive(npmFixture(archive({ workers }).set(path, source)))
+      expect(pkg.files[path]).toEqual(source)
+      expect(capabilityDigest(pkg)).toBe('9ae7ef89948e8a1330d9b8ab88746d3566a870356ced1f4006df539872f075b8')
+    }
+  })
+
   it('binds an optional Worker to its declared slot on the same SDK as static packages', () => {
     const bytes = npmFixture(archive())
     const pkg = readOfficialArchive(bytes, { target: { sdk: '1.0.0', cherry: '2.1.0' } })
@@ -127,19 +141,21 @@ describe('official Worker package', () => {
       npmFixture(archive({ workers: { protocol: 1, summary: { ...entry, id: 'other' } } }))
     )
     expect(capabilityDigest(renamed)).not.toBe(capabilityDigest(pkg))
-    const community = npmFixture(archive({}, 'alice.example'), {
+    const community = npmFixture(archive({}, 'alice.example').set(server, Buffer.from('export default {}')), {
       name: '@alice/cherry-plugin-example',
       version: '1.2.3'
     })
-    expect(() => readCommunityArchive(community)).toThrow(/extension/)
+    expect(readCommunityArchive(community).manifest.extension).toEqual(pkg.manifest.extension)
     for (const change of [
       { workers: undefined },
       { hostAccess: [] },
       { native: { ...extension.native, ui: './' + ui } },
       { workers: { protocol: 1 } },
       { workers: { protocol: 2, summary: entry } },
+      { workers: { protocol: 1, header: entry } },
+      { workers: { protocol: 1, summary: entry, badge: entry } },
       { workers: { protocol: 1, summary: { ...entry, entry: 'https://example.com/worker.mjs' } } },
-      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v1.1.0') }
+      { $schema: extension.$schema.replace('schema-v1.0.0', 'schema-v2.0.0') }
     ])
       expect(() => readOfficialArchive(npmFixture(archive(change)))).toThrow(/extension|compatibility/)
   })

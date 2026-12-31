@@ -75,9 +75,9 @@ export function AgentTasksPage({
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {tasks.length === 0 ? (
-        <div className="flex flex-col items-center gap-1.5 rounded-md border border-border-subtle border-dashed px-4 py-5 text-center">
+        <div className="flex flex-col items-center gap-1.5 rounded-md border border-dashed border-border-subtle px-4 py-5 text-center">
           <Clock className="size-5 text-foreground-tertiary" strokeWidth={1.4} />
-          <span className="text-foreground-tertiary text-xs">
+          <span className="text-xs text-foreground-tertiary">
             {isLoading ? t('common.loading') : t('library.config.dialogs.edit.tasks.empty')}
           </span>
         </div>
@@ -94,17 +94,17 @@ export function AgentTasksPage({
                 className="min-w-0 flex-1 text-left"
                 aria-label={`${t('common.edit')} ${task.name}`}
                 onClick={() => open({ task })}>
-                <div className="flex items-center gap-1.5 truncate text-foreground text-sm">
+                <div className="flex items-center gap-1.5 truncate text-sm text-foreground">
                   {task.name}
                   {paused ? (
                     <Badge
                       variant="secondary"
-                      className="border-0 bg-secondary px-1.5 py-0 font-normal text-[10px] text-muted-foreground leading-3.5">
+                      className="border-0 bg-secondary px-1.5 py-0 text-[10px] leading-3.5 font-normal text-muted-foreground">
                       {t('agent.tasks.status.paused')}
                     </Badge>
                   ) : null}
                 </div>
-                <div className="truncate text-muted-foreground text-xs">
+                <div className="truncate text-xs text-muted-foreground">
                   {format.triggerSummary(task.trigger)}
                   {task.lastRun
                     ? ` · ${t('library.config.dialogs.edit.tasks.last_run', { time: format.dateTime(task.lastRun) })}`
@@ -128,7 +128,7 @@ export function AgentTasksPage({
           <Button variant="ghost" size="sm" disabled={page === 1 || isLoading} onClick={() => setPage(page - 1)}>
             {t('common.previous')}
           </Button>
-          <span className="text-muted-foreground text-xs">
+          <span className="text-xs text-muted-foreground">
             {page} / {pageCount}
           </span>
           <Button variant="ghost" size="sm" disabled={page >= pageCount || isLoading} onClick={() => setPage(page + 1)}>

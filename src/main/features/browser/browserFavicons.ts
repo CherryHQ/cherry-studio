@@ -68,8 +68,7 @@ export async function captureBrowserFavicon(
       abort.throwIfAborted()
       const url = new URL(candidate)
       if (!['http:', 'https:', 'data:'].includes(url.protocol) || url.username || url.password) continue
-      if (url.protocol === 'data:' && (!candidate.startsWith('data:image/') || candidate.length > MAX_ICON_BYTES))
-        continue
+      if (url.protocol === 'data:' && (!/^data:image\//i.test(candidate) || candidate.length > MAX_ICON_BYTES)) continue
       const response = await guest.session.fetch(candidate, { signal: abort, credentials: 'omit' })
       if (!response.ok || Number(response.headers.get('content-length')) > MAX_ICON_BYTES) {
         await response.body?.cancel()

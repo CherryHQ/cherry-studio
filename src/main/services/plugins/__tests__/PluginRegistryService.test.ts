@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -22,6 +23,7 @@ import {
   defineServerPlugin,
   implement,
   oc,
+  QueryObserver,
   type ServerPluginContext,
   type SurfaceProvider
 } from '@cherrystudio/plugin-sdk/server'
@@ -35,6 +37,7 @@ import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { pluginUiSharedCacheEntryKey } from '@shared/data/cache/pluginCacheKey'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
+import { PLUGIN_PERSIST_CACHE_FILE } from '../pluginPersistCache'
 import { PluginRegistryService } from '../PluginRegistryService'
 import * as registerBuiltinPlugins from '../registerBuiltinPlugins'
 
@@ -54,29 +57,22 @@ const pingContract = {
 
 describe('PluginRegistryService', () => {
   let service: PluginRegistryService
-  let persistStore: Record<string, Record<string, { value: unknown; expiresAt?: number }>>
   let broadcastSpy: ReturnType<typeof vi.fn>
+  let send: ReturnType<typeof vi.fn>
   let tempRoot: string
 
   beforeEach(() => {
     BaseService.resetInstances()
-    persistStore = {}
+    MockMainCacheServiceUtils.resetMocks()
     broadcastSpy = vi.fn()
+    send = vi.fn()
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-registry-test-'))
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
-      if (name === 'CacheService') {
-        return {
-          getPersist: (key: string) => (key === 'plugin.persist_cache' ? persistStore : undefined),
-          setPersist: (key: string, val: typeof persistStore) => {
-            if (key === 'plugin.persist_cache') persistStore = val
-          }
-        } as any
-      }
       if (name === 'PreferenceService') return { get: () => [] } as never
       if (name === 'PluginRegistryService') return service
       if (name === 'IpcApiService') {
-        return { broadcast: broadcastSpy } as any
+        return { broadcast: broadcastSpy, send } as any
       }
       return container.get(name)
     })
@@ -174,6 +170,131 @@ describe('PluginRegistryService', () => {
     }
   })
 
+  it('notifies attached pages of semantic changes and cache clears, excluding progress and closed pages', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.changes'
+    const events = defineEvents(id, { 'item.updated': { schema: z.object({ id: z.string() }) } })
+    let ctx!: ServerPluginContext
+    const mod = defineServerPlugin({
+      id,
+      setup(context) {
+        ctx = context
+        ctx.registerSurfaces({
+          declaration: { launchpad: [{ id: 'items', route: 'list', titleKey: 'Items' }] },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] })
+        })
+      }
+    })
+    const life = new AbortController()
+    const stage = await service.preparePlugin(mod, 1, life.signal, 'test')
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const first = new AbortController()
+    const notify1 = vi.fn()
+    const notify2 = vi.fn()
+    const page = { route: 'list', locale: 'en-us', target: {} }
+    publication.trackPage(first.signal, notify1, page)
+    publication.trackPage(life.signal, notify2, page)
+    ctx.events.emit('progress', { percent: 25 })
+    expect(notify1).not.toHaveBeenCalled()
+    events.emit(ctx.events, 'item.updated', { id: 'entry' })
+    expect(notify1).toHaveBeenCalledExactlyOnceWith()
+    expect(notify2).toHaveBeenCalledExactlyOnceWith()
+    first.abort()
+    service.clearPluginCache(id)
+    expect(notify1).toHaveBeenCalledOnce()
+    expect(notify2).toHaveBeenCalledTimes(2)
+    await stage.dispose()
+  })
+
+  it('routes a mutation to the matching document without exposing its target or refreshing a sibling', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.reviews'
+    const events = defineEvents(id, { updated: { schema: z.object({ number: z.number() }) } })
+    let ctx!: ServerPluginContext
+    const mod = defineServerPlugin({
+      id,
+      setup(context) {
+        ctx = context
+        ctx.registerSurfaces({
+          declaration: { summary: { id: 'reviews', labelKey: 'Reviews' }, panel: { id: 'review', titleKey: 'Review' } },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] }),
+          shouldRefresh: (view, matches) =>
+            'route' in view && matches(events.tokens.updated, ({ number }) => number === view.target.number)
+        })
+      }
+    })
+    const life = new AbortController()
+    const stage = await service.preparePlugin(mod, 1, life.signal, 'test')
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const changed = vi.fn()
+    const other = vi.fn()
+    publication.trackPage(life.signal, changed, { route: 'review', locale: 'en-us', target: { number: 42 } })
+    publication.trackPage(new AbortController().signal, other, {
+      route: 'review',
+      locale: 'en-us',
+      target: { number: 43 }
+    })
+    events.emit(ctx.events, 'updated', { number: 42 })
+    expect(changed).toHaveBeenCalledExactlyOnceWith()
+    expect(other).not.toHaveBeenCalled()
+    service.clearPluginCache(id)
+    expect(other).toHaveBeenCalledExactlyOnceWith()
+    await stage.dispose()
+  })
+
+  it('refreshes only the subscribed session on a public branch change, never a private event or retired view', async () => {
+    mockSurfaceWindows()
+    const id = 'cherry.reviews'
+    const owner = 'cherry.git'
+    const change = defineEvent(owner, 'branch.changed', { visibility: 'public' })
+    const foreign = defineEvent(owner, 'branch.changed')
+    let git!: ServerPluginContext
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: owner,
+        setup(ctx) {
+          git = ctx
+        }
+      })
+    )
+    const mod = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.registerSurfaces({
+          declaration: { badge: { id: 'review', labelKey: 'Review' } },
+          identity: async () => 'alice',
+          read: async () => ({ actions: [] }),
+          shouldRefresh: (_, matches) => matches(change)
+        })
+      }
+    })
+    const signal = new AbortController().signal
+    const stage = await service.preparePlugin(mod, 1, signal)
+    stage.publish(new Map())
+    const publication = service.getSurfaces(id, 1)!
+    const scope = { workspaceId: 'w', workspacePath: '/repo', environmentId: null, locale: 'en-us' }
+    const first = { windowId: 'left', instance: 'first' }
+    await publication.read(first, { ...scope, sessionId: 'a' }, signal)
+    await publication.read({ windowId: 'right', instance: 'second' }, { ...scope, sessionId: 'b' }, signal)
+    const scopeA = { sessionId: 'a', workspacePath: '/repo' }
+    git.events.emit(foreign, {}, scopeA, { source: 'mutation' })
+    expect(send).not.toHaveBeenCalled()
+    git.events.emit(change, {}, scopeA)
+    expect(send).toHaveBeenCalledExactlyOnceWith('left', 'plugin.surface.invalidate', {
+      pluginId: id,
+      generation: 1,
+      instance: first.instance
+    })
+    publication.release(first)
+    git.events.emit(change, {}, scopeA)
+    expect(send).toHaveBeenCalledOnce()
+    await stage.dispose()
+  })
+
   it('publishes a surface only after commit and retires its window and generation through IPC', async () => {
     const id = 'cherry.demo'
     const { reset, pooled } = mockSurfaceWindows()
@@ -188,7 +309,6 @@ describe('PluginRegistryService', () => {
         ctx.registerSurfaces({
           declaration: {
             summary: { id: 'list', labelKey: 'Rows' },
-            routes: [{ id: 'detail' }],
             panel: { id: 'page', titleKey: 'Review' }
           },
           identity: async () => 'alice',
@@ -197,7 +317,7 @@ describe('PluginRegistryService', () => {
       }
     })
     const signal = new AbortController().signal
-    const stage = await service.preparePlugin(mod, 4, signal, new Map([['detail', 'test']]))
+    const stage = await service.preparePlugin(mod, 4, signal, 'test')
     const input = {
       pluginId: id,
       generation: 4,
@@ -207,7 +327,7 @@ describe('PluginRegistryService', () => {
     const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
     await expect(load('primary')).rejects.toThrow()
     expect(read).not.toHaveBeenCalled()
-    stage.publish()
+    stage.publish(new Map())
     await expect(load(null)).rejects.toThrow()
     const view = await load('primary')
     expect(view.refs).toEqual(['open'])
@@ -247,8 +367,8 @@ describe('PluginRegistryService', () => {
     await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
-    const replacement = await service.preparePlugin(mod, 6, signal, new Map([['detail', 'test']]))
-    replacement.publish()
+    const replacement = await service.preparePlugin(mod, 6, signal, 'test')
+    replacement.publish(new Map())
     await expect(load('primary')).rejects.toThrow()
     await expect(
       pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
@@ -261,7 +381,6 @@ describe('PluginRegistryService', () => {
     let context!: ServerPluginContext
     const mod = defineServerPlugin({
       id,
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       setup(ctx) {
         context = ctx
         ctx.hooks.tap(demoContextHook, async () => ({ id, content: 'ok' }))
@@ -278,16 +397,16 @@ describe('PluginRegistryService', () => {
     await expect(context.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
     context.events.emit('status', {})
     expect(broadcastSpy).not.toHaveBeenCalled()
-    staged.publish()
+    staged.publish(new Map())
     expect(await collect()).toMatchObject([{ content: 'ok' }])
     expect(service.getProviders(fixtureDemoProviderToken)).toMatchObject([{ id: 'sample' }])
     expect(service.getRuntime(id)).toMatchObject({ runtimeState: 'active', generation: 4 })
     const retired = context
     await staged.dispose()
     const next = await service.preparePlugin(mod, 5, signal)
-    next.publish()
+    next.publish(new Map())
     await staged.dispose()
-    expect(() => staged.publish()).toThrow('Stale')
+    expect(() => staged.publish(new Map())).toThrow('Stale')
     await expect(retired.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
     expect(await collect()).toHaveLength(1)
     await next.dispose()
@@ -308,7 +427,7 @@ describe('PluginRegistryService', () => {
       1,
       new AbortController().signal
     )
-    prepared.publish()
+    prepared.publish(new Map())
     const operation = service.runPluginOperation(id, async ({ signal }) => {
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
       return ctx.system.shellEnv()
@@ -334,7 +453,7 @@ describe('PluginRegistryService', () => {
     })
     const signal = new AbortController().signal
     const prepared = await service.preparePlugin(mod, 1, signal)
-    prepared.publish()
+    prepared.publish(new Map())
     await expect(prepared.dispose()).rejects.toThrow()
     expect(done).toHaveBeenCalledOnce()
     await expect(service.preparePlugin(mod, 2, signal)).rejects.toMatchObject({ code: 'CONFLICT' })
@@ -381,7 +500,7 @@ describe('PluginRegistryService', () => {
       }
     })
     const prepared = await service.preparePlugin(first, 1, new AbortController().signal)
-    prepared.publish()
+    prepared.publish(new Map())
     const cleanup = vi.fn()
     await service.registerPlugin(defineServerPlugin({ id: 'fixture.second', setup: () => cleanup }))
     await service._doDestroy()
@@ -416,19 +535,29 @@ describe('PluginRegistryService', () => {
 
   it('does not evict expired persisted cache during private preparation', async () => {
     const id = 'cherry.cache'
-    persistStore[id] = { test: { value: 'old', expiresAt: 1 } }
+    const dir = application.getPath('feature.plugins.cache', id)
+    const file = path.join(dir, PLUGIN_PERSIST_CACHE_FILE)
+    fs.mkdirSync(dir, { recursive: true })
+    const previous = JSON.stringify({
+      'data.test': { value: 'old', expiresAt: 1 },
+      'data.active': { value: 'current' }
+    })
+    fs.writeFileSync(file, previous)
     const prepared = await service.preparePlugin(
       defineServerPlugin({
         id,
         setup(ctx) {
-          expect(ctx.persistCache.get('test')).toBeUndefined()
+          const data = ctx.cache.namespace('data', { persist: true })
+          expect(data.get('test')).toBeUndefined()
+          expect(data.get('active')).toBeUndefined()
+          expect(data.set('active', 'staged')).toBe(false)
         }
       }),
       1,
       new AbortController().signal
     )
     await prepared.dispose()
-    expect(persistStore[id].test).toEqual({ value: 'old', expiresAt: 1 })
+    expect(fs.readFileSync(file, 'utf8')).toBe(previous)
   })
 
   it('releases the registration after setup failure or cancellation during preparation', async () => {
@@ -455,12 +584,13 @@ describe('PluginRegistryService', () => {
     expect((await service.registerPlugin(defineServerPlugin({ id }))).runtimeState).toBe('active')
   })
 
-  it('rejects undeclared hook taps and names the plugin if a declared hook fails closed', async () => {
+  it('allows a tap without a duplicate declaration and respects its error policy', async () => {
     const id = 'fixture.restricted'
+    const fail = async () => {
+      throw new Error('failed')
+    }
     const setup = (ctx: ServerPluginContext) => {
-      ctx.hooks.tap(demoContextHook, async () => {
-        throw new Error('failed')
-      })
+      ctx.hooks.tap(demoContextHook, fail)
     }
     await expect(service.registerPlugin(defineServerPlugin({ id, execution: 'data', setup }))).rejects.toMatchObject({
       code: 'PERMISSION_DENIED'
@@ -471,17 +601,69 @@ describe('PluginRegistryService', () => {
     await expect(service.registerPlugin({ id, execution: 'data' }, { activate: false })).rejects.toMatchObject({
       code: 'PERMISSION_DENIED'
     })
-    const faulted = await service.registerPlugin(defineServerPlugin({ id, setup }))
-    expect(faulted.runtimeState).toBe('faulted')
-    expect(faulted.lastError).toContain('did not declare hook')
+    expect((await service.registerPlugin(defineServerPlugin({ id, setup }))).runtimeState).toBe('active')
+    await expect(service.collect(demoContextHook, { target: 'workspace' })).resolves.toEqual([])
     await service.registerPlugin(
       defineServerPlugin({
-        id: 'fixture.declared',
-        hooks: [{ id: demoContextHook.id, onError: 'deny' }],
-        setup
+        id: 'fixture.strict',
+        setup(ctx) {
+          ctx.hooks.tap(demoContextHook, fail, { onError: 'deny' })
+        }
       })
     )
-    await expect(service.collect(demoContextHook, { target: 'workspace' })).rejects.toThrow('fixture.declared')
+    await expect(service.collect(demoContextHook, { target: 'workspace' })).rejects.toThrow('fixture.strict')
+  })
+
+  it.each([
+    ['', 'pass'],
+    ['  ', 'deny'],
+    ['fixture.context', 'ignore']
+  ])('rejects invalid hook registrations before publication (%s, %s)', async (key, mode) => {
+    const mod = defineServerPlugin({
+      id: 'cherry.invalid',
+      setup(ctx) {
+        ctx.hooks.tap(demoContextHook, async () => ({ id: 'test', content: 'hidden' }))
+        ctx.hooks.tap(defineCollectorHook(key), async () => null, { onError: mode as 'pass' })
+      }
+    })
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(/Invalid hook/)
+    expect(await service.collect(demoContextHook, { target: 'test' })).toEqual([])
+  })
+
+  it('discards a protected hook result if its grant is revoked while the handler runs', async () => {
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const handler = vi.fn(async () => {
+      entered.resolve()
+      await gate.promise
+      return { id: 'test', content: 'private' }
+    })
+    let allowed = true
+    const staged = await service.preparePlugin(
+      defineServerPlugin({
+        id: 'cherry.review',
+        setup(ctx) {
+          ctx.hooks.tap(demoContextHook, handler)
+        }
+      }),
+      1,
+      new AbortController().signal,
+      undefined,
+      undefined,
+      { allows: () => allowed, hook: () => (allowed ? 'allowed' : 'denied') }
+    )
+    staged.publish(new Map())
+    const pending = service.collect(demoContextHook, { target: 'workspace' })
+    await entered.promise
+    allowed = false
+    gate.resolve()
+    await expect(pending).resolves.toEqual([])
+    expect(await service.collect(demoContextHook, { target: 'workspace' })).toEqual([])
+    expect(handler).toHaveBeenCalledOnce()
+    allowed = true
+    await staged.dispose()
+    expect(await service.collect(demoContextHook, { target: 'workspace' })).toEqual([])
+    expect(handler).toHaveBeenCalledOnce()
   })
 
   it('activates, routes oRPC + hooks + providers, disables with generation fencing, preserves persist cache on disable, and clears cache explicitly', async () => {
@@ -494,7 +676,6 @@ describe('PluginRegistryService', () => {
     const onDisposeSpy = vi.fn()
 
     const plugin = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.alpha',
       version: '1.0.0',
       setup(ctx) {
@@ -565,8 +746,9 @@ describe('PluginRegistryService', () => {
     const contexts = await service.collect(demoContextHook, { target: '/workspace' })
     expect(contexts).toEqual([{ id: 'alpha.summary', content: 'target:/workspace' }])
 
-    capturedCtx.persistCache.set('entry:1', { value: 'saved' })
-    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
+    const entries = capturedCtx.cache.namespace('data', { persist: true })
+    expect(entries.set('entry:1', { value: 'saved' })).toBe(true)
+    expect(entries.get('entry:1')).toEqual({ value: 'saved' })
     expect(fs.existsSync(path.join(capturedCtx.paths.cache, 'persist-cache.json'))).toBe(true)
 
     const inFlight = service.invokeRpc({
@@ -598,15 +780,15 @@ describe('PluginRegistryService', () => {
     // Stale generation handle cannot write cache or emit zombie events after disable.
     broadcastSpy.mockClear()
 
-    capturedCtx.persistCache.set('zombie', true)
+    expect(entries.set('zombie', true)).toBe(false)
     capturedCtx.events.emit('status', { dirty: true }, { resourceId: 'r1' })
     expect(broadcastSpy).not.toHaveBeenCalled()
-    expect(capturedCtx.persistCache.get('zombie')).toBeUndefined()
-    expect(capturedCtx.persistCache.get('entry:1')).toEqual({ value: 'saved' })
+    expect(entries.get('zombie')).toBeUndefined()
+    expect(entries.get('entry:1')).toBeUndefined()
 
     const epochBeforeClear = service.getPluginCacheEpoch('fixture.alpha')
     service.clearPluginCache('fixture.alpha')
-    expect(capturedCtx.persistCache.get('entry:1')).toBeUndefined()
+    expect(entries.get('entry:1')).toBeUndefined()
     expect(fs.existsSync(capturedCtx.paths.cache)).toBe(false)
     expect(service.getPluginCacheEpoch('fixture.alpha')).toBe(epochBeforeClear + 1)
     expect(broadcastSpy).toHaveBeenCalledWith(
@@ -672,13 +854,88 @@ describe('PluginRegistryService', () => {
     events.emit(ctx.events, 'item.updated', { number: 8, state: 'CLOSED' }, { scope: { sessionId: 's-helper' } })
     expect(schemaCalls).toBe(1)
 
-    // Unified ctx.cache namespace is wired to host out-of-band cacheEpoch.
     const ns = ctx.cache.namespace<string>('demo')
-    expect(await ns.read('k', async () => 'v1', { persistTtlMs: 60_000 })).toEqual({ value: 'v1', source: 'loader' })
-    expect(await ns.read('k', async () => 'v2')).toEqual({ value: 'v1', source: 'memory' })
+    expect(ns.set('k', 'v1')).toBe(true)
+    expect(ctx.cache.namespace('demo').get('k')).toBe('v1')
     service.clearPluginCache('fixture.schema-events')
     expect(ns.get('k')).toBeUndefined()
   })
+
+  it('isolates cold activations, clears only live readers and fences a late snapshot and query completion', async () => {
+    const activated: ServerPluginContext[] = []
+    for (const id of ['fixture.one', 'fixture.two']) {
+      await service.registerPlugin(
+        defineServerPlugin({
+          id,
+          setup(ctx) {
+            activated.push(ctx)
+          }
+        })
+      )
+    }
+    const [first, other] = activated
+    const ns = first.cache.namespace('demo', { persist: true })
+    const key = ['details', 42]
+    const slow = Promise.withResolvers<string>()
+    const load = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValue('new')
+    const options = { queryKey: key, queryFn: load }
+    const observed: string[] = []
+    const observer = new QueryObserver<string>(first.query, options)
+    const stop = observer.subscribe((result) => {
+      if (result.isSuccess) observed.push(result.data)
+    })
+    expect(await other.query.query({ queryKey: key, queryFn: async () => 'separate' })).toBe('separate')
+    service.clearPluginCache(first.pluginId)
+    expect(ns.set('k', 'late')).toBe(false)
+    expect(first.cache.namespace('demo', { persist: true }).set('k', 'saved')).toBe(true)
+    slow.resolve('old')
+    await vi.waitFor(() => expect(observed).toEqual(['new']))
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(other.query.getQueryData(key)).toBe('separate')
+    await service.deactivatePlugin(first.pluginId)
+    expect(first.query.getQueryData(key)).toBeUndefined()
+    expect(observer.hasListeners()).toBe(false)
+    stop()
+    await service.activatePlugin(first.pluginId)
+    expect(activated[2].query.getQueryData(key)).toBeUndefined()
+    expect(activated[2].cache.namespace('demo', { persist: true }).get('k')).toBe('saved')
+  })
+
+  it.each([true, false])(
+    'releases subscriptions and pending loads when staging ends (failed setup %s)',
+    async (fail) => {
+      const result = Promise.withResolvers<string>()
+      const observed = vi.fn()
+      let signal!: AbortSignal
+      let reader!: QueryObserver<string>
+      const prepared = service.preparePlugin(
+        defineServerPlugin({
+          id: 'fixture.staged',
+          setup(ctx) {
+            reader = new QueryObserver<string>(ctx.query, {
+              queryKey: ['setup'],
+              queryFn: (request) => {
+                signal = request.signal
+                return result.promise
+              }
+            })
+            reader.subscribe(observed)
+            if (fail) throw new Error('setup failed')
+          }
+        }),
+        1,
+        new AbortController().signal
+      )
+      if (fail) await expect(prepared).rejects.toThrow()
+      else await (await prepared).dispose()
+      expect(signal.aborted).toBe(true)
+      expect(reader.hasListeners()).toBe(false)
+      observed.mockClear()
+      result.resolve('stale')
+      await result.promise
+      expect(observed).not.toHaveBeenCalled()
+    }
+  )
 
   it('enforces defineEvent token ownership on events.emit', async () => {
     const ownEvent = defineEvent<{ count: number }>('fixture.owner', 'updated')
@@ -930,7 +1187,6 @@ describe('PluginRegistryService', () => {
 
   it('rolls back partial registrations and transitions to faulted if setup throws', async () => {
     const broken = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.broken',
       setup(ctx) {
         ctx.hooks.tap(demoContextHook, async () => ({ id: 'leak', content: 'should-not-remain' }))
@@ -991,7 +1247,6 @@ describe('PluginRegistryService', () => {
     let activationSeq = 0
 
     const racePlugin = defineServerPlugin({
-      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
       id: 'fixture.deferred',
       async setup(ctx) {
         const seq = ++activationSeq
@@ -1172,7 +1427,7 @@ describe('PluginRegistryService', () => {
       await firstCtxA.storage.kv.set('cursor', { page: 1 })
       await firstCtxA.storage.entity.set('session', 'sess-1', 'binding', 'primary', { branch: 'feat/a' })
       await firstCtxA.secrets.set('api_token', 'tok-a')
-      firstCtxA.persistCache.set('temp', 'cached-a')
+      firstCtxA.cache.namespace('samples', { persist: true }).set('temp', 'cached-a')
 
       await ctxB.storage.kv.set('cursor', { page: 99 })
       await ctxB.secrets.set('api_token', 'tok-b')
@@ -1190,7 +1445,7 @@ describe('PluginRegistryService', () => {
       service.clearPluginCache(pluginId)
       service.setPluginSetting(pluginId, pendingSetting.key, pendingSetting.value, pendingSetting.generation)
       expect(pluginStorageService.getKv(pluginId, 'settings.mode')?.value).toBe('after cache clear')
-      expect(firstCtxA.persistCache.get('temp')).toBeUndefined()
+      expect(firstCtxA.cache.namespace('samples', { persist: true }).get('temp')).toBeUndefined()
       expect((await firstCtxA.storage.kv.get('cursor'))?.value).toEqual({ page: 1 })
       expect(await firstCtxA.secrets.get('api_token')).toBe('tok-a')
 
@@ -1753,9 +2008,11 @@ describe('PluginRegistryService', () => {
     const pluginId = 'fixture.shared-fence'
     let registeredValidator: ((key: string, value: unknown) => boolean) | undefined
     const priorImpl = vi.mocked(application.get).getMockImplementation()
+    const memory = application.get('CacheService')
     vi.mocked(application.get).mockImplementation((name: any) => {
       if (name === 'CacheService') {
         return {
+          createMemoryScope: memory.createMemoryScope.bind(memory),
           setSharedWriteValidator: (fn?: (key: string, value: unknown) => boolean) => {
             registeredValidator = fn
           }

@@ -352,7 +352,7 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', 'N'],
-      when: '!input.focused'
+      when: '!input.focused || composer.empty'
     }
   }),
   defineCommand({

@@ -1,5 +1,27 @@
 # @cherrystudio/agent-runtime-claude-code
 
+## 0.3.4
+
+### Patch Changes
+
+- [#23602](https://github.com/CherryHQ/cherry-studio/pull/23602) [`4412809`](https://github.com/CherryHQ/cherry-studio/commit/44128094c21e23f52854a00c6dfe15d4a0b21952) Thanks [@copilot-swe-agent](https://github.com/apps/copilot-swe-agent)! - Read the AskUserQuestion option recommendation flags through a plain-record view so the SDK option type no longer fails typecheck.
+
+## 0.3.3
+
+### Patch Changes
+
+- [#30708](https://github.com/CherryHQ/cherry-studio/pull/30708) [`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88) Thanks [@DeJeune](https://github.com/DeJeune)! - Preserve optional canonical `resolvedModel` and `effort.id` on `RuntimeModelOption`, `probeClaudeModels`, and `listCursorModels`.
+- Updated dependencies [[`dbec73d`](https://github.com/CherryHQ/cherry-studio/commit/dbec73d355cc04022812ba147032392ece603e88)]:
+  - @cherrystudio/agent-runtime@0.3.2
+
+## 0.3.2
+
+### Patch Changes
+
+- [#30531](https://github.com/CherryHQ/cherry-studio/pull/30531) [`3e1f8bf`](https://github.com/CherryHQ/cherry-studio/commit/3e1f8bf9420b7ef3c3529da5428d719d8f93ba23) Thanks [@tommyzhang100504](https://github.com/tommyzhang100504)! - Keep the model-facing permission-denied message on denied Claude tool calls so denied cards show the auto-mode classifier rejection wording instead of a user-decline message.
+- Updated dependencies [[`64824d0`](https://github.com/CherryHQ/cherry-studio/commit/64824d0a7dc6f018936bddb0e67c54bc7385b088), [`6c07f73`](https://github.com/CherryHQ/cherry-studio/commit/6c07f7382530547222db07b4d3be6f2866fecfbe), [`0f76336`](https://github.com/CherryHQ/cherry-studio/commit/0f76336e5873ed3f32169ef505e0fd01278fcb42)]:
+  - @cherrystudio/agent-runtime@0.3.1
+
 ## 0.3.1
 
 ### Patch Changes

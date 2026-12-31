@@ -1,4 +1,5 @@
 import {
+  type AnyRouter,
   type CallContext,
   defineServerPlugin,
   implement,
@@ -13,15 +14,15 @@ import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
 import { createGhCliGitHubAdapter, type GitHubAdapter } from './githubAdapter'
-import { githubRpcContract } from './rpcContract'
+import type { GitHubReader } from './githubQueries'
+import { githubRpcContract, type GitHubItemTarget } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
 export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const definition = {
   ...pluginIdentity,
-  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
-  setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter) => void) {
+  setup(ctx: ServerPluginContext, publish?: (adapter: GitHubAdapter, router: AnyRouter) => void) {
     const getSettings = () => readGitHubSettings(ctx.storage)
     const cli = createGhCliRunner({
       findExecutable: ctx.system.findExecutable,
@@ -34,16 +35,17 @@ export const definition = {
       getSettings,
       cache: ctx.cache,
       events: ctx.events,
-      memoryCache: ctx.memoryCache,
-      persistCache: ctx.persistCache,
+      query: ctx.query,
       dataDir: ctx.paths.data,
       reposDir: ctx.paths.userAssets
     })
 
-    const os = implement(githubRpcContract).$context<CallContext>()
+    const os = implement(githubRpcContract).$context<
+      Pick<CallContext, 'signal'> & { review?: GitHubItemTarget; reader?: GitHubReader }
+    >()
     const router = os.router({
       auth: {
-        status: os.auth.status.handler(({ input, context }) => adapter.getAuthStatus(context.signal, input.force))
+        status: os.auth.status.handler(({ context }) => adapter.getAuthStatus(context.signal))
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
@@ -65,7 +67,9 @@ export const definition = {
         artifactCredential: os.pr.artifactCredential.handler(({ input, context }) =>
           adapter.getPrArtifactCredential(input.host, context.signal)
         ),
-        artifacts: os.pr.artifacts.handler(({ input, context }) => adapter.listPrArtifacts(input, context.signal)),
+        artifacts: os.pr.artifacts.handler(({ input, context }) =>
+          adapter.listPrArtifacts(input, context.signal, context.reader)
+        ),
         checkLog: os.pr.checkLog.handler(({ input, context }) =>
           adapter.getCheckLog(
             input.workspacePath,
@@ -183,15 +187,18 @@ export const definition = {
         })
       },
       inbox: {
-        list: os.inbox.list.handler(({ input, context }) => adapter.listAccountPullRequests(input, context.signal)),
+        list: os.inbox.list.handler(({ input, context }) =>
+          adapter.listAccountPullRequests(input, context.signal, context.reader)
+        ),
         detail: os.inbox.detail.handler(({ input, context }) =>
           adapter.getRepoPullRequestDetail(
             input.owner,
             input.repo,
             input.number,
             context.signal,
-            input.force,
-            input.host
+            undefined,
+            input.host,
+            context.reader
           )
         ),
         diff: os.inbox.diff.handler(({ input, context }) =>
@@ -201,7 +208,7 @@ export const definition = {
             input.number,
             input.commitOid,
             context.signal,
-            input.force,
+            undefined,
             { baseRefOid: input.baseRefOid, headRefOid: input.headRefOid }
           )
         ),
@@ -253,8 +260,14 @@ export const definition = {
           return { ok: true }
         }),
         resolveThread: os.inbox.resolveThread.handler(async ({ input, context }) => {
-          await adapter.setRepoReviewThreadResolved(input.threadId, input.resolved, context.signal, input.host)
-          githubEvents.emit(ctx.events, 'github.pr.updated', { host: input.host })
+          await adapter.setRepoReviewThreadResolved(
+            input.threadId,
+            input.resolved,
+            context.signal,
+            input.host,
+            context.review
+          )
+          githubEvents.emit(ctx.events, 'github.pr.updated', context.review ?? { host: input.host })
           return { ok: true }
         }),
         merge: os.inbox.merge.handler(async ({ input, context }) => {
@@ -380,18 +393,18 @@ export const definition = {
           return result
         }),
         deleteBranch: os.inbox.deleteBranch.handler(async ({ input, context }) => {
-          await adapter.deleteRepoBranch(input.owner, input.repo, input.headRefName, context.signal)
-          githubEvents.emit(ctx.events, 'github.pr.updated', { owner: input.owner, repo: input.repo })
+          await adapter.deleteRepoBranch(input.owner, input.repo, input.headRefName, context.signal, context.review)
+          githubEvents.emit(ctx.events, 'github.pr.updated', context.review ?? { owner: input.owner, repo: input.repo })
           return { ok: true }
         }),
         editComment: os.inbox.editComment.handler(async ({ input, context }) => {
-          await adapter.editRepoComment(input.commentId, input.kind, input.body, context.signal)
-          githubEvents.emit(ctx.events, 'github.pr.updated', {})
+          await adapter.editRepoComment(input.commentId, input.kind, input.body, context.signal, context.review)
+          githubEvents.emit(ctx.events, 'github.pr.updated', context.review ?? {})
           return { ok: true }
         }),
         react: os.inbox.react.handler(async ({ input, context }) => {
-          await adapter.setReaction(input.subjectId, input.content, input.add, context.signal)
-          githubEvents.emit(ctx.events, 'github.pr.updated', {})
+          await adapter.setReaction(input.subjectId, input.content, input.add, context.signal, context.review)
+          githubEvents.emit(ctx.events, 'github.pr.updated', context.review ?? {})
           return { ok: true }
         }),
         setFileViewed: os.inbox.setFileViewed.handler(async ({ input, context }) => {
@@ -457,9 +470,11 @@ export const definition = {
         })
       },
       issues: {
-        list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
+        list: os.issues.list.handler(({ input, context }) =>
+          adapter.listAccountIssues(input, context.signal, context.reader)
+        ),
         detail: os.issues.detail.handler(({ input, context }) =>
-          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, input.force)
+          adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, undefined, context.reader)
         ),
         comment: os.issues.comment.handler(async ({ input, context }) => {
           await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)
@@ -521,7 +536,7 @@ export const definition = {
       }
     })
 
-    publish?.(adapter)
+    publish?.(adapter, router)
     ctx.registerRpcRouter(router)
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }

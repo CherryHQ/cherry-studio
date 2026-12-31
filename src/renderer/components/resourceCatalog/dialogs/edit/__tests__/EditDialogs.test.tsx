@@ -547,7 +547,9 @@ vi.mock('react-i18next', async (importOriginal) => {
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'settings.title': 'Settings'
         })[key] ??
-        (key.startsWith('agent.memory.') || key.startsWith('library.config.dialogs.edit.')
+        (key.startsWith('agent.memory.') ||
+        key.startsWith('agent.preview_pane.edit.conflict.') ||
+        key.startsWith('library.config.dialogs.edit.')
           ? memoryI18n.t(key, typeof fallbackOrOptions === 'object' ? fallbackOrOptions : {})
           : undefined) ??
         (typeof fallbackOrOptions === 'string' ? fallbackOrOptions : undefined) ??
@@ -1424,6 +1426,18 @@ describe('edit dialogs', () => {
     expect(updateAgentMock).toHaveBeenCalledWith({
       body: { configuration: { claude_code_native_prompt_enabled: false } }
     })
+  })
+
+  it('shows the inherited auto compact setting only for Claude agents', () => {
+    const props = { open: true, onOpenChange: vi.fn() }
+    const { rerender } = render(<AgentEditDialog {...props} resource={{ ...AGENT, type: 'claude-code' }} />)
+    expect(screen.getByRole('spinbutton', { name: 'library.config.agent.field.auto_compact_pct.label' })).toHaveValue(
+      ''
+    )
+    rerender(<AgentEditDialog {...props} resource={PI_AGENT} />)
+    expect(
+      screen.queryByRole('spinbutton', { name: 'library.config.agent.field.auto_compact_pct.label' })
+    ).not.toBeInTheDocument()
   })
 
   it.each([
@@ -2986,6 +3000,40 @@ describe('Agent configuration memory', () => {
     expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
     writeClipboard.mockRestore()
   })
+
+  it.each(['save', 'refresh'] as const)(
+    'keeps an unsaved memory draft when %s detects a newer file',
+    async (source) => {
+      const user = userEvent.setup()
+      render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="memory" />)
+      await user.click(await screen.findByRole('button', { name: 'Durable knowledge' }))
+      const editor = await screen.findByRole('textbox', { name: 'Edit FACT.md' })
+      await user.type(editor, ' draft')
+      ipcRequestMock.mockImplementation(async (route: string) => {
+        if (route === 'agent.memory.write') throw new Error('AGENT_MEMORY_CONFLICT')
+        if (route === 'agent.memory.read')
+          return {
+            files: files.map((file) =>
+              file.key === 'fact' ? { ...file, version: 'v2', content: 'Agent update' } : file
+            )
+          }
+        return undefined
+      })
+      if (source === 'refresh') await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(await screen.findByRole('button', { name: 'Keep draft' }))
+      expect(editor).toHaveValue('Durable facts draft')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await user.click(await screen.findByRole('button', { name: 'Reload file' }))
+      await waitFor(() => expect(editor).toHaveValue('Agent update'))
+      expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+      expect(ipcRequestMock).not.toHaveBeenCalledWith(
+        'agent.memory.write',
+        expect.objectContaining({ expectedVersion: 'v2' })
+      )
+    }
+  )
 
   // Catches a Refresh that read the file before a Save and resolves after it, putting the old revision back.
   it('keeps the saved revision when a refresh started before the save resolves after it', async () => {

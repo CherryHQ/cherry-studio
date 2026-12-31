@@ -98,6 +98,7 @@ function isReasoningRejection(errorText: string): boolean {
     const obj = detail as Record<string, unknown>
     const param = nonEmptyString(obj.param) ?? nonEmptyString(obj.parameter)
     if (param !== undefined) return STRUCTURED_PARAM_PATTERN.test(param)
+    if (obj.code === 'invalid_reasoning_effort') return true
     const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail)
     if (message !== undefined) {
       return isReasoningMessage(message)

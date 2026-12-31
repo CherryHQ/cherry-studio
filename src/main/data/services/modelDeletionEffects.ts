@@ -5,6 +5,8 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { getDataService } from '@data/services/dataServiceRegistry'
 import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('modelDeletionEffects')
@@ -42,16 +44,17 @@ export function selectSessionsUsingModelsTx(tx: Pick<DbType, 'select'>, uniqueMo
 }
 
 /**
- * Clear per-session Local Agent Cherry Gateway overrides pointing at deleted models.
- * `local_model` is a JSON column without a foreign key, so deletion would otherwise strand sessions.
+ * Local Agent defaults and session overrides both store gateway model IDs in JSON without foreign keys.
+ * Clear both in the deletion transaction and return the sessions whose overrides changed.
  */
-export function clearSessionsUsingLocalModelsTx(
+export function clearDeletedLocalAgentModelsTx(
   tx: Pick<DbType, 'update'>,
   uniqueModelIds: readonly string[]
 ): string[] {
   const sessionIds: string[] = []
   for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
     const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    agentProviderService.clearGatewayModelsTx(tx, chunk)
     for (const row of tx
       .update(agentSessionTable)
       .set({ localModel: null })
@@ -71,16 +74,20 @@ export function clearSessionsUsingLocalModelsTx(
   return sessionIds
 }
 
-/**
- * Clear the global compression model preference inside the deletion transaction if it points at
- * one of the deleted models. Otherwise General Settings logs a 404 on load and runtime compression
- * silently stops instead of falling back to the current chat model.
- */
-export function clearDeletedCompressionModelPreferenceTx(
+export interface CompressionModelChanges {
+  assistantIds: string[]
+  clearedCompressModelPreference?: boolean
+}
+
+/** Collect changes across deletion batches and publish them only after the transaction commits. */
+export function clearDeletedCompressionModelsTx(
   tx: Pick<DbType, 'select' | 'update'>,
-  uniqueModelIds: readonly string[]
-): boolean {
-  if (uniqueModelIds.length === 0) return false
+  uniqueModelIds: readonly string[],
+  changes: CompressionModelChanges
+): void {
+  if (uniqueModelIds.length === 0) return
+  changes.assistantIds.push(...getDataService('AssistantService').clearCompressionModelOverridesTx(tx, uniqueModelIds))
+
   const row = tx
     .select({ value: preferenceTable.value })
     .from(preferenceTable)
@@ -88,7 +95,7 @@ export function clearDeletedCompressionModelPreferenceTx(
     .get()
 
   if (typeof row?.value !== 'string' || !uniqueModelIds.includes(row.value)) {
-    return false
+    return
   }
 
   tx.update(preferenceTable)
@@ -96,17 +103,17 @@ export function clearDeletedCompressionModelPreferenceTx(
     .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, COMPRESS_MODEL_PREFERENCE_KEY)))
     .run()
 
-  return true
+  changes.clearedCompressModelPreference = true
 }
 
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
 export function notifyModelsDeleted(
   uniqueModelIds: readonly string[],
   sessionIds: readonly string[],
-  options?: { clearedCompressModelPreference?: boolean }
+  compressionChanges: CompressionModelChanges
 ): void {
   if (uniqueModelIds.length === 0) return
-  if (options?.clearedCompressModelPreference) {
+  if (compressionChanges.clearedCompressModelPreference) {
     const preferenceService = application.get('PreferenceService')
     void Promise.resolve(preferenceService.syncCommittedValue?.(COMPRESS_MODEL_PREFERENCE_KEY, null)).catch((error) => {
       logger.warn('Failed to sync cleared compression model preference after model deletion', {
@@ -122,4 +129,5 @@ export function notifyModelsDeleted(
       : [])
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
+  getDataService('AssistantService').notifyReadModelChange(compressionChanges.assistantIds, 'projection')
 }
