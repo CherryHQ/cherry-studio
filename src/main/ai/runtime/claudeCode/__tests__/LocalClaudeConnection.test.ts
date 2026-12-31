@@ -26,8 +26,6 @@ import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { resolveLocalLaunch } from '../../../agentSession/localContext'
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
-import type * as BrowserBridgeModule from '../../../mcp/localAgentBrowserBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection } from '../LocalClaudeConnection'
@@ -42,11 +40,6 @@ vi.mock('@cherrystudio/agent-runtime-claude-code', async (load) => ({
 vi.mock('../localClaudeLaunch', async (load) => ({
   ...(await load<typeof ClaudeLaunchModule>()),
   resolveClaudeLaunch: vi.fn()
-}))
-
-vi.mock('../../../mcp/localAgentBrowserBridge', async (load) => ({
-  ...(await load<typeof BrowserBridgeModule>()),
-  acquireLocalAgentBrowserLease: vi.fn()
 }))
 
 const db = setupTestDatabase()
@@ -127,10 +120,10 @@ async function startLocalClaude(
         }
       : {})
   })
-  vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
   MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
 
   let observationSink: ClaudeObservationSink | undefined
+  const observationSinks: ClaudeObservationSink[] = []
   let createdConfig: any
   const submitFollowUp = vi.fn(
     async ({ inputId }: { inputId: unknown; content: unknown }): Promise<any> => ({
@@ -172,6 +165,7 @@ async function startLocalClaude(
       },
       observe: async (sink) => {
         observationSink = sink
+        observationSinks.push(sink)
         return {
           status: 'confirmed',
           value: {
@@ -187,18 +181,26 @@ async function startLocalClaude(
     lookupInput: vi.fn(),
     settled: async () => {},
     shutdown: async () => {
-      await observationSink?.({
-        events: [{ type: 'closed', reason: 'shutdown' }],
-        native: [],
-        retracted: []
-      })
+      for (const sink of observationSinks) {
+        await sink({
+          events: [{ type: 'closed', reason: 'shutdown' }],
+          native: [],
+          retracted: []
+        })
+      }
       return { status: 'confirmed', value: undefined }
     },
     create: async (config) => {
       createdConfig = config
       return { status: 'confirmed', value: handle }
     },
-    open: async () => ({ status: 'confirmed', value: handle })
+    open: async ({ id }) => ({
+      status: 'confirmed',
+      value: {
+        ...handle,
+        claude: { ...handle.claude, sessionId: id }
+      }
+    })
   } as unknown as ReturnType<typeof createClaudeCodeRuntime>)
 
   const config: LocalAgentConfiguration = {
@@ -517,7 +519,6 @@ describe('LocalClaudeConnection', () => {
       args: ['--verbose'],
       env: {}
     })
-    vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue(undefined)
     MockApplicationUtils.setService('ClaudeCodeProcessManager', { spawn: vi.fn() })
 
     const createdModels: Array<string | undefined> = []
@@ -793,5 +794,58 @@ describe('LocalClaudeConnection', () => {
 
     linkTaskRunSession(sessionId, agentId)
     await expect(connection.reconcile({ headless: true })).resolves.toBe('rebuild')
+  })
+
+  it('re-delivers unchanged identity after a Claude session context replacement (/clear)', async () => {
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { application } = await import('@application')
+    const { agentDataDirectoryPath } = await import('@main/ai/agents/agentDataDirectory')
+    const builtinAgentPlugins = await import('@main/services/plugins/builtinAgentPlugins')
+
+    const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'claude-identity-'))
+    const { connection, sessionId, agentId, submitFollowUp, emitObservation } = await startLocalClaude()
+    const agentDir = agentDataDirectoryPath(agentsRoot, agentId)
+    await fs.mkdir(path.join(agentDir, 'memory'), { recursive: true })
+    await fs.writeFile(path.join(agentDir, 'memory', 'FACT.md'), 'Claude persistent fact')
+    vi.spyOn(builtinAgentPlugins, 'isPluginToolEnabled').mockReturnValue(true)
+    const originalGetPath = vi.mocked(application.getPath).getMockImplementation()
+    vi.mocked(application.getPath).mockImplementation((key, ...rest) =>
+      key === 'feature.agents.data' ? agentsRoot : (originalGetPath?.(key, ...rest) ?? agentsRoot)
+    )
+
+    try {
+      const m1 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
+      })
+      await connection.send({ message: m1 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(submitFollowUp.mock.calls[0])).toContain('Claude persistent fact')
+
+      const m2 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'second' }] } }
+      })
+      await connection.send({ message: m2 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(submitFollowUp.mock.calls[1])).not.toContain('Claude persistent fact')
+
+      // Simulate native Claude session replacement (e.g., `/clear`).
+      await emitObservation({
+        controls: [{ type: 'session', sessionId: 'claude-native-cleared' }]
+      })
+
+      const m3 = agentSessionMessageService.saveMessage({
+        sessionId,
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'after clear' }] } }
+      })
+      await connection.send({ message: m3 })
+      expect(submitFollowUp).toHaveBeenCalledTimes(3)
+      expect(JSON.stringify(submitFollowUp.mock.calls[2])).toContain('Claude persistent fact')
+    } finally {
+      await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
   })
 })
