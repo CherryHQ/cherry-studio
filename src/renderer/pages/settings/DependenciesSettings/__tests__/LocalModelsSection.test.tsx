@@ -1999,4 +1999,36 @@ describe('LocalModelsSection', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeVisible()
   })
+
+  it('imports a runtime folder from the card instead of downloading', async () => {
+    mockRoutes((route) => (route === 'file.select_folder' ? '/offline/runtime' : undefined))
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith('local_model.import_runtime', {
+        id: EMBEDDING,
+        sourcePath: '/offline/runtime'
+      })
+    )
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', expect.anything())
+  })
+
+  it('reports a failed import on the card', async () => {
+    mockRoutes((route) => {
+      if (route === 'file.select_folder') return '/offline/runtime'
+      if (route === 'local_model.import_runtime') return Promise.reject(new Error('bad runtime'))
+      return undefined
+    })
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    expect(await screen.findByText('settings.dependencies.localModels.notice.short.importFailed')).toBeVisible()
+  })
 })

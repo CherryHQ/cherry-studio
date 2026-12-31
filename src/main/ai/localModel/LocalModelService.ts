@@ -694,6 +694,23 @@ export class LocalModelService extends BaseService {
     return promise
   }
 
+  /** Imports the shared runtimes a bundle needs from a folder, for offline machines. */
+  async importRuntime(id: LocalModelBundleId, sourceDir: string): Promise<void> {
+    const bundle =
+      findBuiltinBundle(id) ??
+      localModelStorageService.getInstallation(id)?.bundle ??
+      localModelStorageService.getPendingInstallation(id)?.bundle
+    if (!bundle) throw new Error(`Unknown local model bundle: ${id}`)
+    for (const artifactId of new Set(requiredArtifacts(bundle.runtime))) {
+      if (runtimeArtifactManager.isReady(artifactId)) continue
+      await runtimeArtifactManager.import(artifactId, sourceDir)
+    }
+    // The disk is the whole truth now: a remembered download failure must stop masking the import,
+    // or the card keeps showing the download error over a runtime that is actually installed.
+    this.interruptions.delete(id)
+    this.refreshStatus(id)
+  }
+
   isDefaultModelReady(task: ModelTask): boolean {
     return this.isModelReady(DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK[task])
   }

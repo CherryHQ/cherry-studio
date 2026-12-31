@@ -5,6 +5,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { binaryArchitectures, currentArch } from '@main/utils/binaryArch'
 
 import { hashFileSha256, PARALLEL_RANGE_MIN_BYTES, resumablePartialBytesSync, writeFileAtomic } from './downloadEngine'
 import {
@@ -299,6 +300,45 @@ export async function installExtractedFiles(
     await fs.promises.rename(path.join(extractDir, file), path.join(installDir, file))
   }
   await recordFiles(artifact, platform, { signal })
+}
+
+/** Copies a user-supplied copy of one archive into place, for machines that cannot reach the
+ * download sources. `sourceDir` may be the archive folder itself or its parent (for example
+ * `Toolchain/onnxruntime`, which holds the platform subdirectory). */
+export async function importArchiveFiles(
+  artifact: SharedArtifact,
+  sourceDir: string,
+  archive: RuntimeArchive
+): Promise<void> {
+  const files = [...archive.supportFiles, archive.entryFile]
+  const sourceRoots = [sourceDir, path.join(sourceDir, archive.installSubdir)]
+  const sourceRoot = sourceRoots.find((root) => files.every((file) => fs.existsSync(path.join(root, file))))
+  if (!sourceRoot) {
+    const missing = files.filter((file) => !fs.existsSync(path.join(sourceDir, file)))
+    throw new Error(`${artifact.id}: missing ${missing.join(', ')} in ${sourceDir}`)
+  }
+
+  // Copy privately on the destination filesystem, then publish completed files by rename with the
+  // loadable entry last, matching the download path. A unique directory also keeps import cleanup
+  // separate from concurrent download staging.
+  const stagingRoot = artifactStagingDir(artifact)
+  await fs.promises.mkdir(stagingRoot, { recursive: true })
+  const stagingDir = await fs.promises.mkdtemp(path.join(stagingRoot, '.import-'))
+  try {
+    for (const file of files) {
+      await fs.promises.copyFile(path.join(sourceRoot, file), path.join(stagingDir, file))
+    }
+    // The download path trusts the tarball's checksum; an imported folder has no such proof, so the
+    // entry binary itself has to show it targets this machine before it earns an installation receipt.
+    const arch = currentArch()
+    if (!binaryArchitectures(path.join(stagingDir, archive.entryFile)).includes(arch)) {
+      throw new Error(`${artifact.id}: ${archive.entryFile} is not a native ${arch} binary for ${currentPlatformKey()}`)
+    }
+    await installExtractedFiles(artifact, stagingDir, archive)
+  } finally {
+    await fs.promises.rm(stagingDir, { recursive: true, force: true })
+  }
+  logger.info('shared runtime archive imported', { artifact: artifact.id, archive: archive.packageName })
 }
 
 export function artifactStagingDir(artifact: SharedArtifact): string {

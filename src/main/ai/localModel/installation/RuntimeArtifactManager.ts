@@ -17,6 +17,7 @@ import {
   platformFilesInstalled,
   restoreRuntimeFiles,
   remainingArchiveBytes,
+  importArchiveFiles,
   isArtifactInstalled,
   removeArtifact,
   sweepArtifactStaging
@@ -51,6 +52,7 @@ interface RuntimeArtifactState {
   reservations: number
   operation?:
     | ArtifactInstall
+    | { kind: 'import'; promise: Promise<void> }
     | { kind: 'sweep'; promise: Promise<RuntimeSweepResult> }
     | { kind: 'remove'; promise: Promise<void> }
 }
@@ -128,6 +130,24 @@ class RuntimeArtifactManager {
 
   hasDriftedReceipt(id: SharedArtifactId): boolean {
     return hasDriftedRuntimeReceipt(getSharedArtifact(id))
+  }
+
+  /** Installs every archive a bundle needs from a user-chosen folder, for offline machines. */
+  async import(id: SharedArtifactId, sourceDir: string, backend?: RuntimeAccelerator): Promise<void> {
+    const state = this.state(id)
+    if (state.operation) await state.operation.promise
+    const promise = this.run(state, async () => {
+      const artifact = getSharedArtifact(id)
+      const release = getRuntimeRelease(artifact)
+      if (!release) throw new Error(`Unsupported runtime: ${id}`)
+      const archives = [release.base, ...(backend ? (release.accelerators?.[backend] ?? []) : [])]
+      for (const archive of archives) {
+        if (platformFilesInstalled(artifact, archive)) continue
+        await importArchiveFiles(artifact, sourceDir, archive)
+      }
+    })
+    state.operation = { kind: 'import', promise }
+    await promise
   }
 
   async sweepAll(): Promise<SharedArtifactId[]> {
