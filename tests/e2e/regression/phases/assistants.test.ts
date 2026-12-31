@@ -25,6 +25,7 @@ import { expect, test } from '../fixture'
 import { sendChatMarker } from '../helpers/chat'
 import { selectVisibleModel } from '../helpers/models'
 import { openConversationListOptions, selectSidebarApp } from '../helpers/navigation'
+import { avatarPickerPopoverBounds } from '../scenarios/avatarPickerPopoverBounds'
 import { switchConversationModel } from '../scenarios/switchConversationModel'
 
 test(...caseDefinition('MP-22'), async ({ app, mainWindow }, testInfo) => {
@@ -962,4 +963,8 @@ test(...caseDefinition('MP-25'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-26'), async ({ app, mainWindow }, testInfo) => {
   await switchConversationModel(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-229'), async ({ app, mainWindow }, testInfo) => {
+  await avatarPickerPopoverBounds(app, mainWindow, testInfo)
 })
