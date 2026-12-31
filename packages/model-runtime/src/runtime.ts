@@ -131,7 +131,9 @@ export {
   type RuntimeFetchInit,
   type WireFetchPipelineOptions,
   withAuthStrategy,
-  withRequestMeta
+  withRequestMeta,
+  wrapWireFetchPipeline,
+  type WrapWireFetchPipelineOptions
 } from './runtime/fetchPipeline'
 export {
   buildProtocolTransformPlugins,
@@ -222,7 +224,9 @@ export { hasModelId, isV2Model, isV3Model } from './runtime/modelGuards'
 export {
   buildEndpointBaseURLs,
   buildPortableAiHubMixConfig,
+  buildPortableAzureConfig,
   buildPortableCherryinConfig,
+  buildPortableCommandCodeConfig,
   buildPortableCommonOptions,
   buildPortableDashScopeConfig,
   buildPortableDmxapiConfig,
@@ -239,7 +243,10 @@ export {
   IMAGE_EXTENSION_PRESETS,
   isOfficialAzureOpenAIBaseURL,
   mapCherryinEndpointType,
+  resolvePortableProviderConfig,
   resolveRoutedBaseUrl,
+  targetsCommandCodeProviderApi,
+  withCommandCodeSessionHeader,
   type PortableBaseConfig,
   type PortableBuilderContext,
   type PortableProviderConfig,

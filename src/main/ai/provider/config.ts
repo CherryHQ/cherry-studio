@@ -1,27 +1,18 @@
 import { application } from '@application'
 import { usesAnthropicMessagesSdk } from '@cherrystudio/model-runtime/route'
 import {
-  buildPortableAiHubMixConfig,
-  buildPortableCherryinConfig,
-  buildPortableCommonOptions,
-  buildPortableDashScopeConfig,
-  buildPortableDmxapiConfig,
   buildPortableGenericProviderConfig,
-  buildPortableNewApiConfig,
-  buildPortableOllamaConfig,
-  buildPortableOpenAICompatibleConfig,
-  buildPortableOpenCodeGoConfig,
-  buildPortableOpenResponsesConfig,
-  deriveImageBaseURL,
-  formatAzureBaseURL,
   formatPrivateKey,
   hasProviderConfig,
-  IMAGE_EXTENSION_PRESETS,
-  isOfficialAzureOpenAIBaseURL,
   type PortableBuilderContext,
+  resolvePortableProviderConfig,
   resolveRoutedBaseUrl,
-  type StringKeys
+  type StringKeys,
+  targetsCommandCodeProviderApi,
+  withCommandCodeSessionHeader,
+  wrapWireFetchPipeline
 } from '@cherrystudio/model-runtime/runtime'
+import { loggerService } from '@logger'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
 import { t } from '@main/i18n'
@@ -29,21 +20,13 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
-import { isGenerateImageModel } from '@shared/utils/model'
-import {
-  isAzureOpenAIProvider,
-  isOllamaProvider,
-  isSystemProvider,
-  matchesPreset,
-  resolveEndpointDialect
-} from '@shared/utils/provider'
+import { isSystemProvider, matchesPreset, resolveEndpointDialect } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { declaredUpstreamBodyLimit, upstreamBodyLimit } from '../messages/outboundMediaBudget'
@@ -53,11 +36,8 @@ import { customFetch } from '../utils/customFetch'
 import { withGzipRequestBody } from '../utils/gzipRequestBody'
 import { createPromptProgressFetch, type PromptProgressSink } from '../utils/promptProgressFetch'
 import { getBaseUrl, getExtraHeaders, getProviderAppHeaders, headersWithoutCredentials } from '../utils/provider'
-import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
 import { withRequestBodyLimitGuard } from '../utils/requestBodyLimitGuard'
 import { withResponsesSseNormalizer } from '../utils/responsesSseNormalizer'
-import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
-import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
 import {
@@ -70,17 +50,14 @@ import {
 import { getCodexClientVersion } from './codexClientVersion'
 import { codexWebSocketPool } from './codexWebSocket'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
-import { COMMAND_CODE_SESSION_HEADER } from './conversationHeader'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
-import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
-import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
-import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint, resolveWireModelId } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
-import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
+import { createLmStudioAnthropicFetch } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
-import { transformZhipuRequestBody } from './zhipuWebSearch'
+
+const wireFallbackLogger = loggerService.withContext('ReasoningParamFallback')
 
 type BuilderContext = PortableBuilderContext<StringKeys<AppProviderSettingsMap>> & {
   actualProvider: Provider
@@ -183,9 +160,7 @@ export async function resolveProviderAiSdkConfig(
   const { endpointType, baseUrl } = options?.resolvedEndpoint ?? resolveEffectiveEndpoint(provider, model)
 
   const aiSdkProviderId = appProviderIds[resolveAiSdkProviderId(provider, endpointType)]
-
   const { baseURL, endpoint } = resolveRoutedBaseUrl(baseUrl, provider, endpointType)
-  const imageExtensionPreset = IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
 
   const ctx: BuilderContext = {
     actualProvider: provider,
@@ -200,16 +175,11 @@ export async function resolveProviderAiSdkConfig(
     aiSdkProviderId
   }
 
-  const builders: ConfigBuilderEntry[] = [
+  // Desktop-host-specific builders (OAuth, IAM, local binaries, ComfyUI, LM Studio Anthropic).
+  // All portable providers delegate directly to `@cherrystudio/model-runtime/runtime`'s
+  // `resolvePortableProviderConfig()`.
+  const desktopHostBuilders: ConfigBuilderEntry[] = [
     { match: (p) => matchesPreset(p, SystemProviderIds.copilot), build: withProviderAuth('oauth', buildCopilotConfig) },
-    {
-      match: (p) => matchesPreset(p, SystemProviderIds.opencode),
-      build: withSelectedApiKey((c) => buildPortableOpenCodeGoConfig(c, configOptions) as ProviderConfig)
-    },
-    {
-      match: (p) => matchesPreset(p, SystemProviderIds.commandcode),
-      build: withSelectedApiKey(buildCommandCodeConfig)
-    },
     { match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID, build: withProviderAuth('oauth', buildCodexConfig) },
     { match: (p) => p.id === GROK_CLI_PROVIDER_ID, build: withProviderAuth('oauth', buildGrokCliConfig) },
     {
@@ -234,32 +204,7 @@ export async function resolveProviderAiSdkConfig(
         providerSettings: c.utilityTask ? { utilityTask: true } : {}
       }))
     },
-    {
-      match: (p) => isOllamaProvider(p),
-      build: withSelectedApiKey((c) => buildPortableOllamaConfig(c, configOptions))
-    },
     { match: (p) => matchesPreset(p, SystemProviderIds.comfyui), build: withSelectedApiKey(buildComfyuiConfig) },
-    { match: (p) => isAzureOpenAIProvider(p), build: withSelectedApiKey(buildAzureConfig) },
-    {
-      match: (p, id) => matchesPreset(p, SystemProviderIds.dashscope) && id === 'openai-compatible',
-      build: withSelectedApiKey((c) => buildPortableDashScopeConfig(c, configOptions))
-    },
-    {
-      match: (p, id) => id === 'openai-compatible' && (matchesPreset(p, 'zhipu') || matchesPreset(p, 'zai')),
-      build: withSelectedApiKey((c) => {
-        const config = buildPortableOpenAICompatibleConfig(c, configOptions)
-        config.providerSettings.transformRequestBody = transformZhipuRequestBody
-        return config
-      })
-    },
-    {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, SystemProviderIds.lmstudio),
-      build: withSelectedApiKey((c) => {
-        const config = buildPortableOpenAICompatibleConfig(c, configOptions)
-        config.providerSettings.transformRequestBody = transformLmStudioRequestBody
-        return config
-      })
-    },
     // LM Studio's Anthropic-compatible `/v1/messages` rejects requests without `max_tokens`.
     // Resolve the active context window from `/api/v1/models` and inject an 80% output budget.
     {
@@ -278,169 +223,59 @@ export async function resolveProviderAiSdkConfig(
         return config
       })
     },
-    {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'moonshot'),
-      build: withSelectedApiKey((c) => ({
-        providerId: 'moonshot',
-        endpoint: c.endpoint,
-        providerSettings: {
-          ...c.baseConfig,
-          ...buildPortableCommonOptions(c, configOptions),
-          includeUsage: resolveEndpointDialect(c.actualProvider, c.endpointType).streamOptions
-        }
-      }))
-    },
-    {
-      match: (p, id) => id === 'openai' && matchesPreset(p, SystemProviderIds.doubao),
-      build: withSelectedApiKey((c) => {
-        const config = buildPortableGenericProviderConfig(c, configOptions) as ProviderConfig
-        const settings = config.providerSettings as {
-          headers?: Record<string, string>
-          fetch?: typeof globalThis.fetch
-        }
-        if (application.get('PreferenceService').get('app.developer_mode.enabled')) {
-          settings.headers = { ...settings.headers, 'X-Fornax-Trace': 'true' }
-        }
-        settings.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-          const response = await customFetch(input, { ...init, body: stripArkUnsupportedIncludes(init?.body) })
-          return normalizeArkResponsesResponse(input, response)
-        }
-        return config
-      })
-    },
-    {
-      match: (p, id) => id === 'openai' && matchesPreset(p, SystemProviderIds.dashscope),
-      build: withSelectedApiKey((c) => {
-        const config = buildPortableGenericProviderConfig(c, configOptions) as ProviderConfig
-        if (isGenerateImageModel(c.model)) {
-          config.providerSettings = {
-            ...config.providerSettings,
-            imageBaseURL: deriveImageBaseURL(c.actualProvider)
-          }
-        }
-        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-          const body = appendDashScopeWebExtractor(init?.body)
-          return customFetch(input, {
-            ...init,
-            body: c.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? normalizeDashScopeResponsesCallIds(body) : body
-          })
-        }
-        return config
-      })
-    },
-    {
-      match: (_, id) =>
-        (id === 'openai-compatible' || imageExtensionPreset === SystemProviderIds.qwencloud) &&
-        isGenerateImageModel(model) &&
-        imageExtensionPreset !== undefined &&
-        (imageExtensionPreset !== SystemProviderIds.dmxapi || dmxapiUsesCustomTransport(model.apiModelId ?? model.id)),
-      build: withSelectedApiKey((c) => ({
-        providerId: imageExtensionPreset!,
-        endpoint: c.endpoint,
-        providerSettings: {
-          ...c.baseConfig,
-          ...(imageExtensionPreset === SystemProviderIds.qwencloud && {
-            imageBaseURL: deriveImageBaseURL(c.actualProvider)
-          }),
-          headers: { ...getProviderAppHeaders(c.actualProvider), ...getExtraHeaders(c.actualProvider) }
-        }
-      }))
-    },
-    {
-      match: (_, id) => id === 'open-responses',
-      build: withSelectedApiKey((c) => buildPortableOpenResponsesConfig(c, configOptions))
-    },
-    {
-      match: (p, id) =>
-        id === 'openai-compatible' &&
-        isGenerateImageModel(model) &&
-        matchesPreset(p, 'minimax') &&
-        !model.endpointTypes?.includes(ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION),
-      build: withSelectedApiKey((c) => ({
-        providerId: 'minimax',
-        endpoint: c.endpoint,
-        providerSettings: {
-          ...c.baseConfig,
-          headers: { ...getProviderAppHeaders(c.actualProvider), ...getExtraHeaders(c.actualProvider) }
-        }
-      }))
-    },
     { match: (_, id) => id === 'bedrock', build: buildBedrockConfig },
     {
       match: (_, id) => id === 'google-vertex' || id === 'google-vertex-anthropic',
       build: withProviderAuth('iam-gcp', buildVertexConfig)
-    },
-    {
-      match: (p) => matchesPreset(p, SystemProviderIds.cherryin),
-      build: withSelectedApiKey((c) => {
-        const config = buildPortableCherryinConfig(c, configOptions) as ProviderConfig
-        config.providerSettings.fetch = withGzipRequestBody(customFetch, {
-          shouldCompress: isOfficialCherryinRequest
-        })
-        return config
-      })
-    },
-    {
-      match: (_, id) => id === 'newapi',
-      build: withSelectedApiKey((c) => buildPortableNewApiConfig(c, configOptions))
-    },
-    {
-      match: (_, id) => id === 'aihubmix',
-      build: withSelectedApiKey((c) => buildPortableAiHubMixConfig(c, configOptions))
-    },
-    {
-      match: (_, id) => id === 'dmxapi',
-      build: withSelectedApiKey((c) => buildPortableDmxapiConfig(c, configOptions))
     }
   ]
 
-  const builder = builders.find((b) => b.match(provider, aiSdkProviderId))
-  let resolved: ResolvedProviderConfigBuild
-  if (builder) {
-    resolved = await builder.build(ctx)
-  } else if (hasProviderConfig(aiSdkProviderId) && aiSdkProviderId !== 'openai-compatible') {
-    resolved = await withSelectedApiKey((c) => buildPortableGenericProviderConfig(c, configOptions) as ProviderConfig)(
-      ctx
-    )
-  } else {
-    resolved = await withSelectedApiKey((c) => buildPortableOpenAICompatibleConfig(c, configOptions))(ctx)
-  }
+  const desktopBuilder = desktopHostBuilders.find((b) => b.match(provider, aiSdkProviderId))
+  const resolved: ResolvedProviderConfigBuild = desktopBuilder
+    ? await desktopBuilder.build(ctx)
+    : await withSelectedApiKey(
+        (c) =>
+          resolvePortableProviderConfig(c, {
+            ...configOptions,
+            baseFetch: customFetch,
+            enableDoubaoTrace:
+              aiSdkProviderId === 'openai' &&
+              matchesPreset(provider, SystemProviderIds.doubao) &&
+              Boolean(application.get('PreferenceService').get('app.developer_mode.enabled')),
+            wrapCherryinFetch: (base) => withGzipRequestBody(base, { shouldCompress: isOfficialCherryinRequest }),
+            hasRegisteredProvider: hasProviderConfig
+          }) as ProviderConfig
+      )(ctx)
 
   const config =
     !resolved.config.conversationHeader && targetsCommandCodeProviderApi(ctx.baseConfig.baseURL)
       ? withCommandCodeSessionHeader(resolved.config)
       : resolved.config
-  // Other adapters can silently finish empty streams after removing heartbeats.
-  const isOpenAICompatibleChat =
-    config.providerId === 'openai-compatible' &&
-    (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
-  const providerFetch = config.providerSettings.fetch ?? customFetch
-  // Keep prompt-progress inside reasoning fallback so dual rejections share one stripped retry.
-  const progressFetch =
-    isOpenAICompatibleChat && options?.promptProgressSink
-      ? createPromptProgressFetch(providerFetch, options.promptProgressSink, {
-          autoInject: !isSystemProvider(provider) || provider.authOptional === true
-        })
-      : providerFetch
-  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
-  const baseFetch = withReasoningParamFallback(progressFetch)
-  const isResponsesEndpoint =
-    endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
-    (config.providerId === 'aihubmix' &&
-      resolveAihubmixChatRoute(model.apiModelId ?? model.id).endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
-  const streamFetch = isOpenAICompatibleChat
-    ? withSseKeepaliveFilter(baseFetch)
-    : isResponsesEndpoint
-      ? withResponsesSseNormalizer(baseFetch)
-      : baseFetch
+
   const bodyLimit = usesAnthropicMessagesSdk(config.providerId, {
     endpointType,
     sdkConfig: { modelId: resolveWireModelId(model, endpointType) }
   })
     ? upstreamBodyLimit(provider)
     : declaredUpstreamBodyLimit(provider)
-  config.providerSettings.fetch =
-    bodyLimit !== undefined ? withRequestBodyLimitGuard(streamFetch, bodyLimit) : streamFetch
+
+  config.providerSettings.fetch = wrapWireFetchPipeline({
+    providerId: config.providerId,
+    modelId: model.apiModelId ?? model.id,
+    endpointType,
+    baseFetch: config.providerSettings.fetch ?? customFetch,
+    bodyLimitBytes: bodyLimit,
+    logger: wireFallbackLogger,
+    ...(options?.promptProgressSink
+      ? {
+          wrapPromptProgress: (base) =>
+            createPromptProgressFetch(base, options.promptProgressSink!, {
+              autoInject: !isSystemProvider(provider) || provider.authOptional === true
+            })
+        }
+      : {}),
+    wrapResponsesSse: withResponsesSseNormalizer
+  })
 
   return {
     config,
@@ -463,44 +298,6 @@ async function buildCopilotConfig(ctx: BuilderContext): Promise<ProviderConfig<'
       name: ctx.actualProvider.id
     }
   }
-}
-
-const COMMAND_CODE_PROVIDER_ORIGIN = 'https://api.commandcode.ai'
-const COMMAND_CODE_PROVIDER_PATH_RE = /^\/provider(?:\/|$)/
-
-/**
- * @quirk commandcode-custom-provider-session-header: Attach CommandCode-Session-Id when a custom provider targets https://api.commandcode.ai/provider/*
- * @why Command Code's Provider API rejects requests without CommandCode-Session-Id with HTTP 400 even when configured as a custom provider instead of the built-in preset
- * @revisit If Command Code drops the mandatory session header or custom providers gain dynamic per-conversation header templates
- */
-function targetsCommandCodeProviderApi(baseURL: string): boolean {
-  const parsed = URL.parse(baseURL)
-  return (
-    parsed !== null &&
-    parsed.origin === COMMAND_CODE_PROVIDER_ORIGIN &&
-    COMMAND_CODE_PROVIDER_PATH_RE.test(parsed.pathname)
-  )
-}
-
-function withCommandCodeSessionHeader(config: ProviderConfig): ProviderConfig {
-  const headers = (config.providerSettings as { headers?: Record<string, string | undefined> }).headers
-  const hasExplicitSession = Object.entries(headers ?? {}).some(
-    ([name, value]) =>
-      name.toLowerCase() === COMMAND_CODE_SESSION_HEADER.toLowerCase() &&
-      typeof value === 'string' &&
-      value.trim().length > 0
-  )
-  return hasExplicitSession ? config : { ...config, conversationHeader: COMMAND_CODE_SESSION_HEADER }
-}
-
-function buildCommandCodeConfig(ctx: BuilderContext): ProviderConfig {
-  const config =
-    ctx.aiSdkProviderId === 'open-responses'
-      ? buildPortableOpenResponsesConfig(ctx, configOptions)
-      : ctx.aiSdkProviderId === 'openai-compatible'
-        ? buildPortableOpenAICompatibleConfig(ctx, configOptions)
-        : (buildPortableGenericProviderConfig(ctx, configOptions) as ProviderConfig)
-  return withCommandCodeSessionHeader(config)
 }
 
 function buildCodexConfig(ctx: BuilderContext): ProviderConfig<'openai'> {
@@ -731,66 +528,4 @@ function buildVertexConfig(
       ...(creds && { googleCredentials: creds })
     }
   } as ProviderConfig<'google-vertex'>
-}
-
-function buildAzureConfig(
-  ctx: BuilderContext
-): ProviderConfig<'azure'> | ProviderConfig<'azure-anthropic'> | ProviderConfig<'azure-responses'> {
-  const modelId = ctx.model.apiModelId ?? ctx.model.id
-  const endpointType = ctx.endpointType
-
-  if (modelId.startsWith('claude') || endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) {
-    return {
-      providerId: 'azure-anthropic',
-      endpoint: ctx.endpoint,
-      providerSettings: {
-        ...ctx.baseConfig,
-        baseURL: formatAzureBaseURL(ctx.baseConfig.baseURL, true),
-        headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-      }
-    }
-  }
-
-  const apiVersion = ctx.actualProvider.settings?.apiVersion?.trim()
-  const isResponsesVariant = ctx.aiSdkProviderId === 'azure-responses'
-  const useDeploymentBasedUrls = Boolean(apiVersion && !isResponsesVariant)
-  const useCustomGatewayV1 = !isOfficialAzureOpenAIBaseURL(ctx.baseConfig.baseURL) && !useDeploymentBasedUrls
-
-  const providerSettings: AppProviderSettingsMap['azure'] & {
-    apiVersion?: string
-    useDeploymentBasedUrls?: boolean
-  } = {
-    ...ctx.baseConfig,
-    baseURL: formatAzureBaseURL(ctx.baseConfig.baseURL, false, useCustomGatewayV1),
-    headers: { ...getProviderAppHeaders(ctx.actualProvider), ...getExtraHeaders(ctx.actualProvider) }
-  }
-
-  if (apiVersion) {
-    providerSettings.apiVersion = apiVersion
-    if (useDeploymentBasedUrls) {
-      providerSettings.useDeploymentBasedUrls = true
-    }
-  }
-
-  if (useCustomGatewayV1) {
-    providerSettings.fetch = (input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input)
-      url.searchParams.set('api-version', apiVersion || 'v1')
-      return customFetch(url, init)
-    }
-  }
-
-  if (isResponsesVariant) {
-    return {
-      providerId: 'azure-responses',
-      endpoint: ctx.endpoint,
-      providerSettings
-    }
-  }
-
-  return {
-    providerId: 'azure',
-    endpoint: ctx.endpoint,
-    providerSettings
-  }
 }

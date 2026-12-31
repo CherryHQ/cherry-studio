@@ -1,6 +1,6 @@
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 
-import { ENDPOINT_TYPE } from '@cherrystudio/provider-registry'
+import { ENDPOINT_TYPE, type EndpointType } from '@cherrystudio/provider-registry'
 
 import { noopLogger, type RuntimeLogger } from '../host'
 import { resolveAihubmixChatRoute } from '../route/gatewayChatRouting'
@@ -195,6 +195,52 @@ export interface WireFetchPipelineOptions {
   readonly wrapPromptProgress?: (fetchFn: FetchFunction) => FetchFunction
 }
 
+export interface WrapWireFetchPipelineOptions {
+  readonly providerId: string
+  readonly modelId: string
+  readonly endpointType?: EndpointType
+  readonly baseFetch: FetchFunction
+  readonly bodyLimitBytes?: number
+  readonly logger?: RuntimeLogger
+  readonly wrapPromptProgress?: (fetchFn: FetchFunction) => FetchFunction
+  readonly wrapResponsesSse?: (fetchFn: FetchFunction) => FetchFunction
+}
+
+/**
+ * Wraps a provider fetch with the shared wire resilience stack:
+ * promptProgress -> reasoningParamFallback -> SSE keepalive/responses normalizer -> bodyLimitGuard.
+ */
+export function wrapWireFetchPipeline(options: WrapWireFetchPipelineOptions): FetchFunction {
+  const isOpenAICompatibleChat =
+    options.providerId === 'openai-compatible' &&
+    (options.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || options.endpointType === undefined)
+
+  let fetchFn = options.baseFetch
+
+  if (isOpenAICompatibleChat && options.wrapPromptProgress) {
+    fetchFn = options.wrapPromptProgress(fetchFn)
+  }
+
+  fetchFn = withReasoningParamFallback(fetchFn, options.logger ?? noopLogger)
+
+  const isResponsesEndpoint =
+    options.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    (options.providerId === 'aihubmix' &&
+      resolveAihubmixChatRoute(options.modelId).endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
+
+  if (isOpenAICompatibleChat) {
+    fetchFn = withSseKeepaliveFilter(fetchFn)
+  } else if (isResponsesEndpoint && options.wrapResponsesSse) {
+    fetchFn = options.wrapResponsesSse(fetchFn)
+  }
+
+  if (options.bodyLimitBytes !== undefined) {
+    fetchFn = withRequestBodyLimitGuard(fetchFn, options.bodyLimitBytes)
+  }
+
+  return fetchFn
+}
+
 /**
  * Assembles the deterministic wire fetch pipeline for a `ResolvedModelRoute`:
  * host middlewares -> RequestMeta -> AuthStrategy -> vendor transforms -> promptProgress
@@ -230,30 +276,14 @@ export function buildWireFetchPipeline(options: WireFetchPipelineOptions): Fetch
     }
   }
 
-  const isOpenAICompatibleChat =
-    route.adapterId === 'openai-compatible' &&
-    (route.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || route.endpointType === undefined)
-
-  if (isOpenAICompatibleChat && options.wrapPromptProgress) {
-    fetchFn = options.wrapPromptProgress(fetchFn)
-  }
-
-  fetchFn = withReasoningParamFallback(fetchFn, options.logger ?? noopLogger)
-
-  const isResponsesEndpoint =
-    route.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
-    (route.adapterId === 'aihubmix' &&
-      resolveAihubmixChatRoute(route.wireModelId).endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES)
-
-  if (isOpenAICompatibleChat) {
-    fetchFn = withSseKeepaliveFilter(fetchFn)
-  } else if (isResponsesEndpoint && options.wrapResponsesSse) {
-    fetchFn = options.wrapResponsesSse(fetchFn)
-  }
-
-  if (options.bodyLimitBytes !== undefined) {
-    fetchFn = withRequestBodyLimitGuard(fetchFn, options.bodyLimitBytes)
-  }
-
-  return fetchFn
+  return wrapWireFetchPipeline({
+    providerId: route.adapterId,
+    modelId: route.wireModelId,
+    endpointType: route.endpointType,
+    baseFetch: fetchFn,
+    bodyLimitBytes: options.bodyLimitBytes,
+    logger: options.logger,
+    wrapPromptProgress: options.wrapPromptProgress,
+    wrapResponsesSse: options.wrapResponsesSse
+  })
 }
