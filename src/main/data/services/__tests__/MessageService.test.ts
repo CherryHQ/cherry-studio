@@ -2734,6 +2734,20 @@ describe('MessageService', () => {
       expect(topic.activeNodeId).toBe(sibling.id)
     })
 
+    it('ignores a disabled provider on an inactive ungrouped reply', async () => {
+      await seedMultiModelTree()
+      dbh.db.update(messageTable).set({ siblingsGroupId: 0 }).run()
+      dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+      dbh.db
+        .update(userProviderTable)
+        .set({ isEnabled: false })
+        .where(eq(userProviderTable.providerId, 'provider-a'))
+        .run()
+
+      const sibling = messageService.createSibling('m-root', mainText('edited'))
+      expect(topicService.getById('topic-1').activeNodeId).toBe(sibling.id)
+    })
+
     it.each(['model', 'provider'])('keeps the active branch when a resend %s was deleted', async (removed) => {
       await seedMultiModelTree()
       dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
