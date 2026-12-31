@@ -59,11 +59,15 @@ export const EmojiPicker: FC<Props> = ({ value, onChange }) => {
           break
         case 'ArrowDown':
           event.preventDefault()
-          moveFocus(current < 0 ? 0 : Math.min(current + COLUMNS, last))
+          // Stay in the column: a vertical arrow at the last row must not jump sideways to the end.
+          if (current < 0) moveFocus(0)
+          else if (current + COLUMNS <= last) moveFocus(current + COLUMNS)
           break
         case 'ArrowUp':
           event.preventDefault()
-          moveFocus(current < 0 ? 0 : Math.max(current - COLUMNS, 0))
+          // Stay in the column: a vertical arrow at the first row must not jump sideways to the start.
+          if (current < 0) moveFocus(0)
+          else if (current - COLUMNS >= 0) moveFocus(current - COLUMNS)
           break
         case 'Home':
           event.preventDefault()
@@ -87,7 +91,7 @@ export const EmojiPicker: FC<Props> = ({ value, onChange }) => {
           type="button"
           variant="ghost"
           size="xs"
-          aria-haspopup="listbox"
+          aria-haspopup="dialog"
           aria-label={value}
           className={cn('h-6 gap-1 rounded-md px-1.5 text-xs', open && 'bg-accent text-accent-foreground')}>
           <span className="leading-none">{value}</span>
@@ -117,7 +121,7 @@ export const EmojiPicker: FC<Props> = ({ value, onChange }) => {
                 }}
                 className={cn(
                   'flex h-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent',
-                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:forced-colors:outline-2',
                   isSelected && 'bg-accent'
                 )}>
                 {emoji}
