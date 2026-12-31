@@ -112,6 +112,7 @@ vi.mock('@data/services/JobService', () => ({
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
+    getById: vi.fn((id: string) => ({ id, workspace: { type: 'system', path: `/tmp/${id}` } })),
     reuseOrCreatePlaceholderWithImpact: mocks.reuseOrCreate,
     deleteByIdsWithImpact: mocks.deleteByIds,
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
@@ -214,6 +215,7 @@ vi.mock('@application', () => ({
           archiveWorkspace: async () => {},
           restoreWorkspaces: (_workspaces: unknown[], activate: () => unknown) => activate(),
           reconcileWorkspace: async () => {},
+          ensureActiveSystemWorkspace: vi.fn(async () => undefined),
           purgeWorkspace: mocks.purgeSystemWorkspace
         }
       if (name === 'AgentSessionRuntimeService') return runtime
@@ -342,7 +344,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.purgeExpiredByIdsTx.mockReturnValue([])
     mocks.abortAndDrain.mockResolvedValue(undefined)
     mocks.reuseOrCreate.mockReturnValue({
-      session: { id: 'target' },
+      session: { id: 'target', workspace: { type: 'system', path: '/tmp/target' } },
       created: false,
       deletedDuplicateSessionIds: [],
       deliveryResults: []
@@ -1245,7 +1247,7 @@ describe('AgentSessionDeliveryService', () => {
 
   it('closes duplicate placeholder runtimes through the delivery owner', async () => {
     mocks.reuseOrCreate.mockReturnValue({
-      session: { id: 'retained' },
+      session: { id: 'retained', workspace: { type: 'system', path: '/tmp/retained' } },
       created: false,
       deletedDuplicateSessionIds: ['duplicate'],
       deliveryResults: []

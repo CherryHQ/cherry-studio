@@ -6,7 +6,15 @@ import { usePreferredExternalOpenTarget } from '@renderer/hooks/useExternalOpenT
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 
-export function AgentWorkspaceOpenShortcut({ workspacePath }: { workspacePath: string }) {
+import { openAgentSessionWorkspace } from './openAgentSessionWorkspace'
+
+export function AgentWorkspaceOpenShortcut({
+  workspacePath,
+  sessionId
+}: {
+  workspacePath: string
+  sessionId?: string
+}) {
   const { t } = useTranslation()
   const isActiveTab = useIsActiveTab()
   const { selectedTarget, openTarget } = usePreferredExternalOpenTarget(workspacePath, 'directory')
@@ -15,6 +23,10 @@ export function AgentWorkspaceOpenShortcut({ workspacePath }: { workspacePath: s
     'agent.workspace.open',
     async () => {
       if (!selectedTarget) return
+      if (sessionId) {
+        await openAgentSessionWorkspace({ sessionId, target: selectedTarget, fallbackPath: workspacePath, t })
+        return
+      }
       try {
         await openTarget(selectedTarget)
       } catch (error) {

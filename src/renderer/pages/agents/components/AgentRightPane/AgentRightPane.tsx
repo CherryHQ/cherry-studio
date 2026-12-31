@@ -3039,7 +3039,7 @@ function AgentDetailsScope({
               <ProfileDetailsExclusivity />
               <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
               {present && meta.conversationState === 'ready' && meta.sessionId && meta.workspacePath && (
-                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} />
+                <AgentWorkspaceOpenShortcut workspacePath={meta.workspacePath} sessionId={meta.sessionId} />
               )}
               {children}
             </AgentSessionPluginBridge>

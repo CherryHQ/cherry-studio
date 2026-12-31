@@ -12,7 +12,11 @@ import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
-import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import {
+  AgentLifecyclePausedError,
+  AgentSessionArchiveBusyError,
+  AgentSessionWorkspaceNotEmptyError
+} from '@main/ai/agents/AgentLifecycleService'
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
@@ -20,6 +24,7 @@ import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSuppor
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
+import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import {
   checkLocalAgent,
@@ -519,6 +524,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         application.get('AgentLifecycleService').setSessionWorkspace(sessionId, workspace)
       )
     } catch (error) {
+      if (error instanceof AgentSessionWorkspaceNotEmptyError)
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY, error.message)
       if (isDataApiResourceNotFoundError(error, 'Workspace'))
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
       if (isDataApiResourceNotFoundError(error, 'Session'))
@@ -528,6 +535,20 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)
       )
         throw new IpcError(error.code, error.message)
+      throw error
+    }
+  },
+  'ai.agent.session.workspace.open': async ({ sessionId, targetId }) => {
+    try {
+      await application.get('AgentLifecycleService').openSessionWorkspace(sessionId, targetId)
+    } catch (error) {
+      logger.warn('Failed to open agent session workspace', { sessionId, targetId, error })
+      if (isDataApiResourceNotFoundError(error, 'Session')) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+      }
+      if (isAgentSessionWorkspaceError(error) || error instanceof AgentLifecyclePausedError) {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_UNAVAILABLE, error.message)
+      }
       throw error
     }
   },

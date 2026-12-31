@@ -61,6 +61,7 @@ describe('WorkspaceEnvironmentService', () => {
     service = new WorkspaceEnvironmentService()
     risks = []
     MockApplicationUtils.setService('PluginRegistryService', registry)
+    MockApplicationUtils.setService('AiStreamManager', { isWriteQuiesced: false })
 
     provisioner = {
       id: 'copy',

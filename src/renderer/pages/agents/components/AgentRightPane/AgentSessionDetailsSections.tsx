@@ -48,6 +48,7 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import { openAgentSessionWorkspace } from './openAgentSessionWorkspace'
 import { OverviewSection } from './OverviewSection'
 import { getAutomationsIndicator, getAutomationsSummary, SessionAutomationsList } from './SessionAutomationsSection'
 import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
@@ -542,6 +543,11 @@ export function AgentSessionDetailsSections({
               <OpenTargetButton
                 targetPath={workspacePath}
                 pathKind="directory"
+                onOpen={
+                  sessionId
+                    ? (target) => openAgentSessionWorkspace({ sessionId, target, fallbackPath: workspacePath, t })
+                    : undefined
+                }
                 className="h-7 shrink-0"
                 menuAction="select"
                 primaryShortcut={<CommandShortcut command="agent.workspace.open" />}

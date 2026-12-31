@@ -72,7 +72,8 @@ const fake = vi.hoisted(() => ({
   },
   workspaceStorage: {
     restoreWorkspaces: async <T>(_workspaces: unknown[], commit: () => T) => commit(),
-    purgeWorkspace: async () => true
+    purgeWorkspace: async () => true,
+    hasSystemWorkspaceUserContentsSync: vi.fn(() => false)
   },
   jobManager: {
     suspendQueue: () => ({ dispose() {} }),
@@ -172,6 +173,7 @@ describe('remote agent session management (#30655)', () => {
     fake.busyTopics.clear()
     fake.busyRuntimeSessions.clear()
     fake.manager.isWriteQuiesced = false
+    fake.workspaceStorage.hasSystemWorkspaceUserContentsSync.mockReset().mockReturnValue(false)
     BaseService.resetInstances()
 
     lifecycle = new AgentLifecycleService()
@@ -454,6 +456,36 @@ describe('remote agent session management (#30655)', () => {
     })
     await expect(
       call('agent.sessions.setWorkspace', { sessionId, workspace: { kind: 'system' } })
+    ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
+  })
+
+  it('rejects agent.sessions.setWorkspace with CONFLICT when leaving a non-empty unshared system workspace', async () => {
+    const switched = await call('agent.sessions.setWorkspace', {
+      sessionId,
+      workspace: { kind: 'system' }
+    })
+    const systemWorkspaceId = switched.session.workspaceId
+    fake.workspaceStorage.hasSystemWorkspaceUserContentsSync.mockReturnValue(true)
+
+    await expect(
+      call('agent.sessions.setWorkspace', {
+        sessionId,
+        workspace: { kind: 'registered', id: 'nonexistent-workspace' }
+      })
+    ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
+
+    await expect(
+      call('agent.sessions.setWorkspace', {
+        sessionId,
+        workspace: { kind: 'registered', id: systemWorkspaceId }
+      })
+    ).rejects.toMatchObject({ data: { reason: 'NOT_FOUND' } })
+
+    await expect(
+      call('agent.sessions.setWorkspace', {
+        sessionId,
+        workspace: { kind: 'registered', id: secondWorkspaceId }
+      })
     ).rejects.toMatchObject({ data: { reason: 'CONFLICT' } })
   })
 

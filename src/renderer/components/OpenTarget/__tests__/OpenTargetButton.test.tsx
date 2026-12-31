@@ -183,6 +183,18 @@ describe('OpenTargetButton', () => {
 
     expect(toast.error).toHaveBeenCalledWith(`Failed to open ${workspacePath}: ${reason}`)
   })
+
+  it('delegates to onOpen instead of calling the default openTarget handler', async () => {
+    const user = userEvent.setup()
+    const onOpen = vi.fn().mockResolvedValue(undefined)
+
+    render(<OpenTargetButton targetPath="/tmp/system-ws" pathKind="directory" onOpen={onOpen} />)
+    await user.click(screen.getByRole('button', { name: 'Open in Visual Studio Code' }))
+
+    await waitFor(() => expect(onOpen).toHaveBeenCalledExactlyOnceWith(selectedTarget))
+    expect(mocks.openTarget).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
 })
 
 // Selection is a preference change; only the separate primary action launches the selected app.

@@ -2,7 +2,11 @@ import { application } from '@application'
 import type { AgentWorkspaceSelection, SessionManagementMethod } from '@cherrystudio/remote-protocol/agent'
 import { RemoteRpcError } from '@cherrystudio/remote-transport'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { AgentLifecyclePausedError, AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import {
+  AgentLifecyclePausedError,
+  AgentSessionArchiveBusyError,
+  AgentSessionWorkspaceNotEmptyError
+} from '@main/ai/agents/AgentLifecycleService'
 import { isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
@@ -41,6 +45,9 @@ function mapSessionManagementError(error: unknown): never {
   if (error instanceof RemoteRpcError) throw error
   if (error instanceof AgentSessionArchiveBusyError) {
     throw new RemoteRpcError('CONFLICT', 'Session has active work and cannot be deleted')
+  }
+  if (error instanceof AgentSessionWorkspaceNotEmptyError) {
+    throw new RemoteRpcError('CONFLICT', error.message)
   }
   if (error instanceof AgentLifecyclePausedError) {
     throw new RemoteRpcError('TARGET_UNAVAILABLE', error.message)

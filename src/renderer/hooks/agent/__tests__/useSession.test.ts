@@ -849,6 +849,33 @@ describe('useUpdateSession', () => {
     ])
   })
 
+  it('shows a localized toast when switching away from a non-empty system workspace is rejected', async () => {
+    mockIpcRequest.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_WORKSPACE_NOT_EMPTY, 'raw backend message')
+    )
+    const { result } = renderHook(() => useUpdateSession())
+    const updated = await act(async () =>
+      result.current.setSessionWorkspace('session-1', { type: 'user', workspaceId: 'workspace-1' })
+    )
+
+    expect(updated).toBeUndefined()
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'agent.session.update.error.failed',
+      description: 'agent.session.workspace_switch.non_empty_system_workspace'
+    })
+
+    mockIpcRequest.mockRejectedValueOnce(new Error('generic failure'))
+    const fallback = await act(async () =>
+      result.current.setSessionWorkspace('session-1', { type: 'user', workspaceId: 'workspace-1' })
+    )
+
+    expect(fallback).toBeUndefined()
+    expect(toast.error).toHaveBeenLastCalledWith({
+      title: 'agent.session.update.error.failed',
+      description: 'generic failure'
+    })
+  })
+
   it('does not show success toast when showSuccessToast is false', async () => {
     const mockResult = createSession({ id: 's1', agentId: 'a1', name: 'S', createdAt: '', updatedAt: '' })
     const mockTrigger = vi.fn().mockResolvedValue(mockResult)

@@ -56,7 +56,7 @@ export async function prepareAgentSessionWorkspaceDirectory(session: AgentSessio
   await assertAgentSessionWorkspaceDirectory(session.id, cwd)
 }
 
-async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
+export async function ensureSystemWorkspaceDirectory(cwd: string): Promise<void> {
   const root = path.resolve(application.getPath('feature.agents.system_workspaces'))
   const target = path.resolve(cwd)
   const relative = path.relative(root, target)

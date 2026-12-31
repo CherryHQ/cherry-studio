@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, openSync, realpathSync, unlinkSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
 import { readdir, readlink, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -14,9 +14,15 @@ import {
 } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { loggerService } from '@logger'
+import {
+  AgentSessionWorkspaceError,
+  assertAgentSessionWorkspaceDirectory,
+  ensureSystemWorkspaceDirectory
+} from '@main/ai/runtime/agentSessionWorkspace'
 import { newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { t } from '@main/i18n'
 import {
   createPathContainmentCheck,
   createPathOverlapCheck,
@@ -40,6 +46,7 @@ import * as storage from './agentWorkspaceStorage'
 import { createEmptyWorkspaceOnDisk, resolveGitExecutable } from './workspaceEmptyCreation'
 
 const logger = loggerService.withContext('AgentWorkspaceStorageService')
+const IGNORED_SYSTEM_WORKSPACE_METADATA = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini'])
 type Quiesce = (sessionId: string) => Promise<void>
 type Workspace = { id: string; path: string }
 type ArchiveRecord = Extract<storage.WorkspaceStorageRecord, { operation: 'archive' }>
@@ -281,7 +288,8 @@ export class AgentWorkspaceStorageService extends BaseService {
    */
   reserveWorkspaceStorage(
     paths: readonly string[],
-    ownerPaths: string | readonly string[] = []
+    ownerPaths: string | readonly string[] = [],
+    options?: { checkClaims?: boolean }
   ): ((() => void) & { contains: (candidate: string) => boolean }) | 'claimed' | 'in-use' | undefined {
     const managedRoot = application.getPath('feature.agents.system_workspaces')
     if (!existsSync(managedRoot)) return undefined
@@ -289,12 +297,15 @@ export class AgentWorkspaceStorageService extends BaseService {
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink())
       throw new Error('Workspace storage root must be a real directory')
     const root = realpathSync.native(managedRoot)
+    const checkClaims = options?.checkClaims !== false
     const owners = (typeof ownerPaths === 'string' ? [ownerPaths] : ownerPaths).map((owner) => path.resolve(owner))
-    const claims = agentWorkspaceService
-      .listStorageClaims()
-      .filter((row) => row.type !== AGENT_WORKSPACE_TYPE.SYSTEM || !owners.includes(path.resolve(row.path)))
+    const claims = checkClaims
+      ? agentWorkspaceService
+          .listStorageClaims()
+          .filter((row) => row.type !== AGENT_WORKSPACE_TYPE.SYSTEM || !owners.includes(path.resolve(row.path)))
+      : []
     const exactContains = createPathContainmentCheck(paths, new Map())
-    if (claims.some((row) => exactContains(row.path))) return 'claimed'
+    if (checkClaims && claims.some((row) => exactContains(row.path))) return 'claimed'
     const behaviors = new Map<string, PathNameBehavior>()
     for (const target of paths) {
       let current = path.resolve(managedRoot)
@@ -340,8 +351,10 @@ export class AgentWorkspaceStorageService extends BaseService {
       behaviors.set(path.resolve(path.dirname(target)), behavior)
     }
     const contains = createPathContainmentCheck(paths, behaviors)
-    for (const row of claims) {
-      if (contains(row.path)) return 'claimed'
+    if (checkClaims) {
+      for (const row of claims) {
+        if (contains(row.path)) return 'claimed'
+      }
     }
     const overlaps = createPathOverlapCheck(paths, behaviors)
     if (
@@ -360,6 +373,132 @@ export class AgentWorkspaceStorageService extends BaseService {
 
   workspaceStoragePaths(workspace: string): string[] {
     return ['', ...storage.WORKSPACE_STORAGE_SUFFIXES].map((suffix) => `${workspace}${suffix}`)
+  }
+
+  /** Ensures an active managed system workspace directory exists without colliding with storage recovery. */
+  async ensureActiveSystemWorkspace(workspace: Workspace): Promise<void> {
+    if (this.isRelocationBlocked(workspace.path)) {
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.relocation_pending', { path: workspace.path })
+      )
+    }
+    const root = path.resolve(application.getPath('feature.agents.system_workspaces'))
+    const target = path.resolve(workspace.path)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.outside_root', { path: workspace.path }))
+    }
+
+    const paths = this.workspaceStoragePaths(workspace.path)
+    let release: ReturnType<AgentWorkspaceStorageService['reserveWorkspaceStorage']>
+    try {
+      release = this.reserveWorkspaceStorage(paths, workspace.path, { checkClaims: false })
+    } catch (error) {
+      logger.warn('Failed to reserve system workspace storage', { workspace: workspace.path, error })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.inaccessible', { path: workspace.path }))
+    }
+    if (release === 'in-use') {
+      logger.warn('System workspace storage is currently in use', { workspace: workspace.path })
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.inaccessible', { path: workspace.path }),
+        true
+      )
+    }
+    if (typeof release === 'function') {
+      try {
+        let state: Awaited<ReturnType<AgentWorkspaceStorageService['inspect']>>
+        try {
+          state = await this.inspect(root, workspace)
+        } catch (error) {
+          logger.warn('Failed to inspect system workspace storage state', { workspace: workspace.path, error })
+          throw new AgentSessionWorkspaceError(
+            t('agent.session.workspace_status.inaccessible', { path: workspace.path })
+          )
+        }
+        // Creating an empty folder while archive/restore/pending artifacts exist breaks restore.
+        if (state?.record || state?.archive || state?.pending) {
+          logger.warn('Refusing to materialize system workspace with pending storage state', {
+            workspace: workspace.path,
+            hasRecord: Boolean(state.record),
+            hasArchive: state.archive,
+            hasPending: state.pending
+          })
+          throw new AgentSessionWorkspaceError(
+            t('agent.session.workspace_status.inaccessible', { path: workspace.path })
+          )
+        }
+        if (!state?.directory) {
+          await ensureSystemWorkspaceDirectory(workspace.path)
+        }
+        await assertAgentSessionWorkspaceDirectory(workspace.id, workspace.path)
+        return
+      } finally {
+        release()
+      }
+    }
+
+    if ([...this.reservations].some((reservation) => paths.some(reservation.overlaps))) {
+      throw new AgentSessionWorkspaceError(
+        t('agent.session.workspace_status.inaccessible', { path: workspace.path }),
+        true
+      )
+    }
+    await ensureSystemWorkspaceDirectory(workspace.path)
+    await assertAgentSessionWorkspaceDirectory(workspace.id, workspace.path)
+  }
+
+  /**
+   * Returns true when an unshared system workspace has user files or storage
+   * sidecars on disk. Fails closed on unexpected filesystem errors so orphan
+   * sweep never deletes files after a project switch.
+   */
+  hasSystemWorkspaceUserContentsSync(workspacePath: string): boolean {
+    for (const artifact of this.workspaceStoragePaths(workspacePath).slice(1)) {
+      try {
+        lstatSync(artifact)
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        logger.warn('Failed to inspect system workspace storage sidecar', { workspace: workspacePath, artifact, error })
+        return true
+      }
+    }
+    try {
+      const entries = readdirSync(workspacePath, { withFileTypes: true })
+      return entries.some((entry) => !IGNORED_SYSTEM_WORKSPACE_METADATA.has(entry.name) || !entry.isFile())
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      logger.warn('Failed to inspect system workspace directory contents', { workspace: workspacePath, error })
+      return true
+    }
+  }
+
+  /**
+   * Fast read-only lstat check for active system workspaces so startup
+   * reconciliation and orphan sweeps skip reserving/probing healthy directories.
+   */
+  async isHealthyActiveSystemWorkspace(workspacePath: string): Promise<boolean> {
+    if (this.isRelocationBlocked(workspacePath)) return false
+    const root = path.resolve(application.getPath('feature.agents.system_workspaces'))
+    const target = path.resolve(workspacePath)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false
+    try {
+      const rootStat = await storage.workspaceStat(root)
+      if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) return false
+      let current = root
+      for (const segment of relative.split(path.sep)) {
+        current = path.join(current, segment)
+        const segmentStat = await storage.workspaceStat(current)
+        if (!segmentStat || !segmentStat.isDirectory() || segmentStat.isSymbolicLink()) return false
+      }
+      for (const suffix of storage.WORKSPACE_STORAGE_SUFFIXES) {
+        if (await storage.workspaceStat(`${workspacePath}${suffix}`)) return false
+      }
+      return true
+    } catch {
+      return false
+    }
   }
 
   private async withSystemWorkspaceStorage<T>(workspace: string, operation: () => Promise<T>): Promise<T | undefined> {
