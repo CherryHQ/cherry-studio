@@ -7,23 +7,20 @@ on:
       - .github/workflows/plugin-schemas.yml
       - .github/workflows/plugin-release.yml
       - scripts/official-plugins/**
+      - "!scripts/official-plugins/trial*"
       - scripts/release/plugin-changesets.mjs
       - scripts/release/check-changesets.mjs
-      - plugins/**
       - packages/plugin-sdk/src/**
       - packages/plugin-sdk/package.json
       - packages/plugin-cli/**
       - packages/agent-plugin-format/**
-      - packages/ui/src/**
-      - vitest.config.ts
       - src/main/features/plugins/package/official/**
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
       - src/main/features/plugins/__tests__/officialTrust.test.ts
       - src/main/features/plugins/__tests__/officialDownload.test.ts
       - src/main/features/plugins/__tests__/officialFixture.ts
-      - package.json
-      - pnpm-lock.yaml
+      - src/main/features/plugins/__tests__/npmFixture.ts
 
 permissions:
   contents: read
