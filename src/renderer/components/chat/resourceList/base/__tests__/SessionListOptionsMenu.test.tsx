@@ -118,12 +118,32 @@ describe('SessionListOptionsMenu', () => {
     render(<SessionListOptionsMenu placement="right-panel" mode="time" hasAgentFilter />)
     await user.click(screen.getByRole('button', { name: 'List options' }))
     expect(screen.queryByRole('menuitem', { name: /^Group by/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Manage Agents' })).not.toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /^Sort by/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /^Filters/ })).toBeInTheDocument()
     await user.hover(screen.getByRole('menuitem', { name: /^Session display/ }))
     expect(await screen.findByRole('menuitemcheckbox', { name: 'Time' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitemcheckbox', { name: /Agent avatar/ })).not.toBeInTheDocument()
   })
+
+  it.each(['sidebar', 'agent-rail'] as const)(
+    'invokes Manage Agents as the final action in the %s menu',
+    async (placement) => {
+      const user = userEvent.setup()
+      testI18n.addResourceBundle('en-US', 'translation', enUS)
+      const onManageAgents = vi.fn()
+      render(
+        <SessionListOptionsMenu placement={placement} mode="agent" onChange={vi.fn()} onManageAgents={onManageAgents} />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'List options' }))
+      await user.keyboard('{End}')
+      expect(screen.getByRole('menuitem', { name: 'Manage Agents' })).toHaveFocus()
+      await user.keyboard('{Enter}')
+
+      expect(onManageAgents).toHaveBeenCalledOnce()
+    }
+  )
 
   it('bounds the Filters submenu and enables scrolling so Reset can be reached on short viewports', async () => {
     const user = userEvent.setup()

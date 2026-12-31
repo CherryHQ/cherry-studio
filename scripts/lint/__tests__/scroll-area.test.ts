@@ -132,6 +132,18 @@ describe('Native scroll boundaries', () => {
     expect(lint('<section className="[overflow-y:auto]" />')).toHaveLength(1)
   })
 
+  it('matches a baseline entry whatever order the classes are written in', () => {
+    const baselineFile = 'src/renderer/components/chat/messages/tools/shared/DeferredToolDetails.tsx'
+    // The baseline pins these classes sorted; the file writes them in a different order.
+    expect(
+      lint(
+        '<pre className="m-0 max-h-80 overflow-auto font-mono text-xs break-words whitespace-pre-wrap" />',
+        baselineFile
+      )
+    ).toEqual([])
+    expect(lint('<pre className="m-0 max-h-80 overflow-auto font-mono text-xs" />', baselineFile)).toHaveLength(1)
+  })
+
   it('follows inline styles and spreads', () => {
     expect(lint('const props = {style: {overflowY: "auto"}}; <div {...props} />')).toHaveLength(1)
     expect(lint('<ul style={{overflow: active ? "scroll" : "hidden"}} />')).toHaveLength(1)

@@ -136,7 +136,7 @@ describe('MessageMenuBar delete affordance', () => {
   it('places Detail before Save and shows only the reply time and recorded model', async () => {
     renderToolbar('assistant', getAgentDeleteDescription, false, 'context', 'full')
     fireEvent.contextMenu(screen.getByText('Message content'))
-    const details = screen.getByRole('menuitem', { name: 'Detail' })
+    const details = screen.getByRole('menuitem', { name: 'Details' })
     const items = screen.getAllByRole('menuitem')
     expect(items[items.indexOf(details) + 1]).toBe(screen.getByRole('menuitem', { name: 'Save' }))
     fireEvent.keyDown(details, { key: 'ArrowRight' })
@@ -155,7 +155,7 @@ describe('MessageMenuBar delete affordance', () => {
     renderToolbar('assistant', getAgentDeleteDescription, false, 'context', 'details-only')
     fireEvent.contextMenu(screen.getByText('Message content'))
     expect(screen.queryByRole('menuitem', { name: 'Copy' })).not.toBeInTheDocument()
-    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Detail' }), { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: 'Details' }), { key: 'ArrowRight' })
 
     expect(await screen.findByRole('menuitem', { name: 'Model · Recorded model' })).toBeInTheDocument()
   })

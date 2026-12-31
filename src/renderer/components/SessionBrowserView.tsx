@@ -93,7 +93,7 @@ export function SessionBrowserView({
       {props.header === undefined ? (
         <div
           data-right-pane-header
-          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-card px-2">
+          className="flex min-h-(--navbar-height) min-w-0 shrink-0 items-center gap-2 border-b-[0.5px] border-border bg-card px-2">
           <RightPaneTabs
             tabs={pages.map((page) => ({
               key: page.pageId,
@@ -151,7 +151,7 @@ export function SessionBrowserView({
       {executing && (
         <div
           role="status"
-          className="flex shrink-0 items-center gap-2 border-border border-b-[0.5px] px-3 py-1 text-muted-foreground text-xs">
+          className="flex shrink-0 items-center gap-2 border-b-[0.5px] border-border px-3 py-1 text-xs text-muted-foreground">
           <AgentAvatarGlyph avatar={props.agentAvatar} size={14} />
           <span className="min-w-0 flex-1 truncate">
             {t('terminal.agent_active')} · {title(executing)}

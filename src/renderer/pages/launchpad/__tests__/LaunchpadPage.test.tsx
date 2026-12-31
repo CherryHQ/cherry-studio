@@ -41,9 +41,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@cherrystudio/ui', async () => {
-  const { Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
+  const { Icon, Tooltip, Sortable, SearchInput, Separator, ScrollArea } =
     await vi.importActual<typeof UIModule>('@cherrystudio/ui')
   return {
+    Icon,
     Tooltip,
     Button: MockCherrystudioUI.Button,
     SearchInput,

@@ -358,18 +358,18 @@ const CatalogStatus = memo(function CatalogStatus({
       </span>
     )
   }
-  const notice = modelNotice(snapshot)
-  if (notice)
-    return (
-      <span className="text-muted-foreground">
-        {t(CARD_NOTICES[notice].shortKey, { size: formatFileSize(snapshot.keptBytes ?? 0) })}
-      </span>
-    )
   if (loaded || installed)
     return (
       <span className="inline-flex items-center gap-1 text-success-subtle-foreground">
         <Check className="size-3.5 shrink-0" />
         {t(loaded ? 'settings.dependencies.localModels.loaded' : 'settings.dependencies.localModels.status.ready')}
+      </span>
+    )
+  const notice = modelNotice(snapshot)
+  if (notice)
+    return (
+      <span className="text-muted-foreground">
+        {t(CARD_NOTICES[notice].shortKey, { size: formatFileSize(snapshot.keptBytes ?? 0) })}
       </span>
     )
   if (model.task !== 'llm')

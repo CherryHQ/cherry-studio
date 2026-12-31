@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-26-community-plugin-distribution.md) | 中文
 
+[独立插件开发工具](2026-12-31-plugin-authoring-and-publication.md)定义作者使用的 CLI 和格式版本 2 的入口清单。作者身份、审核后的版本锁定、下架和仅允许预览的准入策略仍由本文约定。
+
 ## 问题
 
 [官方插件平台提案](2026-12-18-official-plugin-distribution-and-server.md)定义了 `plugins/` 下经评审源码的第一方原生插件分发路径，但未给独立社区作者提供单独的发布、版本锁定与发现契约。要求所有社区插件都将源码合入宿主仓库会把独立发版耦合到桌面端发版；而若让社区包共用官方发布任务、命名空间或目录签名密钥，则会击穿第一方原生代码与第三方代码之间的信任边界。

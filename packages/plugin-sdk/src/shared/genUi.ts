@@ -2,6 +2,7 @@ import {
   type GenUiCatalog,
   genUiCatalog,
   type GenUiComponentName,
+  type GenUiFieldType,
   type GenUiInputProps
 } from '@cherrystudio/gen-ui-protocol'
 
@@ -25,6 +26,15 @@ type ButtonProps<Mode> = Omit<GenUiInputProps<'Button'>, 'actionRef' | 'message'
         : { message: string; actionRef?: never; onClick?: never })
   )
 
+type FieldValue<T> = T extends 'CheckboxGroup' ? string[] : string
+type Control<T, Mode> = Mode extends 'worker'
+  ? T extends GenUiFieldType
+    ? { value: FieldValue<T>; onChange: (value: FieldValue<T>) => void } | { value?: never; onChange?: never }
+    : T extends 'Button'
+      ? { disabled?: boolean }
+      : unknown
+  : unknown
+
 type Overrides<Children, Mode> = {
   Text: TextContent<'Text', 'text'> & TextLayout
   Badge: TextContent<'Badge', 'label'>
@@ -33,7 +43,8 @@ type Overrides<Children, Mode> = {
   Spacer: { children?: never }
 }
 
-type Props<T extends Name, Children, Mode> = (Kind<T> extends 'Stack' | 'Grid' ? { id?: string } : { id: string }) &
+type Props<T extends Name, Children, Mode> = Control<T, Mode> &
+  (Kind<T> extends 'Stack' | 'Grid' ? { id?: string } : { id: string }) &
   (T extends keyof Overrides<Children, Mode>
     ? Overrides<Children, Mode>[T]
     : GenUiInputProps<Kind<T>> &

@@ -48,6 +48,9 @@ sources:
   - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
   - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/toolApproval/toolGuards.ts
+  - src/main/ai/agents/builtin/builtinAgentCapabilities.ts
+  - src/main/ai/agents/builtin/builtinAgentGuardRules.ts
+  - src/main/data/services/AgentChannelService.ts
   - src/main/ai/toolApproval/dependencyGuard.ts
   - src/main/ai/toolApproval/userDataSqliteGuard.ts
   - src/main/ai/runtime/claudeCode/guardRules.ts
@@ -442,8 +445,7 @@ that an external client dispatched the exact arguments or executed only once.
 |---|---|---|
 | Claude Code | `claudeGate.ts` connects the SDK hook and permission callback to the same source resolution and decision. Concurrent callbacks with the same ID, caller, input and ask rule share one pending reply. | `mcpApproval.ts` checks the live source, mode, input and cancellation after consent. Each mounted MCP server checks and consumes the matching per-call grant through `request.params._meta['claudecode/toolUseId']` (server, tool, arguments and live policy recheck) before any `tools/call` handler runs. |
 | AI SDK Chat | `chatGate.ts` projects the tool settings into SDK registration and binds built-in tool execution directly. Main binds the final assistant message's answered calls to the continuation context, skipping spent approval IDs. | A manual call must match the approved SDK request and response, including the approval ID, call ID, tool and input. Execution consumes the answer once and records the approval ID in an in-process spent set (bounded to the 10,000 most recent IDs) so re-binding an unfinalized message cannot re-execute it within the same process; across restarts, normal terminal persistence transitions the tool part from approval-responded to output-available or output-error (a mid-execution crash before terminal persistence is outside this single-use bound). Unlike agent-session approvals (which latch mid-wait revocations through `watchMcpRevocation`), Chat approvals resume through stateless persisted continuations and check live server/tool availability at continuation execution time—disabling and re-enabling a source before the user answers does not permanently revoke the pending card. Script calls cannot manufacture a response. |
-| Local browser lease | ACP, Local Claude, Codex and Cursor supply the live mode to the same leased HTTP endpoint. Its `js` and `reset` calls use the shared decision and the same pending-reply checks as Claude. | The browser controller checks the lease, live turn, Agent, browser switch and read-only constraints. Ending the turn aborts a pending request. |
-| ACP redaction lease | Cherry uses the App component's live tool permissions and the session mode. Each settings patch needs a separate decision in Cherry. | The controller checks the session owner, active turn and enabled tool again after approval. Ending the turn or closing the lease cancels the wait. |
+| Local Session MCP Gateway (`cherry_studio`) | ACP, Local Claude, Codex and Cursor route enabled built-in domains, automation and external MCP through one leased HTTP endpoint with the live session mode; non-headless ACP sessions also mount `RedactionProvider` (omitted on Local Claude, Codex and Cursor), and non-Claude runtimes (or Claude fallback when native `--plugin-dir` mounting is unused) mount `SkillsProvider` while Claude normally mounts attached skills via its native `--plugin-dir` plugin strategy. Calls go through the shared `mcpApproval.ts` decision and pending-reply checks. | The gateway checks the lease, credential scope, live turn, Agent, `disabledTools`, browser switch/read-only constraints, and (on ACP) redaction policy again before dispatch. Ending the turn or closing the lease cancels pending requests. |
 
 A local MCP approval message records the user's decision. On approval it
 shows a settled decision even if the client reports execution in a separate
@@ -746,6 +748,34 @@ installs, edits, and role-level asks (Support's `support-bash` still blocks in P
 | Workspace path containment | `toolApproval/pathContainment.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
 | Shared or global dependency installs and managed dependency changes | `toolApproval/dependencyGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
 | User SQLite writes | `toolApproval/userDataSqliteGuard.ts` | `runtime/claudeCode/guardRules.ts` | `toolApproval/piToolGate.ts` |
+
+### Built-in Agents in channels
+
+`builtinAgentCapabilities.ts` declares which Cherry-owned tools each built-in Agent gets in a
+channel-linked session. Cherry Assistant and Cherry Support get the same five app tools there.
+Support also keeps the host file tools (`read_file`, `save_attachment`, `move_to_trash`). The
+Assistant does not get them, nor the tools that create or update Agents.
+
+Nobody can answer an approval during a channel turn. With the default choice for each tool, or with
+Auto Approve turned on for it, a call ends like this:
+
+| Tool | Default choice in Default, Accept Edits or Auto | Auto Approve on in the same modes | Full Access |
+|---|---|---|---|
+| `product_info`, `navigate` | Runs | Runs | Runs |
+| `diagnose`, `apply_setting` | Denied | Runs | Runs |
+| `prepare_diagnostic_report` | Denied | Denied | Denied |
+
+The first two rows are the ordinary MCP decision. Turning Auto Approve off for `product_info` or
+`navigate` denies them as well, outside Full Access. The last row comes from the
+`support-diagnostic-draft` rule in `builtinAgentGuardRules.ts`, because a channel cannot show the
+report for review. Plan mode denies all five, whatever the tool choices are. Auto Approve is stored
+per tool, not per Agent, so one choice covers both Agents and their desktop sessions.
+
+A channel turn uses the mode stored on the channel, or the Agent's mode when the channel stores
+none. `AgentChannelService` stores `default` (Ask Before Acting) in the same write that binds a
+channel to Cherry Assistant, if the channel has no mode or one the Assistant's runtime cannot run.
+Later edits that keep the Agent never apply it again, so choosing **Inherit from Agent** on a bound
+channel stays null. Channels of other Agents store no default.
 
 ### External autonomous CLI boundary
 

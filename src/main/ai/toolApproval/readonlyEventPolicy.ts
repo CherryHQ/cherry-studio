@@ -68,6 +68,9 @@ export const READONLY_EVENT_TURN_ALLOWED_CHERRY_TOOLS = new Set<string>([
   MCP_TASK_STATUS_TOOL_NAME,
   MCP_EVENTS_LIST_TOOL_NAME,
   'list_mcp_skills',
+  'list_skills',
+  'read_skill',
+  'read_skill_file',
   'search_skills',
   'product_info',
   READ_FILE_TOOL_NAME
