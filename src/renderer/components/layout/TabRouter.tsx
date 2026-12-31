@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { DialogPortalContainerProvider, PortalContainerProvider } from '@cherrystudio/ui'
 import { CommandFocusScope } from '@renderer/components/command'
@@ -7,6 +7,7 @@ import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity
 import { RouteErrorFallback } from '@renderer/components/layout/RouteErrorFallback'
 import { TabIdProvider } from '@renderer/components/layout/TabIdProvider'
 import { routeTree } from '@renderer/routeTree.gen'
+import { presentedRouteService } from '@renderer/services/PresentedRouteService'
 import type { AppRouter } from '@renderer/types/router'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
@@ -125,6 +126,7 @@ const TabRouteSlot = ({
 }: TabRouteSlotProps) => {
   const keepAliveRoutesRef = useRef(keepAliveRoutes)
   const isSlotSelectedRef = useRef(isSlotSelected)
+  const isActiveRef = useRef(isActive)
   const targetUrlRef = useRef(targetUrl)
   const onSlotUrlChangeRef = useRef(onSlotUrlChange)
   const onCrossSlotNavigateRef = useRef(onCrossSlotNavigate)
@@ -133,6 +135,9 @@ const TabRouteSlot = ({
   targetUrlRef.current = targetUrl
   onSlotUrlChangeRef.current = onSlotUrlChange
   onCrossSlotNavigateRef.current = onCrossSlotNavigate
+  useLayoutEffect(() => {
+    isActiveRef.current = isActive
+  }, [isActive])
 
   const replacementRef = useRef<{ from: string; to: string } | undefined>(undefined)
   // Each slot owns its router and replacement tracking for the same lifetime.
@@ -167,6 +172,7 @@ const TabRouteSlot = ({
   useEffect(() => {
     const syncResolvedState = () => {
       const nextHref = router.state.location.href
+      if (isActiveRef.current) presentedRouteService.recordPresentedRoute(nextHref)
       const replacement = replacementRef.current
       replacementRef.current = undefined
       setIsResolving(false)
@@ -190,6 +196,11 @@ const TabRouteSlot = ({
     }
     return unsubscribeResolved
   }, [router, targetUrl])
+
+  // Error toasts attribute a generic failure to the route the user is looking at.
+  useEffect(() => {
+    if (isActive) presentedRouteService.recordPresentedRoute(router.state.location.href)
+  }, [isActive, router])
 
   useEffect(() => {
     if (!isSlotSelected || !targetUrl) return

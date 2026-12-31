@@ -26,7 +26,11 @@ it.each(['paused', 'rejected'])('reports a %s submit without waiting for a strea
   const onError = vi.fn()
   const hook = renderHook(() => useStreamCommands('quick', onError))
   expect(await hook.result.current.sendMessage({ text: 'question' })).toBe(false)
-  expect(onError).toHaveBeenCalledWith(expect.any(Error))
+  // Dispatch failures have no stored error part, so the cause is the error itself.
+  const [error, cause, executionId] = onError.mock.calls[0]
+  expect(error).toBeInstanceOf(Error)
+  expect(cause).toBe(error)
+  expect(executionId).toBeUndefined()
   hook.unmount()
 })
 

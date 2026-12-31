@@ -203,6 +203,7 @@ describe('ReadTool rendering', () => {
     expect(container.querySelector('img')).toBeNull()
     expect(container.textContent).not.toContain('SECRET')
     expect(container.textContent).not.toContain('"type":"image"')
-    expect(screen.queryByRole('button')).toBeNull()
+    // A failed call keeps only its error Details action.
+    expect(screen.queryAllByRole('button')).toHaveLength(hasError ? 1 : 0)
   })
 })

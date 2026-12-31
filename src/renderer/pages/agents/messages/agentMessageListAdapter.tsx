@@ -562,6 +562,7 @@ export function useAgentMessageListProviderValue({
     deleteMessage,
     canDeleteMessage: canDeleteSelectedMessage,
     diagnosticReport,
+    errorSource: 'agent',
     getDoctorSubject,
     selectAllPagination
   })

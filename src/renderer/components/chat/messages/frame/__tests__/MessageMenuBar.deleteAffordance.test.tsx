@@ -133,7 +133,7 @@ function renderToolbar(
 }
 
 describe('MessageMenuBar delete affordance', () => {
-  it('places Detail before Save and shows only the reply time and recorded model', async () => {
+  it('places Details before Save and shows only the reply time and recorded model', async () => {
     renderToolbar('assistant', getAgentDeleteDescription, false, 'context', 'full')
     fireEvent.contextMenu(screen.getByText('Message content'))
     const details = screen.getByRole('menuitem', { name: 'Details' })

@@ -8,9 +8,16 @@ import {
   messageProjectionService,
   streamDispatchService
 } from '@renderer/services/aiTransport'
+import type { ExecutionId } from '@shared/ai/executionIdentity'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
 
-export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
+/**
+ * `cause` is the stored error part data when available, so provider status and body survive.
+ * `executionId` is the failed execution's model; absent when dispatch itself fails.
+ */
+export type StreamErrorHandler = (error: Error, cause: unknown, executionId?: ExecutionId) => void
+
+export function useStreamCommands(topicId: string, onError?: StreamErrorHandler) {
   const errorHandler = useLatest(onError)
   const owner = useMemo(() => ({ topicId }), [topicId])
   const currentOwner = useLatest(owner)
@@ -19,11 +26,12 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
       const result = await streamDispatchService.dispatch(topicId, request)
       if (currentOwner.current !== owner) return false
       if (!result.ok) {
-        errorHandler.current?.(result.error)
+        errorHandler.current?.(result.error, result.error)
         return false
       }
       if (result.ack.mode === 'blocked') {
-        errorHandler.current?.(new Error(getStreamBlockedMessage(result.ack)))
+        const blocked = new Error(getStreamBlockedMessage(result.ack))
+        errorHandler.current?.(blocked, blocked)
         return false
       }
       return true
@@ -73,7 +81,7 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   return useMemo(() => ({ sendMessage, regenerate, stop }), [sendMessage, regenerate, stop])
 }
 
-export function useProjectedStream(topicId: string, onError?: (error: Error) => void) {
+export function useProjectedStream(topicId: string, onError?: StreamErrorHandler) {
   const commands = useStreamCommands(topicId, onError)
   const errorHandler = useLatest(onError)
   const target = useMemo(() => ({ kind: 'topic' as const, topicId }), [topicId])
@@ -102,7 +110,7 @@ export function useProjectedStream(topicId: string, onError?: (error: Error) => 
       const part = message?.parts.find((item) => item.type === 'data-error')
       if (part?.type !== 'data-error') continue
       const failure = new Error(part.data.message ?? 'Stream error')
-      errorHandler.current?.(failure)
+      errorHandler.current?.(failure, part.data, execution.executionId)
     }
   }, [view, errorHandler])
 

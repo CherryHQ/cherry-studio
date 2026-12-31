@@ -1,12 +1,23 @@
 import { isEmpty } from 'es-toolkit/compat'
 import type { FC } from 'react'
-import React, { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Separator } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { useAssistant } from '@renderer/hooks/useAssistant'
 import { useDefaultModel } from '@renderer/hooks/useModel'
 import { useProjectedStream } from '@renderer/hooks/useStreamCommands'
@@ -22,6 +33,7 @@ import { getTextFromParts } from '@renderer/utils/message/partsHelpers'
 import { projectedReplies } from '@renderer/utils/message/projectedReplies'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
+import { type ExecutionId, getProviderModelId } from '@shared/ai/executionIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -32,6 +44,7 @@ import type { FeatureMenusRef } from './components/FeatureMenus'
 import FeatureMenus from './components/FeatureMenus'
 import Footer from './components/Footer'
 import InputBar from './components/InputBar'
+import { useQuickAssistantFailure } from './useQuickAssistantFailure'
 
 // Lazy boundaries (S6b): the chat/translate branches carry the heavy message
 // rendering chain (ChatMarkdown, CodeMirror, katex, mermaid). The default
@@ -73,6 +86,13 @@ export function finalizeReply(msg: CherryUIMessage): CherryUIMessage {
     return withCherryMeta({ ...part, state: 'done' }, patch)
   })
   return changed ? { ...msg, parts: newParts } : msg
+}
+
+// A reply Main synthesized before its first chunk has no metadata; its execution still names the dispatched model.
+function withExecutionModel(message: CherryUIMessage, executionId: string): CherryUIMessage {
+  const modelId = getProviderModelId(executionId as ExecutionId)
+  if (message.metadata?.modelId || !modelId) return message
+  return { ...message, metadata: { ...message.metadata, modelId } }
 }
 
 interface QuickAssistantViewProps {
@@ -141,16 +161,18 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   }, [clipboardText, requestClipboard, userInputText])
 
   const [isPreparing, setIsPreparing] = useState(false)
-  const [flowError, setFlowError] = useState<string | null>(null)
+  const { flowError, reportFlowError, clearFlowError, rememberSentModel, openReplyErrorDetail, syncReplyAttempts } =
+    useQuickAssistantFailure(currentModel)
 
   const [inputs, setInputs] = useState<{ topicId: string; messages: CherryUIMessage[] }>()
   const {
     projection,
     sendMessage,
     stop: stopChat
-  } = useProjectedStream(temporaryTopicId ?? '', (err) => {
+  } = useProjectedStream(temporaryTopicId ?? '', (_err, cause, executionId) => {
     setIsPreparing(false)
-    setFlowError(err.message)
+    // A failed execution already shows its error card in the reply; a second notice would repeat it.
+    if (!executionId) reportFlowError(cause)
   })
 
   // Local inputs and projected assistant messages share the existing message list.
@@ -244,23 +266,35 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       const saved = previous?.topicId === topicId ? previous.replies : undefined
       if ((saved?.get(event.message.id)?.attemptId ?? 0) >= event.attemptId) return previous
       const replies = new Map(saved)
-      replies.set(event.message.id, { attemptId: event.attemptId, message: finalizeReply(event.message) })
+      replies.set(event.message.id, {
+        attemptId: event.attemptId,
+        message: finalizeReply(withExecutionModel(event.message, executionId))
+      })
       return { topicId, replies }
     })
     handleExecutionFinish(executionId, event)
   })
 
-  const { allAssistants, activeMessageId } = useMemo(() => {
+  const { allAssistants, activeMessageId, replyAttempts } = useMemo(() => {
     const replies = new Map(transcript?.topicId === topicId ? transcript.replies : undefined)
     let activeMessageId: string | undefined
     for (const { execution, message } of projectedReplies(projection, activeExecutions)) {
       if (execution.attemptId <= clearedThrough || (replies.get(message.id)?.attemptId ?? 0) >= execution.attemptId)
         continue
-      replies.set(message.id, { attemptId: execution.attemptId, message })
+      replies.set(message.id, {
+        attemptId: execution.attemptId,
+        message: withExecutionModel(message, execution.executionId)
+      })
       if (execution.status === 'active') activeMessageId = message.id
     }
-    return { allAssistants: Array.from(replies.values(), ({ message }) => message), activeMessageId }
+    return {
+      allAssistants: Array.from(replies.values(), ({ message }) => message),
+      activeMessageId,
+      replyAttempts: new Map(Array.from(replies, ([id, { attemptId }]) => [id, attemptId]))
+    }
   }, [transcript, topicId, projection, activeExecutions, clearedThrough])
+
+  useLayoutEffect(() => syncReplyAttempts(replyAttempts), [replyAttempts, syncReplyAttempts])
 
   useEffect(() => {
     if (isPending) setIsPreparing(false)
@@ -322,9 +356,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
     setInputs(undefined)
     setTranscript(undefined)
     setClearedThrough(latestAttempt.current)
-    setFlowError(null)
+    clearFlowError()
     setIsPreparing(false)
-  }, [stopChat])
+  }, [clearFlowError, stopChat])
 
   const isLoading = isPreparing || isStreaming
   const isOutputted = messageItems.some((message) => message.role === 'assistant')
@@ -358,10 +392,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   useEffect(() => {
     if (route === 'home') {
       setRequestClipboard(null)
-      setFlowError(null)
+      clearFlowError()
       clear()
     }
-  }, [route, clear])
+  }, [route, clear, clearFlowError])
 
   const focusInput = useCallback(() => {
     inputRef.current?.focus()
@@ -408,8 +442,9 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
   const submitText = useCallback(
     async (text: string) => {
       if (!isTopicReady || !temporaryTopicId) return false
-      setFlowError(null)
+      clearFlowError()
       setIsPreparing(true)
+      rememberSentModel()
       const input: CherryUIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text }] }
       setInputs((previous) => ({
         topicId: temporaryTopicId,
@@ -428,7 +463,7 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       setRequestClipboard('')
       return true
     },
-    [currentModel, isAssistantMode, isTopicReady, sendMessage, temporaryTopicId]
+    [clearFlowError, currentModel, isAssistantMode, isTopicReady, rememberSentModel, sendMessage, temporaryTopicId]
   )
 
   const handleSendMessage = useCallback(
@@ -449,11 +484,11 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
       } catch (streamError) {
         const resolvedError = streamError instanceof Error ? streamError : new Error('An error occurred')
         setIsPreparing(false)
-        setFlowError(resolvedError.message)
+        reportFlowError(streamError)
         logger.error('Error fetching result:', resolvedError)
       }
     },
-    [clipboardText, isTopicReady, requestText, submitText, temporaryTopicId, userInputText]
+    [clipboardText, isTopicReady, reportFlowError, requestText, submitText, temporaryTopicId, userInputText]
   )
 
   const handlePause = useCallback(() => {
@@ -483,10 +518,10 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
 
     resetConversation()
     featureMenusRef.current?.resetSelectedIndex()
-    setFlowError(null)
+    clearFlowError()
     setRoute('home')
     setUserInputText('')
-  }, [windowControls, handlePause, isLoading, resetConversation, route])
+  }, [windowControls, handlePause, isLoading, resetConversation, route, clearFlowError])
 
   const handleCopy = useCallback(() => {
     if (!content) return
@@ -620,12 +655,25 @@ const QuickAssistantView: FC<QuickAssistantViewProps> = ({ draggable = false, wi
               messages={messageItems}
               partsByMessageId={partsByMessageId}
               sendMessage={submitText}
+              openErrorDetail={openReplyErrorDetail}
             />
           </Suspense>
           {flowError && (
-            <div className="mb-3 rounded border border-error-border bg-error-subtle px-3 py-2 text-[13px] break-all text-error-subtle-foreground">
-              {flowError}
-            </div>
+            <ErrorNotice
+              variant="inline"
+              className="mb-3"
+              title={flowError.message}
+              detail={
+                <ErrorDetailAction
+                  error={flowError.cause}
+                  message={flowError.message}
+                  source="quickAssistant"
+                  operation="quick_assistant.send"
+                  providerId={flowError.providerId}
+                  modelId={flowError.modelId}
+                />
+              }
+            />
           )}
 
           <Separator className="my-2.5" />

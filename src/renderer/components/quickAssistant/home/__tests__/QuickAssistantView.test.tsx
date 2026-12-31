@@ -3,7 +3,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type React from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import type * as MessageListItemModule from '@renderer/components/chat/messages/utils/messageListItem'
 import { ipcApi } from '@renderer/ipc'
+import { operationIncident, operationSubject } from '@renderer/services/AppErrorContextService'
+import type { AppErrorDetailRequest } from '@renderer/services/AppErrorDetailService'
 import type { VoiceTargetRegistration } from '@renderer/services/voice'
 import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import type { ExecutionFinishEvent, ExecutionContentUpdate } from '@renderer/types/message'
@@ -12,6 +15,7 @@ import type { ActiveExecution } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+import { doctorAgentKey, doctorAgentStateCacheKey, doctorScopeKey } from '@shared/utils/doctor'
 
 type TestModel = {
   id: `${string}::${string}`
@@ -25,6 +29,8 @@ const state = vi.hoisted(() => ({
   readClipboard: false,
   translate: vi.fn(),
   quickAssistantId: '',
+  chatWindowProps: undefined as { openErrorDetail?: (input: unknown) => unknown } | undefined,
+  providers: [] as Array<{ id: string; name: string }>,
   assistantLookup: {} as { assistant?: { id: string; name: string }; error?: Error },
   defaultModel: {
     id: 'cherryai::qwen',
@@ -44,7 +50,10 @@ const state = vi.hoisted(() => ({
   isPending: false,
   sendMessage: vi.fn(),
   listSend: undefined as ((text: string) => Promise<boolean>) | undefined,
+  listMessages: [] as CherryUIMessage[],
   stopChat: vi.fn(),
+  streamError: undefined as ((error: Error, cause: unknown, executionId?: string) => void) | undefined,
+  openDetail: vi.fn(),
   resetTemporaryTopic: vi.fn(),
   temporaryTopicId: 'temp-topic',
   bindVoiceTarget: vi.fn(),
@@ -70,14 +79,25 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useProjectedStream: (_topic: string, onError: (error: Error) => void) => ({
-    sendMessage: async (...args: unknown[]) => {
-      const accepted = await state.sendMessage(...args)
-      if (!accepted) onError(new Error('Missing model'))
-      return accepted
-    },
-    stop: state.stopChat
-  })
+  useProjectedStream: (_topicId: string, onError?: (error: Error, cause: unknown, executionId?: string) => void) => {
+    state.streamError = onError
+    return {
+      sendMessage: async (...args: unknown[]) => {
+        const accepted = await state.sendMessage(...args)
+        if (!accepted) {
+          const error = new Error('Missing model')
+          onError?.(error, error)
+        }
+        return accepted
+      },
+      stop: state.stopChat
+    }
+  }
+}))
+
+vi.mock('@renderer/services/appErrorDetailOpen', () => ({
+  openLoadedErrorDetail: (request: unknown) => state.openDetail(request),
+  showDetailOpenFailed: vi.fn()
 }))
 
 vi.mock('@data/hooks/usePreference', () => ({
@@ -102,6 +122,10 @@ vi.mock('@renderer/utils/platform', () => ({
   get isMac() {
     return state.isMac
   }
+}))
+
+vi.mock('@renderer/hooks/useProvider', () => ({
+  useProviders: () => ({ providers: state.providers })
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
@@ -156,16 +180,33 @@ vi.mock('@renderer/i18n/resolver', () => ({
 
 // Stub the message-list projection helper so this lightweight window (which only projects
 // messages) doesn't pull the whole message-rendering package into the test.
-vi.mock('@renderer/components/chat/messages/utils/messageListItem', () => ({
+vi.mock('@renderer/components/chat/messages/utils/messageListItem', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageListItemModule>()),
   toMessageListItem: (message: unknown) => message
 }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string>) =>
-      key === 'quickAssistant.input.placeholder.empty' ? `Ask ${options?.model ?? ''}` : key
+      key === 'quickAssistant.input.placeholder.empty'
+        ? `Ask ${options?.model ?? ''}`
+        : key === 'error.chat.provider_sign_in_required'
+          ? `Sign in to ${options?.provider} again`
+          : key
   })
 }))
+
+// Keeps the real reply list while exposing the actions the view hands it.
+vi.mock('../../chat/ChatWindow', async (importOriginal) => {
+  const actual = await importOriginal<{ default: React.ComponentType<any> }>()
+  const Actual = actual.default
+  return {
+    default: (props: any) => {
+      state.chatWindowProps = props
+      return <Actual {...props} />
+    }
+  }
+})
 
 vi.mock('../components/InputBar', () => ({
   default: ({
@@ -207,7 +248,14 @@ vi.mock('../components/FeatureMenus', () => ({
       setRoute: (route: 'chat' | 'translate' | 'summary' | 'explanation') => void
     }) => {
       if (ref) {
-        ref.current = { useFeature: onSendMessage, resetSelectedIndex: vi.fn() }
+        // Match FeatureMenus: the selected home action opens its route before sending.
+        ref.current = {
+          resetSelectedIndex: vi.fn(),
+          useFeature: () => {
+            setRoute('chat')
+            onSendMessage()
+          }
+        }
       }
       return (
         <div data-testid="feature-menus">
@@ -267,6 +315,7 @@ vi.mock('../../chat/components/Messages', () => ({
     sendMessage?: (text: string) => Promise<boolean>
   }) => {
     state.listSend = sendMessage
+    state.listMessages = messages
     return (
       <div data-testid="chat-window">
         {messages.map((message) => (
@@ -641,6 +690,272 @@ describe('QuickAssistantView', () => {
 
     expect(screen.queryByTestId('quick-input')).not.toBeInTheDocument()
     expect(state.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('shows a translated explanation when sending fails without an Error', async () => {
+    state.sendMessage.mockImplementation(() => {
+      throw 'socket down'
+    })
+    render(<QuickAssistantView draggable={false} />)
+
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    // Sending resolves asynchronously, so the failure card appears after the rejected send settles.
+    expect(await screen.findByText('error.diagnosis.unknown')).toBeInTheDocument()
+    expect(screen.queryByText('socket down')).not.toBeInTheDocument()
+  })
+
+  it('shows a localized summary for a thrown send failure and keeps its raw text in Details', async () => {
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => {
+      throw new Error('unmapped quick failure')
+    })
+    render(<QuickAssistantView draggable={false} />)
+
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    // Sending resolves asynchronously, so the failure card appears after the rejected send settles.
+    expect(await screen.findByText('error.diagnosis.unknown')).toBeInTheDocument()
+    expect(screen.queryByText('unmapped quick failure')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].error).toMatchObject({ message: 'unmapped quick failure' })
+  })
+
+  it('names the provider that must sign in again instead of leaving the placeholder', async () => {
+    state.providers = [{ id: 'my-oauth', name: 'My OAuth' }]
+    state.sendMessage.mockImplementation(() => {
+      throw Object.assign(new Error('sign in required'), {
+        i18nKey: 'chat.provider_sign_in_required',
+        providerId: 'my-oauth'
+      })
+    })
+    render(<QuickAssistantView draggable={false} />)
+
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    expect(await screen.findByText('Sign in to My OAuth again')).toBeInTheDocument()
+    expect(screen.queryByText(/\{\{provider\}\}/)).not.toBeInTheDocument()
+    state.providers = []
+  })
+
+  // Doctor needs the failed model and the provider status to diagnose a stream failure.
+  it('opens stream failure details with the provider status and the failed model', async () => {
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => undefined)
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    act(() => {
+      state.streamError?.(new Error('Service Unavailable'), {
+        name: 'AI_APICallError',
+        message: 'Service Unavailable',
+        stack: 'stored stack',
+        statusCode: 503,
+        responseBody: 'overloaded'
+      })
+    })
+    expect(screen.getByText('error.diagnosis.server')).toBeInTheDocument()
+    expect(screen.queryByText('Service Unavailable')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].error).toMatchObject({ message: 'Service Unavailable' })
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
+      providerId: 'anthropic',
+      modelId: 'claude-sonnet',
+      statusCode: 503,
+      stack: 'stored stack'
+    })
+  })
+
+  it('attributes a stream failure to the model it was sent with after the quick model changes', async () => {
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => undefined)
+    const view = render(<QuickAssistantView draggable={false} />)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    state.quickModel = { id: 'openai::gpt-b', modelId: 'gpt-b', name: 'GPT B', providerId: 'openai', group: 'OpenAI' }
+    view.rerender(<QuickAssistantView draggable={false} />)
+    act(() => {
+      state.streamError?.(new Error('Service Unavailable'), { message: 'Service Unavailable', statusCode: 503 })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
+      providerId: 'anthropic',
+      modelId: 'claude-sonnet'
+    })
+  })
+
+  // The reply already shows the failed execution; Details must name the model main dispatched to.
+  it('leaves a failed execution to its reply card and opens it with the dispatched model', async () => {
+    state.quickAssistantId = 'helper'
+    state.assistantLookup = { assistant: { id: 'helper', name: 'Helper' } }
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => undefined)
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    act(() => {
+      state.streamError?.(
+        new Error('Service Unavailable'),
+        { message: 'Service Unavailable', statusCode: 503 },
+        'openai::gpt-a'
+      )
+    })
+    expect(screen.queryByText('error.diagnosis.server')).not.toBeInTheDocument()
+    await waitFor(() => expect(state.chatWindowProps?.openErrorDetail).toBeTypeOf('function'))
+
+    act(() => {
+      void state.chatWindowProps?.openErrorDetail?.({
+        message: { id: 'reply-1', role: 'assistant', topicId: 'temp-topic', modelId: 'openai::gpt-a', status: 'error' },
+        partId: 'reply-1-error',
+        error: { name: 'AI_APICallError', message: 'Service Unavailable', stack: null, statusCode: 503 },
+        localizedErrorMessage: 'error.notice.server.title'
+      })
+    })
+
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
+      source: 'quickAssistant',
+      operation: 'quick_assistant.send',
+      providerId: 'openai',
+      modelId: 'gpt-a',
+      recordId: 'reply-1'
+    })
+  })
+
+  it('attributes a reply that failed before its first chunk to the dispatched model', async () => {
+    // The assistant's model is still resolving at send time, so the send-time snapshot is empty.
+    state.quickAssistantId = 'helper'
+    state.assistantLookup = { assistant: { id: 'helper', name: 'Helper' } }
+    state.openDetail.mockClear()
+    state.sendMessage.mockImplementation(() => undefined)
+    render(<QuickAssistantView draggable={false} />)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'hello' } })
+    fireEvent.keyDown(screen.getByTestId('quick-input'), { code: 'Enter', key: 'Enter' })
+
+    const error = { name: 'AI_APICallError', message: 'Service Unavailable', stack: null, statusCode: 503 }
+    act(() => {
+      state.overlayOnFinish?.('openai::gpt-a', {
+        attemptId: 1,
+        isAbort: false,
+        isError: true,
+        message: { id: 'reply-1', role: 'assistant', parts: [{ type: 'data-error', data: error }] }
+      })
+    })
+    await waitFor(() => expect(state.listMessages.some((message) => message.id === 'reply-1')).toBe(true))
+    const { toMessageListItem } = await vi.importActual<typeof MessageListItemModule>(
+      '@renderer/components/chat/messages/utils/messageListItem'
+    )
+    const reply = toMessageListItem(
+      state.listMessages.find((message) => message.id === 'reply-1')!,
+      {
+        assistantId: 'helper',
+        topicId: 'temp-topic'
+      }
+    )
+
+    act(() => {
+      void state.chatWindowProps?.openErrorDetail?.({ message: reply, partId: 'reply-1-error', error })
+    })
+
+    await waitFor(() => expect(state.openDetail).toHaveBeenCalled())
+    expect(state.openDetail.mock.calls.at(-1)?.[0].context).toMatchObject({
+      providerId: 'openai',
+      modelId: 'gpt-a',
+      recordId: 'reply-1'
+    })
+  })
+
+  describe('reopening a failed reply', () => {
+    const rateLimited = { name: 'AI_APICallError', message: 'Too Many Requests', stack: null, statusCode: 429 }
+
+    function finishWithErrors(attemptId: number, errors = [rateLimited]) {
+      act(() => {
+        state.overlayOnFinish?.('openai::gpt-a', {
+          attemptId,
+          isAbort: false,
+          isError: true,
+          message: { id: 'reply-1', role: 'assistant', parts: errors.map((data) => ({ type: 'data-error', data })) }
+        })
+      })
+    }
+
+    async function openDetails(partId = 'reply-1-part-0', localizedErrorMessage = 'Too many requests') {
+      const { toMessageListItem } = await vi.importActual<typeof MessageListItemModule>(
+        '@renderer/components/chat/messages/utils/messageListItem'
+      )
+      const reply = toMessageListItem(
+        state.listMessages.find((message) => message.id === 'reply-1')!,
+        {
+          topicId: 'temp-topic'
+        }
+      )
+      state.openDetail.mockClear()
+      // A remounted card normalizes the error again, so every opening hands over a fresh object.
+      act(() => {
+        void state.chatWindowProps?.openErrorDetail?.({
+          message: reply,
+          partId,
+          error: { ...rateLimited },
+          localizedErrorMessage
+        })
+      })
+      await waitFor(() => expect(state.openDetail).toHaveBeenCalledTimes(1))
+      return state.openDetail.mock.calls[0][0] as AppErrorDetailRequest
+    }
+
+    /** Where a Doctor analysis of this occurrence is cached and later looked up for a report. */
+    const analysisKey = ({ context }: AppErrorDetailRequest) =>
+      doctorAgentStateCacheKey(doctorAgentKey(doctorScopeKey(operationSubject(context)), operationIncident(context)))
+
+    beforeEach(async () => {
+      render(<QuickAssistantView draggable={false} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+      finishWithErrors(1)
+      await waitFor(() => expect(state.listMessages.some((message) => message.id === 'reply-1')).toBe(true))
+    })
+
+    it('keeps its occurrence, so an earlier analysis is still found', async () => {
+      const first = await openDetails()
+      const reopened = await openDetails()
+
+      expect(reopened.context).toEqual(first.context)
+      expect(analysisKey(reopened)).toBe(analysisKey(first))
+    })
+
+    it('shows the current summary while keeping the occurrence', async () => {
+      const first = await openDetails()
+      const reopened = await openDetails('reply-1-part-0', '请求过于频繁')
+
+      expect(reopened.localizedErrorMessage).toBe('请求过于频繁')
+      expect(reopened.context.id).toBe(first.context.id)
+    })
+
+    it('gives a new attempt with the same failure its own occurrence', async () => {
+      const first = await openDetails()
+      finishWithErrors(2)
+
+      expect((await openDetails()).context.id).not.toBe(first.context.id)
+    })
+
+    it('gives each failed part its own occurrence', async () => {
+      finishWithErrors(2, [rateLimited, rateLimited])
+      const first = await openDetails('reply-1-part-0')
+      const second = await openDetails('reply-1-part-1')
+
+      expect(second.context.id).not.toBe(first.context.id)
+      expect((await openDetails('reply-1-part-0')).context.id).toBe(first.context.id)
+    })
   })
 
   it('keeps typed input out of the clipboard preview', () => {
