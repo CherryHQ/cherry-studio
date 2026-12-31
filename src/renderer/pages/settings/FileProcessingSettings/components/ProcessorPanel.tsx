@@ -296,19 +296,22 @@ export function ProcessorPanel({
     [onSetLanguageOptions, persist, processor.id]
   )
 
-  const handleResetOptions = useCallback(() => {
-    const processorId = processor.id
-    void ConfirmActionPopup.show({
-      title: t('settings.tool.file_processing.reset_options'),
-      content: t('settings.tool.file_processing.reset_options_confirm'),
-      okText: t('common.reset'),
-      cancelText: t('common.cancel'),
-      danger: true,
-      action: async () => {
-        await onResetOptions(processorId)
-      }
-    })
-  }, [onResetOptions, processor.id, t])
+  const handleResetOptions = useMemo(
+    () => () => {
+      const processorId = processor.id
+      void ConfirmActionPopup.show({
+        title: t('settings.tool.file_processing.reset_options'),
+        content: t('settings.tool.file_processing.reset_options_confirm'),
+        okText: t('common.reset'),
+        cancelText: t('common.cancel'),
+        danger: true,
+        action: async () => {
+          await onResetOptions(processorId)
+        }
+      })
+    },
+    [onResetOptions, processor.id, t]
+  )
 
   return (
     <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
