@@ -72,7 +72,7 @@ function WorkflowBody({ input, output }: ToolRendererProps<typeof AgentToolsType
                 size="icon-sm"
                 aria-label={copied ? t('common.copied') : t('common.copy')}
                 onClick={copyScript}>
-                {copied ? <Check size={14} className="text-primary" /> : <CopyIcon size={14} />}
+                {copied ? <Check size={14} className="lucide-custom text-success" /> : <CopyIcon size={14} />}
               </Button>
             ) : null}
           </div>
