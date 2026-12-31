@@ -103,6 +103,7 @@ export const syncModelScopeServers = async (token: string): Promise<ModelScopeSy
           env: {},
           isActive: true,
           provider: 'ModelScope',
+          installSource: 'manual',
           providerUrl: `${MODELSCOPE_HOST}/mcp/servers/${server.id}`,
           logoUrl: server.logo_url || '',
           tags: server.tags || []

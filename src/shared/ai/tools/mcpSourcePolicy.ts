@@ -39,7 +39,24 @@ function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled'
 }
 
 export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return hasRestriction(server, tool, 'enabled')
+  if (hasRestriction(server, tool, 'enabled')) return true
+  if (server.installSource !== 'builtin' || server.name !== BuiltinMcpServerNames.famulor) return false
+  if (famulorReadOnlyTools.has(tool.name)) return false
+  // Famulor exposes hundreds of write tools. Approval-gated tools are always sent
+  // inline, so only expose the ones the user explicitly selected in MCP Settings.
+  const settings = server.toolSettings
+  const legacy = buildFunctionCallToolName(server.name, tool.name)
+  const enabled =
+    (tool.id ? settings?.[tool.id]?.enabled : undefined) ??
+    settings?.[tool.name]?.enabled ??
+    settings?.[legacy]?.enabled
+  if (enabled !== undefined) return !enabled
+  // Preserve an earlier explicit choice to auto-approve this specific tool.
+  const autoApprove =
+    (tool.id ? settings?.[tool.id]?.autoApprove : undefined) ??
+    settings?.[tool.name]?.autoApprove ??
+    settings?.[legacy]?.autoApprove
+  return autoApprove !== true
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {

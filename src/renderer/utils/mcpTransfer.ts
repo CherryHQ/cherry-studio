@@ -10,7 +10,10 @@ export function isExportableMcpServer(server: McpServer): boolean {
     server.installSource !== 'builtin' &&
     server.installSource !== 'plugin' &&
     !server.sourcePluginId &&
-    (USER_INSTALL_SOURCES.has(server.installSource) || !isBuiltinMcpServerName(server.name))
+    (USER_INSTALL_SOURCES.has(server.installSource) ||
+      !isBuiltinMcpServerName(server.name) ||
+      // Older ModelScope installs did not record an install source.
+      (server.provider === 'ModelScope' && (server.type === 'streamableHttp' || server.type === 'sse')))
   )
 }
 

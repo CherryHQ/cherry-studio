@@ -125,6 +125,18 @@ describe('MCP export transfer', () => {
     expect(message).not.toContain('not a builtin MCP server')
   })
 
+  it('preserves legacy ModelScope servers renamed to a builtin name', () => {
+    const legacy = server('@cherry/famulor', {
+      type: 'streamableHttp',
+      baseUrl: 'https://example.org/mcp',
+      provider: 'ModelScope'
+    })
+    expect(isExportableMcpServer(legacy)).toBe(true)
+    expect(isExportableMcpServer({ ...legacy, installSource: 'builtin' })).toBe(false)
+    expect(isExportableMcpServer({ ...legacy, type: 'inMemory' })).toBe(false)
+    expect(isExportableMcpServer({ ...legacy, provider: 'Famulor' })).toBe(false)
+  })
+
   it('preserves importable configuration and credentials without leaking database or trust fields', () => {
     const content = serializeMcpServersForExport([
       server(' 本地工具 ', {

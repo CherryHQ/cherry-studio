@@ -149,7 +149,9 @@ describe('PRESET_MCP_SERVERS', () => {
       'cancel_addon_subscription',
       'ask_milian'
     ]) {
-      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: false, approval: 'prompt' })
+      const selected = { ...installed, toolSettings: { ...installed.toolSettings, [tool]: { enabled: true } } }
+      expect(resolveMcpSourceToolAccess(selected, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
     }
     for (const tool of ['list_assistants', 'get_assistant', 'list_calls', 'get_call', 'get_balance']) {
       expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
@@ -168,8 +170,18 @@ describe('PRESET_MCP_SERVERS', () => {
       'run_custom_payment_action',
       'future_famulor_tool'
     ]) {
-      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: false, approval: 'prompt' })
+      const selected = { ...installed, toolSettings: { ...installed.toolSettings, [tool]: { enabled: true } } }
+      expect(resolveMcpSourceToolAccess(selected, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
     }
+    const disabled = {
+      ...installed,
+      toolSettings: {
+        ...installed.toolSettings,
+        make_call: { enabled: false, autoApprove: true }
+      }
+    }
+    expect(resolveMcpSourceToolAccess(disabled, { name: 'make_call' }).enabled).toBe(false)
     expect(resolveMcpSourceToolAccess(installed, { name: 'list_platform_users' })).toEqual({
       enabled: true,
       approval: 'auto'
