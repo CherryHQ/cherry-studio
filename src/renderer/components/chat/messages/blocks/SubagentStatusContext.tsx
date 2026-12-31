@@ -6,6 +6,7 @@ import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
 import { messagePartsAt, type MessagePartRows, PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
 import type { ToolStatus } from '../tools/shared/GenericTools'
@@ -52,6 +53,14 @@ function isSubagentLifecyclePart(part: CherryMessagePart): boolean {
       : partType.slice(5)
   const trimmedName = rawName.trim()
   return trimmedName === 'Agent' || trimmedName === 'Task'
+}
+
+function didSubagentStopTakeEffect(output: unknown): boolean {
+  if (!isPlainRecord(output)) return true
+  if (output.isError === true) return false
+  if (output.stopped === false) return false
+  if (isPlainRecord(output.details) && output.details.stopped === false) return false
+  return true
 }
 
 export const SubagentStatusContext = createContext<TaskStatusLookup>(() => undefined)
@@ -147,8 +156,12 @@ function buildSubagentLedger(
         }
         case 'stop':
         case 'interrupt': {
-          if (part.state === 'output-available') {
-            for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+          const isPreliminary = 'preliminary' in part && part.preliminary === true
+          if (part.state === 'output-available' && !isPreliminary) {
+            const output = ('output' in part ? part.output : undefined) ?? canonical.output
+            if (didSubagentStopTakeEffect(output)) {
+              for (const targetId of targetIds) recordStatus(targetId, 'stopped')
+            }
           }
           break
         }
