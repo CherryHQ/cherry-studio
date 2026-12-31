@@ -53,16 +53,24 @@ describe('EmojiPicker', () => {
     await user.click(screen.getByRole('button', { name: '🌐' }))
     expect(screen.getByRole('option', { name: '🌐' })).toHaveFocus()
 
-    // First row: up has nowhere to go in this column, so focus must not jump to another column.
+    // Second cell of the first row: the old clamping sent up to the first cell, a different column.
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByRole('option', { name: '🇺🇸' })).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(screen.getByRole('option', { name: '🇺🇸' })).toHaveFocus()
+
+    // Tenth cell (last row, third column): the old clamping sent down to the final cell instead.
+    await user.keyboard('{End}')
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByRole('option', { name: '🇮🇳' })).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: '🇮🇳' })).toHaveFocus()
+
+    // The first and last cells are unchanged by either algorithm, and stay reachable.
+    await user.keyboard('{Home}')
+    expect(screen.getByRole('option', { name: '🌐' })).toHaveFocus()
     await user.keyboard('{ArrowUp}')
     expect(screen.getByRole('option', { name: '🌐' })).toHaveFocus()
-
-    // Last row: down likewise stays put instead of landing on the final cell of another column.
-    await user.keyboard('{End}')
-    const last = EMOJI_OPTIONS[EMOJI_OPTIONS.length - 1]
-    expect(screen.getByRole('option', { name: last })).toHaveFocus()
-    await user.keyboard('{ArrowDown}')
-    expect(screen.getByRole('option', { name: last })).toHaveFocus()
   })
 
   it('announces a dialog, because the listbox is nested inside the popover dialog', async () => {
