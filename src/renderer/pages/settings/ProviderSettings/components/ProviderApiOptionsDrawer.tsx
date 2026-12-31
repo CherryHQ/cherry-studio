@@ -21,7 +21,7 @@ import {
   ANTHROPIC_CACHE_DEFAULT_TTL,
   usesGatewayAutoCaching
 } from '@shared/ai/anthropicCache'
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import {
   ANTHROPIC_CACHE_TTL_OPTIONS,
   type AnthropicCacheTtl,
@@ -44,6 +44,7 @@ type DialectKey = keyof EndpointDialect
 
 interface ApiOption {
   key: DialectKey
+  endpointType: EndpointType
   label: string
   help: string
 }
@@ -82,9 +83,6 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
   const { provider, updateProvider } = useProvider(providerId)
 
   const endpointType = provider?.defaultChatEndpoint ?? undefined
-  const dialect = provider
-    ? resolveEndpointDialect(provider, endpointType)
-    : { streamOptions: true, developerRole: false, reasoningSummary: false }
 
   const cacheControl = provider?.settings?.cacheControl
   const cacheTokenThreshold =
@@ -107,27 +105,6 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
     setCacheLastNDraft(cacheLastNMessages)
   }, [cacheLastNMessages, cacheTokenThreshold, open])
 
-  const openAIOptions = useMemo<ApiOption[]>(
-    () => [
-      {
-        key: 'developerRole',
-        label: t('settings.provider.api.options.developer_role.label'),
-        help: t('settings.provider.api.options.developer_role.help')
-      },
-      {
-        key: 'streamOptions',
-        label: t('settings.provider.api.options.stream_options.label'),
-        help: t('settings.provider.api.options.stream_options.help')
-      },
-      {
-        key: 'reasoningSummary',
-        label: t('settings.provider.api.options.reasoning_summary.label'),
-        help: t('settings.provider.api.options.reasoning_summary.help')
-      }
-    ],
-    [t]
-  )
-
   const options = useMemo<ApiOption[]>(() => {
     if (!provider) {
       return []
@@ -137,41 +114,58 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
     if (!visibility.showDialectSettings) {
       return []
     }
+    const items: ApiOption[] = []
 
-    if (!visibility.isOpenAIProvider || endpointType === undefined) {
-      return []
+    if (visibility.showDialectSettings && visibility.isOpenAIProvider && endpointType !== undefined) {
+      items.push({
+        key: 'developerRole',
+        endpointType,
+        label: t('settings.provider.api.options.developer_role.label'),
+        help: t('settings.provider.api.options.developer_role.help')
+      })
+      if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+        items.push({
+          key: 'streamOptions',
+          endpointType,
+          label: t('settings.provider.api.options.stream_options.label'),
+          help: t('settings.provider.api.options.stream_options.help')
+        })
+      }
     }
 
-    if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
-      return openAIOptions.filter(({ key }) => key !== 'reasoningSummary')
+    if (visibility.showReasoningSummaryOption) {
+      items.push({
+        key: 'reasoningSummary',
+        endpointType: ENDPOINT_TYPE.OPENAI_RESPONSES,
+        label: t('settings.provider.api.options.reasoning_summary.label'),
+        help: t('settings.provider.api.options.reasoning_summary.help')
+      })
     }
-    if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
-      return openAIOptions.filter(({ key }) => key !== 'streamOptions')
-    }
-    return openAIOptions.filter(({ key }) => key === 'developerRole')
-  }, [endpointType, openAIOptions, provider])
+
+    return items
+  }, [endpointType, provider, t])
 
   const handleSaveError = useCallback(() => {
     toast.error(t('settings.provider.save_failed'))
   }, [t])
 
   const updateDialect = useCallback(
-    (key: DialectKey, checked: boolean) => {
-      if (!provider || !endpointType) {
+    (targetEndpoint: EndpointType, key: DialectKey, checked: boolean) => {
+      if (!provider) {
         return
       }
-      const endpointConfig = provider.endpointConfigs?.[endpointType] ?? {}
+      const endpointConfig = provider.endpointConfigs?.[targetEndpoint] ?? {}
       updateProvider({
         endpointConfigs: {
           ...provider.endpointConfigs,
-          [endpointType]: {
+          [targetEndpoint]: {
             ...endpointConfig,
             dialect: { ...endpointConfig.dialect, [key]: checked }
           }
         }
       }).catch(handleSaveError)
     },
-    [endpointType, handleSaveError, provider, updateProvider]
+    [handleSaveError, provider, updateProvider]
   )
 
   const updateCacheSettings = useCallback(
@@ -242,8 +236,7 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
       open={open}
       onClose={onClose}
       title={t('settings.provider.api.options.label')}
-      headerClassName="px-6 pt-4 pb-2"
-      bodyClassName="space-y-0 px-6 pt-1 pb-6">
+      bodyClassName="space-y-0 pt-1">
       <div className="flex min-w-0 flex-col gap-4">
         {options.length > 0 ? (
           <div className="flex flex-col gap-4">
@@ -256,8 +249,8 @@ export default function ProviderApiOptionsDrawer({ providerId, open, onClose }: 
                   action={
                     <Switch
                       id={id}
-                      checked={dialect[item.key]}
-                      onCheckedChange={(checked) => updateDialect(item.key, checked)}
+                      checked={resolveEndpointDialect(provider, item.endpointType)[item.key]}
+                      onCheckedChange={(checked) => updateDialect(item.endpointType, item.key, checked)}
                     />
                   }
                 />

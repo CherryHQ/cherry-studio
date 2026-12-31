@@ -29,7 +29,7 @@ const NoteCreateContent = ({ draft, onTitleChange, onContentChange }: NoteCreate
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       <div className="min-w-0 shrink-0">
-        <Label htmlFor="knowledge-note-title-input" className="mb-1.5 text-muted-foreground text-xs leading-4">
+        <Label htmlFor="knowledge-note-title-input" className="mb-1.5 text-xs leading-4 text-muted-foreground">
           {t('knowledge.data_source.add_dialog.note.create.title_label')}
         </Label>
         <Input

@@ -13,7 +13,7 @@ describe('CollapsibleSearchBar', () => {
     render(
       <CollapsibleSearchBar
         onSearch={onSearch}
-        tooltip="Search tasks"
+        label="Search tasks"
         clearLabel="Clear search"
         placeholder="Search scheduled tasks"
         animated={false}
@@ -47,7 +47,7 @@ describe('CollapsibleSearchBar', () => {
           <CollapsibleSearchBar
             value={value}
             onSearch={setValue}
-            tooltip="Search tasks"
+            label="Search tasks"
             placeholder="Search scheduled tasks"
             animated={false}
           />

@@ -11,16 +11,19 @@ const routeTitleKeys: Record<string, string> = {
   '/app/agents': 'title.work',
   '/app/scheduled-tasks': 'settings.scheduledTasks.title',
   '/app/paintings': 'title.paintings',
-  '/app/marketplace': 'title.marketplace',
+  '/app/marketplace': 'extensions.title',
   '/app/translate': 'title.translate',
   '/app/launchpad': 'title.launchpad',
   '/app/mini-app': 'miniApp.title',
   '/app/knowledge': 'title.knowledge',
   '/app/files': 'title.files',
   '/app/code': 'title.code',
+  '/app/local-agents': 'local_agents.title',
   '/app/notes': 'title.notes',
   '/app/api-gateway': 'code.api_gateway.title',
+  '/app/phone-remote': 'deviceConnections.title',
   '/app/usage': 'settings.usage.title',
+  '/app/archive': 'settings.data.trash.title',
   '/app/release-notes': 'settings.about.releases.title',
   '/settings': 'title.settings'
 }
@@ -91,8 +94,8 @@ export function isTopLevelRoute(url: string): boolean {
   return !!parsedUrl && !parsedUrl.search && !parsedUrl.hash && routeTitleKeys[parsedUrl.pathname] !== undefined
 }
 
-/** Routes whose tab title + icon are owned by the page (topic / session name + emoji). */
-const PAGE_TITLED_ROUTE_BASE_PATHS = new Set(['/app/chat', '/app/agents'])
+/** Routes whose tab title and icon are owned by the mounted page. */
+const PAGE_TITLED_ROUTE_BASE_PATHS = new Set(['/app/chat', '/app/agents', '/app/plugins'])
 
 export function isPageTitledRoute(url: string): boolean {
   const pathname = pathnameOf(url)

@@ -110,12 +110,12 @@ describe('useAgent', () => {
       model: 'claude-3',
       type: 'claude-code',
       // permission_mode/reasoning_effort 'invalid' fail enum checks; env_vars/null fails record check.
-      // heartbeat_interval/200 is well-typed and must survive.
+      // avatar is well-typed and must survive.
       configuration: {
         permission_mode: 'invalid',
         reasoning_effort: 'invalid',
         env_vars: null,
-        heartbeat_interval: 200
+        avatar: '🤖'
       },
       createdAt: '2024-01-01T00:00:00Z',
       updatedAt: '2024-01-01T00:00:00Z'
@@ -126,7 +126,7 @@ describe('useAgent', () => {
 
     // Bad keys are stripped so callers' `?? DEFAULT` fallbacks fire normally;
     // valid keys round-trip unchanged.
-    expect(result.current.agent?.configuration).toEqual({ heartbeat_interval: 200 })
+    expect(result.current.agent?.configuration).toEqual({ avatar: '🤖' })
   })
 
   it('returns loading state correctly', () => {

@@ -14,17 +14,22 @@ import {
   HelpTooltip,
   InputGroup,
   InputGroupInput,
+  InputGroupAddon,
   Label,
   Tooltip
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { VaultSecretButtons } from '@renderer/components/vault/VaultSecretInput'
 import { useProvider } from '@renderer/hooks/useProvider'
+import { useVaultSecretReveal } from '@renderer/hooks/useVaultSecretReveal'
 import { toast } from '@renderer/services/toast'
 import { validateApiHost } from '@renderer/utils/api'
 import { cn } from '@renderer/utils/style'
+import { isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { EndpointConfig } from '@shared/data/types/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
+import { providerHeader } from '@shared/utils/vault'
 
 import { ProviderImageEndpointFields } from '../components/ProviderImageEndpointFields'
 import { useProviderModelSync } from '../hooks/useProviderModelSync'
@@ -385,6 +390,7 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
     updateProvider
   ])
 
+  const defaultHost = trim(endpointDrafts[defaultChatEndpoint]?.baseUrl ?? '')
   const footer = (
     <ProviderActions className={drawerClasses.footer}>
       <Button type="button" variant="outline" onClick={onClose}>
@@ -425,10 +431,10 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
           const labelKey = ENDPOINT_TYPE_LABEL_KEYS[type]
           const label = labelKey ? t(labelKey) : isInitialPrimary ? t('settings.provider.api_host') : type
           const inputId = `provider-request-config-endpoint-${type}`
+          const hasSavedEndpoint = Boolean(provider?.endpointConfigs?.[type])
           const isConfiguredDefaultCandidate =
-            type === primaryEndpoint ||
-            Object.prototype.hasOwnProperty.call(provider?.endpointConfigs ?? {}, type) ||
-            Boolean(trim(endpointDrafts[type]?.baseUrl ?? ''))
+            Boolean(trim(endpointDrafts[type]?.baseUrl ?? '')) || (provider?.authType === 'iam-gcp' && hasSavedEndpoint)
+          const usesDefaultHost = !isDefault && hasSavedEndpoint && !provider?.presetProviderId && defaultHost
           return (
             <div key={type} className="space-y-1.5">
               <div className="flex min-h-5 items-center gap-2">
@@ -458,7 +464,11 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                   id={inputId}
                   className={fieldClasses.input}
                   value={endpointDrafts[type]?.baseUrl ?? ''}
-                  placeholder={t('settings.provider.api_host')}
+                  placeholder={
+                    usesDefaultHost
+                      ? `${t('settings.provider.create_custom.endpoint_fields.default_chat')} · ${defaultHost}`
+                      : t('settings.provider.api_host')
+                  }
                   onChange={(e) =>
                     setEndpointDrafts((prev) => ({
                       ...prev,
@@ -531,27 +541,27 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
                           value={row.key}
                           onChange={(e) => {
                             const v = e.target.value
-                            setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, key: v } : r)))
+                            setRows((prev) =>
+                              prev.map((r) =>
+                                r.id === row.id
+                                  ? { ...r, key: v, value: isCredentialPlaceholder(r.value) ? '' : r.value }
+                                  : r
+                              )
+                            )
                           }}
                           placeholder={t('settings.provider.copilot.header_name_placeholder')}
                           aria-label={t('settings.provider.copilot.header_field_name')}
                           autoComplete="off"
                         />
                       </InputGroup>
-                      <InputGroup className={fieldClasses.inputGroup}>
-                        <InputGroupInput
-                          id={`provider-hdr-val-${row.id}`}
-                          className={fieldClasses.input}
-                          value={row.value}
-                          onChange={(e) => {
-                            const v = e.target.value
-                            setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, value: v } : r)))
-                          }}
-                          placeholder={t('settings.provider.copilot.header_value_placeholder')}
-                          aria-label={t('settings.provider.copilot.header_field_value')}
-                          autoComplete="off"
-                        />
-                      </InputGroup>
+                      <HeaderValue
+                        row={row}
+                        providerId={providerId}
+                        saved={sourceHeaders[row.key]}
+                        onChange={(value) =>
+                          setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, value } : r)))
+                        }
+                      />
                       <Button
                         type="button"
                         variant="ghost"
@@ -597,5 +607,43 @@ export default function ProviderCustomHeaderDrawer({ providerId, open, onClose }
         </div>
       </div>
     </ProviderSettingsDrawer>
+  )
+}
+
+function HeaderValue({
+  row,
+  providerId,
+  saved,
+  onChange
+}: {
+  row: HeaderRow
+  providerId: string
+  saved?: string
+  onChange: (value: string) => void
+}) {
+  const { t } = useTranslation()
+  const address =
+    isCredentialPlaceholder(saved ?? '') && (!row.value || isCredentialPlaceholder(row.value))
+      ? providerHeader(providerId, row.key)
+      : undefined
+  const reveal = useVaultSecretReveal(address)
+  return (
+    <InputGroup className={fieldClasses.inputGroup}>
+      <InputGroupInput
+        id={`provider-hdr-val-${row.id}`}
+        className={fieldClasses.input}
+        value={reveal.plaintext ?? (isCredentialPlaceholder(row.value) ? '' : row.value)}
+        readOnly={reveal.plaintext !== undefined}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={address ? saved : t('settings.provider.copilot.header_value_placeholder')}
+        aria-label={t('settings.provider.copilot.header_field_value')}
+        autoComplete="off"
+      />
+      {address && (
+        <InputGroupAddon align="inline-end">
+          <VaultSecretButtons address={address} reveal={reveal} />
+        </InputGroupAddon>
+      )}
+    </InputGroup>
   )
 }

@@ -5,7 +5,7 @@ import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { readableContentService } from '@main/services/readableContent'
 import { isAbortError } from '@main/utils/error'
-import { fetchRemoteText } from '@main/utils/remoteFetch'
+import { fetchRemoteDocument } from '@main/utils/remoteFetch'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import type { WindowId } from '@shared/ipc/types'
 
@@ -56,7 +56,7 @@ async function fetchQueuedPreview(safeUrl: string, signal: AbortSignal): Promise
   }
 
   try {
-    const responseText = await fetchRemoteText(safeUrl, {
+    const { text, inputKind } = await fetchRemoteDocument(safeUrl, {
       headers: { 'User-Agent': USER_AGENT },
       signal,
       timeoutMs: FETCH_TIMEOUT_MS,
@@ -64,8 +64,8 @@ async function fetchQueuedPreview(safeUrl: string, signal: AbortSignal): Promise
       maxRedirects: 5
     })
 
-    return await readableContentService.extractPreviewText(responseText, {
-      inputKind: 'html',
+    return await readableContentService.extractPreviewText(text, {
+      inputKind,
       maxLength: MAX_PREVIEW_LENGTH,
       signal
     })

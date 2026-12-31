@@ -111,11 +111,41 @@ describe('AgentBrowserRuntimeHost', () => {
   afterEach(() => {
     cleanup()
     window.getSelection()?.removeAllRanges()
-    for (const key of ['getWebContentsId', 'isLoading', 'getTitle', 'getURL'])
+    for (const key of ['getWebContentsId', 'isLoading', 'getTitle', 'getURL', 'loadURL'])
       Reflect.deleteProperty(HTMLElement.prototype, key)
     runtime.dispose()
     topicRuntime.dispose()
     vi.unstubAllGlobals()
+  })
+
+  it('loads topic guests through src in separate tabs without calling loadURL', async () => {
+    const loadURL = vi.fn().mockResolvedValue(undefined)
+    Object.assign(HTMLElement.prototype, { isLoading: () => true, loadURL })
+    bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+    const firstUrl = 'https://example.com/'
+    const secondUrl = 'https://other.example/'
+    const view = render(<AgentBrowserRuntimeHost />)
+
+    act(() => {
+      topicRuntime.openPage('topic-a', firstUrl)
+    })
+    const guest = await view.findByTestId('webview-browser-guest')
+
+    await act(async () => {
+      guest.dispatchEvent(new Event('dom-ready'))
+    })
+
+    expect(guest).toHaveAttribute('src', firstUrl)
+    expect(loadURL).not.toHaveBeenCalled()
+
+    act(() => {
+      topicRuntime.openPage('topic-a', secondUrl)
+    })
+    const guests = await view.findAllByTestId('webview-browser-guest')
+    expect(guests).toHaveLength(2)
+    expect(guests[0]).toHaveAttribute('src', firstUrl)
+    expect(guests[1]).toHaveAttribute('src', secondUrl)
+    expect(loadURL).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -272,6 +302,35 @@ describe('AgentBrowserRuntimeHost', () => {
       guest.dispatchEvent(new Event('did-stop-loading'))
     })
     expect(runtime.get('session-a')?.loading).toBe(false)
+  })
+
+  it.each([
+    { scope: undefined, service: runtime, sessionId: 'session-a' },
+    { scope: 'topic', service: topicRuntime, sessionId: 'topic-a' }
+  ])('removes only the page that closed itself in $sessionId', async ({ scope, service, sessionId }) => {
+    if (scope) bridge.tabs = [{ id: 'tab-a', type: 'route', url: '/app/chat?topicId=topic-a', title: 'Chat' }]
+    const view = render(<AgentBrowserRuntimeHost />)
+    for (const pageId of ['page-a', 'page-b'])
+      act(() =>
+        bridge.listeners.get('browser.guest.ensure_requested')?.({
+          sessionId,
+          scope,
+          pageId,
+          url: `https://example.com/${pageId}`,
+          action: 'create',
+          activate: true
+        })
+      )
+    const [first, second] = view.getAllByTestId('webview-browser-guest')
+
+    act(() => {
+      second.dispatchEvent(new Event('close'))
+    })
+
+    expect(service.getPages(sessionId).map((page) => page.pageId)).toEqual(['page-a'])
+    expect(service.get(sessionId)?.pageId).toBe('page-a')
+    expect(view.getAllByTestId('webview-browser-guest')).toEqual([first])
+    await act(async () => {})
   })
 
   it('clears only chat selections after an agent browser press, even behind a hidden Activity #messages', async () => {

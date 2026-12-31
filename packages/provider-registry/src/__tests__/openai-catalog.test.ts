@@ -37,7 +37,7 @@ describe('OpenAI catalog', () => {
         contextWindow: 1050000,
         maxInputTokens: 922000,
         maxOutputTokens: 128000,
-        inputModalities: ['text', 'image'],
+        inputModalities: version === '6.3' ? ['text', 'image', 'audio', 'video'] : ['text', 'image'],
         outputModalities: ['text'],
         endpointTypes: ['openai-responses'],
         capabilities: expect.arrayContaining([

@@ -166,7 +166,14 @@ The startup seeder upgrades existing Claude Code Doctor Agents in place. A profi
 creates one from the bundled template when the first consultation starts. An interrupted analysis stops
 on restart because the report binding and proposal state belong to the previous process.
 
-Diagnosis is open-ended: the Agent mounts the `assistant` server (`diagnose`, `product_info`) and the `doctor`
+Disabling the Cherry Doctor plugin blocks new AI consultations, queued AI writes, and the diagnostic tools.
+System checks and manual undo remain available. Cherry Doctor owns `diagnose`, Feedback owns
+`prepare_diagnostic_report`, and Cherry Assistant owns `product_info` on the shared assistant server.
+Feedback can prepare a draft from user-provided evidence when diagnostics are unavailable.
+The dedicated Doctor server and Pi load the localized procedure from the private `cherry-doctor`
+skill so that the role can follow the procedure with general filesystem reads disabled.
+
+With Cherry Assistant and Cherry Doctor enabled, the Doctor Agent mounts the `assistant` server (`diagnose`, `product_info`) and the `doctor`
 server (`session`, `read_file`, `report`, `data_api`, `preference`, `probe_endpoint`, `doctor_fix`; see `ai/agents/doctor/doctorTools.ts`).
 The model loads these tools with `tool_search`.
 `session` reads only the incident's conversation (`ai/agents/doctor/doctorIncident.ts`): `overview`, `messages`,

@@ -96,9 +96,13 @@ export interface AcpHarnessSession {
 export interface AcpHarnessAdapter {
   readonly preferredRestore?: 'load'
   readonly hostMutations?: 'disabled'
+  /** A temporary rejection can be followed by a new prompt after the active turn settles. */
+  readonly denialFollowUp?: boolean
   isMissingSessionError?(error: { readonly code?: unknown; readonly message: string }, sessionId: string): boolean
   permissionQuestion?(request: AcpPermissionRequest): AcpPermissionQuestion | undefined
   describePermissionOption?(option: AcpPermissionOption): AcpPermissionOptionDetails
+  /** Nonstandard tool fields must be mapped before the SDK strips unknown keys. */
+  readonly toolFields?: { readonly input?: string; readonly output?: string }
   projectToolCall?(tool: AcpToolCallState, output?: unknown): CanonicalToolCall | undefined
   registerRequests?(
     onRequest: <P, R>(
@@ -116,6 +120,8 @@ export interface AcpHarnessAdapter {
   }): (sessionId: string) => {
     readonly metadata?: NonNullable<PromptRequest['_meta']>
     read(response: PromptResponse): AcpTurnUsage | undefined
+    /** Optional post-processor for top-level or observed prompt usage (e.g., cumulative-to-delta conversion). */
+    normalizeUsage?(usage: AcpTurnUsage): AcpTurnUsage | undefined
     release(): void
   }
   readonly setupUpdate?: 'agent_message_chunk'

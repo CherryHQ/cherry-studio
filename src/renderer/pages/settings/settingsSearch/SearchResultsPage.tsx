@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next'
 
 import HighlightText from '@renderer/components/HighlightText'
 import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { cn } from '@renderer/utils/style'
 
 import { settingsSearchSections } from './aggregate'
+import { extensionsSearchSections } from './extensionsSearch'
 import { rankEntries } from './searchEngine'
 import { useSettingsSearchDomIds } from './SettingsSearchDomIds'
 import { publishResults, registerJumpHandler, setPendingFocus, useSettingsSearchKeyboard } from './store'
@@ -37,7 +39,11 @@ const SearchResultsPage = () => {
   // value only seeds the very first frame of a deep link, before the box's
   // sync effect runs
   const query = liveQuery ?? urlQuery
-  const results = useMemo(() => rankEntries(query, settingsSearchSections, t, tEnReady), [query, t, tEnReady])
+  const allSearchSections = useMemo(() => [...settingsSearchSections, ...extensionsSearchSections], [])
+  const results = useMemo(
+    () => rankEntries(query, allSearchSections, t, tEnReady),
+    [allSearchSections, query, t, tEnReady]
+  )
 
   useEffect(() => {
     publishResults(results.length)
@@ -47,6 +53,10 @@ const SearchResultsPage = () => {
     (index: number) => {
       const result = results[index]
       if (!result) return
+      if (result.route.startsWith('/app/')) {
+        openRoute(result.route)
+        return
+      }
       setPendingFocus(result.focusId)
       const search: Record<string, string> = {}
       if (result.panel) search.panel = result.panel
@@ -66,7 +76,7 @@ const SearchResultsPage = () => {
   if (!results.length) {
     return (
       <SettingsContentColumn>
-        <p className="mt-16 text-center text-muted-foreground text-sm">
+        <p className="mt-16 text-center text-sm text-muted-foreground">
           {t(!query.trim() ? 'settings.search.placeholder' : 'settings.search.noResults')}
         </p>
       </SettingsContentColumn>
@@ -99,13 +109,13 @@ const SearchResultsPage = () => {
             )}
             onClick={() => goTo(index)}>
             <span className="flex w-full items-baseline justify-between gap-2">
-              <span className="truncate font-medium text-sm">
+              <span className="truncate text-sm font-medium">
                 <HighlightText text={result.title} keyword={query} />
               </span>
-              <span className="shrink-0 text-muted-foreground text-xs">{result.breadcrumb.join(' › ')}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">{result.breadcrumb.join(' › ')}</span>
             </span>
             {result.description && (
-              <span className="w-full truncate text-muted-foreground text-xs">{result.description}</span>
+              <span className="w-full truncate text-xs text-muted-foreground">{result.description}</span>
             )}
           </button>
         ))}

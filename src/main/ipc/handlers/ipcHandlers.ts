@@ -4,6 +4,7 @@ import type { IpcHandlersFor } from '@shared/ipc/types'
 import { aesHandlers } from './aes'
 import { agentHandlers } from './agent'
 import { aiHandlers } from './ai'
+import { analyticsHandlers } from './analytics'
 import { apiGatewayHandlers } from './apiGateway'
 import { appHandlers } from './app'
 import { assistantHandlers } from './assistant'
@@ -46,16 +47,19 @@ import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
 import { proxyHandlers } from './proxy'
 import { quickAssistantHandlers } from './quickAssistant'
+import { redactionHandlers } from './redaction'
 import { screenshotHandlers } from './screenshot'
 import { screenshotChatHandlers } from './screenshotChat'
 import { selectionHandlers } from './selection'
 import { skillHandlers } from './skill'
 import { systemHandlers } from './system'
 import { tabHandlers } from './tab'
+import { terminalHandlers } from './terminal'
 import { toolResultHandlers } from './toolResult'
 import { traceHandlers } from './trace'
 import { translateHandlers } from './translate'
 import { trashHandlers } from './trash'
+import { vaultHandlers } from './vault'
 import { voiceHandlers } from './voice'
 import { webSearchHandlers } from './webSearch'
 import { webviewHandlers } from './webview'
@@ -75,7 +79,9 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...aiHandlers,
   ...agentHandlers,
   ...voiceHandlers,
+  ...vaultHandlers,
   ...apiGatewayHandlers,
+  ...analyticsHandlers,
   ...appHandlers,
   ...backupHandlers,
   ...binaryHandlers,
@@ -117,11 +123,13 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...proxyHandlers,
   ...providerHandlers,
   ...quickAssistantHandlers,
+  ...redactionHandlers,
   ...screenshotHandlers,
   ...screenshotChatHandlers,
   ...selectionHandlers,
   ...skillHandlers,
   ...systemHandlers,
+  ...terminalHandlers,
   ...tabHandlers,
   ...translateHandlers,
   ...toolResultHandlers,

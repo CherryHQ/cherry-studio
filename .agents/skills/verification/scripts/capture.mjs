@@ -1,8 +1,8 @@
-/** Capture the running Cherry Studio renderer over CDP: list elements, run steps with stills or a recording, encode it. */
+/** Capture the running Cherry Studio renderer over CDP: list elements, run steps with stills or a recording, encode it, export a conversation or some of its messages. */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -10,7 +10,8 @@ const USAGE = `Run from the repository root:
   capture.mjs doctor --port <cdp_port> --pid <electron_pid> --target <exact_main_url>
   capture.mjs describe --port <cdp_port> [--pid <electron_pid>] [--target <url_or_fragment>]
   capture.mjs run <steps.mjs> --port <cdp_port> --out <dir> [--pid <electron_pid>] [--target <url_or_fragment>] [--record] [--viewport <w>x<h>]
-  capture.mjs encode <dir> <out.gif|out.mp4> [--crop <x>,<y>,<w>,<h>]`
+  capture.mjs encode <dir> <out.gif|out.mp4> [--crop <x>,<y>,<w>,<h>]
+  capture.mjs conversation <name_or_id> <out.png> --port <cdp_port> [--messages=<id_or_position>,...] [--pid <electron_pid>] [--target <url_or_fragment>]`
 
 const NO_FFMPEG = 'ffmpeg is not installed. Ask the user whether to install it, for example with `brew install ffmpeg`.'
 
@@ -162,6 +163,97 @@ function installOverlays() {
   }
 }
 
+// Mounts the app's own off-screen export host, and takes the image before the save dialog opens.
+async function renderConversation([target, picks]) {
+  const [{ dataApiService }, { createPopup }, { exportService }] = await Promise.all([
+    import('/data/DataApiService.ts'),
+    import('/services/popup/index.ts'),
+    import('/services/ExportService.ts')
+  ])
+  const find = async (path) => {
+    const found = []
+    let cursor
+    do {
+      const page = await dataApiService.get(path, { query: { limit: 200, cursor } })
+      found.push(...page.items.filter(({ id, name }) => id === target || name === target))
+      cursor = page.nextCursor
+    } while (cursor)
+    return found
+  }
+  const [topics, sessions] = await Promise.all([find('/topics'), find('/agent-sessions')])
+  const ids = [...topics, ...sessions].map(({ id }) => id)
+  if (ids.length !== 1) throw new Error(`Expected one conversation for ${target}, found ${ids.join(', ') || 'none'}.`)
+
+  let host, props, request
+  if (topics.length) {
+    const [view, bus] = await Promise.all([
+      import('/pages/home/messages/TopicImageCaptureHost.tsx'),
+      import('/pages/home/messages/topicImageActionBus.ts')
+    ])
+    const topic = { ...topics[0], assistantId: topics[0].assistantId ?? undefined }
+    host = view.default
+    props = { topic }
+    request = () => bus.requestTopicImageAction('export', topic, { emit: false })
+  } else {
+    const [view, bus, { getAgentModelFallbackSnapshot }] = await Promise.all([
+      import('/pages/agents/messages/AgentSessionImageCaptureHost.tsx'),
+      import('/pages/agents/messages/agentSessionImageActionBus.ts'),
+      import('/utils/agent.ts')
+    ])
+    const session = sessions[0]
+    const activeAgent = session.agentId ? await dataApiService.get(`/agents/${session.agentId}`) : undefined
+    host = view.default
+    props = { session, activeAgent, modelFallback: getAgentModelFallbackSnapshot(activeAgent) }
+    request = () => bus.requestAgentSessionImageAction('export', session)
+  }
+
+  const capture = exportService.captureScrollableAsDataUrl
+  const popup = createPopup(host)
+  try {
+    return await new Promise((done, failed) => {
+      setTimeout(() => failed(new Error('The export did not finish in 60 s.')), 60_000)
+      exportService.captureScrollableAsDataUrl = async function (ref, ...rest) {
+        const messages = [...ref.current.querySelectorAll('.message')].filter((el) => el.offsetHeight)
+        const ids = messages.map((el) => el.closest('[data-message-id]').dataset.messageId)
+        const chosen = picks.map((pick) =>
+          /^-?[1-9]\d*$/.test(pick) ? messages.at(pick > 0 ? pick - 1 : Number(pick)) : messages[ids.indexOf(pick)]
+        )
+        if (chosen.includes(undefined)) {
+          failed(new Error(`No message ${picks[chosen.indexOf(undefined)]}, only ${ids.join(', ')}.`))
+          return
+        }
+        if (chosen.length) {
+          // This off-screen copy is thrown away. Hide each other message, and the spacing of its group.
+          for (const el of messages) if (!chosen.includes(el)) el.closest('[data-message-id]').style.display = 'none'
+          for (const group of ref.current.children) {
+            if (!chosen.some((el) => group.contains(el))) group.style.display = 'none'
+          }
+        }
+        await capture.call(this, ref, ...rest).then(done, failed)
+      }
+      // Without an image the export rejects after `done`, instead of asking where to save.
+      request().promise.catch(failed)
+      void popup.show(props)
+    })
+  } finally {
+    delete exportService.captureScrollableAsDataUrl
+    popup.hide()
+  }
+}
+
+async function conversation(page, target, outFile, messages) {
+  if (!outFile.endsWith('.png')) fail('The output must end in .png.')
+  if (!/^https?:/.test(page.url())) fail('Exporting a conversation needs a development build.')
+  const image = await page
+    .evaluate(renderConversation, [target, messages?.split(',') ?? []])
+    .catch((error) => fail(error.message.split('\n')[0]))
+  const png = Buffer.from(image?.split(',')[1] ?? '', 'base64')
+  if (png.length === 0) fail('The export is empty.')
+  mkdirSync(dirname(outFile), { recursive: true })
+  writeFileSync(outFile, png)
+  console.log(`${outFile}: ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}, ${png.length} bytes`)
+}
+
 async function run(page, stepsPath, out, record, viewport) {
   if (record && !hasFfmpeg()) fail(NO_FFMPEG)
   mkdirSync(out, { recursive: true })
@@ -294,7 +386,8 @@ const { values, positionals } = parseArgs({
     out: { type: 'string' },
     record: { type: 'boolean', default: false },
     viewport: { type: 'string' },
-    crop: { type: 'string' }
+    crop: { type: 'string' },
+    messages: { type: 'string' }
   }
 })
 const [command, ...rest] = positionals
@@ -305,6 +398,8 @@ if (command === 'doctor' && values.port && values.pid && isExactUrl(values.targe
   await describe(await connect(values.port, values.target, values.pid))
 } else if (command === 'run' && values.port && values.out && rest.length === 1) {
   await run(await connect(values.port, values.target, values.pid), rest[0], values.out, values.record, values.viewport)
+} else if (command === 'conversation' && values.port && rest.length === 2) {
+  await conversation(await connect(values.port, values.target, values.pid), rest[0], rest[1], values.messages)
 } else if (command === 'encode' && rest.length === 2) {
   encode(rest[0], rest[1], values.crop)
 } else {

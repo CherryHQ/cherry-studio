@@ -4,8 +4,9 @@ import { AgentChannels } from '@renderer/components/channel/AgentChannels'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentAvatarPicker } from '@renderer/components/resourceCatalog/dialogs/components/AgentAvatarPicker'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
-import { getAgentAvatar } from '@renderer/utils/agent'
+import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { Model } from '@shared/data/types/model'
 
 import { AgentProfileActivity, type AgentProfileWorkspace } from './AgentProfileActivity'
@@ -42,16 +43,17 @@ export function AgentProfilePane({
     <ProfilePaneFrame>
       <ProfilePaneHeader
         avatar={
-          agent.type === 'local' ? (
+          isBaseLocalAgent(agent) ? (
             <LocalAgentIcon presetId={agent.localRuntime?.presetId} size={84} variant="card" />
           ) : (
             <AgentAvatarPicker
               agentId={agent.id}
-              emoji={getAgentAvatar(agent.configuration?.avatar)}
+              emoji={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               avatarSrc={agent.avatarSrc}
               ariaLabel={t('library.config.dialogs.create.avatar_aria')}
               portalContainer={null}
               size="lg"
+              eyeTrackMouse
             />
           )
         }

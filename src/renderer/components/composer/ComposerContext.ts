@@ -8,6 +8,8 @@ export type ComposerOverrideRenderInput = {
 export type ComposerOverride = {
   id: string
   priority?: number
+  /** Follow the centered conversation column width (`chat.narrow_mode` and the resizable width). */
+  composerWidth?: boolean
   render: (input: ComposerOverrideRenderInput) => ReactNode
 }
 
@@ -47,3 +49,7 @@ export function selectActiveComposerOverride(
 
   return active
 }
+
+// The primary editor stays mounted while a decision borrows its inactive tools.
+export const DecisionToolbarTargetContext = createContext<HTMLDivElement | null>(null)
+export const DecisionToolbarRefContext = createContext<((node: HTMLDivElement | null) => void) | undefined>(undefined)

@@ -227,14 +227,16 @@ test('shows the provider fallback notice after a real search dispatch', async ({
     if ((await completedTrigger.getAttribute('aria-expanded')) !== 'true') {
       await completedTrigger.click()
     }
-    const childTrigger = page.getByTestId('child-tool-group').getByRole('button').first()
-    await expect(childTrigger).toBeVisible({ timeout: 60_000 })
-    if ((await childTrigger.getAttribute('aria-expanded')) !== 'true') {
-      await childTrigger.click()
+    const toolHistory = chatView.getByTestId('tool-history-content')
+    const searchTrigger = toolHistory.getByRole('button', { name: `${query} 1 search result(s)`, exact: true })
+    await expect(searchTrigger).toBeVisible({ timeout: 60_000 })
+    if ((await searchTrigger.getAttribute('aria-expanded')) !== 'true') {
+      await searchTrigger.click()
     }
-    const card = page.getByText(query)
+    const card = searchTrigger.getByText(query, { exact: true })
     await expect(card).toBeVisible()
-    await expect(page.getByText('1 search result(s)')).toBeVisible()
+    await expect(searchTrigger.getByText('1 search result(s)', { exact: true })).toBeVisible()
+    await expect(toolHistory.getByRole('link', { name: /Cherry Studio fallback result/ })).toBeVisible()
     await notifications.hover()
     const screenshot = testInfo.outputPath('web-search-fallback.png')
     await page.screenshot({ path: screenshot })
