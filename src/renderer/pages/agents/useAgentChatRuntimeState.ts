@@ -70,7 +70,7 @@ import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { stripContextHandoffPart } from '@shared/data/types/uiParts'
+import { stripContextHandoffPart, stripEditDraftMetadata } from '@shared/data/types/uiParts'
 import { aiErrorCodes, agentSessionForkFailureReason, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -220,7 +220,7 @@ export function formatAskUserQuestionAnswerMessage(value: unknown): string | und
   if (!parsed?.answers) return undefined
 
   const lines = parsed.questions.flatMap((question) => {
-    const answer = parsed.answers?.[question.question]?.trim()
+    const answer = parsed.answers?.[question.id ?? question.question]?.trim()
     const notes = parsed.annotations?.[question.question]?.notes
     const body = [answer, typeof notes === 'string' ? notes.trim() : ''].filter(Boolean).join('\n')
     return body ? [`${question.question}\n${body}`] : []
@@ -358,7 +358,7 @@ export function useAgentChatRuntimeState({
         ? t(editFailureKeys[editReason])
         : forkReason
           ? agentSessionForkReasonLabel(t, forkReason)
-          : originalError
+          : undefined
       const details = [
         description,
         error instanceof IpcError ? `code: ${error.code}` : undefined,
@@ -372,7 +372,7 @@ export function useAgentChatRuntimeState({
       const notification: ToastConfig = {
         title: t('agent.edit_resend.label'),
         description,
-        details,
+        cause: error,
         timeout: 0,
         action: {
           label: t('common.copy'),
@@ -680,7 +680,7 @@ export function useAgentChatRuntimeState({
       try {
         const draft = await ipcApi.request('ai.agent.session.edit_target', { sessionId, messageId })
         if (currentSessionRef.current === sessionId && !editingRef.current) {
-          setEditDraft({ ...draft, parts: stripContextHandoffPart(draft.parts), sessionId })
+          setEditDraft({ ...draft, parts: stripEditDraftMetadata(stripContextHandoffPart(draft.parts)), sessionId })
         }
       } catch (error) {
         if (currentSessionRef.current === sessionId) reportEditError(error, messageId)

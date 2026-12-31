@@ -412,7 +412,13 @@ export class DurableProjection {
       state: live?.run ? 'active' : 'idle',
       ...(retry?.model !== undefined &&
         retry.nextAttempt !== undefined && {
-          modelRetry: { modelId: retry.model, attempt: retry.nextAttempt, reason: retry.error }
+          modelRetry: {
+            modelId: retry.model,
+            attempt: retry.nextAttempt,
+            reason: retry.error,
+            ...(retry.from !== undefined && { retryFrom: retry.from }),
+            ...(retry.at !== undefined && { retryAt: retry.at })
+          }
         })
     }
     // A run start sends a snapshot so observers see its inputs and activity in one frame; so do the first

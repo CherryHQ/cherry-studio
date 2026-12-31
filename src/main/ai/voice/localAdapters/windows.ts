@@ -191,7 +191,7 @@ export const windowsTranscriptionDefinition: TranscriptionModelDefinition = {
   }),
   status: getWindowsAsrStatus,
   locales: listWindowsAsrLocales,
-  transcriptionOperations: [completeTranscriptionOperation(createWindowsTranscriptionModel)]
+  transcriptionOperations: () => [completeTranscriptionOperation(createWindowsTranscriptionModel)]
 }
 
 export const windowsSpeechDefinition: SpeechModelDefinition = {

@@ -25,7 +25,12 @@ import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { AutonomousTurnOrigin } from '@shared/ai/agentSessionTurnOrigin'
 import type { ExecutionId } from '@shared/ai/executionIdentity'
-import type { LocalAgentNotice, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type {
+  LocalAgentModelSelection,
+  LocalAgentNotice,
+  LocalAgentRuntime,
+  LocalAgentSessionInfo
+} from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
@@ -40,11 +45,13 @@ import type {
   MessageStats
 } from '@shared/data/types/message'
 import type { ServiceTierSelection } from '@shared/data/types/model'
-import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import type { AgentTaskEventPartData, RuntimeStatusPartData } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
-import type { LocalLaunchTarget } from '../agentSession/localContext'
+import type { LocalAgentProfileSignatures, LocalLaunchTarget } from '../agentSession/localContext'
+import type { AttachedLocalSkillDescriptor } from '../mcp/servers/localAgentSkillsServer'
 import type { RuntimeForkInput, RuntimeForkResult } from './fork'
+import type { LocalAgentSkillMountResult } from './localAgentSkillMount'
 import type { RuntimeWorkspaceRelocation } from './workspaceRelocation'
 
 export interface UnavailableNativeContext {
@@ -151,6 +158,8 @@ export interface AgentRuntimeConnectInput {
   onSteerInjected?: (inputIds: readonly string[]) => void
   /** The failed attempt launched nothing or confirmed that its partial connection closed. */
   onStartupReleased?: () => void
+  /** Transient startup progress reported while spawning, handshaking, or restoring a runtime session. */
+  onConnectionStage?: (stage: NonNullable<RuntimeStatusPartData>) => void
   /**
    * Host-owned retry of another connection's failed close that blocks this connect, so the host's close
    * bookkeeping for `sessionId` and its close deadline apply.
@@ -161,7 +170,12 @@ export interface AgentRuntimeConnectInput {
 export interface LocalRuntimeConnectInput extends AgentRuntimeConnectInput {
   localTarget: LocalLaunchTarget
   systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  allowSystemPromptFallback?: boolean
   additionalDirectories?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  localSkillMount?: LocalAgentSkillMountResult
+  useSkillBridge?: boolean
+  profileSignatures?: LocalAgentProfileSignatures
 }
 
 export interface AgentRuntimeUserInput {
@@ -232,7 +246,7 @@ export type AgentControlChunk =
   | { type: 'start' }
   | Extract<
       CherryUIMessageChunk,
-      { type: 'tool-approval-request' | 'data-compaction-anchor' | 'data-agent-task-event' }
+      { type: 'tool-approval-request' | 'data-compaction-anchor' | 'data-agent-task-event' | 'data-runtime-status' }
     >
 
 export interface NativeRunCompletion {
@@ -386,6 +400,7 @@ export interface AgentRuntimeConnection {
   readonly localRuntime?: LocalAgentRuntime
   readonly localSessionInfo?: LocalAgentSessionInfo
   selectModel?(modelId: string): Promise<LocalAgentSessionInfo>
+  syncLocalModelTarget?(selection: LocalAgentModelSelection): void
   setConfigOption?(configId: string, value: string | boolean): Promise<LocalAgentSessionInfo>
   setMode?(configId: string, value: string): Promise<LocalAgentSessionInfo>
   applyPermissionMode?(mode: AgentPermissionMode): Promise<AgentRuntimeReconcileResult>
@@ -400,7 +415,7 @@ export interface AgentRuntimeConnection {
   readonly threadInput?: AgentRuntimeInput
   readonly compact?: (
     instructions?: string
-  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string }>>
+  ) => Promise<OperationResult<void | { compacted?: boolean; summary?: string; firstKeptMessageId?: string }>>
   readonly compactWithInstructions?: true
   /** Reconcile the captured context without submitting or resuming native execution. */
   lookupInput?(contextId: string, inputId: string): Promise<OperationResult<InputLookup>>
@@ -507,6 +522,12 @@ export interface RuntimeCommandContext {
   branchHead?: string
 }
 
+export interface ValidateSessionOptions {
+  useAgentDefaultModel?: boolean
+  /** Explicitly retry a cached runtime-installation error (e.g. user-triggered retry). Defaults to false. */
+  retryRuntime?: boolean
+}
+
 export interface AgentSessionRuntimeDriver {
   readonly supportsShellTaskContinuation?: boolean
   readonly type: string
@@ -532,8 +553,9 @@ export interface AgentSessionRuntimeDriver {
    * served (e.g. workspace path missing, credentials absent). Hosts call
    * this before `connect()` instead of hard-coding driver-specific guards.
    * `useAgentDefaultModel` selects the Agent default for preflight.
+   * `retryRuntime` opts into retrying a cached runtime-installation error (defaults to false).
    */
-  validateSession(session: AgentSessionEntity, opts?: { useAgentDefaultModel?: boolean }): void | Promise<void>
+  validateSession(session: AgentSessionEntity, opts?: ValidateSessionOptions): void | Promise<void>
   connect(input: AgentRuntimeConnectInput): Promise<AgentRuntimeConnection>
   /**
    * Notified when a session goes idle and its runtime is torn down. Lets a

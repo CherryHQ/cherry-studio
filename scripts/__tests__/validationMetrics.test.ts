@@ -140,6 +140,8 @@ describe('CI performance reporting', () => {
       samples: 3,
       executionP50: 40,
       executionP90: 60,
+      affectedTestP50: null,
+      affectedTestP90: null,
       runnerP50: 40,
       runIds: [2, 3, 4]
     })
@@ -160,13 +162,37 @@ describe('CI performance reporting', () => {
     const jobs = [
       {
         ...job('lint | <tag>\ntext', 10, 20),
-        steps: [...job('lint', 10, 20).steps, { name: 'Dependency cache: exact-hit' }]
+        steps: [...job('lint', 10, 20).steps, { name: 'Dependency cache: exact-hit; Workspace build cache: not-used' }]
       }
     ]
     const measured = summarizeRun(run, jobs)
     expect(measured.jobs[0].cache).toBe('exact-hit')
     expect(measured.comparisonKey).toContain('exact-hit')
     expect(renderReport(measured, compareRuns(measured, []))).toContain('lint \\| &lt;tag> text')
+  })
+  it('compares the PR test window only with runs in the same workspace cache state', () => {
+    const measure = (id: number, cache: string, end: number) => {
+      const shards = [job('affected-test (1/2)', 30, 55), job('affected-test (2/2)', 60, end)]
+      return summarizeRun({ ...run, id }, [
+        ...shards.map((shard) => ({
+          ...shard,
+          steps: [...shard.steps, { name: `Dependency cache: exact-hit${cache}` }]
+        })),
+        job('general-test', end + 10, end + 20)
+      ])
+    }
+    const warm = '; Workspace build cache: hit'
+    const cold = '; Workspace build cache: miss'
+    const current = measure(1, warm, 80)
+    const uninstrumented = measure(4, '', 190)
+    const baseline = compareRuns(current, [measure(2, warm, 70), measure(3, cold, 140), uninstrumented])
+
+    expect(current.jobs[0]).toMatchObject({ cache: 'exact-hit', workspaceCache: 'hit' })
+    expect(current.affectedTestSeconds).toBe(50)
+    expect(baseline).toMatchObject({ runIds: [2], affectedTestP50: 40, affectedTestP90: 40 })
+    expect(uninstrumented.comparisonKey).toBeNull()
+    expect(compareRuns(measure(5, cold, 100), [measure(3, cold, 140)]).runIds).toEqual([3])
+    expect(renderReport(current, baseline)).toContain('| PR affected-test window | 50.0 s | P50 40.0 s / P90 40.0 s |')
   })
   it('accepts stored reports without the new timing fields as historical baselines', () => {
     const current = summarizeRun(run, [job('lint', 10, 40)])

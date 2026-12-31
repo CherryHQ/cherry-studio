@@ -105,7 +105,7 @@ it('offers native-backed boundaries and lets edit preparation use a predecessor 
       sessionId,
       page.items.map((row) => row.id)
     ).get(next.id)
-  ).toEqual({ fork: 'not_turn_boundary', edit: null })
+  ).toEqual({ fork: null, edit: null })
   const rows = messages.listSessionMessages(sessionId).items
   const actions = readHistoryActions(
     sessionId,
@@ -125,7 +125,7 @@ it('offers native-backed boundaries and lets edit preparation use a predecessor 
   })
 })
 
-it('refuses legacy, malformed and foreign-runtime checkpoints consistently in listing and execution', async () => {
+it('offers rebuild fork and edit at legacy, malformed and foreign-runtime checkpoints', async () => {
   user('First')
   const legacy = answer()
   const legacyEdit = user('Legacy edit')
@@ -144,36 +144,23 @@ it('refuses legacy, malformed and foreign-runtime checkpoints consistently in li
     rows.map((row) => row.id)
   )
   const actions = (id: string) => availability.get(id)
-  expect(actions(legacy.id)?.fork).toBe('legacy_history')
-  expect(actions(malformed.id)?.fork).toBe('unsupported_checkpoint')
-  expect(actions(foreign.id)?.fork).toBe('unsupported_checkpoint')
-  expect(actions(legacyEdit.id)?.edit).toBe('checkpoint_unsupported')
-  expect(actions(malformedEdit.id)?.edit).toBe('checkpoint_unsupported')
-  expect(actions(foreignEdit.id)?.edit).toBe('checkpoint_unsupported')
-  for (const reply of [legacy, malformed, foreign]) {
-    await expect(new AgentSessionForkOperations().fork(sessionId, reply.id)).rejects.toMatchObject({
-      reason: actions(reply.id)?.fork
-    })
-  }
+  expect(actions(legacy.id)?.fork).toBeNull()
+  expect(actions(malformed.id)?.fork).toBeNull()
+  expect(actions(foreign.id)?.fork).toBeNull()
+  expect(actions(legacyEdit.id)?.fork).toBeNull()
+  expect(actions(malformedEdit.id)?.fork).toBeNull()
+  expect(actions(foreignEdit.id)?.fork).toBeNull()
+  expect(actions(legacyEdit.id)?.edit).toBeNull()
+  expect(actions(malformedEdit.id)?.edit).toBeNull()
+  expect(actions(foreignEdit.id)?.edit).toBeNull()
   for (const input of [legacyEdit, malformedEdit, foreignEdit]) {
-    await expect(runtime.getEditTarget(sessionId, input.id)).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
-    const target = { messageId: input.id, version: messages.readEditSnapshotTx(dbh.db, sessionId, input.id).version }
-    await expect(
-      new AgentSessionForkOperations().edit(
-        sessionId,
-        target,
-        async () => {},
-        () => {}
-      )
-    ).rejects.toMatchObject({
-      reason: 'checkpoint_unsupported'
-    })
+    await expect(runtime.getEditTarget(sessionId, input.id)).resolves.toMatchObject({ messageId: input.id })
   }
   expect(rows.filter((row) => row.role === 'assistant').every((row) => row.status === 'success')).toBe(true)
   expect(messages.listSessionMessages(sessionId).items).toEqual(rows)
 })
 
-it('keeps unsupported harness history readable and rejects execution, including the first input', async () => {
+it('keeps unsupported harness history readable and forkable/editable through rebuild', async () => {
   dbh.db.update(agentTable).set({ type: 'claude-code' }).where(eq(agentTable.id, agentId)).run()
   const first = user('Durable input')
   const completed = answer()
@@ -182,22 +169,11 @@ it('keeps unsupported harness history readable and rejects execution, including 
     sessionId,
     rows.map((row) => row.id)
   )
-  expect(actions.get(first.id)?.edit).toBe('checkpoint_unsupported')
-  expect(actions.get(completed.id)?.fork).toBe('unsupported_checkpoint')
+  expect(actions.get(first.id)?.edit).toBeNull()
+  expect(actions.get(first.id)?.fork).toBeNull()
+  expect(actions.get(completed.id)?.fork).toBeNull()
   expect(rows).toHaveLength(2)
-  await expect(runtime.getEditTarget(sessionId, first.id)).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
-  await expect(new AgentSessionForkOperations().fork(sessionId, completed.id)).rejects.toMatchObject({
-    reason: 'unsupported_checkpoint'
-  })
-  const target = { messageId: first.id, version: messages.readEditSnapshotTx(dbh.db, sessionId, first.id).version }
-  await expect(
-    new AgentSessionForkOperations().edit(
-      sessionId,
-      target,
-      async () => {},
-      () => {}
-    )
-  ).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
+  await expect(runtime.getEditTarget(sessionId, first.id)).resolves.toMatchObject({ messageId: first.id })
   expect(messages.listSessionMessages(sessionId).items.map((row) => row.id)).toEqual(rows.map((row) => row.id))
 })
 
@@ -214,8 +190,8 @@ it('refuses a missing edit parent without treating the input as a first message'
   } finally {
     dbh.sqlite.pragma('foreign_keys = ON')
   }
-  expect(readHistoryActions(sessionId, [input.id]).get(input.id)?.edit).toBe('checkpoint_unsupported')
-  await expect(runtime.getEditTarget(sessionId, input.id)).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
+  expect(readHistoryActions(sessionId, [input.id]).get(input.id)?.edit).toBe('invalid_target')
+  await expect(runtime.getEditTarget(sessionId, input.id)).rejects.toMatchObject({ reason: 'invalid_target' })
   const target = { messageId: input.id, version: messages.readEditSnapshotTx(dbh.db, sessionId, input.id).version }
   await expect(
     new AgentSessionForkOperations().edit(
@@ -224,7 +200,7 @@ it('refuses a missing edit parent without treating the input as a first message'
       async () => {},
       () => {}
     )
-  ).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
+  ).rejects.toMatchObject({ reason: 'invalid_target' })
 })
 
 it('rejects delivery edits and keeps boundary reads scoped to the requested session and IDs', async () => {
@@ -248,6 +224,7 @@ it('rejects delivery edits and keeps boundary reads scoped to the requested sess
     .where(eq(agentSessionMessageTable.id, delivered.id))
     .run()
   expect(readHistoryActions(sessionId, [delivered.id]).get(delivered.id)?.edit).toBe('invalid_target')
+  expect(readHistoryActions(sessionId, [delivered.id]).get(delivered.id)?.fork).toBe('not_turn_boundary')
   await expect(runtime.getEditTarget(sessionId, delivered.id)).rejects.toMatchObject({ reason: 'invalid_target' })
   const other = randomUUID()
   const session = dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, sessionId)).get()!
@@ -271,9 +248,11 @@ it('enables Durable edits at first inputs and committed predecessor boundaries',
   const malformed = answer({ runtime: 'pi-durable', backendId: randomUUID(), conversationId: '1', entryId: '0' })
   const legacy = answer()
   const actions = readHistoryActions(sessionId, [first.id, completed.id, later.id, malformed.id, legacy.id])
+  expect(actions.get(first.id)?.fork).toBeNull()
   expect(actions.get(completed.id)?.fork).toBeNull()
-  expect(actions.get(malformed.id)?.fork).toBe('unsupported_checkpoint')
-  expect(actions.get(legacy.id)?.fork).toBe('legacy_history')
+  expect(actions.get(later.id)?.fork).toBeNull()
+  expect(actions.get(malformed.id)?.fork).toBeNull()
+  expect(actions.get(legacy.id)?.fork).toBeNull()
   expect(actions.get(first.id)?.edit).toBeNull()
   expect(actions.get(later.id)?.edit).toBeNull()
   expect((await runtime.getEditTarget(sessionId, first.id)).parts).toEqual(first.data.parts)
@@ -311,23 +290,24 @@ it('returns an edit target when a handoff message carries synthetic context-hand
 })
 
 it('rejects editing an input that joined the Run represented by its parent checkpoint', async () => {
-  user('Initial')
+  const initial = user('Initial')
   const run = answer(durableCheckpoint('2', randomUUID()))
   const steer = user('Steer inside that Run')
-  messages.linkReply(sessionId, [steer.id], run.id)
-  expect(readHistoryActions(sessionId, [steer.id]).get(steer.id)?.edit).toBe('checkpoint_unsupported')
-  await expect(runtime.getEditTarget(sessionId, steer.id)).rejects.toMatchObject({ reason: 'checkpoint_unsupported' })
+  messages.linkReply(sessionId, [initial.id, steer.id], run.id)
+  expect(readHistoryActions(sessionId, [steer.id]).get(steer.id)?.edit).toBe('invalid_target')
+  expect(readHistoryActions(sessionId, [steer.id]).get(steer.id)?.fork).toBe('not_turn_boundary')
+  await expect(runtime.getEditTarget(sessionId, steer.id)).rejects.toMatchObject({ reason: 'invalid_target' })
 })
 
 it('allows editing an ordinary input after a steered Run but refuses editing its steer', async () => {
-  user('Initial')
+  const initial = user('Initial')
   const run = answer(durableCheckpoint('3'))
   const steer = user('Steered input')
-  messages.linkReply(sessionId, [steer.id], run.id)
+  messages.linkReply(sessionId, [initial.id, steer.id], run.id)
   const next = user('Ordinary input')
   answer(durableCheckpoint('4'))
   const actions = readHistoryActions(sessionId, [steer.id, next.id])
-  expect(actions.get(steer.id)?.edit).toBe('checkpoint_unsupported')
+  expect(actions.get(steer.id)?.edit).toBe('invalid_target')
   expect(actions.get(next.id)?.edit).toBeNull()
   await expect(runtime.getEditTarget(sessionId, next.id)).resolves.toMatchObject({ messageId: next.id })
 })
@@ -384,6 +364,80 @@ it('resolves a page of inactive-branch actions with a bounded number of database
   }
 })
 
+it('offers rebuild fork on failed and paused replies but not pending replies', () => {
+  const input = user('Question')
+  const reply = (status: 'error' | 'paused' | 'pending', text: string) =>
+    messages.saveMessage({
+      sessionId,
+      parentId: input.id,
+      message: { role: 'assistant', status, data: { parts: [{ type: 'text', text }] } }
+    })
+  const failed = reply('error', 'Failed')
+  const paused = reply('paused', 'Paused')
+  const pending = reply('pending', 'Pending')
+  const actions = readHistoryActions(sessionId, [input.id, failed.id, paused.id, pending.id])
+  expect(actions.get(input.id)?.fork).toBeNull()
+  expect(actions.get(failed.id)?.fork).toBeNull()
+  expect(actions.get(paused.id)?.fork).toBeNull()
+  expect(actions.get(pending.id)?.fork).toBe('not_turn_boundary')
+})
+
+it('resolves windowed history past a withdrawn paused follow-up for the next edit', () => {
+  const first = user('First')
+  const firstReply = answer(durableCheckpoint('1'))
+  const paused = messages.saveMessage({
+    sessionId,
+    parentId: firstReply.id,
+    message: { role: 'user', status: 'paused', data: { parts: [{ type: 'text', text: 'Withdrawn follow-up' }] } }
+  })
+  const next = messages.saveMessage({
+    sessionId,
+    parentId: paused.id,
+    message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Next question' }] } }
+  })
+  const nextReply = messages.saveMessage({
+    sessionId,
+    parentId: next.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Next answer' }] } }
+  })
+  messages.linkReply(sessionId, [next.id], nextReply.id)
+  const full = messages.readRunHistoryTx(dbh.db, sessionId)
+  const [boundary] = messages.readHistoryBoundariesTx(dbh.db, sessionId, [next.id])
+  expect(boundary).toEqual(full.inspect(next.id))
+  expect(boundary?.edit).toMatchObject({ kind: 'ready', boundary: { id: firstReply.id } })
+  expect(readHistoryActions(sessionId, [next.id]).get(next.id)?.edit).toBeNull()
+  expect(nextReply.id).toBeTruthy()
+  expect(first.id).toBeTruthy()
+})
+
+it('rejects fork and edit at a withdrawn paused user input', () => {
+  const input = messages.saveMessage({
+    sessionId,
+    message: { role: 'user', status: 'paused', data: { parts: [{ type: 'text', text: 'Withdrawn' }] } }
+  })
+  const actions = readHistoryActions(sessionId, [input.id]).get(input.id)
+  expect(actions?.fork).toBe('not_turn_boundary')
+  expect(actions?.edit).toBe('invalid_target')
+})
+
+it('strips UI-only fork metadata from editable drafts', async () => {
+  const input = messages.saveMessage({
+    sessionId,
+    message: {
+      role: 'user',
+      status: 'success',
+      data: {
+        parts: [
+          { type: 'text', text: 'Fork target' },
+          { type: 'data-agent-session-fork', data: { sourceSessionId: sessionId } }
+        ]
+      }
+    }
+  })
+  const draft = await runtime.getEditTarget(sessionId, input.id)
+  expect(draft.parts).toEqual([{ type: 'text', text: 'Fork target' }])
+})
+
 it('matches full run history across paginated pos-ordered pages and falls back on out-of-order pos', () => {
   const turns: Array<{ u: string; a: string }> = []
   for (let i = 0; i < 6; i += 1) {
@@ -410,7 +464,7 @@ it('matches full run history across paginated pos-ordered pages and falls back o
       seen.push(id)
       const expected = full.inspect(id)!
       expect(actions.get(id)).toEqual({
-        fork: expected.role === 'assistant' ? null : 'not_turn_boundary',
+        fork: null,
         edit: expected.role === 'user' ? null : 'invalid_target'
       })
     }

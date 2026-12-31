@@ -350,6 +350,45 @@ describe('HermesDashboardService', () => {
     expect(mocks.spawn).not.toHaveBeenCalled()
   })
 
+  it('aborts a pending status request on stop and ignores a late success', async () => {
+    const service = new HermesDashboardService()
+    const pending = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const starting = service.start()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const signal = vi.mocked(fetch).mock.calls[0][1]?.signal
+
+    await service.stop()
+    await expect(starting).resolves.toMatchObject({ success: false, reason: 'cancelled' })
+    expect(signal?.aborted).toBe(true)
+    expect(processManager.get('hermes-dashboard')).toBeUndefined()
+    pending.resolve(Response.json({ hermes_home: '/home/test/.hermes', gateway_running: false }))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(service.getStatus()).toEqual({ status: 'stopped' })
+    expect(mocks.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('allows a retry after a spawn error even if the old streams close later', async () => {
+    const service = new HermesDashboardService()
+    const failed = child
+    failed.pid = 0
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('not ready'))
+    const starting = service.start()
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce())
+    failed.emit('error', new Error('spawn ENOENT'))
+    await expect(starting).resolves.toMatchObject({ success: false, message: expect.stringContaining('ENOENT') })
+    expect(service.isRunning()).toBe(false)
+    expect(process.kill).not.toHaveBeenCalled()
+
+    child = new FakeChild()
+    mocks.spawn.mockReturnValue(child)
+    await expect(service.start()).resolves.toMatchObject({ success: true })
+    failed.close()
+    expect(service.getStatus().status).toBe('running')
+    await service.stop()
+    expect(process.kill).toHaveBeenCalledWith(-child.pid, 'SIGTERM')
+  })
+
   it('rejects new dashboards once lifecycle shutdown begins', async () => {
     const service = new HermesDashboardService()
 

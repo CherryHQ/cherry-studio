@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,8 @@ import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/ag
 import { useCommandHandler } from '@renderer/hooks/command'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+
+vi.unmock('@cherrystudio/ui')
 
 const agentPageMocks = vi.hoisted(() => ({
   historyOnActiveRecordChange: undefined as ((sessionId: string | null) => void) | undefined,
@@ -59,6 +61,7 @@ const agentPageMocks = vi.hoisted(() => ({
     configuration?: Record<string, unknown>
   }>,
   agentsLoading: false,
+  agentsError: undefined as Error | undefined,
   lastUsedAgentId: null as string | null,
   lastUsedSessionId: null as string | null,
   classicLayoutRightPaneOpenOverride: null as boolean | null,
@@ -239,7 +242,8 @@ vi.mock('@renderer/data/hooks/useCache', async () => {
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgents: () => ({
     agents: agentPageMocks.agents,
-    isLoading: agentPageMocks.agentsLoading
+    isLoading: agentPageMocks.agentsLoading,
+    error: agentPageMocks.agentsError
   }),
   useAgent: (id: string | null) => ({
     agent: id ? agentPageMocks.agents.find((a) => a.id === id) : undefined
@@ -360,7 +364,7 @@ vi.mock('react-i18next', () => {
       init: vi.fn(),
       type: '3rdParty'
     },
-    useTranslation: () => ({ t })
+    useTranslation: () => ({ t, i18n: { language: 'en-US' } })
   }
 })
 
@@ -370,6 +374,7 @@ vi.mock('../AgentChat', () => {
       centerSurface,
       conversationBootstrap,
       missingAgentSelection,
+      noAgentsState,
       onCreateEmptySession,
       onMissingAgentSelectionAgentChange,
       onVisibleAgentChange,
@@ -381,6 +386,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount,
       resourcePane,
       showResourceListControls,
+      minimalSessionListButton,
       onSidebarToggle,
       sessionPaneOpen,
       onSessionPaneOpenChange,
@@ -397,6 +403,7 @@ vi.mock('../AgentChat', () => {
         sessionLoading: boolean
       }
       missingAgentSelection?: boolean
+      noAgentsState?: ReactNode
       onCreateEmptySession?: (defaults?: {
         agentId?: string | null
         workspace?: { type: string; workspaceId?: string }
@@ -411,6 +418,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount?: { label: string; count: number }
       resourcePane?: { node?: ReactNode; label?: string } | null
       showResourceListControls?: boolean
+      minimalSessionListButton?: ReactNode
       onSidebarToggle?: () => void
       sessionPaneOpen?: boolean
       onSessionPaneOpenChange?: (open: boolean) => void
@@ -430,6 +438,7 @@ vi.mock('../AgentChat', () => {
         <output data-testid="active-session">{conversationBootstrap.session?.id ?? ''}</output>
         <output data-testid="active-session-loading">{String(conversationBootstrap.sessionLoading)}</output>
         <output data-testid="missing-agent-selection">{String(Boolean(missingAgentSelection))}</output>
+        <div data-testid="no-agents">{missingAgentSelection && noAgentsState}</div>
         <output data-testid="locate-message-id">{locateMessageId ?? ''}</output>
         <output data-testid="pane-open">{String(paneOpen)}</output>
         <output data-testid="pane-position">{panePosition ?? ''}</output>
@@ -497,7 +506,8 @@ vi.mock('../AgentChat', () => {
             Collapse pane
           </button>
         )}
-        {pane}
+        {minimalSessionListButton}
+        {(!minimalSessionListButton || paneOpen) && pane}
         {resourcePane?.node}
         {centerSurface && (
           <section data-testid="agent-conversation-page-shell">
@@ -528,10 +538,11 @@ vi.mock('../AgentSidePanel', () => ({
     historyRecordsActive,
     agentSessionsSource,
     onAddAgent,
+    onManageAgents,
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
-    onCreateSessionForAgent,
+    minimalNavigation,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -544,7 +555,7 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
-        <button type="button" onClick={() => void onCreateSessionForAgent('agent-b')}>
+        <button type="button" onClick={() => void minimalNavigation.openLatestSession('agent-b')}>
           Start with agent B
         </button>
         <button
@@ -570,6 +581,11 @@ vi.mock('../AgentSidePanel', () => ({
         {onOpenHistoryRecords && (
           <button type="button" onClick={onOpenHistoryRecords}>
             Open history records
+          </button>
+        )}
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
           </button>
         )}
         {onSetPanePosition && (
@@ -611,6 +627,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource,
     onAddAgent,
     onActiveAgentDeleted,
+    onManageAgents,
     onOpenHistoryRecords,
     onSelectedAgentClick
   }: {
@@ -620,6 +637,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource?: unknown
     onAddAgent?: () => void | Promise<void>
     onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
+    onManageAgents?: () => void
     onOpenHistoryRecords?: () => void | Promise<void>
     onSelectedAgentClick?: () => void | Promise<void>
   }) => {
@@ -637,6 +655,11 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
         <button type="button" onClick={() => void onOpenHistoryRecords?.()}>
           Open history records
         </button>
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
+          </button>
+        )}
         <button type="button" onClick={() => void onActiveAgentDeleted?.(activeAgentId ?? '')}>
           Delete active agent
         </button>
@@ -700,6 +723,12 @@ vi.mock('../components/sessions', () => ({
   }
 }))
 
+vi.mock('@renderer/components/resourceCatalog/conversation', () => ({
+  ConversationResourceView: ({ kind, toolbarLeading }: { kind: string; toolbarLeading?: ReactNode }) => (
+    <section aria-label={`Manage ${kind} resources`}>{toolbarLeading}</section>
+  )
+}))
+
 vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
   default: ({
     open,
@@ -748,6 +777,7 @@ describe('AgentPage', () => {
     agentPageMocks.composerLaunchOptions = undefined
     agentPageMocks.agents = [{ id: 'agent-a', model: 'model-a', name: 'Agent A' }]
     agentPageMocks.agentsLoading = false
+    agentPageMocks.agentsError = undefined
     agentPageMocks.classicLayoutSessions = []
     agentPageMocks.sessionsFirstPageLoading = false
     agentPageMocks.sessionsLoadingAll = false
@@ -829,6 +859,38 @@ describe('AgentPage', () => {
 
     ipcMocks.request.mockReset()
     ipcMocks.request.mockResolvedValue(undefined)
+  })
+
+  it('opens the current agent’s conversations from the header with the sidebar closed', async () => {
+    const user = userEvent.setup()
+    const selected = { ...agentPageMocks.persistedSession, id: 'session-initial', name: 'Current conversation' }
+    const older = { ...selected, id: 'older', name: 'Earlier conversation' }
+    agentPageMocks.classicLayoutSessions = [
+      selected,
+      older,
+      { ...older, id: 'unrelated', agentId: 'agent-b', name: 'Another agent conversation' }
+    ]
+    activeSessionMocks.session = selected
+    activeSessionMocks.sessionSource = 'query'
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentPage />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.queryByTestId('agent-side-panel')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'minimal.session_list' })
+    await user.click(trigger)
+    const drawer = await screen.findByRole('dialog', { name: 'minimal.session_list Agent A' })
+    expect(within(drawer).getByRole('button', { name: 'Current conversation', pressed: true })).toBeVisible()
+    expect(within(drawer).getByRole('button', { name: 'Earlier conversation' })).toBeVisible()
+    expect(within(drawer).queryByRole('button', { name: 'Another agent conversation' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(drawer).not.toBeInTheDocument())
+    expect(trigger).toHaveFocus()
   })
 
   it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
@@ -1089,6 +1151,159 @@ describe('AgentPage', () => {
     expect(agentPageMocks.setClassicLayoutRightPaneOpenOverride).toHaveBeenCalledWith(false)
   })
 
+  describe('without any Agent', () => {
+    it('offers the marketplace Agents and the creation dialog', async () => {
+      agentPageMocks.routeSearch = {}
+      agentPageMocks.agents = []
+      const { rerender } = render(<AgentPage />)
+
+      expect(await screen.findByText('selector.agent.empty_text')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'agent.empty.add_from_marketplace' }))
+      expect(ipcMocks.request).toHaveBeenCalledWith('navigation.open_route_in_main', {
+        path: '/app/marketplace?type=agent'
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'selector.agent.create_new' }))
+      expect(screen.getByTestId('agent-create-dialog')).toBeInTheDocument()
+
+      agentPageMocks.agents = [{ id: 'agent-a', model: 'model-a', name: 'Agent A' }]
+      rerender(<AgentPage />)
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
+
+    describe('once an Agent is available again', () => {
+      const cherryAssistant = { id: 'agent-cherry', model: 'model-a', name: 'Cherry Assistant' }
+      const renderWithoutAgents = async () => {
+        agentPageMocks.routeSearch = {}
+        agentPageMocks.agents = []
+        const view = render(<AgentPage />)
+        await waitFor(() => expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true'))
+        return view
+      }
+
+      it('reopens the latest session of the restored Agent', async () => {
+        const restored = { ...agentPageMocks.persistedSession, id: 'session-restored', agentId: 'agent-cherry' }
+        agentPageMocks.loadLatestSession.mockResolvedValue(restored)
+        const { rerender } = await renderWithoutAgents()
+
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(<AgentPage />)
+
+        await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-restored'))
+        expect(agentPageMocks.loadLatestSession).toHaveBeenCalledWith('agent-cherry')
+        expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
+        expect(agentPageMocks.reuseOrCreateSession).not.toHaveBeenCalled()
+      })
+
+      it('leaves the selection page when the Agent was added while the tab was hidden', async () => {
+        const session = { ...agentPageMocks.persistedSession, id: 'session-added', agentId: 'agent-cherry' }
+        agentPageMocks.loadLatestSession.mockResolvedValue(session)
+        agentPageMocks.routeSearch = {}
+        agentPageMocks.agents = []
+        const tab = (mode: 'visible' | 'hidden') => (
+          <Activity mode={mode}>
+            <AgentPage />
+          </Activity>
+        )
+        const { rerender } = render(tab('visible'))
+        await waitFor(() => expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true'))
+
+        rerender(tab('hidden'))
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(tab('visible'))
+
+        await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-added'))
+        expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('false')
+      })
+
+      it('starts an empty session when the Agent has none', async () => {
+        agentPageMocks.dataApiPost.mockResolvedValue({
+          ...agentPageMocks.persistedSession,
+          id: 'session-first',
+          agentId: 'agent-cherry'
+        })
+        const { rerender } = await renderWithoutAgents()
+
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(<AgentPage />)
+
+        await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-first'))
+        expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledExactlyOnceWith('agent-cherry', {
+          type: AGENT_WORKSPACE_TYPE.SYSTEM
+        })
+      })
+
+      it('keeps the workspace requested while there was no Agent', async () => {
+        agentPageMocks.loadLatestSession.mockResolvedValue({
+          ...agentPageMocks.persistedSession,
+          id: 'session-other-workspace',
+          agentId: 'agent-cherry'
+        })
+        agentPageMocks.dataApiPost.mockResolvedValue({
+          ...agentPageMocks.persistedSession,
+          id: 'session-workspace-a',
+          agentId: 'agent-cherry'
+        })
+        const { rerender } = await renderWithoutAgents()
+        fireEvent.click(screen.getByRole('button', { name: 'Create workspace session without agent' }))
+
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(<AgentPage />)
+
+        await waitFor(() => expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-workspace-a'))
+        expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledExactlyOnceWith('agent-cherry', {
+          type: AGENT_WORKSPACE_TYPE.USER,
+          workspaceId: 'workspace-a'
+        })
+      })
+
+      it('waits for the creation dialog to close', async () => {
+        const { rerender } = await renderWithoutAgents()
+        fireEvent.click(screen.getByRole('button', { name: 'selector.agent.create_new' }))
+
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(<AgentPage />)
+
+        expect(screen.getByTestId('agent-create-dialog')).toBeInTheDocument()
+        expect(agentPageMocks.loadLatestSession).not.toHaveBeenCalled()
+        expect(agentPageMocks.reuseOrCreateSession).not.toHaveBeenCalled()
+      })
+
+      it('stays on the selection page and reports a failed lookup once', async () => {
+        agentPageMocks.loadLatestSession.mockRejectedValue(new Error('lookup failed'))
+        const { rerender } = await renderWithoutAgents()
+
+        agentPageMocks.agents = [cherryAssistant]
+        rerender(<AgentPage />)
+        await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+        rerender(<AgentPage />)
+
+        expect(agentPageMocks.loadLatestSession).toHaveBeenCalledTimes(1)
+        expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true')
+      })
+    })
+
+    it('keeps a session whose Agent was deleted readable', () => {
+      agentPageMocks.agents = []
+      agentPageMocks.routeSearch = { sessionId: 'session-a' }
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-a', agentId: null }
+      activeSessionMocks.sessionSource = 'query'
+      render(<AgentPage />)
+
+      expect(screen.getByTestId('active-session')).toHaveTextContent('session-a')
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
+
+    it('does not claim there are no Agents when they could not be loaded', async () => {
+      agentPageMocks.routeSearch = {}
+      agentPageMocks.agents = []
+      agentPageMocks.agentsError = new Error('load failed')
+      render(<AgentPage />)
+
+      await waitFor(() => expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true'))
+      expect(screen.getByTestId('no-agents')).toBeEmptyDOMElement()
+    })
+  })
+
   it('opens the agent create dialog from the modern add entry', () => {
     agentPageMocks.sessionDisplayMode = 'time'
 
@@ -1116,6 +1331,29 @@ describe('AgentPage', () => {
       expect(screen.getByTestId('active-session')).toHaveTextContent(agentPageMocks.persistedSession.id)
       expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
       expect(agentPageMocks.setShowSidebar).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['time', 'agent'] as const)(
+    'opens agent management in the current %s workspace and returns to its session',
+    (displayMode) => {
+      const session = { ...agentPageMocks.persistedSession, id: 'session-initial' }
+      agentPageMocks.sessionDisplayMode = displayMode
+      agentPageMocks.showSidebar = true
+      activeSessionMocks.session = session
+      activeSessionMocks.sessionSource = 'query'
+      render(<AgentPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Manage agents' }))
+      const management = screen.getByRole('region', { name: 'Manage agent resources' })
+      expect(management).toBeVisible()
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
+
+      fireEvent.click(within(management).getByRole('button', { name: '返回' }))
+      expect(management).not.toBeInTheDocument()
+      expect(screen.getByTestId('active-session')).toHaveTextContent(session.id)
+      expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
     }
   )
 
@@ -2434,7 +2672,7 @@ describe('AgentPage', () => {
 
   it('creates a real empty session after selecting an agent from missing-agent selection', async () => {
     agentPageMocks.routeSearch = {}
-    agentPageMocks.agents = []
+    agentPageMocks.agents = [{ id: 'agent-b', model: 'model-b', name: 'Agent B' }]
     agentPageMocks.dataApiPost.mockResolvedValue({
       ...agentPageMocks.persistedSession,
       id: 'session-missing-agent',
@@ -2444,15 +2682,13 @@ describe('AgentPage', () => {
       workspace: { type: 'system', name: 'No project', path: '' }
     })
 
-    const { rerender } = render(<AgentPage />)
+    render(<AgentPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Show missing agent selection' }))
 
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true')
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
 
-    agentPageMocks.agents = [{ id: 'agent-b', model: 'model-b', name: 'Agent B' }]
-    rerender(<AgentPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select missing agent' }))
 
     await waitFor(() =>
@@ -2470,7 +2706,7 @@ describe('AgentPage', () => {
 
   it('preserves the requested workspace until a missing agent is selected', async () => {
     agentPageMocks.routeSearch = {}
-    agentPageMocks.agents = []
+    agentPageMocks.agents = [{ id: 'agent-b', model: 'model-b', name: 'Agent B' }]
     agentPageMocks.dataApiPost.mockResolvedValue({
       ...agentPageMocks.persistedSession,
       id: 'session-workspace-agent',
@@ -2480,14 +2716,12 @@ describe('AgentPage', () => {
       workspace: agentPageMocks.workspace
     })
 
-    const { rerender } = render(<AgentPage />)
+    render(<AgentPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Create workspace session without agent' }))
     expect(screen.getByTestId('missing-agent-selection')).toHaveTextContent('true')
     expect(agentPageMocks.dataApiPost).not.toHaveBeenCalled()
 
-    agentPageMocks.agents = [{ id: 'agent-b', model: 'model-b', name: 'Agent B' }]
-    rerender(<AgentPage />)
     fireEvent.click(screen.getByRole('button', { name: 'Select missing agent' }))
 
     await waitFor(() =>
@@ -2550,6 +2784,40 @@ describe('AgentPage', () => {
       id: 'session-1',
       agentId: 'agent-a',
       name: 'Session 1',
+      workspaceId: agentPageMocks.workspace.id,
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
+
+    render(<AgentPage />)
+
+    expect(vi.mocked(useTabSelfVisuals)).toHaveBeenLastCalledWith(expect.objectContaining(expected))
+  })
+
+  it.each([
+    [
+      'preset local agent',
+      {
+        id: 'agent-local',
+        type: 'local',
+        model: null,
+        name: 'Google Antigravity',
+        localRuntime: { enabled: true, presetId: 'antigravity-acp' }
+      },
+      { emoji: undefined, icon: 'cli:antigravity-cli' }
+    ],
+    [
+      'custom local agent without preset',
+      { id: 'agent-custom-local', type: 'local', model: null, name: 'Custom ACP', localRuntime: { enabled: true } },
+      { emoji: undefined, icon: 'cli:' }
+    ]
+  ])('labels the Work tab with the local agent avatar for a %s', (_label, agent, expected) => {
+    agentPageMocks.routeSearch = { sessionId: 'session-local' }
+    agentPageMocks.agents = [agent as never]
+    activeSessionMocks.session = {
+      id: 'session-local',
+      agentId: agent.id,
+      name: 'Local Session',
       workspaceId: agentPageMocks.workspace.id,
       workspace: agentPageMocks.workspace
     }

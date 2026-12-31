@@ -9,6 +9,7 @@ import en from '@renderer/i18n/locales/en-us.json'
 import zh from '@renderer/i18n/locales/zh-cn.json'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import type { Provider } from '@shared/data/types/provider'
 
 import { RunProcessDialog, TaskRunList } from '../ScheduledTaskRuns'
 
@@ -135,6 +136,34 @@ it('shows failed provider runs as a localized cause and keeps the raw body in th
     </I18nextProvider>
   )
   expect(screen.getByRole('listitem')).toHaveTextContent(unavailable)
+})
+
+// BUG-20799: a custom provider id is not a translation key, so the row must use the configured name.
+it('names a custom provider in a sign-in failure without a translation lookup of its id', async () => {
+  const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+  const missingKeys: string[] = []
+  const instance = createInstance()
+  await instance.init({
+    lng: 'en',
+    resources: { en: { translation: en } },
+    keySeparator: false,
+    saveMissing: true,
+    missingKeyHandler: (_languages, _namespace, key) => missingKeys.push(key)
+  })
+  MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+    id: providerId,
+    name: 'Acme Gateway'
+  } as unknown as Provider)
+  const failed = run('expired', {
+    status: 'failed',
+    result: null,
+    error: `Authentication required for provider "${providerId}".`
+  })
+
+  render(runList([failed], false, instance))
+
+  expect(screen.getByText('Sign in to Acme Gateway again in Model Providers, then retry.')).toBeVisible()
+  expect(missingKeys).toEqual([])
 })
 
 it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {

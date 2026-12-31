@@ -439,6 +439,31 @@ describe('withToolCitationTags', () => {
     expect(cited.map((c) => c.title)).toEqual(['S1'])
   })
 
+  it('replaces provider markers that already link to their source with one badge each', () => {
+    const planet = 'https://en.wikipedia.org/wiki/Mercury_(planet)'
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://x.ai/news', '1'), sourceUrlPart(1, planet, '2')])
+    const { content } = withToolCitationTags(
+      `Shipped.[[1]](https://x.ai/news)[[2]](${planet}) Again [1](https://x.ai/news).`,
+      mc
+    )
+    expect(content).toBe(
+      `Shipped.[<sup data-citation='1'>1</sup>](https://x.ai/news)[<sup data-citation='2'>2</sup>](${planet}) ` +
+        "Again [<sup data-citation='1'>1</sup>](https://x.ai/news)."
+    )
+  })
+
+  it('resolves a linked marker by its URL and keeps a link to an unknown source', () => {
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://s.com/1'), sourceUrlPart(1, 'https://s.com/2')])
+    const { content, cited } = withToolCitationTags('A [[1]](https://s.com/2) B [[1]](https://other.com)', mc)
+    expect(cited.map((c) => c.url)).toEqual(['https://s.com/2'])
+    expect(content).toContain('B [[1]](https://other.com)')
+  })
+
+  it('does not rewrite a linked marker whose URL is still streaming', () => {
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://s.com/1')])
+    expect(withToolCitationTags('Fact.[[1]](https://s.c', mc).content).toBe('Fact.[[1]](https://s.c')
+  })
+
   it('cleans markdown in tooltip snippets', () => {
     const mc = resolveMessageCitations([webToolPart(webResults('abc'))])
     const { content, cited } = withToolCitationTags('Fact. [cite:abc-1]', mc)
@@ -489,6 +514,13 @@ describe('toExportableCitations', () => {
 
     expect(content).toBe('Later first [1] then [2].')
     expect(cited.map((c) => c.url)).toEqual(['https://b.com/y', 'https://a.com/x'])
+  })
+
+  it('exports a marker that already links to its source as a plain [N]', () => {
+    const { content } = toExportableCitations('Shipped.[[1]](https://x.ai/news)', [
+      sourceUrlPart(0, 'https://x.ai/news')
+    ])
+    expect(content).toBe('Shipped.[1]')
   })
 
   it('drops a marker whose id resolves to nothing', () => {

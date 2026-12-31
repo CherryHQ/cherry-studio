@@ -1,5 +1,33 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.7.0
+
+### Minor Changes
+
+- [#31325](https://github.com/CherryHQ/cherry-studio/pull/31325) [`e721bbb`](https://github.com/CherryHQ/cherry-studio/commit/e721bbb0cdbea9d4bec692c190f040cc9a59e584) Thanks [@DeJeune](https://github.com/DeJeune)! - Use controlled fields and read the current form values with `useViewForm` in a plugin Worker. Allow an individually labeled checkbox beside an independent control. Embedded renderers can keep a form's original layout without adding a card.
+
+- [#31338](https://github.com/CherryHQ/cherry-studio/pull/31338) [`b717ab4`](https://github.com/CherryHQ/cherry-studio/commit/b717ab4f301eb159f8e15a0ccd38db23ed9375d8) Thanks [@DeJeune](https://github.com/DeJeune)! - Bind embedded commands and native actions to the visible slot without requiring a panel. Allow a Menu to show a compact ellipsis trigger while keeping its label available to screen readers.
+
+## 0.6.0
+
+### Minor Changes
+
+- [#31115](https://github.com/CherryHQ/cherry-studio/pull/31115) [`4bdeb58`](https://github.com/CherryHQ/cherry-studio/commit/4bdeb5856f1372151fe7054af24d4eff9f4fd4a4) Thanks [@DeJeune](https://github.com/DeJeune)! - Accept local icon symbols with a portable fallback and expose the symbol schema for plugin authors.
+
+- [#31231](https://github.com/CherryHQ/cherry-studio/pull/31231) [`b9cbe08`](https://github.com/CherryHQ/cherry-studio/commit/b9cbe086c41c390a92de2139fc8bf21d5c87ae18) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose passive layouts inside buttons, wrap long text and add bounded scrolling, popovers and action menus to GenUI documents.
+
+## 0.5.0
+
+### Minor Changes
+
+- [#30392](https://github.com/CherryHQ/cherry-studio/pull/30392) [`0740e27`](https://github.com/CherryHQ/cherry-studio/commit/0740e2795585145f317a44e9256a0f352cdf6a6e) Thanks [@DeJeune](https://github.com/DeJeune)! - Compose rich list items, buttons and table rows with child references. Preview long lists and expand them locally. Add local filtering, typed sorting, column sizing and host-bound buttons while retaining scalar collections and chat messages.
+
+### Patch Changes
+
+- [#30702](https://github.com/CherryHQ/cherry-studio/pull/30702) [`d96ab35`](https://github.com/CherryHQ/cherry-studio/commit/d96ab35796fd2073595811527904776d53281379) Thanks [@1lck](https://github.com/1lck)! - Preserve Unicode surrogate pairs when truncating fallback text.
+
+- [#30825](https://github.com/CherryHQ/cherry-studio/pull/30825) [`7aaf2c2`](https://github.com/CherryHQ/cherry-studio/commit/7aaf2c2e78ac0e8c57a57149187e3004ecbc697e) Thanks [@1lck](https://github.com/1lck)! - Escape image alternative text when Markdown output does not embed the image.
+
 ## 0.4.0
 
 ### Minor Changes

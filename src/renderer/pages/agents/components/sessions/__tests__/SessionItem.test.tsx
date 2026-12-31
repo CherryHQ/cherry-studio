@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
+import type * as RowMenus from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
@@ -17,7 +18,8 @@ import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
-vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () => ({
+vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', async (importOriginal) => ({
+  ...(await importOriginal<typeof RowMenus>()),
   ResourceListActionContextMenu: ({
     children,
     binding: { target, contributions, location }
@@ -252,14 +254,12 @@ describe('SessionItem', () => {
     return onDelete
   }
 
-  it.each([false, true])('keeps pin inline and archives only from the menu (pinned=%s)', async (pinned) => {
+  it.each([false, true])('offers no inline pin or archive action (pinned=%s)', async (pinned) => {
     const user = userEvent.setup()
     const onDelete = renderArchiveRow(pinned)
 
     expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: pinned ? 'agent.session.unpin.title' : 'agent.session.pin.title' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.more' })).toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     expect(onDelete).toHaveBeenCalledWith('session-a')
@@ -748,7 +748,7 @@ describe('SessionItem', () => {
       .closest('[data-resource-list-trailing-slot-layer="base"]')
     expect(baseLayer).not.toHaveClass('group-hover:opacity-0')
     const actionsLayer = screen
-      .getByRole('button', { name: 'agent.session.pin.title' })
+      .getByRole('button', { name: 'common.more' })
       .closest('[data-resource-list-trailing-slot-layer="actions"]')
     expect(actionsLayer).toHaveClass('grid-cols-[0fr]', 'group-hover:grid-cols-[1fr]')
     expect(actionsLayer).not.toHaveClass('right-full')
@@ -777,7 +777,7 @@ describe('SessionItem', () => {
     expect(staticBaseLayer).not.toHaveClass('group-hover:opacity-0')
   })
 
-  it('places the pin action directly in the trailing slot when no agent avatar is rendered', () => {
+  it('places the menu button directly in the trailing slot when no agent avatar is rendered', () => {
     using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
     statusSpy.mockReturnValue({
       status: undefined,
@@ -813,9 +813,7 @@ describe('SessionItem', () => {
     const { container, rerender } = render(renderRow())
     const slot = () => container.querySelector('[data-resource-list-trailing-slot="true"]')
     const actionsLayer = () =>
-      screen
-        .getByRole('button', { name: 'agent.session.pin.title' })
-        .closest('[data-resource-list-trailing-slot-layer="actions"]')
+      screen.getByRole('button', { name: 'common.more' }).closest('[data-resource-list-trailing-slot-layer="actions"]')
 
     expect(slot()).toHaveClass('size-5')
     expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toBeNull()

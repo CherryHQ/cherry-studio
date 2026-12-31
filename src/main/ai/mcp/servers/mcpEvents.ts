@@ -67,14 +67,19 @@ const McpEventsUnwatchInputSchema = z.strictObject({
     .describe('Subscription ID returned by mcp_events_watch or active triggers list.')
 })
 
-async function listMcpEventCatalog(args: z.output<typeof McpEventsListInputSchema>): Promise<CallToolResult> {
-  const catalog = await application.get('McpEventSubscriptionService').listCatalog(args.server_id)
+async function listMcpEventCatalog(
+  ctx: AutonomyToolsContext,
+  args: z.output<typeof McpEventsListInputSchema>,
+  signal: AbortSignal
+): Promise<CallToolResult> {
+  const catalog = await application.get('McpEventSubscriptionService').listCatalog(args.server_id, signal, ctx)
   return { content: [{ type: 'text', text: JSON.stringify({ events: catalog }) }] }
 }
 
 async function watchMcpEvent(
   ctx: AutonomyToolsContext,
-  args: z.output<typeof McpEventsWatchInputSchema>
+  args: z.output<typeof McpEventsWatchInputSchema>,
+  signal: AbortSignal
 ): Promise<CallToolResult> {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
@@ -93,20 +98,23 @@ async function watchMcpEvent(
   }
   const scope = args.scope ?? 'session'
   const lifecycle = args.lifecycle ?? (scope === 'agent' ? 'persistent' : 'once')
-  const subscription = await application.get('McpEventSubscriptionService').createSubscription({
-    scope,
-    agentId: ctx.agentId,
-    sessionId: scope === 'session' ? ctx.sessionId : null,
-    serverId: args.server_id,
-    eventName: args.event_name,
-    arguments: args.arguments,
-    lifecycle,
-    ttlMs: args.ttl_seconds !== undefined ? args.ttl_seconds * 1_000 : undefined,
-    debounceMs: args.debounce_ms,
-    instruction: args.instruction,
-    reuseSession: args.reuse_session ?? false,
-    permissionProfile: 'readonly_notify'
-  })
+  const subscription = await application.get('McpEventSubscriptionService').createSubscription(
+    {
+      scope,
+      agentId: ctx.agentId,
+      sessionId: scope === 'session' ? ctx.sessionId : null,
+      serverId: args.server_id,
+      eventName: args.event_name,
+      arguments: args.arguments,
+      lifecycle,
+      ttlMs: args.ttl_seconds !== undefined ? args.ttl_seconds * 1_000 : undefined,
+      debounceMs: args.debounce_ms,
+      instruction: args.instruction,
+      reuseSession: args.reuse_session ?? false,
+      permissionProfile: 'readonly_notify'
+    },
+    signal
+  )
   return { content: [{ type: 'text', text: JSON.stringify({ subscription }) }] }
 }
 
@@ -138,9 +146,9 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
       description: 'Discover available SEP-3415 event types across active MCP servers and Cherry internal signals.',
       inputSchema: McpEventsListInputSchema
     },
-    async (args) => {
+    async (args, { mcpReq }) => {
       assertCurrentSessionIdentity(ctx)
-      return listMcpEventCatalog(args)
+      return listMcpEventCatalog(ctx, args, mcpReq.signal)
     }
   )
   server.registerTool(
@@ -151,9 +159,9 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
         'Subscribe to an MCP event type (push/poll). Requires an interactive turn. Wakes the Session or runs as a standing trigger.',
       inputSchema: McpEventsWatchInputSchema
     },
-    async (args) => {
+    async (args, { mcpReq }) => {
       assertCurrentSessionIdentity(ctx)
-      return watchMcpEvent(ctx, args)
+      return watchMcpEvent(ctx, args, mcpReq.signal)
     }
   )
   server.registerTool(

@@ -14,6 +14,9 @@ export const ExpectedGitHubRepoSchema = z.object({
 })
 export type ExpectedGitHubRepo = z.infer<typeof ExpectedGitHubRepoSchema>
 
+export const GitHubItemTargetSchema = ExpectedGitHubRepoSchema.extend({ number: z.int().positive() })
+export type GitHubItemTarget = z.infer<typeof GitHubItemTargetSchema>
+
 export const GhAuthStatusSchema = z.object({
   installed: z.boolean(),
   authenticated: z.boolean(),
@@ -90,15 +93,21 @@ export const PrChangedFileSchema = z.object({
 })
 export type PrChangedFile = z.infer<typeof PrChangedFileSchema>
 
+const ChecksStateSchema = z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'NONE'])
+
 export const PullRequestSummarySchema = z.object({
   number: z.number().int().positive(),
   title: z.string(),
   state: PullRequestStateSchema,
   isDraft: z.boolean(),
+  mergeable: z.string().optional(),
+  mergeStateStatus: z.string().optional(),
+  isInMergeQueue: z.boolean().optional(),
   url: z.string(),
   headRefName: z.string(),
   baseRefName: z.string(),
   reviewDecision: ReviewDecisionSchema,
+  checksState: ChecksStateSchema.optional(),
   checksTotal: z.number().int().nonnegative(),
   checksPassed: z.number().int().nonnegative(),
   checksFailed: z.number().int().nonnegative(),
@@ -117,6 +126,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   targetBranch: z.string().nullable().optional(),
   isDefaultBranch: z.boolean(),
   hasUpstream: z.boolean(),
+  publishedBranch: z.boolean().optional(),
   ahead: z.number().int().nonnegative(),
   behind: z.number().int().nonnegative(),
   dirtyCount: z.number().int().nonnegative(),
@@ -199,7 +209,8 @@ export const PullRequestReviewThreadSchema = z.object({
 })
 export type PullRequestReviewThread = z.infer<typeof PullRequestReviewThreadSchema>
 
-const PrArtifactsInputSchema = ExpectedGitHubRepoSchema.extend({
+const PrArtifactsInputSchema = z.strictObject({
+  ...ExpectedGitHubRepoSchema.shape,
   credential: z.string().min(1),
   number: z.number().int().positive(),
   headRefOid: z
@@ -234,6 +245,7 @@ export const PullRequestDetailSchema = z.object({
   body: z.string(),
   state: PullRequestStateSchema,
   isDraft: z.boolean(),
+  isInMergeQueue: z.boolean().optional(),
   url: z.string(),
   headRefName: z.string(),
   headRefOid: z.string().optional(),
@@ -275,6 +287,7 @@ export const AccountPullRequestItemSchema = z.object({
   url: z.string(),
   state: PullRequestStateSchema,
   isDraft: z.boolean(),
+  isInMergeQueue: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   baseRefName: z.string(),
@@ -289,7 +302,7 @@ export const AccountPullRequestItemSchema = z.object({
   mergeStateStatus: z.string(),
   labels: z.array(PrLabelSchema),
   requestedReviewers: z.array(PrReviewerSchema),
-  checksState: z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'NONE']),
+  checksState: ChecksStateSchema,
   checksTotal: z.number().int().nonnegative(),
   checksPassed: z.number().int().nonnegative(),
   checksFailed: z.number().int().nonnegative(),
@@ -336,7 +349,7 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   requestedReviewers: z.array(PrReviewerSchema).default([]),
   checksSummary: z
     .object({
-      state: z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'NONE']),
+      state: ChecksStateSchema,
       total: z.number().int().nonnegative(),
       passed: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
@@ -507,9 +520,16 @@ export const StackedActionOutputSchema = z.object({
 })
 export type StackedActionOutput = z.infer<typeof StackedActionOutputSchema>
 
+export const inboxDetailInput = z.strictObject({
+  host: z.string().min(1).optional(),
+  owner: z.string().min(1),
+  repo: z.string().min(1),
+  number: z.number().int().positive()
+})
+
 export const githubRpcContract = {
   auth: {
-    status: oc.input(z.object({ force: z.boolean().optional() })).output(GhAuthStatusSchema)
+    status: oc.input(z.strictObject({})).output(GhAuthStatusSchema)
   },
   workspace: {
     status: oc
@@ -644,7 +664,7 @@ export const githubRpcContract = {
   inbox: {
     list: oc
       .input(
-        z.object({
+        z.strictObject({
           query: z.string().optional(),
           filter: AccountPrFilterSchema.optional(),
           state: AccountPrStateFilterSchema.optional(),
@@ -656,25 +676,14 @@ export const githubRpcContract = {
           review: AccountPrReviewFilterSchema.optional(),
           checks: AccountPrChecksFilterSchema.optional(),
           limit: z.number().int().min(1).max(50).optional(),
-          cursor: z.string().optional(),
-          force: z.boolean().optional()
+          cursor: z.string().optional()
         })
       )
       .output(AccountPullRequestInboxSchema),
-    detail: oc
-      .input(
-        z.object({
-          host: z.string().min(1).optional(),
-          owner: z.string().min(1),
-          repo: z.string().min(1),
-          number: z.number().int().positive(),
-          force: z.boolean().optional()
-        })
-      )
-      .output(AccountPullRequestDetailSchema.nullable()),
+    detail: oc.input(inboxDetailInput).output(AccountPullRequestDetailSchema.nullable()),
     diff: oc
       .input(
-        z.object({
+        z.strictObject({
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -689,8 +698,7 @@ export const githubRpcContract = {
           headRefOid: z
             .string()
             .regex(/^[0-9a-f]{40}$/i)
-            .optional(),
-          force: z.boolean().optional()
+            .optional()
         })
       )
       .output(
@@ -949,7 +957,7 @@ export const githubRpcContract = {
   issues: {
     list: oc
       .input(
-        z.object({
+        z.strictObject({
           query: z.string().optional(),
           scope: AccountIssueScopeSchema.optional(),
           repo: z.string().optional(),
@@ -957,18 +965,16 @@ export const githubRpcContract = {
           sort: AccountIssueSortSchema.optional(),
           label: z.string().optional(),
           limit: z.number().int().min(1).max(50).optional(),
-          cursor: z.string().optional(),
-          force: z.boolean().optional()
+          cursor: z.string().optional()
         })
       )
       .output(AccountIssueListSchema),
     detail: oc
       .input(
-        z.object({
+        z.strictObject({
           owner: z.string().min(1),
           repo: z.string().min(1),
-          number: z.number().int().positive(),
-          force: z.boolean().optional()
+          number: z.number().int().positive()
         })
       )
       .output(AccountIssueDetailSchema.nullable()),

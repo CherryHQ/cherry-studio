@@ -18,6 +18,38 @@ export const LocalAgentTurnUsageSchema = z.strictObject({
 })
 export type LocalAgentTurnUsage = z.infer<typeof LocalAgentTurnUsageSchema>
 
+/**
+ * Reconciles ACP runtimes (such as Antigravity) that report `inputTokens`
+ * excluding cached tokens (`totalTokens === inputTokens + outputTokens + cached`)
+ * into the canonical inclusive `inputTokens` + `noCacheTokens` shape.
+ * Idempotent on already-normalized inclusive usage.
+ */
+export function normalizeLocalAgentTurnUsageCounts(usage: LocalAgentTurnUsage['usage']): LocalAgentTurnUsage['usage'] {
+  const cachedRead = usage.cacheReadTokens ?? 0
+  const cachedWrite = usage.cacheWriteTokens ?? 0
+  const cached = cachedRead + cachedWrite
+  const reasoning = usage.reasoningTokens ?? 0
+  const inclusiveTotal =
+    usage.totalTokens === usage.inputTokens + usage.outputTokens ||
+    (reasoning > 0 && usage.totalTokens === usage.inputTokens + usage.outputTokens + reasoning)
+  const exclusiveTotal =
+    usage.totalTokens === usage.inputTokens + usage.outputTokens + cached ||
+    (reasoning > 0 && usage.totalTokens === usage.inputTokens + usage.outputTokens + cached + reasoning)
+  if (cached > 0 && exclusiveTotal && (!inclusiveTotal || usage.inputTokens < cached)) {
+    return {
+      ...usage,
+      inputTokens: usage.inputTokens + cached,
+      noCacheTokens: usage.inputTokens
+    }
+  }
+  return usage
+}
+
+export function normalizeLocalAgentTurnUsage(summary: LocalAgentTurnUsage): LocalAgentTurnUsage {
+  const usage = normalizeLocalAgentTurnUsageCounts(summary.usage)
+  return usage === summary.usage ? summary : { ...summary, usage }
+}
+
 export const LocalAgentUsageQuerySchema = z
   .strictObject({
     from: z.number().int().nonnegative(),

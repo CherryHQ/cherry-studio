@@ -29,7 +29,7 @@ export function SkillSourceBadge({
     <Badge
       variant="secondary"
       className={cn(
-        'shrink-0 border-0 bg-secondary px-1.5 py-px font-normal text-muted-foreground text-xs',
+        'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground',
         className
       )}>
       {label}

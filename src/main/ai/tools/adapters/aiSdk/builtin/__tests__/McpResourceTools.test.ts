@@ -5,10 +5,10 @@ import path from 'node:path'
 import type { ToolExecutionOptions } from '@ai-sdk/provider-utils'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
 import { type McpResourceReadOutput } from '@shared/ai/builtinTools'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpResource } from '@shared/types/mcp'
 
 const listResources = vi.fn<(serverId: string) => Promise<McpResource[]>>()
 const listResourceTemplates = vi.fn()
@@ -267,6 +267,19 @@ describe('mcp_resource_read', () => {
 
     expect(result.error).toContain('s2')
     expect(getResource).not.toHaveBeenCalled()
+  })
+
+  it('reads server text without treating a server field as a local file reference', async () => {
+    const resource = makeResource('s1', 'docs://guide')
+    listResources.mockResolvedValue([resource])
+    getResource.mockResolvedValue({
+      contents: [
+        { ...resource, text: 'Published guide', blobRef: { fileEntryId: 'local', mimeType: 'text/plain', bytes: 4 } }
+      ]
+    })
+    const result = await callExecute(readEntry, { serverId: 's1', uri: resource.uri }, { assistant: makeAssistant() })
+    expect(result).toMatchObject({ text: 'Published guide' })
+    expect(result).not.toHaveProperty('blobs')
   })
 
   it('caps a page at the request tool-output cap and reports the continuation', async () => {

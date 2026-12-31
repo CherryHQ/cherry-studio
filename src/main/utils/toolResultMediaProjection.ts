@@ -2,6 +2,7 @@ import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
 import {
+  anthropicInlineImageSchema,
   forEachRecognizedToolMediaNode,
   hasInlineToolMedia,
   mapRecognizedToolMediaBlocks,
@@ -16,15 +17,6 @@ const inlineImageSchema = z.object({
   type: z.literal('image'),
   data: z.string().min(1),
   mimeType: z.string().startsWith('image/')
-})
-
-const anthropicInlineImageSchema = z.object({
-  type: z.literal('image'),
-  source: z.object({
-    type: z.literal('base64'),
-    media_type: z.string().startsWith('image/'),
-    data: z.string().min(1)
-  })
 })
 
 export const toolResultImageSchema = z.union([

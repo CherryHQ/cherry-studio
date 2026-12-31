@@ -176,8 +176,24 @@ export const terminalRequestSchemas = {
     input: z
       .object({
         sessionId: z.string().min(1).max(512),
-        shell: z.enum(['default', 'bash', 'powershell']),
+        shell: z.enum(['default', 'posix', 'bash', 'powershell']),
         operationId: z.uuid()
+      })
+      .strict(),
+    output: z.custom<TerminalReceipt>()
+  }),
+  'terminal.run_command': defineRoute({
+    input: z
+      .object({
+        ref,
+        command: z
+          .string()
+          .min(1)
+          .max(32 * 1024)
+          .refine((value) => !value.includes('\0'), 'NUL is not allowed')
+          .refine((value) => new TextEncoder().encode(value).byteLength <= 32 * 1024, 'Command exceeds byte limit'),
+        operationId: z.uuid(),
+        waitForPromptMs: z.number().int().min(0).max(30_000).optional()
       })
       .strict(),
     output: z.custom<TerminalReceipt>()

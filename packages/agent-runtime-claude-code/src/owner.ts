@@ -740,7 +740,7 @@ export class ClaudeOwner {
           if (compactedContext) events.push({ ...projection.feed.snapshot, contextUsage: compactedContext })
           break
         case 'permission_denied':
-          events.push(...projection.deny(message.tool_use_id))
+          events.push(...projection.deny(message.tool_use_id, message.message))
           break
         // Native metadata is paired below; task and reset ownership was handled above.
         case 'init':

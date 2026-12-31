@@ -102,6 +102,7 @@ async function reportSubmodules(
 
 export const BRANCH_SOURCE_REMOTE_CONFIG_KEY = 'cherrySourceRemote'
 export const BRANCH_SOURCE_REF_CONFIG_KEY = 'cherrySourceRef'
+export const BRANCH_BASE_REF_CONFIG_KEY = 'cherryBaseRef'
 
 const OptionsSchema = z.object({
   branch: z.string().trim().max(512).optional(),
@@ -129,6 +130,7 @@ const StateSchema = z.object({
     .optional(),
   fetchRemote: z.string().optional(),
   fetchRef: z.string().optional(),
+  recordedBaseRef: z.string().optional(),
   managedRoot: z.string().optional()
 })
 
@@ -158,13 +160,75 @@ export async function readBranchFetchSource(
   return remote && ref ? { remote, ref } : null
 }
 
+function isBranchOrRemoteTrackingRef(ref: string | null | undefined): ref is string {
+  return Boolean(
+    ref && !hasControlOrWhitespace(ref) && (ref.startsWith('refs/heads/') || ref.startsWith('refs/remotes/'))
+  )
+}
+
+async function resolveRecordedWorktreeBaseRef(
+  git: Git,
+  cwd: string,
+  opts: {
+    readonly branch: string
+    readonly baseRef: string
+    readonly fetchRemote?: string
+    readonly fetchRef?: string
+  },
+  signal?: AbortSignal
+): Promise<string | undefined> {
+  if (opts.fetchRemote && opts.fetchRef) {
+    // Only branch fetches (not `refs/pull/*/head` review checkouts) define a comparison base.
+    if (!opts.fetchRef.startsWith('refs/heads/')) return undefined
+    const refspecs = await readRemoteFetchRefspecs(git, cwd, signal)
+    const trackingRef = resolveTrackingRefForFetchSource(opts.fetchRemote, opts.fetchRef, refspecs)
+    return isBranchOrRemoteTrackingRef(trackingRef) ? trackingRef : undefined
+  }
+
+  if (!opts.baseRef || opts.baseRef.startsWith('-') || hasControlOrWhitespace(opts.baseRef)) return undefined
+  const fullRef = await git
+    .run(['rev-parse', '--symbolic-full-name', opts.baseRef], { cwd, signal })
+    .then((out) => out.trim() || null)
+    .catch(() => null)
+  if (!isBranchOrRemoteTrackingRef(fullRef) || fullRef === `refs/heads/${opts.branch}`) return undefined
+  return fullRef
+}
+
+/** Reads the branch-scoped comparison base recorded when provisioning a worktree, or `null` when unset. */
+export async function readBranchBaseRef(
+  git: Git,
+  cwd: string,
+  branch: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  if (!branch || hasControlOrWhitespace(branch) || branch.startsWith('-')) return null
+  const recorded = await git
+    .run(['config', '--local', '--get', '--', `branch.${branch}.${BRANCH_BASE_REF_CONFIG_KEY}`], { cwd, signal })
+    .then((out) => out.trim() || null)
+    .catch((error: unknown) => {
+      if (error instanceof GitCommandError && error.exitCode !== null) return null
+      throw error
+    })
+  if (isBranchOrRemoteTrackingRef(recorded)) return recorded
+
+  // Backwards-compatible fallback for remote-fetched worktrees created before `cherryBaseRef`.
+  const fetchSource = await readBranchFetchSource(git, cwd, branch, signal)
+  if (!fetchSource || !fetchSource.ref.startsWith('refs/heads/')) return null
+  const refspecs = await readRemoteFetchRefspecs(git, cwd, signal)
+  const trackingRef = resolveTrackingRefForFetchSource(fetchSource.remote, fetchSource.ref, refspecs)
+  return isBranchOrRemoteTrackingRef(trackingRef) ? trackingRef : null
+}
+
 // Rollback owns only the metadata written while creating this branch.
 async function clearFetchSource(state: WorktreeState, run: (args: readonly string[]) => Promise<string>) {
-  if (!state.fetchRemote || !state.fetchRef) return
-  for (const [key, value] of [
-    [BRANCH_SOURCE_REMOTE_CONFIG_KEY, state.fetchRemote],
-    [BRANCH_SOURCE_REF_CONFIG_KEY, state.fetchRef]
-  ]) {
+  const entries: Array<readonly [string, string]> = []
+  if (state.fetchRemote && state.fetchRef) {
+    entries.push([BRANCH_SOURCE_REMOTE_CONFIG_KEY, state.fetchRemote], [BRANCH_SOURCE_REF_CONFIG_KEY, state.fetchRef])
+  }
+  if (state.recordedBaseRef) {
+    entries.push([BRANCH_BASE_REF_CONFIG_KEY, state.recordedBaseRef])
+  }
+  for (const [key, value] of entries) {
     await run(['config', '--local', '--fixed-value', '--unset', `branch.${state.branch}.${key}`, value]).catch(() => {})
   }
 }
@@ -591,6 +655,20 @@ export function createWorktreeProvisioner(deps: {
           }
         }
 
+        const recordedBaseRef = created
+          ? await resolveRecordedWorktreeBaseRef(
+              git,
+              cwd,
+              {
+                branch,
+                baseRef,
+                fetchRemote: fetchRemoteUsed,
+                fetchRef: fetchRefUsed
+              },
+              signal
+            )
+          : undefined
+
         const state: WorktreeState = {
           repoRoot: repo.root,
           commonDir: repo.commonDir,
@@ -598,6 +676,7 @@ export function createWorktreeProvisioner(deps: {
           baseRef,
           branchCreatedByCherry: false,
           ...(fetchRemoteUsed && fetchRefUsed ? { fetchRemote: fetchRemoteUsed, fetchRef: fetchRefUsed } : {}),
+          ...(recordedBaseRef ? { recordedBaseRef } : {}),
           managedRoot: canonicalWorktreesRoot
         }
         try {
@@ -641,6 +720,12 @@ export function createWorktreeProvisioner(deps: {
               )
               await git.run(
                 ['config', '--local', '--', `branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`, fetchRefUsed],
+                { cwd, signal, timeoutMs: 30_000 }
+              )
+            }
+            if (recordedBaseRef) {
+              await git.run(
+                ['config', '--local', '--', `branch.${branch}.${BRANCH_BASE_REF_CONFIG_KEY}`, recordedBaseRef],
                 { cwd, signal, timeoutMs: 30_000 }
               )
             }

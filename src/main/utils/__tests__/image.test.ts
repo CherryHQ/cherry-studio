@@ -8,7 +8,8 @@ import {
   fitImageToWireBudget,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
-  transcodeToEntityWebp
+  transcodeToEntityWebp,
+  transcodeToPng
 } from '../image'
 
 /** A valid 1×1 PNG. */
@@ -44,6 +45,27 @@ describe('transcodeToEntityWebp', () => {
   it('throws on undecodable input', async () => {
     await expect(transcodeToEntityWebp(new Uint8Array([1, 2, 3]))).rejects.toThrow()
   })
+})
+
+describe('transcodeToPng', () => {
+  it.each([
+    ['jpeg', 6, 80, 20, 40, 'red'],
+    ['webp', 6, 20, 10, 20, 'red'],
+    ['png', 2, 80, 40, 20, 'blue']
+  ] as const)(
+    'applies the display orientation to %s pixels before OCR',
+    async (format, orientation, limit, width, height, topLeft) => {
+      const input = await sharp(await makeTwoTonePng())
+        .withMetadata({ orientation })
+        .toFormat(format)
+        .toBuffer()
+      const output = await transcodeToPng(input, limit)
+
+      expect(await sharp(output).metadata()).toMatchObject({ format: 'png', width, height })
+      const [red, , blue] = await sharp(output).raw().toBuffer()
+      expect(red > blue ? 'red' : 'blue').toBe(topLeft)
+    }
+  )
 })
 
 describe('clampImageForModel', () => {

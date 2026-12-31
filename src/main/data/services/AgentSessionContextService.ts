@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
@@ -80,6 +81,7 @@ export interface BranchContextsResolution {
   readonly hasDivergedOutsideBranch: boolean
   readonly hasVisibleHistory: boolean
   readonly lastCommittedAgent: MessageSnapshot | null
+  readonly targetRetiredByCompaction?: boolean
 }
 
 export interface ActivateContextResult {
@@ -100,6 +102,8 @@ interface BranchPathRow {
   messageSnapshot: string | null
   depth: number
   stopHere: number
+  manualCompaction: number
+  compactionOwnerContextId: string | null
 }
 
 interface BranchPathChunkRow extends BranchPathRow {
@@ -116,6 +120,12 @@ function parseMessageSnapshot(raw: string | null): MessageSnapshot | null {
   } catch {
     return null
   }
+}
+
+function stripThreadPromptMeta(meta: AgentSessionContextRow['runtimeMeta']): AgentSessionContextRow['runtimeMeta'] {
+  if (!meta) return null
+  const { injectedPromptHash: _dropped, ...rest } = meta
+  return Object.keys(rest).length > 0 ? rest : null
 }
 
 class AgentSessionContextService {
@@ -485,6 +495,32 @@ class AgentSessionContextService {
 
     const latestRow = candidates[0]
     matchingActiveRow ??= candidates.find((ctx) => ctx.status === 'active' && this.matchesBackendTuple(ctx, target))
+    let targetRetiredByCompaction = false
+    if (matchingActiveRow) {
+      const scanLimit = lastSeenIdx >= 0 ? lastSeenIdx : pathRows.length
+      const resolveCompactionOwner = (compactionIdx: number): string | undefined => {
+        const row = pathRows[compactionIdx]
+        const direct = row.compactionOwnerContextId ?? row.contextId ?? row.inputContextId
+        if (direct) return direct
+        for (let j = compactionIdx + 1; j < pathRows.length; j += 1) {
+          const candidate = pathRows[j].contextId ?? pathRows[j].inputContextId
+          if (candidate) return candidate
+        }
+        return undefined
+      }
+      // A completed manual /compact committed by another context strictly after this backend's last
+      // turn retires its reuse and resume_with_delta eligibility on this branch while leaving siblings intact.
+      for (let k = 0; k < scanLimit; k += 1) {
+        if (pathRows[k].manualCompaction !== 1) continue
+        const ownerContextId = resolveCompactionOwner(k)
+        if (ownerContextId && ownerContextId !== matchingActiveRow.id) {
+          matchingActiveRow = undefined
+          lastSeenIdx = -1
+          targetRetiredByCompaction = true
+          break
+        }
+      }
+    }
     const lastSeenMessageId = lastSeenIdx >= 0 ? pathRows[lastSeenIdx].id : null
 
     let deltaMessageCount = 0
@@ -550,8 +586,81 @@ class AgentSessionContextService {
       deltaMessageCount,
       hasDivergedOutsideBranch,
       hasVisibleHistory,
-      lastCommittedAgent: lastAssistantSnapshot ?? fallbackUserSnapshot
+      lastCommittedAgent: lastAssistantSnapshot ?? fallbackUserSnapshot,
+      ...(targetRetiredByCompaction ? { targetRetiredByCompaction: true } : {})
     }
+  }
+
+  /**
+   * Check whether a completed manual `/compact` anchor owned by another context appears strictly
+   * after `contextId`'s most recent turn on `branchHeadId` (without triggering sibling-divergence checks).
+   */
+  isContextRetiredByManualCompactionTx(
+    tx: DbOrTx,
+    sessionId: string,
+    branchHeadId: string,
+    contextId: string
+  ): boolean {
+    const pathRows: BranchPathRow[] = []
+    const visited = new Set<string>()
+    let startId: string | null = branchHeadId
+    let chunkSize = 16
+    let sawManualCompaction = false
+    let contextSeenIdx = -1
+
+    while (startId && !visited.has(startId)) {
+      const chunk = this.readBranchPathChunkTx(tx, sessionId, startId, chunkSize)
+      if (chunk.length === 0) break
+      let nextStart: string | null = null
+      let stopped = false
+      for (const row of chunk) {
+        if (visited.has(row.id)) {
+          stopped = true
+          break
+        }
+        visited.add(row.id)
+        const idx = pathRows.length
+        pathRows.push(row)
+        if (row.stopHere === 0 && (row.contextId === contextId || row.inputContextId === contextId)) {
+          contextSeenIdx = idx
+          // No manual compaction above `contextId`'s latest turn -> cannot be retired.
+          if (!sawManualCompaction) return false
+          stopped = true
+          break
+        }
+        if (row.manualCompaction === 1) sawManualCompaction = true
+        if (row.stopHere !== 0 || row.parentId === null) {
+          stopped = true
+          break
+        }
+        nextStart = row.parentId
+      }
+      if (stopped || !nextStart) break
+      startId = nextStart
+      chunkSize = Math.min(chunkSize * 8, 4096)
+    }
+
+    // A compaction can only retire `contextId` when it is demonstrably newer than a turn owned by `contextId`
+    // on this branch; newly reserved post-compaction edit contexts have no turn in `settledHead` and stay valid.
+    if (!sawManualCompaction || contextSeenIdx < 0) return false
+    const scanLimit = contextSeenIdx
+    for (let k = 0; k < scanLimit; k += 1) {
+      if (pathRows[k].manualCompaction !== 1) continue
+      const row = pathRows[k]
+      let ownerContextId: string | undefined =
+        row.compactionOwnerContextId ?? row.contextId ?? row.inputContextId ?? undefined
+      if (!ownerContextId) {
+        for (let j = k + 1; j < pathRows.length; j += 1) {
+          const candidate = pathRows[j].contextId ?? pathRows[j].inputContextId
+          if (candidate) {
+            ownerContextId = candidate
+            break
+          }
+        }
+      }
+      if (ownerContextId && ownerContextId !== contextId) return true
+    }
+    return false
   }
 
   private contextHasAnyMessageTx(tx: DbOrTx, sessionId: string, contextId: string): boolean {
@@ -596,7 +705,12 @@ class AgentSessionContextService {
     const attachedRows = tx
       .select({ contextId: messages.contextId, inputContextId: messages.inputContextId })
       .from(messages)
-      .where(and(eq(messages.sessionId, sessionId), sql`json_extract(${messages.data}, '$.stagedFollowup') IS NULL`))
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          sql`(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.stagedFollowup') END) IS NULL`
+        )
+      )
       .all()
     const attachedIds = new Set<string>()
     for (const row of attachedRows) {
@@ -657,7 +771,9 @@ class AgentSessionContextService {
         delivery_status,
         message_snapshot,
         depth,
-        stop_here
+        stop_here,
+        manual_compaction,
+        compaction_owner_context_id
       ) AS (
         SELECT
           m.id,
@@ -666,13 +782,34 @@ class AgentSessionContextService {
           m.status,
           m.context_id,
           m.input_context_id,
-          coalesce(json_extract(m.data, '$.locallyHandled'), 0),
+          coalesce(CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.locallyHandled') END, 0),
           m.delivery_status,
           m.message_snapshot,
           0,
           CASE WHEN m.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = m.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
+          ) THEN 1 ELSE 0 END,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+          ) THEN 1 ELSE 0 END,
+          (
+            SELECT json_extract(p.payload, '$.data.contextId')
+            FROM agent_session_message_part p
+            WHERE p.message_id = m.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+              AND typeof(json_extract(p.payload, '$.data.contextId')) = 'text'
+            LIMIT 1
+          )
         FROM agent_session_message m
         WHERE m.session_id = ${sessionId} AND m.id = ${startId}
         UNION ALL
@@ -683,13 +820,34 @@ class AgentSessionContextService {
           parent.status,
           parent.context_id,
           parent.input_context_id,
-          coalesce(json_extract(parent.data, '$.locallyHandled'), 0),
+          coalesce(CASE WHEN json_valid(parent.data) THEN json_extract(parent.data, '$.locallyHandled') END, 0),
           parent.delivery_status,
           parent.message_snapshot,
           path.depth + 1,
           CASE WHEN parent.role = 'root' OR EXISTS (
             SELECT 1 FROM agent_session_message_part p WHERE p.message_id = parent.id AND p.type = 'data-clear'
-          ) THEN 1 ELSE 0 END
+          ) THEN 1 ELSE 0 END,
+          CASE WHEN EXISTS (
+            SELECT 1 FROM agent_session_message_part p
+            WHERE p.message_id = parent.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+          ) THEN 1 ELSE 0 END,
+          (
+            SELECT json_extract(p.payload, '$.data.contextId')
+            FROM agent_session_message_part p
+            WHERE p.message_id = parent.id
+              AND p.type = 'data-compaction-anchor'
+              AND json_valid(p.payload)
+              AND json_extract(p.payload, '$.data.status') = 'done'
+              AND json_extract(p.payload, '$.data.trigger') = 'manual'
+              AND coalesce(json_extract(p.payload, '$.data.phase'), '') != 'in-loop'
+              AND typeof(json_extract(p.payload, '$.data.contextId')) = 'text'
+            LIMIT 1
+          )
         FROM path
         JOIN agent_session_message parent ON parent.session_id = ${sessionId} AND parent.id = path.parent_id
         WHERE path.stop_here = 0 AND path.parent_id IS NOT NULL AND path.depth < ${chunkSize - 1}
@@ -705,7 +863,9 @@ class AgentSessionContextService {
         delivery_status AS deliveryStatus,
         message_snapshot AS messageSnapshot,
         depth,
-        stop_here AS stopHere
+        stop_here AS stopHere,
+        manual_compaction AS manualCompaction,
+        compaction_owner_context_id AS compactionOwnerContextId
       FROM path
       ORDER BY depth ASC
     `)
@@ -742,6 +902,28 @@ class AgentSessionContextService {
       row.status !== 'streaming' &&
       (!row.deliveryStatus || row.deliveryStatus === 'consumed')
     )
+  }
+
+  /** Claude resume matches the context's config directory even when the turn has no fork checkpoint. */
+  relocateWorkspaceContextsTx(tx: DbOrTx, workspaceId: string, oldDataRoot: string): void {
+    const oldConfigDir = path.join(oldDataRoot, '.claude')
+    const newConfigDir = application.getPath('feature.agents.claude.root')
+    tx.update(contexts)
+      .set({
+        runtimeMeta: sql`json_set(${contexts.runtimeMeta}, '$.configDir', ${newConfigDir})`,
+        updatedAt: contexts.updatedAt
+      })
+      .where(
+        and(
+          eq(contexts.runtimeKind, 'claude-code'),
+          inArray(
+            contexts.sessionId,
+            tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.workspaceId, workspaceId))
+          ),
+          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`
+        )
+      )
+      .run()
   }
 
   saveCheckpointTx(tx: DbOrTx, contextId: string, messageId: string, checkpoint: RuntimeForkAnchor | unknown): void {
@@ -995,10 +1177,11 @@ class AgentSessionContextService {
       visited.add(sessionId)
       const leaves = tx.all<{ id: string }>(sql`
         SELECT m.id FROM agent_session_message m
-        WHERE m.session_id = ${sessionId} AND json_extract(m.data, '$.stagedFollowup') IS NULL
+        WHERE m.session_id = ${sessionId}
+        AND (CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.stagedFollowup') END) IS NULL
         AND NOT EXISTS (SELECT 1 FROM agent_session_message child
           WHERE child.parent_id = m.id AND child.session_id = m.session_id
-          AND json_extract(child.data, '$.stagedFollowup') IS NULL)
+          AND (CASE WHEN json_valid(child.data) THEN json_extract(child.data, '$.stagedFollowup') END) IS NULL)
       `)
       const heads = new Set(leaves.map((row) => row.id))
       if (activeNodeId) heads.add(activeNodeId)
@@ -1034,9 +1217,10 @@ class AgentSessionContextService {
             .select({
               messageId: messages.id,
               nativeInputId: messages.nativeInputId,
-              locallyHandled: sql<boolean>`coalesce(json_extract(${messages.data}, '$.locallyHandled'),0) != 0`.mapWith(
-                Boolean
-              )
+              locallyHandled:
+                sql<boolean>`coalesce(CASE WHEN json_valid(${messages.data}) THEN json_extract(${messages.data}, '$.locallyHandled') END, 0) != 0`.mapWith(
+                  Boolean
+                )
             })
             .from(messages)
             .where(and(eq(messages.inputContextId, id), eq(messages.role, 'user')))
@@ -1237,7 +1421,7 @@ class AgentSessionContextService {
         )
       )
       .orderBy(
-        sql`json_type(${contexts.projectionState}, '$.claudeCodeReplay') IS NULL`,
+        sql`(CASE WHEN json_valid(${contexts.projectionState}) THEN json_type(${contexts.projectionState}, '$.claudeCodeReplay') END) IS NULL`,
         contexts.createdAt,
         contexts.id
       )
@@ -1273,12 +1457,22 @@ class AgentSessionContextService {
     const row = application
       .get('DbService')
       .getDb()
-      .select({ removed: sql<string | null>`json_extract(${contexts.projectionState}, '$.root.removed')` })
+      .select({
+        removed: sql<
+          string | null
+        >`CASE WHEN json_valid(${contexts.projectionState}) THEN json_extract(${contexts.projectionState}, '$.root.removed') END`
+      })
       .from(contexts)
       .where(eq(contexts.id, contextId))
       .get()
     if (!row) throw new Error('Native context does not exist')
-    return row.removed ? JSON.parse(row.removed) : []
+    if (!row.removed) return []
+    try {
+      const parsed = JSON.parse(row.removed)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
   }
 
   saveRootProjectionTx(tx: DbOrTx, sessionId: string, checkpoint: RootProjectionCheckpoint): void {
@@ -1426,7 +1620,7 @@ class AgentSessionContextService {
           runtimeKind: parent.runtimeKind,
           durableStoreId: parent.durableStoreId,
           localProviderId: parent.localProviderId,
-          runtimeMeta: parent.runtimeMeta,
+          runtimeMeta: stripThreadPromptMeta(parent.runtimeMeta),
           nativeThreadId,
           status: 'active',
           spawnToolCallId: toolCallId,
@@ -1459,13 +1653,31 @@ class AgentSessionContextService {
 
   childPageMetadata(contextId: string, messageIds: readonly string[]) {
     type Composition = NonNullable<NonNullable<AgentSessionProjectionState['child']>['composition']>
-    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string }>(sql`
-      SELECT json_extract(projection_state, '$.child.gap') AS gap,
-        (SELECT json_group_object(g.key, json(g.value)) FROM json_each(projection_state, '$.child.composition') AS g
-         WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))) AS groups
+    const saved = application.get('DbService').getDb().get<{ gap: string | null; groups: string | null }>(sql`
+      SELECT
+        CASE WHEN json_valid(projection_state) THEN json_extract(projection_state, '$.child.gap') END AS gap,
+        CASE
+          WHEN json_valid(projection_state) AND json_type(projection_state, '$.child.composition') = 'object'
+          THEN (
+            SELECT json_group_object(g.key, json(g.value))
+            FROM json_each(projection_state, '$.child.composition') AS g
+            WHERE g.key IN (SELECT value FROM json_each(${JSON.stringify(messageIds)}))
+          )
+        END AS groups
       FROM agent_session_context WHERE id = ${contextId}
     `)
-    return { diagnostic: saved?.gap ?? undefined, composition: JSON.parse(saved?.groups ?? '{}') as Composition }
+    let composition: Composition = {}
+    if (saved?.groups) {
+      try {
+        const parsed = JSON.parse(saved.groups)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          composition = parsed as Composition
+        }
+      } catch {
+        composition = {}
+      }
+    }
+    return { diagnostic: saved?.gap ?? undefined, composition }
   }
 
   saveProjectionTx(
@@ -1590,7 +1802,7 @@ class AgentSessionContextService {
       runtimeKind: context.runtimeKind,
       durableStoreId: context.durableStoreId,
       localProviderId: context.localProviderId,
-      runtimeMeta: context.runtimeMeta,
+      runtimeMeta: stripThreadPromptMeta(context.runtimeMeta),
       nativeThreadId: uuid(),
       status: 'pending',
       handoffCutoffMessageId: cutoff,
@@ -1752,6 +1964,66 @@ class AgentSessionContextService {
     })
     this.notifyReclaimable(result.superseded)
     return result
+  }
+
+  /** Persist the digest of the latest fallback `<agent_instructions>` delivered to a native thread. */
+  setInjectedPromptHash(id: string, injectedPromptHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedPromptHash ?? '') === injectedPromptHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedPromptHash) nextMeta.injectedPromptHash = injectedPromptHash
+      else delete nextMeta.injectedPromptHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<agent_identity>` snapshot delivered to a native thread. */
+  setInjectedIdentityHash(id: string, injectedIdentityHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedIdentityHash ?? '') === injectedIdentityHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedIdentityHash) nextMeta.injectedIdentityHash = injectedIdentityHash
+      else delete nextMeta.injectedIdentityHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
+  }
+
+  /** Persist the digest of the latest `<attached_skills>` snapshot delivered to a native thread. */
+  setInjectedSkillsHash(id: string, injectedSkillsHash: string): AgentSessionContextRow | undefined {
+    return application.get('DbService').withWriteTx((tx) => {
+      const row = tx.select().from(contexts).where(eq(contexts.id, id)).get()
+      if (!row || (row.runtimeMeta?.injectedSkillsHash ?? '') === injectedSkillsHash) return row
+      const nextMeta = { ...row.runtimeMeta }
+      if (injectedSkillsHash) nextMeta.injectedSkillsHash = injectedSkillsHash
+      else delete nextMeta.injectedSkillsHash
+      return tx
+        .update(contexts)
+        .set({
+          runtimeMeta: Object.keys(nextMeta).length > 0 ? nextMeta : null,
+          updatedAt: Date.now()
+        })
+        .where(eq(contexts.id, id))
+        .returning()
+        .get()
+    })
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */

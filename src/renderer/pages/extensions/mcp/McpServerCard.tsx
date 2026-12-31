@@ -22,6 +22,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
+import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import { useMcpServerTrust } from './useMcpServerTrust'
@@ -30,10 +31,11 @@ const logger = loggerService.withContext('McpServerCard')
 
 interface McpServerCardProps {
   server: McpServer
+  displayName?: string
   onEdit: () => void
 }
 
-const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
+const McpServerCard: FC<McpServerCardProps> = ({ server, displayName = server.name, onEdit }) => {
   const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -247,11 +249,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       <ErrorBoundary fallbackComponent={Fallback}>
         <SettingRow onClick={handleRowClick} className="cursor-pointer flex-nowrap gap-3" data-slot="mcp-server-row">
           <ServerNameCell>
-            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
+            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={displayName} />}
             <ServerNameText
-              title={server.name}
+              title={displayName}
               className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
-              {server.name}
+              {displayName}
             </ServerNameText>
             {isPluginManaged && (
               <MetaBadge className="shrink-0 bg-secondary text-muted-foreground">
@@ -306,7 +308,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               </Button>
             )}
             <Switch
-              aria-label={server.name}
+              aria-label={displayName}
               checked={server.isActive}
               key={server.id}
               disabled={isLoading || server.sourcePluginEnabled === false}
@@ -355,11 +357,12 @@ const ActiveDot = ({
   $state,
   className,
   ...props
-}: React.ComponentPropsWithoutRef<'div'> & { $state: 'disabled' | 'connecting' | 'connected' | 'error' }) => (
+}: React.ComponentPropsWithoutRef<'div'> & { $state: McpRuntimeStatus['state'] }) => (
   <div
     className={cn(
       'size-1.5 shrink-0 rounded-full',
       $state === 'connected' && 'bg-success',
+      $state === 'ready' && 'bg-foreground',
       $state === 'connecting' && 'bg-warning',
       $state === 'error' && 'bg-error',
       $state === 'disabled' && 'bg-muted-foreground/30',

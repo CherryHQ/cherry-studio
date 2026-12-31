@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { KNOWLEDGE_RUNTIME_ITEMS_MAX, KnowledgeItemStatusSchema } from '@shared/data/types/knowledge'
-import { isHttpUrl } from '@shared/utils/url'
+import { isHttpUrl } from '@shared/utils/httpUrl'
 
 /**
  * Wire contracts for builtin agent tools.

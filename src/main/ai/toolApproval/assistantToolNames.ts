@@ -16,6 +16,9 @@ export const APP_HOST_TOOL_NAMES = [
 
 export type AppHostToolName = (typeof APP_HOST_TOOL_NAMES)[number]
 
+export const REDACTION_TOOL_NAMES = ['redaction_status', 'redaction_overview', 'redaction_update'] as const
+export type RedactionToolName = (typeof REDACTION_TOOL_NAMES)[number]
+
 export const DOCTOR_TOOL_NAMES = [
   'session',
   'read_file',

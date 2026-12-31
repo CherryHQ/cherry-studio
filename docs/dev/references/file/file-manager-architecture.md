@@ -170,9 +170,9 @@ obtained through the application path registry.
 
 ### 2.2 Creation and Temporary Copies
 
-`createInternalEntry` accepts path, URL, base64, or bytes input. It prepares and commits a managed
-blob, then inserts the row with derived size/hash. A failed DB insert triggers best-effort blob
-cleanup.
+`createInternalEntry` accepts path, URL, base64, bytes, or (Main-only) stream input. It prepares and
+commits a managed blob, then inserts the row with derived size/hash. A failed DB insert triggers
+best-effort blob cleanup.
 
 Creation rollback, atomic-write cleanup, and internal deletion diagnostics report stable errno
 codes and entry IDs where available. They do not log physical paths or raw filesystem/DB errors.

@@ -146,6 +146,7 @@ For non-pooled windows, the same two endpoints apply without any intermediate st
 |-------|------|-------------|
 | `onWindowCreated` | `Event<ManagedWindow>` | Fires when a new window is created (before content loads). Fresh-path only for pooled windows. |
 | `onWindowDestroyed` | `Event<ManagedWindow>` | Fires when a window is truly destroyed (not on pool release). |
+| `onWindowRendererReset` | `Event<ManagedWindow>` | Fires when the renderer process exits or the main frame starts a cross-document navigation, including the initial load. Release document-owned state even if the window stays open. Subframe and same-document navigations do not fire this event. |
 | `onWindowCreatedByType(type, listener)` | `(type, listener) => Disposable` | Convenience variant of `onWindowCreated` that filters to a single `WindowType`. Equivalent to `onWindowCreated` + an inline `if (managed.type === type)` guard, but avoids the boilerplate at every call site. Prefer this for single-type subscriptions (the typical consumer case). |
 | `onWindowDestroyedByType(type, listener)` | `(type, listener) => Disposable` | Type-filtered counterpart to `onWindowDestroyed`. Same filtering semantics as `onWindowCreatedByType`. |
 | `onWindowReleasedToPool` | `Event<ManagedWindow>` | Fires when a pooled window is closed (`close()` or an intercepted native close) and goes back to the idle pool alive. A release that destroys the window (recycling disabled, over capacity, fullscreen) fires `onWindowDestroyed` instead, so the two never fire for the same close. |

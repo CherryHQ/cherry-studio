@@ -88,7 +88,7 @@ Run them with explicit paths (`pnpm test:renderer <files>`).
 
 ## 9. Verify in Electron
 
-Follow `cherry-electron-dev`: one dev instance at a time, a dedicated `CS_DEV_USER_DATA_SUFFIX` profile, and CDP for driving the app.
+Follow `cherry-electron-dev`: one dev instance at a time, a dedicated absolute `CS_DEV_PROFILE_ROOT`, and CDP for driving the app.
 
 1. Seed the profile with the real data from step 5, or with the user state that makes the guide due when the guide shows no data.
 2. If the guide needs an event you cannot trigger locally, add a temporary trigger marked `// TEMP-VERIFY`. It must never be committed.

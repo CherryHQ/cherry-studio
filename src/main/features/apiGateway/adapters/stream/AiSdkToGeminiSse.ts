@@ -46,7 +46,7 @@ interface GeminiResponsePart {
   thought?: boolean
   /** Gemini 3 opaque reasoning signature the client must echo back next turn. */
   thoughtSignature?: string
-  functionCall?: { name: string; args: unknown }
+  functionCall?: { id: string; name: string; args: unknown }
   inlineData?: { mimeType: string; data: string }
 }
 
@@ -146,7 +146,7 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
         // provider metadata, so carry it out on the emitted functionCall part.
         const signature = (chunk.providerMetadata?.google ?? chunk.providerMetadata?.vertex)?.thoughtSignature
         const thoughtSignature = typeof signature === 'string' ? signature : undefined
-        this.appendFunctionCall(chunk.toolName, chunk.input, thoughtSignature)
+        this.appendFunctionCall(chunk.toolCallId, chunk.toolName, chunk.input, thoughtSignature)
         break
       }
 
@@ -205,8 +205,8 @@ export class AiSdkToGeminiSse extends BaseStreamAdapter<GeminiGenerateContentRes
     this.emitParts([part])
   }
 
-  private appendFunctionCall(name: string, args: unknown, thoughtSignature?: string): void {
-    const part: GeminiResponsePart = { functionCall: { name, args: args ?? {} } }
+  private appendFunctionCall(id: string, name: string, args: unknown, thoughtSignature?: string): void {
+    const part: GeminiResponsePart = { functionCall: { id, name, args: args ?? {} } }
     if (thoughtSignature) part.thoughtSignature = thoughtSignature
     this.accumulatedParts.push(part)
     this.emitParts([part])

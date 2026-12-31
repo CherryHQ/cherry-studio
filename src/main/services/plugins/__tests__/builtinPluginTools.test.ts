@@ -1,27 +1,25 @@
 import { describe, expect, it } from 'vitest'
 
-import { BUILTIN_PLUGIN_TOOL_CATALOG, BUILTIN_PLUGIN_TOOL_GROUPS } from '@shared/ai/builtinPluginTools'
+import {
+  BUILTIN_PLUGIN_SKILL_REQUIREMENTS,
+  BUILTIN_PLUGIN_TOOL_CATALOG,
+  BUILTIN_PLUGIN_TOOL_GROUPS,
+  isBuiltinSkillAllowedByTools
+} from '@shared/ai/builtinPluginTools'
 
-import { builtinAgentPlugins } from '../builtinPluginCatalog'
+import { builtinAgentPlugins, builtinToolDefaults } from '../builtinPluginCatalog'
+import { allowsBuiltinSkill } from '../builtinPluginState'
 
 describe('builtin plugin tool catalog', () => {
-  it('matches every tool declared by the built-in plugin manifests', () => {
-    const manifestEntries = builtinAgentPlugins.flatMap((plugin) => {
-      const servers = plugin.mcpServers as unknown as readonly { name: string; tools: readonly string[] }[]
-      return servers
-        .filter((mcp) => mcp.name !== 'automation')
-        .flatMap((mcp) => mcp.tools.map((tool) => ({ key: `${mcp.name}/${tool}`, pluginId: plugin.id })))
-    })
-    const catalogEntries = BUILTIN_PLUGIN_TOOL_CATALOG.map((entry) => ({
-      key: `${entry.server}/${entry.tool}`,
-      pluginId: entry.pluginId
-    }))
-
-    expect(catalogEntries).toHaveLength(manifestEntries.length)
-    expect(catalogEntries.map((entry) => entry.key).sort()).toEqual(manifestEntries.map((entry) => entry.key).sort())
-    for (const entry of catalogEntries) {
-      expect(manifestEntries.find((manifest) => manifest.key === entry.key)?.pluginId).toBe(entry.pluginId)
+  it('lists each configurable tool once under its runtime owner', () => {
+    const seen = new Set<string>()
+    for (const { pluginId, server, tool } of BUILTIN_PLUGIN_TOOL_CATALOG) {
+      const key = `${server}/${tool}`
+      expect(seen.has(key), key).toBe(false)
+      seen.add(key)
+      expect(builtinToolDefaults.get(key)?.owner, key).toBe(pluginId)
     }
+    expect(seen).not.toContain('workspace/session_list')
   })
 
   it('matches the grouped Browser and Computer Use plugins', () => {
@@ -42,5 +40,30 @@ describe('builtin plugin tool catalog', () => {
         preference: group.preference
       }))
     ).toEqual(manifestGroups)
+  })
+
+  it('keeps wizard builtin skill requirements in parity with Main plugin manifests and allowsBuiltinSkill', () => {
+    for (const plugin of builtinAgentPlugins) {
+      if (!plugin.mcpServers.length) continue
+      for (const skillName of plugin.skills) {
+        expect(BUILTIN_PLUGIN_SKILL_REQUIREMENTS[skillName.toLowerCase()], skillName).toBeDefined()
+      }
+    }
+
+    const cases = [
+      { folderName: 'cherry-schedules', disabled: [] },
+      { folderName: 'cherry-schedules', disabled: ['mcp__schedules__cron'] },
+      { folderName: 'cherry-notifications', disabled: ['mcp__schedules__notify'] },
+      { folderName: 'cherry-browser', disabled: ['cherry-browser'] },
+      { folderName: 'cherry-computer', disabled: ['cherry-computer'] },
+      { folderName: 'office-transform', disabled: ['mcp__files__to_markdown'] },
+      { folderName: 'skill-creator', disabled: ['mcp__extensions__search_skills', 'mcp__extensions__install_skill'] }
+    ]
+    for (const { folderName, disabled } of cases) {
+      const skill = { source: 'builtin' as const, folderName, namespace: null }
+      expect(isBuiltinSkillAllowedByTools(skill, disabled), `${folderName} (${disabled.join(',')})`).toBe(
+        allowsBuiltinSkill(skill, disabled)
+      )
+    }
   })
 })

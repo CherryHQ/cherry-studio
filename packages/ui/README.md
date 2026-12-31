@@ -31,6 +31,12 @@ npm install motion react react-dom tailwindcss
 > `@cherrystudio/ui/styles/tokens.css`
 > `@cherrystudio/ui/styles/theme.css`
 >
+### Packaged WebViews
+
+Import `@cherrystudio/ui/styles/typography.css` in the [page entry](../../plugins/github/src/ui/GitHubApp.tsx) to bundle the desktop fonts. Import `@cherrystudio/ui/styles/tailwind.css` in the [page stylesheet](../../plugins/github/src/ui/page.css) to include the theme and utility classes used by the distributed components. Scan only the page’s own sources. The UI package declares its own Tailwind sources.
+
+For an annotated single-file patch, import `PatchDiff` from `@cherrystudio/ui/diff` and pass the page’s light or dark mode. This entry keeps the diff library out of the main UI entry.
+
 ### Two Integration Modes
 
 #### Mode 1: Full Theme Contract ✨
@@ -424,11 +430,33 @@ The Shadcn-compatible native input primitive.
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
 
+### Composer
+
+Branded lightweight composer shell for comment boxes, reply drafts, and plugin inputs. Composes `Composer`,
+`ComposerHeader`, `ComposerInput`, `ComposerFooter`, `ComposerTools`, and `ComposerSubmit`.
+
+- Owns `--composer-surface`, border radius, focus-visible ring/halo, borderless auto-sizing input padding, and
+  `Cmd/Ctrl+Enter` submission.
+- Supports `size` (`default` | `sm`) and `layout` (`stacked` | `inline`).
+- `ComposerSubmit` renders a circular icon send button when given no children (supply `aria-label`) or a labeled
+  primary button when given children.
+- Keep consumer `className` on `Composer` limited to outer layout positioning (e.g. width/margin); do not restyle
+  its surface, border, radius, or padding.
+
 ### ControlRow and ControlSlot
 
 Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
 
 - `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+
+### Item
+
+List-row primitive (`Item`, `ItemGroup`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`,
+`itemVariants`, `itemMediaVariants`).
+
+- Use `size="compact"` (`min-h-7 flex-nowrap gap-2 px-3 py-1 text-[13px] leading-5`) with
+  `<ItemMedia variant="icon-compact">` (`14px` / `1.5` stroke leading icon) for dense desktop rows such as Agent
+  Overview entries, keeping left inset (`12px`) and icon-to-label spacing (`8px`) consistent across sections.
 - By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
 - Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
 - Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.
@@ -484,5 +512,10 @@ content inset. Internal scrollbar track spacing is part of the primitive and rem
 An ancestor with padding still insets the whole scroll region. For edge-aligned nested lists,
 keep the group full width, pad its heading and content separately, and reserve a separate lane
 for the outer scrollbar when both tracks can be visible. Preserve native scroll chaining.
-The `cherry-scroll-area/no-container-padding` Oxlint rule checks explicit consumer padding;
-it cannot decide whether an ancestor's inset is intentional or verify rendered geometry.
+Use `orientation="none"` (or narrow `orientation` to the active scroll axis) when temporarily
+disabling scrolling on a `ScrollArea`; overriding `overflow-hidden`/`overflow-y-hidden` on
+`viewportProps` or hiding `[data-slot="scroll-area-scrollbar"]` via CSS leaves Radix scrollbars
+and viewport scrollability out of sync.
+The `cherry-scroll-area/no-container-padding` and `cherry-scroll-area/no-viewport-overflow-hide`
+Oxlint rules check these consumer contracts; they cannot decide whether an ancestor's inset is
+intentional or verify rendered geometry.

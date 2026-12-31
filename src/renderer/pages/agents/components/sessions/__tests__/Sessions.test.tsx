@@ -4,7 +4,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -763,7 +763,9 @@ vi.mock('react-i18next', () => ({
         'common.more': 'More',
         'common.name': 'Name',
         'common.open_in': `Open in ${options?.name ?? ''}`,
+        'common.open_in_menu': 'Open in',
         'common.open_in_new_tab': 'Open in new tab',
+        'common.pin': 'Pin',
         'common.rename': 'Rename',
         'tab.open_in_new_window': 'Open in New Window',
         'common.required_field': 'Required field',
@@ -1566,6 +1568,36 @@ describe('Sessions', () => {
       expect(dialog).toHaveTextContent('Create project')
     }
   )
+
+  it('keeps the empty hint and project creation after filtering default-workspace tasks and switching groups', async () => {
+    const user = userEvent.setup()
+    dataApiMocks.workspaces = []
+    setupSessions({
+      sessions: [
+        createSession({
+          name: 'Default workspace task',
+          workspaceId: 'system-ws',
+          workspace: makeWorkspace('/internal/system', { id: 'system-ws', type: 'system' })
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.hidden_filters', ['system'])
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const view = render(<SessionsForTest />)
+
+    expect(screen.getByText('No tasks')).toBeVisible()
+    expect(screen.queryByText('Default workspace task')).not.toBeInTheDocument()
+
+    for (const mode of ['workdir', 'time', 'workdir']) {
+      preferenceMocks.values.set('agent.session.display_mode', mode)
+      view.rerender(<SessionsForTest key={mode} />)
+      expect(screen.getByText('No tasks')).toBeVisible()
+    }
+
+    expect(screen.getByRole('button', { name: 'Work directory' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Create project')
+  })
 
   it('orders workspace groups by workspace DataApi order', () => {
     dataApiMocks.workspaces = [
@@ -2440,11 +2472,12 @@ describe('Sessions', () => {
       fireEvent.contextMenu(session)
       const menu = session.closest('[data-testid="context-menu"]')
       const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
-      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
-      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
-      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+      const openInSubmenu = openInTrigger.parentElement!
+      const openInTab = within(openInSubmenu).getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = within(openInSubmenu).getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       expect(openInTab.nextElementSibling).toBe(openInWindow)
-      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       const animationFrameCallbacks: FrameRequestCallback[] = []
       const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
         animationFrameCallbacks.push(callback)
@@ -2628,7 +2661,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('archives pinned sessions from the context menu only', async () => {
+  it('offers unpin and archives a pinned session from its row menu', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2642,11 +2675,18 @@ describe('Sessions', () => {
 
     const pinnedRow = screen.getByText('Pinned session').closest('[role="option"]')
     expect(pinnedRow).not.toBeNull()
-    const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
-    expect(unpinButton).toBeInTheDocument()
-    expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
+    const row = within(pinnedRow as HTMLElement)
+    expect(row.queryByRole('button', { name: 'Unpin task' })).not.toBeInTheDocument()
+    const more = row.getByRole('button', { name: 'More' })
+    const rail = more.closest('[data-resource-list-item-actions]')
+    await user.click(more)
+    expect(rail).toHaveAttribute('data-active', 'true')
+    await user.keyboard('{Escape}')
+    expect(rail).not.toHaveAttribute('data-active')
+    await user.click(more)
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    expect(await screen.findByRole('menuitem', { name: 'Unpin task' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -3958,6 +3998,11 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const displayModeContent = await openSessionListOptions()
+    expect(
+      within(displayModeContent)
+        .getAllByRole('menuitemradio')
+        .map((item) => item.textContent)
+    ).toEqual(['Agent', 'Work directory', 'Time', 'Status'])
 
     fireEvent.click(within(displayModeContent).getByRole('menuitemradio', { name: 'Agent' }))
 
@@ -4731,14 +4776,18 @@ describe('Sessions', () => {
     expect(sessionDataMocks.restoreSession).toHaveBeenCalledWith('session-not-loaded')
   })
 
-  async function clickAgentMenuItem(agentName: string, itemName: string | RegExp) {
+  async function clickAgentMenuItem(
+    agentName: string,
+    itemName: string | RegExp,
+    popupShow: Mock = permanentDeletePopupMocks.show
+  ) {
     const group = screen.getByRole('button', { name: agentName }).closest('div') as HTMLElement
     const more = within(group).getByRole('button', { name: 'More' })
     await userEvent.setup().click(more)
     const item = screen.getByRole('menuitem', { name: itemName })
-    const showCalls = permanentDeletePopupMocks.show.mock.calls.length
+    const showCalls = popupShow.mock.calls.length
     fireEvent.click(item)
-    await vi.waitFor(() => expect(permanentDeletePopupMocks.show.mock.calls.length).toBeGreaterThan(showCalls))
+    await vi.waitFor(() => expect(popupShow.mock.calls.length).toBeGreaterThan(showCalls))
   }
 
   it('permanently deletes an agent only after the owner confirmation and does not offer undo', async () => {
@@ -4979,9 +5028,42 @@ describe('Sessions', () => {
   })
 
   it.each([
-    { builtinRole: 'assistant' as const, name: 'Cherry Assistant' },
-    { builtinRole: 'support' as const, name: 'Cherry Support' }
-  ])('deletes only sessions from the protected built-in $name group', async ({ builtinRole, name }) => {
+    { builtinRole: 'assistant', action: 'Archive' },
+    { builtinRole: 'support', action: 'Archive' },
+    { builtinRole: 'assistant', action: /Delete Permanently/ },
+    { builtinRole: 'support', action: /Delete Permanently/ }
+  ])('offers $action on the group of the built-in $builtinRole', async ({ builtinRole, action }) => {
+    const permanent = action !== 'Archive'
+    preferenceMocks.values.set('agent.session.display_mode', 'agent')
+    agentDataMocks.useAgents.mockReturnValue({
+      agents: [{ id: 'agent-a', model: 'model-a', name: 'Built-in', configuration: { builtin_role: builtinRole } }],
+      isLoading: false,
+      error: undefined,
+      refetch: dataApiMocks.refetchAgents
+    })
+    setupSessions({
+      sessions: [createSession({ id: 'session-a', name: 'Alpha session', agentId: 'agent-a', orderKey: 'a' })]
+    })
+    const popup = permanent ? permanentDeletePopupMocks.show : conversationOwnerPopupMocks.show
+    popup.mockImplementationOnce((params: { action: (deleteChildren: boolean) => Promise<void> }) =>
+      params.action(true)
+    )
+    deleteAgentPermanentlyMock.mockResolvedValue({ deleted: true, deletedSessionIds: ['session-a'] })
+    render(<SessionsForTest />)
+
+    await clickAgentMenuItem('Built-in', action, popup)
+
+    expect(popup).toHaveBeenCalledWith(expect.objectContaining({ builtinRole }))
+    await vi.waitFor(() =>
+      expect(permanent ? deleteAgentPermanentlyMock : dataApiMocks.deleteAgent).toHaveBeenCalledOnce()
+    )
+    expect(permanent ? dataApiMocks.deleteAgent : deleteAgentPermanentlyMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { builtinRole: 'assistant', name: 'Cherry Assistant' },
+    { builtinRole: 'support', name: 'Cherry Support' }
+  ])('archives all conversations from the $name group with batch undo', async ({ builtinRole, name }) => {
     const onActiveAgentDeleted = vi.fn()
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
     agentDataMocks.useAgents.mockReturnValue({
@@ -5011,8 +5093,8 @@ describe('Sessions', () => {
       .getAllByRole('menuitem', { name: 'Archive all conversations' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
     expect(deleteSessionsMenuItem).toBeDefined()
-    expect(screen.queryByRole('menuitem', { name: 'Archive' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: /Delete Permanently/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: /Delete Permanently/ })).toBeVisible()
 
     fireEvent.click(deleteSessionsMenuItem as HTMLElement)
 

@@ -53,7 +53,7 @@ function ProvisioningLogs({ logs, failed }: { logs: readonly string[]; failed: b
       {open && (
         <pre
           ref={output}
-          className="mt-1 max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text"
+          className="mt-1 max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap select-text"
           onScroll={({ currentTarget: el }) => {
             follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
           }}>
@@ -86,7 +86,7 @@ function ProgressRing({ stage }: { stage?: WorkspaceEnvironmentProgress }) {
         strokeLinecap="round"
         pathLength="1"
         strokeDasharray={String(ratio ?? 0.3) + ' 1'}
-        className={ratio === undefined ? 'origin-center motion-safe:animate-spin' : '-rotate-90 origin-center'}
+        className={ratio === undefined ? 'origin-center motion-safe:animate-spin' : 'origin-center -rotate-90'}
       />
     </svg>
   )
@@ -156,7 +156,7 @@ export function WorkspaceProvisioningCard({
   const promptText = activity.text && (
     <div
       className={cn(
-        'message-content-container mt-0 max-w-full whitespace-pre-wrap wrap-anywhere',
+        'message-content-container mt-0 max-w-full wrap-anywhere whitespace-pre-wrap',
         bubble && 'self-end rounded-[10px] bg-[var(--chat-user)] px-4 py-2.5'
       )}>
       {activity.text}

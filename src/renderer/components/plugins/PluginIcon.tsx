@@ -1,6 +1,12 @@
 import { Blocks } from 'lucide-react'
 import { type FC, useMemo } from 'react'
 
+import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
+import {
+  type UiPluginRegistry,
+  uiPluginRegistry,
+  useUiPluginRegistrySnapshot
+} from '@renderer/services/plugins/uiPluginRegistry'
 import {
   appLaunchpadPageSlot,
   type PluginIconComponent,
@@ -8,13 +14,34 @@ import {
   type PluginIconProps,
   type PluginSvgIcon,
   resolvePluginSvgIconSrc
-} from '@cherrystudio/plugin-sdk/ui'
-import {
-  type UiPluginRegistry,
-  uiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@renderer/services/plugins/uiPluginRegistry'
+} from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
+
+const iconTone = {
+  done: 'text-violet-600 dark:text-violet-400',
+  error: 'text-error',
+  muted: 'text-muted-foreground',
+  warning: 'text-warning-subtle-foreground',
+  success: 'text-success'
+}
+
+export function PluginStatusIcon({
+  icon,
+  className
+}: {
+  icon: NonNullable<SurfacePageTab['icon']>
+  className: string
+}) {
+  return (
+    <GenUiIcon
+      symbol={icon.symbol}
+      fallback={Blocks}
+      aria-hidden
+      className={cn('lucide-custom shrink-0', iconTone[icon.tone], className)}
+    />
+  )
+}
 
 export interface RenderPluginIconProps {
   readonly icon?: PluginIconComponent
@@ -75,7 +102,7 @@ export function PluginIcon({
         draggable={false}
         style={size !== undefined ? { width: size, height: size } : undefined}
         className={cn(
-          'shrink-0 rounded-[4px] object-contain select-none [color-scheme:light] dark:[color-scheme:dark]',
+          'shrink-0 rounded-[4px] object-contain [color-scheme:light] select-none dark:[color-scheme:dark]',
           className
         )}
       />

@@ -10,6 +10,7 @@ import {
   type AgentWorkspaceEnvironmentRow,
   agentWorkspaceEnvironmentTable
 } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { pluginTable } from '@data/db/schemas/plugin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
@@ -85,6 +86,20 @@ export function containsResolvedPath(container: SafePathVariants, candidate: Saf
 
 export class AgentWorkspaceEnvironmentService {
   private readonly releasingIds = new Set<string>()
+
+  // Pending fork journals live outside SQLite. Apply the same ownership checks as migration 0068 on recovery.
+  resolveRollbackOwner({ pluginId, provisionerId }: Pick<AgentWorkspaceEnvironmentRow, 'pluginId' | 'provisionerId'>) {
+    if (pluginId !== 'builtin.vcs' || provisionerId !== 'worktree') return { pluginId, provisionerId }
+    const owners = application
+      .get('DbService')
+      .getDb()
+      .select({ id: pluginTable.id, source: pluginTable.source })
+      .from(pluginTable)
+      .where(inArray(pluginTable.id, [pluginId, 'cherry.git']))
+      .all()
+    const compatible = owners.every(({ id, source }) => source === (id === pluginId ? 'builtin' : 'official'))
+    return { pluginId: compatible ? 'cherry.git' : pluginId, provisionerId }
+  }
 
   hasTrackedPath(directory: string): boolean {
     return Boolean(
