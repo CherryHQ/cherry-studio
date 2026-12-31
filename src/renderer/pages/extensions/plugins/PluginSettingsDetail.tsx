@@ -1,19 +1,11 @@
 import { useNavigate } from '@tanstack/react-router'
-import {
-  AlertCircle,
-  FolderOpen,
-  RotateCcw,
-  ArrowLeft,
-  ChevronRight,
-  ExternalLink,
-  MoreHorizontal,
-  Trash2
-} from 'lucide-react'
+import { FolderOpen, RotateCcw, ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { type SettingsFieldSchema, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
+  Alert,
   Badge,
   Button,
   ConfirmDialog,
@@ -797,23 +789,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
         <div>
-          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
-            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
-              <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
-            </div>
-          )}
-
-          {catalogItem?.official && (
+          {catalogItem?.official ? (
             <OfficialPluginUpdateNotice
               key={`update-${pluginId}`}
               pluginId={pluginId}
               version={catalogItem.version}
               official={catalogItem.official}
               faulted={catalogItem.runtimeState === 'faulted'}
+              lastError={catalogItem.lastError}
               reload={reloadCatalogItem}
-              className={detailGroupClassName}
             />
+          ) : (
+            catalogItem?.runtimeState === 'faulted' &&
+            catalogItem.lastError && (
+              <div className="mt-4 px-4">
+                <Alert type="error" showIcon description={<span className="break-all">{catalogItem.lastError}</span>} />
+              </div>
+            )
           )}
 
           {componentPlacement === 'top' && customCard}

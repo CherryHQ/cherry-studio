@@ -6,6 +6,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  Alert,
   Button,
   Dialog,
   DialogContent,
@@ -86,9 +87,13 @@ export function OfficialPluginUpdateNotice({
   version,
   official,
   faulted,
+  lastError,
   reload,
   className
-}: Pick<OfficialPluginProps, 'pluginId' | 'version' | 'official' | 'faulted' | 'reload'> & { className?: string }) {
+}: Pick<OfficialPluginProps, 'pluginId' | 'version' | 'official' | 'faulted' | 'reload'> & {
+  lastError?: string
+  className?: string
+}) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const { pending, digest } = official
@@ -113,31 +118,31 @@ export function OfficialPluginUpdateNotice({
   }
 
   return (
-    <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, className)}>
+    <div className={cn('mt-4 space-y-3 px-4', className)}>
       {faulted && (
-        <p role="alert" className="text-xs text-error">
-          {t('extensions.install.official.update.fault')}
-        </p>
+        <Alert
+          type="error"
+          showIcon
+          message={t('extensions.install.official.update.fault')}
+          description={lastError ? <span className="break-all">{lastError}</span> : undefined}
+        />
       )}
       {pending && (
-        <>
-          <SettingRow>
-            <div className="min-w-0">
-              <SettingRowTitle>
-                {t('extensions.install.official.update.pending', { version: pending.version })}
-              </SettingRowTitle>
-              <p className="text-xs text-muted-foreground">{t(updateTimingLabel[pending.timing])}</p>
-            </div>
-            {pending.timing !== 'disabled' && !faulted && (
+        <Alert
+          type={pending.timing === 'expired' ? 'warning' : 'info'}
+          showIcon
+          message={t('extensions.install.official.update.pending', { version: pending.version })}
+          description={t(updateTimingLabel[pending.timing])}
+          action={
+            pending.timing !== 'disabled' && !faulted ? (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void retryUpdate()}>
                 {t('common.retry')}
               </Button>
-            )}
-          </SettingRow>
-          <SettingDivider className={settingsFlatDividerClassName} />
-        </>
+            ) : undefined
+          }
+        />
       )}
-    </SettingGroup>
+    </div>
   )
 }
 
