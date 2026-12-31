@@ -274,7 +274,7 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
       }
     })
   )
-  const result = normalized.map((entry, index) => {
+  const result = normalized.map((entry) => {
     const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
     prior.delete(entry.id)

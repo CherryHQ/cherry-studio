@@ -223,9 +223,9 @@ describe('ProviderService API keys', () => {
     // Replaced credential: a fresh revision, so the echo cannot keep the old identity.
     expect(after.find((entry) => entry.id === 'key-a')!.revision).toEqual(expect.any(String))
     expect(after.find((entry) => entry.id === 'key-a')!.revision).not.toBe(before.revision)
-    // Unchanged credential: the caller's value is still ignored, and a fresh one is minted.
-    expect(after.find((entry) => entry.id === 'key-b')!.revision).toEqual(expect.any(String))
-    expect(after.find((entry) => entry.id === 'key-b')!.revision).not.toBe('caller-supplied')
+    // Unchanged credential: the caller's value is ignored, and a legacy entry that never had a
+    // revision still has none - it gains one when its own credential changes or an edit touches it.
+    expect(after.find((entry) => entry.id === 'key-b')!.revision).toBeUndefined()
   })
 
   it('preserves independent fields changed by successive API key updates', async () => {
