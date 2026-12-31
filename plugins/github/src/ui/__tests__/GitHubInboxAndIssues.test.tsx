@@ -188,7 +188,8 @@ vi.mock('../IssueMarkdownBody', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { Avatar, AvatarFallback, AvatarImage } = await importOriginal<typeof CherryUI>()
+  const { Avatar, AvatarFallback, AvatarImage, Composer, ComposerFooter, ComposerInput, ComposerSubmit } =
+    await importOriginal<typeof CherryUI>()
   const TabsContext = createContext<{ value?: string; onValueChange?: (val: string) => void }>({})
   const PopoverContext = createContext<{ open: boolean; setOpen: (next: boolean) => void }>({
     open: false,
@@ -391,6 +392,10 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     CommandInput,
     CommandItem,
     CommandList,
+    Composer,
+    ComposerFooter,
+    ComposerInput,
+    ComposerSubmit,
     DropdownMenu,
     DropdownMenuCheckboxItem,
     DropdownMenuContent,
