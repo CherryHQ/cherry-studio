@@ -27,6 +27,11 @@ import type * as ResourcesModule from '../installation/modelResources'
 import type * as RuntimeModule from '../installation/RuntimeArtifactManager'
 
 const residentPlan = vi.hoisted(() => vi.fn())
+const { installBundleMock, realInstallBundle, importArtifactMock } = vi.hoisted(() => ({
+  installBundleMock: vi.fn(),
+  realInstallBundle: { current: null as null | ((options: unknown) => Promise<unknown>) },
+  importArtifactMock: vi.fn(async () => {})
+}))
 const EMBEDDING = 'qwen3-embedding-0.6b'
 const OCR = 'pp-ocrv6-medium'
 const ASR = 'funasr-nano-int8'
@@ -159,6 +164,12 @@ vi.mock('../acquisition/runtimeStorage', async (importOriginal) => ({
   installedArtifactDir,
   removeArtifact: ({ id }: { id: string }) => removeArtifactIfUnused(id)
 }))
+vi.mock('../installation/BundleInstaller', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../installation/BundleInstaller')>()
+  realInstallBundle.current = actual.installBundle as (options: unknown) => Promise<unknown>
+  return { ...actual, installBundle: (options: unknown) => installBundleMock(options) }
+})
+
 vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
   const { runtimeArtifactManager } = await importOriginal<typeof RuntimeModule>()
   return {
@@ -168,6 +179,7 @@ vi.mock('../installation/RuntimeArtifactManager', async (importOriginal) => {
       hasDriftedReceipt,
       plan: () => [],
       sweep: sweepRuntime,
+      import: importArtifactMock,
       reserve: vi.fn(async () => () => {})
     })
   }
@@ -198,6 +210,8 @@ beforeEach(() => {
   isArtifactReady.mockReturnValue(true)
   hasDriftedReceipt.mockReset().mockReturnValue(false)
   sweepRuntime.mockReset().mockResolvedValue('unchanged')
+  importArtifactMock.mockReset().mockResolvedValue(undefined)
+  installBundleMock.mockReset().mockImplementation((options) => realInstallBundle.current?.(options))
   removeArtifactIfUnused.mockResolvedValue(true)
   sweepStaleDownloads.mockResolvedValue(undefined)
   onDisk({})
@@ -314,6 +328,31 @@ describe('lifecycle', () => {
     } finally {
       setShared.mockRestore()
     }
+  })
+
+  it('clears a remembered runtime failure for every consumer when another model imports that runtime', async () => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    await service._doInit()
+    onDisk({ [EMBEDDING]: INSTALLED, [OCR]: INSTALLED })
+    isArtifactReady.mockImplementation((id: string) => id !== 'onnxruntime-node')
+
+    // OCR's download failed earlier because the shared runtime it needs was missing.
+    installBundleMock.mockResolvedValueOnce({
+      kind: 'failed',
+      detail: { errorCode: 'download_failed' },
+      error: new Error('missing shared runtime')
+    })
+    await expect(service.download(OCR, () => new Promise<never>(() => {}))).rejects.toThrow()
+    expect(service.refreshStatus(OCR)).toMatchObject({ status: 'error', errorCode: 'download_failed' })
+
+    // Importing that runtime through another model has to clear OCR's stale failure as well.
+    isArtifactReady.mockReturnValue(true)
+    await service.importRuntime(EMBEDDING, '/tmp/runtime')
+
+    expect(importArtifactMock).toHaveBeenCalledWith('onnxruntime-node', '/tmp/runtime')
+    expect(service.refreshStatus(OCR)).toMatchObject({ status: 'ready' })
+    await service._doStop()
   })
 
   it('retries after busy sweep, stops retrying after unchanged sweep, and refreshes consumers on cleanCache restore', async () => {
