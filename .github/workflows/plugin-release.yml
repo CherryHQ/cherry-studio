@@ -1,23 +1,22 @@
 name: Publish official plugin
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
     paths: ["plugins/*/plugin.json"]
   workflow_dispatch:
     inputs:
       operation:
         type: choice
-        options: [renew, revoke, floor, bootstrap]
+        options: [renew, revoke, floor, bootstrap, recover]
         required: true
-        description: Renew expiry, revoke a digest, raise the version floor or create the first catalog entry
+        description: Renew, revoke, raise the floor, bootstrap or recover a published version PR
       plugin_id:
         type: string
         description: Manifest ID for bootstrap, revoke or floor (for example, cherry.github)
       value:
         type: string
-        description: npm SHA-512 integrity for revoke or published version for floor
+        description: npm integrity for revoke, published version for floor or full merge SHA for recover
       approvals:
         type: string
         description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
@@ -44,13 +43,15 @@ jobs:
     needs: approve
     if: >-
       !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && ((github.event_name == 'pull_request' && github.event.pull_request.merged &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'changeset-release/main' && github.sha == github.event.pull_request.merge_commit_sha) ||
-      (inputs.operation == 'bootstrap' && needs.approve.result == 'success'))
+      github.ref_protected && ((github.event_name == 'push' && !github.event.deleted) ||
+      (needs.approve.result == 'success' && (inputs.operation == 'bootstrap' || inputs.operation == 'recover')))
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
+      source: ${{ steps.source.outputs.sha }}
       plugins: ${{ steps.targets.outputs.plugins }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -59,13 +60,31 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - name: Check the version PR that introduced this commit on main
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALUE: ${{ inputs.value }}
+        run: |
+          sha=$(bash scripts/official-plugins/publish.sh source)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: inputs.operation == 'recover'
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
       - uses: ./.github/actions/setup-validation
+        if: steps.source.outputs.sha
       - name: Select version increases from the merged Changesets PR
         id: targets
         env:
           PLUGIN_ID: ${{ inputs.plugin_id }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
-          if [[ $BOOTSTRAP == true ]]; then
+          if [[ -z $SOURCE_SHA ]]; then
+            plugins='[]'
+          elif [[ $BOOTSTRAP == true ]]; then
             plugins=$(jq -cn '[env.PLUGIN_ID]')
           else
             plugins=$(node --import tsx scripts/official-plugins/release.ts targets)
@@ -83,10 +102,11 @@ jobs:
         if: steps.targets.outputs.plugins != '[]'
         env:
           PLUGINS: ${{ steps.targets.outputs.plugins }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           mkdir "$RUNNER_TEMP/unsigned"
           jq -r '.[]' <<< "$PLUGINS" | while IFS= read -r id; do
-            node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned/$id"
+            GITHUB_SHA="$SOURCE_SHA" node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned/$id"
           done
       - uses: actions/upload-artifact@v7
         id: upload
@@ -110,6 +130,9 @@ jobs:
         plugin: ${{ fromJSON(needs.build.outputs.plugins) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PLUGIN_ID: ${{ matrix.plugin }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,16 +153,19 @@ jobs:
       - name: Check the catalog key against the host pin
         run: node --import tsx scripts/official-plugins/release.ts verify-pin
       - name: Publish the verified archive to npm
+        if: inputs.operation != 'recover'
         env:
-          PLUGIN_ID: ${{ matrix.plugin }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
+      - name: Require an identical public npm archive for recovery
+        if: inputs.operation == 'recover'
+        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
 
   publish:
     needs: [approve, build, npm]
     if: >-
       !cancelled() && (needs.npm.result == 'success' ||
-      (needs.approve.result == 'success' && inputs.operation != 'bootstrap'))
+      (needs.approve.result == 'success' && contains(fromJSON('["renew","revoke","floor"]'), inputs.operation)))
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -150,6 +176,7 @@ jobs:
     timeout-minutes: 20
     env:
       PLUGIN_ID: ${{ matrix.plugin || inputs.plugin_id }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
       ACTION: ${{ needs.npm.result == 'success' && 'append' || inputs.operation }}
     steps:
       - uses: actions/checkout@v7
