@@ -52,7 +52,7 @@ import { useGenUi } from './context'
 import { GenUiIcon } from './gen-ui-icon'
 import { genUiIcons } from './icons'
 import { GenUiImage } from './image'
-import { boxClasses, itemClasses, SCROLL_LIMIT } from './layout'
+import { boxClasses, SCROLL_LIMIT } from './layout'
 import { MenuContext, Overlay } from './overlay'
 
 const DEFAULT_MISSING_FIELD_HINT =
@@ -183,13 +183,6 @@ function Cells({ columns, cells }: { columns: GenUiNodeProps<'Table'>['columns']
   )
 }
 
-const CLAMP = { 1: 'line-clamp-1', 2: 'line-clamp-2', 3: 'line-clamp-3' }
-const JUSTIFY = {
-  start: 'justify-start',
-  center: 'justify-center',
-  end: 'justify-end',
-  between: 'justify-between'
-} as const
 const COLUMNS = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' } as const
 const PADDING = { sm: 'p-3', md: 'p-4', lg: 'p-6' } as const
 const BADGE_TONE = {
@@ -218,7 +211,6 @@ const TEXT_TONE = {
 const WEIGHT = { regular: 'font-normal', medium: 'font-medium', semibold: 'font-semibold', bold: 'font-bold' } as const
 const TEXT_ALIGN = { start: 'text-start', center: 'text-center', end: 'text-end' } as const
 const CHART_HEIGHT = { sm: 'h-48', md: 'h-64', lg: 'h-80' } as const
-const ICON_SIZE = { sm: 14, md: 16, lg: 24 } as const
 const TREND_ICON = { up: TrendingUp, down: TrendingDown, flat: Minus } as const
 const METRIC_TONE = {
   neutral: 'text-muted-foreground',
@@ -263,22 +255,9 @@ function FieldShell({ label, required, htmlFor, labelId, children }: FieldShellP
 export const { registry: genUiRegistry } = defineRegistry(catalog, {
   components: {
     Stack: ({ props, children }) => {
-      const Tag = use(ButtonContentContext) ? 'span' : 'div'
-      const { singleLine } = useGenUi()
-      return (
-        <Tag
-          className={cn(
-            'flex',
-            boxClasses(props),
-            props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
-            props.justify && JUSTIFY[props.justify],
-            props.wrap && 'flex-wrap',
-            singleLine && 'flex-row flex-nowrap items-center',
-            singleLine && props.gap !== 'none' && 'gap-1'
-          )}>
-          {children}
-        </Tag>
-      )
+      const { layout } = useGenUi()
+      const Tag = use(ButtonContentContext) ? 'span' : layout.root
+      return <Tag className={layout.stack(props)}>{children}</Tag>
     },
     Grid: ({ props, children }) => {
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
@@ -362,43 +341,32 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     },
     Tab: ({ children }) => <div className="flex min-w-0 flex-col gap-3">{children}</div>,
     Text: ({ props }) => {
-      const Tag = use(ButtonContentContext) ? 'span' : 'p'
-      const { singleLine } = useGenUi()
-      const truncate = singleLine || props.truncate
+      const { layout } = useGenUi()
+      const Tag = use(ButtonContentContext) ? 'span' : layout.textTag
+      const { title, variant, className } = layout.text(props)
       return (
         <Tag
-          title={truncate || props.lineClamp ? props.text : undefined}
+          title={title}
           className={cn(
-            truncate ? 'min-w-0 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
-            props.truncate && !singleLine && 'flex-1',
-            props.variant === 'label' && !truncate && 'max-w-full shrink-0',
-            TEXT_VARIANT[singleLine && props.variant !== 'caption' ? 'label' : props.variant],
+            className,
+            TEXT_VARIANT[variant],
             TEXT_TONE[props.tone],
             props.weight && WEIGHT[props.weight],
-            props.align && TEXT_ALIGN[props.align],
-            !truncate && props.lineClamp && CLAMP[props.lineClamp],
-            !singleLine && itemClasses(props)
+            props.align && TEXT_ALIGN[props.align]
           )}>
           {props.text}
         </Tag>
       )
     },
     Icon: ({ props }) => {
-      const { singleLine } = useGenUi()
+      const { size, className } = useGenUi().layout.icon(props)
       return (
         <GenUiIcon
           symbol={props.symbol}
           fallback={genUiIcons[props.name]}
           aria-hidden
-          size={ICON_SIZE[props.size]}
-          className={cn(
-            'shrink-0',
-            TEXT_TONE[props.tone],
-            props.size === 'sm' && 'size-3.5',
-            props.symbol === 'dot' && 'size-2 fill-current',
-            singleLine && 'size-3',
-            props.tone !== 'default' && 'lucide-custom'
-          )}
+          size={size}
+          className={cn(className, TEXT_TONE[props.tone], props.tone !== 'default' && 'lucide-custom')}
         />
       )
     },
@@ -419,14 +387,10 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Badge: ({ props }) => {
-      const { singleLine } = useGenUi()
+      const { layout } = useGenUi()
       return (
-        <Badge
-          className={cn(
-            singleLine ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
-            BADGE_TONE[props.tone]
-          )}>
-          {singleLine ? <span className="truncate">{props.label}</span> : props.label}
+        <Badge className={cn(layout.badgeClass, BADGE_TONE[props.tone])}>
+          <span className={layout.badgeLabel}>{props.label}</span>
         </Badge>
       )
     },
@@ -730,11 +694,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         <Button
           type="button"
           className={cn(
-            'max-w-full min-w-0 wrap-anywhere whitespace-normal',
-            props.width === 'fill' ? 'w-full' : 'w-fit',
-            props.width !== 'content' && 'shrink',
-            props.align === 'start' && 'justify-start text-start',
-            itemClasses(props),
+            form.layout.button(props),
             props.variant === 'ghost' &&
               props.size === 'sm' &&
               'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
@@ -751,7 +711,10 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
       if (hint && !disabled)
         return (
-          <NormalTooltip disableHoverableContent content={hint.content}>
+          <NormalTooltip
+            disableHoverableContent
+            contentProps={{ className: 'w-50 max-w-(--radix-tooltip-content-available-width)' }}
+            content={hint.content}>
             {button}
           </NormalTooltip>
         )

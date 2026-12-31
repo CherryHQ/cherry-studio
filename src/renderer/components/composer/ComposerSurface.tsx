@@ -160,7 +160,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       replaceRange: (range, text) =>
         editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false),
       setPreview: (preview) =>
-        (preview === null || editableRef.current !== false) &&
+        // Empty text is a revoked transcript: like null, it only removes what is already shown.
+        (!preview?.text || editableRef.current !== false) &&
         (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])

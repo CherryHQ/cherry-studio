@@ -4,7 +4,7 @@ import { LRUCache } from 'lru-cache'
 import type { GenUiFieldNode } from '@cherrystudio/gen-ui-protocol'
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import { publishedSurfaces, surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 export type SurfaceScope = InputFor<'plugin.surface.read'>['scope']
@@ -54,10 +54,10 @@ export class SurfaceViews {
   constructor(
     readonly pluginId: string,
     readonly generation: number,
-    public workers?: SurfaceWorkers
+    readonly workers?: SurfaceWorkers
   ) {
     const offReset = ipcApi.on('plugin.surface.reset', (event) => {
-      if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
+      if (event.pluginId === pluginId && event.generation === generation) this.reset()
     })
     const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
@@ -272,19 +272,12 @@ export class SurfaceViews {
     const { owner, scope } = source
     const loading = ipcApi
       .request('plugin.surface.read', { ...owner, scope, demand })
-      .then(async (reading) => {
+      .then((reading) => {
         if (
           source.loading !== loading ||
           (source.reading?.owner === owner && reading.revision < source.reading.revision)
         )
           return
-        // A signed approval may arrive after this window mounted the static document.
-        if (reading.viewProps && !this.workers) {
-          const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)
-          if (source.loading !== loading || this.sources.get(JSON.stringify(scope)) !== source) return
-          const { data } = publishedSurfaces.safeParse(manifest)
-          if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
-        }
         const previous = source.reading
         // A focus refresh reserializes the row. Keep its menu open only while the same controls remain.
         const keepMenu =
@@ -326,23 +319,16 @@ export class SurfaceViews {
     await Promise.all([...this.sources.values()].map((source) => this.load(source)))
   }
 
-  reset(documentsOnly = false) {
-    if (documentsOnly) this.workers = undefined
-    else {
-      this.drafts.clear()
-      this.writing.clear()
-      this.pending.clear()
-      this.selected.clear()
-      for (const notify of this.panelListeners) notify()
-    }
+  reset() {
+    this.drafts.clear()
+    this.writing.clear()
+    this.pending.clear()
+    this.selected.clear()
+    for (const notify of this.panelListeners) notify()
     for (const source of this.sources.values()) {
-      if (documentsOnly) {
-        if (source.reading) source.reading = { ...source.reading, viewProps: undefined }
-      } else {
-        void this.release(source.owner)
-        source.owner = { ...source.owner, instance: crypto.randomUUID() }
-        source.reading = undefined
-      }
+      void this.release(source.owner)
+      source.owner = { ...source.owner, instance: crypto.randomUUID() }
+      source.reading = undefined
       source.loading = undefined
       for (const notify of source.listeners.keys()) notify()
       void this.load(source)

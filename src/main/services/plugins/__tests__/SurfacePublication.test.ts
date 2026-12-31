@@ -76,7 +76,7 @@ function fixture(header?: SurfaceDeclaration['header']) {
 it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
   const { provider, read } = fixture()
   const changed = vi.fn()
-  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, changed)
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, undefined, changed)
   await publication.read(windowA, scope, signal)
   const first = read.mock.calls[0][2]!
   first.changed()
@@ -419,26 +419,26 @@ it('keeps the last selection across locale changes even if an older request fini
   expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
 })
 
-it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
+it('limits display props to the declared Worker contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
   const html = 'page'
   const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
-  const expiry = Date.now() + 60_000
-  const publication = new SurfacePublication({ ...provider, declaration }, html)
-  publication.setWorkers(workers, expiry)
-  expect(() => new SurfacePublication(provider, html).setWorkers(workers, expiry)).toThrow(/contribution/)
-  expect(() =>
-    new SurfacePublication(
-      {
-        ...provider,
-        declaration: {
-          ...declaration,
-          header: { ...declaration.header, route: 'detail' }
-        }
-      },
-      html
-    ).setWorkers(workers, expiry)
+  const publication = new SurfacePublication({ ...provider, declaration }, html, workers)
+  expect(() => new SurfacePublication(provider, html, workers)).toThrow(/contribution/)
+  expect(
+    () =>
+      new SurfacePublication(
+        {
+          ...provider,
+          declaration: {
+            ...declaration,
+            header: { ...declaration.header, route: 'detail' }
+          }
+        },
+        html,
+        workers
+      )
   ).toThrow(/contribution/)
   const viewProps = { header: { number: 42 }, summary: { number: 17 } }
   const source = { ...snapshot(17), header: snapshot(42).summary, actions: snapshot(42, 17).actions, viewProps }

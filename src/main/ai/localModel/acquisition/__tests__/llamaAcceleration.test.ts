@@ -132,6 +132,26 @@ it.each([
   expect((await readGpu('vulkan'))?.memory?.kind).toBe(kind)
 })
 
+it.each(['Intel Arc Graphics', 'Intel® Arc™ graphics', 'Intel(R) Arc(TM) Graphics'])(
+  'budgets shared host memory for %s without dedicated memory counters',
+  async (model) => {
+    const { chatMemoryBudget } = await import('../../capabilities/llm/memoryFit')
+    const GiB = 1024 ** 3
+    graphics.mockResolvedValueOnce({ controllers: [{ ...INTEL_IGPU, model }], displays: [] })
+    const gpu = await readGpu('vulkan')
+    expect(gpu?.memory).toEqual({ kind: 'shared' })
+    const host = {
+      backend: 'vulkan' as const,
+      gpuMemory: gpu?.memory,
+      totalBytes: 16 * GiB,
+      availableBytes: 12 * GiB,
+      cpu: 'Intel Core Ultra 7 155H',
+      engineVersion: ''
+    }
+    expect(chatMemoryBudget(host, 'balanced').budgetBytes).toBe(8 * GiB)
+  }
+)
+
 it('reports the vendor and dedicated VRAM capacity of an adapter even without llama backend selection', async () => {
   const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({

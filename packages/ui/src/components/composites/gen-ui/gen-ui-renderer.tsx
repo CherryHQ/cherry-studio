@@ -6,6 +6,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { GenUiContext, type GenUiContextValue } from './context'
 import type { GenUiImageComponent } from './image'
+import { genUiLayouts } from './layout'
 import { genUiRegistry, toRenderSpec } from './registry'
 
 export interface GenUiRendererProps {
@@ -27,8 +28,8 @@ export interface GenUiRendererProps {
   initialValues?: Readonly<Record<string, unknown>>
   /** A host already providing a form surface can omit the automatic surrounding card. */
   embedded?: boolean
-  /** Fit a read-only row of text, icons and badges on one line. The host validates the allowed nodes. */
-  singleLine?: boolean
+  /** Host layout for this mount. Badge content is validated as read-only by the host. */
+  layout?: keyof typeof genUiLayouts
   /** Controlled fields override internal drafts. Uncontrolled fields and filters keep their local state. */
   values?: ReadonlyMap<string, unknown>
   /** A live surface also receives the exact field edited, including local filters excluded from drafts. */
@@ -88,7 +89,7 @@ export function GenUiRenderer({
   actionHint,
   initialValues,
   embedded = false,
-  singleLine = false,
+  layout = 'flow',
   values: controlled,
   onValuesChange,
   resolveImagePath,
@@ -143,7 +144,7 @@ export function GenUiRenderer({
   const context: GenUiContextValue = {
     document,
     embedded,
-    singleLine,
+    layout: genUiLayouts[layout],
     root,
     interactive: interactive && !streaming,
     streaming,
@@ -166,14 +167,19 @@ export function GenUiRenderer({
         return { ...prev, sorts }
       })
   }
-  if (!spec) return fallback
+  const { root: Root, rootClass, tabIndex, badgeLabel } = context.layout
+  if (!spec) return badgeLabel && fallback ? <span className={badgeLabel}>{fallback}</span> : fallback
   return (
-    <div ref={root} tabIndex={-1} className={cn('flex w-full min-w-0 flex-col', className)} data-slot="gen-ui">
+    <Root
+      ref={root}
+      tabIndex={tabIndex}
+      className={cn('flex min-w-0 flex-col', rootClass, className)}
+      data-slot="gen-ui">
       <GenUiContext value={context}>
         <JSONUIProvider registry={genUiRegistry}>
           <Renderer spec={spec} registry={genUiRegistry} />
         </JSONUIProvider>
       </GenUiContext>
-    </div>
+    </Root>
   )
 }

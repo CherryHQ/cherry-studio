@@ -52,7 +52,6 @@ export const approvals = z.strictObject({
       pluginId: pluginName,
       version: releaseVersion,
       integrity,
-      worker: z.boolean(),
       live: z.boolean()
     })
   )

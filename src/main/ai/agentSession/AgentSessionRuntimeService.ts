@@ -2023,7 +2023,9 @@ export class AgentSessionRuntimeService extends BaseService {
         )
       )
     }
-    if (capabilities?.liveCatalog) {
+    const hasStagedFollowups =
+      agent.type === 'pi-durable' && agentSessionMessageService.stagedFollowups(sessionId).length > 0
+    if (capabilities?.liveCatalog || hasStagedFollowups) {
       await this.prepareBranch(sessionId, head)
       if (agentSessionMessageService.captureHead(sessionId) !== head) return []
       const previousEntry = this.entries.get(sessionId)
@@ -2041,7 +2043,7 @@ export class AgentSessionRuntimeService extends BaseService {
         this.currentConnection(entry) === connection &&
         !entry.closing
       ) {
-        const forceReload = capabilities.liveCatalog === 'query' && previousConnection === connection
+        const forceReload = capabilities?.liveCatalog === 'query' && previousConnection === connection
         const commands = await connection.getSupportedCommands?.(forceReload || undefined)
         if (
           this.currentConnection(entry) !== connection ||
