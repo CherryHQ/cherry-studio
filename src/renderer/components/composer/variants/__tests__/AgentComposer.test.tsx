@@ -8,6 +8,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type * as ReactI18nextModule from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -69,6 +70,7 @@ import AgentComposerImpl, {
   AgentHomeComposer as AgentHomeComposerImpl,
   MissingAgentHomeComposer
 } from '../AgentComposer'
+import { agentSkillToComposerToken } from '../agentComposerTokens'
 
 type SpeedControlProps = ComponentProps<typeof ModelSpeedControlModule.ModelSpeedControl> &
   Required<
@@ -8611,6 +8613,39 @@ describe('AgentComposer', () => {
       tokens: [],
       knowledgeBaseIds: []
     })
+  })
+
+  it('never renders a prefilled text without its skill chip', async () => {
+    const skill = { name: 'File tasks', filename: 'cherry-file-tasks', builtinRole: 'assistant' }
+    const chip = agentSkillToComposerToken(skill)
+    const text = `${chip.promptText} Tidy my folder`
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+      />
+    )
+    const rendered: unknown[] = []
+    mocks.replaceDraft.mockImplementationOnce(() => {
+      // oxlint-disable-next-line @eslint-react/dom-no-flush-sync -- The editor renders a chip this way while it takes the draft.
+      flushSync(() => {})
+      rendered.push({ text: mocks.surfaceProps?.text, tokens: mocks.surfaceProps?.tokens.map(({ id }) => id) })
+      return true
+    })
+
+    await act(async () => {
+      await EventEmitter.emit(EVENT_NAMES.PREFILL_COMPOSER, {
+        topicId: 'agent-session:session-1',
+        text,
+        tokens: [{ ...chip, index: 0, textOffset: 0 }]
+      })
+    })
+
+    // The surface takes a chip that is missing here out of the text and puts it back at the cursor.
+    expect(rendered).toEqual([{ text, tokens: [chip.id] }])
   })
 
   it('does not duplicate knowledge base tokens or peer IME text on workspace provisioning rollback', async () => {
