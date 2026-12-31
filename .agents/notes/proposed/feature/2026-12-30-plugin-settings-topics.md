@@ -109,7 +109,7 @@ The host SDK version becomes `1.2.0`, because older hosts reject unknown fields.
 
 The route `/app/marketplace/plugins/$pluginId/$topicId` addresses a topic. The plugin's route keeps its component mounted across its topics, so settings load once and a save in progress completes.
 
-- **First page.** The header shows the name, version, official badge, switch and menu. Below it come the plugin's own content and entries without a topic, then one row per topic with its icon, name, current values and a chevron. The Permissions row stands apart at the bottom. It says how many permissions are allowed, or that an update is pending.
+- **First page.** The header shows the name, version, official badge, switch and menu. Below it come the plugin's own content and entries without a topic, then one row per topic with its icon, name, current values and a chevron. The Permissions row stands apart at the bottom. It shows one message, the first that applies: an update is pending, how many permissions are denied, or that all are allowed.
 - **Topic page.** It shows the topic's title and only that topic's entries.
 - **Sidebar.** Inside a topic or the Permissions page, the sidebar shows a way back with the plugin's name, the topics and the Permissions page. It uses the existing settings menu component. A style local to this list makes the hover fill weaker than the selected fill, because neighbouring rows are often hovered while one is selected.
 - **Attention.** A topic with an `attention` reason shows a warning icon with that reason as its tooltip, in the sidebar and on the first page. It is a separate control beside the row, so the keyboard reaches it.
@@ -124,7 +124,7 @@ Existing packages publish no topics and keep their page. No stored setting chang
 - AC1 — The declaration accepts valid topics and controls, and rejects duplicate or reserved topic IDs, undeclared topics, a control on the wrong entry type and any of these fields in a third-party manifest. (verification: unit)
 - AC2 — The first page of a plugin with topics shows the header, the plugin's own content, one row per topic and the Permissions row, without the update check or permission switches. (verification: renderer)
 - AC3 — A topic page shows only its own entries, the sidebar lists the topics with a way back, and back, deep links, reload and unknown topics behave as described. (verification: renderer)
-- AC4 — The Permissions page holds the update check, host access, skills, MCP servers and package information, and its row reports denied permissions and pending updates. (verification: renderer)
+- AC4 — The Permissions page holds the update check, host access, skills, MCP servers and package information, and its row reports a pending update first, then the number of denied permissions, and otherwise that all are allowed. (verification: renderer)
 - AC5 — Topic values and attention reasons appear on the rows, refresh after a saved setting or a plugin event, and a failed or stale read leaves the names in place. (verification: unit and renderer)
 - AC6 — A tooltip description opens on hover, keyboard focus and click, and closes with Escape. (verification: renderer)
 - AC7 — The slider and segmented control save and reset a plugin setting, and the settings link opens its Cherry page. (verification: renderer)
