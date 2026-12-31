@@ -133,13 +133,13 @@ it('cancels a waiter without waiting for or disrupting the active transfer', asy
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('rejects an expired checkpoint even when the server responds 304', async () => {
-  const { client, fetch } = await fixture()
+it('keeps serving an authenticated checkpoint on 304 without a 30-day expiry cliff', async () => {
+  const { client, fetch, releases } = await fixture()
   await client().refresh()
   const now = Date.now()
   vi.spyOn(Date, 'now').mockReturnValue(now + 3601_000)
   fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
-  await expect(client().refresh()).rejects.toThrow('Expired catalog')
+  expect(await client().refresh()).toEqual(releases)
 })
 
 it('uses the host transport exclusively for both the signed catalog and the selected tarball', async () => {

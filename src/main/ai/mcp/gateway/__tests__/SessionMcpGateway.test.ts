@@ -419,7 +419,7 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       })
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
       const port = (server.address() as { port: number }).port
-      const { buildStdioHttpMcpShimConfig } = await import('@main/ai/runtime/acp/stdioHttpMcpShim')
+      const { buildStdioHttpMcpShimConfig } = await import('@main/ai/runtime/stdioHttpMcpShim')
       const shimConfig = buildStdioHttpMcpShimConfig(`http://127.0.0.1:${port}/mcp`, 'tok')
       const client = new Client(
         { name: 'modern-test', version: '1.0.0' },
@@ -442,4 +442,753 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       }
     }
   )
+
+  it('tracks modern POST subscriptions/listen SSE streams without counting ordinary tools/call streams', async () => {
+    MockApplicationUtils.resetServices()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockReset()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockResolvedValue(undefined)
+
+    const tools: GatewayToolDescriptor[] = [
+      {
+        canonicalKey: 'skills/list_skills',
+        wirePrefix: 'skills',
+        rawToolName: 'list_skills',
+        target: { kind: 'skills' },
+        tool: { name: 'list_skills', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'skills'
+      }
+    ]
+    const provider = makeProvider('skills', tools)
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-modern-sub',
+      sessionId: 's-mod',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [provider.provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
+    })
+
+    // Ordinary modern POST tools/call streaming response must NOT count as a subscriber.
+    let callStarted!: () => void
+    const callInFlight = new Promise<void>((resolve) => {
+      callStarted = resolve
+    })
+    let finishCall!: () => void
+    const callGate = new Promise<void>((resolve) => {
+      finishCall = resolve
+    })
+    const slowProvider: SessionMcpCapabilityProvider = {
+      id: 'skills',
+      listTools: async () => tools,
+      callTool: async () => {
+        callStarted()
+        await callGate
+        return { content: [{ type: 'text', text: 'done' }] }
+      }
+    }
+    const callGateway = new SessionMcpGateway({
+      leaseId: 'lease-modern-call',
+      sessionId: 's-mod-call',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [slowProvider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
+    })
+    await callGateway.listApprovedToolNames()
+    const callBody = {
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'skills__list_skills',
+        arguments: {},
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {}
+        }
+      }
+    }
+    const callPromise = callGateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-modern-call', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/call',
+          'mcp-name': 'skills__list_skills'
+        },
+        body: JSON.stringify(callBody)
+      }),
+      callBody
+    )
+    let callBodyText = ''
+    const callFinished = callPromise.then(async (res) => {
+      callBodyText = await res.text()
+      return `finished:${res.status}:${callBodyText}` as const
+    })
+    const firstSettled = await Promise.race([callInFlight.then(() => 'started' as const), callFinished])
+    expect(firstSettled).toBe('started')
+    expect(callGateway.hasActiveSseSubscriber()).toBe(false)
+    finishCall()
+    await callFinished
+    expect(callBodyText).toContain('done')
+    expect(callGateway.hasActiveSseSubscriber()).toBe(false)
+    await callGateway.dispose()
+
+    // Modern POST subscriptions/listen SSE stream MUST count as an active subscriber.
+    const subAbort = new AbortController()
+    const subBody = {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'subscriptions/listen',
+      params: {
+        notifications: { toolsListChanged: true },
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {}
+        }
+      }
+    }
+    const subRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-modern-sub', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'subscriptions/listen'
+        },
+        body: JSON.stringify(subBody),
+        signal: subAbort.signal
+      }),
+      subBody
+    )
+    expect(subRes.status).toBe(200)
+    expect(subRes.headers.get('content-type')).toContain('text/event-stream')
+    expect(gateway.hasActiveSseSubscriber()).toBe(true)
+
+    // A non-toolsListChanged modern subscription must NOT enable tools hot-reload.
+    const otherSubAbort = new AbortController()
+    const otherSubBody = {
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'subscriptions/listen',
+      params: {
+        notifications: { promptsListChanged: true },
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+          'io.modelcontextprotocol/clientCapabilities': {}
+        }
+      }
+    }
+    subAbort.abort()
+    await subRes.body?.cancel().catch(() => {})
+    await vi.waitFor(() => expect(gateway.hasActiveSseSubscriber()).toBe(false))
+
+    const otherSubRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-modern-sub', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'subscriptions/listen'
+        },
+        body: JSON.stringify(otherSubBody),
+        signal: otherSubAbort.signal
+      }),
+      otherSubBody
+    )
+    expect(otherSubRes.status).toBe(200)
+    expect(gateway.hasActiveSseSubscriber()).toBe(false)
+    otherSubAbort.abort()
+    await otherSubRes.body?.cancel().catch(() => {})
+    await gateway.dispose()
+  })
+
+  it('evicts oldest idle legacy sessions at cap while preserving active SSE and in-flight tools/call sessions', async () => {
+    MockApplicationUtils.resetServices()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockReset()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockResolvedValue(undefined)
+    let releaseSlowCall!: () => void
+    const slowCallGate = new Promise<void>((resolve) => {
+      releaseSlowCall = resolve
+    })
+    let slowCallStarted!: () => void
+    const slowCallInFlight = new Promise<void>((resolve) => {
+      slowCallStarted = resolve
+    })
+    const slowTool: GatewayToolDescriptor = {
+      canonicalKey: 'skills/list_skills',
+      wirePrefix: 'skills',
+      rawToolName: 'list_skills',
+      target: { kind: 'skills' },
+      tool: { name: 'list_skills', inputSchema: { type: 'object', properties: {} } },
+      providerId: 'skills'
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-evict',
+      sessionId: 's-evict',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [
+        makeProvider('skills', [slowTool], {
+          callImpl: async () => {
+            slowCallStarted()
+            await slowCallGate
+            return { content: [{ type: 'text', text: 'slow-ok' }] }
+          }
+        }).provider
+      ],
+      disabledTools: () => [],
+      sessionIdleTimeoutMs: 60_000,
+      sessionSweepIntervalMs: 60_000
+    })
+
+    const sseAbort = new AbortController()
+    const sseSessionId = await initSession(gateway)
+    const sseRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': sseSessionId },
+        signal: sseAbort.signal
+      })
+    )
+    expect(sseRes.status).toBe(200)
+
+    const inFlightSessionId = await initSession(gateway)
+    await postJsonRpc(gateway, inFlightSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    const inFlightCall = postJsonRpc(gateway, inFlightSessionId, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'skills__list_skills', arguments: {} }
+    })
+    await slowCallInFlight
+
+    const idleIds: string[] = []
+    for (let i = 0; i < 18; i++) {
+      idleIds.push(await initSession(gateway))
+    }
+
+    // Active SSE session and in-flight POST tools/call session both survive LRU eviction; oldest idle session was evicted.
+    expect((await postJsonRpc(gateway, sseSessionId, { jsonrpc: '2.0', id: 4, method: 'tools/list' })).status).toBe(200)
+    const evictedCheck = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': idleIds[0]
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/list' })
+      }),
+      { jsonrpc: '2.0', id: 5, method: 'tools/list' }
+    )
+    expect(evictedCheck.status).toBe(404)
+
+    releaseSlowCall()
+    const inFlightRes = await inFlightCall
+    expect(inFlightRes.status).toBe(200)
+    expect(inFlightRes.json.result.content[0].text).toBe('slow-ok')
+
+    // Pre-aborted GET SSE signal must not leak subscriber count.
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const preAbortedRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': idleIds.at(-1)! },
+        signal: preAborted.signal
+      })
+    )
+    await preAbortedRes.body?.cancel().catch(() => {})
+    sseAbort.abort()
+    await sseRes.body?.cancel().catch(() => {})
+    await vi.waitFor(() => expect(gateway.hasActiveSseSubscriber()).toBe(false))
+    await gateway.dispose()
+  })
+
+  it('reaps expired idle legacy sessions while keeping active SSE sessions alive', async () => {
+    MockApplicationUtils.resetServices()
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-reap',
+      sessionId: 's-reap',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [makeProvider('stub', []).provider],
+      disabledTools: () => [],
+      sessionIdleTimeoutMs: 40,
+      sessionSweepIntervalMs: 25
+    })
+
+    const sseAbort = new AbortController()
+    const sseSessionId = await initSession(gateway)
+    const sseRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': sseSessionId },
+        signal: sseAbort.signal
+      })
+    )
+    const idleSessionId = await initSession(gateway)
+
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const reapedCheck = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': idleSessionId
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      }),
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+    )
+    expect(reapedCheck.status).toBe(404)
+    expect((await postJsonRpc(gateway, sseSessionId, { jsonrpc: '2.0', id: 3, method: 'tools/list' })).status).toBe(200)
+
+    sseAbort.abort()
+    await sseRes.body?.cancel().catch(() => {})
+    await gateway.dispose()
+  })
+
+  it('suppresses no-op tools/list_changed broadcasts and does not let another session tools/list clobber pending notifications', async () => {
+    MockApplicationUtils.resetServices()
+    const tools: GatewayToolDescriptor[] = [
+      {
+        canonicalKey: 'knowledge/kb_search',
+        wirePrefix: 'knowledge',
+        rawToolName: 'kb_search',
+        target: { kind: 'builtin', serverId: 'knowledge' },
+        tool: {
+          name: 'kb_search',
+          description: 'Search KB',
+          inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } }
+        },
+        providerId: 'builtin'
+      }
+    ]
+    const provider = makeProvider('builtin', tools)
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-digest',
+      sessionId: 's-digest',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [provider.provider],
+      disabledTools: () => []
+    })
+
+    const sessionId = await initSession(gateway)
+    const sessionTwoId = await initSession(gateway)
+    await postJsonRpc(gateway, sessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+
+    const sseAbort = new AbortController()
+    const sseRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId },
+        signal: sseAbort.signal
+      })
+    )
+    const reader = sseRes.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) received += decoder.decode(value, { stream: true })
+        }
+      } catch {
+        // Stream aborted on teardown.
+      }
+    })()
+
+    // Reordering inputSchema keys only -> identical digest -> 0 notifications.
+    tools[0] = {
+      ...tools[0],
+      tool: {
+        name: 'kb_search',
+        description: 'Search KB',
+        inputSchema: { properties: { limit: { type: 'number' }, query: { type: 'string' } }, type: 'object' }
+      }
+    }
+    await gateway.notifyToolsChanged()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(received).not.toContain('notifications/tools/list_changed')
+
+    // Adding a tool and having session 2 call tools/list BEFORE notifyToolsChanged must NOT clobber session 1's notification.
+    tools.push({
+      canonicalKey: 'knowledge/kb_read',
+      wirePrefix: 'knowledge',
+      rawToolName: 'kb_read',
+      target: { kind: 'builtin', serverId: 'knowledge' },
+      tool: { name: 'kb_read', description: 'Read KB', inputSchema: { type: 'object', properties: {} } },
+      providerId: 'builtin'
+    })
+    await postJsonRpc(gateway, sessionTwoId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    await gateway.notifyToolsChanged()
+    await vi.waitFor(() => expect(received).toContain('notifications/tools/list_changed'))
+
+    // Changing only wire-visible execution metadata must also trigger notifications/tools/list_changed.
+    const countBefore = received.split('notifications/tools/list_changed').length - 1
+    tools[0] = {
+      ...tools[0],
+      tool: {
+        ...tools[0].tool,
+        execution: { taskSupport: 'required' }
+      }
+    }
+    await gateway.notifyToolsChanged()
+    await vi.waitFor(() => expect(received.split('notifications/tools/list_changed').length - 1).toBe(countBefore + 1))
+
+    sseAbort.abort()
+    await reader.cancel().catch(() => {})
+    await pump
+    await gateway.dispose()
+  })
+
+  it('does not evict idle sessions on malformed/non-initialize POST, caps 16 active sessions at 429, and preserves modern JSON string errors', async () => {
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-caps',
+      sessionId: 's-caps',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [makeProvider('builtin', []).provider],
+      disabledTools: () => []
+    })
+
+    try {
+      const sessionIds: string[] = []
+      for (let i = 0; i < 16; i += 1) {
+        sessionIds.push(await initSession(gateway))
+      }
+
+      // Malformed / non-initialize legacy POSTs must return 400 without evicting existing idle sessions.
+      const malformedRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-caps', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: '{bad'
+        })
+      )
+      expect(malformedRes.status).toBe(400)
+      expect(await malformedRes.text()).toContain('-32700')
+
+      const nonInitRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-caps', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+        })
+      )
+      expect(nonInitRes.status).toBe(400)
+      expect(await nonInitRes.text()).toContain('-32000')
+
+      // All 16 sessions must still be alive (none evicted by malformed/non-init probes).
+      const checkRes = await postJsonRpc(gateway, sessionIds[0], { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      expect(checkRes.status).toBe(200)
+
+      // Keep all 16 sessions pinned by opening GET SSE streams -> 17th initialize must return 429.
+      const sseAborts: AbortController[] = []
+      const sseStreams: Response[] = []
+      for (const sid of sessionIds) {
+        const ac = new AbortController()
+        sseAborts.push(ac)
+        sseStreams.push(
+          await gateway.handleRequest(
+            new Request('http://127.0.0.1/v1/internal/mcp/lease-caps', {
+              method: 'GET',
+              headers: { accept: 'text/event-stream', 'mcp-session-id': sid },
+              signal: ac.signal
+            })
+          )
+        )
+      }
+      const seventeenth = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-caps', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+          })
+        })
+      )
+      expect(seventeenth.status).toBe(429)
+
+      for (const ac of sseAborts) ac.abort()
+      await Promise.allSettled(sseStreams.flatMap((res) => (res.body ? [res.body.cancel()] : [])))
+
+      // Modern POST with JSON string primitive must return -32600 (Invalid Request), not -32700 (Parse error).
+      const primitiveRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-caps', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2026-07-28'
+          },
+          body: JSON.stringify('hello')
+        }),
+        'hello'
+      )
+      expect(primitiveRes.status).toBe(400)
+      expect(await primitiveRes.text()).toContain('-32600')
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('re-runs evaluateTools synchronously when a concurrent change arrives right as the loop exits', async () => {
+    let calls = 0
+    const provider: SessionMcpCapabilityProvider = {
+      id: 'race-provider',
+      listTools: async () => {
+        calls += 1
+        return [
+          {
+            canonicalKey: `skills/tool_${calls}`,
+            wirePrefix: 'skills',
+            rawToolName: `tool_${calls}`,
+            target: { kind: 'skills' as const },
+            tool: { name: `tool_${calls}`, inputSchema: { type: 'object', properties: {} } },
+            providerId: 'race-provider'
+          }
+        ]
+      },
+      callTool: async () => ({ content: [] })
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-race',
+      sessionId: 's-race',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [provider],
+      disabledTools: () => []
+    })
+    try {
+      const internal = gateway as unknown as { evaluateTools(): Promise<Array<{ name: string }>> }
+      const first = internal.evaluateTools()
+      const settledAndFollowUp = first.then(() => internal.evaluateTools())
+      const [firstTools, secondTools] = await Promise.all([first, settledAndFollowUp])
+      expect(firstTools.map((t) => t.name)).toEqual(['skills__tool_1'])
+      expect(secondTools.map((t) => t.name)).toEqual(['skills__tool_2'])
+      expect(calls).toBe(2)
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('aggregates provider instructions deterministically within per-section and total budgets', async () => {
+    const longText = 'A'.repeat(400)
+    const providerA = {
+      ...makeProvider('zeta', []),
+      provider: {
+        ...makeProvider('zeta', []).provider,
+        getInstructions: () => [{ label: 'zeta', text: longText }]
+      }
+    }
+    const providerB = {
+      ...makeProvider('alpha', []),
+      provider: {
+        ...makeProvider('alpha', []).provider,
+        getInstructions: () => [
+          { label: 'alpha', text: 'Use alpha first.' },
+          ...Array.from({ length: 12 }, (_, idx) => ({
+            label: `s-${String(idx).padStart(2, '0')}`,
+            text: 'B'.repeat(240)
+          }))
+        ]
+      }
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-inst',
+      sessionId: 's-inst',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [providerA.provider, providerB.provider]
+    })
+    try {
+      const res = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-inst', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+          })
+        })
+      )
+      const body = await res.text()
+      const dataLine = body.split('\n').find((line) => line.startsWith('data:'))
+      const parsed = JSON.parse(dataLine ? dataLine.slice(5).trim() : body) as {
+        result: { instructions?: string }
+      }
+      const instructions = parsed.result.instructions ?? ''
+      expect(instructions.startsWith('[alpha] Use alpha first.')).toBe(true)
+      expect(instructions.length).toBeLessThanOrEqual(2000)
+      expect(instructions).not.toContain('A'.repeat(260))
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('passes resolved external display info into presentApproval for truncated wire tool names', async () => {
+    const toolName = 'create_pull_request_with_very_long_descriptive_suffix'
+    const externalProvider = makeProvider('external-mcps', [
+      {
+        canonicalKey: `ext:srv-1/${toolName}`,
+        wirePrefix: 'ext_github_prod',
+        rawToolName: toolName,
+        serverDisplayName: 'GitHub Prod',
+        displayName: 'GitHub Prod: Create PR',
+        target: {
+          kind: 'external',
+          serverId: 'srv-1',
+          serverName: 'GitHub Prod',
+          wireServerName: 'ext_github_prod',
+          resolvePolicyTool: () => ({ id: 't-1', name: toolName })
+        },
+        tool: { name: toolName, description: 'Create PR', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'external-mcps'
+      }
+    ])
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-display',
+      sessionId: 's-display',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [externalProvider.provider]
+    })
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockClear()
+    try {
+      const wireNames = await gateway.listApprovedToolNames()
+      const wireName = wireNames[0]
+      expect(wireName.length).toBeLessThanOrEqual(44)
+      const sessionId = await initSession(gateway)
+      await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: wireName, arguments: {} }
+      })
+      expect(mcpApprovalMocks.approveLocalLeasedMcpTool).toHaveBeenCalledTimes(1)
+      const callOptions = mcpApprovalMocks.approveLocalLeasedMcpTool.mock.calls[0]?.[5] as {
+        displayInfo?: { serverName?: string; toolName?: string; displayName?: string }
+      }
+      expect(callOptions?.displayInfo).toMatchObject({
+        serverName: 'GitHub Prod',
+        toolName,
+        displayName: 'GitHub Prod: Create PR'
+      })
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('releases pendingAdmissions on mid-admission failure and returns 410 if disposed during initialize', async () => {
+    let unblockDispose!: () => void
+    let disposeGate: Promise<void> | undefined
+    const provider: SessionMcpCapabilityProvider = {
+      id: 'flaky-inst',
+      listTools: async () => [],
+      getInstructions: async () => {
+        if (disposeGate) {
+          await disposeGate
+        }
+        return [
+          { label: 'zeta', text: 'Second section.' },
+          { label: 'alpha', text: 'First section.' },
+          { label: 'alpha', text: 'First section.' }
+        ]
+      },
+      callTool: async () => ({ content: [] })
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-admit',
+      sessionId: 's-admit',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider]
+    })
+    const initRequest = () =>
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-admit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+        })
+      })
+
+    try {
+      // Force createProtocolServer to throw directly to prove pendingAdmissions never leaks.
+      const createSpy = vi
+        .spyOn(gateway as unknown as { createProtocolServer: () => Promise<never> }, 'createProtocolServer')
+        .mockRejectedValueOnce(new Error('protocol server boom'))
+      await expect(gateway.handleRequest(initRequest())).rejects.toThrow('protocol server boom')
+      createSpy.mockRestore()
+
+      // Subsequent admission succeeds and deduplicates identical instruction sections deterministically.
+      const okRes = await gateway.handleRequest(initRequest())
+      expect(okRes.status).toBe(200)
+      const body = await okRes.text()
+      const dataLine = body.split('\n').find((line) => line.startsWith('data:'))
+      const parsed = JSON.parse(dataLine ? dataLine.slice(5).trim() : body) as {
+        result: { instructions?: string }
+      }
+      expect(parsed.result.instructions).toBe('[alpha] First section.\n\n[zeta] Second section.')
+
+      // Mid-admission dispose returns 410 instead of registering a dead session.
+      disposeGate = new Promise<void>((resolve) => {
+        unblockDispose = resolve
+      })
+      const pendingInit = gateway.handleRequest(initRequest())
+      await Promise.resolve()
+      const disposeTask = gateway.dispose()
+      unblockDispose()
+      const lateRes = await pendingInit
+      expect(lateRes.status).toBe(410)
+      await disposeTask
+    } finally {
+      await gateway.dispose()
+    }
+  })
 })
