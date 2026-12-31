@@ -1,5 +1,13 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.7.0
+
+### Minor Changes
+
+- [#31325](https://github.com/CherryHQ/cherry-studio/pull/31325) [`e721bbb`](https://github.com/CherryHQ/cherry-studio/commit/e721bbb0cdbea9d4bec692c190f040cc9a59e584) Thanks [@DeJeune](https://github.com/DeJeune)! - Use controlled fields and read the current form values with `useViewForm` in a plugin Worker. Allow an individually labeled checkbox beside an independent control. Embedded renderers can keep a form's original layout without adding a card.
+
+- [#31338](https://github.com/CherryHQ/cherry-studio/pull/31338) [`b717ab4`](https://github.com/CherryHQ/cherry-studio/commit/b717ab4f301eb159f8e15a0ccd38db23ed9375d8) Thanks [@DeJeune](https://github.com/DeJeune)! - Bind embedded commands and native actions to the visible slot without requiring a panel. Allow a Menu to show a compact ellipsis trigger while keeping its label available to screen readers.
+
 ## 0.6.0
 
 ### Minor Changes

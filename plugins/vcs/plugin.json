@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "cherry.git",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "displayName": "Git",
   "description": "Clone repositories, manage branches and worktrees, and review changes with your local Git installation.",
   "extensions": {
