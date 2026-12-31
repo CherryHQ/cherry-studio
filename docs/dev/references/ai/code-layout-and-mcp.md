@@ -69,6 +69,8 @@ src/main/ai/
 
 The renderer reads entries with `plugin.marketplace.list` and installs one by ID with `plugin.marketplace.install`, so it never supplies a server address. A remote entry becomes an ordinary `mcp_server` row with a `marketplace_id`. A preset row matches its entry by name. For the tools an entry wants confirmed, see [Tool approval](./tool-approval.md).
 
+Each successful tool call on such a server adds one to a count per entry ID in memory. With data collection on and the current privacy policy accepted, [AnalyticsService](../../../../src/main/services/analytics/AnalyticsService.ts) sends `plugin_call` with the ID and the count every five minutes and when the app quits. Withdrawing consent discards unsent counts. Servers from elsewhere are never counted.
+
 ## MCP runtime compatibility
 
 The MCP runtime uses SDK v2 and keeps upstream schemas in its catalog. Input validation honors an explicit `$schema` dialect and otherwise uses JSON Schema 2020-12. Model adapters include any JSON `structuredContent` in text without duplicating an equivalent server-provided JSON block; stored results retain their original content and media. V1 bridges used by existing Agent SDKs omit output schemas and expose non-object structured results through JSON text; Main validates original upstream output schemas.

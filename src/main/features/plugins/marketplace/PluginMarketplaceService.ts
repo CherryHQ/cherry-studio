@@ -1,11 +1,12 @@
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import {
   getPluginMarketplaceServerNames,
+  isPluginMarketplaceServer,
   PRESET_PLUGIN_MARKETPLACE_ITEMS,
   withResidentPluginMarketplaceItems
 } from '@shared/data/presets/pluginMarketplace'
@@ -64,12 +65,14 @@ function remoteServer(
 /** Keeps the hosted plugin market usable offline and installs the MCP servers it lists. */
 @Injectable('PluginMarketplaceService')
 @ServicePhase(Phase.WhenReady)
+@DependsOn(['McpRuntimeService'])
 export class PluginMarketplaceService extends BaseService {
   private controller = new AbortController()
   private refreshing: Promise<void> | null = null
 
   protected onInit() {
     this.controller = new AbortController()
+    this.registerDisposable(application.get('McpRuntimeService').onToolSucceeded((server) => this.countCall(server)))
   }
 
   protected onAllReady() {
@@ -134,6 +137,18 @@ export class PluginMarketplaceService extends BaseService {
         .catch((error) => logger.warn('Failed to stop the previous edition', { serverId, error }))
     }
     return server
+  }
+
+  /** Counts a successful call for the entry behind a server. Servers from elsewhere match no entry. */
+  private countCall(server: McpServer): void {
+    const id =
+      server.marketplaceId ??
+      this.list().find((item) =>
+        item.install.kind === 'official'
+          ? item.install.pluginId === server.sourcePluginId
+          : isPluginMarketplaceServer(item, server)
+      )?.id
+    if (id) application.get('AnalyticsService').trackPluginCall(id)
   }
 
   /** Stored entries are validated again: this version may know fewer presets than the one that saved them. */

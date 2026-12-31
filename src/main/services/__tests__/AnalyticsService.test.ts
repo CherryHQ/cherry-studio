@@ -14,6 +14,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 const {
   mockInit,
   mockObserve,
+  mockTrack,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
   mockTrackAppUpdate,
@@ -24,6 +25,7 @@ const {
 } = vi.hoisted(() => {
   const init = vi.fn()
   const track = vi.fn()
+  const trackEvent = vi.fn()
   const trackAppLaunch = vi.fn()
   const trackTokenUsage = vi.fn()
   const trackAppUpdate = vi.fn()
@@ -33,6 +35,7 @@ const {
   return {
     mockInit: init,
     mockObserve: track,
+    mockTrack: trackEvent,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
     mockTrackAppUpdate: trackAppUpdate,
@@ -53,7 +56,7 @@ const {
             track(kind)
           }
         },
-        track: vi.fn(),
+        track: trackEvent,
         trackAppLaunch,
         trackTokenUsage,
         trackAppUpdate,
@@ -118,6 +121,7 @@ beforeEach(() => {
   destroyResolvers = []
   mockInit.mockReset()
   mockObserve.mockReset()
+  mockTrack.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
   mockTrackAppUpdate.mockReset()
@@ -382,6 +386,66 @@ describe('AnalyticsService consent revocation', () => {
     destroyResolvers[0]?.()
     await stopPromise
     expect(mockGetQueueSize).not.toHaveBeenCalled()
+  })
+})
+
+describe('AnalyticsService plugin calls', () => {
+  const start = async () => {
+    const service = new AnalyticsService()
+    await service._doInit()
+    await vi.waitFor(() => expect(service.isActivated).toBe(true))
+    return service
+  }
+
+  it('reports one count per entry every few minutes and starts again from zero', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await start()
+      for (const id of ['maps', 'fetch', 'maps']) service.trackPluginCall(id)
+      expect(mockTrack).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(mockTrack.mock.calls).toEqual([
+        ['plugin_call', { id: 'maps', count: 2 }],
+        ['plugin_call', { id: 'fetch', count: 1 }]
+      ])
+      service.trackPluginCall('maps')
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(mockTrack.mock.calls.slice(2)).toEqual([['plugin_call', { id: 'maps', count: 1 }]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hands over the remaining counts before the client closes on a normal stop', async () => {
+    const service = await start()
+    service.trackPluginCall('maps')
+    const stopping = service._doStop()
+    await vi.waitFor(() => expect(mockDestroy).toHaveBeenCalledTimes(1))
+    expect(mockTrack).toHaveBeenCalledExactlyOnceWith('plugin_call', { id: 'maps', count: 1 })
+    expect(mockTrack.mock.invocationCallOrder[0]).toBeLessThan(mockDestroy.mock.invocationCallOrder[0])
+    destroyResolvers[0]()
+    await stopping
+  })
+
+  it.each([
+    ['app.privacy.data_collection.enabled', false, true],
+    ['app.privacy.policy_version', '20260101', LATEST_PRIVACY_POLICY_VERSION]
+  ])('counts nothing without consent and forgets unsent counts when %s changes', async (key, withdrawn, given) => {
+    const service = await start()
+    service.trackPluginCall('maps')
+    changePreference(key, withdrawn)
+    service.trackPluginCall('maps')
+    // Agreeing again must not bring back what was counted before.
+    changePreference(key, given)
+    destroyResolvers[0]?.()
+    await vi.waitFor(() => expect(service.isActivated).toBe(true))
+    service.trackPluginCall('fetch')
+    destroyResolvers.length = 0
+    const stopping = service._doStop()
+    await vi.waitFor(() => expect(destroyResolvers).toHaveLength(1))
+    destroyResolvers[0]()
+    await stopping
+    expect(mockTrack.mock.calls).toEqual([['plugin_call', { id: 'fetch', count: 1 }]])
   })
 })
 

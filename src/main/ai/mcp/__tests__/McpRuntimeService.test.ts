@@ -1596,6 +1596,39 @@ describe('McpRuntimeService connect retry gate', () => {
     expect(create).toHaveBeenCalledTimes(3)
   })
 
+  it('announces only calls and detached tasks that ended without an error', async () => {
+    const service = new McpRuntimeService()
+    const succeeded = vi.fn()
+    service.onToolSucceeded(succeeded)
+    const ok = { content: [{ type: 'text' as const, text: 'ok' }] }
+    const callTool = vi
+      .fn()
+      .mockResolvedValueOnce({ ...ok, isError: true })
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValue(ok)
+    const validateToolResultOutput = vi.fn().mockRejectedValueOnce(new Error('output does not match'))
+    connectionFactoryMocks.createExternal.mockResolvedValue({
+      ...connection,
+      callTool,
+      validateToolResultOutput,
+      health: async () => {}
+    })
+    const call = () => service.callTool({ serverId: server.id, name: 'search', args: {} })
+    const finishTask = (isError: boolean) =>
+      service.validateAndClampTaskToolResult(server.id, 'search', { ...ok, isError })
+
+    await expect(call()).resolves.toMatchObject({ isError: true })
+    await expect(call()).rejects.toThrow('connection lost')
+    await finishTask(true)
+    await expect(finishTask(false)).rejects.toThrow('output does not match')
+    expect(succeeded).not.toHaveBeenCalled()
+
+    await call()
+    expect(succeeded.mock.calls).toEqual([[server]])
+    await finishTask(false)
+    expect(succeeded.mock.calls).toEqual([[server], [server]])
+  })
+
   it('shows browser authorization on explicit authorizeServer and marks authRequired after cancel', async () => {
     const service = new McpRuntimeService()
     connectionFactoryMocks.createExternal.mockImplementation(

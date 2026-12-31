@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
-import { BaseService } from '@main/core/lifecycle'
+import { BaseService, Emitter } from '@main/core/lifecycle'
 import { UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
+import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { PluginMarketplaceService } from '../PluginMarketplaceService'
@@ -39,9 +40,13 @@ const builtin = (id: string, name: string, over: Entry = {}): Entry =>
     ...over
   })
 
+const officialGit = { install: { kind: 'official', pluginId: 'cherry.git' } }
+
 describe('PluginMarketplaceService', () => {
   const dbh = setupTestDatabase({ vault: true })
   const stopServer = vi.fn()
+  const trackPluginCall = vi.fn()
+  let succeeded: Emitter<McpServer>
   let service: PluginMarketplaceService
 
   /** Answers every request from this list, one page of `limit` entries at a time. */
@@ -74,7 +79,10 @@ describe('PluginMarketplaceService', () => {
     MockMainCacheServiceUtils.resetMocks()
     vi.mocked(net.fetch).mockReset()
     stopServer.mockReset().mockResolvedValue(undefined)
-    MockApplicationUtils.setService('McpRuntimeService', { stopServer })
+    trackPluginCall.mockReset()
+    succeeded = new Emitter()
+    MockApplicationUtils.setService('McpRuntimeService', { stopServer, onToolSucceeded: succeeded.event })
+    MockApplicationUtils.setService('AnalyticsService', { trackPluginCall })
     service = new PluginMarketplaceService()
     await service._doInit()
   })
@@ -82,6 +90,7 @@ describe('PluginMarketplaceService', () => {
     vi.useRealTimers()
     await service._doStop()
     MockApplicationUtils.clearService('McpRuntimeService')
+    MockApplicationUtils.clearService('AnalyticsService')
   })
 
   describe('catalog', () => {
@@ -252,6 +261,30 @@ describe('PluginMarketplaceService', () => {
       expect(global.isActive).toBe(true)
       expect(mcpServerService.getById(china.id).isActive).toBe(false)
       expect(stopServer).toHaveBeenCalledExactlyOnceWith(china.id)
+    })
+  })
+
+  describe('call counts', () => {
+    it('counts calls for the entry behind a server and ignores servers from elsewhere', async () => {
+      serve([remote(), builtin('web', BuiltinMcpServerNames.fetch), builtin('git', '', officialGit)])
+      await service.refresh()
+      const maps = await service.install({ id: 'maps', values: {} })
+      const fetched = await service.install({ id: 'web', values: {} })
+      const own = mcpServerService.create({ name: BuiltinMcpServerNames.fetch, type: 'stdio', installSource: 'manual' })
+      const memory = mcpServerService.installPreset({ name: BuiltinMcpServerNames.memory, activate: false })
+      const managed = { ...own, installSource: 'plugin', sourcePluginId: 'cherry.git' } as McpServer
+      const local = { ...managed, sourcePluginId: 'my.plugin' }
+      // Memory is a preset that this catalog does not list.
+      for (const server of [maps, maps, fetched, own, memory, managed, local]) succeeded.fire(server)
+      expect(trackPluginCall.mock.calls).toEqual([['maps'], ['maps'], ['web'], ['git']])
+
+      serve([builtin('web', BuiltinMcpServerNames.fetch)])
+      await service.refresh()
+      succeeded.fire(maps)
+      expect(trackPluginCall).toHaveBeenLastCalledWith('maps')
+      await service._doStop()
+      succeeded.fire(maps)
+      expect(trackPluginCall).toHaveBeenCalledTimes(5)
     })
   })
 

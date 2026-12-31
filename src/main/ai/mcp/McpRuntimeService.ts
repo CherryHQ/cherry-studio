@@ -328,6 +328,9 @@ export class McpRuntimeService extends BaseService {
   private readonly serverCloseGenerations = new Map<string, symbol>()
   private readonly _onCatalogChanged = new Emitter<{ serverId: string; kind: 'prompts' | 'resources' | 'events' }>()
   readonly onCatalogChanged = this._onCatalogChanged.event
+  private readonly _onToolSucceeded = new Emitter<McpServer>()
+  /** Fires once for each tool call or detached task that ended without an error. */
+  readonly onToolSucceeded: Event<McpServer> = this._onToolSucceeded.event
   private readonly _onResourceUpdated = new Emitter<{ serverId: string; uri: string }>()
   readonly onResourceUpdated = this._onResourceUpdated.event
   private readonly _onTaskUpdated = new Emitter<{ serverId: string; task: DetailedTask }>()
@@ -410,6 +413,7 @@ export class McpRuntimeService extends BaseService {
 
   protected async onDestroy(): Promise<void> {
     this._onCatalogChanged.dispose()
+    this._onToolSucceeded.dispose()
     this._onResourceUpdated.dispose()
   }
 
@@ -1234,6 +1238,7 @@ export class McpRuntimeService extends BaseService {
       })
       return response
     }
+    this._onToolSucceeded.fire(server)
     if (appResourceUri) {
       onAppResult?.({
         serverId: server.id,
@@ -1463,6 +1468,7 @@ export class McpRuntimeService extends BaseService {
         const server = this.getServerById(serverId)
         const connection = this.connections.get(this.getServerKey(server))
         await connection?.validateToolResultOutput?.(toolName, response, signal ?? AbortSignal.timeout(10_000))
+        this._onToolSucceeded.fire(server)
       } catch (error) {
         if (!(error instanceof Error && error.message.includes('not found'))) {
           throw error
