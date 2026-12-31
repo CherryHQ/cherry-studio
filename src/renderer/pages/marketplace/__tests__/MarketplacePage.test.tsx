@@ -125,6 +125,34 @@ it('summarizes exactly the requested access before revealing the technical names
   expect(marketplaceState.request).not.toHaveBeenCalled()
 })
 
+it.each(['Escape', 'Close'])('returns focus to the plugin card after closing details with %s', async (closeWith) => {
+  const user = userEvent.setup()
+  await renderMarketplace()
+  marketplaceState.request.mockResolvedValueOnce([
+    {
+      pluginId: 'cherry.github',
+      version: '1.0.0',
+      tarballLength: 2048,
+      manifest: { name: 'cherry.github', display: { displayName: 'GitHub' } }
+    }
+  ])
+  await user.click(screen.getByRole('button', { name: 'Plugins', exact: true }))
+  const card = within(await screen.findByRole('article', { name: 'GitHub' }))
+  const trigger = card.getByRole('button', { name: 'GitHub' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const detail = await screen.findByRole('dialog', { name: 'GitHub' })
+  if (closeWith === 'Escape') {
+    await user.keyboard('{Escape}')
+  } else {
+    within(detail).getByRole('button', { name: 'Close', exact: true }).focus()
+    await user.keyboard('{Enter}')
+  }
+  await waitFor(() => expect(trigger).toHaveFocus())
+  await user.tab()
+  expect(card.getByRole('button', { name: 'Download' })).toHaveFocus()
+})
+
 it('browses localized plugin guides on demand and filters them locally without downloading a package', async () => {
   const user = userEvent.setup()
   const router = await renderMarketplace()
