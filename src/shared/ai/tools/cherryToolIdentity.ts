@@ -188,10 +188,18 @@ export function buildRawMcpToolName(serverName: string, toolName: string): strin
 const GATEWAY_TOOL_PATTERN = /^mcp__cherry_studio(?:_[a-f0-9]+)?__([a-z0-9_-]+)__(.+)$/i
 const GATEWAY_DOT_TOOL_PATTERN = /^mcp_cherry_studio(?:_[a-f0-9]+)?\.([a-z0-9_-]+)__(.+)$/i
 const GATEWAY_COLON_TOOL_PATTERN = /^cherry_studio(?:_[a-f0-9]+)?:([a-z0-9_-]+)__(.+)$/i
+const GATEWAY_WIRE_NAME_PATTERN =
+  /^(?:mcp__cherry_studio(?:_[a-f0-9]+)?__|mcp_cherry_studio(?:_[a-f0-9]+)?\.|cherry_studio(?:_[a-f0-9]+)?[:/])(.+)$/i
 const GATEWAY_DOMAIN_OVERRIDES = new Map<string, string>([
   ['skills', 'skills'],
   ['redaction', CHERRY_MCP_SERVER.APP]
 ])
+
+/** Extract the raw gateway wire tool name (`<wireName>`) from any `cherry_studio` wire variant. */
+export function extractCherryGatewayWireToolName(rawName: string): string | undefined {
+  const match = GATEWAY_WIRE_NAME_PATTERN.exec(rawName)
+  return match?.[1] || undefined
+}
 
 /**
  * Unwrap a single-entry Session MCP Gateway wire name (`mcp__cherry_studio__<domain>__<tool>`,

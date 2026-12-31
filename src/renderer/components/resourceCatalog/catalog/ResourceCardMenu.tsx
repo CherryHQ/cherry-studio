@@ -9,7 +9,6 @@ import { useOptionalExtensionsContext } from '@renderer/components/extensions/Ex
 import { useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
-import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill } from '@shared/utils/pluginClassification'
 
@@ -164,12 +163,11 @@ function useResourceCardMenuItems({
     const isPluginSkill =
       resource.type === 'skill' &&
       isPluginManagedSkill(resource.raw, standaloneWrapperIds ? { standaloneWrapperIds } : undefined)
-    const sessionsOnly = resource.type === 'agent' && !isDeletableAgentRole(resource.raw.configuration?.builtin_role)
     if (isOwner)
       items.push({
         type: 'command',
         id: 'archive',
-        label: t(sessionsOnly ? 'agent.session.agent.delete.trigger' : 'common.archive'),
+        label: t('common.archive'),
         icon: <Archive size={14} />,
         run: () => {
           onDelete(resource)

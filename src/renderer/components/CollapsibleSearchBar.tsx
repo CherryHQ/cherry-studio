@@ -15,6 +15,7 @@ interface CollapsibleSearchBarProps {
   variant?: 'settings'
   maxWidth?: string | number
   collapsedSize?: number
+  defaultExpanded?: boolean
   animated?: boolean
   style?: React.CSSProperties
 }
@@ -33,14 +34,16 @@ const CollapsibleSearchBar = ({
   variant,
   maxWidth = variant === 'settings' ? 'min(13.75rem, 28cqw)' : '100%',
   collapsedSize = 32,
+  defaultExpanded = false,
   animated = true,
   style
 }: CollapsibleSearchBarProps) => {
-  const [searchVisible, setSearchVisible] = useState(false)
+  const [searchVisible, setSearchVisible] = useState(defaultExpanded)
   const [internalSearchText, setInternalSearchText] = useState('')
   const searchText = value ?? internalSearchText
   const inputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const focusInputAfterExpandRef = useRef(false)
   const focusTriggerAfterCollapseRef = useRef(false)
 
   const handleTextChange = useCallback(
@@ -61,8 +64,9 @@ const CollapsibleSearchBar = ({
   }, [onSearch])
 
   useEffect(() => {
-    if (searchVisible && inputRef.current) {
-      inputRef.current.focus()
+    if (searchVisible && focusInputAfterExpandRef.current) {
+      focusInputAfterExpandRef.current = false
+      inputRef.current?.focus()
     } else if (focusTriggerAfterCollapseRef.current) {
       focusTriggerAfterCollapseRef.current = false
       triggerRef.current?.focus()
@@ -166,7 +170,10 @@ const CollapsibleSearchBar = ({
           justifyContent: 'center',
           pointerEvents: searchVisible ? 'none' : 'auto'
         }}
-        onClick={() => setSearchVisible(true)}>
+        onClick={() => {
+          focusInputAfterExpandRef.current = true
+          setSearchVisible(true)
+        }}>
         {icon}
       </motion.button>
     </motion.div>

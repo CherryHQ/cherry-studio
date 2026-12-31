@@ -26,7 +26,6 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
@@ -57,9 +56,11 @@ type AgentResourceListProps = {
   activeSessionId?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   agentSessionsSource: AgentSessionsSource
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSelectSession: (sessionId: string, session: AgentSessionEntity) => void
   onSelectedAgentClick?: () => void | Promise<void>
   onCreateSession: (agentId: string) => Promise<AgentSessionEntity | null>
@@ -77,9 +78,11 @@ export function AgentResourceList({
   activeSessionId,
   dataEnabled = true,
   historyRecordsActive = false,
+  manageAgentsActive = false,
   agentSessionsSource,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSelectSession,
   onSelectedAgentClick,
   onCreateSession,
@@ -284,7 +287,6 @@ export function AgentResourceList({
       const pinned = agentPinnedIdSet.has(item.id)
       const sidebarPinned = sidebarAgentFavoriteIdSet.has(item.id)
       const owner = agentsRef.current.find((agent) => agent.id === item.id)
-      const deleteSessionsOnly = !isDeletableAgentRole(owner?.configuration?.builtin_role)
 
       return [
         buildResolvedResourceEntityMenuAction({
@@ -328,19 +330,15 @@ export function AgentResourceList({
           order: 29,
           availability: { visible: true, enabled: deletingAgentId === null }
         }),
-        ...(deleteSessionsOnly
-          ? []
-          : [
-              buildResolvedResourceEntityMenuAction({
-                id: AGENT_ENTITY_ARCHIVE_ACTION_ID,
-                label: t('common.archive'),
-                icon: <Archive size={14} />,
-                group: 'danger',
-                order: 30,
-                availability: { visible: true, enabled: deletingAgentId === null }
-              })
-            ]),
-        ...(owner && !deleteSessionsOnly
+        buildResolvedResourceEntityMenuAction({
+          id: AGENT_ENTITY_ARCHIVE_ACTION_ID,
+          label: t('common.archive'),
+          icon: <Archive size={14} />,
+          group: 'danger',
+          order: 30,
+          availability: { visible: true, enabled: deletingAgentId === null }
+        }),
+        ...(owner
           ? [
               buildResolvedResourceEntityMenuAction({
                 id: AGENT_ENTITY_PERMANENT_DELETE_ACTION_ID,
@@ -430,7 +428,7 @@ export function AgentResourceList({
         items={items}
         selectedId={selectedId}
         selectedClickId={activeAgentEntityId}
-        selectionSuppressed={historyRecordsActive}
+        selectionSuppressed={historyRecordsActive || manageAgentsActive}
         status={listStatus}
         ariaLabel={t('agent.sidebar_title')}
         defaultGroupLabel={t('agent.sidebar_title')}
@@ -441,9 +439,11 @@ export function AgentResourceList({
           <SessionListOptionsMenu
             placement="agent-rail"
             historyRecordsActive={historyRecordsActive}
+            manageAgentsActive={manageAgentsActive}
             mode={sessionDisplayMode}
             onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
             onOpenHistoryRecords={onOpenHistoryRecords}
+            onManageAgents={onManageAgents}
           />
         }
         permanentDelete={{
