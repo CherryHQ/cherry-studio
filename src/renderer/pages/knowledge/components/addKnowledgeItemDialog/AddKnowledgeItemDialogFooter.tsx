@@ -1,9 +1,8 @@
 import { useTranslation } from 'react-i18next'
 
 import { Button, DialogClose } from '@cherrystudio/ui'
+import { KnowledgeDialogFooter } from '@renderer/components/knowledge/KnowledgeDialogLayout'
 import type { KnowledgeItemType } from '@shared/data/types/knowledge'
-
-import { KnowledgeDialogFooter } from '../KnowledgeDialogLayout'
 
 interface AddKnowledgeItemDialogFooterProps {
   activeSource: KnowledgeItemType
@@ -31,11 +30,11 @@ const AddKnowledgeItemDialogFooter = ({
       ? t('knowledge.data_source.add_dialog.footer.selected_notes', { count: selectedNoteCount })
       : t('knowledge.data_source.add_dialog.footer.selected_urls', { count: validUrlCount })
   return (
-    <div className="flex w-full min-w-0 shrink-0 flex-col gap-3 overflow-hidden">
+    // The cancelled 3px padding keeps the buttons' halos inside the overflow clip.
+    <div className="-m-[3px] flex min-w-0 shrink-0 flex-col gap-3 overflow-hidden p-[3px]">
       {errorMessage ? (
         <div
           role="alert"
-          title={errorMessage}
           className="max-h-16 w-full min-w-0 overflow-y-auto rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs leading-4 wrap-break-word whitespace-pre-wrap text-error-subtle-foreground">
           {errorMessage}
         </div>

@@ -80,6 +80,25 @@ describe('getProviderChatEndpointTypes', () => {
 })
 
 describe('model purpose mapping', () => {
+  it('recognizes both image endpoints in either order without overriding a primary chat endpoint', () => {
+    const endpoints = [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION, ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]
+    expect(inferModelPurpose({ endpointTypes: endpoints })).toBe('image-generation-and-edit')
+    expect(inferModelPurpose({ endpointTypes: [...endpoints].reverse() })).toBe('image-generation-and-edit')
+    expect(inferModelPurpose({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ...endpoints] })).toBe('chat')
+  })
+
+  it('drops edit-only input when a dual-purpose image model switches back to generation', () => {
+    const both = applyModelPurpose({ inputModalities: [MODALITY.TEXT] }, 'image-generation-and-edit')
+    expect(both.inputModalities).toEqual([MODALITY.TEXT, MODALITY.IMAGE])
+    expect(applyModelPurpose(both, 'image-generation')).toMatchObject({
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+      inputModalities: [MODALITY.TEXT]
+    })
+    expect(
+      applyModelPurpose({ ...both, capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION] }, 'chat').inputModalities
+    ).toEqual([MODALITY.TEXT, MODALITY.IMAGE])
+  })
+
   it('infers purpose from the primary endpoint without rewriting a New API multi-endpoint value', () => {
     const endpointTypes: EndpointType[] = [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]
     const fields: ModelPurposeFields = {

@@ -11,6 +11,7 @@ import { createContext, use } from 'react'
 
 import type { AssistantTurnOptions, CherryMessagePart } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
+import type { TranslationPartData } from '@shared/data/types/uiParts'
 
 /** Optional arguments passed alongside `deleteMessage`. */
 export interface DeleteMessageOptions {
@@ -42,11 +43,16 @@ export interface ChatWriteActions {
   startNewContext: () => Promise<void>
   regenerate: (messageId?: string, options?: RegenerateOptions) => Promise<void>
   resend: (messageId?: string) => Promise<void>
+  /** Model ids of the direct replies of `userMessageId`, from the live message list. */
+  getDirectAssistantModelIds?: (userMessageId: string) => UniqueModelId[]
   getMessageDeleteAvailability: (id: string) => MessageDeleteAvailability
   deleteMessage: (id: string, options?: DeleteMessageOptions) => Promise<void>
   deleteMessageGroup: (messageIds: readonly string[]) => Promise<void>
   pause: () => void
-  editMessage: (messageId: string, editedParts: CherryMessagePart[]) => Promise<void>
+  editMessage: (
+    messageId: string,
+    edit: CherryMessagePart[] | { translation: TranslationPartData | null }
+  ) => Promise<void>
   /**
    * Branch a user message: create a sibling with edited parts, make it active,
    * then regenerate the assistant response anchored at that sibling. The source

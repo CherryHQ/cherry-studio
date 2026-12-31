@@ -231,8 +231,6 @@ export interface MemoryProcessAdapter extends ProcessAdapter {
 function createHandle(child: MemoryChild, options: MemoryAdapterOptions): ProcessHandle {
   let spawnListener: (() => void) | null = null
   let messageListener: ((data: unknown) => void) | null = null
-  let errorListener: ((info: { type: string; location: string; report: string }) => void) | null = null
-  void errorListener
   let spawned = false
   child.mainPort.on('message', ({ data }) => messageListener?.(data))
   child.mainPort.start()
@@ -277,9 +275,7 @@ function createHandle(child: MemoryChild, options: MemoryAdapterOptions): Proces
     onStderrLine(listener) {
       child.stderrListener = listener
     },
-    onError(listener) {
-      errorListener = listener
-    }
+    onError() {}
   }
 }
 

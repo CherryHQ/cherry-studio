@@ -15,6 +15,7 @@ import {
 
 const OMIT_REASONING = { kind: 'omit' } as const
 const OFF_REASONING = { kind: 'off' } as const
+const AUTO_REASONING = { kind: 'auto' } as const
 const EFFORT_REASONING = { kind: 'effort' } as const
 const NO_BUDGET = { budgetTokens: undefined }
 
@@ -57,6 +58,26 @@ describe('stripUnsupportedModelParams', () => {
       standardParams: expected,
       providerOptions: { anthropic: expected, openrouter: expected },
       bodyParams: expected
+    })
+  })
+
+  it('omits sampling parameters for a custom Claude model with a spaced 1M marker', () => {
+    const apiModelId = 'claude-opus-4-8-fast [1M]'
+    const model = makeModel({ id: `custom-proxy::${apiModelId}`, providerId: 'custom-proxy', apiModelId })
+    const settings = makeSampling({ temperature: 0.7, enableTopP: true, topP: 0.9 })
+    const params = {
+      standardParams: { temperature: 0.7, topP: 0.9, topK: 40 },
+      providerOptions: { openai: { temperature: 0.7, top_p: 0.9 } },
+      bodyParams: { temperature: 0.7, top_p: 0.9, top_k: 40, max_tokens: 4096 }
+    }
+
+    expect(getTemperature(settings, model, OFF_REASONING)).toBeUndefined()
+    expect(getTopP(settings, model, OFF_REASONING)).toBeUndefined()
+    expect(filterStandardParams({ topK: 40, maxOutputTokens: 4096 }, model)).toEqual({ maxOutputTokens: 4096 })
+    expect(stripUnsupportedModelParams(params, model)).toEqual({
+      standardParams: {},
+      providerOptions: { openai: {} },
+      bodyParams: { max_tokens: 4096 }
     })
   })
 
@@ -169,6 +190,24 @@ describe('stripUnsupportedModelParams', () => {
     })
   })
 
+  it.each([
+    ['dashscope', 'qwen-long', 2, 1.9],
+    ['zhipu', 'glm-5.1', 1.5, 1]
+  ])(
+    'applies the %s preset constraints to a copied provider with temperature %j',
+    (presetProviderId, apiModelId, temperature, expected) => {
+      const providerId = 'copied-provider-uuid'
+      const model = makeModel({ id: `${providerId}::${apiModelId}`, providerId, apiModelId })
+      const result = stripUnsupportedModelParams(
+        { standardParams: { temperature }, providerOptions: {}, bodyParams: { temperature } },
+        model,
+        { id: providerId, presetProviderId }
+      )
+      expect(result.standardParams.temperature).toBe(expected)
+      expect(result.bodyParams.temperature).toBe(expected)
+    }
+  )
+
   it.each(['gemini-4-argon', 'google/gemini-4-argon', 'models/gemini-4-argon'])(
     'removes Argon sampling and explicit cache references after overrides for %s',
     (apiModelId) => {
@@ -208,6 +247,41 @@ describe('stripUnsupportedModelParams', () => {
       expect(getTemperature(makeSampling(), model, OMIT_REASONING)).toBeUndefined()
       expect(getTopP(makeSampling({ enableTopP: true }), model, OMIT_REASONING)).toBeUndefined()
       expect(parameters.cachedContent).toBe('cachedContents/old')
+    }
+  )
+
+  it.each(['gemini-3-pro', 'google/gemini-3-pro', 'models/gemini-3-pro', 'gemini-flash-latest'])(
+    'removes Gemini 3.x top-k overrides from every request container for %s',
+    (apiModelId) => {
+      const parameters = Object.freeze({
+        temperature: 0.5,
+        topP: 0.8,
+        top_p: 0.8,
+        topK: 40,
+        top_k: 40,
+        maxOutputTokens: 131072,
+        metadata: { top_k: 'application data' }
+      })
+      const model = makeModel({ id: `gemini::${apiModelId}`, providerId: 'gemini', apiModelId })
+      const cleaned = stripUnsupportedModelParams(
+        {
+          standardParams: parameters,
+          providerOptions: { google: parameters, vertex: parameters },
+          bodyParams: parameters
+        },
+        model
+      )
+      const expected = {
+        maxOutputTokens: 131072,
+        metadata: { top_k: 'application data' }
+      }
+      expect(cleaned).toEqual({
+        standardParams: expected,
+        providerOptions: { google: expected, vertex: expected },
+        bodyParams: expected
+      })
+      expect(parameters.topK).toBe(40)
+      expect(parameters.top_k).toBe(40)
     }
   )
 
@@ -264,6 +338,275 @@ describe('stripUnsupportedModelParams', () => {
       expect(stripUnsupportedModelParams(result, model)).toEqual(result)
     }
   )
+
+  it('removes temperature and topP overrides for namespaced OpenAI reasoning models when reasoning is active without mutating inputs', () => {
+    const parameters = Object.freeze({
+      temperature: 0.7,
+      topP: 0.9,
+      top_p: 0.9,
+      maxOutputTokens: 1024,
+      metadata: Object.freeze({ temperature: 'kept', top_p: 42 })
+    })
+    const params = Object.freeze({
+      standardParams: parameters,
+      providerOptions: Object.freeze({ openai: parameters, other: parameters }),
+      bodyParams: parameters
+    })
+    const model = makeModel({ id: 'cherryin::openai/gpt-5.5', providerId: 'cherryin', apiModelId: 'openai/gpt-5.5' })
+
+    const activeResult = stripUnsupportedModelParams(params, model, undefined, EFFORT_REASONING)
+
+    const expected = {
+      maxOutputTokens: 1024,
+      metadata: { temperature: 'kept', top_p: 42 }
+    }
+    expect(activeResult).toEqual({
+      standardParams: expected,
+      providerOptions: { openai: expected, other: expected },
+      bodyParams: expected
+    })
+    expect(parameters.temperature).toBe(0.7)
+    expect(parameters.topP).toBe(0.9)
+    expect(parameters.top_p).toBe(0.9)
+  })
+
+  it.each([OFF_REASONING, undefined])(
+    'preserves temperature and topP overrides for namespaced OpenAI reasoning models when reasoning is %j',
+    (reasoning) => {
+      const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+      const params = {
+        standardParams: parameters,
+        providerOptions: { openai: parameters },
+        bodyParams: parameters
+      }
+      const model = makeModel({ id: 'cherryin::openai/gpt-5.5', providerId: 'cherryin', apiModelId: 'openai/gpt-5.5' })
+
+      expect(stripUnsupportedModelParams(params, model, undefined, reasoning)).toEqual(params)
+    }
+  )
+  it.each([
+    'openai::gpt-5',
+    'cherryin::openai/gpt-5-codex',
+    'cherryin::openai/gpt-5-nano',
+    'openai::gpt-5-2025-08-07',
+    'openrouter::openai/gpt-5',
+    'openrouter::openai/gpt-5-mini',
+    'openrouter::openai/gpt-5.1-codex',
+    'openrouter::openai/gpt-5.2-codex',
+    'openrouter::openai/gpt-5.2-pro',
+    'openrouter::openai/gpt-5.4-pro',
+    'openrouter::openai/gpt-5.5-pro',
+    'openrouter::openai/o3',
+    'gateway::openai/o4-mini',
+    'cherryin::openai/gpt-6-sol',
+    'cherryin::openai/gpt-6-luna',
+    'openrouter::openai/gpt-6.1-terra-pro',
+    'openrouter::openai/o3:online',
+    'openai::gpt-5-1-codex',
+    'openai::o1'
+  ] as const)(
+    'omits temperature and topP for always-omitted OpenAI reasoning model %s even when reasoning is omitted or off',
+    (id) => {
+      const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+      const params = {
+        standardParams: parameters,
+        providerOptions: { openai: parameters },
+        bodyParams: parameters
+      }
+      const model = makeModel({ id })
+
+      for (const reasoning of [OMIT_REASONING, OFF_REASONING, undefined] as const) {
+        expect(stripUnsupportedModelParams(params, model, undefined, reasoning)).toEqual({
+          standardParams: { maxOutputTokens: 1024 },
+          providerOptions: { openai: { maxOutputTokens: 1024 } },
+          bodyParams: { maxOutputTokens: 1024 }
+        })
+      }
+    }
+  )
+
+  it.each([
+    { id: 'openai::gpt-5.2-chat-latest', selectableEfforts: ['medium'] },
+    { id: 'openai::gpt-5.4-custom', selectableEfforts: ['low', 'medium'] }
+  ] as const)('omits sampling for $id when selectableEfforts excludes none', ({ id, selectableEfforts }) => {
+    const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+    const params = {
+      standardParams: parameters,
+      providerOptions: { openai: parameters },
+      bodyParams: parameters
+    }
+    const model = makeModel({
+      id,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: [...selectableEfforts] }],
+        selectableEfforts: [...selectableEfforts]
+      }
+    })
+
+    for (const reasoning of [OMIT_REASONING, OFF_REASONING] as const) {
+      expect(stripUnsupportedModelParams(params, model, undefined, reasoning)).toEqual({
+        standardParams: { maxOutputTokens: 1024 },
+        providerOptions: { openai: { maxOutputTokens: 1024 } },
+        bodyParams: { maxOutputTokens: 1024 }
+      })
+    }
+  })
+
+  it.each([
+    'cherryin::openai/gpt-5.3-codex',
+    'cherryin::openai/gpt-5.6-luna-pro',
+    'cherryin::openai/gpt-5.5',
+    'cherryin::openai/gpt-5.6-luna'
+  ] as const)(
+    'preserves sampling on off/omit and strips on active reasoning for %s when selectableEfforts includes none',
+    (id) => {
+      const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+      const params = {
+        standardParams: parameters,
+        providerOptions: { openai: parameters },
+        bodyParams: parameters
+      }
+      const model = makeModel({
+        id,
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+          selectableEfforts: ['none', 'low', 'medium', 'high']
+        }
+      })
+
+      expect(stripUnsupportedModelParams(params, model, undefined, OFF_REASONING)).toEqual(params)
+      expect(stripUnsupportedModelParams(params, model, undefined, OMIT_REASONING)).toEqual(params)
+      for (const reasoning of [EFFORT_REASONING, AUTO_REASONING] as const) {
+        expect(stripUnsupportedModelParams(params, model, undefined, reasoning)).toEqual({
+          standardParams: { maxOutputTokens: 1024 },
+          providerOptions: { openai: { maxOutputTokens: 1024 } },
+          bodyParams: { maxOutputTokens: 1024 }
+        })
+      }
+    }
+  )
+
+  it.each([
+    'custom::openai:gpt-5.5',
+    'openrouter::openai/gpt-5.5:online',
+    'openrouter::openai/gpt-5.5:nitro',
+    'openrouter::openai/gpt-5.5:floor',
+    'openrouter::openai/gpt-5.5:exacto',
+    'custom::openai:gpt-5.5:online',
+    'openrouter::openai/gpt-5.5:free',
+    'custom::openai/gpt-5.5:cloud',
+    'custom::openai/gpt-5.5(free)',
+    'openai::gpt-5-5',
+    'openai::gpt-5.1-2025-11-13'
+  ] as const)('normalizes namespaced and route-suffixed ID %s when stripping active reasoning sampling', (id) => {
+    const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+    const params = {
+      standardParams: parameters,
+      providerOptions: { openai: parameters },
+      bodyParams: parameters
+    }
+    const model = makeModel({ id })
+
+    expect(stripUnsupportedModelParams(params, model, undefined, EFFORT_REASONING)).toEqual({
+      standardParams: { maxOutputTokens: 1024 },
+      providerOptions: { openai: { maxOutputTokens: 1024 } },
+      bodyParams: { maxOutputTokens: 1024 }
+    })
+    expect(stripUnsupportedModelParams(params, model, undefined, OFF_REASONING)).toEqual(params)
+  })
+
+  it.each([
+    'openai::gpt-5-chat',
+    'openai::gpt-5-chat-latest',
+    'openai::gpt-5.1-chat',
+    'openai::gpt-5.1-chat-latest',
+    'openrouter::openai/gpt-5.2-chat',
+    'openai::gpt-5.3-chat-latest',
+    'openrouter::openai/gpt-5-image-mini',
+    'openrouter::openai/gpt-5.4-image-2',
+    'openrouter::openai/gpt-oss-120b',
+    'openai::gpt-4o',
+    'openai::gpt-4.1',
+    'dashscope::qwen3-max',
+    'cherryin::deepseek/deepseek-v3.2',
+    'ark::doubao-seed-2-1-pro-260628'
+  ] as const)('preserves sampling for non-excluded or non-OpenAI model %s even when reasoning is active', (id) => {
+    const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+    const params = {
+      standardParams: parameters,
+      providerOptions: { openai: parameters },
+      bodyParams: parameters
+    }
+    const model = makeModel({ id, capabilities: [MODEL_CAPABILITY.REASONING] })
+
+    expect(stripUnsupportedModelParams(params, model, undefined, EFFORT_REASONING)).toEqual(params)
+  })
+
+  it('omits sampling on omit when a GPT-5.1+ OpenAI reasoning model declares an active defaultEffort', () => {
+    const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+    const params = {
+      standardParams: parameters,
+      providerOptions: { openai: parameters },
+      bodyParams: parameters
+    }
+    const model = makeModel({
+      id: 'cherryin::openai/gpt-5.5',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium'] }],
+        selectableEfforts: ['none', 'low', 'medium'],
+        defaultEffort: 'medium'
+      }
+    })
+
+    for (const reasoning of [OMIT_REASONING, EFFORT_REASONING] as const) {
+      expect(stripUnsupportedModelParams(params, model, undefined, reasoning)).toEqual({
+        standardParams: { maxOutputTokens: 1024 },
+        providerOptions: { openai: { maxOutputTokens: 1024 } },
+        bodyParams: { maxOutputTokens: 1024 }
+      })
+    }
+    expect(stripUnsupportedModelParams(params, model, undefined, OFF_REASONING)).toEqual(params)
+  })
+
+  it('distinguishes userDefaultReasoningEffort from catalog control default on omit', () => {
+    const parameters = { temperature: 0.7, topP: 0.9, top_p: 0.9, maxOutputTokens: 1024 }
+    const params = {
+      standardParams: parameters,
+      providerOptions: { openai: parameters },
+      bodyParams: parameters
+    }
+    const userPrefModel = makeModel({
+      id: 'cherryin::openai/gpt-5.5',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      userDefaultReasoningEffort: 'medium',
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium'] }],
+        selectableEfforts: ['none', 'low', 'medium'],
+        defaultEffort: 'medium'
+      }
+    })
+    expect(stripUnsupportedModelParams(params, userPrefModel, undefined, OMIT_REASONING)).toEqual(params)
+
+    const catalogDefaultModel = makeModel({
+      id: 'cherryin::openai/gpt-5.5',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      userDefaultReasoningEffort: 'medium',
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium'], default: 'medium' }],
+        selectableEfforts: ['none', 'low', 'medium'],
+        defaultEffort: 'medium'
+      }
+    })
+    expect(stripUnsupportedModelParams(params, catalogDefaultModel, undefined, OMIT_REASONING)).toEqual({
+      standardParams: { maxOutputTokens: 1024 },
+      providerOptions: { openai: { maxOutputTokens: 1024 } },
+      bodyParams: { maxOutputTokens: 1024 }
+    })
+    expect(stripUnsupportedModelParams(params, catalogDefaultModel, undefined, OFF_REASONING)).toEqual(params)
+  })
 })
 
 describe('getTemperature', () => {
@@ -302,12 +645,12 @@ describe('getTemperature', () => {
 
   it('clamps temperature to 1 for isMaxTemperatureOneModel', () => {
     // `isMaxTemperatureOneModel` first reads `parameterSupport.temperature.max`;
-    // its id-based fallback covers `claude/glm/kimi/moonshot` only — gpt-5
+    // its id-based fallback covers `claude/glm/kimi/moonshot` only — gpt-4o
     // is classified by the registry, not the fallback, so the test has to
     // declare the parameter support explicitly.
     const a = makeSampling({ temperature: 1.5 })
     const model = makeModel({
-      id: 'openai::gpt-5',
+      id: 'openai::gpt-4o',
       parameterSupport: {
         temperature: { supported: true, min: 0, max: 1 },
         maxTokens: true,
@@ -373,6 +716,53 @@ describe('getTemperature', () => {
       expect(getTemperature(a, makeModel({ id }), OMIT_REASONING)).toBe(0.8)
     }
   )
+
+  it.each([
+    {
+      id: 'cherryin::openai/gpt-5.5',
+      providerId: 'cherryin',
+      apiModelId: 'openai/gpt-5.5',
+      reasoning: EFFORT_REASONING
+    },
+    { id: 'cherryin::openai/gpt-5.5', providerId: 'cherryin', apiModelId: 'openai/gpt-5.5', reasoning: AUTO_REASONING },
+    {
+      id: 'cherryin::openai/gpt-5.6-luna',
+      providerId: 'cherryin',
+      apiModelId: 'openai/gpt-5.6-luna',
+      reasoning: EFFORT_REASONING
+    },
+    { id: 'openai::gpt-5', providerId: 'openai', apiModelId: 'gpt-5', reasoning: EFFORT_REASONING },
+    { id: 'openrouter::openai/o3', providerId: 'openrouter', apiModelId: 'openai/o3', reasoning: EFFORT_REASONING },
+    {
+      id: 'cherryin::openai/gpt-6-sol',
+      providerId: 'cherryin',
+      apiModelId: 'openai/gpt-6-sol',
+      reasoning: EFFORT_REASONING
+    }
+  ] as const)(
+    'defers OpenAI reasoning temperature omission for $id ($reasoning.kind) to stripUnsupportedModelParams',
+    ({ id, providerId, apiModelId, reasoning }) => {
+      const a = makeSampling({ temperature: 0.7 })
+      const model = makeModel({ id, providerId, apiModelId })
+      expect(getTemperature(a, model, reasoning)).toBe(0.7)
+    }
+  )
+
+  it('keeps temperature for GPT-5.1+ OpenAI reasoning model even when catalog defaultEffort is active', () => {
+    const a = makeSampling({ temperature: 0.7 })
+    const model = makeModel({
+      id: 'cherryin::openai/gpt-5.3-codex',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'medium'] }],
+        selectableEfforts: ['none', 'low', 'medium'],
+        defaultEffort: 'medium'
+      }
+    })
+    expect(getTemperature(a, model, OMIT_REASONING)).toBe(0.7)
+    expect(getTemperature(a, model, EFFORT_REASONING)).toBe(0.7)
+    expect(getTemperature(a, model, OFF_REASONING)).toBe(0.7)
+  })
 })
 
 describe('getTopP', () => {
@@ -424,6 +814,15 @@ describe('getTopP', () => {
     expect(getTopP(a, model, EFFORT_REASONING)).toBe(0.95)
   })
 
+  it('omits topP when temperature is enabled for Claude 4.5 carrying [1m]', () => {
+    const a = makeSampling({ enableTemperature: true, enableTopP: true, topP: 0.8 })
+    const model = makeModel({
+      id: 'anthropic::claude-sonnet-4-5-20250101[1m]',
+      providerId: 'anthropic'
+    })
+    expect(getTopP(a, model, OMIT_REASONING)).toBeUndefined()
+  })
+
   it('disables topP for Gemini 3.x models', () => {
     const a = makeSampling({ enableTopP: true, topP: 0.8 })
     const model = makeModel({ id: 'gemini::gemini-3-pro' })
@@ -446,6 +845,27 @@ describe('getTopP', () => {
   ] as const)('disables topP for newer Claude model %s', (id) => {
     const a = makeSampling({ enableTemperature: false, enableTopP: true, topP: 0.8 })
     expect(getTopP(a, makeModel({ id }), OMIT_REASONING)).toBeUndefined()
+  })
+
+  it('defers OpenAI reasoning topP omission to stripUnsupportedModelParams so pre-pipeline callers keep it', () => {
+    const a = makeSampling({ enableTemperature: false, enableTopP: true, topP: 0.9 })
+    for (const model of [
+      makeModel({ id: 'cherryin::openai/gpt-5.5', providerId: 'cherryin', apiModelId: 'openai/gpt-5.5' }),
+      makeModel({ id: 'cherryin::openai/gpt-5.6-luna', providerId: 'cherryin', apiModelId: 'openai/gpt-5.6-luna' }),
+      makeModel({
+        id: 'cherryin::openai/gpt-5.3-codex',
+        capabilities: [MODEL_CAPABILITY.REASONING],
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['none', 'low', 'medium'] }],
+          selectableEfforts: ['none', 'low', 'medium'],
+          defaultEffort: 'medium'
+        }
+      })
+    ]) {
+      expect(getTopP(a, model, EFFORT_REASONING)).toBe(0.9)
+      expect(getTopP(a, model, OMIT_REASONING)).toBe(0.9)
+      expect(getTopP(a, model, OFF_REASONING)).toBe(0.9)
+    }
   })
 })
 

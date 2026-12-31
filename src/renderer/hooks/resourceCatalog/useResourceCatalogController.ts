@@ -7,6 +7,7 @@ import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { useAssistantMutations } from '@renderer/hooks/useAssistant'
+import { useRestoreSessionForUndo } from '@renderer/hooks/useConversationRestore'
 import { useGroupMutations, useGroups } from '@renderer/hooks/useGroups'
 import { ipcApi } from '@renderer/ipc'
 import { restoreRecycleBinItems, showRecycleBinBatchUndo } from '@renderer/services/recycleBinFeedback'
@@ -19,7 +20,8 @@ import type {
   ResourceType
 } from '@renderer/types/resourceCatalog'
 import { serializeAssistantForExport, serializeAssistantsForExport } from '@renderer/utils/assistantTransfer'
-import { buildCreateAgentCommand, buildCreateAssistantDto } from '@renderer/utils/resourceCatalog'
+import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
+import { buildCreateAssistantDto } from '@shared/ai/assistantCreateDto'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { ConcreteApiPaths } from '@shared/data/api/paths'
 import { ASSISTANTS_MAX_LIMIT } from '@shared/data/api/schemas/assistants'
@@ -327,25 +329,24 @@ export function useResourceCatalogController(
   )
 
   const handleSubmitCreateResource = useCallback(
-    async (values: ResourceCreateValues) => {
+    async (values: ResourceCreateValues): Promise<string> => {
       const kind = createDialogKind
-      if (!kind || creatingResource) return
+      if (!kind || creatingResource) throw new Error(t('library.config.dialogs.create.submit_failed'))
 
       setCreatingResource(true)
       try {
-        if (kind === 'assistant') {
-          await createAssistant(buildCreateAssistantDto(values))
-        } else {
-          await createAgent(buildCreateAgentCommand(values))
-        }
+        const created =
+          kind === 'assistant'
+            ? await createAssistant(buildCreateAssistantDto(values))
+            : await createAgent(buildCreateAgentCommand(values))
 
-        setCreateDialogOpen(false)
         refetch()
+        return created.id
       } finally {
         setCreatingResource(false)
       }
     },
-    [createAgent, createAssistant, createDialogKind, creatingResource, refetch]
+    [createAgent, createAssistant, createDialogKind, creatingResource, refetch, t]
   )
 
   const refreshProtectedAgentResources = useCallback(async () => {
@@ -361,10 +362,7 @@ export function useResourceCatalogController(
     }
   }, [invalidate])
 
-  const restoreSession = useCallback(
-    (sessionId: string) => ipcApi.request('ai.agent.session.restore', { sessionId }),
-    []
-  )
+  const restoreSession = useRestoreSessionForUndo()
 
   const handleDeleteProtectedAgentSessions = useCallback(
     async (resource: Extract<ResourceItem, { type: 'agent' }>) => {

@@ -44,13 +44,22 @@ export async function listModels<T>(opts: {
   schema: z.ZodType<T>
   pick: (r: T) => string[]
 }): Promise<CreatorModel[]> {
+  const page = await getModelPage(opts.url, opts.schema, opts.headers)
+  return opts.pick(page).map((id) => ({ id }))
+}
+
+async function getModelPage<T>(
+  url: string,
+  schema: z.ZodType<T>,
+  headers?: Record<string, string | undefined>
+): Promise<T> {
   const { value } = await getFromApi({
-    url: opts.url,
-    headers: opts.headers,
-    successfulResponseHandler: createJsonResponseHandler(opts.schema),
+    url,
+    headers,
+    successfulResponseHandler: createJsonResponseHandler(schema),
     failedResponseHandler: errorHandler
   })
-  return opts.pick(value).map((id) => ({ id }))
+  return value
 }
 
 const OPENAI_SHAPE = z.object({ data: z.array(z.object({ id: z.string() })) })
@@ -79,12 +88,23 @@ export function anthropicModels(providerOrUrl = 'anthropic', keyEnv = 'ANTHROPIC
 
 /** Google Generative Language `GET /v1beta/models?key=` → `{ models: [{ name: "models/…" }] }`. */
 export function googleModels(providerOrUrl = 'gemini', keyEnv = 'GEMINI_API_KEY') {
-  return () =>
-    listModels({
-      url: `${hostBase(providerOrUrl)}/v1beta/models?pageSize=1000&key=${requireKey(keyEnv)}`,
-      schema: z.object({ models: z.array(z.object({ name: z.string() })) }),
-      pick: (r) => r.models.map((m) => m.name.replace(/^models\//, ''))
-    })
+  return async () => {
+    const url = new URL(`${hostBase(providerOrUrl)}/v1beta/models`)
+    url.searchParams.set('pageSize', '1000')
+    url.searchParams.set('key', requireKey(keyEnv))
+    const schema = z.object({ models: z.array(z.object({ name: z.string() })), nextPageToken: z.string().nullish() })
+    const ids = new Set<string>()
+    const seenTokens = new Set<string>()
+    while (true) {
+      const page = await getModelPage(url.toString(), schema)
+      for (const model of page.models) ids.add(model.name.replace(/^models\//, ''))
+      if (!page.nextPageToken) break
+      if (seenTokens.has(page.nextPageToken)) throw new Error('Gemini model list returned a repeated page token')
+      seenTokens.add(page.nextPageToken)
+      url.searchParams.set('pageToken', page.nextPageToken)
+    }
+    return Array.from(ids, (id) => ({ id }))
+  }
 }
 
 /** Cohere `GET /v1/models` → `{ models: [{ name }] }`. */

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-19-subscription-model-error-switch.md
+2026-11-19-subscription-model-error-switch.md: dbddc228b462d26e0bfd4457bd78ba2b4c02057a
+2026-11-19-subscription-model-error-switch.zh.md: b54a741de67ea24c93f8726ed085d004f86dfefd

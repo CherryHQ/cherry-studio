@@ -19,9 +19,8 @@ import { conversationNavigationTargetSchema } from './navigation'
  * directly by the main process. NotificationService broadcasts the originating Notification back
  * to the renderer as the existing action-click dispatch seam.
  *
- * Event `notification.conversation`: carries a presentation-ready approval-request
- * notification to one foreground full-chrome renderer. Background system notifications stay
- * main-owned.
+ * Event `notification.conversation`: carries a presentation-ready approval or conversation-turn
+ * toast to one foreground full-chrome renderer. Background system notifications stay main-owned.
  *
  * Request `notification.mark_conversation_viewed`: the renderer reports that the user is looking at a
  * conversation, clearing it from the unread set behind the Windows taskbar badge.

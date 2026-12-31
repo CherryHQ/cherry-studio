@@ -15,6 +15,7 @@ import {
   MessageSnapshotSchema,
   MessageStatusSchema
 } from '@shared/data/types/message'
+import { TranslationPartDataSchema } from '@shared/data/types/uiParts'
 
 // ============================================================================
 // DTOs
@@ -41,6 +42,9 @@ export const CreateMessageSchema = z.strictObject({
    *   parent doesn't exist, or INVALID_OPERATION if parent belongs to a different topic.
    */
   parentId: z.string().nullable().optional(),
+  /** Source timestamps when importing existing messages. */
+  createdAt: z.iso.datetime().optional(),
+  updatedAt: z.iso.datetime().optional(),
   /** Message role — content roles only; the virtual root is created internally, not via this DTO */
   role: ContentMessageRoleSchema,
   /** Message content */
@@ -71,6 +75,8 @@ export type ReserveBranchDto = z.infer<typeof ReserveBranchSchema>
 export const UpdateMessageSchema = z.strictObject({
   /** Updated message content */
   data: MessageDataSchema.optional(),
+  /** Replace the inline translation on the current message. Null removes it. */
+  translation: TranslationPartDataSchema.nullable().optional(),
   /** Move message to new parent */
   parentId: z.string().nullable().optional(),
   /** Change siblings group */

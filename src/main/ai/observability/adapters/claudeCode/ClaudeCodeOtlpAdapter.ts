@@ -531,12 +531,12 @@ function getNumber(attributes: Attributes, key: string): number | undefined {
 
 function normalizeKind(kind: string | number | undefined): string {
   const key = kind === undefined ? 'SPAN_KIND_INTERNAL' : String(kind)
-  return KIND_BY_VALUE[key] ?? key.replace(/^SPAN_KIND_/, '') ?? 'INTERNAL'
+  return Object.hasOwn(KIND_BY_VALUE, key) ? KIND_BY_VALUE[key] : key.replace(/^SPAN_KIND_/, '')
 }
 
 function normalizeStatus(status: string | number | undefined): string {
   const key = status === undefined ? 'STATUS_CODE_UNSET' : String(status)
-  return STATUS_BY_VALUE[key] ?? 'UNSET'
+  return Object.hasOwn(STATUS_BY_VALUE, key) ? STATUS_BY_VALUE[key] : 'UNSET'
 }
 
 function unixNanoToMillis(value: string | number | undefined): number {

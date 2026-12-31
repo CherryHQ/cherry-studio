@@ -207,7 +207,7 @@ const useWorkspaceFileTree = (path: string | undefined, watchMissingRoot: boolea
   )
 
   const tree = useMemo(() => {
-    void version
+    version
     return projectArtifactTree(root, path)
   }, [root, version, path])
 
@@ -328,7 +328,7 @@ function useLazyArtifactFileTree({
     [acquire]
   )
   const { displayTree, isLoading } = useMemo(() => {
-    void version
+    version
     const children = new Map<string, FileTreeNode[]>()
     let loading = false
     for (const [id, { session }] of sessions) {

@@ -13,6 +13,7 @@ import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
@@ -25,6 +26,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -32,6 +34,7 @@ import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentSchema } from '@shared/data/api/schemas/agents'
@@ -306,7 +309,10 @@ describe('AgentService', () => {
       expect(customCreated?.modelName).toBe('Custom Reasoner')
 
       expect(presetModel?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
-      expect(presetModel?.reasoning?.controls).toEqual([{ kind: 'budget', min: 1024, max: 64_000 }, { kind: 'toggle' }])
+      expect(presetModel?.reasoning?.controls).toHaveLength(2)
+      expect(presetModel?.reasoning?.controls).toEqual(
+        expect.arrayContaining([{ kind: 'budget', min: 1024, max: 64_000 }, { kind: 'toggle' }])
+      )
       expect(customModel?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
       expect(customModel?.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high'] }])
       expect(customModel?.requestControls?.serviceTier).toEqual({
@@ -342,6 +348,37 @@ describe('AgentService', () => {
         { endpoint: '/agents', kind: 'projection', entityIds: [agent.id] },
         { endpoint: '/agents/:agentId', entityIds: [agent.id] }
       ])
+    })
+
+    it('sets the conversation override and Agent default together', async () => {
+      await seedModelRefs()
+      const initialModel = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      const agent = createAgentForTest({ type: 'claude-code', name: 'Agent', model: initialModel })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      const sibling = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Sibling',
+        model: initialModel,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })
+
+      expect(agentService.getAgent(agent.id)?.model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(session.id).model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(sibling.id).model).toBe(initialModel)
+    })
+
+    it('rejects a stale model switch after the conversation moves to another Agent', async () => {
+      const agent = await insertAgent({ model: null })
+      const nextAgent = createAgentForTest({ type: 'claude-code', name: 'New Agent', model: TEST_MODEL_ID })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      agentSessionService.update(session.id, { agentId: nextAgent.id })
+
+      expect(() => agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })).toThrow()
+
+      expect(agentService.getAgent(agent.id)?.model).toBeNull()
+      expect(agentSessionService.getById(session.id).model).toBeNull()
     })
 
     it('persists plan and small models when provided', async () => {
@@ -393,6 +430,106 @@ describe('AgentService', () => {
       const agents = await dbh.db.select().from(agentTable).where(eq(agentTable.name, 'Missing Model'))
       expect(agents).toHaveLength(0)
     })
+
+    describe('with channels', () => {
+      const telegram = {
+        type: 'telegram' as const,
+        name: 'Telegram',
+        isActive: true,
+        config: { bot_token: 'token-1', allowed_chat_ids: ['42'] }
+      }
+
+      it('creates the channels bound to the new Agent in the system workspace', async () => {
+        notifyDataApiDataChangeMock.mockClear()
+        const agent = createAgentForTest({
+          type: 'claude-code',
+          name: 'With Channels',
+          model: TEST_MODEL_ID,
+          channels: [telegram, { ...telegram, name: 'Second', isActive: false, permissionMode: 'plan' }]
+        })
+
+        const channels = await dbh.db.select().from(agentChannelTable).where(eq(agentChannelTable.agentId, agent.id))
+        expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+          { endpoint: '/agents', kind: 'membership', entityIds: [agent.id] },
+          { endpoint: '/agent-workspaces', kind: 'membership' },
+          { endpoint: '/agent-channels', kind: 'membership', entityIds: channels.map(({ id }) => id) },
+          ...channels.map(({ id }) => ({
+            endpoint: '/agent-channels/:channelId',
+            routeParams: { channelId: id },
+            entityIds: [id]
+          }))
+        ])
+        expect(
+          channels.map(({ name, type, isActive, permissionMode, workspace, config }) => ({
+            name,
+            type,
+            isActive,
+            permissionMode,
+            workspace,
+            config
+          }))
+        ).toEqual([
+          {
+            name: 'Telegram',
+            type: 'telegram',
+            isActive: true,
+            permissionMode: null,
+            workspace: { type: 'system' },
+            config: telegram.config
+          },
+          {
+            name: 'Second',
+            type: 'telegram',
+            isActive: false,
+            permissionMode: 'plan',
+            workspace: { type: 'system' },
+            config: telegram.config
+          }
+        ])
+      })
+
+      it('leaves neither the Agent nor any channel when one channel is rejected', async () => {
+        const error = captureError(() =>
+          createAgentForTest({
+            type: 'claude-code',
+            name: 'Rolled Back',
+            model: TEST_MODEL_ID,
+            // The first channel is valid; the second is active without a token.
+            channels: [telegram, { ...telegram, name: 'No token', config: { bot_token: '' } }]
+          })
+        )
+
+        expect(error).toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+        expect(await dbh.db.select().from(agentTable).where(eq(agentTable.name, 'Rolled Back'))).toHaveLength(0)
+        expect(await dbh.db.select().from(agentChannelTable)).toHaveLength(0)
+      })
+
+      it('creates QR-login channels inactive, and Feishu with credentials as requested', async () => {
+        const feishuConfig = { app_id: '', app_secret: '', encrypt_key: '', verification_token: '', domain: 'feishu' }
+        const agent = createAgentForTest({
+          type: 'claude-code',
+          name: 'QR Channels',
+          model: TEST_MODEL_ID,
+          channels: [
+            { type: 'wechat', name: 'WeChat', isActive: true, config: { token_path: '' } },
+            { type: 'feishu', name: 'Feishu QR', isActive: true, config: { ...feishuConfig, domain: 'feishu' } },
+            {
+              type: 'feishu',
+              name: 'Feishu App',
+              isActive: true,
+              config: { ...feishuConfig, domain: 'lark', app_id: 'cli_1', app_secret: 'secret' }
+            }
+          ]
+        })
+
+        const channels = await dbh.db.select().from(agentChannelTable).where(eq(agentChannelTable.agentId, agent.id))
+        expect(Object.fromEntries(channels.map((channel) => [channel.name, channel.isActive]))).toEqual({
+          WeChat: false,
+          'Feishu QR': false,
+          'Feishu App': true
+        })
+      })
+    })
   })
 
   describe('ensureBuiltinAgent', () => {
@@ -425,6 +562,20 @@ describe('AgentService', () => {
         )
         .all()
     }
+
+    it('creates a new Doctor Agent on demand with Pi Durable restrictions', () => {
+      vi.spyOn(application, 'getPath').mockReturnValueOnce(resolve('resources/builtin-agents'))
+      const doctor = agentService.ensureBuiltinAgent({
+        ...loadBuiltinAgentDefaults('doctor', 'en-US'),
+        builtinRole: 'doctor',
+        preferredModelId: TEST_MODEL_ID
+      })
+      expect(agentService.getAgent(doctor.id)).toMatchObject({
+        type: 'pi-durable',
+        model: TEST_MODEL_ID,
+        disabledTools: expect.arrayContaining(['bash', 'powershell', 'read', 'edit', 'write', 'codemode'])
+      })
+    })
 
     it('creates one protected assistant and returns it unchanged on repeated calls', () => {
       const first = agentService.ensureBuiltinAgent(defaults)
@@ -479,10 +630,8 @@ describe('AgentService', () => {
       expect(activeBuiltinRows()).toHaveLength(1)
     })
 
-    it('re-fires onAgentCreated when a soft-deleted Support agent is restored in place', () => {
-      // The claim path restores the reserved support row WITHOUT creating a
-      // new one (created: false) — post-commit provisioning subscribers (the
-      // heartbeat schedule sync) must still hear about it.
+    // Catches a Support agent restored in place without telling Agent lists it is back.
+    it('announces a soft-deleted Support agent restored in place', () => {
       const supportDefaults: Parameters<typeof agentService.ensureBuiltinAgent>[0] = {
         ...defaults,
         builtinRole: 'support',
@@ -495,19 +644,16 @@ describe('AgentService', () => {
         .where(eq(agentTable.id, first.id))
         .run()
 
-      const events: string[] = []
-      const disposable = agentService.onAgentCreated(({ agentId }) => events.push(agentId))
-      try {
-        const restored = agentService.ensureBuiltinAgent(supportDefaults)
-        // Restored in place under the reserved identity — not a fresh row.
-        expect(restored.id).toBe(first.id)
-        // An active repeat fires nothing.
-        agentService.ensureBuiltinAgent(supportDefaults)
-      } finally {
-        disposable.dispose()
-      }
+      notifyDataApiDataChangeMock.mockClear()
+      const restored = agentService.ensureBuiltinAgent(supportDefaults)
+      // Restored in place under the reserved identity — not a fresh row.
+      expect(restored.id).toBe(first.id)
+      // An active repeat announces nothing.
+      agentService.ensureBuiltinAgent(supportDefaults)
 
-      expect(events).toEqual([first.id])
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/agents', kind: 'membership', entityIds: [first.id] }
+      ])
     })
 
     it('leaves the model unset when the default cannot run the Agent runtime', () => {
@@ -765,6 +911,28 @@ describe('AgentService', () => {
       })
 
       expect(updated?.configuration).toEqual({ avatar: '🤖' })
+    })
+
+    // Catches two settings windows saving different prompt blocks, where the second save dropped the first.
+    it('applies prompt overrides block by block, with null restoring a block', async () => {
+      const created = await insertAgent({ configuration: { avatar: '🤖' } })
+
+      agentService.updateAgent(created.id, { configuration: { prompt_overrides: { skills: 'My skills.' } } })
+      agentService.updateAgent(created.id, {
+        configuration: { prompt_overrides: { workspace_system: 'My workspace.' } }
+      })
+      expect(agentService.getAgent(created.id)?.configuration?.prompt_overrides).toEqual({
+        skills: 'My skills.',
+        workspace_system: 'My workspace.'
+      })
+
+      agentService.updateAgent(created.id, { configuration: { prompt_overrides: { skills: null } } })
+      expect(agentService.getAgent(created.id)?.configuration?.prompt_overrides).toEqual({
+        workspace_system: 'My workspace.'
+      })
+
+      agentService.updateAgent(created.id, { configuration: { prompt_overrides: { workspace_system: null } } })
+      expect(agentService.getAgent(created.id)?.configuration).toEqual({ avatar: '🤖' })
     })
   })
 
@@ -1668,20 +1836,27 @@ describe('AgentService', () => {
         agentId: id,
         name: '',
         workspaceId: 'workspace-default-detach',
-        taskId: task.id,
-        isTaskReuseTarget: true,
         orderKey: 'a0'
       })
+      dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, task.id, 'session-default-detach'))
       agentService.deleteAgent(id)
       notifyDataApiDataChangeMock.mockClear()
 
       expect(agentService.deleteAgent(id, { permanent: true })).toMatchObject({ deleted: true })
 
       const [session] = await dbh.db
-        .select({ agentId: agentSessionTable.agentId, isTaskReuseTarget: agentSessionTable.isTaskReuseTarget })
+        .select({ agentId: agentSessionTable.agentId })
         .from(agentSessionTable)
         .where(eq(agentSessionTable.id, 'session-default-detach'))
-      expect(session).toEqual({ agentId: null, isTaskReuseTarget: false })
+      expect(session).toEqual({ agentId: null })
+      expect(
+        dbh.db
+          .select({ isBound: agentTaskConversationTable.isBound })
+          .from(agentTaskConversationTable)
+          .where(eq(agentTaskConversationTable.sessionId, 'session-default-detach'))
+          .all()
+          .some((link) => link.isBound)
+      ).toBe(false)
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
         { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-default-detach'] },
         {

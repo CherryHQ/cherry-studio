@@ -13,7 +13,16 @@ DeepSeek builds the DeepSeek V series of models, known for strong coding and rea
 * Open `Settings → Model Provider`, find **DeepSeek** and open its page
 * Click **Add API key**, paste your `sk-...` key, then click **Save and close**
 * The **API Host** defaults to `https://api.deepseek.com`; no change is needed
-* Click **Sync models** and add the models you want (for example **DeepSeek V4 Flash** for everyday use and **DeepSeek V4 Pro** for harder tasks)
+* Click **Sync models** and add the models you want (for example **DeepSeek V4.1 Flash** for everyday use and **DeepSeek V4 Pro** for harder tasks)
+
+## Recommended Models
+
+| Model (API name) | Best for |
+| --- | --- |
+| DeepSeek V4.1 Flash (`deepseek-flash`) | Everyday chat, translation and summaries; fast |
+| DeepSeek V4 Pro (`deepseek-v4-pro`) | Coding, complex reasoning, long-form writing and multi-step agent tasks |
+
+DeepSeek's documentation no longer lists the old `deepseek-chat` and `deepseek-reasoner` names. If you added them before, click **Sync models** again and switch to the models above.
 
 ## Native Web Search
 

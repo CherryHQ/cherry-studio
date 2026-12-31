@@ -20,9 +20,31 @@ import {
 import { startTestHttpServer } from '@test-helpers/http/server'
 import { expect, it, vi } from 'vitest'
 
+vi.mock('@main/i18n', async () => {
+  const { default: english } = await import('@main/i18n/locales/en-us.json')
+  return {
+    t: (key: string, params?: Record<string, string | number>) => {
+      const template = (english as Record<string, string>)[key] ?? key
+      if (!params) return template
+      return template.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, name) => (name in params ? String(params[name]) : match))
+    }
+  }
+})
+
+import { runtimeId } from '@cherrystudio/agent-runtime'
+import { type ClaudeControl, type ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
+import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { wrapSteerReminder } from '@main/ai/steerReminder'
+import { serializeError } from '@main/ai/utils/serializeError'
+import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import { AsyncEventQueue } from '@shared/utils/async/AsyncEventQueue'
 
+import { ClaudeControlState } from '../../../../../../packages/agent-runtime-claude-code/src/control'
+import { ClaudeFeed } from '../../../../../../packages/agent-runtime-claude-code/src/observation'
 import { forkClaudeSession } from '../claudeFork'
+import { ClaudeMessageMetadata } from '../ClaudeMessageMetadata'
+import { ClaudeCodeResultError } from '../ClaudeRuntimeState'
+import { readRefusalOriginalModel } from '../refusalPresentation'
 
 vi.mock('../forkWorker?nodeWorker', () => ({
   default: (options: ConstructorParameters<typeof Worker>[1]) =>
@@ -75,7 +97,7 @@ function modelReply(res: ServerResponse, id: string, model: string) {
       }
       send('content_block_stop', { index: index++ })
     },
-    finish(stopReason: 'end_turn' | 'tool_use' = 'end_turn') {
+    finish(stopReason: 'end_turn' | 'tool_use' | 'refusal' = 'end_turn') {
       send('message_delta', { delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 5 } })
       send('message_stop', {})
       res.end()
@@ -97,7 +119,12 @@ async function bounded<T>(promise: Promise<T>): Promise<T> {
   }
 }
 
-async function nativeProbe(options: Pick<Options, 'agents'> = {}) {
+type RequestBody = { model: string; messages: SDKUserMessage['message'][] }
+
+async function nativeProbe(
+  options: Pick<Options, 'agents' | 'tools' | 'allowedTools' | 'model'> = {},
+  interceptResponse?: (res: ServerResponse) => boolean
+) {
   const directory = await mkdtemp(path.join(tmpdir(), 'cherry-claude-contract-'))
   const cwd = path.join(directory, 'work')
   const config = path.join(directory, 'config')
@@ -106,11 +133,12 @@ async function nativeProbe(options: Pick<Options, 'agents'> = {}) {
   let input = new AsyncEventQueue<SDKUserMessage>()
   const requests = new AsyncEventQueue<{
     reply: ReturnType<typeof modelReply>
-    body: { messages: SDKUserMessage['message'][] }
+    body: RequestBody
   }>()
   const incoming = requests[Symbol.asyncIterator]()
   const responses = new Set<ServerResponse>()
   const failures: unknown[] = []
+  const requestBodies: RequestBody[] = []
   let count = 0
   const server = await startTestHttpServer((req, res) => {
     if (req.method !== 'POST' || req.url?.split('?')[0] !== '/v1/messages') {
@@ -122,7 +150,9 @@ async function nativeProbe(options: Pick<Options, 'agents'> = {}) {
     void (async () => {
       const chunks: Buffer[] = []
       for await (const chunk of req) chunks.push(Buffer.from(chunk))
-      const body = JSON.parse(Buffer.concat(chunks).toString())
+      const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString())
+      requestBodies.push(body)
+      if (interceptResponse?.(res)) return
       requests.push({ reply: modelReply(res, `msg_contract_${++count}`, body.model), body })
     })().catch((error) => {
       failures.push(error)
@@ -202,6 +232,7 @@ async function nativeProbe(options: Pick<Options, 'agents'> = {}) {
     },
     events,
     hooks,
+    requestBodies,
     async restart(sessionId: string) {
       input.close()
       sdk.close()
@@ -210,13 +241,13 @@ async function nativeProbe(options: Pick<Options, 'agents'> = {}) {
       sdk = createQuery(sessionId)
       pump = consume()
     },
-    send(text: string, priority?: SDKUserMessage['priority']) {
+    send(content: SDKUserMessage['message']['content'], priority?: SDKUserMessage['priority']) {
       const uuid = randomUUID()
       input.push({
         type: 'user',
         uuid,
         priority,
-        message: { role: 'user', content: text },
+        message: { role: 'user', content },
         session_id: '',
         parent_tool_use_id: null
       })
@@ -487,6 +518,30 @@ it('places next-priority input at the parent tool boundary with both input ident
   }
 })
 
+it('carries wrapped steer content across a built-in read tool boundary', async () => {
+  const probe = await nativeProbe({ tools: ['Read'], allowedTools: ['Read'] })
+  try {
+    const file = path.join(probe.cwd, 'steer.txt')
+    await writeFile(file, 'Test fixture')
+    const firstId = probe.send('Read the test fixture')
+    const first = await probe.request()
+    first.reply.block({ type: 'text', text: 'Before reading' })
+    await probe.event((event) => event.type === 'assistant' && event.user_message_uuid === firstId)
+    const revised = 'Handle the revised requirement'
+    const steerId = probe.send(wrapSteerReminder(revised), 'next')
+    await probe.event((event) => isQueued(event, steerId))
+    first.reply.block({ type: 'tool_use', id: 'toolu_read_steer', name: 'Read', input: { file_path: file } })
+    first.reply.finish('tool_use')
+    const afterRead = await probe.request()
+    expect(JSON.stringify(afterRead.body.messages)).toContain(revised)
+    afterRead.reply.block({ type: 'text', text: 'Handled the revised requirement' })
+    afterRead.reply.finish()
+    await probe.event((event) => event.type === 'result')
+  } finally {
+    await probe.close()
+  }
+})
+
 it('runs next-priority input as a follow-up when the active answer ends without a tool boundary', async () => {
   const probe = await nativeProbe()
   try {
@@ -696,6 +751,112 @@ it('compacts through native commands without deleting the retained conversation'
       is_error: false,
       result: 'Post-compaction answer'
     })
+  } finally {
+    await probe.close()
+  }
+})
+
+const proxyRejectionImage = {
+  type: 'image',
+  source: {
+    type: 'base64',
+    media_type: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
+  }
+} as const
+
+function rejectProxyRequest(res: ServerResponse): true {
+  res.writeHead(400, { 'Content-Type': 'application/json', Connection: 'close' })
+  res.end(
+    JSON.stringify({
+      type: 'error',
+      error: { type: 'invalid_request_error', message: PROXY_413_ERROR_MESSAGE }
+    })
+  )
+  return true
+}
+
+function expectMediaPreserved(probe: Awaited<ReturnType<typeof nativeProbe>>, successfulRequests = 0) {
+  expect(probe.requestBodies.length).toBeGreaterThan(successfulRequests)
+  for (const { messages } of probe.requestBodies) {
+    const blocks = messages.flatMap(({ content }) => (typeof content === 'string' ? [] : content))
+    expect(blocks).toContainEqual(proxyRejectionImage)
+  }
+  expect(JSON.stringify(probe.events)).not.toMatch(
+    /media_unstrippable|max 32MB|Accumulated images|<\/?html\b|<!doctype\s+html/i
+  )
+}
+
+it('keeps the image and cleans the synthetic status after a proxy rejection', async () => {
+  const probe = await nativeProbe({}, rejectProxyRequest)
+  try {
+    const id = probe.send([{ type: 'text', text: 'Describe this image.' }, proxyRejectionImage])
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+    if (result.type !== 'result' || result.subtype !== 'success') throw new Error('Missing API error result')
+    const rawText = `API Error: 400 ${PROXY_413_ERROR_MESSAGE}`
+    expect(result).toMatchObject({
+      is_error: true,
+      terminal_reason: 'api_error',
+      api_error_status: 400,
+      result: rawText
+    })
+    const assistant = probe.events.findLast((event) => event.type === 'assistant')
+    const block = assistant?.message.content.find((item) => item.type === 'text')
+    if (!block || block.type !== 'text') throw new Error('Missing assistant error text')
+    expect(block.text).toBe(rawText)
+    expectMediaPreserved(probe)
+
+    expect(stripClaudeCodeRejectionPrefix(block.text)).toBe(PROXY_413_ERROR_MESSAGE)
+    expect(stripClaudeCodeRejectionPrefix(result.result)).toBe(PROXY_413_ERROR_MESSAGE)
+    const error = new ClaudeCodeResultError({
+      message: result.result,
+      errors: [result.result],
+      subtype: result.subtype,
+      terminalReason: result.terminal_reason,
+      statusCode: result.api_error_status
+    })
+    expect(error.message).toBe(PROXY_413_ERROR_MESSAGE)
+    expect(error.errors).toEqual([PROXY_413_ERROR_MESSAGE])
+    expect(error.statusCode).toBeUndefined()
+    expect(serializeError(error)).toMatchObject({ message: PROXY_413_ERROR_MESSAGE, statusCode: null })
+  } finally {
+    await probe.close()
+  }
+})
+
+it('keeps the image on manual compaction retries after a proxy rejection', async () => {
+  let compacting = false
+  const probe = await nativeProbe({}, (res) => compacting && rejectProxyRequest(res))
+  try {
+    const firstId = probe.send([
+      { type: 'text', text: 'Retain the original decision. ' + 'Additional context. '.repeat(500) },
+      proxyRejectionImage
+    ])
+    const first = await probe.request()
+    first.reply.block({ type: 'text', text: 'Original decision retained' })
+    first.reply.finish()
+    expect(await probe.event((event) => event.type === 'result' && event.user_message_uuid === firstId)).toMatchObject({
+      is_error: false,
+      result: 'Original decision retained'
+    })
+
+    const successfulRequests = probe.requestBodies.length
+    compacting = true
+    const id = probe.send('/compact Preserve the original decision')
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === id)
+    const status = await probe.event(
+      (event) => event.type === 'system' && event.subtype === 'status' && event.compact_result === 'failed'
+    )
+    expect(status).toMatchObject({
+      compact_result: 'failed',
+      compact_error: expect.stringContaining(PROXY_413_ERROR_MESSAGE)
+    })
+    expect(result).toMatchObject({
+      is_error: false,
+      result: expect.stringContaining(PROXY_413_ERROR_MESSAGE)
+    })
+    expect(result).not.toHaveProperty('api_error_status')
+    expectMediaPreserved(probe, successfulRequests)
   } finally {
     await probe.close()
   }
@@ -943,6 +1104,136 @@ it('keeps a fork child archive separate while preserving its inherited context',
     const history = await probe.history(result.session_id)
     expect(history.children[answer.agent_id!]).toContainEqual(expect.objectContaining({ uuid: answer.uuid }))
     expect(history.root.some((message) => message.uuid === answer.uuid)).toBe(false)
+  } finally {
+    await probe.close()
+  }
+})
+
+it('normalizes real Claude Code stop_reason refusal frames across both display paths for non-Anthropic providers', async () => {
+  const modelId = 'cherryin:google/gemini-3.6-flash[1m]'
+  let requestCount = 0
+  const probe = await nativeProbe({ model: modelId, tools: [], allowedTools: [] }, (res) => {
+    requestCount += 1
+    const reply = modelReply(res, `msg_refusal_${requestCount}`, modelId)
+    reply.finish('refusal')
+    return true
+  })
+  try {
+    const inputUuid = probe.send('Trigger a synthetic refusal from the local endpoint')
+    const result = await probe.event((event) => event.type === 'result' && event.user_message_uuid === inputUuid)
+    if (result.type !== 'result') throw new Error('Missing refusal result')
+
+    // Capture the exact native frames produced by the bundled CLI for downstream diagnostics.
+    const refusalNotice = probe.events.find(
+      (event) => event.type === 'system' && event.subtype === 'model_refusal_no_fallback'
+    )
+    const assistantFrames = probe.events.filter((event) => event.type === 'assistant')
+    const syntheticAssistant = assistantFrames.findLast((event) => event.message.model === '<synthetic>')
+    expect(syntheticAssistant).toBeDefined()
+    if (!syntheticAssistant) throw new Error('Missing synthetic refusal assistant message')
+
+    const rawText = syntheticAssistant.message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    expect(rawText.length).toBeGreaterThan(0)
+
+    const attribution = {
+      primary: {
+        isFirstPartyAnthropic: false,
+        providerId: 'cherryin',
+        providerName: 'CherryIN',
+        modelId: 'google/gemini-3.6-flash'
+      }
+    }
+
+    // Path A: ClaudeFeed + ClaudeMessageMetadata (live assistant bubble)
+    const feed = new ClaudeFeed((error) => {
+      throw error
+    })
+    const batches: ClaudeObservation[] = []
+    const observed = feed.observe((batch) => {
+      batches.push(batch)
+    })
+    feed.publish(
+      [
+        {
+          type: 'message.reconcile',
+          message: {
+            id: syntheticAssistant.uuid,
+            role: 'assistant',
+            metadata: { completeness: 'complete' },
+            parts: [{ type: 'text', text: rawText, state: 'done' }]
+          }
+        }
+      ],
+      [
+        ...(refusalNotice ? [{ source: 'live' as const, message: refusalNotice }] : []),
+        { source: 'live' as const, message: syntheticAssistant }
+      ]
+    )
+    await observed.drain()
+    await observed.stop()
+    const publishedNative = batches.flatMap((batch) => batch.native)
+    const taggedAssistant = publishedNative.find((entry) => entry.message.uuid === syntheticAssistant.uuid)
+    expect(taggedAssistant?.isApiErrorMessage).toBe(true)
+
+    const metadata = new ClaudeMessageMetadata({}, undefined, attribution)
+    const projection = new ThreadMessageProjection(
+      { backendId: runtimeId('claude'), id: runtimeId('root') },
+      metadata.decorate
+    )
+    for (const batch of batches) {
+      await projection.accept(batch.events, metadata.accept(batch) ? true : [])
+    }
+    const projectedText = projection
+      .snapshot()
+      .messages.flatMap((msg) => msg.parts)
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('')
+    await projection.close()
+    expect(projectedText).not.toContain('anthropic.com/legal/aup')
+    expect(projectedText).not.toContain('[1m]')
+    expect(projectedText).toContain('CherryIN / google/gemini-3.6-flash')
+
+    // Path B: ClaudeControlState + ClaudeCodeResultError + serializeError (ErrorBlock payload)
+    const controls: ClaudeControl[] = []
+    const controlState = new ClaudeControlState((event) => controls.push(event))
+    controlState.beginTurn([inputUuid])
+    controlState.accept(result)
+    const controlResult = controls.find((event) => event.type === 'result')
+    expect(controlResult?.failure).toBeDefined()
+    const error = new ClaudeCodeResultError(controlResult!.failure!, {
+      refusalAttribution: attribution,
+      refusalOriginalModel: refusalNotice ? readRefusalOriginalModel(refusalNotice) : undefined
+    })
+    const serialized = serializeError(error)
+    expect(serialized.message).not.toContain('anthropic.com/legal/aup')
+    expect(serialized.message).not.toContain('[1m]')
+    expect(serialized.message).toContain('CherryIN / google/gemini-3.6-flash')
+    expect(serialized.finishReason).toBe('refusal')
+    expect(serialized.providerErrorCategory).toBe('content')
+
+    // Control: first-party Anthropic attribution keeps native text intact.
+    const firstPartyRaw =
+      "API Error: claude-sonnet-4-5's safeguards flagged this message (https://www.anthropic.com/legal/aup). Claude Code can't respond to this message with claude-sonnet-4-5."
+    const firstPartyError = new ClaudeCodeResultError(
+      { ...controlResult!.failure!, message: firstPartyRaw, errors: [firstPartyRaw] },
+      {
+        refusalAttribution: {
+          primary: {
+            isFirstPartyAnthropic: true,
+            providerId: 'anthropic',
+            providerName: 'Anthropic',
+            modelId: 'claude-sonnet-4-5'
+          }
+        },
+        refusalOriginalModel: 'claude-sonnet-4-5'
+      }
+    )
+    expect(firstPartyError.message).toBe(firstPartyRaw)
+    expect(firstPartyError.providerErrorCategory).toBe('content')
   } finally {
     await probe.close()
   }

@@ -6,19 +6,24 @@
  * - Listing with optional filters
  */
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, type SQL, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { assistantKnowledgeBaseTable, assistantMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { assistantAvatarFileRefTable } from '@data/db/schemas/fileRelations'
+import { messageTable } from '@data/db/schemas/message'
 import { pinTable } from '@data/db/schemas/pin'
+import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx, DbType } from '@data/db/types'
 import { loggerService } from '@logger'
+import { Emitter } from '@main/core/lifecycle'
+import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiError, DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type {
+  AssistantStats,
   CreateAssistantDto,
   DuplicateAssistantDto,
   ImportAssistantDto,
@@ -30,9 +35,12 @@ import { type Assistant, DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/a
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
 
+import { aiUsageRecordService } from './AiUsageRecordService'
+import { registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
 import { modelService } from './ModelService'
 import { pinService } from './PinService'
+import { pluginStorageService } from './PluginStorageService'
 import { promptService } from './PromptService'
 import { topicService } from './TopicService'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
@@ -98,10 +106,17 @@ function rethrowAssistantOrderError(error: unknown): never {
   throw error
 }
 
+const RECENT_TOPIC_LIMIT = 5
+const STATS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
 export class AssistantDataService {
+  private readonly changed = new Emitter<readonly string[]>()
+  readonly onChanged = this.changed.event
+
   notifyReadModelChange(assistantIds: readonly string[], kind: 'membership' | 'projection'): void {
     if (assistantIds.length === 0) return
     const entityIds = [...new Set(assistantIds)]
+    this.changed.fire(entityIds)
     notifyDataApiDataChange([
       { endpoint: '/assistants', kind, entityIds },
       { endpoint: '/assistants/:id', entityIds }
@@ -110,6 +125,64 @@ export class AssistantDataService {
 
   private get db() {
     return application.get('DbService').getDb()
+  }
+
+  /**
+   * Rebinds every active assistant on one of `fromModelIds` to `modelId` in one transaction, with the same model
+   * check and reasoning-effort normalization as {@link update}. Returns the IDs it moved.
+   */
+  moveActiveToModel(fromModelIds: readonly string[], modelId: string): string[] {
+    const ids = application.get('DbService').withWriteTx((tx) => {
+      const rows = tx
+        .select({ id: assistantTable.id, settings: assistantTable.settings })
+        .from(assistantTable)
+        .where(and(inArray(assistantTable.modelId, [...fromModelIds]), isNull(assistantTable.deletedAt)))
+        .all()
+      if (rows.length === 0) return []
+      if (!modelService.existsByIdTx(tx, modelId)) {
+        throw DataApiErrorFactory.validation(
+          { modelId: [`Model '${modelId}' is unavailable in this edition or not registered in user_model`] },
+          `Assistant modelId '${modelId}' is unavailable in this edition or not registered — add the model first or pass null`
+        )
+      }
+      const model = modelService.findByIdTx(tx, modelId)
+      for (const { id, settings } of rows) {
+        const reasoningEffort = model
+          ? (resolveReasoningEffortForModel(model, settings.reasoning_effort) ?? 'default')
+          : settings.reasoning_effort
+        tx.update(assistantTable)
+          .set({
+            modelId,
+            ...(reasoningEffort !== settings.reasoning_effort && {
+              settings: { ...settings, reasoning_effort: reasoningEffort }
+            })
+          })
+          .where(eq(assistantTable.id, id))
+          .run()
+      }
+      return rows.map((row) => row.id)
+    })
+    if (ids.length > 0) logger.info('Moved assistants to another model', { count: ids.length, modelId })
+    this.notifyReadModelChange(ids, 'projection')
+    return ids
+  }
+
+  /** Clear only the deleted override so restored assistants also inherit the global compression model. */
+  clearCompressionModelOverridesTx(tx: Pick<DbType, 'update'>, modelIds: readonly string[]): string[] {
+    return tx
+      .update(assistantTable)
+      .set({ settings: sql`json_set(${assistantTable.settings}, '$.contextSettings.compress.modelId', null)` })
+      .where(
+        sql`json_valid(${assistantTable.settings}) AND json_extract(${assistantTable.settings}, '$.contextSettings.compress.modelId')
+          IN (SELECT value FROM json_each(${JSON.stringify(modelIds)}))`
+      )
+      .returning({ id: assistantTable.id })
+      .all()
+      .map((row) => row.id)
+  }
+
+  assertActive(id: string): void {
+    this.assertActiveTx(this.db, id)
   }
 
   assertActiveTx(tx: DbOrTx, id: string): void {
@@ -284,6 +357,62 @@ export class AssistantDataService {
     )
   }
 
+  /** Usage overview of one live Assistant, counting only its own live topics and their messages. */
+  getStats(id: string, now = Date.now()): AssistantStats {
+    this.getById(id)
+    const ownTopics = and(eq(topicTable.assistantId, id), isNull(topicTable.deletedAt))
+    // Every topic holds one structural `root` row; only real messages count.
+    const liveMessages = and(isNull(messageTable.deletedAt), ne(messageTable.role, 'root'))
+    const [topics] = this.db.select({ count: count() }).from(topicTable).where(ownTopics).all()
+    const [messages] = this.db
+      .select({ count: count() })
+      .from(messageTable)
+      .innerJoin(topicTable, eq(messageTable.topicId, topicTable.id))
+      .where(and(ownTopics, liveMessages))
+      .all()
+    const recentRows = this.db
+      .select({ id: topicTable.id, name: topicTable.name, lastActivityAt: topicTable.lastActivityAt })
+      .from(topicTable)
+      .where(ownTopics)
+      .orderBy(desc(topicTable.lastActivityAt), asc(topicTable.id))
+      .limit(RECENT_TOPIC_LIMIT)
+      .all()
+    const messageCounts = new Map(
+      recentRows.length
+        ? this.db
+            .select({ topicId: messageTable.topicId, count: count() })
+            .from(messageTable)
+            .where(
+              and(
+                inArray(
+                  messageTable.topicId,
+                  recentRows.map((row) => row.id)
+                ),
+                liveMessages
+              )
+            )
+            .groupBy(messageTable.topicId)
+            .all()
+            .map((row) => [row.topicId, row.count])
+        : []
+    )
+
+    return {
+      topicCount: topics.count,
+      messageCount: messages.count,
+      recentTokens: aiUsageRecordService.totalTokens(
+        { from: now - STATS_WINDOW_MS, to: now },
+        { type: 'assistant', id }
+      ),
+      recentTopics: recentRows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        lastActivityAt: timestampToISO(row.lastActivityAt),
+        messageCount: messageCounts.get(row.id) ?? 0
+      }))
+    }
+  }
+
   search(query: { q: string; limit: number; updatedAtFrom?: number }): AssistantEntitySearchItem[] {
     const conditions: SQL[] = [isNull(assistantTable.deletedAt)]
     const searchClause = buildSearchPredicate(query.q)
@@ -421,7 +550,11 @@ export class AssistantDataService {
   /**
    * Insert an assistant and its relations inside a caller-owned transaction.
    */
-  private createTx(tx: DbOrTx, dto: CreateAssistantDto): AssistantRowWithModelName {
+  private createTx(
+    tx: DbOrTx,
+    dto: CreateAssistantDto,
+    position: 'first' | 'last' = 'last'
+  ): AssistantRowWithModelName {
     // Resolve modelId: explicit values strictly validated; omission falls
     // back to `chat.default_model_id` preference (stale → null with a
     // logger.warn).
@@ -442,7 +575,8 @@ export class AssistantDataService {
 
     const inserted = insertWithOrderKey(tx, assistantTable, insertValues, {
       pkColumn: assistantTable.id,
-      scope: isNull(assistantTable.deletedAt)
+      scope: isNull(assistantTable.deletedAt),
+      position
     }) as AssistantRow
 
     this.syncRelationsTx(tx, inserted.id, { mcpServerIds, knowledgeBaseIds })
@@ -456,11 +590,14 @@ export class AssistantDataService {
    * `mcpServerIds` and `knowledgeBaseIds` land inside the same
    * transaction as the insert — one failed binding rolls the assistant row
    * back so callers never observe a half-written record.
+   * @param options.position where the new row lands in the list order; defaults to the end
    */
-  create(dto: CreateAssistantDto): Assistant {
+  create(dto: CreateAssistantDto, options: { position?: 'first' | 'last' } = {}): Assistant {
     this.validateName(dto.name)
 
-    const { assistant: row, modelName } = application.get('DbService').withWriteTx((tx) => this.createTx(tx, dto))
+    const { assistant: row, modelName } = application
+      .get('DbService')
+      .withWriteTx((tx) => this.createTx(tx, dto, options.position))
 
     logger.info('Created assistant', { id: row.id, name: row.name })
 
@@ -598,6 +735,16 @@ export class AssistantDataService {
       if (dto.groupId !== undefined) {
         this.validateAssistantGroupTx(tx, dto.groupId)
       }
+      if (dto.modelId && dto.modelId !== current.modelId) {
+        const model = modelService.findByIdTx(tx, dto.modelId)
+        const settings = updates.settings ?? current.settings
+        if (model) {
+          const reasoningEffort = resolveReasoningEffortForModel(model, settings.reasoning_effort) ?? 'default'
+          if (reasoningEffort !== settings.reasoning_effort) {
+            updates.settings = { ...settings, reasoning_effort: reasoningEffort }
+          }
+        }
+      }
 
       let next: AssistantRow
       if (hasColumnUpdates) {
@@ -631,6 +778,7 @@ export class AssistantDataService {
     })
 
     logger.info('Updated assistant', { id, changes: Object.keys(dto) })
+    this.notifyReadModelChange([id], 'projection')
 
     return rowToAssistant(row, nextRelations, modelName, this.getAvatarIds([id]).get(id))
   }
@@ -745,6 +893,7 @@ export class AssistantDataService {
     const [row] = tx.delete(assistantTable).where(eq(assistantTable.id, id)).returning({ id: assistantTable.id }).all()
     if (!row) return false
     pinService.purgeForEntityTx(tx, 'assistant', id)
+    pluginStorageService.purgeForEntityTx(tx, 'assistant', id)
     promptService.purgeForTargetTx(tx, 'assistant', id)
     return true
   }
@@ -784,6 +933,7 @@ export class AssistantDataService {
     if (ids.length === 0) return ids
 
     pinService.purgeForEntitiesTx(tx, 'assistant', ids)
+    pluginStorageService.purgeForEntitiesTx(tx, 'assistant', ids)
     // Rows moved to the Recycle Bin before this release were soft-deleted without a binding purge.
     promptService.purgeForTargetsTx(tx, 'assistant', ids)
     tx.delete(assistantTable).where(inArray(assistantTable.id, ids)).run()
@@ -868,3 +1018,4 @@ export class AssistantDataService {
 }
 
 export const assistantDataService = new AssistantDataService()
+registerDataService('AssistantService', assistantDataService)

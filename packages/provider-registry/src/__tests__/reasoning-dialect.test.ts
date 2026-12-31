@@ -76,6 +76,18 @@ describe('native-protocol reasoning dialect', () => {
     expect(literals).not.toContain('adaptive')
   })
 
+  it.each(['alwaysOnWire', 'betweenToolsWire'] as const)(
+    'pairs adaptive thinking with effort on anthropic %s default mode',
+    (wireKey) => {
+      const operations = REASONING_FORMAT_PROFILES.anthropic[wireKey]?.default?.operations ?? []
+      expect(operations).toEqual([
+        { target: 'thinking.type', value: { source: 'literal', value: 'adaptive' } },
+        { target: 'thinking.display', value: { source: 'literal', value: 'summarized' } },
+        { target: 'effort', value: { source: 'effort' } }
+      ])
+    }
+  )
+
   it('selects the primary wire when no dialect is declared', () => {
     for (const format of ['gemini', 'anthropic'] as const) {
       const profile = REASONING_FORMAT_PROFILES[format]

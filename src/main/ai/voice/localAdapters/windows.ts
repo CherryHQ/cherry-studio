@@ -160,7 +160,7 @@ export function createWindowsSpeechModel(options: SpeechOptions): SpeechModelV3 
         async (directory) => {
           const outputPath = join(directory, 'output.wav')
           await nativeClient().request(
-            { operation: 'synthesize', voiceId: options.voice, text: input.text, outputPath, speed },
+            { operation: 'synthesize', voiceId: options.voice, text: input.text.toWellFormed(), outputPath, speed },
             { signal: input.abortSignal }
           )
           checkAbort(input.abortSignal)

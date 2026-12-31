@@ -1,4 +1,5 @@
 import { OpenSchema } from '@main/ai/mcp/browserToolDefinitions'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { BrowserController } from '../browserController'
 import { logger } from '../types'
@@ -22,7 +23,11 @@ export async function handleOpen(controller: BrowserController, args: unknown, s
 
       let finalContent = content
       if (maxChars && typeof finalContent === 'string' && finalContent.length > maxChars) {
-        finalContent = finalContent.slice(0, maxChars) + '\n... [truncated at ' + maxChars + ' chars]'
+        finalContent =
+          finalContent.slice(0, clampSurrogateBoundary(finalContent, maxChars)) +
+          '\n... [truncated at ' +
+          maxChars +
+          ' chars]'
       }
 
       return successResponse(JSON.stringify({ tabId, content: finalContent }))

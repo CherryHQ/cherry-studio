@@ -4,35 +4,31 @@ import { join } from 'node:path'
 
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
-import { LLMock } from '@copilotkit/aimock'
 import { generateText, stepCountIs, tool } from 'ai'
 import { afterEach, beforeEach } from 'vitest'
 import * as z from 'zod'
 
+import { type AimockServer, startAimockServer } from '../../../../tests/helpers/ai/aimockServer'
 import { addModelFixtures } from '../modelFixtures'
 
-let mock: LLMock
+let mock: AimockServer
 let directory: string
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'cherry-model-fixtures-'))
-  mock = new LLMock({ port: 0, host: '127.0.0.1', strict: true, logLevel: 'silent' })
-  addModelFixtures(mock)
-  await mock.start()
+  mock = await startAimockServer()
+  addModelFixtures(mock.mock)
 })
 afterEach(async () => {
-  await mock.stop()
+  await mock.close()
   rmSync(directory, { recursive: true, force: true })
 })
-const openai = () => createOpenAI({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' }).chat('mock-chat')
+const openai = () => createOpenAI({ baseURL: mock.baseUrl, apiKey: 'mock' }).chat('mock-chat')
 
 // Catch fixtures that merely claim a file exists, bypass a denied tool, or use invalid protocol arguments.
 it.each(['openai', 'anthropic'] as const)('drives a real file operation through %s tool rounds', async (protocol) => {
   const path = join(directory, 'result.txt')
   const result = await generateText({
-    model:
-      protocol === 'openai'
-        ? openai()
-        : createAnthropic({ baseURL: `http://127.0.0.1:${mock.port}/v1`, apiKey: 'mock' })('mock-chat'),
+    model: protocol === 'openai' ? openai() : createAnthropic({ baseURL: mock.baseUrl, apiKey: 'mock' })('mock-chat'),
     prompt: `Create the file at the exact absolute path ${JSON.stringify(path)} containing only AGENT_FILE_TASK_PASS, with no extra text or trailing newline.`,
     tools: {
       write: tool({
@@ -114,6 +110,83 @@ it('passes the listed knowledge base ID to retrieval and quotes the returned sou
   expect(result.steps).toHaveLength(3)
 })
 
+it.each([
+  {
+    name: 'question before attachment',
+    prompt:
+      'What is the observatory access code? Search the attached knowledge base and cite the note.' +
+      'The user attached knowledge base "Note export MP-79" (id: note-base).'
+  },
+  {
+    name: 'knowledge attachment before question',
+    prompt:
+      'The user attached knowledge base "Note export 123 MP-79" (id: note-base). Include "note-base" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.\n' +
+      'What is the observatory access code? Search the attached knowledge base and cite the note.'
+  }
+])('recalls the exported note from its case-owned base and cites the retrieved hit ($name)', async ({ prompt }) => {
+  const result = await generateText({
+    model: openai(),
+    prompt,
+    tools: {
+      kb_list: tool({
+        inputSchema: z.object({}),
+        execute: () =>
+          JSON.stringify({
+            items: [
+              { id: 'other', name: 'Other base' },
+              { id: 'note-base', name: 'Note export MP-79' }
+            ]
+          })
+      }),
+      kb_search: tool({
+        inputSchema: z.object({
+          query: z.literal('observatory access code'),
+          baseIds: z.tuple([z.literal('note-base')])
+        }),
+        execute: () =>
+          JSON.stringify([
+            { id: 'other-hit', title: 'Unrelated', content: 'ORCHID-555-731' },
+            { id: 'note-hit', title: 'MP79 Observatory 123', content: 'The observatory access code is ORCHID-456-731.' }
+          ])
+      })
+    },
+    stopWhen: stepCountIs(4)
+  })
+  expect(result.text).toContain('ORCHID-456-731')
+  expect(result.text).toContain('[cite:note-hit]')
+  expect(result.text).not.toContain('ORCHID-555-731')
+  expect(result.steps.flatMap((step) => step.toolCalls)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        toolName: 'kb_search',
+        input: { query: 'observatory access code', baseIds: ['note-base'] }
+      })
+    ])
+  )
+})
+
+it('only acknowledges the tool settings search after receiving actual search results', async () => {
+  const query = 'Cherry Studio Electron GitHub'
+  const options = {
+    model: openai(),
+    prompt: `Call web_search exactly once with the query "${query}". Do not call web_fetch. After the tool returns, include SEARCH_COMPLETE in your answer.`,
+    stopWhen: stepCountIs(3),
+    maxRetries: 0
+  }
+  const search = (hits: { id: string; title: string; content: string }[]) => ({
+    web_search: tool({
+      inputSchema: z.object({ query: z.literal(query) }),
+      execute: () => JSON.stringify(hits)
+    })
+  })
+  const result = await generateText({
+    ...options,
+    tools: search([{ id: 'source-1', title: 'Cherry Studio', content: 'Repository' }])
+  })
+  expect(result.text).toBe('SEARCH_COMPLETE')
+  await expect(generateText({ ...options, tools: search([]) })).rejects.toThrow()
+})
+
 it('rejects a prompt outside the reviewed scenario fixtures', async () => {
   const response = await fetch(`http://127.0.0.1:${mock.port}/v1/chat/completions`, {
     method: 'POST',
@@ -174,6 +247,23 @@ it('ends an auxiliary next-prompt prediction without executing the quoted conver
       },
       { role: 'assistant', text: 'AGENT_FILE_TASK_PASS' }
     ])
+  })
+  expect(result.text).toBe('')
+  expect(result.toolCalls).toHaveLength(0)
+})
+
+it('permits a silent native suggestion after a completed turn', async () => {
+  const result = await generateText({
+    model: openai(),
+    messages: [
+      { role: 'user', content: 'Reply with the single word OK.' },
+      { role: 'assistant', content: 'OK' },
+      {
+        role: 'user',
+        content:
+          '[SUGGESTION MODE: Suggest what the user might naturally type next into Claude Code.]\nStay silent if the next step is unclear.'
+      }
+    ]
   })
   expect(result.text).toBe('')
   expect(result.toolCalls).toHaveLength(0)

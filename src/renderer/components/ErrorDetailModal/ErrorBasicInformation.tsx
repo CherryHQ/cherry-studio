@@ -55,18 +55,16 @@ export function ErrorBasicInformation({
       variant="sectioned"
       actions={
         <div className="flex items-center gap-1">
-          <Tooltip content={t('common.copy')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground dark:text-muted-foreground"
-              aria-label={t('common.copy')}
-              disabled={!error}
-              onClick={onCopy}>
-              <Copy className="size-4" />
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground dark:text-muted-foreground"
+            aria-label={t('common.copy')}
+            disabled={!error}
+            onClick={onCopy}>
+            <Copy className="size-4" />
+          </Button>
           <Tooltip content={t('error.diagnosis.view_details')}>
             <Button
               ref={viewDetailsButtonRef}

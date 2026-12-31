@@ -15,39 +15,14 @@ import { NotificationTitle } from './NotificationTitle'
 
 const logger = loggerService.withContext('ConversationNotificationRuntime')
 
-/** Foreground-only presentation of main-prepared conversation notifications. */
-export function ConversationNotificationRuntime(): null {
-  const { activeTab } = useTabs()
-  const { t } = useTranslation()
-  const activeTarget = getConversationTargetFromTab(activeTab)
-  const activeType = activeTarget?.conversationType
-  const activeId = activeTarget?.conversationId
-
-  // Reading it from a focused window is what clears the conversation from the taskbar badge.
-  const reportViewed = useCallback(() => {
-    if (!activeType || !activeId || !document.hasFocus()) return
-    void ipcApi
-      .request('notification.mark_conversation_viewed', { conversationType: activeType, conversationId: activeId })
-      .catch((error) => logger.error('Failed to mark conversation viewed', error as Error))
-  }, [activeType, activeId])
-
+export function useMarkConversationRead(conversationType: 'agent' | 'assistant', conversationId?: string | null) {
   useEffect(() => {
-    reportViewed()
-    window.addEventListener('focus', reportViewed)
-    return () => window.removeEventListener('focus', reportViewed)
-  }, [reportViewed])
-
-  useEffect(() => {
-    if (activeTab?.type !== 'route') return
-    const appId = resolveSidebarActiveItem(activeTab.url)
-    if (appId !== 'agents' && appId !== 'assistants') return
-    const conversationId = getSidebarApp(appId)?.conversationRoute?.keyFromUrl(activeTab.url)
     if (!conversationId) return
     const markRead = () => {
       if (!document.hasFocus() || document.visibilityState !== 'visible') return
       void dataApiService
         .post('/notifications/read-conversation', {
-          body: { conversationType: appId === 'agents' ? 'agent' : 'assistant', conversationId }
+          body: { conversationType, conversationId }
         })
         .catch((error) => logger.error('Failed to mark conversation notifications read', error as Error))
     }
@@ -58,7 +33,38 @@ export function ConversationNotificationRuntime(): null {
       window.removeEventListener('focus', markRead)
       document.removeEventListener('visibilitychange', markRead)
     }
-  }, [activeTab?.type, activeTab?.url])
+  }, [conversationType, conversationId])
+}
+
+/** Foreground-only presentation of main-prepared conversation notifications. */
+export function ConversationNotificationRuntime(): null {
+  const { activeTab } = useTabs()
+  const { t } = useTranslation()
+
+  const url = activeTab?.type === 'route' ? activeTab.url : undefined
+  const appId = url ? resolveSidebarActiveItem(url) : undefined
+  const conversationId =
+    url && (appId === 'agents' || appId === 'assistants')
+      ? getSidebarApp(appId)?.conversationRoute?.keyFromUrl(url)
+      : undefined
+  useMarkConversationRead(appId === 'agents' ? 'agent' : 'assistant', conversationId)
+
+  // Reading it from a focused window is what clears the conversation from the taskbar badge.
+  const reportViewed = useCallback(() => {
+    if (!conversationId || !document.hasFocus()) return
+    void ipcApi
+      .request('notification.mark_conversation_viewed', {
+        conversationType: appId === 'agents' ? 'agent' : 'assistant',
+        conversationId
+      })
+      .catch((error) => logger.error('Failed to mark conversation viewed', error as Error))
+  }, [appId, conversationId])
+
+  useEffect(() => {
+    reportViewed()
+    window.addEventListener('focus', reportViewed)
+    return () => window.removeEventListener('focus', reportViewed)
+  }, [reportViewed])
 
   useIpcOn('notification.completion_sound', () => {
     playCompletionSound()
@@ -106,7 +112,15 @@ export function ConversationNotificationRuntime(): null {
       return
     }
 
-    toast.warning({
+    const showToast =
+      notification.type === 'error'
+        ? toast.error
+        : notification.type === 'warning'
+          ? toast.warning
+          : notification.type === 'success'
+            ? toast.success
+            : toast.info
+    showToast({
       key: notification.id,
       title: notificationPreview(notification.title, true),
       description: notificationPreview(notification.message),
@@ -116,7 +130,8 @@ export function ConversationNotificationRuntime(): null {
         void ipcApi
           .request('navigation.focus_or_open_conversation', {
             target: notification.meta,
-            title: notification.conversationName
+            title: notification.conversationName,
+            ...(notification.messageId ? { messageId: notification.messageId } : {})
           })
           .catch((error) => logger.error('Failed to open conversation from notification', error as Error))
       }

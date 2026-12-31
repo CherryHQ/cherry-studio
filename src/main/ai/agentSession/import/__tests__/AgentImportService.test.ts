@@ -27,6 +27,7 @@ describe('Agent import publication', () => {
   const dbh = setupTestDatabase()
   let directory: string
   beforeEach(async () => {
+    vi.stubEnv('CHERRY_EDITION', 'global')
     BaseService.resetInstances()
     MockMainPreferenceServiceUtils.setPreferenceValue('chat.default_model_id', null)
     directory = await mkdtemp(join(tmpdir(), 'deepseek-publication-'))
@@ -35,6 +36,7 @@ describe('Agent import publication', () => {
     )
   })
   afterEach(async () => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
     await rm(directory, { recursive: true, force: true })
   })
@@ -161,12 +163,14 @@ describe('Agent import publication', () => {
     const question = rows.find((row) => row.role === 'user')!
     expect(session.name).toBe('Another application')
     expect(dbh.db.select().from(agentTable).get()).toMatchObject({ name: 'Another source', type: 'pi-durable' })
+    expect(agentSessionMessageService.getSessionMessage(session.id, selected.id).data.parts).toEqual([
+      { type: 'text', text: 'Selected answer' }
+    ])
     expect(selected).toMatchObject({
       parentId: question.id,
       role: 'assistant',
       status: 'success',
       createdAt: 2001,
-      data: { parts: [{ type: 'text', text: 'Selected answer' }] },
       messageSnapshot: {
         name: 'Another source',
         emoji: '📚',
@@ -238,6 +242,27 @@ describe('Agent import publication', () => {
       expect(older.nextCursor).toBeUndefined()
     }
   )
+  it('offers to import a permanently deleted conversation again without duplicating a trashed one', async () => {
+    const service = new AgentImportService()
+    const file = await archiveFixture()
+    const preview = await service.prepare(file)
+    service.start(preview.id)
+    const [original] = (await settle(service)).sessionIds
+    agentSessionService.deleteByIds([original])
+    expect((await service.prepare(file)).status).toBe('completed')
+
+    agentSessionService.deleteByIds([original], { permanent: true })
+    const retry = await service.prepare(file)
+    expect(retry).toMatchObject({ status: 'ready', remaining: 1, sessionIds: [] })
+    service.start(retry.id)
+    expect(await settle(service)).toMatchObject({ status: 'completed', imported: 1, skipped: 0 })
+    const restored = dbh.db.select().from(agentSessionTable).all()
+    expect(restored).toMatchObject([{ agentId: preview.agentId }])
+    expect(restored[0].id).not.toBe(original)
+    expect(agentSessionMessageService.getSessionMessage(restored[0].id, restored[0].activeNodeId!).data.parts).toEqual([
+      { type: 'text', text: 'Mango recorded' }
+    ])
+  })
   it('publishes all branches, selects the source head, and deduplicates a retry after service replacement', async () => {
     const service = new AgentImportService()
     const file = await archiveFixture()
@@ -256,7 +281,7 @@ describe('Agent import publication', () => {
       .all()
       .filter((row) => row.role !== 'root')
     expect(rows).toHaveLength(3)
-    expect(rows.find((row) => row.id === session.activeNodeId)?.data.parts).toEqual([
+    expect(agentSessionMessageService.getSessionMessage(session.id, session.activeNodeId!).data.parts).toEqual([
       { type: 'text', text: 'Mango recorded' }
     ])
     expect(rows.filter((row) => row.role === 'assistant').map((row) => row.parentId)).toEqual([
@@ -265,10 +290,12 @@ describe('Agent import publication', () => {
     ])
     expect(dbh.db.select().from(agentSessionContextTable).all()).toHaveLength(0)
     const sibling = rows.find((row) =>
-      row.data.parts?.some((part) => part.type === 'text' && part.text.includes('banana'))
+      agentSessionMessageService
+        .getSessionMessage(session.id, row.id)
+        .data.parts?.some((part) => part.type === 'text' && part.text.includes('banana'))
     )!
     agentSessionMessageService.selectBranch(session.id, sibling.id)
-    expect(sibling.runtimeResumeToken).toBeNull()
+    expect(agentSessionMessageService.getLastRuntimeResumeToken(session.id)).toBeNull()
     expect(rows.every((row) => !row.data.runtimeAnchor)).toBe(true)
     BaseService.resetInstances()
     const reopened = new AgentImportService()

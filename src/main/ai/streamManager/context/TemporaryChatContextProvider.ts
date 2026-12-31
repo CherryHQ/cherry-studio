@@ -8,10 +8,10 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { isAgentSessionTopic } from '@main/ai/agentSession/topic'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -22,6 +22,7 @@ import { TemporaryChatBackend } from '../persistence/backends/TemporaryChatBacke
 import type { CherryUIMessage, StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
+import { omitEmptyPausedTurns } from './emptyPausedTurns'
 import { resolveAssistantModelId, resolveModels } from './modelResolution'
 
 const logger = loggerService.withContext('TemporaryChatContextProvider')
@@ -109,13 +110,13 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       globals: resolveGlobalContextSettings(),
       assistant: assistant?.settings?.contextSettings
     })
-    const history: CherryUIMessage[] = temporaryChatService
-      .listMessages(req.topicId, contextSettings.maxMessages)
-      .map((m) => ({
-        id: m.id,
-        role: toContentRole(m.role),
-        parts: m.data.parts ?? []
-      }))
+    const history: CherryUIMessage[] = omitEmptyPausedTurns(
+      temporaryChatService.listMessages(req.topicId, contextSettings.maxMessages)
+    ).map((m) => ({
+      id: m.id,
+      role: toContentRole(m.role),
+      parts: m.data.parts ?? []
+    }))
 
     const messageId = uuidv7()
     const listeners: StreamListener[] = [
@@ -139,7 +140,8 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(req.userMessageParts),
       reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
       serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
-      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {})
+      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
+      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)
