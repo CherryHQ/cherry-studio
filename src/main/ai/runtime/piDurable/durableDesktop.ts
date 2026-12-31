@@ -16,6 +16,7 @@ import {
   upstreamBodyLimit
 } from '@main/ai/messages/outboundMediaBudget'
 import { findShownFileTasksPlan } from '@main/ai/messages/shownFileTasksPlan'
+import { noteFileTasksCall } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { namesFileTasksScript } from '@main/ai/toolApproval/commandPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
@@ -478,6 +479,7 @@ export async function prepareDurableDesktop(
         builtinRole: agent.configuration?.builtin_role,
         ...(assistantPlugins
           ? {
+              onFileTasksCall: (toolCallId: string) => noteFileTasksCall(input.sessionId, toolCallId),
               fileTasks: {
                 scriptPath: path.join(assistantPlugins, 'skills/cherry-file-tasks/scripts/file-tasks.mjs'),
                 agentDataPath,

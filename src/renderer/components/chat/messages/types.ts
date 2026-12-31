@@ -261,6 +261,8 @@ export interface MessageListItem {
   stats?: MessageStats
   delivery?: AgentSessionDelivery
   wakeupKind?: 'mcp-task' | 'mcp-events'
+  /** A preset line of the new-user guide, which no run produced. */
+  isGuideLine?: boolean
   /** A forked copy of a task run's report, which has no delivery. */
   scheduledRunReport?: AgentSessionScheduledRun
   waitingForModel?: boolean

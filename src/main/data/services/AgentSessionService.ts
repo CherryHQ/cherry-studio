@@ -53,6 +53,7 @@ import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/Agent
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { groupService } from '@data/services/GroupService'
 import { modelService } from '@data/services/ModelService'
+import { endNewUserGuideTx } from '@data/services/newUserGuideProgress'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
@@ -1826,7 +1827,10 @@ export class AgentSessionService {
     }
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
-    if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
+    if (reassigned) {
+      agentTaskConversationService.unbindSessionsTx(tx, [id])
+      endNewUserGuideTx(tx, [id])
+    }
     const preserveUpdatedAt =
       options?.preserveUpdatedAt ||
       (Object.keys(patch).length === 1 &&
@@ -2051,7 +2055,14 @@ export class AgentSessionService {
     const [message] = tx
       .select({ id: agentSessionMessageTable.id })
       .from(agentSessionMessageTable)
-      .where(and(eq(agentSessionMessageTable.sessionId, sessionId), sql`${agentSessionMessageTable.role} != 'root'`))
+      .where(
+        and(
+          eq(agentSessionMessageTable.sessionId, sessionId),
+          sql`${agentSessionMessageTable.role} != 'root'`,
+          // Lines of the new-user guide do not make a conversation used.
+          sql`json_extract(${agentSessionMessageTable.data}, '$.guideLine') IS NULL`
+        )
+      )
       .limit(1)
       .all()
     if (message) {
@@ -2282,6 +2293,7 @@ export class AgentSessionService {
     const taskScheduleIds = this.getTaskScheduleIdsForSessionIdsTx(tx, trashedIds)
     // Restoring an archived conversation does not restore a binding; its task links stay.
     agentTaskConversationService.unbindSessionsTx(tx, trashedIds)
+    endNewUserGuideTx(tx, trashedIds)
     // One timestamp for every chunk: restoreTrashedWithAgentTx matches deletedAt exactly.
     const deletedAt = options.deletedAt ?? Date.now()
     for (const idChunk of chunk(trashedIds, SQLITE_INARRAY_CHUNK)) {
@@ -2747,6 +2759,7 @@ export class AgentSessionService {
     const sessionIds = rows.map((row) => row.session.id)
     const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
     const taskScheduleIds = this.getTaskScheduleIdsForSessionIdsTx(tx, sessionIds)
+    endNewUserGuideTx(tx, sessionIds)
     // Background run session deletion emits its own scoped notifyRunChange in deleteRunSession.
     const conversationIds = rows.filter((row) => row.session.type === 'conversation').map((row) => row.session.id)
     const touchedRunReports = this.linkedToRunsTx(tx, conversationIds)

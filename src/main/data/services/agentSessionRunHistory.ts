@@ -42,6 +42,7 @@ export type RunHistoryRow = Pick<
     nativePlaced?: unknown
     locallyHandled?: unknown
     importedHistory?: unknown
+    guideLine?: unknown
   }
   delivery: unknown
 }
@@ -119,7 +120,7 @@ function orderAgentSessionRuns<T extends HistoryRow>(
 const planIdentity: unique symbol = Symbol('agent-session-history-plan')
 
 export type RunHistoryBoundary = Readonly<
-  Pick<AgentSessionMessageRow, 'id' | 'role' | 'status' | 'contextId'> & { anchor: unknown }
+  Pick<AgentSessionMessageRow, 'id' | 'role' | 'status' | 'contextId'> & { anchor: unknown; guideLine?: true }
 >
 
 export type RunEditResolution =
@@ -151,7 +152,8 @@ function boundary(row: RunHistoryRow, checkpoints?: ReadonlyMap<string, unknown>
     role: row.role,
     status: row.status,
     contextId: row.contextId,
-    anchor: rowCheckpoint(row, checkpoints)
+    anchor: rowCheckpoint(row, checkpoints),
+    ...(row.data.guideLine ? { guideLine: true as const } : {})
   }
 }
 
@@ -177,13 +179,14 @@ class AgentSessionRunHistory {
       const predecessor =
         previous?.role === 'user' && previous.replyId ? (this.byId.get(previous.replyId) ?? previous) : previous
       if (row.role === 'user') {
-        const kind = row.delivery
-          ? 'invalid'
-          : this.unplaced.has(row.id)
-            ? 'unplaced'
-            : row.replyId && (firstInputs.has(row.replyId) || row.replyId === predecessor?.id)
-              ? 'steer'
-              : 'ready'
+        const kind =
+          row.delivery || row.data.guideLine
+            ? 'invalid'
+            : this.unplaced.has(row.id)
+              ? 'unplaced'
+              : row.replyId && (firstInputs.has(row.replyId) || row.replyId === predecessor?.id)
+                ? 'steer'
+                : 'ready'
         this.edits.set(
           row.id,
           kind === 'ready'

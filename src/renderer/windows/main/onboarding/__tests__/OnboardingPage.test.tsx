@@ -246,6 +246,7 @@ describe('OnboardingPage', () => {
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(LATEST_PRIVACY_POLICY_VERSION)
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(true)
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('ai.agent.guide.prepare')
   })
 
   it('waits for official resources to use the selected model before completing', async () => {
@@ -540,6 +541,7 @@ describe('OnboardingPage', () => {
       expect(MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')).toBe('skipped')
     )
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.policy_version')).toBe(LATEST_PRIVACY_POLICY_VERSION)
+    expect(cloudMocks.ipcRequest).not.toHaveBeenCalledWith('ai.agent.guide.prepare')
   })
 
   it('persists the privacy choice before leaving onboarding', async () => {
@@ -954,6 +956,39 @@ describe('OnboardingPage', () => {
 
     expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('cherry_cloud.login.cancel')
     expect(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherry_cloud' })).toBeEnabled()
+  })
+
+  it('prepares the new-user guide after Cherry Cloud sign-in and does not wait for it', async () => {
+    const modelId = `${CHERRY_CLOUD_PROVIDER_ID}::agent-model`
+    const order: string[] = []
+    cloudMocks.appEdition = 'cn'
+    cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
+      if (route === 'cherry_cloud.models.sync') {
+        return {
+          entitledModelIds: [modelId],
+          freeModelIds: [modelId],
+          availableModelIds: { agent: [modelId], general: [modelId] },
+          quotaExhaustedModelIds: []
+        }
+      }
+      if (route === 'ai.agent.guide.prepare') {
+        order.push(`guide after ${MockUsePreferenceUtils.getPreferenceValue('app.onboarding.provider_setup.status')}`)
+        throw new Error('The guide is not available')
+      }
+      throw new Error(`Unexpected IPC route: ${route}`)
+    })
+    dataApiMocks.get.mockImplementation(async () => ({
+      items: [{ id: 'assistant-agent', model: null, configuration: { builtin_role: 'assistant' } }],
+      total: 1
+    }))
+    dataApiMocks.patch.mockImplementation(async () => void order.push('model'))
+    renderAssignedCherryAI()
+
+    await waitFor(() => expect(cloudMocks.statusListener).toBeDefined())
+    act(() => cloudMocks.statusListener?.({ phase: 'signed-in', accountId: 'account-1', displayName: 'Alice' }))
+
+    await waitFor(() => expect(order).toEqual(['model', 'guide after skipped']))
   })
 
   it('selects the first available Cherry Cloud Agent model and completes onboarding', async () => {

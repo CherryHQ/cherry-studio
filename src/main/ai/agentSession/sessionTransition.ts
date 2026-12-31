@@ -8,7 +8,11 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionPath, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import {
+  followsOnlyGuideLinesTx,
+  readAgentSessionPath,
+  getAgentSessionHead
+} from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { providerService } from '@data/services/ProviderService'
@@ -232,6 +236,7 @@ export async function previewSessionTransition(
   if (plan.kind === 'reuse' && (!lastCommittedAgent?.id || lastCommittedAgent.id === agent.id)) {
     return { kind: 'none' }
   }
+  if (followsOnlyGuideLinesTx(db, sessionId, head)) return { kind: 'none' }
 
   const kind: AgentSessionTransitionPreview['kind'] =
     plan.kind === 'resume_with_delta' ? 'delta' : plan.kind === 'create_fresh' ? 'full' : 'native_reuse'
@@ -257,17 +262,21 @@ function hasImportedToolHistoryTx(db: DbOrTx, sessionId: string, preTurnHead: st
     )
 }
 
+type TurnHandoverInput = {
+  sessionId: string
+  userMessageId: string
+  agent: AgentEntity
+  target: TargetAgentRuntime
+  admittedContextId?: string
+}
+
 /** Decide the single authoritative history injection directive and timeline handoff divider for an admitted turn. */
-export function resolveTurnHandover(
-  db: DbOrTx,
-  input: {
-    sessionId: string
-    userMessageId: string
-    agent: AgentEntity
-    target: TargetAgentRuntime
-    admittedContextId?: string
-  }
-): TurnHandoverPlan {
+export function resolveTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {
+  const { handoff, ...plan } = planTurnHandover(db, input)
+  return handoff && !followsOnlyGuideLinesTx(db, input.sessionId, input.userMessageId) ? { ...plan, handoff } : plan
+}
+
+function planTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {
   const userRow = db
     .select({
       parentId: agentSessionMessageTable.parentId,

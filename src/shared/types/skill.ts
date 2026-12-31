@@ -219,6 +219,8 @@ export interface LocalSkill {
   name: string
   description?: string
   filename: string
+  /** Set when the skill ships with the built-in Agent of this role instead of being installed. */
+  builtinRole?: string
 }
 
 export interface SystemSkillPlacement {

@@ -160,6 +160,7 @@ import {
   type AgentComposerDraftCacheKey,
   appendAgentDraft,
   appendConversationDraft,
+  findUsableSkill,
   getAgentDraftCacheKey,
   getAgentDraftTokens,
   getCachedSkillTokens,
@@ -1121,6 +1122,7 @@ const AgentComposerInner = ({
     () => new Map(availableSkills.map((skill) => [skill.filename, skill])),
     [availableSkills]
   )
+  const builtinRole = agent?.configuration?.builtin_role
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
@@ -1464,7 +1466,7 @@ const AgentComposerInner = ({
     const draft = { text, tokens: draftTokens }
     const validatedDraft = excludeComposerDraftTokens(draft, (token) => {
       if (token.kind !== 'skill' || isComposerSkillCommandToken(token)) return false
-      return !skillByFilename.has(getSkillFromCachedToken(token).filename)
+      return !findUsableSkill(token, skillByFilename, builtinRole)
     })
     if (validatedDraft !== draft) {
       actionsRef.current.replaceDraft(validatedDraft)
@@ -1473,7 +1475,7 @@ const AgentComposerInner = ({
     if (!temporaryDraft) publishDraft(validatedDraft, false)
     setSelectedSkills(
       getCachedSkillTokens(validatedDraft.tokens).flatMap((token) => {
-        const skill = skillByFilename.get(getSkillFromCachedToken(token).filename)
+        const skill = findUsableSkill(token, skillByFilename, builtinRole)
         return skill ? [skill] : []
       })
     )
@@ -1488,6 +1490,7 @@ const AgentComposerInner = ({
     temporaryDraft,
     shouldValidateSkills,
     skillByFilename,
+    builtinRole,
     supportsCherrySkills,
     text
   ])
@@ -1716,7 +1719,7 @@ const AgentComposerInner = ({
     hiddenDraft: queuedEdit && draftPersistenceEnabled ? ordinaryDraft : undefined,
     topicId: sessionTopicId,
     enabled: !launchOptions?.editing,
-    replaceDraft: (nextText) => {
+    replaceDraft: ({ text: nextText, tokens: nextTokens }) => {
       cancelGeneratedText()
       releaseFollowupEditRef.current()
       resetHistoryIndex()
@@ -1725,7 +1728,7 @@ const AgentComposerInner = ({
         if (queuedEdit && composerDraftService.read(draftCacheKey) !== revision) return
         const nextDraft = {
           text: nextText,
-          tokens: [],
+          tokens: nextTokens,
           files: [],
           knowledgeBaseIds: [],
           commandIntent: commandIntentFor(nextText),
@@ -1736,10 +1739,10 @@ const AgentComposerInner = ({
         applyOrdinaryDraft(restoreAgentDraft(nextDraft, { workspaceKey, agentId }))
         return
       }
-      actionsRef.current.replaceDraft({ text: nextText, tokens: [] })
-      handleDocumentChange({ text: nextText, tokens: [] })
+      actionsRef.current.replaceDraft({ text: nextText, tokens: nextTokens })
+      handleDocumentChange({ text: nextText, tokens: nextTokens })
       setFiles([])
-      setSelectedSkills([])
+      setSelectedSkills(getCachedSkillTokens(nextTokens).map(getSkillFromCachedToken))
       resetKnowledgeBaseDraftScope([])
       setSelectedKnowledgeBases([])
       setShouldValidateSkills(false)

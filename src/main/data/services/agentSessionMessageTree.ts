@@ -760,6 +760,32 @@ export function walkAgentSessionPathOrderChunk(
   return { rows, reachedEnd }
 }
 
+/**
+ * Whether lines of the new-user guide are all that was answered up to `head`. The model receives them as
+ * history, but no other context is handed over, so the timeline says nothing about a handoff. A first send
+ * that failed and is tried again changes nothing about that. Stops at the newest real reply and reads no parts.
+ */
+export function followsOnlyGuideLinesTx(db: DbOrTx, sessionId: string, head: string): boolean {
+  const guideLines = db.all(sql`
+    WITH RECURSIVE path(id, parent_id, is_reply, is_guide_line) AS (
+      SELECT id, parent_id,
+        role = 'assistant' AND status IN ('success', 'paused') AND json_extract(data, '$.guideLine') IS NULL,
+        json_extract(data, '$.guideLine') IS NOT NULL
+      FROM agent_session_message
+      WHERE session_id = ${sessionId} AND id = ${head} AND json_extract(data, '$.stagedFollowup') IS NULL
+      UNION
+      SELECT m.id, m.parent_id,
+        m.role = 'assistant' AND m.status IN ('success', 'paused') AND json_extract(m.data, '$.guideLine') IS NULL,
+        json_extract(m.data, '$.guideLine') IS NOT NULL
+      FROM path
+      JOIN agent_session_message m ON m.session_id = ${sessionId} AND m.id = path.parent_id
+      WHERE NOT path.is_reply
+    )
+    SELECT id FROM path WHERE is_guide_line LIMIT 1
+  `)
+  return guideLines.length > 0
+}
+
 /** Checks whether `targetId` lies on `head`'s non-staged path within `maxSteps` parent hops. */
 export function isAncestorOnAgentSessionPath(
   db: DbOrTx,

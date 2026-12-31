@@ -22,7 +22,8 @@ import AgentChat from '../AgentChat'
 
 const partsByMessageIdMock = vi.hoisted(() => ({
   value: {} as Record<string, unknown[]>,
-  isLoading: false
+  isLoading: false,
+  areGuideLines: false
 }))
 const topicStreamStatusMock = vi.hoisted(() => ({
   isPending: false
@@ -261,7 +262,11 @@ vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
       id,
       role: 'assistant',
       parts,
-      metadata: { createdAt: '2026-01-01T00:00:00.000Z', status: 'pending' }
+      metadata: {
+        createdAt: '2026-01-01T00:00:00.000Z',
+        status: 'pending',
+        ...(partsByMessageIdMock.areGuideLines && { guideLine: true })
+      }
     })),
     isLoading: partsByMessageIdMock.isLoading,
     hasOlder: false,
@@ -446,6 +451,7 @@ describe('AgentChat settings panel', () => {
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     partsByMessageIdMock.isLoading = false
+    partsByMessageIdMock.areGuideLines = false
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
     activeAgentMock.isLoading = false
@@ -777,6 +783,17 @@ describe('AgentChat settings panel', () => {
     expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
   })
 
+  it('keeps selection local while the new-user guide has only said its own lines', async () => {
+    partsByMessageIdMock.value = { greeting: [{ type: 'text', text: 'Hi' }] }
+    partsByMessageIdMock.areGuideLines = true
+    renderAgentChat()
+
+    await act(() => agentComposerPropsMock.last.onModelSelect({ id: 'provider::model-2', name: 'Model 2' }))
+
+    expect(updateSessionMock.updateSession).toHaveBeenCalled()
+    expect(updateAgentMock.updateAgent).not.toHaveBeenCalled()
+  })
+
   it('switches the session and default model directly without confirmation even when the session has messages', async () => {
     partsByMessageIdMock.value = {
       'message-1': [{ type: 'text', text: 'hello' }]
@@ -949,6 +966,7 @@ describe('AgentChat workspace environment', () => {
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     partsByMessageIdMock.isLoading = false
+    partsByMessageIdMock.areGuideLines = false
     topicStreamStatusMock.isPending = false
     activeAgentMock.value = { id: 'agent-1', model: 'provider::model-1' }
     activeAgentMock.isLoading = false

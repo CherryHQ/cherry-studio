@@ -262,6 +262,11 @@ function finalizeFileMap(map: Map<string, MutableFileAccumulator>): {
   return { partial, files, fileHunks, totalAdditions, totalDeletions }
 }
 
+// Plans and rows that the `cherry-file-tasks` skill hands to its script are not changes to the user's files.
+// The script names them itself, below the data directory of the Agent that wrote them.
+const FILE_TASKS_REQUEST = /\/Agents\/[^/]+\/file-tasks\/requests\/[0-9a-f]{8}\.json$/
+const isFileTasksRequest = (filePath: string) => FILE_TASKS_REQUEST.test(filePath.replaceAll('\\', '/'))
+
 type ProjectedStep = AgentFileEditStep & { edit: object; output: unknown }
 
 // Immutable row identity invalidates replaced and paged parts.
@@ -280,7 +285,7 @@ function projectTurn(turnId: string, parts: readonly CherryMessagePart[], worksp
     if (!view || isToolCallError(view) || view.execution.phase !== 'done') continue
 
     const payloads = projectFileEdits(view.canonical, view.identity.displayName || view.identity.wireName, view.input)
-    if (payloads.length === 0) continue
+    if (payloads.every(({ filePath }) => isFileTasksRequest(filePath))) continue
 
     const toolMap = new Map<string, MutableFileAccumulator>()
     for (let payloadIdx = 0; payloadIdx < payloads.length; payloadIdx++) {
