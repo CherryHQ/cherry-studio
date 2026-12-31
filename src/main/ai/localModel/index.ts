@@ -9,7 +9,11 @@ export { OcrInferenceService } from './capabilities/ocr/OcrInferenceService'
 export type { OcrLine, OcrRecognizeSource } from './capabilities/ocr/protocol'
 export { RedactionInferenceService } from './capabilities/redaction/RedactionInferenceService'
 export { mapNerLabelToRedactionCategory } from './capabilities/redaction/bioDecoder'
-export type { RedactionNerEntity } from './capabilities/redaction/protocol'
+export {
+  REDACTION_MAX_INPUT_CHARS,
+  type RedactionDetectResult,
+  type RedactionNerEntity
+} from './capabilities/redaction/protocol'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'
 export { resolveDownloadSourcePreference } from './acquisition/modelSource'
 export { LocalModelService } from './LocalModelService'

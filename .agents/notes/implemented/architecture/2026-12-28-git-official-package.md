@@ -6,6 +6,8 @@ English | [中文](2026-12-28-git-official-package.zh.md)
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) replaces the development SDK floor. Git still owns repository operations and worktree retention.
 
+The [retired built-in migration decision](2026-12-31-retired-builtin-official-migration.md) automatically downloads, verifies, installs and enables `cherry.git` on startup for profiles upgrading from `v2.2.12` with `builtin.vcs` enabled, while keeping manual Discover installation for all other profiles.
+
 ## Problem
 
 A fix to the built-in Git provider needed a desktop release. Moving the server alone would leave a clone form and branch picker pointing at an absent provider. Removing both registrations would also strand the controls for reviewing an Agent turn and managing existing worktrees.
@@ -46,6 +48,10 @@ flowchart TD
   Disabled -->|Enable and validate| Active[Publish server and controls]
   Active --> Pick[Select a branch in the session]
   Pick --> RPC[Call the owning provider]
+  Active --> Row[Git comparison and actions]
+  Row -->|Review| Diff[Native comparison]
+  Row -->|Commit| Draft[Editable message from quick model or user]
+  Draft -->|Confirm local revision| RPC
   RPC --> Refresh[Refresh branch and changes]
   Active -->|Disable| Disabled
   Active -->|Uninstall| Idle
@@ -68,9 +74,11 @@ Keeping the built-in as a fallback leaves two sources of commands and couples fi
 
 [Git](../../../../plugins/vcs/plugin.json) ships as `cherry.git` in the server-only `@cherrystudio/official-git` archive. Reuse the [distribution contract](2026-12-18-official-plugin-distribution-and-server.md) and [host publication](2026-12-28-plugin-host-extensions.md). Host SDK 1.0.0 includes version control slots. Preserve the existing [Git operations](../feature/2026-12-03-git-github-plugins.md) and [shared diff surface](2026-12-15-host-diff-surface.md).
 
-The [package](../../../../plugins/vcs/src/server/surfaces.ts) declares controls, IDs, order, labels and visibility. Its Server [chooses branch and worktree options](../../../../plugins/vcs/src/server/controls.ts), [checks and runs operations](../../../../plugins/vcs/src/server/actions.ts) and [owns diff scopes](../../../../plugins/vcs/src/server/diffScopes.ts). The [host](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) binds the published subset to native controls using the [shared contract](../../../../packages/protocol/src/domain/versionControl.ts). The overview and file list share one status query per workspace. Each renders the published actions and returns the selected ID with the original target. Git checks the target again before writing and distinguishes a completed local revision from a failed push. Only the declared events invalidate these views. It never imports Git code or constructs Git commands or scope IDs.
+The [package](../../../../plugins/vcs/src/server/surfaces.ts) declares controls, order and visibility. Its Server [chooses branch and worktree options](../../../../plugins/vcs/src/server/controls.ts), [checks and runs operations](../../../../plugins/vcs/src/server/actions.ts) and [owns diff scopes](../../../../plugins/vcs/src/server/diffScopes.ts). The [host](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) provides native branch selection, cloning, settings and diff controls through the [shared contract](../../../../packages/protocol/src/domain/versionControl.ts).
 
 ## Compatibility and migration
+
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) combines the former changes section and quick actions in [one Git-owned row](../../../../plugins/vcs/src/server/changesSummary.tsx). The comparison base and totals match the native diff viewer. Choosing a commit action asks the quick model for a draft using only relative paths, change types and line counts for local edits. Git rechecks the checkout on confirmation and commits all local changes. A failed push preserves the revision for a push-only retry. Installation, worktree ownership and other placements keep their contracts.
 
 This decision retires the built-in Git exception and the proposed `builtin.vcs.git` rename. [Migration 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns only `builtin.vcs` environments with the `worktree` provisioner to `cherry.git`. Conflicting ownership at either ID blocks reassignment. Environment IDs, paths, state, session links, storage roots and private data stay intact. [Pending fork journals](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts) use the same ownership checks for recovery. Activation retries a deferred rollback against the current provider after validating the stored state and directory identity. Users install and enable Git explicitly. No old toggle or shortcut authorizes a new package.
 

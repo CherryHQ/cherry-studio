@@ -6,6 +6,7 @@ import {
   type ServerPluginContext,
   type SurfaceScope
 } from '@cherrystudio/plugin-sdk/server'
+import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs/contract'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import en from '../../locales/en-us.json'
@@ -107,6 +108,9 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   expect(summary.badge?.content?.elements).toContainEqual(
     expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: '#42' }) })
   )
+  expect(summary.badge?.content?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } }
+  ])
   const button = summary.summary?.elements.find((node) => node.type === 'Button')
   expect(button?.props).toMatchObject({ actionRef: summary.actions[0].ref })
   expect(summary.actions[0].target).toEqual(selected)
@@ -121,16 +125,107 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
     expect.objectContaining({ text: '#42' }),
     expect.objectContaining({ text: en['pr.checks.state.failure'] })
   ])
-  expect(summary.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
+  expect(summary.summary?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } },
+    { props: { name: 'error', tone: 'error' } }
+  ])
   pass()
   const next = await surfaces.read({ ...scope, locale: 'zh-cn' }, signal)
   expect(next.badge?.tone).toBe('success')
-  expect(next.actions[0]).toEqual(summary.actions[0])
+  expect(next.badge?.content?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
+    { props: { symbol: 'pull-request', tone: 'success' } }
+  ])
+  expect(next.actions[0]).toEqual({
+    ...summary.actions[0],
+    tab: { ...summary.actions[0].tab, label: '#42 · ' + zh['inbox.state_filter.OPEN'] }
+  })
   expect(next.header).toBeUndefined()
   expect(next.summary?.elements).toContainEqual(
     expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: zh['pr.checks.state.success'] }) })
   )
 })
+
+it('opens the PR list when multiple reviews share a badge and keeps single-PR badges opening detail', async () => {
+  const { bound, surfaces, getRepoPullRequestDetail, detail } = fixture()
+  const single = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true,
+    supportsBadgeSummary: true
+  })
+  expect(single.badge?.opensSummary).toBeUndefined()
+  expect(single.actions.find(({ ref }) => ref === single.badge?.actionRef)).toMatchObject({
+    route: 'detail',
+    target: selected
+  })
+
+  bound.mockResolvedValue([{ ...repo, number: 41 }])
+  getRepoPullRequestDetail.mockResolvedValue({ ...detail, number: 41 })
+  const multi = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true,
+    supportsBadgeSummary: true
+  })
+  expect(multi.badge?.label).toBe('#42 · 2 checks failed · +1')
+  expect(multi.badge?.content?.elements.filter((node) => node.type === 'Text').map((node) => node.props.text)).toEqual([
+    '#42',
+    '+1'
+  ])
+  expect(multi.badge?.opensSummary).toBe(true)
+  expect(multi.badge?.actionRef).toBeUndefined()
+
+  // Older hosts without supportsBadgeSummary still receive the primary detail action.
+  const fallback = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true
+  })
+  expect(fallback.badge?.opensSummary).toBeUndefined()
+  expect(fallback.actions.find(({ ref }) => ref === fallback.badge?.actionRef)).toMatchObject({
+    route: 'detail',
+    target: selected
+  })
+  expect((await surfaces.read(scope, signal)).badge).not.toHaveProperty('actionRef')
+  expect((await surfaces.read(scope, signal)).badge).not.toHaveProperty('opensSummary')
+})
+
+it.each([
+  [{ mergeStateStatus: 'BLOCKED' }, '进行中', 'pull-request', 'success'],
+  [{ mergeStateStatus: 'DIRTY' }, '存在冲突', 'pull-request', 'error'],
+  [{ mergeable: 'CONFLICTING' }, '存在冲突', 'pull-request', 'error'],
+  [{ isInMergeQueue: true }, '排队中', 'pull-request', 'warning'],
+  [{ isDraft: true, mergeable: 'CONFLICTING' }, '草稿', 'git-pull-request-draft', 'muted'],
+  [{ state: 'CLOSED', isDraft: true }, '已关闭', 'git-pull-request-closed', 'error'],
+  [{ state: 'MERGED', isInMergeQueue: true }, '已合并', 'git-merge', 'done']
+] as const)(
+  'shows %j consistently in the badge and selected page tab independently of checks',
+  async (overrides, state, symbol, tone) => {
+    const { surfaces, bound, detail } = fixture(null)
+    bound.mockResolvedValue([{ ...repo, number: 42 }])
+    Object.assign(detail, { state: 'OPEN', isDraft: false, checks: [{ normalizedState: 'PENDING' }], ...overrides })
+    const current = { ...scope, locale: 'zh-cn' }
+    const reading = await surfaces.read(current, signal, {
+      signal,
+      changed: vi.fn(),
+      demand: ['badge'],
+      supportsBadgeAction: true
+    })
+    expect(reading.badge?.icon).toEqual({ symbol, tone })
+    expect(reading.badge?.label).toContain(zh['pr.checks.state.pending'])
+    expect(reading.badge?.content?.elements.filter((node) => node.type === 'Icon')).toHaveLength(0)
+    const detailActions = reading.actions.filter((item) => item.route === 'detail')
+    expect(detailActions).toHaveLength(1)
+    expect(detailActions[0]).toMatchObject({
+      ref: reading.badge?.actionRef,
+      tab: { label: '#42 · ' + state, icon: { symbol, tone } }
+    })
+  }
+)
+
 it('offers creation on an empty branch without treating a saved review as the current PR', async () => {
   const { workspace, bound, surfaces } = fixture(null)
   bound.mockResolvedValue([{ ...repo, number: 42 }])
@@ -275,7 +370,12 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
     tone: 'error',
     label: '#42 · ' + en['details.pr.checks_failed'].replace('{{count}}', '1')
   })
-  expect(reading.summary?.elements.find((node) => node.type === 'Icon')?.props).toMatchObject({ tone: 'error' })
+  expect(reading.summary?.elements).toContainEqual(
+    expect.objectContaining({
+      type: 'Icon',
+      props: expect.objectContaining({ name: 'error', tone: 'error' })
+    })
+  )
   expect(reading.summary?.elements.find((node) => node.type === 'Button')?.props.label).toContain(
     en['pr.checks.state.failure']
   )
@@ -527,6 +627,81 @@ it('uses the manifest Worker ID as the summary contribution ID', async () => {
   } finally {
     vi.doUnmock('../../../plugin.json')
     vi.resetModules()
+  }
+})
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+it('only loads avatars returned to this page and shares duplicate requests without forwarding credentials', async () => {
+  const { adapter, surfaces, detail } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const pages = githubPages(surfaces, {}, adapter, ctx)
+  const request = { route: 'detail', scope, target: selected, locale: 'en-us' }
+  const avatar = 'https://avatars.githubusercontent.com/u/42?v=4'
+  const unknown = 'https://avatars.githubusercontent.com/u/73'
+  const other = 'https://avatars.githubusercontent.com.example.com/u/42'
+  const untrusted = 'https://other.example.com/avatar.png'
+  Object.assign(detail, {
+    authorAvatarUrl: avatar,
+    reviews: [{ authorAvatarUrl: other }, { authorAvatarUrl: untrusted }]
+  })
+  const model = await pages.readPage(request, signal)
+  const load = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () => new Response(Buffer.from(png, 'base64'), { headers: { 'content-type': 'image/png' } })
+    )
+  try {
+    const read = (urls: string[]) => pages.queryPage(request, model, { method: 'avatar.read', input: { urls } }, signal)
+    const image = 'data:image/png;base64,' + png
+    await expect(read([avatar, unknown, other, untrusted])).resolves.toEqual([image, null, null, null])
+    await expect(read([avatar])).resolves.toEqual([image])
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(String(load.mock.calls[0][0])).toMatch(/^https:\/\/avatars\.githubusercontent\.com\/u\/42\?/)
+    expect(load.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' })
+    await expect(read(Array(33).fill(avatar))).rejects.toThrow()
+  } finally {
+    load.mockRestore()
+    server.query.clear()
+  }
+})
+
+it('keeps enterprise avatars scoped to the selected host and isolates failed, oversized and non-image responses', async () => {
+  const { adapter, surfaces, detail, auth } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const pages = githubPages(surfaces, {}, adapter, ctx)
+  const host = 'git.example.org'
+  const target = { ...selected, host, account: host + '::alice' }
+  const request = { route: 'detail', scope, target, locale: 'en-us' }
+  const urls = [
+    'https://git.example.org/avatars/u/42',
+    'https://avatars.git.example.org/u/43',
+    'https://git.example.org/avatars/u/44',
+    'https://git.example.org/avatars/u/45',
+    'https://git.example.org/settings',
+    'https://alice@git.example.org/avatars/u/46',
+    'https://another.example.org/avatars/u/47',
+    'http://git.example.org/avatars/u/48'
+  ]
+  auth.host = host
+  Object.assign(detail, { host, reviews: urls.map((authorAvatarUrl) => ({ authorAvatarUrl })) })
+  const model = await pages.readPage(request, signal)
+  const headers = { 'content-type': 'image/png' }
+  const load = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (String(url) === urls[1]) throw new Error('Offline')
+    if (String(url) === urls[2]) return new Response(new Uint8Array(128 * 1024 + 1), { headers })
+    if (String(url) === urls[3]) return new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } })
+    return new Response(Buffer.from(png, 'base64'), { headers })
+  })
+  try {
+    const result = await pages.queryPage(request, model, { method: 'avatar.read', input: { urls } }, signal)
+    expect(result).toEqual(['data:image/png;base64,' + png, null, null, null, null, null, null, null])
+    expect(load.mock.calls.map(([url]) => String(url))).toEqual(urls.slice(0, 4))
+  } finally {
+    load.mockRestore()
+    server.query.clear()
   }
 })
 
@@ -860,4 +1035,28 @@ it.each(['inbox', 'issues'])('allows only the CLI setup link while signed out on
   expect(action.preview).toBe('https://cli.github.com/')
   if (action.kind !== 'command') throw new Error('Expected confirmation')
   await expect(action.run(signal)).resolves.toMatchObject({ window: { kind: 'link', url: action.preview } })
+})
+
+it('refreshes workspace surfaces on manual target branch changes but ignores inferred hints to avoid loops', () => {
+  const { surfaces } = fixture()
+  const view = { scope }
+  const matchEvent = (payload: VcsTargetBranchChangedPayload) =>
+    surfaces.shouldRefresh!(view, (event, predicate) => {
+      if (event !== vcsTargetBranchChangedEvent) return false
+      return predicate ? predicate(payload as never) : true
+    })
+
+  const basePayload: VcsTargetBranchChangedPayload = {
+    workspacePath: '/repo',
+    sessionId: 's',
+    target: {
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin'
+    }
+  }
+  expect(matchEvent({ ...basePayload, source: 'manual' })).toBe(true)
+  expect(matchEvent(basePayload)).toBe(true)
+  expect(matchEvent({ ...basePayload, source: 'inferred' })).toBe(false)
 })

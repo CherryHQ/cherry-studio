@@ -7,6 +7,7 @@ import { convertToModelMessages, generateText, streamText } from 'ai'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type OpenAI from '@cherrystudio/openai'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import {
   OpenAiResponsesMessageConverter,
@@ -1031,6 +1032,34 @@ describe('OpenAiResponsesMessageConverter.toAiSdkTools blank names', () => {
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     }
   )
+
+  it.each([
+    { namespace: 'mcp__company_github_enterprise', name: 'list_pull_request_review_comments' },
+    { namespace: 'mcp__company.github', name: 'list_issues' },
+    { name: 'mcp__company_github_enterprise__list_pull_request_review_comments' }
+  ])('uses one Chat-compatible name for $name and restores the caller identity', (identity) => {
+    const converter = new OpenAiResponsesMessageConverter(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const fn = { type: 'function' as const, name: identity.name, parameters: null, strict: false }
+    const request = params({
+      tools: ['namespace' in identity ? ({ type: 'namespace', name: identity.namespace, tools: [fn] } as never) : fn],
+      input: [{ type: 'function_call', ...identity, call_id: 'call_1', arguments: '{}' }],
+      tool_choice: { type: 'function', ...identity }
+    })
+    const [wireName] = Object.keys(converter.toAiSdkTools(request) ?? {})
+    expect(wireName).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
+    expect(converter.extractStreamOptions(request).toolChoice).toEqual({ type: 'tool', toolName: wireName })
+    const allowed = converter.extractStreamOptions({
+      ...request,
+      tool_choice: { type: 'allowed_tools', mode: 'auto', tools: [{ type: 'function', ...identity }] }
+    })
+    expect(allowed.activeTools).toEqual([wireName])
+    expect(converter.toUIMessages(request)[0].parts[0]).toMatchObject({ toolName: wireName })
+    expect(converter.resolveClientToolCall(wireName)).toEqual(identity)
+    const native = new OpenAiResponsesMessageConverter(ENDPOINT_TYPE.OPENAI_RESPONSES)
+    expect(Object.keys(native.toAiSdkTools(request) ?? {})).toEqual([
+      'namespace' in identity ? `${identity.namespace}__${identity.name}` : identity.name
+    ])
+  })
 
   it('flattens Responses namespace tools, avoids collisions, and maps namespaced history round-trip', () => {
     const schema = { type: 'object' as const, properties: { code: { type: 'string' } }, required: ['code'] }

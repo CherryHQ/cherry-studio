@@ -127,97 +127,96 @@ export function SkillsSettings() {
             resourceType="skill"
             variant="settings"
             title={t('settings.skills.title')}
-            description={t('settings.skills.description')}
             headerActions={
-              extensionsCtx ? undefined : (
-                <Dialog>
-                  <DialogTrigger asChild>
+              <>
+                {!extensionsCtx && (
+                  <Dialog>
+                    <DialogTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="size-8 text-muted-foreground"
+                        aria-label={t('settings.skills.settings.title')}>
+                        <Settings className="size-3.5" aria-hidden />
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent
+                      size="lg"
+                      closeLabel={t('common.close')}
+                      className="flex max-h-[80dvh] flex-col gap-0 p-0">
+                      <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-start">
+                        <DialogTitle>{t('settings.skills.settings.title')}</DialogTitle>
+                        <DialogDescription className="sr-only">
+                          {t('settings.skills.externalExportSummary')}
+                        </DialogDescription>
+                      </DialogHeader>
+                      <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
+                        <SettingRow className="flex-nowrap gap-4">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1">
+                              <SettingRowTitle id="external-export-label" className="font-medium">
+                                {t('settings.skills.externalExportLabel')}
+                              </SettingRowTitle>
+                              <Popover>
+                                <PopoverTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="text-muted-foreground"
+                                    aria-label={t('common.help')}>
+                                    <Info size={16} aria-hidden />
+                                  </Button>
+                                </PopoverTrigger>
+                                <PopoverContent
+                                  align="start"
+                                  collisionPadding={16}
+                                  className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-y-auto text-xs leading-relaxed">
+                                  {t('settings.skills.externalExportDescription')}
+                                </PopoverContent>
+                              </Popover>
+                            </div>
+                            <SettingDescription id="external-export-path" className="mt-1 font-mono">
+                              ~/.agents/skills
+                            </SettingDescription>
+                          </div>
+                          <Switch
+                            checked={exportEnabled}
+                            disabled={saving}
+                            aria-labelledby="external-export-label"
+                            aria-describedby="external-export-path"
+                            onCheckedChange={(next) => void changeExport(next)}
+                          />
+                        </SettingRow>
+                      </ScrollArea>
+                      <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
+                        <DialogClose asChild>
+                          <Button size="sm">{t('settings.skills.settings.done')}</Button>
+                        </DialogClose>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                )}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="size-8 text-muted-foreground"
-                      aria-label={t('settings.skills.settings.title')}>
-                      <Settings className="size-3.5" aria-hidden />
+                      aria-label={t('settings.skills.filterLabel')}
+                      className={cn('size-8 shrink-0', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
+                      <Filter className="size-3.25" aria-hidden />
                     </Button>
-                  </DialogTrigger>
-                  <DialogContent
-                    size="lg"
-                    closeLabel={t('common.close')}
-                    className="flex max-h-[80dvh] flex-col gap-0 p-0">
-                    <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-start">
-                      <DialogTitle>{t('settings.skills.settings.title')}</DialogTitle>
-                      <DialogDescription className="sr-only">
-                        {t('settings.skills.externalExportSummary')}
-                      </DialogDescription>
-                    </DialogHeader>
-                    <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'p-6' }}>
-                      <SettingRow className="flex-nowrap gap-4">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1">
-                            <SettingRowTitle id="external-export-label" className="font-medium">
-                              {t('settings.skills.externalExportLabel')}
-                            </SettingRowTitle>
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  className="text-muted-foreground"
-                                  aria-label={t('common.help')}>
-                                  <Info size={16} aria-hidden />
-                                </Button>
-                              </PopoverTrigger>
-                              <PopoverContent
-                                align="start"
-                                collisionPadding={16}
-                                className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-y-auto text-xs leading-relaxed">
-                                {t('settings.skills.externalExportDescription')}
-                              </PopoverContent>
-                            </Popover>
-                          </div>
-                          <SettingDescription id="external-export-path" className="mt-1 font-mono">
-                            ~/.agents/skills
-                          </SettingDescription>
-                        </div>
-                        <Switch
-                          checked={exportEnabled}
-                          disabled={saving}
-                          aria-labelledby="external-export-label"
-                          aria-describedby="external-export-path"
-                          onCheckedChange={(next) => void changeExport(next)}
-                        />
-                      </SettingRow>
-                    </ScrollArea>
-                    <DialogFooter className="shrink-0 border-t border-border-subtle px-6 py-4">
-                      <DialogClose asChild>
-                        <Button size="sm">{t('settings.skills.settings.done')}</Button>
-                      </DialogClose>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-              )
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-44">
+                    <DropdownMenuCheckboxItem checked={enabledOnly} onCheckedChange={setEnabledOnly}>
+                      {enabledOnlyLabel}
+                    </DropdownMenuCheckboxItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
             }
             addActions={extensionsCtx ? <ExtensionsAddMenu context="skills" /> : undefined}
-            toolbarLeading={
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t('settings.skills.filterLabel')}
-                    className={cn('size-8', enabledOnly ? 'text-primary' : 'text-muted-foreground')}>
-                    <Filter className="size-3.25" aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-44">
-                  <DropdownMenuCheckboxItem checked={enabledOnly} onCheckedChange={setEnabledOnly}>
-                    {enabledOnlyLabel}
-                  </DropdownMenuCheckboxItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            }
-            toolbarFooter={
-              <TabsList className="shrink-0" aria-label={t('settings.skills.title')}>
+            toolbarTabs={
+              <TabsList className="min-w-0 overflow-x-auto" aria-label={t('settings.skills.title')}>
                 <TabsTrigger value="all">{t('common.all')}</TabsTrigger>
                 <TabsTrigger value="marketplace">{t('settings.skills.tabs.marketplace')}</TabsTrigger>
                 <TabsTrigger value="system">{t('settings.skills.tabs.system')}</TabsTrigger>

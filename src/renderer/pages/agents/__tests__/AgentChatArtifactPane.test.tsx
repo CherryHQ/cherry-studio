@@ -532,7 +532,7 @@ vi.mock('@renderer/utils/agentSession', () => ({
 
 vi.mock('react-i18next', async (importOriginal) => {
   const translations: Record<string, string> = {
-    'agent.builtin.cherry_support.diagnostics.prepared': 'Cherry Support prepared an editable description.',
+    'agent.builtin.cherry_support.diagnostics.prepared': 'An editable description is ready.',
     'agent.builtin.cherry_support.diagnostics.review': 'Report a problem'
   }
   return {
@@ -1017,6 +1017,26 @@ describe('AgentChat artifact pane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'select missing agent' }))
 
     expect(onMissingAgentSelectionAgentChange).toHaveBeenCalledWith('agent-2')
+  })
+
+  it('replaces the selection composer with the page without Agents, but never an open session', async () => {
+    const noAgentsState = <div data-testid="no-agents" />
+    const { rerender } = renderAgentChat({ noAgentsState })
+    expect(screen.queryByTestId('no-agents')).not.toBeInTheDocument()
+
+    rerenderAgentChat(rerender, {
+      conversationBootstrap: createConversationBootstrap(null, false, 'none'),
+      missingAgentSelection: true,
+      noAgentsState
+    })
+    expect(screen.getByTestId('no-agents')).toBeInTheDocument()
+    expect(screen.queryByTestId('missing-agent-home-composer')).not.toBeInTheDocument()
+
+    rerenderAgentChat(rerender, {
+      conversationBootstrap: createConversationBootstrap(null, false, 'none'),
+      missingAgentSelection: true
+    })
+    expect(await screen.findByTestId('missing-agent-home-composer')).toBeInTheDocument()
   })
 
   it('keeps a recovered artifact capability closed until explicitly opened without replacing the viewport', () => {

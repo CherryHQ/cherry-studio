@@ -95,7 +95,7 @@ sequenceDiagram
 
 按交互归属选择展示方式。宿主在插槽中渲染紧凑值和 GenUI 文档。隔离 WebView 承载完整页面。两者使用相同范围内的业务事实。
 
-获准的插件还可以通过 [Web Worker](2026-12-27-plugin-slot-web-worker.md) 根据局部手势更新动态顶部操作或摘要。宿主仍负责插槽注册、渲染和动作校验。仅获准运行服务端或页面的插件没有启动 Worker 的权限。
+已验签且启用的官方插件还可以通过 [Web Worker](2026-12-27-plugin-slot-web-worker.md) 根据局部手势更新动态顶部操作或摘要。宿主仍负责插槽注册、渲染和动作校验。宿主只加载签名包中声明的 Worker 入口。
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,12 @@ flowchart TD
   Snapshot --> Header[GenUI header]
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
+  Badge -->|page only| Gate
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Snapshot -->|selected action tab| Tab[Host panel tab]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -121,9 +125,15 @@ flowchart TD
 
 **工作区。** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) 在同一窗口、同一次登录期间为每个仓库选项保留一个不透明令牌。编辑失败任务时，加载到后续页就能恢复原选择。更换主机或登录身份会让旧令牌失效，即使仓库名称相同也需要重新选择。提供方在预检和克隆时都使用已核实的主机。宿主按窗口和操作 ID 分发进度和取消请求。页面关闭后，已接收的任务仍由原所有者管理。
 
+**面板标签。** 插件可以在 `read` 返回的页面 `SurfaceAction` 上附带可选的 `tab` 标签文字和图标。宿主校验后会在选中时立即展示，并在后续表面刷新时同步更新（即使面板处于后台非激活状态）。在同一作用域和身份下重复激活相同已授权目标时，宿主复用原有选择令牌，保留页面内未提交草稿；发生全量重置时，同步清空激活与后台标签的元数据。GitHub 在标签中显示 PR 编号和状态，检查结果独立展示。
+
+**徽标导航。** [徽标契约](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge)允许插件为会话徽标绑定一个页面或面板摘要列表（`opensSummary`）。仅关联一个评审时，GitHub 直接打开该编号的 PR 详情；关联多个评审时，打开右侧面板的 PR 摘要列表（在不支持 `supportsBadgeSummary` 的旧宿主上回退为打开编号 PR）。激活徽标会选中它所属的会话。如果用户随后切换会话，迟到的响应不能在新会话中打开面板。
+
 **作者入口。** 徽标和固定入口使用声明的属性。插件用 [GenUI TSX](2026-12-27-gen-ui-composition.md) 编排动态顶部操作和摘要，宿主将可序列化节点映射到当前主题的 Cherry 组件。GitHub 插件根据当前分支选择查看或创建入口，独立列出会话关联的 PR。页面单独打包自己的脚本和 CSS。页面脚本不能成为插槽回调。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)把操作绑定到当前快照及显示它的插槽。服务端按已挂载插槽的需求并集读取。只有页面操作需要面板和选择令牌。命令和原生差异查看无需创建 WebView。
 
 首次交付时 GitHub 为内置插件。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial)省去内置注册，安装校验过的独立包。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。
 

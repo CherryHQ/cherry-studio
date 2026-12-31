@@ -6,6 +6,7 @@ import { normalizeGitHubHost } from './settings'
 
 export const inboxPageLimit = 20
 const capacity = {
+  avatar: 128,
   auth: 20,
   credential: 20,
   checkout: 30,

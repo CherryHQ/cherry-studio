@@ -35,6 +35,10 @@ export interface McpInteractionContext {
   model?: string
   roots?: ReadonlyArray<Root>
   requestElicitation?: (request: ElicitRequest, signal: AbortSignal) => Promise<ElicitResult>
+  elicitationCapabilities?: {
+    readonly form?: Record<string, unknown>
+    readonly url?: Record<string, unknown>
+  }
   sample?: (request: CreateMessageRequestParamsBase, signal: AbortSignal) => Promise<CreateMessageResult>
   requestRoots?: (roots: ReadonlyArray<Root>, signal: AbortSignal) => Promise<boolean>
 }

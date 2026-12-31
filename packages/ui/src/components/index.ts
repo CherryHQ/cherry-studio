@@ -57,6 +57,21 @@ export {
 } from './composites/color-picker'
 export { ConfirmDialog, type ConfirmDialogProps } from './composites/confirm-dialog'
 export {
+  Composer,
+  ComposerFooter,
+  type ComposerFooterProps,
+  ComposerHeader,
+  type ComposerHeaderProps,
+  ComposerInput,
+  type ComposerInputProps,
+  type ComposerProps,
+  ComposerSubmit,
+  type ComposerSubmitProps,
+  ComposerTools,
+  type ComposerToolsProps,
+  composerVariants
+} from './composites/composer'
+export {
   type ColumnDef,
   DataTable,
   type DataTableColumnMeta,
@@ -252,6 +267,7 @@ export * from './primitives/dropdown-menu'
 export * from './primitives/field'
 export * from './primitives/floating-surface'
 export * from './primitives/hover-card'
+export * from './primitives/icon'
 export * from './primitives/input'
 export * from './primitives/input-group'
 export * from './primitives/input-number'

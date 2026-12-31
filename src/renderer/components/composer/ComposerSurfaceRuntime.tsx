@@ -2660,7 +2660,7 @@ export default function ComposerSurfaceRuntime({
       className={cn(
         // Let route visibility take effect before tab activation tries to focus the editor.
         'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
-        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && isCompact && !embedded && !aboveControls && 'rounded-full',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
@@ -2847,7 +2847,11 @@ export default function ComposerSurfaceRuntime({
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+            <div
+              className={cn(
+                'relative z-0 min-w-0 bg-muted/65 px-2.5 pt-1 dark:bg-muted/35',
+                minimalHome ? '-mb-5 rounded-t-[20px] pb-6' : '-mb-4 rounded-t-2xl pb-5'
+              )}>
               {aboveControls}
             </div>
           ) : null}

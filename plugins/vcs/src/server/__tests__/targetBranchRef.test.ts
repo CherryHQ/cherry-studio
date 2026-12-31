@@ -118,7 +118,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/heads/release',
       branchName: 'release',
       kind: 'local',
-      remoteName: null
+      remoteName: null,
+      source: 'manual'
     })
     expect(await provider.resolveTargetBranch(repo, { sessionId: 'sess-1' })).toEqual(localTarget)
 
@@ -127,7 +128,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/remotes/origin/release',
       branchName: 'release',
       kind: 'remote',
-      remoteName: 'origin'
+      remoteName: 'origin',
+      source: 'manual'
     })
     expect(await provider.resolveTargetBranch(repo, { sessionId: 'sess-1' })).toEqual(remoteTarget)
     // Local Git diff still consumes the full ref cleanly.
@@ -142,7 +144,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/heads/feat/sub/branch',
       branchName: 'feat/sub/branch',
       kind: 'local',
-      remoteName: null
+      remoteName: null,
+      source: 'manual'
     })
 
     // Local branch whose name starts with `origin/` must stay `local` with full branchName intact.
@@ -151,7 +154,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/heads/origin/local-slash',
       branchName: 'origin/local-slash',
       kind: 'local',
-      remoteName: null
+      remoteName: null,
+      source: 'manual'
     })
 
     const slashedRemote = await provider.setSessionTargetBranch(repo, 'sess-1', 'refs/remotes/origin/hotfix/v2')
@@ -159,7 +163,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/remotes/origin/hotfix/v2',
       branchName: 'hotfix/v2',
       kind: 'remote',
-      remoteName: 'origin'
+      remoteName: 'origin',
+      source: 'manual'
     })
   })
 
@@ -205,7 +210,8 @@ describe('VcsProvider structured target branch refs (C1 & C2)', () => {
       ref: 'refs/remotes/origin/hotfix/v2',
       branchName: 'hotfix/v2',
       kind: 'remote',
-      remoteName: 'origin'
+      remoteName: 'origin',
+      source: 'manual'
     })
   })
 })

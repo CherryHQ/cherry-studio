@@ -25,7 +25,7 @@ export default function DoubaoSetupGuide({ providerId, className }: DoubaoSetupG
       <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
       <div className="min-w-0 space-y-2">
         <p className="leading-snug">{t('settings.provider.doubao.setup_guide')}</p>
-        <p className="text-muted-foreground text-xs leading-5">{t('settings.provider.doubao.setup_guide_detail')}</p>
+        <p className="text-xs leading-5 text-muted-foreground">{t('settings.provider.doubao.setup_guide_detail')}</p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           {meta.apiKeyWebsite ? (
             <ProviderHelpLink target="_blank" rel="noreferrer" href={meta.apiKeyWebsite} className="mx-0">

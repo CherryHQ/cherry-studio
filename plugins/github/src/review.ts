@@ -1,5 +1,39 @@
 import type { ReviewComparison, ReviewRange } from './server/reviewDraft'
-import type { ExpectedGitHubRepo, AccountPullRequestDetail, GhAuthStatus, PullRequestCheck } from './server/rpcContract'
+import type {
+  ExpectedGitHubRepo,
+  AccountPullRequestDetail,
+  GhAuthStatus,
+  PullRequestCheck,
+  PullRequestSummary
+} from './server/rpcContract'
+
+export type PullRequestStatus = Pick<
+  PullRequestSummary,
+  'state' | 'isDraft' | 'mergeable' | 'mergeStateStatus' | 'isInMergeQueue'
+>
+
+export function hasMergeConflicts(pr: Pick<PullRequestStatus, 'mergeable' | 'mergeStateStatus'>) {
+  return pr.mergeable === 'CONFLICTING' || pr.mergeStateStatus === 'DIRTY'
+}
+
+const states = {
+  merged: { labelKey: 'pr.state.merged', icon: { symbol: 'git-merge', tone: 'done' } },
+  closed: { labelKey: 'pr.state.closed', icon: { symbol: 'git-pull-request-closed', tone: 'error' } },
+  draft: { labelKey: 'pr.state.draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' } },
+  conflicts: { labelKey: 'pr.primary.conflicts', icon: { symbol: 'pull-request', tone: 'error' } },
+  queued: { labelKey: 'pr.state.queued', icon: { symbol: 'pull-request', tone: 'warning' } },
+  open: { labelKey: 'inbox.state_filter.OPEN', icon: { symbol: 'pull-request', tone: 'success' } }
+} as const
+
+/** A closed draft is closed. Checks, auto-merge and branch protection do not imply a conflict or a queue entry. */
+export function pullRequestStatus(pr: PullRequestStatus) {
+  if (pr.state === 'MERGED') return states.merged
+  if (pr.state === 'CLOSED') return states.closed
+  if (pr.isDraft) return states.draft
+  if (hasMergeConflicts(pr)) return states.conflicts
+  if (pr.isInMergeQueue) return states.queued
+  return states.open
+}
 
 export interface ChecksSummary {
   readonly failed: number

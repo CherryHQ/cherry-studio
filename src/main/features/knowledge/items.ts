@@ -65,7 +65,7 @@ export async function classifyKnowledgeItemRestoreSource(
   item: KnowledgeItem
 ): Promise<KnowledgeItemSourceState> {
   if (item.type === 'directory') {
-    return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+    return toSourceState(await probeKnowledgeSourcePath(item.data.source, item.type))
   }
   if (item.type === 'url' && item.data.relativePath) {
     return toSourceState(await probeKnowledgeFile(baseId, item.data.relativePath))
@@ -74,7 +74,7 @@ export async function classifyKnowledgeItemRestoreSource(
     // A `preparing` file's bytes are not in this base yet; restore copies its original instead.
     const source =
       item.status === 'preparing'
-        ? await probeKnowledgeSourcePath(item.data.source)
+        ? await probeKnowledgeSourcePath(item.data.source, item.type)
         : await probeKnowledgeFile(baseId, item.data.relativePath)
     if (source === 'missing' || !item.data.indexedRelativePath) {
       return toSourceState(source)
@@ -102,7 +102,7 @@ export async function classifyKnowledgeItemReacquireSource(item: KnowledgeItem):
   if (!AbsoluteFilePathSchema.safeParse(item.data.source).success) {
     return 'missing'
   }
-  return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+  return toSourceState(await probeKnowledgeSourcePath(item.data.source, item.type))
 }
 
 /**
