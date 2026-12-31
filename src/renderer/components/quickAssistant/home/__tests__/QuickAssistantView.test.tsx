@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import type * as MessageListItemModule from '@renderer/components/chat/messages/utils/messageListItem'
 import { ipcApi } from '@renderer/ipc'
+import { operationIncident, operationSubject } from '@renderer/services/AppErrorContextService'
+import type { AppErrorDetailRequest } from '@renderer/services/AppErrorDetailService'
 import type { VoiceTargetRegistration } from '@renderer/services/voice'
 import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import type { ExecutionFinishEvent, ExecutionContentUpdate } from '@renderer/types/message'
@@ -13,6 +15,7 @@ import type { ActiveExecution } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
+import { doctorAgentKey, doctorAgentStateCacheKey, doctorScopeKey } from '@shared/utils/doctor'
 
 type TestModel = {
   id: `${string}::${string}`
@@ -870,6 +873,88 @@ describe('QuickAssistantView', () => {
       providerId: 'openai',
       modelId: 'gpt-a',
       recordId: 'reply-1'
+    })
+  })
+
+  describe('reopening a failed reply', () => {
+    const rateLimited = { name: 'AI_APICallError', message: 'Too Many Requests', stack: null, statusCode: 429 }
+
+    function finishWithErrors(attemptId: number, errors = [rateLimited]) {
+      act(() => {
+        state.overlayOnFinish?.('openai::gpt-a', {
+          attemptId,
+          isAbort: false,
+          isError: true,
+          message: { id: 'reply-1', role: 'assistant', parts: errors.map((data) => ({ type: 'data-error', data })) }
+        })
+      })
+    }
+
+    async function openDetails(partId = 'reply-1-part-0', localizedErrorMessage = 'Too many requests') {
+      const { toMessageListItem } = await vi.importActual<typeof MessageListItemModule>(
+        '@renderer/components/chat/messages/utils/messageListItem'
+      )
+      const reply = toMessageListItem(
+        state.listMessages.find((message) => message.id === 'reply-1')!,
+        {
+          topicId: 'temp-topic'
+        }
+      )
+      state.openDetail.mockClear()
+      // A remounted card normalizes the error again, so every opening hands over a fresh object.
+      act(() => {
+        void state.chatWindowProps?.openErrorDetail?.({
+          message: reply,
+          partId,
+          error: { ...rateLimited },
+          localizedErrorMessage
+        })
+      })
+      await waitFor(() => expect(state.openDetail).toHaveBeenCalledTimes(1))
+      return state.openDetail.mock.calls[0][0] as AppErrorDetailRequest
+    }
+
+    /** Where a Doctor analysis of this occurrence is cached and later looked up for a report. */
+    const analysisKey = ({ context }: AppErrorDetailRequest) =>
+      doctorAgentStateCacheKey(doctorAgentKey(doctorScopeKey(operationSubject(context)), operationIncident(context)))
+
+    beforeEach(async () => {
+      render(<QuickAssistantView draggable={false} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+      finishWithErrors(1)
+      await waitFor(() => expect(state.listMessages.some((message) => message.id === 'reply-1')).toBe(true))
+    })
+
+    it('keeps its occurrence, so an earlier analysis is still found', async () => {
+      const first = await openDetails()
+      const reopened = await openDetails()
+
+      expect(reopened.context).toEqual(first.context)
+      expect(analysisKey(reopened)).toBe(analysisKey(first))
+    })
+
+    it('shows the current summary while keeping the occurrence', async () => {
+      const first = await openDetails()
+      const reopened = await openDetails('reply-1-part-0', '请求过于频繁')
+
+      expect(reopened.localizedErrorMessage).toBe('请求过于频繁')
+      expect(reopened.context.id).toBe(first.context.id)
+    })
+
+    it('gives a new attempt with the same failure its own occurrence', async () => {
+      const first = await openDetails()
+      finishWithErrors(2)
+
+      expect((await openDetails()).context.id).not.toBe(first.context.id)
+    })
+
+    it('gives each failed part its own occurrence', async () => {
+      finishWithErrors(2, [rateLimited, rateLimited])
+      const first = await openDetails('reply-1-part-0')
+      const second = await openDetails('reply-1-part-1')
+
+      expect(second.context.id).not.toBe(first.context.id)
+      expect((await openDetails('reply-1-part-0')).context.id).toBe(first.context.id)
     })
   })
 
