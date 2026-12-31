@@ -4,7 +4,16 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@cherrystudio/ui'
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger
+} from '@cherrystudio/ui'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { ipcApi } from '@renderer/ipc'
@@ -92,51 +101,51 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
   )
 
   return (
-    <article
-      aria-label={title}
-      className="relative isolate flex h-full min-w-0 flex-col gap-3 rounded-xl border border-border-subtle p-4 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          {icon}
-          <div className="flex min-w-0 flex-col items-start gap-1">
-            <h3 className="text-sm font-medium wrap-anywhere">
-              {manifest ? (
-                <Button
-                  variant="ghost"
-                  aria-haspopup="dialog"
-                  className="h-auto min-h-0 p-0 text-left whitespace-normal after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:bg-transparent"
-                  onClick={() => setOpen(true)}>
-                  {title}
-                </Button>
-              ) : (
-                title
-              )}
-            </h3>
-            <Badge variant="info" className="gap-1 px-1.5 py-0 text-xs">
-              <BadgeCheck />
-              {source}
-            </Badge>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <article
+        aria-label={title}
+        className="relative isolate flex h-full min-w-0 flex-col gap-3 rounded-xl border border-border-subtle p-4 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {icon}
+            <div className="flex min-w-0 flex-col items-start gap-1">
+              <h3 className="text-sm font-medium wrap-anywhere">
+                {manifest ? (
+                  <DialogTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      className="h-auto min-h-0 p-0 text-left whitespace-normal after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:bg-transparent">
+                      {title}
+                    </Button>
+                  </DialogTrigger>
+                ) : (
+                  title
+                )}
+              </h3>
+              <Badge variant="info" className="gap-1 px-1.5 py-0 text-xs">
+                <BadgeCheck />
+                {source}
+              </Badge>
+            </div>
           </div>
+          <div className="relative z-10">{action}</div>
         </div>
-        <div className="relative z-10">{action}</div>
-      </div>
-      {description && <p className="line-clamp-3 text-sm wrap-anywhere">{description}</p>}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="wrap-anywhere">
-          {base && base.version + ' → '}
-          {version} · {formatFileSize(tarballLength)}
-        </span>
-        {guides && <div className="relative z-10">{guides}</div>}
-      </div>
-      {manifest && (
-        <Dialog open={open} onOpenChange={setOpen}>
+        {description && <p className="line-clamp-3 text-sm wrap-anywhere">{description}</p>}
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="wrap-anywhere">
+            {base && base.version + ' → '}
+            {version} · {formatFileSize(tarballLength)}
+          </span>
+          {guides && <div className="relative z-10">{guides}</div>}
+        </div>
+        {manifest && (
           <MarketplacePluginDetails manifest={manifest} icon={icon} source={source} summary={localizedDescription}>
             {guides}
             {action}
           </MarketplacePluginDetails>
-        </Dialog>
-      )}
-    </article>
+        )}
+      </article>
+    </Dialog>
   )
 }
 
