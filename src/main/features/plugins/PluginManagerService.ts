@@ -877,6 +877,9 @@ export class PluginManagerService extends BaseService {
         pluginInstallationService.getById(parsed.id)?.source === 'local'
       ) {
         pluginIdOverride = deriveDeterministicPluginId('skill-local', canonicalSourcePath, parsed.skills[0].name)
+        if (pluginInstallationService.getById(pluginIdOverride)) {
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginIdOverride}" is already installed`)
+        }
       }
       if (pluginIdOverride && pluginIdOverride !== parsed.id) {
         parsed = await parsePluginPackage(fetched.packageRoot, {

@@ -213,7 +213,7 @@ export async function installSkillFromDirectory(
       displayNameOverride: meta.name,
       parseMode: 'skills-only',
       minProjectedSkills: 1,
-      allowUpgrade: true
+      allowUpgrade: existingPluginId !== null
     })
     const installed = projectedSkills[0]
     if (!installed) {

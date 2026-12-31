@@ -472,6 +472,35 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(pluginInstallationService.listAll()).toHaveLength(2)
     })
 
+    it('protects a moved skill when both its old path ID and the display slug are occupied', async () => {
+      const source = path.join(tempRoot, 'Invoice Notes')
+      const moved = path.join(tempRoot, 'archive', 'Invoice Notes')
+      const plugin = path.join(tempRoot, 'plugin')
+      const original = '---\nname: Invoice Notes\nauthor: Alice\n---\n# Personal'
+      await fs.promises.mkdir(source)
+      await fs.promises.writeFile(path.join(source, 'SKILL.md'), original)
+      const first = await manager.installSkillFromDirectory({ directoryPath: source })
+      await fs.promises.mkdir(path.dirname(moved))
+      await fs.promises.rename(source, moved)
+      expect((await manager.installSkillFromDirectory({ directoryPath: moved })).sourcePluginId).toBe(
+        first.sourcePluginId
+      )
+      await fs.promises.mkdir(plugin)
+      await fs.promises.writeFile(
+        path.join(plugin, 'plugin.json'),
+        JSON.stringify({ name: 'invoice-notes', version: '1.0.0' })
+      )
+      await manager.installPackageDirect({ kind: 'local_dir', target: plugin })
+      await fs.promises.mkdir(source)
+      await fs.promises.writeFile(path.join(source, 'SKILL.md'), '---\ndescription: Supplier\n---\n# Supplier')
+      await expect(manager.previewInstall({ kind: 'local_dir', target: source }, 'win-1')).rejects.toThrow(
+        /already installed/
+      )
+      await expect(manager.installSkillFromDirectory({ directoryPath: source })).rejects.toThrow(/already installed/)
+      const installed = application.getPath('feature.plugins.packages', first.sourcePluginId!)
+      expect(await fs.promises.readFile(path.join(installed, 'SKILL.md'), 'utf8')).toBe(original)
+    })
+
     it('updates the existing PluginsPackages entry in place when re-importing the same local skill across paths, renames, or entrypoints', async () => {
       const first = path.join(tempRoot, 'copy-one', 'my-skill')
       const second = path.join(tempRoot, 'copy-two', 'my-skill')
