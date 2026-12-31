@@ -1,6 +1,6 @@
 # Agent Note: 插件插槽中的表单、操作与按需读取
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-31-plugin-slot-interactions.md) | 中文
 
@@ -8,11 +8,9 @@ Status: proposed
 
 开发者希望先看比较基准和改动规模，按需查看差异，再生成提交信息。概览中的文件选择器和第二份提交表单挤占空间，也重复了原生差异查看器的工作。分支比较可以包含之前的提交，本次提交只涉及本地改动。单独的徽标无需查询差异或调用模型。
 
-## 现状与证据
+## 迁移前的行为
 
-- [GenUiRenderer](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx) 通过 `onValuesChange` 上报已输入的值。[PluginSurface](../../../../src/renderer/components/plugins/PluginSurface.tsx) 只接了动作。[Worker SDK](../../../../packages/plugin-sdk/src/worker/index.ts) 只绑定本地点击，[通信通道](../../../../src/renderer/services/SurfaceWorker.ts) 等待下一帧时可以忽略点击。若同样处理输入，草稿就可能丢掉最后一个字。用户没动过的默认勾选项也可能不在回调中，[表单求值](../../../../packages/gen-ui-protocol/src/form.ts)时才会补齐。
-- 每个 [SurfaceAction](../../../../packages/plugin-sdk/src/server/surfaces.ts) 都带有路由和目标。[发布时](../../../../src/main/services/plugins/SurfacePublication.ts)要求声明面板，[SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) 取得选择令牌，[插槽适配层](../../../../src/renderer/components/plugins/surfaceModule.tsx)据此打开面板。[发布测试](../../../../src/main/services/plugins/__tests__/SurfacePublication.test.ts)证明，独立摘要可以存在，缺少面板的页面动作会被拒绝。只移除一处校验，调用方仍然只懂页面导航。
-- `SurfaceViews` 让多个插槽共享一次读取，服务端却不知道挂载了哪些插槽。Git 的[读取函数](../../../../plugins/vcs/src/server/worktreeBadge.tsx)目前只提供徽标。[声明](../../../../plugins/vcs/src/server/surfaces.ts)将 `git-changes` 交给[原生控件](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)。[VcsChangesSection](../../../../src/renderer/components/plugins/versionControl/VcsChangesSection.tsx) 和 [useVcsActions](../../../../src/renderer/components/plugins/versionControl/useVcsActions.ts) 维护文件选择、提交说明、操作目标和执行反馈。把两项查询直接放进每次徽标读取，会让侧边栏的每个会话都承担额外开销。
+渲染器能够解析表单值，插槽适配层却只转发操作。每个操作都依赖可跳转的页面，服务端无法区分仅有侧栏徽标和已打开的摘要。Git 在概览中单独维护文件选择器和提交表单。
 
 ## 限界上下文与领域模型
 
@@ -28,9 +26,9 @@ Status: proposed
 
 ## 所有权与边界
 
-[GenUI 内容](../../implemented/architecture/2026-12-28-gen-ui-content-protocol.md)和[布局](../../implemented/architecture/2026-12-30-gen-ui-layout-composition.md)描述可渲染的数据。渲染进程负责原生控件、焦点、键盘输入、无障碍和当前显示值。[实时视图](../../implemented/architecture/2026-12-27-gen-ui-live-views.md)负责 React 状态与组件编排。插件的插槽界面代码只在获得授权的[插槽 Worker](../../implemented/architecture/2026-12-27-plugin-slot-web-worker.md) 中执行。
+[GenUI 内容](2026-12-28-gen-ui-content-protocol.md)和[布局](2026-12-30-gen-ui-layout-composition.md)描述可渲染的数据。渲染进程负责原生控件、焦点、键盘输入、无障碍和当前显示值。[实时视图](2026-12-27-gen-ui-live-views.md)负责 React 状态与组件编排。插件的插槽界面代码只在获得授权的[插槽 Worker](2026-12-27-plugin-slot-web-worker.md) 中执行。
 
-插件服务端提供回退文档、展示数据和可用操作。主进程负责保管私有绑定、核验权限和管理每次[发布](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md)的生命周期。[宿主扩展机制](../../implemented/architecture/2026-12-28-plugin-host-extensions.md)继续管理位置、显隐、排序和外围控件。[差异查看器](../../implemented/architecture/2026-12-15-host-diff-surface.md)和工作区向导保留原生交互。
+插件服务端提供回退文档、展示数据和可用操作。主进程负责保管私有绑定、核验权限和管理每次[发布](2026-12-27-plugin-ui-surfaces.md)的生命周期。[宿主扩展机制](2026-12-28-plugin-host-extensions.md)继续管理位置、显隐、排序和外围控件。[差异查看器](2026-12-15-host-diff-surface.md)和工作区向导保留原生交互。
 
 ## 不变式
 
@@ -70,7 +68,7 @@ flowchart TD
 
 ## 可证伪假设与重审条件
 
-徽标与摘要同时出现时，一次共享读取应足够。统计查询次数，覆盖摘要不可见的情形，重复挂载相同消费者不应增加查询。若受限大小的整帧更新跟不上输入，先测量帧开销和编辑延迟，再评估是否调整传输方式。用大仓库验证摘要只传汇总计数，大小不随文件数量增长。
+在第二个订阅者挂载和摘要关闭时统计读取次数。重复挂载不应增加读取。若输入滞后，测量帧开销和编辑延迟。若大仓库令摘要文档变大，检查文件列表是否留在服务端。
 
 ## 考虑过的替代方案
 
@@ -78,7 +76,7 @@ flowchart TD
 
 逐文件提交表单需要分页、跨版本核对选项并维护路径授权。原生差异查看器已经承担查看职责。为生成一段建议引入模型工具或智能体会话，还要维护另一套交互与权限路径。让 Git 直连模型提供商会暴露凭据，并绕过宿主模型偏好。
 
-## 提案
+## 决策
 
 ### 先解析操作，再决定去向
 
@@ -120,15 +118,15 @@ function RenameForm({ renameRef, label, fieldLabel, initialValue, pending }: Pro
 
 合并同一轮需求变更。需求扩大时更新一次快照，缩小时撤销不再需要的绑定和订阅，忽略旧需求的迟到结果。最后一个订阅者离开时释放数据源。折叠的摘要可以读取仍在显示的统计值。只挂载徽标时绝不读取状态、比较基准或文件。摘要正文挂载后才启动对应 Worker。
 
-遵循[服务端查询决策](../../implemented/architecture/2026-12-30-github-server-queries.md)，先订阅再读取。复用 [Git 服务端](../../../../plugins/vcs/src/server/index.ts)按规范化工作树路径和数据种类建立的查询键，保留并发读取合并及外部编辑后的重新检查。先让受影响工作树的两项查询失效，再通知消费者，部分写入也一样。插槽合并处理 `reader.changed()`。保留其他原生消费者需要的事件，避免同一插槽收到两次刷新。Worker 不接触 `force`、查询键或缓存。清除临时数据时保留 `ctx.storage`。
+[Git 读取器](../../../../plugins/vcs/src/server/changesReader.ts)遵循[服务端查询契约](2026-12-30-github-server-queries.md)，先订阅再读取，按检出目录和投影共享并发请求。比较基准取决于会话，工作区和比较结果各有独立的键。写操作即使只成功了一部分，也先让该目录的查询失效再通知观察者。重新聚焦时检查外部编辑。清缓存保留 `ctx.storage`。
 
 ### 用一行展示变更并核对提交信息建议
 
-[Git 包](../../../../plugins/vcs/plugin.json)发布一行 `git-changes` 摘要，取代 `versionControl.summary` 和单独的快捷操作区。保留已保存的顺序与可见性。展示本地化标题、比较基准、增删行数和更多菜单。悬浮或键盘聚焦时展示代码、测试、文档、其他文件的分类与合计。每个路径只计一次。点击打开完全相同的原生差异范围。无可用比较基准时显示工作树。干净的工作树仍可能有分支差异或待推送提交。
+[Git 包](../../../../plugins/vcs/src/server/changesSummary.tsx)发布一行 `git-changes` 摘要，取代 `versionControl.summary` 和单独的快捷操作区。保留已保存的顺序与可见性。展示本地化标题、比较基准、增删行数和更多菜单。悬浮或键盘聚焦时展示代码、测试、文档、其他文件的分类与合计。每个路径只计一次。点击打开完全相同的原生差异范围。无可用比较基准时显示工作树。干净的工作树仍可能有分支差异或待推送提交。
 
-完整文件集留在服务端。只传输有界的显示数据和操作引用。原生控件提供悬浮、焦点、菜单和可编辑的确认对话框。此行不要求选择路径、打包页面或授权 Worker。[Git 操作校验](../../../../plugins/vcs/src/server/actions.ts)负责可用性、目标核对、拉取、推送、提交和部分成功。仅针对当前全部本地改动确认提交。拒绝空信息、目标改变或过期的核对结果。单独拉取和推送不生成提交信息。
+完整文件集留在服务端。只传输有界的显示数据和操作引用。原生控件提供悬浮、焦点、菜单和可编辑的确认对话框。此行不要求选择路径、打包页面或授权 Worker。[Git 操作校验](../../../../plugins/vcs/src/server/actions.ts)负责可用性、目标核对、拉取、推送、提交和部分成功。仅针对当前全部本地改动确认提交。拒绝空信息、目标改变或过期的核对结果。单独拉取和推送不生成提交信息。 提示框通过操作引用绑定到差异按钮。间隙和菜单都在触发范围之外。
 
-选择提交操作后生成一次建议。Git 插件在自己的偏好设置中提供默认提示词，并整理长度受限的工作树变更说明。服务端通过 `ctx.model.generateText` 调用快速模型。须在签名清单中声明 `model.generate` 并持有有效授权。主进程按宿主的快速模型偏好和默认模型回退规则，发起可取消的纯文本辅助请求，只返回文本，不暴露提供商身份或凭据。禁止后台调用、智能体轮次、工具调用和自动重试。权限被拒、未配置模型或请求失败时仍可手写。用户已编辑、关闭窗口、切换工作树或撤权后，忽略迟到结果。生成信息不会提交或推送。确认后只执行一次核对过的操作。
+选择提交操作后生成一次建议。Git 插件在自己的偏好设置中提供默认提示词，并整理长度受限的工作树变更说明。服务端通过 `ctx.model.generateText` 调用快速模型。须在签名清单中声明 `model.generate` 并持有有效授权。主进程按宿主的快速模型偏好和默认模型回退规则，发起可取消的纯文本辅助请求，只返回文本，不暴露提供商身份或凭据。禁止后台调用、智能体轮次、工具调用和自动重试。权限被拒、未配置模型或请求失败时仍可手写。用户已编辑、关闭窗口、切换工作树或撤权后，忽略迟到结果。生成信息不会提交或推送。确认后只执行一次核对过的操作。 提示词使用相对路径、变更类型和行数。文件内容和绝对路径留在本地。
 
 ### 宿主模型
 
@@ -141,32 +139,27 @@ function RenameForm({ renameRef, label, fieldLabel, initialValue, pending }: Pro
 
 ## 兼容性与迁移
 
-1. 将操作分发与页面选择分开。沿用现有页面绑定和 GitHub 行为，统一走一条分发路径（AC1–AC3）。
-2. 补齐本地字段事件、提交校验和异步反馈，实时视图与回退表单共用适用的能力（AC4–AC6）。
-3. 通过共享读取传递挂载需求，先验证查询次数，再迁移文件读取（AC7–AC8）。
-4. 增加受权限约束的宿主模型接口，迁移[原生 Git 摘要](../../implemented/architecture/2026-12-28-git-official-package.md)及快捷操作（AC9–AC14）。验证打包交互后退役原有独立区块和逐文件选择契约。
-
-按照[现有兼容性策略](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)配套交付宿主与 SDK 契约，加载新包前核验支持范围。不依据未发布的工作区版本号推断能力，也不另建兼容分发路径。已有只处理点击的视图、路由绑定、聊天文档和保存的选择继续有效。
+按照[现有兼容性策略](2026-12-29-official-plugin-online-updates.md)配套交付宿主与 SDK 契约，加载新包前核验支持范围。不依据未发布的工作区版本号推断能力，也不另建兼容分发路径。已有只处理点击的视图、路由绑定、聊天文档和保存的选择继续有效。
 
 分支选择、项目设置、工作树创建、克隆与原生差异查看器保留现有控件。分发声明模型访问权的包之前需先发布新扩展清单架构。未申请该权限的现有包继续有效。
 
-## 验收标准
-
-- AC1 — 没有打包页面、面板或页面读取函数的插件，能执行已绑定的命令并打开原生差异视图。没有面板的页面操作仍会在发布时被拒绝。 (verification: unit)
-- AC2 — 窗口、激活代次、账号、作用域、实例、修订号或插槽不符，授权被撤销或目标改变时均不产生副作用，覆盖准备期间撤权的情况。伪造的 Worker 消息无法分发命令。 (verification: unit)
-- AC3 — 选择 GitHub PR 42 时打开对应 PR。先发起的选择即使更晚返回，也不能覆盖后一次选择。命令和原生差异操作既不会打开插件页面，也不会覆盖记住的 PR。 (verification: Electron)
-- AC4 — 在帧延迟下，快速输入、中文组词和多选都保留最终值与焦点。本地编辑触发的服务端请求数为零。过期回调、混合效果按钮和被篡改标签的操作均不生效。 (verification: renderer)
-- AC5 — 提交包含未编辑的默认勾选项和用户主动清空的值，排除筛选条件与无关字段，拒绝篡改的选项和缺失的必填值。聊天表单仍然只提交消息。 (verification: renderer)
-- AC6 — 连续点击、执行中刷新、Worker 崩溃、授权过期和重新挂载都不会重复写入。执行结束后，回退表单能响应用户新发起的操作。读取失败后旧控件不可操作，迟到的结果不会更新替换后的表单。 (verification: renderer)
-- AC7 — 只有徽标的会话不发出状态或文件查询。挂载摘要时每项所需数据只读一次，重复订阅不会增加读取。读取期间关闭摘要，后续迟到结果或失效通知都不能恢复其数据或绑定。 (verification: unit)
-- AC8 — 两个窗口同时查看同一工作树时，一次写入只让各相关活动视图刷新一次，其他工作树不受影响，未提交的编辑仍在。首次加载期间的变化不会遗漏。清缓存保留持久化的评审会话关联。 (verification: Electron)
-- AC9 — 安装后的 Git 包无需 Worker 或页面权限即可在已保存的位置显示唯一的本地化 `git-changes`。单行展示比较范围和合计，支持键盘与可见性偏好。无文件选择器、第二个快捷操作区或行内编辑器。 (verification: packaged artifact)
-- AC10 — 悬浮和聚焦展示可汇总为比较总数的分类，包含测试、文档和其他文件。点击定位到相同的差异范围。提交或提交并推送各生成一次针对工作树的可编辑建议，不写入仓库。确认后全部本地改动只提交一次。取消、空信息和过期工作树均不提交。 (verification: Electron)
-- AC11 — 提交被拒时保留信息。提交后推送失败显示修订号，重试只推送。结果未知时不自动重放写操作。 (verification: Electron)
-- AC12 — 在相同窄宽度下对比英文、中文的原生概览与打包概览。大量文件与长路径不会扩大文档或要求分页选择。 (verification: packaged artifact)
-- AC13 — 有作用域的快速请求使用配置的提示词与快速模型或其默认回退。拒绝、停用、取消和提供商失败均不暴露凭据，也不会覆盖手写内容。徽标、悬浮、单独推送和普通刷新不调用模型。 (verification: unit)
-- AC14 — 默认文本请求只使用默认聊天模型。生图须单独授权，只使用绘图模型，返回可用图片数据。无授权、无模型、撤权后重新授权、无效输出或响应超限均不泄露数据或触发其他模型。 (verification: unit)
-
-## 风险
+## 后果
 
 比较结果可能包含已提交的历史。提交建议只使用本地变更上下文。尽量减少发送的元数据，仅由用户发起生成，最终信息交用户确认。不得推断中断的写操作一定失败。
+
+## 验证
+
+- AC1 — `SurfaceCommands.test.ts` 在无面板时执行命令并打开已注册的差异。`SurfacePublication.test.ts` 拒绝没有面板的页面路由。
+- AC2 — `SurfaceCommands.test.ts` 和 `SurfacePublication.test.ts` 拒绝错误的调用方、过期修订、插槽不符、身份变化和准备期间撤权。`PluginSurfaceWorker.test.tsx` 拒绝伪造帧。
+- AC3 — 打包版 Electron 打开 PR 42，重新排序后仍恢复该评审。`SurfacePublication.test.ts` 验证最后一次选择生效。Git 试跑无需页面即可打开原生差异和提交。
+- AC4 — `PluginSurfaceWorker.test.tsx` 覆盖延迟输入、输入法组合、多选、焦点、过期回调、重命名和混合效果。编辑不会请求服务端。
+- AC5 — 渲染进程和主进程测试覆盖默认值、主动清空、必填项、大小限制、无关字段与伪造选项。GenUI 渲染和聊天测试验证消息提交保持独立。
+- AC6 — `PluginSurfaceWorker.test.tsx` 验证双击、执行中刷新、崩溃、撤权、重新挂载、过期反馈和恢复读取重叠。读取失败后，恢复前无法再次操作。
+- AC7 — `PluginSurface.test.tsx` 和 `refs.test.ts` 验证需求变化、重复挂载和读取中卸载。单独徽标不启动 Git 查询，并发摘要共享一次状态读取和一次文件读取。
+- AC8 — 两个打包窗口观察同一次提交，第二个窗口保留未发送的草稿。查询测试覆盖首次读取期间失效、检出目录之间的隔离和清缓存保留评审关联。
+- AC9 — 打包试跑验证一行本地化摘要沿用已保存的顺序与可见性，无需 Worker 或 WebView。
+- AC10 — 鼠标和键盘测试覆盖分类、菜单边界与原生差异。Electron 和 `useCommitDialog.test.tsx` 覆盖编辑建议、取消和过期确认。`refs.test.ts` 区分比较与本次本地提交。
+- AC11 — 隔离仓库拒绝提交后保留草稿。随后推送失败时显示已提交的版本，单独重试推送把同一版本传到本地远端。
+- AC12 — 中英文截图使用 280 像素宽的弹层。1,200 个长路径的试跑验证四类计数、提示词截断和确认一次后提交全部本地改动。
+- AC13 — `PluginRegistryService.test.ts`、`refs.test.ts` 和对话框测试覆盖模型选择、授权、取消和手动编辑。打包试跑确认每份草稿请求一次，悬停和重试推送均无请求。
+- AC14 — 模型授权测试覆盖默认聊天、独立生图授权、绘图模型、无效或超限的响应，以及生成期间撤权。

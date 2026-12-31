@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import type * as ipc from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
@@ -17,6 +18,8 @@ import {
   agentRightPanelSlot
 } from '@renderer/utils/agentPluginSlots'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
+
+import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
@@ -663,9 +666,13 @@ it('opens a native file from a summary with no page and discards a late diff fro
   const renderSummary = (sessionId: string) => {
     const current = { ...scope, sessionId }
     return (
-      <AgentSessionPluginProvider scope={current} actions={actions}>
-        <Summary scope={current} />
-      </AgentSessionPluginProvider>
+      <CherryPluginUiHostProvider registry={host}>
+        <AgentSessionPluginProvider scope={current} actions={actions}>
+          <PluginScopeProvider pluginId={active.id}>
+            <Summary scope={current} />
+          </PluginScopeProvider>
+        </AgentSessionPluginProvider>
+      </CherryPluginUiHostProvider>
     )
   }
   const view = render(renderSummary('first'))

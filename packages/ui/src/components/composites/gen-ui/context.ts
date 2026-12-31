@@ -1,4 +1,4 @@
-import { createContext, type RefObject, use } from 'react'
+import { createContext, type ReactNode, type RefObject, use } from 'react'
 
 import type { GenUiDocument, GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
 
@@ -7,6 +7,7 @@ import type { GenUiImageComponent } from './image'
 export interface GenUiContextValue {
   document?: GenUiDocument
   embedded?: boolean
+  singleLine?: boolean
   root?: RefObject<HTMLDivElement | null>
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
@@ -20,6 +21,7 @@ export interface GenUiContextValue {
   setValue: (name: string, value: unknown) => void
   send?: (message: string) => void
   actions?: ReadonlyMap<string, () => void>
+  actionHint?: { actionRef: string; content: ReactNode }
   localFields: ReadonlySet<string>
   selected: ReadonlyMap<string, string>
   select: (id: string, tab: string) => void

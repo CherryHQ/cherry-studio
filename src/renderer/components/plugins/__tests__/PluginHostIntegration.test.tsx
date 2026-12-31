@@ -1644,44 +1644,32 @@ describe('Renderer plugin host bridges', () => {
     view.unmount()
   })
 
-  it('refreshes both native slots only on the published workspace event', async () => {
+  it('opens one native commit review from the mounted summary and sends only the edited message to its owner', async () => {
     const registry = new UiPluginRegistry()
     const { id } = versionControlPlugin
-    const event = 'other.workspace.changed'
     const scope: AgentSessionScope = { sessionId: 's', workspaceId: 'w', workspacePath: '/repo', isStreaming: false }
-    const listeners = new Set<
-      (input: { pluginId: string; event: string; payload: { workspacePath: string } }) => void
-    >()
-    vi.spyOn(ipcApi, 'on').mockImplementation((channel, handler) => {
-      if (channel !== 'plugin.event') return () => {}
-      const listen = handler as (input: { pluginId: string; event: string; payload: { workspacePath: string } }) => void
-      listeners.add(listen)
-      return () => listeners.delete(listen)
-    })
-    const current = vi.fn(() => ({
-      target: 'ref',
-      label: 'ref',
-      dirtyCount: 1,
-      actions: [{ kind: 'message', id: 'save', titleKey: 'Save changes', labelKey: 'Record revision' }]
-    }))
-    const files = vi.fn(() => ({
-      scopeId: 'opaque',
-      files: [{ path: 'a.txt', kind: 'added', previousPath: null, binary: false, additions: 1, deletions: 0 }]
-    }))
+    const requests: unknown[] = []
+    const review = {
+      type: 'openCommitDialog',
+      sourceId: 'vcs.changes',
+      actionId: 'save',
+      target: 'topic',
+      count: 2,
+      revision: 'r1',
+      titleKey: 'Save changes',
+      labelKey: 'Save now'
+    }
+    vi.spyOn(ipcApi, 'on').mockReturnValue(() => {})
     vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
       if (route === 'plugin.list') return []
-      if (route === 'plugin.ui_manifest')
+      if (route === 'plugin.ui_manifest') return versionControlPublication
+      if (route === 'plugin.surface.read')
         return {
-          ...versionControlPublication,
-          declaration: {
-            versionControl: {
-              version: 1,
-              changeEvent: event,
-              header: { id: 'quick', labelKey: 'Quick actions' },
-              summary: { id: 'files', labelKey: 'Files' }
-            }
-          }
+          revision: 1,
+          bindings: [{ kind: 'host', slot: 'summary', ref: 'save' }],
+          summary: { elements: [{ type: 'Button', id: 'submit', props: { label: 'Draft', actionRef: 'save' } }] }
         }
+      if (route === 'plugin.surface.invoke') return { kind: 'host', request: review }
       if (
         route === 'plugin.rpc.call' &&
         input &&
@@ -1689,50 +1677,42 @@ describe('Renderer plugin host bridges', () => {
         'path' in input &&
         Array.isArray(input.path)
       ) {
-        if (input.path.join('.') === 'changes.status') return { ok: true, data: current() }
-        if (input.path.join('.') === 'changes.working') return { ok: true, data: files() }
+        requests.push(input)
+        if (input.path.join('.') === 'changes.suggest') return { ok: true, data: 'Suggested subject' }
+        if (input.path.join('.') === 'changes.execute')
+          return { ok: true, data: { kind: 'success', labelKey: 'Saved' } }
       }
       return undefined
     })
-    const view = render(
+    const tree = (content: ReactNode) => (
       <CherryPluginUiHostProvider registry={registry}>
-        <div />
+        <AgentSessionPluginProvider scope={scope}>
+          <PluginScopeProvider pluginId={id}>{content}</PluginScopeProvider>
+        </AgentSessionPluginProvider>
       </CherryPluginUiHostProvider>
     )
+    const view = render(tree(null))
     try {
       await act(async () => registry.sync(versionControlPlugin, true, () => import('../surfaceModule')))
-      const Header = registry.getExtensions(agentSessionHeaderSlot)[0].contribution.component
+      expect(registry.getExtensions(agentSessionHeaderSlot)).toHaveLength(0)
       const Section = registry.getExtensions(agentSessionDetailsSlot)[0].contribution.component
-      view.rerender(
-        <CherryPluginUiHostProvider registry={registry}>
-          <AgentSessionPluginProvider scope={scope}>
-            <PluginScopeProvider pluginId={id}>
-              <Header scope={scope} />
-            </PluginScopeProvider>
-            <PluginScopeProvider pluginId={id}>
-              <Section scope={scope} />
-            </PluginScopeProvider>
-          </AgentSessionPluginProvider>
-        </CherryPluginUiHostProvider>
-      )
-      await screen.findByTitle('a.txt')
-      await waitFor(() => expect(screen.getAllByRole('button', { name: 'Record revision' })).toHaveLength(2))
-      current.mockClear()
-      files.mockClear()
-      const emit = async (workspacePath: string, name = event) =>
-        act(async () => {
-          for (const listener of listeners) listener({ pluginId: id, event: name, payload: { workspacePath } })
-        })
-      await emit('/elsewhere')
-      await emit('/repo', 'unrelated')
-      expect(current).not.toHaveBeenCalled()
-      expect(files).not.toHaveBeenCalled()
-      files.mockReturnValue({ scopeId: 'opaque', files: [] })
-      current.mockReturnValue({ target: 'ref', label: 'ref', dirtyCount: 0, actions: [] })
-      await emit('/repo')
-      await waitFor(() => expect(screen.queryByTitle('a.txt')).toBeNull())
-      await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Record revision' })).toHaveLength(0))
-      expect(files).toHaveBeenCalledOnce()
+      view.rerender(tree(<Section scope={scope} />))
+      const trigger = await screen.findByRole('button', { name: 'Draft' })
+      expect(requests).toHaveLength(0)
+      fireEvent.click(trigger)
+      const input = await screen.findByDisplayValue('Suggested subject')
+      expect(requests).toMatchObject([
+        { pluginId: id, path: ['changes', 'suggest'], input: { workspacePath: '/repo', revision: 'r1' } }
+      ])
+      fireEvent.change(input, { target: { value: 'Edited' } })
+      fireEvent.click(screen.getByTestId('vcs-quick-dialog-submit'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(requests).toHaveLength(2)
+      expect(requests[1]).toMatchObject({
+        pluginId: id,
+        path: ['changes', 'execute'],
+        input: { actionId: 'save', target: 'topic', workspacePath: '/repo', revision: 'r1', message: 'Edited' }
+      })
     } finally {
       view.unmount()
     }

@@ -374,7 +374,20 @@ it('coalesces mount demand, drops the summary on shrink and ignores the late lar
 it('renders an inline summary once and exposes its preview on keyboard focus without invoking the action', async () => {
   request.mockResolvedValue({
     ...reading(3, 1),
-    summaryInline: { hint: { elements: [{ type: 'Text', id: 'tests', props: { text: 'Tests +3' } }] } }
+    summary: {
+      elements: [
+        { type: 'Button', id: 'inspect', props: { label: 'Inspect', actionRef: 'detail' } },
+        { type: 'Menu', id: 'menu', props: { label: 'More', compact: true }, children: ['edit'] },
+        { type: 'Button', id: 'edit', props: { label: 'Edit', actionRef: 'edit' } }
+      ]
+    },
+    bindings: [
+      { kind: 'page', slot: 'summary', ref: 'detail' },
+      { kind: 'page', slot: 'summary', ref: 'edit' }
+    ],
+    summaryInline: {
+      hint: { actionRef: 'detail', content: { elements: [{ type: 'Text', id: 'tests', props: { text: 'Tests +3' } }] } }
+    }
   })
   const views = new SurfaceViews('cherry.demo', 3)
   const open = vi.fn(async () => {})
@@ -382,10 +395,49 @@ it('renders an inline summary once and exposes its preview on keyboard focus wit
   const app = render(<SurfaceContent scope={scope} views={views} open={open} renderSection={renderSection} />)
   const button = await within(app.container).findByRole('button', { name: 'Inspect' })
   expect(renderSection).not.toHaveBeenCalled()
+  fireEvent.keyDown(document, { key: 'Tab' })
   await act(async () => button.focus())
   await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Tests +3'))
+  expect(button.getAttribute('aria-describedby')).toBe(document.querySelector('[role="tooltip"]')?.id)
+  const menu = within(app.container).getByRole('button', { name: 'More' })
+  await act(async () => menu.focus())
+  await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull())
   expect(open).not.toHaveBeenCalled()
   fireEvent.click(button)
+  expect(open).toHaveBeenCalledOnce()
+  act(() => views.dispose())
+})
+
+it('keeps an unchanged inline menu open across focus refreshes and closes it when its choices change', async () => {
+  const row = (revision: number, label = 'Commit') => ({
+    revision,
+    summaryInline: {},
+    summary: {
+      elements: [
+        { type: 'Menu', id: 'menu', props: { label: 'More', compact: true }, children: ['item'] },
+        { type: 'Button', id: 'item', props: { label, actionRef: 'commit' } }
+      ]
+    },
+    bindings: [{ kind: 'host', slot: 'summary', ref: 'commit' }]
+  })
+  request.mockResolvedValueOnce(row(1))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const open = vi.fn(async () => {})
+  const app = render(<SurfaceContent scope={scope} views={views} open={open} />)
+  const menu = await within(app.container).findByRole('button', { name: 'More' })
+  const show = async () => {
+    fireEvent.keyDown(menu, { key: 'Enter' })
+    await within(document.body).findByRole('menuitem', { name: 'Commit' })
+  }
+  await show()
+  request.mockResolvedValueOnce(row(2))
+  await act(() => views.refresh())
+  fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Commit' }))
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ revision: 2, ref: 'commit' }))
+  await show()
+  request.mockResolvedValueOnce(row(3, 'Push'))
+  await act(() => views.refresh())
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
   expect(open).toHaveBeenCalledOnce()
   act(() => views.dispose())
 })

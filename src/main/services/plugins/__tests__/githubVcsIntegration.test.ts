@@ -415,8 +415,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
-    expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
+    expect(sh(work, env, 'status', '--porcelain').split('\n').filter(Boolean)).toHaveLength(1)
     expect(shAllowFail(gitlabBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
   })
@@ -456,8 +455,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('cherry.git', ['changes', 'status'], { workspacePath: work })
-    expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
+    expect(sh(work, env, 'status', '--porcelain').split('\n').filter(Boolean)).toHaveLength(1)
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/no-default')).toBe('')
   })
 

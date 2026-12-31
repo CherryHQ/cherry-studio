@@ -63,6 +63,8 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       buttons.set(node.props.actionRef, slot)
     }
   }
+  if (summaryInline?.hint && buttons.get(summaryInline.hint.actionRef) !== 'summary')
+    throw new Error('Unknown summary hint action')
   const bound = new Map<string, Binding>()
   const bindings: SurfaceBindingInfo[] = []
   const forms = new Map<string, string>()
@@ -79,6 +81,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       }
     } else if (action.kind === 'host') {
       if (action.request.sourceId !== declaration.versionControl?.diff?.id) throw new Error('Unknown diff source')
+      if (action.request.type === 'openCommitDialog' && slot !== 'summary') throw new Error('Expected summary')
       if (demand.includes(slot)) {
         bound.set(ref, { ...action, slot })
         bindings.push({ kind: 'host', slot, ref })

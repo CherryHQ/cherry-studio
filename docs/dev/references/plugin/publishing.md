@@ -98,7 +98,7 @@ The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects 
 
 Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks that one pull request appears once. With two pull requests, it checks mouse and keyboard filtering, focus, the badge count and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
 
-The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, the keyboard preview and native diffs. A local model fixture supplies one suggestion. The trial checks that only confirmation writes the edited message and that data clearing and uninstall preserve the worktree. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 
 ## Release order
 

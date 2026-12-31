@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { LRUCache } from 'lru-cache'
 
 import type { GenUiFieldNode } from '@cherrystudio/gen-ui-protocol'
@@ -284,7 +285,19 @@ export class SurfaceViews {
           const { data } = publishedSurfaces.safeParse(manifest)
           if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
         }
-        source.reading = { ...reading, owner }
+        const previous = source.reading
+        // A focus refresh reserializes the row. Keep its menu open only while the same controls remain.
+        const keepMenu =
+          reading.summaryInline &&
+          previous?.owner === owner &&
+          !previous.failed &&
+          !previous.viewProps?.summary &&
+          !reading.viewProps?.summary &&
+          !reading.bindings.some((binding) => binding.slot === 'summary' && binding.kind === 'page') &&
+          isEqual(previous.bindings, reading.bindings) &&
+          isEqual(previous.summaryInline, reading.summaryInline) &&
+          isEqual(previous.summary, reading.summary)
+        source.reading = { ...reading, owner, summary: keepMenu ? previous.summary : reading.summary }
         for (const slot of demand) {
           const key = JSON.stringify([scope, slot])
           const draft = this.drafts.peek(key)

@@ -8,7 +8,7 @@ import type {
   WorkspaceSourceSlot
 } from '@cherrystudio/protocol/domain/plugin-slots'
 
-import type { PluginEventToken, SettingsFieldSchema } from '../shared'
+import type { PluginEventToken, SettingsFieldSchema, VcsCommitReview } from '../shared'
 
 export interface SurfaceScope {
   readonly sessionId: string
@@ -34,8 +34,6 @@ interface VersionControlSlots {
   readonly version: 1
   readonly changeEvent?: string
   readonly branch?: SlotContributionBase
-  readonly header?: SlotContributionBase & Artwork & { readonly labelKey: string }
-  readonly summary?: SlotContributionBase & Artwork & { readonly labelKey: string }
   readonly clone?: WorkspaceSourceSlot & Artwork & { readonly progressEvent?: string }
   readonly projectSettings?: SlotContributionBase
   readonly options?: SlotContributionBase & { readonly provisionerId: string }
@@ -70,7 +68,9 @@ export interface SurfaceAction {
 export interface SurfaceHostAction {
   readonly kind: 'host'
   readonly ref: string
-  readonly request: { type: 'openDiffReview'; sourceId: string; scopeId: string; filePath?: string }
+  readonly request:
+    | { type: 'openDiffReview'; sourceId: string; scopeId: string; filePath?: string }
+    | ({ type: 'openCommitDialog'; sourceId: string } & VcsCommitReview)
 }
 
 export type SurfaceValues = Readonly<Record<string, string | string[]>>
@@ -113,7 +113,7 @@ export interface SurfaceSnapshot<Action extends SurfaceBinding = SurfaceBinding>
   readonly summary?: GenUiInput
   readonly summaryCount?: number
   /** A self-contained row instead of a collapsible section. Its preview is read-only. */
-  readonly summaryInline?: { readonly hint?: GenUiInput }
+  readonly summaryInline?: { readonly hint?: { readonly actionRef: string; readonly content: GenUiInput } }
   readonly actions: readonly Action[]
 }
 
