@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
@@ -901,6 +902,28 @@ class AgentSessionContextService {
       row.status !== 'streaming' &&
       (!row.deliveryStatus || row.deliveryStatus === 'consumed')
     )
+  }
+
+  /** Claude resume matches the context's config directory even when the turn has no fork checkpoint. */
+  relocateWorkspaceContextsTx(tx: DbOrTx, workspaceId: string, oldDataRoot: string): void {
+    const oldConfigDir = path.join(oldDataRoot, '.claude')
+    const newConfigDir = application.getPath('feature.agents.claude.root')
+    tx.update(contexts)
+      .set({
+        runtimeMeta: sql`json_set(${contexts.runtimeMeta}, '$.configDir', ${newConfigDir})`,
+        updatedAt: contexts.updatedAt
+      })
+      .where(
+        and(
+          eq(contexts.runtimeKind, 'claude-code'),
+          inArray(
+            contexts.sessionId,
+            tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.workspaceId, workspaceId))
+          ),
+          sql`json_extract(${contexts.runtimeMeta}, '$.configDir') = ${oldConfigDir}`
+        )
+      )
+      .run()
   }
 
   saveCheckpointTx(tx: DbOrTx, contextId: string, messageId: string, checkpoint: RuntimeForkAnchor | unknown): void {
