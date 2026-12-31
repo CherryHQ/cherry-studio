@@ -78,8 +78,8 @@ the capture layer adds its own.
   a gap, so do not send it again.
 - `startFrame` counts captured frames. It continues where it stopped after a pause, because
   `startFrame / 16` is the session time that captions refer to.
-- A cloud engine expects continuous audio, silence included. Voice detection may hold back silence
-  only for a `local` engine, and must keep `startFrame` on the captured timeline.
+- Send continuous audio, silence included. A cloud engine expects it, and the local engine ends a sentence
+  wherever frames are missing.
 - `VoiceSessionService` grants the microphone only to a dictation today.
 
 ## React in the main process
@@ -100,6 +100,31 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
   Emit `failed` to give up.
 - When `stop` is called while disconnected, emit the `gap` so far.
 - Release everything when the signal aborts, and never log caption text.
+- Never make a call wait for work that can take seconds: a `stop` runs after the calls before it, and the service
+  gives up on all of them together after five seconds.
+- An engine whose models people can choose lists them with `listModels`.
+
+## The local engine
+
+`localEngine/` recognises with X-ASR and translates with Hy-MT3 on this computer. The
+[engine decision](../../../../.agents/notes/implemented/feature/2026-12-31-local-interpretation-engine.md) explains why.
+
+| File | Does |
+| --- | --- |
+| `localModels.ts` | Reads the two preferences, says whether both models can run and are installed, and lists the choices |
+| `localEngine.ts` | Loads both models and maps their failures to reasons |
+| `RecognitionFeed.ts` | Holds audio back, gives it to the recogniser, restarts it, and accounts for what was lost |
+| `clauses.ts` | Cuts recognised words into clauses |
+| `TranslationQueue.ts` | Translates one clause after another and tries once more after a failure |
+| `LocalEngineRun.ts` | Ties these together and turns clauses into segments |
+
+- It needs continuous audio and no host voice detection. The recogniser brings its own, which only decides what to
+  listen to. Clauses end by their text, or when no new word follows.
+- Measure every wait in the time that recognition has reached, not on a clock. A slow computer would otherwise cut
+  sentences.
+- A new model needs an entry in the shared model facts, not a branch here. `ai.interpretation.engine.list_models`
+  then offers it, with the reasons if it does not fit. `local_model.*` installs it and reports its progress.
+- Neither a missing model nor a failure may lead to another model or to a cloud service.
 
 ## Scripted engines
 

@@ -1,12 +1,12 @@
 # Agent Note：同声传译的本地引擎
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-31-local-interpretation-engine.md) | 中文
 
 ## 问题
 
-同声传译会话已经有了引擎契约和字幕窗，很快也会有麦克风。但它现有的引擎只会重放虚构的对话。能做这件事的两个本地模型——负责识别的 X-ASR 和负责翻译的 Hy-MT3——可以同时运行，却没有东西把它们接起来。
+同声传译会话原本有引擎契约和字幕窗，但它的引擎只会重放虚构的对话。能做这件事的两个本地模型——负责识别的 X-ASR 和负责翻译的 Hy-MT3——可以同时运行，却没有东西把它们接起来。
 
 接起来不只是传递文字。识别出的文字要切成值得翻译的片段，而语音检测找到的停顿并不适合下刀。会议一开就是几小时，模型可能在中途出错、跟不上，或者内存不够。字幕缺了内容却不说，比没有字幕更糟。
 
@@ -14,11 +14,10 @@ Status: proposed
 
 ## 当前行为与证据
 
-- `InterpretationEngine` 是[会话决策](2026-12-30-live-interpretation-session.md)定下的契约：`write`、`pause`、`resume`、`stop`，以及可选的 `setDirections`。状态和字幕记录归服务，缓冲和恢复归引擎。
-- `AsrInferenceService.recognize()` 和 `TranslationInferenceService.openSession()` 来自[本地模型决策](../../implemented/feature/2026-12-30-local-interpretation-models.md)。识别器自带语音检测，文字只增不改，并给出每个词说出的时间。
-- 引擎的状态是 `ready`、`needs-download`、`needs-key` 或 `unsupported`。没有状态能说明模型正在安装，也没有原因能说明内存不足。
+- `InterpretationEngine` 是[会话决策](../../proposed/feature/2026-12-30-live-interpretation-session.md)定下的契约：`write`、`pause`、`resume`、`stop`，以及可选的 `setDirections`。状态和字幕记录归服务，缓冲和恢复归引擎。
+- `AsrInferenceService.recognize()` 和 `TranslationInferenceService.openSession()` 来自[本地模型决策](2026-12-30-local-interpretation-models.md)。识别器自带语音检测，文字只增不改，并给出每个词说出的时间。
 
-一次试验用单独的脚本，在 Apple M5 Mac 上测了同样的两个模型：
+在引擎出现之前，一次试验用单独的脚本，在 Apple M5 Mac 上测了同样的两个模型：
 
 | 问题 | 结果 |
 | --- | --- |
@@ -105,11 +104,11 @@ Status: proposed
 - **出错后重放最后几秒。** 可能找回几个词，也可能把别的词写两遍。报告缺口既诚实又简单。
 - **两个模型用一个偏好设置。** 设置页得知道每一种组合。分成两个角色，就能一次换一个。
 
-## 方案
+## 决策
 
 1. **识别。** `recognize()` 接受检测阈值和回看长度作为选项。听写的默认值仍是 0.2 和 0.5 秒，引擎使用 1 秒。除了片段，它还报告已经听到哪里、是否有人在说话，以及 `settle()` 何时完成。
 2. **引擎。** `local` 在 `InterpretationSessionService` 中注册。它切出分句，逐个翻译，并为每个分句发出一个片段：先是不断增长的原文，然后是译文。在只有一个方向的会话里，如果说的已经是目标语言，就原样作为自己的译文。
-3. **契约。** 引擎增加状态 `installing`；错误增加 `model_installing` 和 `insufficient_memory`；缺口增加 `not-recognized` 和 `not-translated`。字幕窗为每一种都有文字。
+3. **契约。** 引擎增加状态 `installing`；错误增加 `model_installing` 和 `insufficient_memory`；缺口增加 `not-recognized` 和 `not-translated`。字幕窗用每种界面语言为每一种准备了文字。
 4. **偏好设置。** `feature.interpretation.local.recognition_model` 和 `feature.interpretation.local.translation_model` 的初始值是 X-ASR 和 Hy-MT3。
 5. **查询。** `ai.interpretation.engine.list_models` 返回每个角色可安装的模型：名称、语言，是否选中、推荐和实测过，以及不能使用的所有原因。不包括操作系统自带的识别器，因为引擎用不了它们。安装状态仍在 `local_model.statuses` 里。
 
@@ -117,24 +116,29 @@ Status: proposed
 
 新增两个偏好设置，没有改名。用 X-ASR 听写时，设置和结果都不变。脚本引擎不受影响。
 
-## 验收标准
+## 后果
 
-- AC1 — 一次会话中说任一种语言，或两种都说，都会成为字幕：有人说话时原文不断增长，译文逐个分句跟上。 (verification: unit)
-- AC2 — 引擎会说明模型缺失、正在安装或不适合，或者内存不足，并且从不改用别的引擎或模型。 (verification: unit)
-- AC3 — 无论语音检测有没有发现停顿，没说完的句子都会与最后一个词写出后 0.8 秒内开始的话合并，否则单独翻译。 (verification: unit)
-- AC4 — 每个流都可以设置回看长度和阈值，任何声音都不会被识别两次。 (verification: unit)
-- AC5 — 没有识别的声音和没有翻译的分句都作为缺口报告，等待中的声音和分句有上限。 (verification: unit)
-- AC6 — 出错的模型会重新加载一次，其间到达的声音不会丢失，出错的进程没有答复的部分会报告；一分钟内再次出错则结束会话并给出原因。 (verification: unit)
-- AC7 — 暂停和停止会完成未结束的分句，改变方向不会丢失声音。 (verification: unit)
-- AC8 — 会话因停止、故障、中止或退出应用而结束时，两个模型都离开内存。 (verification: unit; integration, recorded run)
-- AC9 — 两个偏好设置决定使用哪些模型，模型被删除后保持原值；查询列出每个角色所有可安装的模型、它们的语言和不能使用的原因。 (verification: unit)
-- AC10 — 字幕窗用每种界面语言说明为什么缺了一段话，以及会话为什么无法开始。 (verification: renderer)
-- AC11 — 用公开的录音按正常速度播放时，每个方向都有一半的译文在 2 秒内完整、90% 在 4 秒内完整，错误率与试验相差不超过一个百分点。 (verification: integration, recorded run)
-- AC12 — 一小时的录音运行下来，不丢任何分句，内存不增长。 (verification: integration, recorded run)
-
-## 风险
-
+- 同声传译有了一个声音和文字都不离开电脑的引擎。等麦克风和设置页就位，用户就能用上它。
+- 一个分句结束后，译文完整出现，中译英约需 1.4 秒，英译中约需 1.7 秒。最慢的那些是在等识别器，它有时很晚才写出句末标点。
 - 会话进行时，其他本地语音识别都要等它结束，因为所有识别器共用一个进程。
 - 每次重启都要花加载模型的时间：在测过的电脑上一到三秒，安装后第一次启动用了 13 秒，其他电脑上更久。字幕会晚这么久。超过 30 秒就会丢失声音，并会报告。
+- 会话期间两个模型约占 2.1 GB 内存。
 - 不处理中文和英文以外的语言、音乐，以及几个人同时说话。识别器一次只写一个人的声音。
-- Windows、Linux 和没有 GPU 的电脑运行同样的代码，但这里没有测量。
+- Windows、Linux 和没有 GPU 的电脑运行同样的代码，但没有测量过。
+
+## 验证
+
+录音运行使用正式的会话服务和工作进程包，在 Apple M5 Mac 上的普通 Node 中进行，声音来自公开录音。其中不包括 Electron 自己的进程封装，也没有用麦克风。
+
+- AC1 — `LocalEngineRun.test.ts`、`clauses.test.ts`：不断增长的原文、逐个分句的译文、一次会话中的两个方向，以及本来就是目标语言的话
+- AC2 — `localEngine.test.ts`：模型缺失、正在安装或不适合，内存不足，并且不会改用别的
+- AC3 — `LocalEngineRun.test.ts`、`clauses.test.ts`：跨停顿合并的句子、0.8 秒和 2 秒的等待、不断打断静音的噪声，以及很慢的识别器
+- AC4 — `inferenceEntryStreamingAsr.test.ts`、`recognize.test.ts`：每个流的两个选项、它们的默认值，以及与前一语段重叠的回看
+- AC5 — `LocalEngineRun.test.ts`：声音和分句的缺口，以及两个上限
+- AC6 — `LocalEngineRun.test.ts` 和一次录音运行：两个模型各被强行结束一次，字幕继续，0.7 秒的声音成为缺口，没有分句缺少译文
+- AC7 — `LocalEngineRun.test.ts`：暂停、耗时过长的停止，以及改变方向，包括识别器恰好出错的时候
+- AC8 — `localEngine.test.ts` 和所有录音运行：停止、故障、中止和退出；停止后没有进程残留，停止用了 0.2 到 0.4 秒（正常速度）
+- AC9 — `localEngine.test.ts`、`interpretation.test.ts`：偏好设置决定模型，模型删除后仍保留；查询列出每个角色的所有模型、语言和原因
+- AC10 — `CaptionWindow.test.tsx`、`pnpm i18n:check`：每种原因在每种语言里都有文字
+- AC11 — 按正常速度播放的四分钟录音：半数译文在 1.36 秒（中译英）和 1.69 秒（英译中）内完整，90% 在 1.91 秒和 2.44 秒内完整；三场会议的错误率为只有一人说话时 15.3%，算上所有说话人 30.5%，试验中是 15.3% 和 30.8%
+- AC12 — 一次录音运行，会议录音共 58 分钟，以约 13 倍速度输入：1103 个分句全部译出，没有报告缺失，内存没有增长。以 15 倍速度输入时，有六次等待的分句超过十个，六个分句报告为 `not-translated`

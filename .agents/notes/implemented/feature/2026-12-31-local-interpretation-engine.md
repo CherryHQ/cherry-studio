@@ -1,12 +1,12 @@
 # Agent Note: Local engine for live interpretation
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-31-local-interpretation-engine.zh.md)
 
 ## Problem
 
-A live interpretation session has a contract for engines, a caption window and, soon, a microphone. Its only engines replay invented conversations. The two local models that could do the work, X-ASR for recognition and Hy-MT3 for translation, can run side by side, but nothing joins them.
+A live interpretation session had a contract for engines and a caption window, but its only engines replayed invented conversations. The two local models that could do the work, X-ASR for recognition and Hy-MT3 for translation, could run side by side, but nothing joined them.
 
 Joining them is more than passing text along. Recognised text has to be cut into pieces that are worth translating, and the pauses that voice detection finds are poor places to cut. A meeting lasts for hours, so a model can fail, fall behind or run out of memory in the middle. And a caption that is silently incomplete is worse than none.
 
@@ -14,11 +14,10 @@ This note covers the engine, the settings it reads and the query that settings p
 
 ## Current behavior and evidence
 
-- `InterpretationEngine` is the contract from the [session decision](2026-12-30-live-interpretation-session.md): `write`, `pause`, `resume`, `stop` and optionally `setDirections`. The service owns states and transcript; the engine owns buffering and recovery.
-- `AsrInferenceService.recognize()` and `TranslationInferenceService.openSession()` come from the [local models decision](../../implemented/feature/2026-12-30-local-interpretation-models.md). The recogniser has its own voice detection. Its text only grows, and it reports when each word was spoken.
-- An engine is `ready`, `needs-download`, `needs-key` or `unsupported`. Nothing says that a model is being installed or that memory is short.
+- `InterpretationEngine` is the contract from the [session decision](../../proposed/feature/2026-12-30-live-interpretation-session.md): `write`, `pause`, `resume`, `stop` and optionally `setDirections`. The service owns states and transcript; the engine owns buffering and recovery.
+- `AsrInferenceService.recognize()` and `TranslationInferenceService.openSession()` come from the [local models decision](2026-12-30-local-interpretation-models.md). The recogniser has its own voice detection. Its text only grows, and it reports when each word was spoken.
 
-A trial on an Apple M5 Mac measured the same two models in a separate script:
+Before the engine existed, a trial on an Apple M5 Mac measured the same two models in a separate script:
 
 | Question | Result |
 | --- | --- |
@@ -105,36 +104,41 @@ A stretch in which voice detection heard something but the recogniser wrote noth
 - **Replay the last seconds after a failure.** It could recover some words, but might write others twice. A reported gap is honest and simple.
 - **One preference for the pair.** Settings would have to know every combination. Two roles can be changed one at a time.
 
-## Proposal
+## Decision
 
 1. **Recognition.** `recognize()` takes the detection threshold and the look-back as options. The defaults stay at 0.2 and 0.5 s for dictation; the engine asks for 1 s. Besides segments it reports how far it has listened, whether someone is speaking, and when a `settle()` is done.
 2. **Engine.** `local` registers in `InterpretationSessionService`. It cuts clauses, translates them one after another, and emits one segment per clause: first the growing original, then the translation. In a session with one direction, speech that is already in the target language appears unchanged as its own translation.
-3. **Contract.** Engines gain the status `installing`; errors gain `model_installing` and `insufficient_memory`; gaps gain `not-recognized` and `not-translated`. The caption window has a text for each.
+3. **Contract.** Engines gain the status `installing`; errors gain `model_installing` and `insufficient_memory`; gaps gain `not-recognized` and `not-translated`. The caption window has a text for each in every language.
 4. **Preferences.** `feature.interpretation.local.recognition_model` and `feature.interpretation.local.translation_model` start with X-ASR and Hy-MT3.
 5. **Query.** `ai.interpretation.engine.list_models` returns the installable models for each role: name, languages, whether it is selected, recommended and measured, and every reason why it cannot be used. Recognisers of the operating system are left out, because the engine cannot use them. Installation state stays in `local_model.statuses`.
 
 ## Compatibility and migration
 
-Two preferences are added, nothing is renamed. Dictation with X-ASR keeps its settings and results. Scripted engines are not affected.
+Two preferences were added, nothing was renamed. Dictation with X-ASR keeps its settings and results. Scripted engines are not affected.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — Speech in either language, or in both during one session, becomes captions: the original grows while someone speaks and its translation follows clause by clause. (verification: unit)
-- AC2 — The engine says that a model is missing, being installed or unsuitable, or that memory is short, and never offers another engine or model instead. (verification: unit)
-- AC3 — An unfinished sentence is joined with speech that begins within 0.8 seconds after its last word was written and translated on its own otherwise, whether or not voice detection notices the pause. (verification: unit)
-- AC4 — The look-back and the threshold can be set for each stream, and no sound is recognised twice. (verification: unit)
-- AC5 — Sound that is not recognised and clauses that are not translated are reported as gaps, and waiting audio and clauses are limited. (verification: unit)
-- AC6 — A model that fails is loaded again once, no sound that arrives meanwhile is lost, and what the failed process had not answered is reported; a second failure within a minute ends the session with a reason. (verification: unit)
-- AC7 — Pausing and stopping finish the open clause, and changing the direction loses no sound. (verification: unit)
-- AC8 — Both models leave memory when the session ends by a stop, a failure, an abort or application quit. (verification: unit; integration, recorded run)
-- AC9 — The two preferences choose the models and keep their value when a model is deleted, and the query lists every installable model of each role with its languages and the reasons against it. (verification: unit)
-- AC10 — The caption window says in every language why speech is missing and why a session could not start. (verification: renderer)
-- AC11 — With recorded public speech at normal speed, half of the translations are complete within 2 seconds and 90% within 4 seconds in each direction, and the error rate is within one point of the trial. (verification: integration, recorded run)
-- AC12 — An hour of recorded speech runs without a lost clause and without growing memory. (verification: integration, recorded run)
-
-## Risks
-
+- Live interpretation has an engine that keeps sound and text on the computer. People reach it once the microphone and the settings page are there.
+- After a clause ends, its translation is complete in about 1.4 seconds from Chinese and 1.7 seconds from English. The slowest ones wait for the recogniser, which sometimes writes the mark at the end of a sentence late.
 - While a session runs, any other local speech recognition waits for it, because all recognisers share one process.
 - Each restart costs the time to load a model: one to three seconds on the computer that was measured, 13 on the first start after an installation, and more on others. Captions are late by that time. Beyond 30 seconds sound is lost, which is reported.
+- The two models take about 2.1 GB of memory during a session.
 - Languages other than Chinese and English, music, and people who talk over each other are not handled. The recogniser writes one voice at a time.
-- Windows, Linux and computers without a GPU run the same code but are not measured here.
+- Windows, Linux and computers without a GPU run the same code but were not measured.
+
+## Verification
+
+The recorded runs used the production session service and worker bundles in plain Node on an Apple M5 Mac, with public recordings. Electron's own process wrapper and a microphone were not part of them.
+
+- AC1 — `LocalEngineRun.test.ts`, `clauses.test.ts`: the growing original, translation clause by clause, both directions in one session, and speech that is already in the target language
+- AC2 — `localEngine.test.ts`: missing, installing and unsuitable models, too little memory, and that nothing else is offered instead
+- AC3 — `LocalEngineRun.test.ts`, `clauses.test.ts`: sentences joined across a pause, the wait of 0.8 and 2 seconds, noise that keeps interrupting it, and a slow recogniser
+- AC4 — `inferenceEntryStreamingAsr.test.ts`, `recognize.test.ts`: both options for each stream, their defaults, and look-back that overlaps the stretch before it
+- AC5 — `LocalEngineRun.test.ts`: gaps for sound and for clauses, and both limits
+- AC6 — `LocalEngineRun.test.ts` and a recorded run: each model was killed once, the captions went on, 0.7 seconds of sound became a gap, and no clause was left without a translation
+- AC7 — `LocalEngineRun.test.ts`: a pause, a stop that takes too long, and a change of direction, also while the recogniser fails
+- AC8 — `localEngine.test.ts` and all recorded runs: stop, failure, abort and quitting; no process was left after a stop, which took 0.2 to 0.4 seconds at normal speed
+- AC9 — `localEngine.test.ts`, `interpretation.test.ts`: the preferences choose the models and stay after a removal; the query lists every model of each role with its languages and reasons
+- AC10 — `CaptionWindow.test.tsx`, `pnpm i18n:check`: a text in every language for each reason
+- AC11 — recorded runs of four minutes at normal speed: half of the translations were complete within 1.36 seconds from Chinese and 1.69 from English, 90% within 1.91 and 2.44; three meetings had 15.3% errors where one person speaks and 30.5% with every speaker, against 15.3% and 30.8% in the trial
+- AC12 — a recorded run of 58 minutes of meetings, fed about 13 times faster than normal: all 1,103 clauses were translated, nothing was reported missing, and memory did not grow. Fed at 15 times the normal speed, more than ten clauses waited at six moments, and six were reported as `not-translated`

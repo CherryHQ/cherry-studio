@@ -3,7 +3,8 @@ import type {
   InterpretationDirection,
   InterpretationEngineInfo,
   InterpretationGap,
-  InterpretationListeningState
+  InterpretationListeningState,
+  InterpretationModelChoice
 } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
@@ -54,6 +55,8 @@ type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 export interface InterpretationEngine {
   readonly id: string
   getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
+  /** Only for an engine whose models people can choose. */
+  listModels?(): Omit<InterpretationModelChoice, 'engineId'>[]
   /** Resolves when the engine can take audio. */
   start(request: InterpretationEngineRequest): Promise<InterpretationEngineRun>
 }
