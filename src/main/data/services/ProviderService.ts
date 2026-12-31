@@ -203,6 +203,14 @@ function normalizeApiKeyEntry(entry: ApiKeyEntry): ApiKeyEntry {
 }
 
 /**
+ * Backfill the durable revision a legacy entry lacks, leaving a present one untouched so a
+ * past model-check result keeps describing the credential it was gathered against.
+ */
+function withKeyRevision(entry: ApiKeyEntry): ApiKeyEntry {
+  return entry.revision ? entry : { ...entry, revision: uuidv4() }
+}
+
+/**
  * Read a row's stored API keys as an array.
  *
  * The column is a JSON text column typed as `ApiKeyEntry[]`, but nothing validates the parsed
@@ -249,13 +257,18 @@ function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
 
 function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[], previous: ApiKeyEntry[] = []) {
   const prior = new Map(previous.map((entry) => [entry.id, entry.key]))
+  const previousById = new Map(previous.map((entry) => [entry.id, entry]))
+  // Whether each entry keeps the credential already stored for its id. A caller echoes the
+  // entry it read (revision included), so this comparison - not the caller - decides whether
+  // the revision survives: keeping a replaced key's revision would let evidence gathered
+  // against the old credential read as current.
+  const keepsStoredCredential: boolean[] = []
   const normalized = normalizeApiKeyEntries(
-    entries.map((entry) => ({
-      ...entry,
-      key: (() => {
-        const current = prior.get(entry.id)
-        const input = entry.key.trim()
-        if (
+    entries.map((entry) => {
+      const current = prior.get(entry.id)
+      const input = entry.key.trim()
+      keepsStoredCredential.push(
+        Boolean(
           current &&
           (!input ||
             input === current ||
@@ -264,14 +277,31 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
                 current,
                 application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
               ))
-        ) {
-          return application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), current)
-        }
-        return input
-      })()
-    }))
+        )
+      )
+      return {
+        ...entry,
+        key: (() => {
+          const current = prior.get(entry.id)
+          const input = entry.key.trim()
+          if (
+            current &&
+            (!input ||
+              input === current ||
+              input ===
+                maskSecret(
+                  current,
+                  application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
+                ))
+          ) {
+            return application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), current)
+          }
+          return input
+        })()
+      }
+    })
   )
-  const result = normalized.map((entry) => {
+  const result = normalized.map((entry, index) => {
     const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
     prior.delete(entry.id)
@@ -279,7 +309,9 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
       old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
         ? old
         : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
-    return { ...entry, key: key! }
+    const storedRevision = previousById.get(entry.id)?.revision
+    const revision = keepsStoredCredential[index] && storedRevision ? storedRevision : uuidv4()
+    return { ...entry, key: key!, revision }
   })
   for (const [id, value] of prior) {
     if (isVaultRef(value)) application.get('VaultService').deleteSecretTx(tx, providerApiKey(providerId, id))
@@ -1194,7 +1226,11 @@ class ProviderService {
 
       const [updated] = tx
         .update(userProviderTable)
-        .set({ apiKeys: nextKeyValue ? storeProviderKeys(tx, providerId, updatedKeys, existingKeys) : updatedKeys })
+        .set({
+          apiKeys: nextKeyValue
+            ? storeProviderKeys(tx, providerId, updatedKeys, existingKeys)
+            : updatedKeys.map(withKeyRevision)
+        })
         .where(eq(userProviderTable.providerId, providerId))
         .returning()
         .all()
