@@ -30,6 +30,11 @@ const modulesEvaluatedDuringHookImport = {
   errorDetail: mocks.errorDetailModuleEvaluated.mock.calls.length
 }
 
+/** Stats of an attempt that ended at `time`; main writes them with the terminal row. */
+const failedAt = (time: string) => ({
+  runtimeTiming: { startedAt: Date.parse(time) - 1_000, completedAt: Date.parse(time), spans: [] }
+})
+
 describe('useMessageErrorActions', () => {
   beforeEach(() => {
     mocks.classifyErrorByAI.mockReset()
@@ -70,7 +75,7 @@ describe('useMessageErrorActions', () => {
       role: 'assistant',
       topicId: 'agent-session:session-1',
       createdAt: '2026-01-01T00:00:00.000Z',
-      persistedAt: '2026-01-02T03:04:05.000Z',
+      stats: failedAt('2026-01-02T03:04:05.000Z'),
       status: 'error'
     } satisfies MessageListItem
     const traceAttemptId = '9bbafab1-06ad-488d-8538-4533e96fef35'
@@ -240,9 +245,9 @@ describe('useMessageErrorActions', () => {
     )
   })
 
-  it('gives an identical failure after an in-place retry its own occurrence', async () => {
+  it('keeps a failure through later edits and gives an identical in-place retry its own occurrence', async () => {
     const error = { message: 'provider unavailable', name: 'ProviderError', stack: '', statusCode: 503 }
-    const persistedFailure = (updatedAt: string) =>
+    const persistedFailure = (attemptEndedAt: string, updatedAt = attemptEndedAt) =>
       toMessageListItem(
         sharedMessageToUIMessage({
           id: 'message-retry',
@@ -255,7 +260,7 @@ describe('useMessageErrorActions', () => {
           siblingsGroupId: 0,
           modelId: 'openai::gpt-4o',
           messageSnapshot: null,
-          stats: null,
+          stats: failedAt(attemptEndedAt),
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt
         } satisfies SharedMessage),
@@ -272,10 +277,12 @@ describe('useMessageErrorActions', () => {
     }
 
     const first = await open(persistedFailure('2026-01-01T00:01:00.000Z'))
-    const reopened = await open(persistedFailure('2026-01-01T00:01:00.000Z'))
+    // Translating the partial answer writes the same row and moves only its update time.
+    const translated = await open(persistedFailure('2026-01-01T00:01:00.000Z', '2026-01-01T00:05:00.000Z'))
     const retried = await open(persistedFailure('2026-01-01T00:02:00.000Z'))
 
-    expect(reopened.errorContext.id).toBe(first.errorContext.id)
+    expect(first.errorContext.occurredAt).toBe('2026-01-01T00:01:00.000Z')
+    expect(translated.errorContext).toEqual(first.errorContext)
     expect(retried.errorContext.id).not.toBe(first.errorContext.id)
     expect(retried.errorContext.occurredAt).toBe('2026-01-01T00:02:00.000Z')
   })

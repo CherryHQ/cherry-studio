@@ -1116,7 +1116,7 @@ required service tier.`
         })
     )
     mocks.actions = { diagnoseMessageError }
-    const retried = { ...message, persistedAt: '2026-02-01T00:00:00.000Z' }
+    const retried = { ...message, stats: { runtimeTiming: { startedAt: 1, completedAt: 2, spans: [] } } }
     const { rerender } = render(<ErrorBlock partId="message-1-part-0" error={unknownError} message={message} />)
 
     await user.click(screen.getByRole('button', { name: AI_DIAGNOSIS_LABEL }))

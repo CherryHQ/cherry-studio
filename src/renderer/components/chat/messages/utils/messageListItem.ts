@@ -60,7 +60,6 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     ...(contextHandoff ? { contextHandoff } : {}),
     ...(isTimelineMarker ? { presentation: 'marker' as const } : {}),
     createdAt: metadata.createdAt ?? '',
-    persistedAt: metadata.updatedAt,
     status:
       message.role === 'assistant'
         ? (metadata.status ?? 'pending')
@@ -82,6 +81,15 @@ export function toMessageListItem(message: CherryUIMessage, ctx: MessageListItem
     scheduledRunReport,
     turnOrigin: metadata.turnOrigin
   }
+}
+
+/**
+ * Names the attempt that produced a failed reply. An in-place retry keeps the message id but changes this;
+ * later edits of the row, such as a translation, do not.
+ */
+export function getMessageAttemptKey(message: Pick<MessageListItem, 'stats'>, traceAttemptId: unknown): string {
+  if (typeof traceAttemptId === 'string') return traceAttemptId
+  return String(message.stats?.runtimeTiming?.completedAt ?? '')
 }
 
 export function getMessageListPartId(message: Pick<MessageListItem, 'id' | 'partIds'>, index: number): string {
