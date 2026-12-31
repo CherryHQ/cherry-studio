@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-30-interpretation-caption-window.md
-2026-12-30-interpretation-caption-window.md: a189b862add2beab53f4a1ef16d664fcf80bda4c
-2026-12-30-interpretation-caption-window.zh.md: 27910b184bed1b7bc2899d3d3df4552c623a7d87
+2026-12-30-interpretation-caption-window.md: 4c5db0466fb1f1ffd366cd65459a6f3f918ef551
+2026-12-30-interpretation-caption-window.zh.md: 63f85e0d309f553e9af6e7514f21af9619330dfe

@@ -12,6 +12,8 @@ const WIDE_CHARACTERS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p
 /** This share of the reading time is enough once newer words have waited for `PATIENCE_MS`. */
 const SHORT_STAY = 0.5
 const PATIENCE_MS = 700
+/** An older group keeps its original at least this long after its translation appeared. */
+const ORIGINAL_STAY_MS = 500
 /** The next group waits this long for a translation that does not come. */
 const HOLD_MS = 3_000
 export const LEAVE_MS = 220
@@ -30,11 +32,11 @@ export interface StageLayout {
   readonly countLines: (side: CaptionSide, text: CaptionText) => number
 }
 
-/** One utterance on the screen: speaker, original and translation appear, move and leave together. */
+/** One utterance on the screen. Only its original may leave before the rest, to make room for newer words. */
 export interface StageGroup {
   /** The revision on the screen, which may be older than the latest one. */
   readonly segment: CaptionSegment
-  /** Lines that have room. They never shrink while the layout stays the same. */
+  /** Lines that have room. While the layout stays the same they never shrink, except when the original leaves. */
   readonly lines: PerSide
   /** Lines the text needs. When they exceed `lines`, the last ones are visible. */
   readonly textLines: PerSide
@@ -121,6 +123,19 @@ const stayedAt = (groups: readonly StageGroup[], layout: StageLayout, share = 1)
     )
   )
 
+/** Takes the originals off complete older groups, oldest first, until all groups fit. */
+function dropOriginals(groups: readonly StageGroup[], layout: StageLayout) {
+  let next = groups
+  let readyAt = -Infinity
+  for (const [index, group] of groups.slice(0, -1).entries()) {
+    if (group.completeAt === undefined || !group.lines.source || !group.lines.translation) continue
+    next = next.with(index, { ...group, lines: { ...group.lines, source: 0 } })
+    readyAt = Math.max(readyAt, group.completeAt + ORIGINAL_STAY_MS)
+    if (!split(next, layout).pushedOut.length) return { groups: next, readyAt }
+  }
+  return undefined
+}
+
 /** Shows the end of a transcript at once, for a window that opens in the middle of a session. */
 export function openStage(segments: readonly CaptionSegment[], layout: StageLayout, now: number): CaptionStage {
   const visible = segments.filter((segment) => hasText(segment, layout))
@@ -182,7 +197,7 @@ export function advanceStage(
       break
     }
     if (waiting?.id !== segment.id) waiting = { id: segment.id, since: now }
-    let next = [...groups, write(segment, layout, now)]
+    let next: readonly StageGroup[] = [...groups, write(segment, layout, now)]
     // The empty line of a translation that is still to come is no reason to push out what people read.
     if (stayedAt(split(next, layout).pushedOut, layout) > now) {
       next = [...groups, write(segment, layout, now, undefined, false)]
@@ -190,14 +205,14 @@ export function advanceStage(
     const previous = groups.at(-1)
     if (previous) {
       if (held) break
-      const { pushedOut } = split(next, layout)
-      const readyAt =
-        previous.completeAt === undefined
-          ? waiting.since + HOLD_MS
-          : Math.min(
-              stayedAt(pushedOut, layout),
-              Math.max(waiting.since + PATIENCE_MS, stayedAt(pushedOut, layout, SHORT_STAY))
-            )
+      let readyAt = waiting.since + HOLD_MS
+      if (previous.completeAt !== undefined) {
+        const { pushedOut } = split(next, layout)
+        const shortStayAt = Math.max(waiting.since + PATIENCE_MS, stayedAt(pushedOut, layout, SHORT_STAY))
+        readyAt = Math.min(stayedAt(pushedOut, layout), shortStayAt)
+        const lighter = dropOriginals(next, layout)
+        if (lighter && lighter.readyAt < readyAt) ({ groups: next, readyAt } = lighter)
+      }
       if (readyAt > now) {
         wakeAt = Math.min(wakeAt, readyAt)
         break

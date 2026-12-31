@@ -12,6 +12,8 @@ const LAYOUT: StageLayout = {
   height: 65,
   countLines: (_side, { settled, tentative }) => Math.ceil((settled + tentative).length / 10)
 }
+/** Room for one group only, even without its original. */
+const NARROW: StageLayout = { ...LAYOUT, maxLines: 1, height: 30 }
 const EMPTY = openStage([], LAYOUT, 0)
 
 let revision = 0
@@ -27,6 +29,8 @@ const done = (id: string, source = id, translation = id) => say(id, source, tran
 
 const at = (stage: CaptionStage, now: number, ...segments: CaptionSegment[]) =>
   advanceStage(stage, segments, LAYOUT, now)
+const atNarrow = (stage: CaptionStage, now: number, ...segments: CaptionSegment[]) =>
+  advanceStage(stage, segments, NARROW, now)
 const ids = ({ groups }: CaptionStage) => groups.map(({ segment }) => segment.id)
 const group = (stage: CaptionStage, id: string) => stage.groups.find(({ segment }) => segment.id === id)!
 
@@ -65,18 +69,18 @@ describe('caption stage', () => {
   it('leaves a complete group for one more second before a new speaker pushes it out', () => {
     const long = done('long', 'x'.repeat(15), 'y'.repeat(15))
     const next = say('next', 'next')
-    let stage = at(EMPTY, 0, long)
-    expect(stage.groups).toMatchObject([{ y: 5, lines: { source: 2, translation: 2 } }])
+    let stage = atNarrow(EMPTY, 0, long)
+    expect(stage.groups).toMatchObject([{ y: 0, lines: { source: 1, translation: 1 } }])
 
-    stage = at(stage, 400, long, next)
+    stage = atNarrow(stage, 400, long, next)
     expect(ids(stage)).toEqual(['long'])
     expect(stage.wakeAt).toBe(1_000)
 
-    stage = at(stage, 1_000, long, next)
+    stage = atNarrow(stage, 1_000, long, next)
     expect(ids(stage)).toEqual(['next'])
     // It leaves whole, not line by line, and is gone after its fade.
     expect(stage.leaving.map(({ segment }) => segment.id)).toEqual(['long'])
-    expect(at(stage, stage.wakeAt!, long, next).leaving).toEqual([])
+    expect(atNarrow(stage, stage.wakeAt!, long, next).leaving).toEqual([])
   })
 
   it.each([
@@ -90,10 +94,10 @@ describe('caption stage', () => {
   ])('leaves translations on the screen: %s', (_name, translation, nextAt, leavesAt) => {
     const long = done('long', 'x'.repeat(15), translation)
     const next = say('next', 'next')
-    const stage = at(at(EMPTY, 0, long), nextAt, long, next)
+    const stage = atNarrow(atNarrow(EMPTY, 0, long), nextAt, long, next)
     expect(ids(stage)).toEqual(['long'])
     expect(stage.wakeAt).toBe(leavesAt)
-    expect(ids(at(stage, leavesAt, long, next))).toEqual(['next'])
+    expect(ids(atNarrow(stage, leavesAt, long, next))).toEqual(['next'])
   })
 
   it('goes by the length of the original when only that is shown', () => {
@@ -136,6 +140,42 @@ describe('caption stage', () => {
     stage = advanceStage(stage, [a, done('b'), say('c', 'c')], layout, 1_500)
     expect(ids(stage)).toEqual(['a', 'b', 'c'])
     expect(group(stage, 'c').lines).toEqual({ source: 1, translation: 0 })
+  })
+
+  it('takes the originals off older groups so that the next one fits, and keeps their translations', () => {
+    const [a, b] = [done('a'), done('b')]
+    const c = say('c', 'c')
+    let stage = at(at(at(EMPTY, 0, a), 100, a, b), 200, a, b, c)
+    expect(stage.groups).toMatchObject([{ lines: { source: 1 } }, { lines: { source: 1 } }])
+    // Half a second after the translation of the later one.
+    expect(stage.wakeAt).toBe(600)
+
+    stage = at(stage, 600, a, b, c)
+    expect(stage.leaving).toEqual([])
+    expect(stage.groups).toMatchObject([
+      { segment: { id: 'a' }, y: 5, lines: { source: 0, translation: 1 } },
+      { segment: { id: 'b' }, y: 30, lines: { source: 0, translation: 1 } },
+      { segment: { id: 'c' }, y: 55, lines: { source: 1, translation: 0 } }
+    ])
+  })
+
+  it('takes no more originals off than it has to', () => {
+    const layout = { ...LAYOUT, height: 70 }
+    const [a, b, c] = [done('a'), done('b'), say('c', 'c')]
+    let stage = advanceStage(openStage([], layout, 0), [a], layout, 0)
+    stage = advanceStage(stage, [a, b], layout, 100)
+    stage = advanceStage(stage, [a, b, c], layout, 550)
+    expect(ids(stage)).toEqual(['a', 'b', 'c'])
+    expect(stage.groups.map(({ lines }) => lines.source)).toEqual([0, 1, 1])
+  })
+
+  it('lets an older group leave whole once there was time to read it', () => {
+    const [a, b, c] = [done('a'), done('b'), say('c', 'c')]
+    const stage = at(at(at(EMPTY, 0, a), 100, a, b), 1_000, a, b, c)
+    expect(stage.groups).toMatchObject([
+      { segment: { id: 'b' }, lines: { source: 1 } },
+      { segment: { id: 'c' }, lines: { source: 1 } }
+    ])
   })
 
   it('reserves the line of a translation once nobody has to read the previous group any more', () => {
@@ -205,11 +245,11 @@ describe('caption stage', () => {
     expect(stage.groups).toMatchObject([{ y: 25, lines: { source: 0, translation: 1 } }])
   })
 
-  it('never overlaps, cuts or shrinks a group while people talk', () => {
+  it('never overlaps or cuts a group while people talk, nor shrinks one except by its whole original', () => {
     const words = (count: number) => 'word '.repeat(count).trim()
     const segments: CaptionSegment[] = []
     let stage = EMPTY
-    let lines = new Map<string, number>()
+    let lines = new Map<string, { source: number; translation: number }>()
     for (let step = 0; step < 400; step++) {
       const speaking = Math.floor(step / 9)
       const progress = step % 9
@@ -219,13 +259,16 @@ describe('caption stage', () => {
 
       stage = at(stage, step * 250, ...segments)
       let bottom = 0
-      const now = new Map<string, number>()
-      for (const { segment, y, lines: shown } of stage.groups) {
+      const now = new Map<string, { source: number; translation: number }>()
+      for (const { segment, completeAt, y, lines: shown } of stage.groups) {
         const height = shown.source * 10 + shown.translation * 20
         expect(y).toBeGreaterThanOrEqual(bottom)
         bottom = y + height
-        now.set(segment.id, height)
-        expect(height).toBeGreaterThanOrEqual(lines.get(segment.id) ?? 0)
+        now.set(segment.id, shown)
+        const before = lines.get(segment.id) ?? { source: 0, translation: 0 }
+        expect(shown.translation).toBeGreaterThanOrEqual(before.translation)
+        if (shown.source) expect(shown.source).toBeGreaterThanOrEqual(before.source)
+        else expect([completeAt === undefined, segment.id === ids(stage).at(-1)]).toEqual([false, false])
       }
       expect(bottom).toBe(LAYOUT.height)
       lines = now
