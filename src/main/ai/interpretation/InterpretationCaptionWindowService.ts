@@ -151,7 +151,9 @@ export class InterpretationCaptionWindowService extends BaseService {
 
   /** Puts the window where its box belongs now: at its current size, inside the nearest display. */
   private place(view: CaptionView): CaptionWindowPlacement {
-    const { anchor, layout, window } = view
+    const { layout, window } = view
+    // While someone drags the captions, they belong where the pointer has them.
+    const anchor = view.grip ? view.box : view.anchor
     const { workArea } = screen.getDisplayMatching(anchor)
     const zoom = window.webContents.getZoomFactor()
     const width = layout.width === undefined ? captionBoxWidth(workArea) : Math.ceil(layout.width * zoom)

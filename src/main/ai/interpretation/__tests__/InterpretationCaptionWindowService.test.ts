@@ -242,6 +242,17 @@ describe('InterpretationCaptionWindowService', () => {
       expect(next.bounds).toEqual(dropped)
     })
 
+    it('stays under the pointer when the page asks for more room during a drag', async () => {
+      const window = await running()
+      stripAndBox(100)
+      captions.drag(WINDOW, 'start')
+      cursor = { x: cursor.x + 50, y: cursor.y - 100 }
+      captions.drag(WINDOW, 'move')
+      const { x, y } = window.bounds
+      stripAndBox(100, 60)
+      expect(window.bounds).toMatchObject({ x, y: y - 16 })
+    })
+
     it('moves into a remaining display and back when the unplugged one returns', async () => {
       displays = [LAPTOP, PROJECTOR]
       application
