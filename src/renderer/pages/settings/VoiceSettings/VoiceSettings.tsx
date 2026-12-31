@@ -226,6 +226,12 @@ function ResourceOptionMark({ busy = false, label }: { busy?: boolean; label: st
   )
 }
 
+const REFUSED_REFRESH_RETRY_MS = 1000
+
+function isBusy(error: unknown) {
+  return error instanceof VoiceDomainError && error.reason === 'busy'
+}
+
 function trackSettingsInspection(pending: Set<Promise<unknown>>, promise: Promise<unknown>) {
   pending.add(promise)
   void promise.finally(() => pending.delete(promise)).catch(() => undefined)
@@ -274,7 +280,10 @@ function VoiceSettings() {
   const [downloadableModelStatuses, setDownloadableModelStatuses] = useState<
     Partial<Record<LocalVoiceModelId, StatusState>>
   >({})
-  const [asrLocales, setAsrLocales] = useState<Awaited<ReturnType<typeof voiceService.listTranscriptionLocales>>>()
+  const [localeCatalog, setLocaleCatalog] = useState<{
+    modelId: LocalTranscriptionModelId
+    locales: Awaited<ReturnType<typeof voiceService.listTranscriptionLocales>>
+  }>()
   const [defaultAsrModel, setDefaultAsrModel] = useState<LocalTranscriptionModelId>()
   const [defaultSpeechModel, setDefaultSpeechModel] = useState<LocalSpeechModelId>()
   const [defaultVoice, setDefaultVoice] =
@@ -302,6 +311,7 @@ function VoiceSettings() {
   const loadedCatalogs = useRef(new Set<string>())
   const catalogAttempt = useRef(-1)
   const [queryRevision, setQueryRevision] = useState(0)
+  const [refreshRefused, setRefreshRefused] = useState(false)
   const [catalogLoading, setCatalogLoading] = useState(true)
 
   useEffect(() => {
@@ -380,6 +390,7 @@ function VoiceSettings() {
       ? configuredRecognitionModel
       : defaultAsrModel
   const recognitionDescriptor = models.find((model) => model.id === effectiveRecognitionModel)
+  const asrLocales = localeCatalog?.modelId === effectiveRecognitionModel ? localeCatalog?.locales : undefined
   const automaticLanguage = recognitionDescriptor?.localeSelection === null
   const incompatibleLanguage = automaticLanguage ? languageValue(recognitionLanguage) : undefined
   const defaultLanguage = getDefaultVoiceLanguage(i18n.resolvedLanguage ?? i18n.language)
@@ -546,6 +557,7 @@ function VoiceSettings() {
           })
       } catch (error) {
         logger.warn('Recognition configuration query failed', { error })
+        if (current && isBusy(error)) setRefreshRefused(true)
       }
     })
     recognitionInspectionRef.current = inspection
@@ -620,16 +632,16 @@ function VoiceSettings() {
     if (installingRecognitionLocaleRef.current) return
     let current = true
     // Any preparation refreshes the list: one can finish after the user has switched to another language.
-    setAsrLocales(undefined)
     if (effectiveRecognitionModel && recognitionDescriptor?.localeSelection) {
       const inspection = voiceService.listTranscriptionLocales(effectiveRecognitionModel)
       trackSettingsInspection(pendingSettingsInspectionsRef.current, inspection)
       void inspection
         .then((result) => {
-          if (current) setAsrLocales(result)
+          if (current) setLocaleCatalog({ modelId: effectiveRecognitionModel, locales: result })
         })
         .catch((error) => {
           logger.warn('Voice catalog query failed', { error })
+          if (current && isBusy(error)) setRefreshRefused(true)
         })
     }
     return () => {
@@ -770,6 +782,17 @@ function VoiceSettings() {
   const canOpenMicrophoneSettings = needsMicrophoneRecovery
   const speechBusy = previewLoading || ['generating', 'ready', 'playing', 'paused'].includes(speech.phase)
   const speechError = previewFailure?.snapshot === speech ? previewFailure.reason : speech.error
+
+  // Main refuses queries while it generates speech, and refuses speech while a query runs.
+  // So a refused refresh waits for this window's speech, then repeats until main accepts it.
+  useEffect(() => {
+    if (!refreshRefused || speechBusy) return
+    const timer = setTimeout(() => {
+      setRefreshRefused(false)
+      setQueryRevision((revision) => revision + 1)
+    }, REFUSED_REFRESH_RETRY_MS)
+    return () => clearTimeout(timer)
+  }, [refreshRefused, speechBusy])
 
   useEffect(() => {
     const refresh = () => setQueryRevision((revision) => revision + 1)
@@ -1084,7 +1107,7 @@ function VoiceSettings() {
           <SettingRowTitle className={recognitionLanguageDisabled ? 'text-muted-foreground' : undefined}>
             {t('common.language')}
             {localePreparation === 'installing' ? (
-              <span role="status" className="text-muted-foreground text-xs">
+              <span role="status" className="text-xs text-muted-foreground">
                 {t('settings.voice.recognition.language_downloading')}
               </span>
             ) : null}
@@ -1168,7 +1191,7 @@ function VoiceSettings() {
             </Select>
           </div>
           {localePreparation === 'failed' ? (
-            <p role="alert" className="w-full text-destructive text-sm">
+            <p role="alert" className="w-full text-sm text-destructive">
               {t(
                 localeLimitReached
                   ? 'settings.voice.status.locale_limit_reached'

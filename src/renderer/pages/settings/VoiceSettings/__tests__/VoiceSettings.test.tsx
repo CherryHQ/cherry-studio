@@ -1122,6 +1122,63 @@ describe('VoiceSettings', () => {
     expect(voice.install).not.toHaveBeenCalled()
   })
 
+  it('keeps the language menu usable when speech blocks its refresh, and catches up once speech settles', async () => {
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    publishLocalePreparation({ status: 'installing' }, 'zh-CN')
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    voice.listTranscriptionLocales.mockClear()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      publishSpeech({ ...voice.speech, phase: 'generating' })
+      voice.listTranscriptionLocales.mockRejectedValue(new VoiceDomainError('busy'))
+      publishLocalePreparation()
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      expect(language).toBeEnabled()
+      // A query during playback would make the main process refuse the next spoken part.
+      expect(voice.listTranscriptionLocales).toHaveBeenCalledTimes(1)
+
+      publishSpeech({ ...voice.speech, phase: 'idle' })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+      expect(voice.listTranscriptionLocales).toHaveBeenCalledTimes(2)
+      voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US', 'zh-CN'] })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await userEvent.setup().click(language)
+    expect(await screen.findByRole('option', { name: /Chinese/ })).not.toHaveTextContent('Download')
+  })
+
+  it('shows the recognition status once speech that blocked its refresh settles', async () => {
+    voice.resolveTranscription.mockResolvedValue({
+      modelId: APPLE_ASR_MODEL_ID,
+      status: { status: 'not_installed', reason: 'asset_required' }
+    })
+    publishLocalePreparation({ status: 'installing' })
+    render(<VoiceSettings />)
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Recognition language' })).toBeEnabled())
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      publishSpeech({ ...voice.speech, phase: 'generating' })
+      voice.resolveTranscription.mockRejectedValue(new VoiceDomainError('busy'))
+      publishLocalePreparation()
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(recognitionStatus()).not.toHaveTextContent('Ready')
+
+      voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+      publishSpeech({ ...voice.speech, phase: 'idle' })
+      await act(() => vi.advanceTimersByTimeAsync(1_000))
+      expect(recognitionStatus()).toHaveTextContent('Ready')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('names the device language limit when it stops the background download', async () => {
     publishLocalePreparation({ status: 'failed', reason: 'locale_limit_reached' })
     render(<VoiceSettings />)

@@ -8,7 +8,7 @@ Status: implemented
 
 在 macOS 26 及以上版本，Apple 系统语音识别需要为每种识别语言安装语音资源。此前 Cherry Studio 只有在用户打开「设置 → 语音」、展开语言下拉并点击某个「下载」项时才会安装。因此，所有语音设置都保持默认的新用户点击听写后会直接失败，因为没有任何流程为其自身语言安装过资源。
 
-[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。本记录对应后一半。
+[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由已在 `main` 上的 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。本记录对应后一半。
 
 ## Bounded context and domain model
 
@@ -81,7 +81,7 @@ Status: implemented
 - 共享缓存键 `feature.voice.recognition.locale_preparations` 把 `<模型 ID>:<小写语言区域>` 映射到 `{ status: 'installing' }` 或 `{ status: 'failed', reason }`。`src/shared/ai/localVoice.ts` 中的 `voiceLocalePreparationKey` 为两个进程生成该键。
 - 渲染进程中的 `VoiceService.prepareTranscriptionLanguage` 用 `readTranscriptionPreferenceInput` 组装请求，识别关闭时不发送任何内容。
 - `useRecognitionLanguagePreparation` 在 `MainWindowRuntime` 中运行，并在上述触发时机发送请求。
-- 语音设置中的语言行在正在准备当前语言时显示「正在下载语音资源…」，失败后显示「语音资源下载失败。」和重试按钮。原因为 `locale_limit_reached` 时，语言行和手动下载都会改为说明已达上限，并提示改用已安装的语言。对应的下拉项显示「下载中…」而不是「下载」。当前语言的状态变化时，页面会刷新识别状态；任何准备的状态变化时，页面都会刷新已安装的语言，因为用户可能在准备完成前已切换到其他语言。手动下载项照常可用。
+- 语音设置中的语言行在正在准备当前语言时显示「正在下载语音资源…」，失败后显示「语音资源下载失败。」和重试按钮。原因为 `locale_limit_reached` 时，语言行和手动下载都会改为说明已达上限，并提示改用已安装的语言。对应的下拉项显示「下载中…」而不是「下载」。当前语言的状态变化时，页面会刷新识别状态；任何准备的状态变化时，页面都会刷新已安装的语言，因为用户可能在准备完成前已切换到其他语言。主进程在生成语音或转写期间会拒绝这些刷新，因此页面保留同一模型上一次的语言列表，并在本窗口的语音停下后补上被拒绝的刷新。手动下载项照常可用。
 
 不在范围内：下载百分比（需要原生助手提供进度帧）；移除不再选用的语言的资源；以及语言资源由操作系统管理的识别器。
 
@@ -105,4 +105,4 @@ Status: implemented
 - AC4 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"runs one installation for repeated requests and a joining explicit installation"、"does not start a second installation while an explicit one is running"、"keeps reporting a running installation once the system reports the download itself"）：可发现同一模型和语言区域启动了第二次助手安装，以及把正在进行的安装报告为不可用。
 - AC5 — `pnpm test:main src/main/ai/voice/__tests__/VoiceSessionService.test.ts`（"publishes a failed preparation with its reason and installs again on the next request"、"replaces an earlier failure with the reason a later explicit installation failed for"、"forgets a failure once the language no longer needs installing"）：可发现失败没有发布、失败阻止了下一次尝试、显示过时的原因，或语言就绪后失败记录仍然保留。
 - AC6 — `pnpm test:renderer src/renderer/hooks/__tests__/useRecognitionLanguagePreparation.test.ts`：可发现在新手引导期间或识别关闭时发送了请求，以及五种触发中任何一种之后没有发送请求。
-- AC7 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/VoiceSettings.test.tsx`（"shows a background language download and refreshes the status when it finishes"、"offers a language as installed after its background download finished while another one was selected"、"reports a failed background language download and retries it on request"、"names the device language limit when it stops the background download"、"names the device language limit when a chosen language cannot be added"）：可发现语言行没有显示下载或失败、把达到上限说成下载失败、重试按钮没有发送请求，以及下载结束后状态或下拉项没有刷新。
+- AC7 — `pnpm test:renderer src/renderer/pages/settings/VoiceSettings/__tests__/VoiceSettings.test.tsx`（"shows a background language download and refreshes the status when it finishes"、"offers a language as installed after its background download finished while another one was selected"、"keeps the language menu usable when speech blocks its refresh, and catches up once speech settles"、"shows the recognition status once speech that blocked its refresh settles"、"reports a failed background language download and retries it on request"、"names the device language limit when it stops the background download"、"names the device language limit when a chosen language cannot be added"）：可发现语言行没有显示下载或失败、把达到上限说成下载失败、重试按钮没有发送请求，下载结束后状态或下拉项没有刷新，以及因当时正在播放语音而一直不可用的语言下拉。
