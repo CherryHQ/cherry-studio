@@ -133,7 +133,10 @@ export class InterpretationSessionService extends BaseService {
     return toDisposable(() => this.engines.delete(engine.id))
   }
 
-  /** Lets the microphone layer check or request access before the engine starts. */
+  /**
+   * Lets the microphone layer check or request access before the engine starts.
+   * Not called for an engine that does not use the microphone.
+   */
   registerAudioSource(prepare: (sessionId: string, signal: AbortSignal) => Promise<void>): Disposable {
     if (this.prepareAudio) throw new Error('Interpretation audio source already registered')
     this.prepareAudio = prepare
@@ -322,7 +325,9 @@ export class InterpretationSessionService extends BaseService {
 
   private async launch(session: Session): Promise<void> {
     try {
-      await this.prepareAudio?.(session.id, session.run.controller.signal)
+      if (session.engine.usesMicrophone !== false) {
+        await this.prepareAudio?.(session.id, session.run.controller.signal)
+      }
       if (this.session !== session || session.run.controller.signal.aborted) return
       await this.startRun(session)
       if (this.session === session) this.listen(session)

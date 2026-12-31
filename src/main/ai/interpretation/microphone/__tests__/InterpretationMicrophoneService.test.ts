@@ -298,6 +298,44 @@ describe('InterpretationMicrophoneService', () => {
     })
   })
 
+  describe('engines without use for sound', () => {
+    it.each(['scripted-local', 'scripted-cloud', 'scripted-failure'])(
+      'never asks for or opens the microphone with %s',
+      async (engineId) => {
+        vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
+        expect(microphone.attach(CAPTION_WINDOW_ID)).toBeNull()
+        const started = await sessions.start({ engineId, directions: [ZH_EN] })
+        if (started.phase === 'idle') throw new Error('Expected active session')
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(state().phase).toBe('running')
+
+        sessions.pause(started.sessionId)
+        sessions.resume(started.sessionId)
+        await sessions.setDirections(started.sessionId, [EN_ZH])
+        await vi.advanceTimersByTimeAsync(5_000)
+
+        expect(state().phase).not.toBe('paused')
+        expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled()
+        expect(requested.filter(([, request]) => request !== null)).toEqual([])
+        expect(microphone.attach(CAPTION_WINDOW_ID)).toBeNull()
+        expect(grants).toEqual([])
+        expect(microphone.getState().capture).toBe('off')
+      }
+    )
+
+    it('opens the microphone again for the next engine that needs it', async () => {
+      const started = await sessions.start({ engineId: 'scripted-local', directions: [ZH_EN] })
+      if (started.phase === 'idle') throw new Error('Expected active session')
+      await vi.advanceTimersByTimeAsync(1_000)
+      const stopped = sessions.stop(started.sessionId)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await stopped
+
+      await startRunning()
+      expect(grants).toHaveLength(1)
+    })
+  })
+
   describe('disconnection, stall, unresponsive page, and release', () => {
     it('retries the same device for about three seconds then pauses with microphone-unavailable', async () => {
       MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'headset')

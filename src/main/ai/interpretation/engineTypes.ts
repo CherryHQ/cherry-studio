@@ -53,6 +53,8 @@ type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 
 export interface InterpretationEngine {
   readonly id: string
+  /** Only `false` keeps the microphone closed, for an engine that makes up its captions. Leave it out otherwise. */
+  readonly usesMicrophone?: boolean
   getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
   /** Resolves when the engine can take audio. */
   start(request: InterpretationEngineRequest): Promise<InterpretationEngineRun>

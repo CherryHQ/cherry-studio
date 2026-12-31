@@ -81,6 +81,8 @@ export class InterpretationMicrophoneService extends BaseService {
   private selectedDeviceId: string | null = null
   private autoGainEnabled = true
   private attachedWindowId?: string
+  /** The latest session whose engine uses the microphone. No other session may open it. */
+  private microphoneSessionId?: string
   private listeningSessionId?: string
   private activeCapture?: ActiveCapture
   private pendingUnavailableSessionId?: string
@@ -240,7 +242,8 @@ export class InterpretationMicrophoneService extends BaseService {
     }
   }
 
-  private async prepareAudio(_sessionId: string, signal: AbortSignal): Promise<void> {
+  private async prepareAudio(sessionId: string, signal: AbortSignal): Promise<void> {
+    this.microphoneSessionId = sessionId
     let status = getMicrophoneStatus()
     this.updatePermission(status)
     if (status === 'denied' || status === 'restricted') {
@@ -304,6 +307,7 @@ export class InterpretationMicrophoneService extends BaseService {
 
   /** The phase alone does not tell: a paused session also goes through `switching`. */
   private takesAudio(state: Exclude<InterpretationSessionState, { phase: 'idle' }>): boolean {
+    if (state.sessionId !== this.microphoneSessionId) return false
     const clock = application.get('InterpretationSessionService').getClock(state.sessionId)
     return LISTENING_PHASES.includes(state.phase) && clock?.running === true
   }
