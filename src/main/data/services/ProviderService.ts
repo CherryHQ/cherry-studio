@@ -250,27 +250,8 @@ function runtimeApiKeys(tx: DbOrTx, row: UserProviderRow): ApiKeyEntry[] {
 function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[], previous: ApiKeyEntry[] = []) {
   const prior = new Map(previous.map((entry) => [entry.id, entry.key]))
   const previousById = new Map(previous.map((entry) => [entry.id, entry]))
-  // Whether each entry keeps the credential already stored for its id. A caller echoes the
-  // entry it read (revision included), so this comparison - not the caller - decides whether
-  // the revision survives: keeping a replaced key's revision would let evidence gathered
-  // against the old credential read as current.
-  const keepsStoredCredential: boolean[] = []
   const normalized = normalizeApiKeyEntries(
     entries.map((entry) => {
-      const current = prior.get(entry.id)
-      const input = entry.key.trim()
-      keepsStoredCredential.push(
-        Boolean(
-          current &&
-          (!input ||
-            input === current ||
-            input ===
-              maskSecret(
-                current,
-                application.get('VaultService').getMaskedHintTx(tx, providerApiKey(providerId, entry.id))
-              ))
-        )
-      )
       return {
         ...entry,
         key: (() => {
@@ -301,11 +282,14 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
       old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
         ? old
         : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
-    // Unchanged credential: keep the stored revision. An untouched legacy entry stays without
-    // one until its own credential changes or a metadata edit touches it. Replaced credential:
-    // a fresh revision, whatever the caller sent.
-    const storedRevision = previousById.get(entry.id)?.revision
-    const revision = keepsStoredCredential[index] ? storedRevision : uuidv4()
+    // The revision names the credential, so only the stored row decides it: a caller echoes the
+    // entry it read (revision included), and trusting that echo would keep a replaced key's
+    // identity, letting evidence for the old credential read as current. Compare the resolved
+    // values, which is what "same credential" means once vault references are in play.
+    const stored = previousById.get(entry.id)
+    const storedPlaintext = stored ? application.get('VaultService').getSecretTx(tx, path, stored.key) : undefined
+    const keepsCredential = Boolean(stored) && storedPlaintext === entry.key
+    const revision = keepsCredential ? stored?.revision : uuidv4()
     return { ...entry, key: key!, ...(revision ? { revision } : {}) }
   })
   for (const [id, value] of prior) {
