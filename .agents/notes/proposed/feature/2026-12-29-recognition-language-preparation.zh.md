@@ -6,13 +6,13 @@ Status: proposed
 
 ## Problem
 
-在 macOS 26 及以上版本，Apple 系统语音识别需要为每种识别语言安装语音资源。在 `main` 上，Cherry Studio 只有在用户打开「设置 → 语音」、展开语言下拉并点击某个「下载」项时才会安装。因此，所有语音设置都保持默认的新用户点击听写后会直接失败，因为没有任何流程为其自身语言安装过资源。
+在 macOS 26 及以上版本，Apple 系统语音识别需要为每种识别语言安装语音资源。过去，Cherry Studio 只有在用户打开「设置 → 语音」、展开语言下拉并点击某个「下载」项时才会安装。因此，所有语音设置都保持默认的新用户点击听写后会直接失败，因为没有任何流程为其自身语言安装过资源。
 
-[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。有了它，第一次听写不再失败，但需要等待下载。本 Spec 负责后一半，用来消除这段等待。
+[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由已在 `main` 上的 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。第一次听写不再失败，但需要等待下载。本 Spec 负责后一半，用来消除这段等待。
 
 ## Current behavior and evidence
 
-- 在基线分支上，`voiceService.installTranscriptionAsset` 有两个调用方：`VoiceSettings.tsx` 中的语言下拉，以及听写开始时发现资源缺失的 `DictationService`（PR #31088）。启动、新手引导和模型下载流程都不会调用它。
+- 在 `main` 上，`voiceService.installTranscriptionAsset` 有两个调用方：`VoiceSettings.tsx` 中的语言下拉，以及听写开始时发现资源缺失的 `DictationService`（PR #31088）。启动、新手引导和模型下载流程都不会调用它。
 - `VoiceSessionService.installAsset` 以语音会话的形式执行安装。安装期间朗读会被拒绝并返回 `busy`，而开始录音会关闭该会话并中止安装。
 - 只有 macOS 26 及以上版本的 Apple 系统语音识别声明了 `VoiceResourceOperation.InstallLocale`。FunASR Nano 和 Qwen3-ASR 是单个多语言模型，没有按语言划分的资源。Windows 系统语音识别以及 macOS 13–25 上的 Apple 系统语音识别使用由操作系统管理的语言资源。
 - [原生助手](../../../../native/system-speech/README.md)只在收到带有 `confirmDownload: true` 的显式 `install_asr_assets` 请求时安装资源。`capabilities` 和 `transcribe` 从不安装。
@@ -107,4 +107,4 @@ Status: proposed
 - **未经请求的网络和磁盘占用。** 每位语言资源缺失的 macOS 26 用户都会下载一次，即使从不使用听写。将识别设置为关闭可以避免。
 - **保留语言区域上限。** 经常更换语言的用户可能达到 Apple 的上限，此后安装会失败，直到系统释放某个语言区域。手动下载本来就受此限制。
 - **自动选择优先 Apple。** Apple 资源就绪后，即使用户之后下载了 FunASR Nano 或 Qwen3-ASR，自动选择仍会解析到 Apple 系统语音识别。用户需要像现在一样显式选择该模型。
-- **叠在 PR #31088 之上。** 本改动基于该分支：需要其中让助手接受「资源已在磁盘上」的修复，且那里的开始时安装会加入正在进行的准备。该 PR 合并后需要 rebase 到 `main`。
+- **依赖 PR #31088。** 该 PR 已在 `main` 上。本改动需要其中让助手接受「资源已在磁盘上」的修复，且它的开始时安装会加入正在进行的准备，因此回退该 PR 会破坏本改动。

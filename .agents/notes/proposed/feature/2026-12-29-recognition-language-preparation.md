@@ -6,13 +6,13 @@ English | [中文](2026-12-29-recognition-language-preparation.zh.md)
 
 ## Problem
 
-On macOS 26 or later, Apple System ASR needs a speech asset for each recognition language. On `main`, Cherry Studio installs one only when the user opens Settings → Voice, opens the Language dropdown and picks a "Download" entry. A new user who leaves every voice setting at its default therefore clicks Dictation and gets a failure, because nothing has installed the asset for their own language.
+On macOS 26 or later, Apple System ASR needs a speech asset for each recognition language. Cherry Studio used to install one only when the user opened Settings → Voice, opened the Language dropdown and picked a "Download" entry. A new user who left every voice setting at its default therefore clicked Dictation and got a failure, because nothing had installed the asset for their own language.
 
-[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) asks for two things: install the asset when the user clicks Dictation, and prepare it in the background before first use. [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) handles the click: it installs the missing asset when dictation starts, then records. With it the first dictation no longer fails, but it waits for the download. This Spec covers the second half, which removes that wait.
+[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) asks for two things: install the asset when the user clicks Dictation, and prepare it in the background before first use. [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088), now on `main`, handles the click: it installs the missing asset when dictation starts, then records. The first dictation no longer fails, but it waits for the download. This Spec covers the second half, which removes that wait.
 
 ## Current behavior and evidence
 
-- `voiceService.installTranscriptionAsset` has two callers on the base branch: the Language dropdown in `VoiceSettings.tsx`, and `DictationService` when dictation starts with a missing asset (PR #31088). No startup, onboarding or model-download flow calls it.
+- `voiceService.installTranscriptionAsset` has two callers on `main`: the Language dropdown in `VoiceSettings.tsx`, and `DictationService` when dictation starts with a missing asset (PR #31088). No startup, onboarding or model-download flow calls it.
 - `VoiceSessionService.installAsset` runs the installation as a voice session. While it runs, read-aloud is refused as `busy`, and starting a recording closes the session and aborts the installation.
 - Only Apple System ASR on macOS 26 or later declares `VoiceResourceOperation.InstallLocale`. FunASR Nano and Qwen3-ASR are single multilingual models with no per-language asset. Windows System ASR and Apple System ASR on macOS 13–25 use language resources the operating system manages.
 - The [native helper](../../../../native/system-speech/README.md) installs an asset only for an explicit `install_asr_assets` request with `confirmDownload: true`. `capabilities` and `transcribe` never install.
@@ -107,4 +107,4 @@ No stored data changes. The new cache key is session-only and defaults to empty.
 - **Unrequested network and disk use.** Every macOS 26 user whose language asset is missing downloads it once, even if they never dictate. Turning recognition Off prevents it.
 - **Reserved-locale limit.** A user who changes languages often may reach Apple's limit, after which installations fail until the system releases a locale. Manual downloads already have this limit.
 - **Automatic selection prefers Apple.** Once the Apple asset is ready, automatic selection resolves to Apple System ASR even if the user later downloads FunASR Nano or Qwen3-ASR. They must select that model explicitly, as today.
-- **Stacked on PR #31088.** This change builds on that branch: it needs the helper fix that accepts an asset already on disk, and the start-time installation there joins a running preparation. It needs a rebase onto `main` when that PR merges.
+- **Depends on PR #31088.** That PR is on `main`. This change needs its helper fix that accepts an asset already on disk, and its start-time installation joins a running preparation, so reverting it would break this change.
