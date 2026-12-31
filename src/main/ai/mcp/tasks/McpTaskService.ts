@@ -203,13 +203,17 @@ export class McpTaskService extends BaseService {
     }
   }
 
+  private disposeMonitorState(state: TaskMonitorState, reason: string): void {
+    if (state.postInputNudgeTimer) {
+      clearTimeout(state.postInputNudgeTimer)
+      state.postInputNudgeTimer = undefined
+    }
+    state.controller.abort(new DOMException(reason, 'AbortError'))
+  }
+
   private abortAllMonitors(reason: string): void {
     for (const state of this.monitors.values()) {
-      if (state.postInputNudgeTimer) {
-        clearTimeout(state.postInputNudgeTimer)
-        state.postInputNudgeTimer = undefined
-      }
-      state.controller.abort(new DOMException(reason, 'AbortError'))
+      this.disposeMonitorState(state, reason)
     }
     this.monitors.clear()
   }
@@ -328,6 +332,9 @@ export class McpTaskService extends BaseService {
     interactionContext?: McpInteractionContext
     fastPathMs?: number
   }): Promise<CallToolResult> {
+    if (this.stopping || this.isWriteQuiesced) {
+      throw new DOMException(this.stopping ? 'McpTaskService stopped' : 'McpTaskService paused', 'AbortError')
+    }
     const fastWindowMs = params.fastPathMs ?? this.fastPathMsOverride ?? DEFAULT_FAST_PATH_MS
     const fastDeadline = Date.now() + fastWindowMs
     const row = this.createTaskRow(params.identity, params.toolName, params.initialTask, params.interactionContext, {
@@ -363,6 +370,10 @@ export class McpTaskService extends BaseService {
       fulfilledInputKeys: new Map(row.fulfilledInputKeys ? Object.entries(row.fulfilledInputKeys) : []),
       inFlightInputKeys: new Map(),
       latestStatusMessage: row.statusMessage
+    }
+    const previousMonitor = this.monitors.get(row.id)
+    if (previousMonitor) {
+      this.disposeMonitorState(previousMonitor, 'Task monitor replaced')
     }
     this.monitors.set(row.id, state)
 
@@ -825,81 +836,110 @@ export class McpTaskService extends BaseService {
       return undefined
     }
 
-    const immediate = checkSettled()
-    if (immediate) return immediate
-
-    let detachedTrigger = 'settled' as 'timeout' | 'input_required' | 'aborted' | 'settled'
-    let resolveWait!: () => void
-    const waitPromise = new Promise<void>((resolve) => {
-      resolveWait = resolve
-    })
-
-    const waiter: FastPathWaiter = {
-      resolve: () => resolveWait(),
-      onNeedsInteraction: () => {
-        if (options.sessionId) {
-          detachedTrigger = 'input_required'
-          resolveWait()
-        }
+    const abortAndThrow = async (): Promise<never> => {
+      if (!this.stopping && !this.isWriteQuiesced) {
+        await this.cancelTask(taskId, { sessionId: options.sessionId })
       }
-    }
-    let set = this.fastWaiters.get(taskId)
-    if (!set) {
-      set = new Set()
-      this.fastWaiters.set(taskId, set)
-    }
-    set.add(waiter)
-
-    const onAbort = () => {
-      detachedTrigger = 'aborted'
-      resolveWait()
-    }
-    options.signal?.addEventListener('abort', onAbort, { once: true })
-
-    let timer: ReturnType<typeof setTimeout> | undefined
-    if (options.sessionId && Number.isFinite(options.fastWindowMs)) {
-      timer = setTimeout(
-        () => {
-          detachedTrigger = 'timeout'
-          resolveWait()
-        },
-        Math.max(0, options.fastWindowMs)
-      )
-    }
-
-    try {
-      await waitPromise
-    } finally {
-      if (timer) clearTimeout(timer)
-      options.signal?.removeEventListener('abort', onAbort)
-      this.fastWaiters.get(taskId)?.delete(waiter)
-      if (this.fastWaiters.get(taskId)?.size === 0) this.fastWaiters.delete(taskId)
-    }
-
-    const settled = checkSettled()
-    if (settled) return settled
-
-    if (detachedTrigger === 'aborted' || options.signal?.aborted) {
-      await this.cancelTask(taskId, { sessionId: options.sessionId })
       throw options.signal?.reason instanceof Error
         ? options.signal.reason
         : new DOMException('MCP tool call aborted', 'AbortError')
     }
 
-    const detachedRow = application.get('DbService').withWriteTx((tx) => {
-      const snap = jobService.getByIdTx(tx, taskId)
-      if (!snap) return null
-      const meta = extractMcpTaskJobMetadata(snap)
-      if (!meta.detached) {
-        jobService.setMetadataTx(tx, taskId, { ...meta, detached: true })
+    const throwIfInactive = (): void => {
+      if (this.stopping || this.isWriteQuiesced) {
+        throw new DOMException(this.stopping ? 'McpTaskService stopped' : 'McpTaskService paused', 'AbortError')
       }
-      const updated = jobService.getByIdTx(tx, taskId)
-      return updated ? jobToMcpTaskRecord(updated, this.monitors.get(taskId)?.latestStatusMessage) : null
-    })
-    const current = detachedRow ?? this.findTaskRow(taskId)!
-    const summary = rowToMcpTaskSummary(current)
-    this.emitTaskUpdated(current)
-    return buildDetachedTaskToolResult(summary)
+    }
+
+    if (options.signal?.aborted) {
+      return abortAndThrow()
+    }
+    throwIfInactive()
+
+    const immediate = checkSettled()
+    if (immediate) return immediate
+
+    const deadline = Number.isFinite(options.fastWindowMs)
+      ? Date.now() + Math.max(0, options.fastWindowMs)
+      : Number.POSITIVE_INFINITY
+
+    while (true) {
+      let detachedTrigger = 'settled' as 'timeout' | 'input_required' | 'aborted' | 'settled'
+      let resolveWait!: () => void
+      const waitPromise = new Promise<void>((resolve) => {
+        resolveWait = resolve
+      })
+
+      const waiter: FastPathWaiter = {
+        resolve: () => resolveWait(),
+        onNeedsInteraction: () => {
+          if (options.sessionId) {
+            detachedTrigger = 'input_required'
+            resolveWait()
+          }
+        }
+      }
+      let set = this.fastWaiters.get(taskId)
+      if (!set) {
+        set = new Set()
+        this.fastWaiters.set(taskId, set)
+      }
+      set.add(waiter)
+
+      const onAbort = () => {
+        detachedTrigger = 'aborted'
+        resolveWait()
+      }
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+
+      let timer: ReturnType<typeof setTimeout> | undefined
+      if (options.sessionId && Number.isFinite(deadline)) {
+        timer = setTimeout(
+          () => {
+            detachedTrigger = 'timeout'
+            resolveWait()
+          },
+          Math.max(0, deadline - Date.now())
+        )
+      }
+
+      try {
+        await waitPromise
+      } finally {
+        if (timer) clearTimeout(timer)
+        options.signal?.removeEventListener('abort', onAbort)
+        this.fastWaiters.get(taskId)?.delete(waiter)
+        if (this.fastWaiters.get(taskId)?.size === 0) this.fastWaiters.delete(taskId)
+      }
+
+      if (detachedTrigger === 'aborted' || options.signal?.aborted) {
+        return abortAndThrow()
+      }
+
+      const settled = checkSettled()
+      if (settled) return settled
+
+      throwIfInactive()
+
+      if (!options.sessionId || (detachedTrigger !== 'timeout' && detachedTrigger !== 'input_required')) {
+        continue
+      }
+
+      const detachedRow = application.get('DbService').withWriteTx((tx) => {
+        const snap = jobService.getByIdTx(tx, taskId)
+        if (!snap) return null
+        const meta = extractMcpTaskJobMetadata(snap)
+        if (!meta.detached) {
+          jobService.setMetadataTx(tx, taskId, { ...meta, detached: true })
+        }
+        const updated = jobService.getByIdTx(tx, taskId)
+        return updated ? jobToMcpTaskRecord(updated, this.monitors.get(taskId)?.latestStatusMessage) : null
+      })
+      const current = detachedRow ?? this.findTaskRow(taskId)!
+      const summary = rowToMcpTaskSummary(current)
+      this.emitTaskUpdated(current)
+      return buildDetachedTaskToolResult(summary)
+    }
   }
 
   private ensureMonitor(
@@ -955,11 +995,7 @@ export class McpTaskService extends BaseService {
     this.taskUpdateState.delete(taskId)
     const state = this.monitors.get(taskId)
     if (state) {
-      if (state.postInputNudgeTimer) {
-        clearTimeout(state.postInputNudgeTimer)
-        state.postInputNudgeTimer = undefined
-      }
-      state.controller.abort(new DOMException('Task monitor stopped', 'AbortError'))
+      this.disposeMonitorState(state, 'Task monitor stopped')
       this.monitors.delete(taskId)
     }
     this.inMemoryClients.delete(taskId)
