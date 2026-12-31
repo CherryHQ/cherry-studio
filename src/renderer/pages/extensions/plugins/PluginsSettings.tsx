@@ -310,7 +310,7 @@ export function PluginsSettings({ registry = uiPluginRegistry, initialFilter = '
       const fullDescription = entry ? t(getBuiltInMcpServerDescriptionLabelKey(server.name)) : server.description
       const prepared: PreparedServer = {
         server,
-        entryId: entry?.id,
+        entryId: entry?.id ?? server.marketplaceId,
         title:
           pluginServerNames.get(server.id) ?? (entry ? localizePluginText(entry.name, i18n.language) : server.name),
         description:

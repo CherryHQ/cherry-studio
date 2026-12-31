@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next'
 
 import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
-import { getPluginMarketplaceServerNames } from '@shared/data/presets/pluginMarketplace'
+import { getPluginMarketplaceServerNames, isPluginMarketplaceServer } from '@shared/data/presets/pluginMarketplace'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { OfficialPluginRelease, PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { PluginMarketplaceItem } from '@shared/types/pluginMarketplace'
@@ -56,9 +56,11 @@ function releaseItem(release: OfficialPluginRelease): PluginMarketplaceItem {
     id: pluginId,
     name: { zh: name, en: name },
     description: { zh: summary, en: manifest?.display.shortDescription || summary },
+    icon: null,
     category: null,
     docUrl: null,
     install: { kind: 'official', pluginId },
+    confirmTools: [],
     pinnedRank: null,
     calls7d: null
   }
@@ -95,11 +97,9 @@ export function buildPluginMarketEntries({
       if (!release && !plugin && releasesSettled) return []
       return [{ id: item.id, item, name, summary: text, description: text, release, plugin }]
     }
-    const names = getPluginMarketplaceServerNames(item)
-    const installed = servers.filter(
-      (server) => server.installSource === 'builtin' && names.some((candidate) => candidate === server.name)
-    )
+    const installed = servers.filter((candidate) => isPluginMarketplaceServer(item, candidate))
     const server = installed.find((candidate) => candidate.isActive) ?? installed[0]
+    if (item.install.kind === 'remote') return [{ id: item.id, item, name, summary: text, description: text, server }]
     const description = t(getBuiltInMcpServerDescriptionLabelKey(item.install.name))
     return [{ id: item.id, item, name, summary: hasPluginText(language) ? text : description, description, server }]
   })

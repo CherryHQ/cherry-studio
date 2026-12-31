@@ -20,6 +20,7 @@ import type { AutoBackupEvent, AutoBackupType } from '@shared/types/backup'
 import type { BinaryToolSnapshot } from '@shared/types/binary'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import type { CodeBuddyWebUiStatus, ManagedToolStatusState } from '@shared/types/managedTool'
+import type { HostedPluginMarketplaceItem } from '@shared/types/pluginMarketplace'
 import type { SelectionAgentCapsule } from '@shared/types/selection'
 import type { MarketplaceSkillMember, SkillSubscriptionSnapshot } from '@shared/types/skillMarketplace'
 import type { StorageHealth } from '@shared/types/storageMonitor'
@@ -749,6 +750,8 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
 export type MainPersistCacheSchema = {
   'mcp.stdio.legacy_hints': Record<string, { fingerprint: string; checkedAt: number }>
   'skill.subscription.catalogs': Record<string, SkillSubscriptionSnapshot>
+  // Last complete hosted plugin market; losing it falls back to the built-in entries until the next request.
+  'plugin.marketplace.catalog': HostedPluginMarketplaceItem[] | null
   // ZIP-derived contents only; installed state still comes from the skill library.
   'skill.marketplace.members': Record<string, MarketplaceSkillMember[]>
   'browser.favicons': Record<string, string>
@@ -782,6 +785,7 @@ export type MainPersistCacheSchema = {
 export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'mcp.stdio.legacy_hints': {},
   'skill.subscription.catalogs': {},
+  'plugin.marketplace.catalog': null,
   'skill.marketplace.members': {},
   'browser.favicons': {},
   'backup.auto_sync.last_attempt_times': { webdav: null, s3: null, local: null, nutstore: null },

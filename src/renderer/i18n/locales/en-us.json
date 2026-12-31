@@ -3593,6 +3593,7 @@
   "marketplace.plugin.calls_hint": "From users who agreed to data collection, up to 100 per person per day",
   "marketplace.plugin.calls_one": "{{formatted}} call",
   "marketplace.plugin.calls_other": "{{formatted}} calls",
+  "marketplace.plugin.connects_to": "Connects to {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Disable",
   "marketplace.plugin.enable": "Enable",

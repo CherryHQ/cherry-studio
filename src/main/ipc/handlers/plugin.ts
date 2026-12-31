@@ -137,6 +137,11 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.clear_cache': async ({ pluginId }) => application.get('PluginManagerService').clearCache(pluginId),
   'plugin.clear_data': async ({ pluginId, includeSecrets }) =>
     application.get('PluginManagerService').clearData(pluginId, { includeSecrets }),
+  'plugin.marketplace.list': async ({ refresh }) => {
+    const marketplace = application.get('PluginMarketplaceService')
+    return refresh ? marketplace.refresh() : marketplace.list()
+  },
+  'plugin.marketplace.install': (input) => application.get('PluginMarketplaceService').install(input),
   'plugin.official.list': async (browse, ctx) =>
     withSendingWindow(ctx.senderId, (_, signal) =>
       application.get('PluginManagerService').listOfficialPlugins(browse, signal)

@@ -32,9 +32,11 @@ const entry = (
   id,
   name: typeof name === 'string' ? { zh: name, en: name } : name,
   description,
+  icon: null,
   category,
   docUrl: null,
   install,
+  confirmTools: [],
   pinnedRank,
   calls7d: null
 })
@@ -226,6 +228,9 @@ export const PRESET_PLUGIN_MARKETPLACE_ITEMS: readonly PluginMarketplaceItem[] =
   ({ id }) => !HELD_ENTRY_IDS.has(id)
 )
 
+/** Entries that stay listed when the hosted catalog does not mention their preset. */
+const RESIDENT_ENTRY_IDS: ReadonlySet<string> = new Set(['mcp-auto-install'])
+
 /** Every preset name that belongs to an entry, including its variants. */
 export function getPluginMarketplaceServerNames(item: PluginMarketplaceItem): readonly BuiltinMcpServerName[] {
   if (item.install.kind !== 'builtin') return []
@@ -239,4 +244,27 @@ const itemsByServerName = new Map(
 /** The entry an installed preset belongs to. */
 export function findPluginMarketplaceItemByServerName(name: string): PluginMarketplaceItem | undefined {
   return itemsByServerName.get(name)
+}
+
+/** Adds the resident entries a hosted catalog leaves out. */
+export function withResidentPluginMarketplaceItems(items: readonly PluginMarketplaceItem[]): PluginMarketplaceItem[] {
+  const listed = new Set(items.flatMap((item) => [item.id, ...getPluginMarketplaceServerNames(item)]))
+  return [
+    ...items,
+    ...PRESET_ENTRIES.filter(
+      (item) =>
+        RESIDENT_ENTRY_IDS.has(item.id) &&
+        ![item.id, ...getPluginMarketplaceServerNames(item)].some((key) => listed.has(key))
+    )
+  ]
+}
+
+/** Whether an installed server came from this entry. Presets carry no market ID and match by name. */
+export function isPluginMarketplaceServer(
+  item: PluginMarketplaceItem,
+  server: { readonly name: string; readonly installSource?: string | null; readonly marketplaceId?: string | null }
+): boolean {
+  if (server.installSource !== 'builtin') return server.marketplaceId === item.id
+  if (item.install.kind === 'builtin') return getPluginMarketplaceServerNames(item).some((name) => name === server.name)
+  return findPluginMarketplaceItemByServerName(server.name)?.id === item.id
 }

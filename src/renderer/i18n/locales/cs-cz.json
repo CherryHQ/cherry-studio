@@ -3598,6 +3598,7 @@
   "marketplace.plugin.calls_hint": "Od uživatelů, kteří souhlasili se sběrem dat; nejvýše 100 na osobu a den",
   "marketplace.plugin.calls_one": "{{formatted}} volání",
   "marketplace.plugin.calls_other": "{{formatted}} volání",
+  "marketplace.plugin.connects_to": "Připojuje se k {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Vypnout",
   "marketplace.plugin.enable": "Zapnout",

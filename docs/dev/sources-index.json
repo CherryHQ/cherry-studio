@@ -71,7 +71,7 @@
     },
     {
       "path": "docs/dev/references/ai/code-layout-and-mcp.md",
-      "sources": ["src/main/ai","src/renderer/services/aiTransport"]
+      "sources": ["src/main/ai","src/main/features/plugins/marketplace","src/renderer/services/aiTransport"]
     },
     {
       "path": "docs/dev/references/ai/core-architecture.md",

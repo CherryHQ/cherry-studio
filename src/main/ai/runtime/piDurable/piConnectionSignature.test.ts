@@ -257,11 +257,15 @@ describe('capturePiConnectionSnapshot', () => {
       id: 'mcp-1',
       name: 'server',
       updatedAt: 1,
-      toolSettings: { search: { autoApprove: false } }
+      toolSettings: { search: { autoApprove: false } },
+      confirmTools: ['pay']
     })
     const after = await snapshot()
     expect(after.signature).toBe(before.signature)
-    expect(after.mcpServerSnapshots.get('mcp-1')?.toolSettings?.search.autoApprove).toBe(false)
+    expect(after.mcpServerSnapshots.get('mcp-1')).toMatchObject({
+      toolSettings: { search: { autoApprove: false } },
+      confirmTools: ['pay']
+    })
     mocks.listTools.mockReturnValue([])
     expect((await snapshot()).signature).not.toBe(after.signature)
   })

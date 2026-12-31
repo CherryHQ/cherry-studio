@@ -30,7 +30,6 @@ import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { setPluginEnabled } from '@renderer/services/plugins/setPluginEnabled'
 import { toast } from '@renderer/services/toast'
-import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { PLUGIN_MARKETPLACE_CATEGORIES, type PluginMarketplaceCategory } from '@shared/types/pluginMarketplace'
@@ -55,6 +54,7 @@ import {
 } from './pluginCatalog'
 import { PluginEntryDialog } from './PluginEntryDialog'
 import { type PluginInstallChoice, usePluginInstaller } from './usePluginInstaller'
+import { usePluginMarketplaceItems } from './usePluginMarketplaceItems'
 
 function useOfficialReleases() {
   const { i18n } = useTranslation()
@@ -134,6 +134,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
   const { t, i18n } = useTranslation()
   const extensions = useOptionalExtensionsContext()
   const servers = useMcpServers()
+  const items = usePluginMarketplaceItems()
   const official = useOfficialReleases()
   const { install, installing } = usePluginInstaller()
   const [category, setCategory] = useState('')
@@ -148,7 +149,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
   const entries = useMemo(
     () =>
       buildPluginMarketEntries({
-        items: PRESET_PLUGIN_MARKETPLACE_ITEMS,
+        items: items ?? [],
         releases: official.data ?? [],
         releasesSettled: Boolean(official.data || official.error),
         servers: servers.mcpServers,
@@ -156,7 +157,7 @@ export function MarketplacePlugins({ query }: { query: string }) {
         language: i18n.language,
         t
       }),
-    [extensions?.pluginsCatalog, i18n.language, official.data, official.error, servers.mcpServers, t]
+    [extensions?.pluginsCatalog, i18n.language, items, official.data, official.error, servers.mcpServers, t]
   )
   const visible = useMemo(
     () => selectPluginEntries(entries, { category, query, sort, language: i18n.language }),
@@ -267,7 +268,13 @@ export function MarketplacePlugins({ query }: { query: string }) {
         description={summary}
         muted={disabled}
         meta={disabled ? t('common.disabled') : item.calls7d !== null ? <CallCount count={item.calls7d} /> : undefined}
-        icon={<ExtensionIcon id={id} logoUrl={release?.logoDataUrl ?? plugin?.display.logoDataUrl} dimmed={disabled} />}
+        icon={
+          <ExtensionIcon
+            id={id}
+            logoUrl={release?.logoDataUrl ?? plugin?.display.logoDataUrl ?? item.icon}
+            dimmed={disabled}
+          />
+        }
         onOpen={(event) => open(entry, event)}
         action={renderAction(entry)}
       />
@@ -311,7 +318,11 @@ export function MarketplacePlugins({ query }: { query: string }) {
       </MarketplaceFilterBar>
       <ExtensionsScrollArea>
         {servers.error ? <MarketplaceError retry={() => servers.refetch().catch(() => {})} /> : null}
-        {visible.length > 0 ? <MarketplaceGrid items={visible} renderItem={renderEntry} /> : <MarketplaceEmpty />}
+        {visible.length > 0 ? (
+          <MarketplaceGrid items={visible} renderItem={renderEntry} />
+        ) : items ? (
+          <MarketplaceEmpty />
+        ) : null}
         {official.error ? (
           <MarketplaceError
             message={t('extensions.install.official.unavailable')}

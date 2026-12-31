@@ -8,11 +8,11 @@ import { getBuiltInMcpServerDescriptionLabelKey } from '@renderer/i18n/label'
 import { openExternalWebsite } from '@renderer/services/website'
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
 import type { PluginMarketplaceParam } from '@shared/types/pluginMarketplace'
-import { localizePluginText } from '@shared/utils/pluginMarketplace'
+import { localizePluginText, pluginParamId } from '@shared/utils/pluginMarketplace'
 
 import { MarketplaceDetailBody, MarketplaceDetailContent, MarketplaceDetailHeader } from './MarketplaceComponents'
 import type { PluginMarketEntry } from './pluginCatalog'
-import { paramId, type PluginInstallChoice } from './usePluginInstaller'
+import type { PluginInstallChoice } from './usePluginInstaller'
 
 function isSecret(param: PluginMarketplaceParam): boolean {
   return param.in === 'query' || param.in === 'header' || /key|token|secret/i.test(param.key)
@@ -39,22 +39,23 @@ export function PluginEntryDialog({
 }) {
   const { t, i18n } = useTranslation()
   const formId = useId()
-  const install = entry.item.install.kind === 'builtin' ? entry.item.install : null
+  const install = entry.item.install.kind === 'official' ? null : entry.item.install
+  const preset = install?.kind === 'builtin' ? install : null
   // Fixed while the dialog is open: a finished install must not swap the form out before it closes.
   const [canInstall] = useState(() => Boolean(install) && (!entry.server || choosing))
-  const variants = install?.variants ?? []
+  const variants = preset?.variants ?? []
   const [variant, setVariant] = useState(
-    () => variants.find(({ name }) => name === entry.server?.name)?.name ?? install?.name
+    () => variants.find(({ name }) => name === entry.server?.name)?.name ?? preset?.name
   )
   const [values, setValues] = useState<Record<string, string>>({})
   const params = canInstall && install ? install.params : []
-  const incomplete = params.some((param) => param.required !== false && !values[paramId(param)]?.trim())
+  const incomplete = params.some((param) => param.required !== false && !values[pluginParamId(param)]?.trim())
   const unchanged = choosing && variant === entry.server?.name
   const website =
-    entry.item.docUrl ?? PRESET_MCP_SERVERS.find((preset) => preset.name === (variant ?? install?.name))?.reference
+    entry.item.docUrl ?? PRESET_MCP_SERVERS.find(({ name }) => name === (variant ?? preset?.name))?.reference
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (variant && !incomplete && !unchanged && !installing) onInstall({ name: variant, values })
+    if (canInstall && !incomplete && !unchanged && !installing) onInstall({ name: variant, values })
   }
 
   return (
@@ -65,7 +66,7 @@ export function PluginEntryDialog({
       <MarketplaceDetailHeader
         name={entry.name}
         description={entry.summary}
-        icon={<ExtensionIcon id={entry.id} size="lg" />}>
+        icon={<ExtensionIcon id={entry.id} logoUrl={entry.item.icon} size="lg" />}>
         {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p> : null}
       </MarketplaceDetailHeader>
       <MarketplaceDetailBody>
@@ -89,7 +90,7 @@ export function PluginEntryDialog({
               </RadioGroup>
             ) : null}
             {params.map((param) => {
-              const id = `${formId}-${paramId(param)}`
+              const id = `${formId}-${pluginParamId(param)}`
               const label = param.labelKey ? t(param.labelKey) : param.label
               return (
                 <div key={id} className="space-y-1.5">
@@ -107,8 +108,8 @@ export function PluginEntryDialog({
                     autoComplete="off"
                     spellCheck={false}
                     required={param.required !== false}
-                    value={values[paramId(param)] ?? ''}
-                    onChange={(event) => setValues((prev) => ({ ...prev, [paramId(param)]: event.target.value }))}
+                    value={values[pluginParamId(param)] ?? ''}
+                    onChange={(event) => setValues((prev) => ({ ...prev, [pluginParamId(param)]: event.target.value }))}
                   />
                 </div>
               )
@@ -117,6 +118,11 @@ export function PluginEntryDialog({
               <p className="text-xs text-muted-foreground">{t('marketplace.plugin.param.local_only')}</p>
             ) : null}
           </form>
+        ) : null}
+        {install?.kind === 'remote' ? (
+          <p className="text-xs wrap-break-word text-muted-foreground">
+            {t('marketplace.plugin.connects_to', { host: new URL(install.url).host })}
+          </p>
         ) : null}
       </MarketplaceDetailBody>
       <DialogFooter className="shrink-0 items-center px-5 pt-1 pb-4">

@@ -1,5 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -11,7 +12,8 @@ import { Dialog } from '@cherrystudio/ui'
 import { Route as MarketplaceRoute } from '@renderer/routes/app/marketplace.index'
 import type { MarketplaceSearchParams } from '@renderer/types/marketplace'
 import * as fileUtils from '@renderer/utils/file'
-import { PLUGIN_MARKETPLACE_CATEGORIES } from '@shared/types/pluginMarketplace'
+import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
+import { PLUGIN_MARKETPLACE_CATEGORIES, type PluginMarketplaceItem } from '@shared/types/pluginMarketplace'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 
 import { PLUGIN_CATEGORY_KEYS } from '../marketplaceLabels'
@@ -38,7 +40,8 @@ vi.mock('../useMarketplace', () => ({
 
 beforeEach(async () => {
   await i18next.changeLanguage('en-us')
-  marketplaceState.request.mockReset().mockResolvedValue(undefined)
+  marketplaceState.request.mockReset()
+  answer({})
   marketplaceState.data = []
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
   vi.stubGlobal('scrollTo', vi.fn())
@@ -51,6 +54,17 @@ beforeEach(async () => {
     }
   )
 })
+
+/** Answers IPC calls by route. Routes left out behave as on a first launch without packages. */
+function answer(routes: Record<string, (input: never) => unknown>) {
+  marketplaceState.request.mockImplementation(async (route: string, input: never) => {
+    if (routes[route]) return routes[route](input)
+    if (route === 'plugin.marketplace.list') return [...PRESET_PLUGIN_MARKETPLACE_ITEMS]
+    if (route === 'plugin.official.list') return []
+    return undefined
+  })
+}
+const officialCalls = () => marketplaceState.request.mock.calls.filter(([route]) => route === 'plugin.official.list')
 
 async function renderMarketplace(path = '/app/marketplace') {
   const root = createRootRoute()
@@ -141,7 +155,6 @@ it('summarizes exactly the requested access before revealing the technical names
 it('opens on plugins, shows package details and filters without downloading a package', async () => {
   const user = userEvent.setup()
   await i18next.changeLanguage('zh-cn')
-  const { request } = marketplaceState
   const path = 'https://github.com/CherryHQ/cherry-studio/blob/' + 'b'.repeat(40) + '/plugins/vcs/'
   const introduction = {
     title: 'Git guide',
@@ -163,7 +176,9 @@ it('opens on plugins, shows package details and filters without downloading a pa
       hostAccess: ['agent.context.provide', 'unsupported.example']
     }
   }
-  request.mockResolvedValue([target, { pluginId: 'cherry.other', version: '1.0.0', tarballLength: 128 }])
+  answer({
+    'plugin.official.list': () => [target, { pluginId: 'cherry.other', version: '1.0.0', tarballLength: 128 }]
+  })
   const router = await renderMarketplace()
 
   expect(await screen.findByRole('heading', { name: '插件' })).toBeVisible()
@@ -189,13 +204,13 @@ it('opens on plugins, shows package details and filters without downloading a pa
   await user.clear(search)
   expect(await screen.findByText('cherry.other')).toBeVisible()
   expect(router.state.location.search).toEqual({})
-  expect(request.mock.calls).toEqual([['plugin.official.list', { language: 'zh' }]])
+  expect(officialCalls()).toEqual([['plugin.official.list', { language: 'zh' }]])
+  expect(marketplaceState.request.mock.calls.filter(([route]) => !route.endsWith('.list'))).toEqual([])
 })
 
 it('lists built-in servers while the official catalog loads and keeps it usable while it refreshes on entry', async () => {
-  const { request } = marketplaceState
   const pending = Promise.withResolvers<unknown>()
-  request.mockReturnValueOnce(pending.promise)
+  answer({ 'plugin.official.list': () => pending.promise })
   const router = await renderMarketplace()
   expect(await screen.findByRole('button', { name: 'Install: Fetch' })).toBeVisible()
   // The signed catalog decides whether Git can be installed, so its row waits for the answer.
@@ -206,9 +221,9 @@ it('lists built-in servers while the official catalog loads and keeps it usable 
 
   await openCatalog(router, { type: 'skill' })
   const refresh = Promise.withResolvers<unknown>()
-  request.mockReturnValueOnce(refresh.promise)
+  answer({ 'plugin.official.list': () => refresh.promise })
   await openCatalog(router, { type: 'plugin' })
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(officialCalls()).toHaveLength(2))
   expect(screen.getByRole('button', { name: 'Install: Git' })).toBeEnabled()
   await act(async () => refresh.reject(new Error('offline')))
   expect(screen.getByRole('button', { name: 'Install: Git' })).toBeEnabled()
@@ -216,7 +231,6 @@ it('lists built-in servers while the official catalog loads and keeps it usable 
 
 it('narrows plugins to one purpose and keeps entries without one under All', async () => {
   const user = userEvent.setup()
-  marketplaceState.request.mockResolvedValue([])
   await renderMarketplace()
   const categories = within(await screen.findByRole('group', { name: 'Categories' }))
   expect(
@@ -230,6 +244,70 @@ it('narrows plugins to one purpose and keeps entries without one under All', asy
   expect(screen.getByText('Fetch')).toBeVisible()
   expect(screen.queryByText('flomo')).toBeNull()
   expect(screen.queryByText('Sequential Thinking')).toBeNull()
+})
+
+const maps: PluginMarketplaceItem = {
+  id: 'maps',
+  name: { zh: '地图', en: 'Maps' },
+  description: { zh: '查询路线', en: 'Find routes' },
+  icon: null,
+  category: 'search-research',
+  docUrl: null,
+  install: {
+    kind: 'remote',
+    type: 'streamableHttp',
+    url: 'https://mcp.example.com/mcp',
+    auth: 'key',
+    params: [
+      { in: 'header', key: 'X-Key', label: 'Maps key', required: true },
+      { in: 'query', key: 'region', label: 'Region', required: false }
+    ]
+  },
+  confirmTools: [],
+  pinnedRank: null,
+  calls7d: null
+}
+
+it('shows the last catalog at once, swaps in the hosted one and stays quiet when that fails', async () => {
+  const hosted = Promise.withResolvers<unknown>()
+  answer({
+    'plugin.marketplace.list': ({ refresh }: { refresh: boolean }) =>
+      refresh ? hosted.promise : [...PRESET_PLUGIN_MARKETPLACE_ITEMS]
+  })
+  const router = await renderMarketplace()
+  expect(await screen.findByRole('button', { name: 'Install: Fetch' })).toBeVisible()
+  await act(async () => hosted.reject(new Error('offline')))
+  expect(screen.getByRole('button', { name: 'Install: Fetch' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+  await openCatalog(router, { type: 'skill' })
+  answer({ 'plugin.marketplace.list': () => [maps] })
+  await openCatalog(router, { type: 'plugin' })
+  expect(await screen.findByRole('button', { name: 'Install: Maps' })).toBeVisible()
+  expect(screen.queryByText('Fetch')).toBeNull()
+})
+
+it('asks for what a remote server needs, installs it by ID and then shows it as installed', async () => {
+  const user = userEvent.setup()
+  const server = { id: 'server-1', name: 'Maps', installSource: 'manual', marketplaceId: 'maps', isActive: true }
+  answer({ 'plugin.marketplace.list': () => [maps], 'plugin.marketplace.install': () => server })
+  await renderMarketplace()
+  await user.click(await screen.findByRole('button', { name: 'Install: Maps' }))
+  const dialog = within(await screen.findByRole('dialog', { name: 'Maps' }))
+  expect(dialog.getByText('Connects to mcp.example.com')).toBeVisible()
+  const confirm = dialog.getByRole('button', { name: 'Install' })
+  expect(confirm).toBeDisabled()
+  await user.type(dialog.getByLabelText('Maps key'), 'typed')
+  MockUseDataApiUtils.mockQueryData('/mcp-servers', { items: [server], total: 1, page: 1 } as never)
+  await user.click(confirm)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const calls = marketplaceState.request.mock.calls
+  expect(calls.filter(([route]) => route === 'plugin.marketplace.install')).toEqual([
+    ['plugin.marketplace.install', { id: 'maps', name: undefined, values: { 'header:X-Key': 'typed' } }]
+  ])
+  expect(calls).toContainEqual(['mcp.server.refresh_tools', { serverId: 'server-1' }])
+  expect(screen.getByRole('button', { name: 'More: Maps' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Install: Maps' })).toBeNull()
 })
 
 it('defers both agent catalogs until opening the agent catalog', async () => {
@@ -391,7 +469,6 @@ afterEach(() => {
 
 it('opens the matching catalog from older links', async () => {
   const user = userEvent.setup()
-  marketplaceState.request.mockResolvedValue([])
   const router = await renderMarketplace('/app/marketplace?mcpView=sources')
 
   // Other MCP sources sit behind the plugin catalog now.

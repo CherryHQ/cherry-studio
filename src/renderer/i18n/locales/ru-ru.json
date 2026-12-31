@@ -3639,6 +3639,7 @@
   "marketplace.plugin.calls_many": "{{formatted}} вызовов",
   "marketplace.plugin.calls_one": "{{formatted}} вызов",
   "marketplace.plugin.calls_other": "{{formatted}} вызова",
+  "marketplace.plugin.connects_to": "Подключается к {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Отключить",
   "marketplace.plugin.enable": "Включить",

@@ -568,6 +568,14 @@ An unknown operation, a mixed read/write tool or an external server's own
 annotation cannot establish read-only access. A recorded Pi plan remains
 binding even in Full Access.
 
+A server installed from the plugin market can carry a confirmation list: raw tool
+names, or `*` for all tools. A listed tool asks before every run unless the user
+saved an automatic choice under its exact name. The list lives in
+`mcp_server.confirm_tools`, apart from the user's choices in `mcp_tool`, and only
+main writes it. A successful catalog request replaces it for every installed server
+whose entry is still listed. Like other live approval choices, it does not rebuild
+a warm Pi connection.
+
 Claude computes the SDK allowlist from visible names. Its snapshot retains
 external identities so the hook and callback can resolve current settings.
 Pi uses the original identity even for shortened and deferred names. Both

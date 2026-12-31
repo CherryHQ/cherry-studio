@@ -3593,6 +3593,7 @@
   "marketplace.plugin.calls_hint": "データ収集に同意したユーザーの集計です。1 人 1 日 100 回まで数えます",
   "marketplace.plugin.calls_one": "{{formatted}} 回",
   "marketplace.plugin.calls_other": "{{formatted}} 回",
+  "marketplace.plugin.connects_to": "{{host}} に接続します",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "無効にする",
   "marketplace.plugin.enable": "有効にする",

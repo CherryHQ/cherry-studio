@@ -3598,6 +3598,7 @@
   "marketplace.plugin.calls_hint": "De la utilizatorii care au acceptat colectarea datelor; cel mult 100 de persoană pe zi",
   "marketplace.plugin.calls_one": "{{formatted}} apel",
   "marketplace.plugin.calls_other": "{{formatted}} de apeluri",
+  "marketplace.plugin.connects_to": "Se conectează la {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Dezactivează",
   "marketplace.plugin.enable": "Activează",

@@ -174,7 +174,12 @@ export async function capturePiConnectionSnapshot(
     // The filtered catalog below captures enablement. Keep live approval choices out of the key.
     mcpServers: mcpServers.map((server) =>
       'id' in server
-        ? { ...server, toolSettings: undefined, mount: hostedRegistration(server)?.mountKey(agent.id) }
+        ? {
+            ...server,
+            toolSettings: undefined,
+            confirmTools: undefined,
+            mount: hostedRegistration(server)?.mountKey(agent.id)
+          }
         : server
     ),
     mcpInstructions,

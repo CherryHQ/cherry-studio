@@ -3593,6 +3593,7 @@
   "marketplace.plugin.calls_hint": "Von Nutzern, die der Datenerfassung zugestimmt haben; höchstens 100 pro Person und Tag",
   "marketplace.plugin.calls_one": "{{formatted}} Aufruf",
   "marketplace.plugin.calls_other": "{{formatted}} Aufrufe",
+  "marketplace.plugin.connects_to": "Stellt eine Verbindung zu {{host}} her",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Deaktivieren",
   "marketplace.plugin.enable": "Aktivieren",

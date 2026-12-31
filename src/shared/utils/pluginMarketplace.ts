@@ -1,4 +1,7 @@
-import type { PluginMarketplaceText } from '@shared/types/pluginMarketplace'
+import type { PluginMarketplaceParam, PluginMarketplaceText } from '@shared/types/pluginMarketplace'
+
+/** Key under which a value typed for this parameter is sent to main. */
+export const pluginParamId = (param: PluginMarketplaceParam) => `${param.in}:${param.key}`
 
 /** Falls back to Chinese, the one language every entry has. */
 export function localizePluginText(text: PluginMarketplaceText, language: string): string {

@@ -3593,6 +3593,7 @@
   "marketplace.plugin.calls_hint": "데이터 수집에 동의한 사용자 기준이며, 1인당 하루 최대 100회까지 집계합니다",
   "marketplace.plugin.calls_one": "{{formatted}}회",
   "marketplace.plugin.calls_other": "{{formatted}}회",
+  "marketplace.plugin.connects_to": "{{host}}에 연결합니다",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "비활성화",
   "marketplace.plugin.enable": "활성화",

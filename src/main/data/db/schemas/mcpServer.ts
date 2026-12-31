@@ -48,6 +48,10 @@ export const mcpServerTable = sqliteTable(
     isTrusted: integer({ mode: 'boolean' }),
     trustedAt: integer(),
     installedAt: integer(),
+    // Plugin market entry behind a remote server. Presets match their entry by name instead.
+    marketplaceId: text(),
+    // Tools the market wants confirmed. Kept apart from mcp_tool, which holds the user's own choices.
+    confirmTools: safeJsonText<string[]>(),
 
     ...createUpdateTimestamps
   },

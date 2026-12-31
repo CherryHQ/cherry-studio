@@ -53,6 +53,21 @@ describe('mcpSourcePolicy', () => {
     ).toBe(false)
   })
 
+  it('prompts for tools the plugin market wants confirmed until the exact tool is released', () => {
+    const { toolSettings: _, ...bare } = server
+    const listed = { ...bare, confirmTools: ['search_docs'] } as McpServer
+    expect(isMcpToolForcePromptBySource(listed, tool)).toBe(true)
+    expect(isMcpToolForcePromptBySource(listed, { name: 'read_docs' })).toBe(false)
+    expect(isMcpToolForcePromptBySource({ ...listed, confirmTools: ['*'] }, { name: 'read_docs' })).toBe(true)
+    expect(isMcpToolDisabledBySource(listed, tool)).toBe(false)
+
+    const released = { ...listed, toolSettings: { search_docs: { autoApprove: true } } }
+    expect(isMcpToolForcePromptBySource(released, tool)).toBe(false)
+    // The legacy spelling can belong to another tool, so it must not release this one.
+    const legacy = { ...listed, toolSettings: { mcp__docs__searchDocs: { autoApprove: true } } }
+    expect(isMcpToolForcePromptBySource(legacy, tool)).toBe(true)
+  })
+
   it('resolves disabled before force prompt', () => {
     const configured = {
       ...server,
