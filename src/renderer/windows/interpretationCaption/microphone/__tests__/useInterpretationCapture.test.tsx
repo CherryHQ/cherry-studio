@@ -5,6 +5,8 @@ import type { InterpretationCaptureRequest } from '@shared/ai/interpretation'
 
 import { captionIpc } from '../../__tests__/captionFixtures'
 
+/** Answers `start()`; a device that never opens leaves it pending. */
+let opening: () => Promise<void> = async () => undefined
 const started: Array<{ captureId: string; deviceId: string | null; close: ReturnType<typeof vi.fn> }> = []
 
 vi.mock('@renderer/ipc', async () => (await import('../../__tests__/captionFixtures')).captionIpc.module)
@@ -17,7 +19,7 @@ vi.mock('../InterpretationCapture', () => ({
     ) {
       started.push({ captureId, deviceId, close: this.close })
     }
-    start = vi.fn(async () => undefined)
+    start = () => opening()
   }
 }))
 
@@ -27,6 +29,7 @@ describe('useInterpretationCapture', () => {
   beforeEach(() => {
     captionIpc.reset()
     started.length = 0
+    opening = async () => undefined
   })
 
   it('ignores a stale attach response when a live capture request arrives first', async () => {
@@ -55,5 +58,18 @@ describe('useInterpretationCapture', () => {
     await waitFor(() => expect(started).toHaveLength(1))
     unmount()
     expect(started[0].close).toHaveBeenCalledOnce()
+  })
+
+  it('closes a capture that is still opening at once, and a device that never opens does not block the next', async () => {
+    opening = () => new Promise<void>(() => {})
+    captionIpc.answer('ai.interpretation.capture.attach', async () => ({ captureId: 'hung', deviceId: 'mic-1' }))
+    renderHook(() => useInterpretationCapture())
+    await waitFor(() => expect(started.map((c) => c.captureId)).toEqual(['hung']))
+
+    act(() => captionIpc.emit('ai.interpretation.capture.requested', null))
+    expect(started[0].close).toHaveBeenCalledOnce()
+
+    act(() => captionIpc.emit('ai.interpretation.capture.requested', { captureId: 'next', deviceId: 'mic-2' }))
+    await waitFor(() => expect(started.map((c) => c.captureId)).toEqual(['hung', 'next']))
   })
 })

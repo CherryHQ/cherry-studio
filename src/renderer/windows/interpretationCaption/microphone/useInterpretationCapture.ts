@@ -16,12 +16,14 @@ export function useInterpretationCapture(): void {
   const receivedEventRef = useRef(false)
 
   const applyRequest = (request: InterpretationCaptureRequest | null) => {
+    const previous = activeRef.current
+    if (previous && previous.captureId === request?.captureId) return
     const generation = ++generationRef.current
+    activeRef.current = undefined
+    // Close now, not in the queue: the device may still be opening and must not come on after a pause.
+    const closed = previous?.close()
     chainRef.current = chainRef.current.then(async () => {
-      const previous = activeRef.current
-      if (previous && previous.captureId === request?.captureId) return
-      activeRef.current = undefined
-      await previous?.close()
+      await closed
       if (generation !== generationRef.current || !request) return
 
       const capture = new InterpretationCapture(
@@ -36,7 +38,8 @@ export function useInterpretationCapture(): void {
         }
       )
       activeRef.current = capture
-      await capture.start()
+      // A device that never opens must not hold up the next request.
+      void capture.start()
     })
   }
 
