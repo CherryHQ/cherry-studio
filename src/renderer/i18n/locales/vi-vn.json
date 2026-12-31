@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Vui lòng đặt chiều rộng và chiều cao tùy chỉnh",
   "plugins.manage_skills": "Quản lý kỹ năng",
   "plugins.skills": "Kỹ năng",
+  "plugins.surface.unknown": "Không thể xác nhận kết quả. Hãy kiểm tra thông tin đã cập nhật trước khi thử lại.",
   "preview.close": "Đóng Xem Trước",
   "preview.copy.image": "Sao chép dưới dạng hình ảnh",
   "preview.copy.src": "Sao chép nguồn hình ảnh",

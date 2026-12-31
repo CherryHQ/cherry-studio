@@ -1,26 +1,19 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  useRef,
-  useSyncExternalStore,
-  type ReactNode
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
-import { Badge, Button } from '@cherrystudio/ui'
+import { Badge, Button, Tooltip } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
+import { useWindow } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
-import type { SurfaceViews, SurfaceGesture, SurfaceReading } from '@renderer/services/SurfaceViews'
-import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
+import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/services/SurfaceViews'
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+
+import { SurfaceDocument } from './SurfaceDocument'
 
 interface Props {
   views: SurfaceViews
@@ -46,9 +39,9 @@ export function useSurfaceScope(scope: AgentSessionScope, pluginId: string) {
     [sessionId, workspaceId, workspacePath, environmentId, locale, provisionerId, name]
   )
 }
-function useReading({ views, scope }: Props) {
+function useReading({ views, scope }: Props, slot: WorkerSlot | 'badge') {
   const source = useSurfaceScope(scope, views.pluginId)
-  const subscribe = useCallback((notify: () => void) => views.subscribe(source, notify), [views, source])
+  const subscribe = useCallback((notify: () => void) => views.subscribe(source, slot, notify), [views, source, slot])
   const current = () => views.current(source)
   const reading = useSyncExternalStore(subscribe, current)
   return { reading, current, source }
@@ -107,7 +100,7 @@ export function useSurfaceSetup(
 }
 
 export function SurfaceBadge(props: Props) {
-  const { reading } = useReading(props)
+  const { reading } = useReading(props, 'badge')
   const badge = reading?.badge
   if (!badge) return null
   if (badge.content)
@@ -145,75 +138,65 @@ export function SurfaceContent({
   slot?: WorkerSlot
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
 }) {
-  const { reading, current, source } = useReading({ views, scope })
+  const { reading, current, source } = useReading({ views, scope }, slot)
+  const windowApi = useWindow()
+  const { t } = useTranslation()
+  const active = useRef<typeof source | undefined>(undefined)
+  useLayoutEffect(() => {
+    active.current = source
+    return () => {
+      active.current = undefined
+    }
+  }, [source])
   if (!reading?.[slot]) return null
   const body = (
     <SurfaceDocument
-      key={reading.owner.instance + ':' + slot}
+      key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
+      views={views}
+      source={source}
       reading={reading}
       slot={slot}
       code={views.workers?.[slot]?.source}
       current={current}
+      submit={async (ref, form) => {
+        const input = { ...reading.owner, revision: reading.revision, slot, ref, form }
+        const response = await views.invoke(source, input).catch(() => undefined)
+        const result =
+          response?.kind === 'command' && response.result.status !== 'unknown'
+            ? response.result
+            : { status: 'unknown' as const, message: t('plugins.surface.unknown') }
+        const latest = current()
+        if (
+          active.current === source &&
+          latest?.owner.instance === reading.owner.instance &&
+          !latest.failed &&
+          (!latest[slot] ||
+            ((result.status === 'success' || result.status === 'partial') &&
+              latest.bindings.some((item) => item.slot === slot && item.kind === 'command' && item.form === form.id)))
+        ) {
+          try {
+            windowApi?.notify({ level: result.status === 'success' ? 'success' : 'error', title: result.message })
+          } catch {
+            // A completed write can outlive the window API.
+          }
+        }
+        return result
+      }}
       select={(ref) => {
-        void open({ ...reading.owner, revision: reading.revision, ref }).catch(() => views.retry(source, reading))
+        void open({ ...reading.owner, revision: reading.revision, slot, ref }).catch(() => views.retry(source, reading))
       }}
     />
   )
+  if (slot === 'summary' && reading.summaryInline) {
+    const { hint } = reading.summaryInline
+    const row = <div className="min-w-0 px-2 py-1">{body}</div>
+    return hint ? (
+      <Tooltip asChild content={<GenUiRenderer input={hint} interactive={false} className="w-44" />}>
+        {row}
+      </Tooltip>
+    ) : (
+      row
+    )
+  }
   return renderSection ? renderSection(body, reading.summaryCount) : body
-}
-
-function SurfaceDocument({
-  reading,
-  slot,
-  code,
-  current,
-  select
-}: {
-  reading: SurfaceReading
-  slot: WorkerSlot
-  code?: string
-  current: () => SurfaceReading | undefined
-  select: (ref: string) => void
-}) {
-  const [frame, setFrame] = useState<SurfaceFrame>()
-  const channel = useRef<SurfaceWorker | undefined>(undefined)
-  const props = reading.viewProps?.[slot]
-  const fallback = reading[slot]!
-  useLayoutEffect(() => {
-    if (!code || !props) {
-      channel.current?.dispose()
-      channel.current = undefined
-      return
-    }
-    channel.current ??= new SurfaceWorker(setFrame)
-    channel.current.update(code, { revision: reading.revision, refs: reading.refs, props, fallback })
-  }, [code, reading, props, fallback])
-  useLayoutEffect(
-    () => () => {
-      channel.current?.dispose()
-      channel.current = undefined
-    },
-    [code]
-  )
-
-  const view = code && props && frame?.revision === reading.revision ? frame : undefined
-  const displayed = useRef<SurfaceReading | SurfaceFrame | undefined>(undefined)
-  const visible = view ?? reading
-  useLayoutEffect(() => {
-    displayed.current = visible
-    return () => {
-      displayed.current = undefined
-    }
-  }, [visible])
-  const active = () => current() === reading && displayed.current === visible && (!view || view.current())
-  const actions = new Map<string, () => void>()
-  for (const ref of reading.refs)
-    actions.set(ref, () => {
-      if (active()) select(ref)
-    })
-  for (const [ref, eventId] of view?.local ?? [])
-    actions.set(ref, () => {
-      if (active()) view?.click(eventId)
-    })
-  return <GenUiRenderer input={view?.input ?? fallback} interactive={!reading.failed} actions={actions} />
 }

@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Bitte benutzerdefinierte Breite und Höhe einstellen",
   "plugins.manage_skills": "Fähigkeiten verwalten",
   "plugins.skills": "Fähigkeiten",
+  "plugins.surface.unknown": "Das Ergebnis konnte nicht bestätigt werden. Prüfen Sie vor einem erneuten Versuch die aktualisierten Angaben.",
   "preview.close": "Vorschau schließen",
   "preview.copy.image": "Als Bild kopieren",
   "preview.copy.src": "Bildquelle kopieren",

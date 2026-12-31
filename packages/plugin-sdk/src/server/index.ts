@@ -49,6 +49,13 @@ export { CancelledError, type QueryClient, QueryObserver } from '@tanstack/query
 export type { PluginCache, PluginCacheNamespace, PluginCacheNamespaceOptions } from './cache'
 export type {
   SurfaceAction,
+  SurfaceBinding,
+  SurfaceCommand,
+  SurfaceCommandResult,
+  SurfaceHostAction,
+  SurfaceSlot,
+  SurfaceSlotReader,
+  SurfaceValues,
   SurfaceDeclaration,
   SurfaceEventTarget,
   PageWindowAction,

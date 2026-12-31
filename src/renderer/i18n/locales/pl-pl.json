@@ -4675,6 +4675,7 @@
   "paintings.zhipu.custom_size_required": "Ustaw niestandardową szerokość i wysokość",
   "plugins.manage_skills": "Zarządzaj umiejętnościami",
   "plugins.skills": "Umiejętności",
+  "plugins.surface.unknown": "Nie udało się potwierdzić wyniku. Przed ponowną próbą sprawdź zaktualizowane dane.",
   "preview.close": "Zamknij podgląd",
   "preview.copy.image": "Kopiuj jako obraz",
   "preview.copy.src": "Kopiuj źródło obrazu",

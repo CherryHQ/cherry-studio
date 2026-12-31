@@ -128,3 +128,21 @@ it('restores focus by trigger ID when a new frame moves the menu to a different 
   expect(previous.isConnected).toBe(false)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Actions' })))
 })
+
+it('gives an icon-only actions menu a spoken name and invokes only the selected entry', async () => {
+  const user = userEvent.setup()
+  const send = vi.fn()
+  render(
+    <GenUiRenderer
+      input={{ elements: [{ ...menu, props: { label: 'More actions', compact: true } }, save, close] }}
+      interactive
+      onSend={send}
+    />
+  )
+  const trigger = screen.getByRole('button', { name: 'More actions' })
+  expect(trigger.textContent).toBe('')
+  await user.click(trigger)
+  expect(send).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('menuitem', { name: 'Close' }))
+  expect(send).toHaveBeenCalledExactlyOnceWith('Close report')
+})

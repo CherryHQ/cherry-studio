@@ -98,7 +98,7 @@ export const genUiCatalog = {
     group: 'layout',
     container: true,
     description: 'A labeled actions menu. Supply one or more labeled Button children directly.',
-    props: trigger
+    props: trigger.extend({ compact: z.boolean().optional() })
   },
   Card: {
     group: 'layout',

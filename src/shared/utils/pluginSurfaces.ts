@@ -32,21 +32,20 @@ const contribution = z.strictObject({ ...location, labelKey: label, defaultVisib
 const control = z.strictObject({ id, order })
 const labeledControl = z.strictObject({ ...location, labelKey: label })
 const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
+const sourceId = z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/)
 const versionControl = z
   .strictObject({
     version: z.literal(1),
     changeEvent: controlEvent.optional(),
     branch: control.optional(),
-    header: labeledControl.optional(),
     summary: labeledControl.optional(),
+    header: labeledControl.optional(),
     clone: labeledControl
       .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
       .optional(),
     projectSettings: control.optional(),
     options: control.extend({ provisionerId: id }).optional(),
-    diff: control
-      .extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/), events: z.array(controlEvent).max(8).optional() })
-      .optional(),
+    diff: control.extend({ id: sourceId, events: z.array(controlEvent).max(8).optional() }).optional(),
     statusTitleKey: label.optional()
   })
   .refine(
@@ -143,14 +142,11 @@ const displayProps = SerializableSchema.refine(
 ).pipe(z.record(z.string(), z.json()))
 
 // Read-only slots retain the text projection even if the optional layout is unsupported.
-function statusContent(compact: boolean) {
+function statusContent(compact: boolean, limit = compact ? 6 : 12) {
   return genUiInputSchema
     .refine((doc) => {
       const { elements } = doc
-      if (
-        elements.length > (compact ? 6 : 12) ||
-        !elements.some((node) => node.type === 'Text' || node.type === 'Badge')
-      )
+      if (elements.length > limit || !elements.some((node) => node.type === 'Text' || node.type === 'Badge'))
         return false
       if (
         compact &&
@@ -195,6 +191,70 @@ function statusContent(compact: boolean) {
 }
 export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content: statusContent(false) })
 
+const slot = z.enum(workerSlots)
+export const surfaceDemand = z
+  .array(z.enum(['badge', ...workerSlots]))
+  .min(1)
+  .max(3)
+  .refine((items) => new Set(items).size === items.length)
+const formId = z.string().min(1).max(256)
+const fieldName = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((key) => !['__proto__', 'constructor', 'prototype'].includes(key))
+const entry = z.string().max(16384)
+export const surfaceValues = z
+  .record(fieldName, z.union([entry, z.array(entry).max(1024)]))
+  .refine((values) => Object.keys(values).length <= 1024 && JSON.stringify(values).length <= 256 * 1024)
+const command = z.strictObject({
+  kind: z.literal('command'),
+  ref: actionRef,
+  form: formId,
+  fields: z
+    .array(fieldName)
+    .max(1024)
+    .refine((fields) => new Set(fields).size === fields.length),
+  disabled: z.boolean().optional()
+})
+const host = z.strictObject({ kind: z.literal('host'), ref: actionRef })
+const hostRequest = z.strictObject({
+  type: z.literal('openDiffReview'),
+  sourceId,
+  scopeId: z.string().min(1).max(256),
+  filePath: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((path) => !path.includes('\0'))
+    .optional()
+})
+const binding = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
+  host.extend({ slot }),
+  command.extend({ slot })
+])
+export type SurfaceBindingInfo = z.infer<typeof binding>
+export const surfaceInvocation = z.strictObject({
+  slot,
+  revision: z.int().positive(),
+  ref: actionRef,
+  form: z.strictObject({ id: formId, values: surfaceValues }).optional()
+})
+export type SurfaceInvocation = z.infer<typeof surfaceInvocation>
+const feedback = z.string().min(1).max(2048)
+export const commandResult = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.enum(['success', 'failure', 'unknown']), message: feedback }),
+  z.strictObject({ status: z.literal('partial'), revision: z.string().min(1).max(256), message: feedback })
+])
+export type SurfaceCommandResult = z.infer<typeof commandResult>
+export const surfaceResult = z.union([
+  z.strictObject({ kind: z.literal('page'), token: z.uuid() }),
+  z.strictObject({ kind: z.literal('host'), request: hostRequest }),
+  z.strictObject({ kind: z.literal('command'), result: commandResult })
+])
+export type SurfaceResult = z.infer<typeof surfaceResult>
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
@@ -204,7 +264,8 @@ export const surfaceReading = z.strictObject({
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
   summaryCount: z.int().nonnegative().optional(),
-  refs: z.array(actionRef).max(1024)
+  summaryInline: z.strictObject({ hint: statusContent(false, 24) }).optional(),
+  bindings: z.array(binding).max(1024)
 })
 
 const workerEntry = z.strictObject({
@@ -248,17 +309,13 @@ export const publishedSurfaces = z
     'Wrong Worker contribution'
   )
 
-export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true }).extend({
-  actions: z
-    .array(
-      z.strictObject({
-        ref: actionRef,
-        route: id,
-        target: z.record(id, z.union([z.string().max(4096), z.number()]))
-      })
-    )
-    .max(1024)
+export const surfacePageAction = z.strictObject({
+  ref: actionRef,
+  route: id,
+  target: z.record(id, z.union([z.string().max(4096), z.number()]))
 })
+export const surfaceHostAction = host.extend({ request: hostRequest })
+export const surfaceCommand = command.extend({ permission: controlEvent.optional() })
 
 export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('selection'), token: z.uuid(), scope: surfaceScope }),

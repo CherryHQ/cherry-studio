@@ -65,10 +65,10 @@ function observeCommands(generation: number) {
     appendFileSync(calls, 'read ' + args[1].sessionId + '\n')
     return read(...args)
   }
-  const select = publication.select.bind(publication)
-  publication.select = (...args) => {
+  const invoke = publication.invoke.bind(publication)
+  publication.invoke = (...args) => {
     appendFileSync(calls, 'select\n')
-    return select(...args)
+    return invoke(...args)
   }
   const log = join(folder, 'commands.log')
   const open = publication.openPage.bind(publication)

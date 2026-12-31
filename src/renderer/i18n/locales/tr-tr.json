@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "Özel genişlik ve yükseklik ayarlayın",
   "plugins.manage_skills": "Becerileri Yönet",
   "plugins.skills": "Beceriler",
+  "plugins.surface.unknown": "Sonuç doğrulanamadı. Tekrar denemeden önce güncel bilgileri kontrol edin.",
   "preview.close": "Önizlemeyi Kapat",
   "preview.copy.image": "Görsel Olarak Kopyala",
   "preview.copy.src": "Görsel Kaynağını Kopyala",

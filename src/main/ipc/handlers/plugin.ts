@@ -55,25 +55,25 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
       if (!surfaces?.declaration.setup) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(pluginId, (ctx) => surfaces.readStatus(locale, ctx.signal), signal)
     }),
-  'plugin.surface.read': ({ pluginId, generation, instance, scope }, ctx) =>
+  'plugin.surface.read': ({ pluginId, generation, instance, scope, demand }, ctx) =>
     withSendingWindow(ctx.senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
       if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
-        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal),
+        (ctx) => surfaces.read({ windowId, instance }, scope, ctx.signal, demand),
         signal
       )
     }),
-  'plugin.surface.select': ({ pluginId, generation, instance, revision, ref }, { senderId }) =>
+  'plugin.surface.invoke': ({ pluginId, generation, instance, ...input }, { senderId }) =>
     withSendingWindow(senderId, (windowId, signal) => {
       const registry = application.get('PluginRegistryService')
       const surfaces = registry.getSurfaces(pluginId, generation)
       if (!surfaces) throw new IpcError(PluginErrorCode.UNAVAILABLE)
       return registry.runPluginOperation(
         pluginId,
-        (ctx) => surfaces.select({ windowId, instance }, revision, ref, ctx.signal),
+        (ctx) => surfaces.invoke({ windowId, instance }, input, ctx.signal),
         signal
       )
     }),

@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "カスタム幅と高さを設定してください",
   "plugins.manage_skills": "スキルを管理する",
   "plugins.skills": "スキル",
+  "plugins.surface.unknown": "操作結果を確認できませんでした。再試行する前に、更新された内容を確認してください。",
   "preview.close": "プレビューを閉じる",
   "preview.copy.image": "画像としてコピー",
   "preview.copy.src": "画像ソースをコピー",

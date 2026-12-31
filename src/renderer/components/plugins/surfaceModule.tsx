@@ -32,8 +32,8 @@ import { addVersionControls } from './versionControl/addVersionControls'
 import { VcsSettingsCard } from './versionControl/VcsSettingsCard'
 import { WorkspaceSource } from './WorkspaceSource'
 
-function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: string | undefined) {
-  const { openRightPanel } = useAgentSessionActions()
+function useSurfaceAction(views: SurfaceViews, scope: AgentSessionScope, panelId?: string, diffSource?: string) {
+  const { openRightPanel, openDiffReview } = useAgentSessionActions()
   const source = useSurfaceScope(scope, views.pluginId)
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
@@ -43,6 +43,28 @@ function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: st
     }
   }, [source])
   return async (gesture?: SurfaceGesture) => {
+    if (
+      gesture &&
+      views
+        .current(source)
+        ?.bindings.some(
+          (binding) => binding.kind === 'host' && binding.slot === gesture.slot && binding.ref === gesture.ref
+        )
+    ) {
+      const result = await views.invoke(source, gesture)
+      if (
+        result.kind === 'host' &&
+        active.current === source &&
+        result.request.sourceId === diffSource &&
+        !views.current(source)?.failed &&
+        views.current(source)?.owner.instance === gesture.instance &&
+        views.current(source)?.revision === gesture.revision
+      ) {
+        const { scopeId, filePath } = result.request
+        openDiffReview({ kind: 'scope', scopeId, filePath })
+      }
+      return
+    }
     // A sidebar badge can retain a source after its overview has switched sessions.
     if (panelId && (await views.navigate(source, gesture)) && active.current === source) openRightPanel(panelId)
   }
@@ -154,7 +176,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       defaultVisible: summary.defaultVisible,
       ...artwork(summary),
       component: function Summary({ scope, renderSection }) {
-        const open = useOpenPanel(views, scope, panelId)
+        const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
         return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
       }
     })
@@ -167,7 +189,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       defaultVisible: header.defaultVisible,
       icon: Icon,
       component: function Header({ scope }) {
-        const open = useOpenPanel(views, scope, panelId)
+        const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
         const { t } = useTranslation(getPluginI18nNamespace(pluginId))
         if (!header.route) return <SurfaceContent scope={scope} views={views} slot="header" open={open} />
         if (!scope.workspacePath) return null

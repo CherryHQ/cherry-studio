@@ -67,6 +67,32 @@ export interface SurfaceAction {
   readonly target: Readonly<Record<string, string | number>>
 }
 
+export interface SurfaceHostAction {
+  readonly kind: 'host'
+  readonly ref: string
+  readonly request: { type: 'openDiffReview'; sourceId: string; scopeId: string; filePath?: string }
+}
+
+export type SurfaceValues = Readonly<Record<string, string | string[]>>
+
+export type SurfaceCommandResult =
+  | { status: 'success' | 'failure' | 'unknown'; message: string }
+  | { status: 'partial'; revision: string; message: string }
+
+/** Both phases stay inside the Server. Preparation may read the live target, but must never write. */
+export interface SurfaceCommand {
+  readonly kind: 'command'
+  readonly ref: string
+  /** Stable opaque identity of the business target, independent of the reading revision. */
+  readonly form: string
+  readonly fields: readonly string[]
+  readonly disabled?: boolean
+  readonly permission?: string
+  prepare(values: SurfaceValues, signal: AbortSignal): Promise<(signal: AbortSignal) => Promise<SurfaceCommandResult>>
+}
+
+export type SurfaceBinding = SurfaceAction | SurfaceHostAction | SurfaceCommand
+
 type DisplayValue =
   | string
   | number
@@ -75,7 +101,7 @@ type DisplayValue =
   | readonly DisplayValue[]
   | { readonly [key: string]: DisplayValue }
 
-export interface SurfaceSnapshot {
+export interface SurfaceSnapshot<Action extends SurfaceBinding = SurfaceBinding> {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, DisplayValue>>>>
   readonly badge?: {
@@ -86,7 +112,9 @@ export interface SurfaceSnapshot {
   readonly header?: GenUiInput
   readonly summary?: GenUiInput
   readonly summaryCount?: number
-  readonly actions: readonly SurfaceAction[]
+  /** A self-contained row instead of a collapsible section. Its preview is read-only. */
+  readonly summaryInline?: { readonly hint?: GenUiInput }
+  readonly actions: readonly Action[]
 }
 
 export interface SurfacePageRequest {
@@ -153,7 +181,13 @@ export interface SurfaceReader {
   changed(): void
 }
 
-export interface SurfaceProvider<PageModel = unknown> {
+export type SurfaceSlot = 'badge' | 'summary' | 'header'
+
+export interface SurfaceSlotReader extends SurfaceReader {
+  readonly demand: readonly SurfaceSlot[]
+}
+
+export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {
   readonly workspace?: SurfaceWorkspaceSource
   /** Match changes in the Server. An in-flight slot read has no settled actions yet. */
   shouldRefresh?(
@@ -186,5 +220,5 @@ export interface SurfaceProvider<PageModel = unknown> {
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal, refresh?: boolean): Promise<string>
-  read(scope: SurfaceScope, signal: AbortSignal, reader?: SurfaceReader): Promise<SurfaceSnapshot>
+  read(scope: SurfaceScope, signal: AbortSignal, reader?: SurfaceSlotReader): Promise<SurfaceSnapshot<Action>>
 }

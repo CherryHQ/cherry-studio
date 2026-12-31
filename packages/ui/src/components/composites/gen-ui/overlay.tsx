@@ -1,3 +1,4 @@
+import { Ellipsis } from 'lucide-react'
 import { createContext, type ReactNode, useRef, useState } from 'react'
 
 import type { GenUiDocument } from '@cherrystudio/gen-ui-protocol'
@@ -17,11 +18,13 @@ export function Overlay({
   id,
   label,
   menu,
+  compact,
   children
 }: {
   id: string
   label: string
   menu?: boolean
+  compact?: boolean
   children?: ReactNode
 }) {
   const { document, root, interactive } = useGenUi()
@@ -35,11 +38,12 @@ export function Overlay({
       ref={anchor}
       type="button"
       data-gen-ui-trigger={id}
-      variant="outline"
+      variant={compact ? 'ghost' : 'outline'}
+      aria-label={compact ? label : undefined}
       size="sm"
       disabled={!interactive}
-      className="w-fit max-w-full wrap-anywhere whitespace-normal">
-      {label}
+      className={compact ? 'size-6 shrink-0 p-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal'}>
+      {compact ? <Ellipsis aria-hidden className="size-4" /> : label}
     </Button>
   )
 

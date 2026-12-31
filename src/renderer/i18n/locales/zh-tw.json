@@ -4601,6 +4601,7 @@
   "paintings.zhipu.custom_size_required": "請設定自訂寬度和高度",
   "plugins.manage_skills": "管理技能",
   "plugins.skills": "技能",
+  "plugins.surface.unknown": "無法確認操作結果。請先核對更新後的內容，再決定是否重試。",
   "preview.close": "關閉預覽",
   "preview.copy.image": "複製為圖片",
   "preview.copy.src": "複製圖片來源",
