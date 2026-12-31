@@ -1200,7 +1200,7 @@ const ChatComposerInner = ({
           logger.warn('Failed to persist reasoning effort', { error })
         })
     },
-    [selectedAssistantId, updateAssistantSettings]
+    [effectiveSubmittedModel, selectedAssistantId, updateAssistantSettings]
   )
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
