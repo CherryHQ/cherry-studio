@@ -496,7 +496,9 @@ export class AiSdkToOpenAiResponsesSse extends BaseStreamAdapter<ResponseStreamE
     const native = metadata?.openai ?? metadata?.azure ?? metadata?.xai
     const itemId = typeof native?.itemId === 'string' ? native.itemId : undefined
     const encryptedContent =
-      typeof native?.reasoningEncryptedContent === 'string' ? native.reasoningEncryptedContent : undefined
+      typeof native?.reasoningEncryptedContent === 'string' && native.reasoningEncryptedContent.length > 0
+        ? native.reasoningEncryptedContent
+        : undefined
     if (itemId && this.reasoning && this.reasoning.itemId !== itemId) this.closeReasoningItem()
     if (!this.reasoning && (hasText || itemId || encryptedContent)) {
       this.closeEndedTextItems()

@@ -274,6 +274,54 @@ describe('AiSdkToOpenAiResponsesSse', () => {
         | undefined
       expect(completed?.response.output.map((o) => o.type)).toEqual(['reasoning', 'function_call'])
     })
+
+    it('drops empty encrypted_content metadata without emitting an empty ciphertext or orphan reasoning item', async () => {
+      const withIdAdapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:qwen4-35b-a3b' })
+      const withIdEvents = await collectEvents(
+        withIdAdapter.transform(
+          createMockStream([
+            {
+              type: 'reasoning-start',
+              id: 'rs_31296_0002:0',
+              providerMetadata: { openai: { itemId: 'rs_31296_0002', reasoningEncryptedContent: '' } }
+            },
+            {
+              type: 'reasoning-end',
+              id: 'rs_31296_0002:0',
+              providerMetadata: { openai: { itemId: 'rs_31296_0002', reasoningEncryptedContent: '' } }
+            },
+            createTextDelta('answer'),
+            createFinish('stop')
+          ])
+        )
+      )
+      const withIdCompleted = withIdEvents.find((event) => event.type === 'response.completed')!
+      const withIdReasoning = withIdCompleted.response.output.find((item) => item.type === 'reasoning')
+      expect(withIdReasoning).toBeDefined()
+      expect(withIdReasoning).not.toHaveProperty('encrypted_content')
+
+      const withoutIdAdapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:qwen4-35b-a3b' })
+      const withoutIdEvents = await collectEvents(
+        withoutIdAdapter.transform(
+          createMockStream([
+            {
+              type: 'reasoning-start',
+              id: 'rs_empty:0',
+              providerMetadata: { openai: { reasoningEncryptedContent: '' } }
+            },
+            {
+              type: 'reasoning-end',
+              id: 'rs_empty:0',
+              providerMetadata: { openai: { reasoningEncryptedContent: '' } }
+            },
+            createTextDelta('answer'),
+            createFinish('stop')
+          ])
+        )
+      )
+      const withoutIdCompleted = withoutIdEvents.find((event) => event.type === 'response.completed')!
+      expect(withoutIdCompleted.response.output.some((item) => item.type === 'reasoning')).toBe(false)
+    })
   })
 
   describe('Usage Tracking', () => {

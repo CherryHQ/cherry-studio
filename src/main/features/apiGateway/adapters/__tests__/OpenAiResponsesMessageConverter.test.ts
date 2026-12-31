@@ -751,6 +751,82 @@ describe('OpenAiResponsesMessageConverter.toUIMessages', () => {
     })
   })
 
+  it('normalizes empty encrypted_content and replays persisted history without triggering content array 400', async () => {
+    const uiMessages = converter.toUIMessages(
+      params({
+        input: [
+          { type: 'reasoning', id: 'rs_31296_0002', encrypted_content: '', summary: [] },
+          {
+            type: 'reasoning',
+            id: 'rs_raw_1',
+            encrypted_content: '',
+            summary: [],
+            content: [{ type: 'reasoning_text', text: 'step 1' }]
+          },
+          { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'bash', arguments: '{"cmd":"ls"}' },
+          { type: 'function_call_output', call_id: 'call_1', output: 'ok' },
+          { role: 'assistant', content: [{ type: 'output_text', text: 'checked' }] },
+          { role: 'user', content: 'next step' }
+        ] as ResponsesCreateParams['input']
+      })
+    )
+
+    for (const message of uiMessages) {
+      for (const part of message.parts) {
+        if (part.type !== 'reasoning') continue
+        for (const namespace of ['openai', 'azure', 'xai'] as const) {
+          expect(part.providerMetadata?.[namespace]?.reasoningEncryptedContent).not.toBe('')
+        }
+      }
+    }
+
+    let sent: { input: Array<Record<string, unknown>> } | undefined
+    const model = createOpenAI({
+      apiKey: 'fixture',
+      fetch: async (_url, init) => {
+        sent = JSON.parse(String(init?.body))
+        if (sent!.input.some((item) => item.type === 'reasoning' && !Array.isArray(item.content))) {
+          return Response.json(
+            { error: { message: "Invalid input: item['content'] is not an array" } },
+            { status: 400 }
+          )
+        }
+        return Response.json({
+          id: 'resp_next',
+          created_at: 0,
+          model: 'qwen4-35b-a3b',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 0 }
+        })
+      }
+    }).responses('qwen4-35b-a3b')
+
+    await generateText({
+      model,
+      messages: await convertToModelMessages(uiMessages),
+      providerOptions: { openai: { store: false } }
+    })
+
+    const reasoningItems = sent!.input.filter((item) => item.type === 'reasoning')
+    expect(reasoningItems).toEqual([
+      { type: 'reasoning', summary: [], content: [{ type: 'reasoning_text', text: 'step 1' }] }
+    ])
+    expect('encrypted_content' in reasoningItems[0]).toBe(false)
+    expect(sent!.input.some((item) => item.id === 'rs_31296_0002')).toBe(false)
+    expect(sent!.input).toContainEqual(
+      expect.objectContaining({ type: 'function_call', call_id: 'call_1', name: 'bash', arguments: '{"cmd":"ls"}' })
+    )
+    expect(sent!.input).toContainEqual(
+      expect.objectContaining({ type: 'function_call_output', call_id: 'call_1', output: 'ok' })
+    )
+    expect(sent!.input).toContainEqual(
+      expect.objectContaining({ role: 'assistant', content: [{ type: 'output_text', text: 'checked' }] })
+    )
+    expect(sent!.input).toContainEqual(
+      expect.objectContaining({ role: 'user', content: [{ type: 'input_text', text: 'next step' }] })
+    )
+  })
+
   it('round-trips a native Responses item with separate plaintext and summary', async () => {
     const itemId = 'rs_provider'
     const summary = 'Short summary'

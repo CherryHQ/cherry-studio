@@ -20,7 +20,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
 +                reasoningItems.push(item);
 +                if (itemId) reasoningItemsById.set(itemId, item);
 +              }
-+              if (typeof metadata?.reasoningEncryptedContent === "string") {
++              if (typeof metadata?.reasoningEncryptedContent === "string" && metadata.reasoningEncryptedContent.length > 0) {
 +                item.encrypted_content = metadata.reasoningEncryptedContent;
 +              }
 +              if (part.text.length > 0) {
@@ -35,17 +35,23 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
              case "text": {
                assistantContent.push({ type: "output_text", text: part.text });
                break;
-@@ -108,6 +131,9 @@ async function convertToOpenResponsesInput({
+@@ -108,6 +131,15 @@ async function convertToOpenResponsesInput({
              }
            }
          }
 +        for (const reasoningItem of reasoningItems) {
-+          input.push(reasoningItem);
++          if (
++            (Array.isArray(reasoningItem.content) && reasoningItem.content.length > 0) ||
++            reasoningItem.summary.length > 0 ||
++            (typeof reasoningItem.encrypted_content === "string" && reasoningItem.encrypted_content.length > 0)
++          ) {
++            input.push(reasoningItem);
++          }
 +        }
          if (assistantContent.length > 0) {
            input.push({
              type: "message",
-@@ -209,9 +235,9 @@ var openResponsesErrorSchema = (0, import_provider_utils2.lazySchema)(
+@@ -209,9 +241,9 @@ var openResponsesErrorSchema = (0, import_provider_utils2.lazySchema)(
      import_v4.z.object({
        error: import_v4.z.object({
          message: import_v4.z.string(),
@@ -58,7 +64,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
        })
      })
    )
-@@ -252,6 +278,20 @@ var openResponsesOptionsSchema = (0, import_provider_utils3.lazySchema)(
+@@ -252,6 +284,20 @@ var openResponsesOptionsSchema = (0, import_provider_utils3.lazySchema)(
  );
  
  // src/responses/open-responses-language-model.ts
@@ -79,7 +85,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
  var OpenResponsesLanguageModel = class {
    constructor(modelId, config) {
      this.specificationVersion = "v3";
-@@ -371,24 +411,58 @@ var OpenResponsesLanguageModel = class {
+@@ -371,24 +417,58 @@ var OpenResponsesLanguageModel = class {
      });
      const content = [];
      let hasToolCalls = false;
@@ -150,7 +156,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
            }
            break;
          }
-@@ -435,7 +509,7 @@ var OpenResponsesLanguageModel = class {
+@@ -435,7 +515,7 @@ var OpenResponsesLanguageModel = class {
        request: { body },
        response: {
          id: response.id,
@@ -159,7 +165,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
          modelId: response.model,
          headers: responseHeaders,
          body: rawResponse
-@@ -497,12 +571,17 @@ var OpenResponsesLanguageModel = class {
+@@ -497,12 +577,17 @@ var OpenResponsesLanguageModel = class {
        usage.raw = responseUsage;
      };
      let isActiveReasoning = false;
@@ -177,7 +183,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
      return {
        stream: response.pipeThrough(
          new TransformStream({
-@@ -522,12 +601,37 @@ var OpenResponsesLanguageModel = class {
+@@ -522,12 +607,37 @@ var OpenResponsesLanguageModel = class {
                return;
              }
              const chunk = parseResult.value;
@@ -217,7 +223,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
              } else if (chunk.type === "response.function_call_arguments.delta") {
                const functionCallChunk = chunk;
                const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
-@@ -538,6 +642,13 @@ var OpenResponsesLanguageModel = class {
+@@ -538,6 +648,13 @@ var OpenResponsesLanguageModel = class {
                  return;
                }
                toolCall.arguments = ((_a = toolCall.arguments) != null ? _a : "") + functionCallChunk.delta;
@@ -231,7 +237,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
              } else if (chunk.type === "response.function_call_arguments.done") {
                const functionCallChunk = chunk;
                const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
-@@ -548,11 +659,14 @@ var OpenResponsesLanguageModel = class {
+@@ -548,11 +665,14 @@ var OpenResponsesLanguageModel = class {
                  return;
                }
                toolCall.arguments = functionCallChunk.arguments;
@@ -248,7 +254,7 @@ index 74fedcb995ae1955ba56b5bfd39e3f9785f90385..ef7ac83a7eec0c7ec52be658de64d318
                controller.enqueue({
                  type: "tool-call",
                  toolCallId,
-@@ -561,54 +675,151 @@ var OpenResponsesLanguageModel = class {
+@@ -561,54 +681,151 @@ var OpenResponsesLanguageModel = class {
                });
                hasToolCalls = true;
                toolCallsByItemId.delete(chunk.item.id);
@@ -441,7 +447,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
 +                reasoningItems.push(item);
 +                if (itemId) reasoningItemsById.set(itemId, item);
 +              }
-+              if (typeof metadata?.reasoningEncryptedContent === "string") {
++              if (typeof metadata?.reasoningEncryptedContent === "string" && metadata.reasoningEncryptedContent.length > 0) {
 +                item.encrypted_content = metadata.reasoningEncryptedContent;
 +              }
 +              if (part.text.length > 0) {
@@ -456,17 +462,23 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
              case "text": {
                assistantContent.push({ type: "output_text", text: part.text });
                break;
-@@ -94,6 +117,9 @@ async function convertToOpenResponsesInput({
+@@ -94,6 +117,15 @@ async function convertToOpenResponsesInput({
              }
            }
          }
 +        for (const reasoningItem of reasoningItems) {
-+          input.push(reasoningItem);
++          if (
++            (Array.isArray(reasoningItem.content) && reasoningItem.content.length > 0) ||
++            reasoningItem.summary.length > 0 ||
++            (typeof reasoningItem.encrypted_content === "string" && reasoningItem.encrypted_content.length > 0)
++          ) {
++            input.push(reasoningItem);
++          }
 +        }
          if (assistantContent.length > 0) {
            input.push({
              type: "message",
-@@ -195,9 +221,9 @@ var openResponsesErrorSchema = lazySchema(
+@@ -195,9 +227,9 @@ var openResponsesErrorSchema = lazySchema(
      z.object({
        error: z.object({
          message: z.string(),
@@ -479,7 +491,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
        })
      })
    )
-@@ -241,6 +267,20 @@ var openResponsesOptionsSchema = lazySchema2(
+@@ -241,6 +273,20 @@ var openResponsesOptionsSchema = lazySchema2(
  );
  
  // src/responses/open-responses-language-model.ts
@@ -500,7 +512,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
  var OpenResponsesLanguageModel = class {
    constructor(modelId, config) {
      this.specificationVersion = "v3";
-@@ -360,24 +400,58 @@ var OpenResponsesLanguageModel = class {
+@@ -360,24 +406,58 @@ var OpenResponsesLanguageModel = class {
      });
      const content = [];
      let hasToolCalls = false;
@@ -571,7 +583,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
            }
            break;
          }
-@@ -424,7 +498,7 @@ var OpenResponsesLanguageModel = class {
+@@ -424,7 +504,7 @@ var OpenResponsesLanguageModel = class {
        request: { body },
        response: {
          id: response.id,
@@ -580,7 +592,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
          modelId: response.model,
          headers: responseHeaders,
          body: rawResponse
-@@ -486,12 +560,17 @@ var OpenResponsesLanguageModel = class {
+@@ -486,12 +566,17 @@ var OpenResponsesLanguageModel = class {
        usage.raw = responseUsage;
      };
      let isActiveReasoning = false;
@@ -598,7 +610,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
      return {
        stream: response.pipeThrough(
          new TransformStream({
-@@ -511,12 +590,37 @@ var OpenResponsesLanguageModel = class {
+@@ -511,12 +596,37 @@ var OpenResponsesLanguageModel = class {
                return;
              }
              const chunk = parseResult.value;
@@ -638,7 +650,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
              } else if (chunk.type === "response.function_call_arguments.delta") {
                const functionCallChunk = chunk;
                const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
-@@ -527,6 +631,13 @@ var OpenResponsesLanguageModel = class {
+@@ -527,6 +637,13 @@ var OpenResponsesLanguageModel = class {
                  return;
                }
                toolCall.arguments = ((_a = toolCall.arguments) != null ? _a : "") + functionCallChunk.delta;
@@ -652,7 +664,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
              } else if (chunk.type === "response.function_call_arguments.done") {
                const functionCallChunk = chunk;
                const toolCall = toolCallsByItemId.get(functionCallChunk.item_id);
-@@ -537,11 +648,14 @@ var OpenResponsesLanguageModel = class {
+@@ -537,11 +654,14 @@ var OpenResponsesLanguageModel = class {
                  return;
                }
                toolCall.arguments = functionCallChunk.arguments;
@@ -669,7 +681,7 @@ index c3b70bc3a46afbe82f704939e4b1ccc6d47706ee..d93e72aea8ee5920a8225d2662fd49e1
                controller.enqueue({
                  type: "tool-call",
                  toolCallId,
-@@ -550,54 +664,151 @@ var OpenResponsesLanguageModel = class {
+@@ -550,54 +670,151 @@ var OpenResponsesLanguageModel = class {
                });
                hasToolCalls = true;
                toolCallsByItemId.delete(chunk.item.id);
@@ -879,7 +891,7 @@ index 2e06c35c5d13146dbb42ba9bbe61828bb4bd1a66..b5e3b84ab7882ae6364acd9cf16b5be0
 +                reasoningItems.push(item);
 +                if (itemId) reasoningItemsById.set(itemId, item);
 +              }
-+              if (typeof metadata?.reasoningEncryptedContent === 'string') {
++              if (typeof metadata?.reasoningEncryptedContent === 'string' && metadata.reasoningEncryptedContent.length > 0) {
 +                item.encrypted_content = metadata.reasoningEncryptedContent;
 +              }
 +              if (part.text.length > 0) {
@@ -894,12 +906,18 @@ index 2e06c35c5d13146dbb42ba9bbe61828bb4bd1a66..b5e3b84ab7882ae6364acd9cf16b5be0
              case 'text': {
                assistantContent.push({ type: 'output_text', text: part.text });
                break;
-@@ -104,6 +134,10 @@ export async function convertToOpenResponsesInput({
+@@ -104,6 +134,16 @@ export async function convertToOpenResponsesInput({
            }
          }
  
 +        for (const reasoningItem of reasoningItems) {
-+          input.push(reasoningItem);
++          if (
++            (Array.isArray(reasoningItem.content) && reasoningItem.content.length > 0) ||
++            reasoningItem.summary.length > 0 ||
++            (typeof reasoningItem.encrypted_content === 'string' && reasoningItem.encrypted_content.length > 0)
++          ) {
++            input.push(reasoningItem);
++          }
 +        }
 +
          // Push assistant message with text content if any
