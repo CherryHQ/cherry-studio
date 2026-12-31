@@ -6,6 +6,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { stringifyThrown } from '@shared/utils/appErrorSnapshot'
 
 import { isMigrationChainPrefix } from './appliedChain'
 import { checkpointTruncateAssert } from './checkpoint'
@@ -49,8 +50,10 @@ interface PromotionContext {
  * (backupRestoreGate.ts) swallows those — unless recovery left no live DB at
  * all (see isLiveDbStranded) — because a preboot exception would dead-loop
  * the "Unable to Start" fail-fast path.
+ *
+ * @returns the admission refusal or failed step's error when this call ended the restore, otherwise `undefined`.
  */
-export async function runRestorePromotion(): Promise<void> {
+export async function runRestorePromotion(): Promise<string | undefined> {
   const read = readRestoreJournal()
   if (read.kind === 'none') {
     return
@@ -197,7 +200,7 @@ function buildContext(journal: StagedJournal | PromotingJournal): PromotionConte
 
 // ─── staged: admission gate, then forward execution ───
 
-async function promoteStaged(journal: StagedJournal): Promise<void> {
+async function promoteStaged(journal: StagedJournal): Promise<string | undefined> {
   const ctx = buildContext(journal)
 
   try {
@@ -219,7 +222,7 @@ async function promoteStaged(journal: StagedJournal): Promise<void> {
 
   logger.info('Restore admission gate passed, promoting', { restoreId: journal.restoreId })
   const promoting = markStep({ ...journal, state: 'promoting', step: 'gate-passed' }, 'gate-passed')
-  await executeForward(ctx, promoting)
+  return executeForward(ctx, promoting)
 }
 
 /**
@@ -276,17 +279,18 @@ async function fingerprintMatches(livePath: string, expected: string): Promise<b
   return (await hashDbFile(livePath)) === expected
 }
 
-function expire(ctx: PromotionContext, reason: string): void {
+function expire(ctx: PromotionContext, reason: string): string {
   logger.warn('Restore refused at admission gate — old DB stays live', {
     restoreId: ctx.journal.restoreId,
     reason
   })
   finalize(ctx, 'expired')
+  return reason
 }
 
 // ─── promoting: crash re-entry ───
 
-async function recoverPromoting(journal: PromotingJournal): Promise<void> {
+async function recoverPromoting(journal: PromotingJournal): Promise<string | undefined> {
   const ctx = buildContext(journal)
   const order = PROMOTION_STEP_ORDER.indexOf(journal.step)
   const commit = PROMOTION_STEP_ORDER.indexOf(COMMIT_STEP)
@@ -324,8 +328,7 @@ async function recoverPromoting(journal: PromotingJournal): Promise<void> {
         logger.error('Probe-detected commit marker could not be persisted — resuming in memory', error as Error)
         resumed = { ...journal, step: COMMIT_STEP }
       }
-      await executeForward(ctx, resumed)
-      return
+      return executeForward(ctx, resumed)
     }
     logger.warn('Crash before the commit point — rolling back to the old DB', {
       restoreId: journal.restoreId,
@@ -351,7 +354,7 @@ async function recoverPromoting(journal: PromotingJournal): Promise<void> {
     restoreId: journal.restoreId,
     step: journal.step
   })
-  await executeForward(ctx, journal)
+  return executeForward(ctx, journal)
 }
 
 // ─── forward execution ───
@@ -360,7 +363,8 @@ async function recoverPromoting(journal: PromotingJournal): Promise<void> {
  * Run every step after `journal.step`, recording each completed step in the
  * journal (write-ahead file write, idempotent operations) so a crash lands in
  * recoverPromoting with an accurate marker. A step failure before the commit
- * point rolls back; at/after it, reverts to the old DB (aside) in full.
+ * point rolls back; at/after it, reverts to the old DB (aside) in full. Either
+ * way the step's error text is returned for the failure dialog.
  *
  * Marker writes can fail too (disk full, EACCES) — the action they record has
  * already succeeded, so the response depends on which side of the commit
@@ -371,7 +375,7 @@ async function recoverPromoting(journal: PromotingJournal): Promise<void> {
  * write fails as well, the on-disk journal lags at most one step (or sits at
  * live-aside, where the FS probe fires) and the next boot resumes.
  */
-async function executeForward(ctx: PromotionContext, journal: PromotingJournal): Promise<void> {
+async function executeForward(ctx: PromotionContext, journal: PromotingJournal): Promise<string | undefined> {
   let current = journal
   const commitIndex = PROMOTION_STEP_ORDER.indexOf(COMMIT_STEP)
   for (let i = PROMOTION_STEP_ORDER.indexOf(current.step) + 1; i < PROMOTION_STEP_ORDER.length; i++) {
@@ -402,7 +406,7 @@ async function executeForward(ctx: PromotionContext, journal: PromotingJournal):
       } else {
         revertPostCommit(ctx)
       }
-      return
+      return stringifyThrown(error)
     }
     try {
       current = markStep(current, step)
@@ -410,7 +414,7 @@ async function executeForward(ctx: PromotionContext, journal: PromotingJournal):
       if (i < commitIndex) {
         logger.error(`Marker write for '${step}' failed before the commit point — rolling back`, error as Error)
         rollbackPreCommit(ctx)
-        return
+        return stringifyThrown(error)
       }
       logger.error(`Marker write for '${step}' failed at/past the commit point — continuing in memory`, error as Error)
       current = { ...current, step }
@@ -418,6 +422,7 @@ async function executeForward(ctx: PromotionContext, journal: PromotingJournal):
   }
   logger.info('Restore promoted — new DB is live', { restoreId: ctx.journal.restoreId })
   finalize(ctx, 'completed', current.step)
+  return undefined
 }
 
 function runStep(ctx: PromotionContext, step: PromotionStep): void {
