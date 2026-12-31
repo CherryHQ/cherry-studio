@@ -10,6 +10,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { groupTable } from '@data/db/schemas/group'
 import { messageTable } from '@data/db/schemas/message'
 import { pinTable } from '@data/db/schemas/pin'
 import { topicTable } from '@data/db/schemas/topic'
@@ -23,6 +24,8 @@ import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type {
   CreateTopicDto,
+  CreateTopicGroupDto,
+  CreateTopicGroupResult,
   DeleteTopicsResult,
   DuplicateTopicDto,
   LatestTopicQuery,
@@ -452,6 +455,66 @@ export class TopicService {
     logger.info('Updated topic', { id, changes: Object.keys(dto) })
 
     return rowToTopic(row)
+  }
+
+  /**
+   * Create a topic group and move the topic into it in one transaction, then publish once after commit.
+   * The caller supplies `groupId`, so a replay after a lost reply finds the committed group and
+   * (re)applies the assignment instead of creating a second group.
+   */
+  createGroupAndAssign(id: string, dto: CreateTopicGroupDto): CreateTopicGroupResult {
+    const dbService = application.get('DbService')
+    let created = false
+    let renamed = false
+
+    const result = dbService.withWriteTx((tx) => {
+      const [existing] = tx
+        .select({ id: topicTable.id })
+        .from(topicTable)
+        .where(and(eq(topicTable.id, id), isNull(topicTable.deletedAt)))
+        .limit(1)
+        .all()
+      if (!existing) throw DataApiErrorFactory.notFound('Topic', id)
+
+      let group = groupService.findByIdTx(tx, dto.groupId)
+      if (group) {
+        if (group.entityType !== 'topic') {
+          throw DataApiErrorFactory.validation({ groupId: [`Group id already in use: ${dto.groupId}`] })
+        }
+        // The id is a per-draft UUID, so an existing topic group is this draft's earlier commit. A replay
+        // with an edited name (the first reply was lost) renames it instead of leaving the dialog stuck.
+        if (group.name !== dto.name) {
+          tx.update(groupTable).set({ name: dto.name }).where(eq(groupTable.id, group.id)).run()
+          // Re-read so the returned row carries the stored name and updatedAt, not a hand-built copy.
+          group = groupService.findByIdTx(tx, dto.groupId) ?? group
+          renamed = true
+        }
+      } else {
+        insertWithOrderKey(
+          tx,
+          groupTable,
+          { id: dto.groupId, entityType: 'topic', name: dto.name },
+          { pkColumn: groupTable.id, scope: eq(groupTable.entityType, 'topic') }
+        )
+        group = groupService.findByIdTx(tx, dto.groupId)
+        created = true
+      }
+      if (!group) throw DataApiErrorFactory.notFound('Group', dto.groupId)
+
+      const [row] = tx.update(topicTable).set({ groupId: group.id }).where(eq(topicTable.id, id)).returning().all()
+      if (!row) throw DataApiErrorFactory.notFound('Topic', id)
+      return { group, topic: rowToTopic(row) }
+    })
+
+    if (created || renamed) {
+      notifyDataApiDataChange([
+        { endpoint: '/groups', kind: created ? 'membership' : 'projection', entityIds: [result.group.id] }
+      ])
+    }
+    // The topic row itself changed (its group id), so publish the topic read model once after commit.
+    this.notifyReadModelChange([id], 'projection')
+    logger.info('Created topic group and assigned topic', { id, groupId: result.group.id, replay: !created })
+    return result
   }
 
   /** Atomically update a topic's assistant, custom group, and/or global order. */
