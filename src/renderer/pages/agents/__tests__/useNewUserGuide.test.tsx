@@ -213,6 +213,34 @@ describe('useNewUserGuide', () => {
     expect(prefills).toHaveBeenCalledWith(expect.objectContaining({ focus: false }))
   })
 
+  it('leaves the focus in the composer when no choice follows one made with the keyboard (AC14)', async () => {
+    const user = userEvent.setup()
+    const main = ipc.request.getMockImplementation()!
+    ipc.request.mockImplementation(async (route, input) => {
+      const result = await main(route, input)
+      if (route === 'ai.agent.guide.choose') view = { ...view, choices: [] }
+      return result
+    })
+    render(
+      <>
+        <Conversation />
+        <textarea aria-label="Composer" />
+      </>
+    )
+    ;(await choice('tidy')).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(prefills).toHaveBeenCalledWith(expect.objectContaining({ focus: true })), {
+      timeout: 3000
+    })
+
+    // The choices after the plan come while the user may still be typing.
+    screen.getByRole('textbox', { name: 'Composer' }).focus()
+    show('working', ['go_ahead', 'change', 'leave'])
+    act(() => publish())
+    await choice('go_ahead')
+    expect(screen.getByRole('textbox', { name: 'Composer' })).toHaveFocus()
+  })
+
   it('names the group of choices (AC14)', async () => {
     render(<Conversation />)
     await choice('tidy')

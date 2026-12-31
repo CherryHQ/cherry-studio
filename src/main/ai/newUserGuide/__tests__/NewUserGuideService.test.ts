@@ -255,6 +255,42 @@ describe('NewUserGuideService', () => {
       expect(await choose(off)).toBe(false)
     })
 
+    const DOWNLOADS = 'Your Downloads folder has probably piled up. Shall we start there?'
+    it.each([
+      { off: ['invoices'], asks: DOWNLOADS },
+      { off: ['rename'], asks: DOWNLOADS },
+      { off: ['invoices', 'rename'], asks: DOWNLOADS },
+      { off: ['tidy'], asks: 'Do you have invoices to put in a sheet, or a batch of files to rename?' },
+      { off: ['tidy', 'rename'], asks: 'Do you have invoices to put in a sheet?' },
+      { off: ['tidy', 'invoices'], asks: 'Do you have a batch of files to rename?' }
+    ])('greets with a task that is there when $off is off', async ({ off, asks }) => {
+      configure({ tasks: Object.fromEntries(off.map((task) => [task, false])) })
+      await start()
+      expect(conversation().map((line) => line.text)).toEqual([
+        `Hi, you're all set. I can work on the files on your computer myself. ${asks}`
+      ])
+    })
+
+    it('does not ask about invoices where PDF conversion is missing', async () => {
+      platform.isWinArm64 = true
+      configure({ tasks: { tidy: false } })
+      await start()
+      expect(conversation()[0].text).toMatch(/myself\. Do you have a batch of files to rename\?$/)
+    })
+
+    it.each([
+      { task: 'tidy', off: ['invoices', 'rename'], left: [] },
+      { task: 'invoices', off: ['tidy', 'rename'], left: ['choose_invoices'] },
+      { task: 'rename', off: ['tidy', 'invoices'], left: ['choose_folder'] }
+    ] as const)('offers nothing else when only $task is on', async ({ task, off, left }) => {
+      configure({ tasks: Object.fromEntries(off.map((name) => [name, false])) })
+      await start()
+      expect(await choose(task)).toBe(true)
+      expect(choicesOf()).toEqual(left)
+      expect(await choose('something_else')).toBe(false)
+      expect(conversation()).toHaveLength(3)
+    })
+
     it('does not greet when none of the tasks is left on this computer', async () => {
       platform.isWinArm64 = true
       configure({ enabled: true, tasks: { tidy: false, rename: false } })

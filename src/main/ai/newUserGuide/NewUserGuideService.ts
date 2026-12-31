@@ -196,7 +196,7 @@ export class NewUserGuideService extends BaseService {
         writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
         return true
       }
-      this.saveLines(tx, sessionId, [{ role: 'assistant', text: t('new_user_guide.greeting') }])
+      this.saveLines(tx, sessionId, [{ role: 'assistant', text: greetingFor(this.offeredTasks()) }])
       writeNewUserGuideProgressTx(tx, { ...progress, phase: 'talking' })
       isGreeted = true
       return true
@@ -349,13 +349,22 @@ function canUseTools(agent: AgentEntity | undefined | null): boolean {
   return provider.isEnabled && isAgentModelSelectable(agent.type, model, provider)
 }
 
+/** The usual line suggests the Downloads folder. Without Tidy, the line asks about the tasks that are left. */
+function greetingFor(offered: readonly NewUserGuideTask[]): string {
+  if (offered.includes('tidy')) return t('new_user_guide.greeting')
+  if (!offered.includes('rename')) return t('new_user_guide.greeting_invoices')
+  return offered.includes('invoices')
+    ? t('new_user_guide.greeting_invoices_rename')
+    : t('new_user_guide.greeting_rename')
+}
+
 function choicesOf(progress: NewUserGuideProgress, offered: readonly NewUserGuideTask[]): NewUserGuideChoice[] {
   if (progress.phase === 'talking') {
     if (!offered.length) return []
     if (progress.menu === 'tasks' || !progress.task || !offered.includes(progress.task))
       return [...offered, 'look_around']
     const picker = { tidy: [], invoices: ['choose_invoices'], rename: ['choose_folder'] } as const
-    return [...picker[progress.task], 'something_else']
+    return offered.length > 1 ? [...picker[progress.task], 'something_else'] : [...picker[progress.task]]
   }
   if (progress.phase !== 'working') return []
   return readFileTasksOutcome(progress).kind === 'waiting' ? ['go_ahead', 'change', 'leave'] : ['leave']
