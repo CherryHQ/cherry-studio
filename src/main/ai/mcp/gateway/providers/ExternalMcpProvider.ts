@@ -389,7 +389,11 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
         ? {
             onDesktopElicitation: () => {
               waitTimer.pause()
-              return () => waitTimer.resume()
+              const resumeOuter = ctx.onExternalWait?.()
+              return () => {
+                resumeOuter?.()
+                waitTimer.resume()
+              }
             }
           }
         : {}),

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 
+import type { CodemodeSandbox, CodemodeStoreWrites } from '@earendil-works/pi-codemode'
 import {
   type CallToolResult,
   CLIENT_CAPABILITIES_META_KEY,
@@ -27,9 +28,13 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import { applyCodemodeStoreWrites, type GatewayCodemodeExecutionHooks, runGatewayCodemode } from './gatewayCodemode'
 import {
   annotateAlwaysLoadMeta,
+  buildGatewayCodemodeInstructions,
   DEFAULT_META_TOOL_THRESHOLD,
+  GATEWAY_CODEMODE_NAME,
+  GATEWAY_CODEMODE_TOOL,
   GATEWAY_TOOL_INVOKE_NAME,
   GATEWAY_TOOL_INVOKE_TOOL,
   GATEWAY_TOOL_SEARCH_NAME,
@@ -143,6 +148,8 @@ export interface SessionMcpGatewayConfig {
   readonly wireServerName?: string
   readonly capabilityTier?: GatewayClientCapabilityTier
   readonly metaToolThreshold?: number
+  readonly codemodeIdleTimeoutMs?: number
+  readonly codemodeMaxTotalTimeoutMs?: number
   readonly sessionIdleTimeoutMs?: number
   readonly sessionSweepIntervalMs?: number
 }
@@ -162,9 +169,13 @@ export class SessionMcpGateway {
   private readonly lastDescriptorsByProvider = new Map<string, readonly GatewayToolDescriptor[]>()
   private readonly modernHandler: McpHttpHandler
   private readonly callerStorage = new AsyncLocalStorage<string>()
+  private readonly sessionKeyStorage = new AsyncLocalStorage<string>()
+  private readonly activeSandboxes = new Set<CodemodeSandbox>()
+  private readonly codemodeStores = new Map<string, Record<string, unknown>>()
   private readonly capabilityTier: GatewayClientCapabilityTier
   private readonly metaToolThreshold: number
   private onDemandActive = false
+  private lastInstructionSections: GatewayInstructionSection[] = []
   private turnAbort = new AbortController()
   private evalInFlight?: Promise<Tool[]>
   private evalDirty = false
@@ -311,7 +322,23 @@ export class SessionMcpGateway {
       annotateAlwaysLoadMeta(descriptor, { ...descriptor.tool, name: wireName })
     )
     if (!this.onDemandActive) return annotated
-    return [...annotated.filter(isAlwaysLoadTool), GATEWAY_TOOL_SEARCH_TOOL, GATEWAY_TOOL_INVOKE_TOOL]
+    return [
+      ...annotated.filter(isAlwaysLoadTool),
+      GATEWAY_TOOL_SEARCH_TOOL,
+      GATEWAY_TOOL_INVOKE_TOOL,
+      GATEWAY_CODEMODE_TOOL
+    ]
+  }
+
+  private updateCodemodeStore(storeKey: string, writes: CodemodeStoreWrites): void {
+    const next = applyCodemodeStoreWrites(this.codemodeStores.get(storeKey), writes)
+    this.codemodeStores.delete(storeKey)
+    this.codemodeStores.set(storeKey, next)
+    while (this.codemodeStores.size > MAX_HTTP_SESSIONS_PER_LEASE * 2) {
+      const oldest = this.codemodeStores.keys().next().value
+      if (oldest === undefined) break
+      this.codemodeStores.delete(oldest)
+    }
   }
 
   async listApprovedToolNames(): Promise<readonly string[]> {
@@ -401,7 +428,18 @@ export class SessionMcpGateway {
         }
       })
     )
-    return aggregateInstructionSections(collected)
+    this.lastInstructionSections = collected
+    const aggregated = aggregateInstructionSections(collected)
+    if (this.capabilityTier === 'on-demand') {
+      await this.evaluateTools()
+      if (this.onDemandActive) {
+        const codemodeDirectory = buildGatewayCodemodeInstructions(this.lastMappedTools, collected)
+        if (codemodeDirectory) {
+          return aggregated ? `${aggregated}\n\n${codemodeDirectory}` : codemodeDirectory
+        }
+      }
+    }
+    return aggregated
   }
 
   private async createProtocolServer(): Promise<Server> {
@@ -430,7 +468,9 @@ export class SessionMcpGateway {
         rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
 
       if (
-        (requestedName === GATEWAY_TOOL_SEARCH_NAME || requestedName === GATEWAY_TOOL_INVOKE_NAME) &&
+        (requestedName === GATEWAY_TOOL_SEARCH_NAME ||
+          requestedName === GATEWAY_TOOL_INVOKE_NAME ||
+          requestedName === GATEWAY_CODEMODE_NAME) &&
         !this.onDemandActive &&
         this.capabilityTier === 'on-demand'
       ) {
@@ -442,12 +482,54 @@ export class SessionMcpGateway {
         const result = searchGatewayTools(this.lastMappedTools, {
           query: typeof args.query === 'string' ? args.query : undefined,
           server: typeof args.server === 'string' ? args.server : undefined,
+          namespace: typeof args.namespace === 'string' ? args.namespace : undefined,
           limit: typeof args.limit === 'number' ? args.limit : undefined,
           includeSchema: args.includeSchema === true
         })
         return {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
         }
+      }
+
+      if (this.onDemandActive && requestedName === GATEWAY_CODEMODE_NAME) {
+        const code = typeof args.code === 'string' ? args.code : ''
+        if (!code.trim()) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'codemode requires a non-empty `code` string.' }]
+          }
+        }
+        await this.evaluateTools()
+        const storeKey = this.sessionKeyStorage.getStore() ?? this.callerStorage.getStore() ?? '__lease__'
+        const scriptSignals = [this.config.signal, ctx.mcpReq.signal, this.turnAbort.signal]
+        if (this.config.turnSignal) scriptSignals.push(this.config.turnSignal())
+        const scriptSignal = AbortSignal.any(scriptSignals)
+        return runGatewayCodemode({
+          code,
+          mappedTools: this.lastMappedTools,
+          instructionSections: this.lastInstructionSections,
+          signal: scriptSignal,
+          store: this.codemodeStores.get(storeKey),
+          onStoreWrites: (writes) => this.updateCodemodeStore(storeKey, writes),
+          idleTimeoutMs: this.config.codemodeIdleTimeoutMs,
+          maxTotalTimeoutMs: this.config.codemodeMaxTotalTimeoutMs,
+          registerSandbox: (sandbox) => {
+            this.activeSandboxes.add(sandbox)
+            return () => {
+              this.activeSandboxes.delete(sandbox)
+            }
+          },
+          executeTool: (entry, toolArgs, hooks) =>
+            this.executeMappedTool(
+              server,
+              entry.wireName,
+              entry.descriptor,
+              toolArgs,
+              request.params._meta?.progressToken,
+              ctx,
+              hooks
+            )
+        })
       }
 
       if (this.onDemandActive && requestedName === GATEWAY_TOOL_INVOKE_NAME) {
@@ -529,7 +611,8 @@ export class SessionMcpGateway {
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
     progressToken: string | number | undefined,
-    ctx: ServerContext
+    ctx: ServerContext,
+    hooks?: GatewayCodemodeExecutionHooks
   ): Promise<CallToolResult | InputRequiredResult> {
     const provider = this.providerById.get(descriptor.providerId)
     if (!provider) {
@@ -551,9 +634,11 @@ export class SessionMcpGateway {
     const requestSignals = [this.config.signal, ctx.mcpReq.signal, callTurnSignal]
     if (this.config.turnSignal) requestSignals.push(this.config.turnSignal())
     if (prepared?.bindingSignal) requestSignals.push(prepared.bindingSignal)
+    if (hooks?.signal) requestSignals.push(hooks.signal)
     const signal = AbortSignal.any(requestSignals)
 
     // Skills provider targets are always read-only; run through unified approval gate for live disabledTools/mode.
+    hooks?.onWaitStart()
     try {
       await approveLocalLeasedMcpTool(this.config.sessionId, descriptor.target, descriptor.rawToolName, args, signal, {
         headless: this.config.headless,
@@ -573,12 +658,16 @@ export class SessionMcpGateway {
         isError: true,
         content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
       }
+    } finally {
+      hooks?.onWaitEnd()
     }
 
     const onProgress =
-      progressToken === undefined
+      progressToken === undefined && !hooks
         ? undefined
         : (progress: { progress: number; total?: number; message?: string }) => {
+            hooks?.onActivity()
+            if (progressToken === undefined) return
             ctx.mcpReq
               .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
               .catch((error) => logger.debug('Gateway progress notification dropped', { error }))
@@ -599,19 +688,24 @@ export class SessionMcpGateway {
           }
         : undefined
     const elicitInput = elicitCapabilities
-      ? (serverName: string, req: ElicitRequest, elicitSignal: AbortSignal): Promise<ElicitResult> => {
+      ? async (serverName: string, req: ElicitRequest, elicitSignal: AbortSignal): Promise<ElicitResult> => {
           const reqMode = req.params.mode === 'url' ? 'url' : 'form'
           if ((reqMode === 'url' && !elicitCapabilities.url) || (reqMode === 'form' && !elicitCapabilities.form)) {
-            return Promise.resolve({ action: 'decline' })
+            return { action: 'decline' }
           }
           const prefixedParams = {
             ...req.params,
             message: prefixElicitationMessage(serverName, req.params.message)
           }
-          return server.elicitInput(prefixedParams, {
-            signal: elicitSignal,
-            relatedRequestId: ctx.mcpReq.id
-          })
+          hooks?.onWaitStart()
+          try {
+            return await server.elicitInput(prefixedParams, {
+              signal: elicitSignal,
+              relatedRequestId: ctx.mcpReq.id
+            })
+          } finally {
+            hooks?.onWaitEnd()
+          }
         }
       : undefined
 
@@ -619,6 +713,18 @@ export class SessionMcpGateway {
     const inputResponses =
       ctx.mcpReq.inputResponses && typeof ctx.mcpReq.inputResponses === 'object' ? ctx.mcpReq.inputResponses : undefined
     const requestState = ctx.mcpReq.requestState?.()
+
+    const onExternalWait = hooks
+      ? () => {
+          hooks.onWaitStart()
+          let resumed = false
+          return () => {
+            if (resumed) return
+            resumed = true
+            hooks.onWaitEnd()
+          }
+        }
+      : undefined
 
     const callCtx: GatewayCallContext = {
       ...evalCtx,
@@ -632,7 +738,8 @@ export class SessionMcpGateway {
       ...(inputResponses !== undefined ? { inputResponses } : {}),
       ...(typeof requestState === 'string' ? { requestState } : {}),
       ...(envelopeCaps ? { clientCapabilities: envelopeCaps } : {}),
-      ...(this.callerStorage.getStore() ? { callerKey: this.callerStorage.getStore() } : {})
+      ...(this.callerStorage.getStore() ? { callerKey: this.callerStorage.getStore() } : {}),
+      ...(onExternalWait ? { onExternalWait } : {})
     }
     try {
       const result = await provider.callTool(descriptor, args, callCtx)
@@ -658,7 +765,10 @@ export class SessionMcpGateway {
     const expired = [...this.sessions.values()].filter(
       (session) => session.activeSseCount === 0 && session.activeRequestCount === 0 && session.lastActivityAt < deadline
     )
-    for (const session of expired) this.sessions.delete(session.id)
+    for (const session of expired) {
+      this.sessions.delete(session.id)
+      this.codemodeStores.delete(session.id)
+    }
     await Promise.allSettled(expired.map((session) => session.server.close()))
     if (this.sessions.size === 0 && this.sweepTimer) {
       clearInterval(this.sweepTimer)
@@ -671,6 +781,7 @@ export class SessionMcpGateway {
     for (const [id, session] of this.sessions) {
       if (session.activeSseCount === 0 && session.activeRequestCount === 0 && session.lastActivityAt < deadline) {
         this.sessions.delete(id)
+        this.codemodeStores.delete(id)
         void session.server.close().catch(() => {})
       }
     }
@@ -684,6 +795,7 @@ export class SessionMcpGateway {
       }
       if (!oldestIdle) break
       this.sessions.delete(oldestIdle.id)
+      this.codemodeStores.delete(oldestIdle.id)
       void oldestIdle.server.close().catch(() => {})
     }
   }
@@ -858,9 +970,11 @@ export class SessionMcpGateway {
       }
       existing.activeRequestCount += 1
       try {
-        const response = await existing.transport.handleRequest(request, {
-          ...(parsedBody !== undefined ? { parsedBody } : {})
-        })
+        const response = await this.sessionKeyStorage.run(mcpSessionId, () =>
+          existing.transport.handleRequest(request, {
+            ...(parsedBody !== undefined ? { parsedBody } : {})
+          })
+        )
         return this.trackInFlightRequestResponse(existing, response)
       } catch (error) {
         existing.activeRequestCount = Math.max(0, existing.activeRequestCount - 1)
@@ -947,6 +1061,7 @@ export class SessionMcpGateway {
         },
         onsessionclosed: (id) => {
           this.sessions.delete(id)
+          this.codemodeStores.delete(id)
         }
       })
 
@@ -999,7 +1114,11 @@ export class SessionMcpGateway {
     }
     const sessions = [...this.sessions.values()]
     this.sessions.clear()
+    this.codemodeStores.clear()
+    const sandboxes = [...this.activeSandboxes]
+    this.activeSandboxes.clear()
     this.disposeTask = Promise.allSettled([
+      ...sandboxes.map((sandbox) => sandbox.close()),
       this.modernHandler.close(),
       ...sessions.map((session) => session.server.close()),
       ...this.providers.map((provider) => provider.dispose?.())

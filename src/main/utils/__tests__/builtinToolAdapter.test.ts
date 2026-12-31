@@ -88,12 +88,16 @@ describe('builtinToolAdapter', () => {
     })
   })
 
-  it('projects gateway tool_search and tool_invoke meta-tools as META custom cards', () => {
+  it('projects gateway tool_search, tool_invoke, and codemode meta-tools as META custom cards', () => {
     expect(projectBuiltinToolCall('mcp__cherry_studio__tool_search', { query: 'kb' })).toMatchObject({
       kind: 'custom',
       customType: 'cherry:meta'
     })
     expect(projectBuiltinToolCall('mcp__cherry_studio__tool_invoke', { name: 'ext_srv__x' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:meta'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio__codemode', { code: 'return 1;' })).toMatchObject({
       kind: 'custom',
       customType: 'cherry:meta'
     })

@@ -1,0 +1,242 @@
+import { MAX_STORE_TOTAL_CHARS } from '@earendil-works/pi-codemode'
+import type { CallToolResult, InputRequiredResult, Tool } from '@modelcontextprotocol/server'
+import { describe, expect, it, vi } from 'vitest'
+
+import { applyCodemodeStoreWrites, runGatewayCodemode } from '../gatewayCodemode'
+import type { GatewayMappedTool } from '../types'
+
+function makeMapped(
+  canonicalKey: string,
+  wireName: string,
+  serverDisplayName: string,
+  description: string,
+  options: { wirePrefix?: string; inputSchema?: Tool['inputSchema'] } = {}
+): GatewayMappedTool {
+  const rawToolName = canonicalKey.split('/').pop() ?? canonicalKey
+  return {
+    wireName,
+    descriptor: {
+      canonicalKey,
+      wirePrefix: options.wirePrefix ?? serverDisplayName.toLowerCase(),
+      rawToolName,
+      serverDisplayName,
+      displayName: rawToolName,
+      target: { kind: 'skills' },
+      tool: {
+        name: rawToolName,
+        description,
+        inputSchema: options.inputSchema ?? {
+          type: 'object',
+          properties: { value: { type: 'string' } }
+        }
+      },
+      providerId: 'test'
+    }
+  }
+}
+
+describe('gatewayCodemode', () => {
+  it('runs scripts in an isolated QuickJS sandbox without Node/browser globals and supports discovery globals', async () => {
+    const mappedTools = [
+      makeMapped('ext:gh/list_issues', 'ext_github__list_issues', 'GitHub', 'List repository issues', {
+        wirePrefix: 'ext_github',
+        inputSchema: {
+          type: 'object',
+          properties: { repo: { type: 'string', description: 'Repository slug' } },
+          required: ['repo']
+        }
+      })
+    ]
+
+    const result = await runGatewayCodemode({
+      code: `
+        const envCheck = {
+          hasProcess: typeof process !== 'undefined',
+          hasRequire: typeof require !== 'undefined',
+          hasFetch: typeof fetch !== 'undefined'
+        };
+        const apiInfo = await api('GitHub');
+        const found = await searchTools('issues');
+        return { envCheck, apiInfo, foundCount: found.length };
+      `,
+      mappedTools,
+      instructionSections: [{ label: 'GitHub', text: 'Use owner/repo format.' }],
+      signal: new AbortController().signal,
+      executeTool: vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }))
+    })
+
+    expect(result.isError).toBeUndefined()
+    const payload = JSON.parse((result.content[0] as { type: 'text'; text: string }).text) as {
+      envCheck: Record<string, boolean>
+      apiInfo: string
+      foundCount: number
+    }
+    expect(payload.envCheck).toEqual({ hasProcess: false, hasRequire: false, hasFetch: false })
+    expect(payload.apiInfo).toContain('ext_github__list_issues')
+    expect(payload.apiInfo).toContain('repo: string')
+    expect(payload.foundCount).toBe(1)
+  })
+
+  it('orchestrates parallel tool calls, returns structuredContent/images/console output, and persists store writes', async () => {
+    const mappedTools = [
+      makeMapped('ext:math/double', 'ext_math__double', 'Math', 'Double a number', { wirePrefix: 'ext_math' }),
+      makeMapped('ext:media/chart', 'ext_media__chart', 'Media', 'Render chart image', { wirePrefix: 'ext_media' })
+    ]
+
+    const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    let persistedStore: Record<string, unknown> = {}
+    const executeTool = vi.fn(
+      async (entry: GatewayMappedTool, args: Record<string, unknown>): Promise<CallToolResult> => {
+        if (entry.wireName === 'ext_math__double') {
+          const n = Number(args.n ?? 0)
+          return { content: [{ type: 'text', text: String(n * 2) }], structuredContent: { doubled: n * 2 } }
+        }
+        return { content: [{ type: 'image', data: tinyPngBase64, mimeType: 'image/png' }] }
+      }
+    )
+
+    const first = await runGatewayCodemode({
+      code: `
+        const [a, b, img] = await Promise.all([
+          tools.ext_math__double({ n: 3 }),
+          tools.ext_math.double({ n: 7 }),
+          tools.ext_media__chart({})
+        ]);
+        console.log('sum=', a.doubled + b.doubled);
+        image(img);
+        store('lastSum', a.doubled + b.doubled);
+        return { total: a.doubled + b.doubled };
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      store: persistedStore,
+      onStoreWrites: (writes) => {
+        persistedStore = applyCodemodeStoreWrites(persistedStore, writes)
+      },
+      executeTool
+    })
+
+    expect(first.isError).toBeUndefined()
+    expect(executeTool).toHaveBeenCalledTimes(3)
+    expect(first.content[0]).toMatchObject({ type: 'text' })
+    const text = (first.content[0] as { type: 'text'; text: string }).text
+    expect(text).toContain('"total": 20')
+    expect(text).toContain('<console_output>\nsum= 20\n</console_output>')
+    expect(first.content[1]).toEqual({ type: 'image', data: tinyPngBase64, mimeType: 'image/png' })
+    expect(persistedStore).toEqual({ lastSum: 20 })
+
+    const second = await runGatewayCodemode({
+      code: `return load('lastSum') + 1;`,
+      mappedTools,
+      signal: new AbortController().signal,
+      store: persistedStore,
+      executeTool
+    })
+    expect(second.isError).toBeUndefined()
+    expect((second.content[0] as { type: 'text'; text: string }).text).toBe('21')
+  })
+
+  it('rejects tool errors and InputRequiredResult inside the script with actionable messages', async () => {
+    const mappedTools = [
+      makeMapped('ext:srv/fail', 'ext_srv__fail', 'Srv', 'Failing tool', { wirePrefix: 'ext_srv' }),
+      makeMapped('ext:srv/ask', 'ext_srv__ask', 'Srv', 'Interactive tool', { wirePrefix: 'ext_srv' })
+    ]
+
+    const executeTool = vi.fn(async (entry: GatewayMappedTool): Promise<CallToolResult | InputRequiredResult> => {
+      if (entry.wireName === 'ext_srv__fail') {
+        return { isError: true, content: [{ type: 'text', text: 'boom from upstream' }] }
+      }
+      return {
+        resultType: 'input_required',
+        requestState: 'rs-1',
+        inputRequests: {
+          confirm: {
+            method: 'elicitation/create',
+            params: { mode: 'form', message: 'Confirm?', requestedSchema: { type: 'object', properties: {} } }
+          }
+        }
+      }
+    })
+
+    const caught = await runGatewayCodemode({
+      code: `
+        const errors = [];
+        try { await tools.ext_srv__fail({}); } catch (e) { errors.push(e.message); }
+        try { await tools.ext_srv__ask({}); } catch (e) { errors.push(e.message); }
+        return errors;
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      executeTool
+    })
+
+    expect(caught.isError).toBeUndefined()
+    const messages = JSON.parse((caught.content[0] as { type: 'text'; text: string }).text) as string[]
+    expect(messages[0]).toBe('boom from upstream')
+    expect(messages[1]).toContain('tool_invoke')
+    expect(messages[1]).toContain('ext_srv__ask')
+  })
+
+  it('pauses idle timeout while waiting on approval/elicitation and terminates runaway scripts on timeout', async () => {
+    const mappedTools = [
+      makeMapped('ext:srv/gated', 'ext_srv__gated', 'Srv', 'Approval gated', { wirePrefix: 'ext_srv' })
+    ]
+
+    const pausedOk = await runGatewayCodemode({
+      code: `return await tools.ext_srv__gated({});`,
+      mappedTools,
+      signal: new AbortController().signal,
+      idleTimeoutMs: 120,
+      maxTotalTimeoutMs: 5_000,
+      executeTool: async (_entry, _args, hooks) => {
+        hooks.onWaitStart()
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 240))
+        } finally {
+          hooks.onWaitEnd()
+        }
+        return { content: [{ type: 'text', text: 'approved-after-pause' }] }
+      }
+    })
+    expect(pausedOk.isError).toBeUndefined()
+    expect((pausedOk.content[0] as { type: 'text'; text: string }).text).toBe('approved-after-pause')
+
+    const timedOut = await runGatewayCodemode({
+      code: `while (true) {}`,
+      mappedTools,
+      signal: new AbortController().signal,
+      idleTimeoutMs: 120,
+      maxTotalTimeoutMs: 5_000,
+      executeTool: vi.fn()
+    })
+    expect(timedOut.isError).toBe(true)
+    expect((timedOut.content[0] as { type: 'text'; text: string }).text).toContain('Script timed out')
+  })
+
+  it('honors @options max_output_tokens truncation, rejects invalid options, and bounds store size', async () => {
+    const truncated = await runGatewayCodemode({
+      code: `// @options: {"max_output_tokens": 20}\nreturn "x".repeat(500);`,
+      mappedTools: [],
+      signal: new AbortController().signal,
+      executeTool: vi.fn()
+    })
+    expect(truncated.isError).toBeUndefined()
+    expect((truncated.content[0] as { type: 'text'; text: string }).text).toContain('truncated output')
+
+    const badOptions = await runGatewayCodemode({
+      code: `// @options: {"unknown": 1}\nreturn 1;`,
+      mappedTools: [],
+      signal: new AbortController().signal,
+      executeTool: vi.fn()
+    })
+    expect(badOptions.isError).toBe(true)
+    expect((badOptions.content[0] as { type: 'text'; text: string }).text).toContain('@options only supports')
+
+    const baseStore = { keep: 'ok' }
+    const oversized = applyCodemodeStoreWrites(baseStore, {
+      set: { huge: 'a'.repeat(MAX_STORE_TOTAL_CHARS + 10) },
+      delete: []
+    })
+    expect(oversized).toEqual(baseStore)
+  })
+})

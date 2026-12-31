@@ -1259,8 +1259,13 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
     try {
       const listed = await postJsonRpc(gateway, sessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
       const names = (listed.json.result.tools as Array<{ name: string }>).map((t) => t.name)
-      expect(names).toEqual(['knowledge__kb_search', 'tool_search', 'tool_invoke'])
-      expect(await gateway.listApprovedToolNames()).toEqual(['knowledge__kb_search', 'tool_search', 'tool_invoke'])
+      expect(names).toEqual(['knowledge__kb_search', 'tool_search', 'tool_invoke', 'codemode'])
+      expect(await gateway.listApprovedToolNames()).toEqual([
+        'knowledge__kb_search',
+        'tool_search',
+        'tool_invoke',
+        'codemode'
+      ])
 
       // Adding another non-always-load tool must NOT emit list_changed or alter exposed tools.
       tools.push({
@@ -1296,6 +1301,51 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       })
       expect(invoked.json.result.content[0].text).toContain('ext:srv/tool_7')
       expect(mcpApprovalMocks.approveLocalLeasedMcpTool).toHaveBeenCalledTimes(1)
+
+      // codemode discovers deferred tools via api(), runs parallel calls through approval gate, and persists session store.
+      mcpApprovalMocks.approveLocalLeasedMcpTool.mockClear()
+      const scripted = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'codemode',
+          arguments: {
+            description: 'Discover and invoke two tools',
+            code: `
+              const docs = await api('Docs');
+              const [r1, r2] = await Promise.all([
+                tools.ext_srv__tool_1({ seq: 1 }),
+                tools.ext_srv__tool_7({ seq: 7 })
+              ]);
+              store('seen', [JSON.parse(r1).key, JSON.parse(r2).key]);
+              return { hasTool7: docs.includes('ext_srv__tool_7'), count: 2 };
+            `
+          }
+        }
+      })
+      expect(scripted.json.result.isError).toBeUndefined()
+      expect(JSON.parse(scripted.json.result.content[0].text)).toEqual({ hasTool7: true, count: 2 })
+      expect(mcpApprovalMocks.approveLocalLeasedMcpTool).toHaveBeenCalledTimes(2)
+
+      const loadedStore = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'codemode', arguments: { code: `return load('seen');` } }
+      })
+      expect(loadedStore.json.result.isError).toBeUndefined()
+      expect(JSON.parse(loadedStore.json.result.content[0].text)).toEqual(['ext:srv/tool_1', 'ext:srv/tool_7'])
+
+      // A separate MCP session gets an isolated codemode store.
+      const otherSessionId = await initSession(gateway)
+      const isolatedStore = await postJsonRpc(gateway, otherSessionId, {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'codemode', arguments: { code: `return { seen: load('seen') ?? null };` } }
+      })
+      expect(JSON.parse(isolatedStore.json.result.content[0].text)).toEqual({ seen: null })
     } finally {
       sseAbort.abort()
       await reader.cancel().catch(() => {})
@@ -1471,6 +1521,13 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
           params: { name: 'tool_invoke', arguments: { name: 'skills__list_skills', arguments: {} } }
         })
         expect(invokeRes.json.result.isError).toBe(true)
+        const codemodeRes = await postJsonRpc(gw, sessionId, {
+          jsonrpc: '2.0',
+          id: 4,
+          method: 'tools/call',
+          params: { name: 'codemode', arguments: { code: 'return 1;' } }
+        })
+        expect(codemodeRes.json.result.isError).toBe(true)
       } finally {
         await gw.dispose()
       }
@@ -1522,6 +1579,18 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       })
       expect(denied.json.result.isError).toBe(true)
       expect(denied.json.result.content[0].text).toContain('denied by policy')
+      expect(callSpy).not.toHaveBeenCalled()
+
+      // Codemode nested call also enforces approval denial and never executes the underlying provider.
+      mcpApprovalMocks.approveLocalLeasedMcpTool.mockRejectedValueOnce(new Error('denied in codemode'))
+      const deniedScript = await postJsonRpc(activeGw, sessionId, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'codemode', arguments: { code: 'return await tools.ext_srv__t_0({});' } }
+      })
+      expect(deniedScript.json.result.isError).toBe(true)
+      expect(deniedScript.json.result.content[0].text).toContain('denied in codemode')
       expect(callSpy).not.toHaveBeenCalled()
     } finally {
       await activeGw.dispose()
@@ -1855,5 +1924,149 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       getAgentSpy.mockRestore()
       findServerSpy.mockRestore()
     }
+  })
+
+  it('publishes codemode namespace directory in initialize instructions and pauses codemode idle timeout during approval', async () => {
+    const tools: GatewayToolDescriptor[] = Array.from({ length: 3 }, (_, i) => ({
+      canonicalKey: `ext:jira/action_${i}`,
+      wirePrefix: 'ext_jira',
+      rawToolName: `action_${i}`,
+      serverDisplayName: 'Jira',
+      target: { kind: 'skills' as const },
+      tool: { name: `action_${i}`, description: `Jira action ${i}`, inputSchema: { type: 'object', properties: {} } },
+      providerId: 'jira'
+    }))
+    const provider = makeProvider('jira', tools)
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-codemode-pause',
+      sessionId: 's-codemode-pause',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1,
+      codemodeIdleTimeoutMs: 120,
+      codemodeMaxTotalTimeoutMs: 5_000
+    })
+
+    try {
+      const initRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-codemode-pause', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: 'codemode-client', version: '1.0.0' }
+            }
+          })
+        })
+      )
+      const sessionId = initRes.headers.get('mcp-session-id')!
+      const initText = await initRes.text()
+      const initData = initText
+        .split('\n')
+        .find((line) => line.startsWith('data:'))
+        ?.slice(5)
+        .trim()
+      const initJson = JSON.parse(initData ?? initText) as { result: { instructions?: string } }
+      expect(initJson.result.instructions).toContain('ext_jira')
+      expect(initJson.result.instructions).toContain('api("<namespace>")')
+
+      // Slow approval exceeds codemodeIdleTimeoutMs (120ms) yet succeeds because approval pauses the idle timer.
+      mcpApprovalMocks.approveLocalLeasedMcpTool.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 240))
+      })
+      const approved = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'codemode', arguments: { code: 'return await tools.ext_jira__action_0({});' } }
+      })
+      expect(approved.json.result.isError).toBeUndefined()
+      expect(approved.json.result.content[0].text).toContain('ext:jira/action_0')
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('aborts an in-flight codemode script cleanly when the gateway is disposed', async () => {
+    let releaseCall: (() => void) | undefined
+    const tools: GatewayToolDescriptor[] = Array.from({ length: 3 }, (_, i) => ({
+      canonicalKey: `ext:hang/op_${i}`,
+      wirePrefix: 'ext_hang',
+      rawToolName: `op_${i}`,
+      serverDisplayName: 'Hang',
+      target: { kind: 'skills' as const },
+      tool: { name: `op_${i}`, description: `Op ${i}`, inputSchema: { type: 'object', properties: {} } },
+      providerId: 'hang'
+    }))
+    let callStarted: (() => void) | undefined
+    const startedPromise = new Promise<void>((resolve) => {
+      callStarted = resolve
+    })
+    let aborted = false
+    const provider = makeProvider('hang', tools, {
+      callImpl: async (_desc, _args, ctx) => {
+        callStarted?.()
+        await new Promise<void>((resolve, reject) => {
+          releaseCall = resolve
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              reject(new Error('aborted by dispose'))
+            },
+            { once: true }
+          )
+        })
+        return { content: [{ type: 'text', text: 'done' }] }
+      }
+    })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-codemode-dispose',
+      sessionId: 's-codemode-dispose',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1
+    })
+
+    const sessionId = await initSession(gateway)
+    const inflight = gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-codemode-dispose', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-session-id': sessionId
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'codemode', arguments: { code: 'return await tools.ext_hang__op_0({});' } }
+        })
+      })
+    )
+    await startedPromise
+    await gateway.dispose()
+    releaseCall?.()
+    const response = await inflight
+    await response.text()
+    expect(aborted).toBe(true)
   })
 })

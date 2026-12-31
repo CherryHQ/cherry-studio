@@ -1,8 +1,10 @@
-import type { InputRequiredResult } from '@modelcontextprotocol/server'
+import type { InputRequiredResult, Tool } from '@modelcontextprotocol/server'
 import { describe, expect, it } from 'vitest'
 
 import {
   annotateAlwaysLoadMeta,
+  buildGatewayCodemodeInstructions,
+  buildGatewayDiscoveryCatalog,
   isAlwaysLoadTool,
   prefixElicitationMessage,
   prefixInputRequiredResult,
@@ -14,19 +16,24 @@ function makeMapped(
   canonicalKey: string,
   wireName: string,
   serverDisplayName: string,
-  description: string
+  description: string,
+  options: { wirePrefix?: string; inputSchema?: Tool['inputSchema'] } = {}
 ): GatewayMappedTool {
   const rawToolName = canonicalKey.split('/').pop() ?? canonicalKey
   return {
     wireName,
     descriptor: {
       canonicalKey,
-      wirePrefix: serverDisplayName.toLowerCase(),
+      wirePrefix: options.wirePrefix ?? serverDisplayName.toLowerCase(),
       rawToolName,
       serverDisplayName,
       displayName: rawToolName,
       target: { kind: 'skills' },
-      tool: { name: rawToolName, description, inputSchema: { type: 'object', properties: { q: { type: 'string' } } } },
+      tool: {
+        name: rawToolName,
+        description,
+        inputSchema: options.inputSchema ?? { type: 'object', properties: { q: { type: 'string' } } }
+      },
       providerId: 'test'
     }
   }
@@ -51,15 +58,39 @@ describe('metaTools', () => {
     expect(isAlwaysLoadTool(providerOptIn)).toBe(true)
   })
 
-  it('supports bilingual English stemming, Chinese unigram/bigram search, server filters, and includeSchema', () => {
+  it('ranks with pi-codemode BM25 over names, descriptions, and $ref input schemas, and returns TypeScript signatures', () => {
     const catalog = [
       makeMapped('knowledge/kb_search', 'knowledge__kb_search', 'knowledge', '检索本地知识库文档'),
-      makeMapped('ext:gh/create_issue', 'ext_gh__create_issue', 'GitHub', 'Create issues in repositories'),
-      makeMapped('ext:mail/send_mail', 'ext_mail__send_mail', 'Mail', '发送邮件通知')
+      makeMapped('ext:gh/create_issue', 'ext_gh__create_issue', 'GitHub', 'Create issues in repositories', {
+        wirePrefix: 'ext_gh',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Issue headline' },
+            labels: { $ref: '#/$defs/LabelList' }
+          },
+          required: ['title'],
+          $defs: {
+            LabelList: {
+              type: 'array',
+              description: 'Triage taxonomy tags',
+              items: { type: 'string' }
+            }
+          }
+        }
+      }),
+      makeMapped('ext:mail/send_mail', 'ext_mail__send_mail', 'Mail', '发送邮件通知', { wirePrefix: 'ext_mail' })
     ]
 
     const en = searchGatewayTools(catalog, { query: 'creating issue' })
     expect(en.matches[0]?.wireName).toBe('ext_gh__create_issue')
+    expect(en.matches[0]?.signature).toContain('ext_gh__create_issue(')
+    expect(en.matches[0]?.signature).toContain('title: string')
+    expect(en.matches[0]?.namespace).toBe('ext_gh')
+
+    // Matches parameter description resolved through local $ref.
+    const byParamRef = searchGatewayTools(catalog, { query: 'taxonomy' })
+    expect(byParamRef.matches[0]?.wireName).toBe('ext_gh__create_issue')
 
     const zh = searchGatewayTools(catalog, { query: '知识库' })
     expect(zh.matches[0]?.wireName).toBe('knowledge__kb_search')
@@ -67,6 +98,35 @@ describe('metaTools', () => {
     const filtered = searchGatewayTools(catalog, { server: 'mail', includeSchema: true })
     expect(filtered.total).toBe(1)
     expect(filtered.matches[0]?.inputSchema).toBeDefined()
+
+    const byNamespace = searchGatewayTools(catalog, { namespace: 'gh' })
+    expect(byNamespace.total).toBe(1)
+    expect(byNamespace.matches[0]?.wireName).toBe('ext_gh__create_issue')
+  })
+
+  it('builds discovery catalogs with namespace aliases, instructions, and compact codemode instructions', () => {
+    const mapped = [
+      makeMapped('ext:gh/list_prs', 'ext_github__list_prs', 'GitHub', 'List pull requests', {
+        wirePrefix: 'ext_github'
+      }),
+      makeMapped('knowledge/kb_search', 'knowledge__kb_search', 'knowledge', 'Search knowledge base', {
+        wirePrefix: 'knowledge'
+      })
+    ]
+    const sections = [{ label: 'GitHub', text: 'Always pass owner and repo.' }]
+
+    const catalog = buildGatewayDiscoveryCatalog(mapped, sections)
+    const ghNs = catalog.namespaces.find((ns) => ns.name === 'ext_github')
+    expect(ghNs).toMatchObject({
+      name: 'ext_github',
+      description: 'GitHub',
+      instructions: 'Always pass owner and repo.'
+    })
+    expect(ghNs?.aliases).toEqual(expect.arrayContaining(['GitHub', 'github']))
+
+    const instructions = buildGatewayCodemodeInstructions(mapped, sections)
+    expect(instructions).toContain('ext_github')
+    expect(instructions).toContain('api("<namespace>")')
   })
 
   it('prefixes elicitation messages and InputRequiredResult prompts without double-prefixing', () => {
