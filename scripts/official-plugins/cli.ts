@@ -1,10 +1,8 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import {
-  parseCommunityManifest,
-  parseOfficialManifest
-} from '../../src/main/features/plugins/package/official/manifest'
+import { parseCommunityManifest, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
 import { checkListing } from './target'

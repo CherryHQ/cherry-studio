@@ -231,6 +231,7 @@
     "@changesets/config": "^4.0.1",
     "@changesets/read": "^1.0.1",
     "@cherryinternal/accounts-portal": "0.3.1",
+    "@cherrystudio/agent-plugin-format": "workspace:*",
     "@cherrystudio/agent-runtime": "workspace:*",
     "@cherrystudio/agent-runtime-acp": "workspace:*",
     "@cherrystudio/agent-runtime-amp-acp": "workspace:*",

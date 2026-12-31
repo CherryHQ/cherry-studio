@@ -3,14 +3,15 @@ import { isDeepStrictEqual } from 'node:util'
 import semver from 'semver'
 import * as z from 'zod'
 
+import { communityPackage, maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
 import {
+  communityFormat,
   communityId,
   communityPin,
   type CommunityPin,
   inspectCommunityPackage
-} from '../../src/main/features/plugins/package/community'
-import { communityPackage, maxTarballBytes } from '../../src/main/features/plugins/package/official/archive'
-import { isReleaseVersion, readOfficialJson } from '../../src/main/features/plugins/package/official/manifest'
+} from '@cherrystudio/agent-plugin-format/community'
+import { isReleaseVersion, readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 
 export const recordSchema = z.strictObject({ listed: z.boolean(), pin: communityPin })
 export type RecordEntry = z.infer<typeof recordSchema>
@@ -72,5 +73,5 @@ export function buildIndex(records: ReadonlyMap<string, RecordEntry>, previous: 
     else if (!isDeepStrictEqual(pin, previous.get(id)?.pin))
       throw new Error('Unlisted records must retain the reviewed pin')
   }
-  return { format: 1, plugins }
+  return { format: communityFormat, plugins }
 }

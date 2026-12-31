@@ -12,7 +12,7 @@ Status: proposed
 
 - [plugin-cli](../../../../packages/plugin-cli/package.json) 是私有包，只导出 `./vite`，没有命令行入口。私有的 [SDK](../../../../packages/plugin-sdk/package.json) 还依赖私有的[协议包](../../../../packages/protocol/package.json)。在工作区内构建时，这两个问题都容易被忽略。
 - [仓库内的 CLI](../../../../scripts/official-plugins/cli.ts) 已经能用 `--community` 校验 `alice.notes@1.0.0`，打包为 `@alice/cherry-plugin-notes@1.0.0` 并回验。[打包器](../../../../scripts/official-plugins/package.ts) 直接导入了桌面端代码。
-- 将[社区示例](../../../../scripts/official-plugins/schemas.ts)的 UI 换成 Server 后，清单能通过校验。加上 [GitHub](../../../../plugins/github/plugin.json) 的概览 Worker 和 `ui.worker` 后，校验在 `/extensions/com.cherryai.studio/workers` 处失败。[社区清单](../../../../src/main/features/plugins/package/official/contracts.ts) 仍接受 `native.ui` 和 `contributes.mcpServers`。[审核记录](../../../../src/main/features/plugins/package/community.ts) 还会把这些声明写入 `entries` 和 `hostedServers`。
+- 将[社区示例](../../../../scripts/official-plugins/schemas.ts)的 UI 换成 Server 后，清单能通过校验。加上 [GitHub](../../../../plugins/github/plugin.json) 的概览 Worker 和 `ui.worker` 后，校验在 `/extensions/com.cherryai.studio/workers` 处失败。[社区清单](../../../../src/main/features/plugins/package/official/contracts.ts) 仍接受 `native.ui` 和 `contributes.mcpServers`。[审核记录](https://github.com/CherryHQ/cherry-studio/blob/ecee025d0eeeb7a1fa7229709727d7a98cece3a8/src/main/features/plugins/package/community.ts) 还会把这些声明写入 `entries` 和 `hostedServers`。
 
 ## 限界上下文与领域模型
 

@@ -7,7 +7,7 @@ sources:
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
-  - src/main/features/plugins/package/official/distribution.json
+  - packages/agent-plugin-format/src/distribution.json
   - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
@@ -22,7 +22,7 @@ sources:
 
 [English](publishing.md) | 中文
 
-两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../src/main/features/plugins/package/official/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
+两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
 
 ## 配置发布权限
 

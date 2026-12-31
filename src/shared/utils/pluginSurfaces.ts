@@ -1,10 +1,10 @@
 import * as z from 'zod'
 
+import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
-import { mapWorkerSlots, workerProtocol, workerSlots } from './pluginWorkerSlots'
 import { SerializableSchema } from './serializable'
 
 const field = pluginSettings.shape.schema.element.extend({
