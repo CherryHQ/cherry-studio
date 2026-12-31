@@ -22,6 +22,8 @@ Publishing private workspaces directly would distribute source packages without 
 
 ## Consequences
 
+The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) would issue Worker and live approvals during normal publication based on separate evidence for each archive. The version PR, reproducible build, npm publication and protected maintenance rules remain in force.
+
 A listing can briefly precede npm mirror availability. Installation still checks signed integrity and length. Retry failed pushes at the same commit after propagation. For older PR runs rejected by the environment, use [catalog recovery from main](../bug-fix/2026-12-31-official-plugin-main-deployment.md). A new digest still needs a separate Worker or live update decision. Restore catalog reviewers before rolling back either workflow.
 
 ## Verification
