@@ -34,7 +34,8 @@ describe('processMessageContent', () => {
           input: { query: 'pencils' },
           output: [
             { type: 'text', text: '37 in stock' },
-            { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' }
+            { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'nativeBytes' } }
           ]
         },
         {
@@ -44,13 +45,21 @@ describe('processMessageContent', () => {
           state: 'output-error',
           input: {},
           errorText: 'Sold out'
+        },
+        {
+          type: 'tool-search',
+          toolCallId: 'c',
+          state: 'output-error',
+          rawInput: { query: 'invalid query' },
+          errorText: 'Invalid input'
         }
       ]),
       [CONTENT_TYPES.TOOL_USE]
     )
 
     expect(text).toMatch(/search[\s\S]*pencils[\s\S]*37 in stock[\s\S]*price[\s\S]*Sold out/)
-    expect(text).not.toContain('iVBORw0KGgo=')
+    expect(text).not.toMatch(/iVBORw0KGgo=|nativeBytes/)
+    expect(text).toContain('invalid query')
   })
 
   it('reads deferred results only when selected and never saves an unresolved reference', async () => {
@@ -69,7 +78,7 @@ describe('processMessageContent', () => {
     expect((await processMessageContent(source, [CONTENT_TYPES.TEXT])).text).toBe('')
     expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
     const { text } = await processMessageContent(source, [CONTENT_TYPES.TOOL_USE])
-    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full', allowExcerpt: false })
     expect(text).toContain('"stock": 37')
     expect(text).not.toContain('$deferredToolResult')
 

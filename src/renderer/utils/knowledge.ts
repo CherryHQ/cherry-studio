@@ -3,7 +3,7 @@ import { getToolName, isToolUIPart } from 'ai'
 import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getRenderableTextContent } from '@renderer/utils/message/find'
-import { hasInlineToolMedia, mapRecognizedToolMediaBlocks } from '@shared/ai/toolMediaRef'
+import { anthropicInlineImageSchema, hasInlineToolMedia, mapRecognizedToolMediaBlocks } from '@shared/ai/toolMediaRef'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type CodePartData, readCherryMeta } from '@shared/data/types/uiParts'
@@ -246,7 +246,11 @@ async function processTextlikePart(
       if (!selectedTypes.has(CONTENT_TYPES.TOOL_USE) || !isToolUIPart(part)) return ''
       let output = part.state === 'output-error' ? part.resultProviderMetadata?.cherry?.deferredToolOutput : part.output
       if (isDeferredToolOutput(output)) {
-        const result = await ipcApi.request('ai.tool.get_result', { ...output.$deferredToolResult, purpose: 'full' })
+        const result = await ipcApi.request('ai.tool.get_result', {
+          ...output.$deferredToolResult,
+          purpose: 'full',
+          allowExcerpt: false
+        })
         if (result.status !== 'ready' || result.purpose !== 'full') throw new Error('Tool result unavailable')
         output = result.output
       }
@@ -255,12 +259,15 @@ async function processTextlikePart(
         id: part.toolCallId ?? partId,
         name: getToolName(part),
         state: part.state,
-        input: part.input,
+        input: part.input ?? (part.state === 'output-error' && 'rawInput' in part ? part.rawInput : undefined),
         errorText: part.errorText,
         // Keep text alongside media without indexing the binary payload as base64.
-        output: mapRecognizedToolMediaBlocks(output, (block) =>
-          isPlainRecord(block) && hasInlineToolMedia(block) ? { type: block.type, mimeType: block.mimeType } : block
-        ).output
+        output: mapRecognizedToolMediaBlocks(output, (block) => {
+          if (!isPlainRecord(block)) return block
+          if (hasInlineToolMedia(block)) return { type: block.type, mimeType: block.mimeType }
+          const image = anthropicInlineImageSchema.safeParse(block)
+          return image.success ? { type: 'image', mimeType: image.data.source.media_type } : block
+        }).output
       }
       return `<tool>\n${JSON.stringify(toolInfo, null, 2)}\n</tool>`
     }
