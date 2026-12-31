@@ -12,7 +12,7 @@ import { useConversationTabTitleChangeSync, useTabsContext } from '@renderer/hoo
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { request: vi.fn() },
+  ipcApi: { request: vi.fn().mockResolvedValue(false) },
   useIpcOn: vi.fn()
 }))
 
