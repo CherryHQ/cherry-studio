@@ -763,6 +763,36 @@ describe('an interrupted run', () => {
       expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
       expect(snapshot()).toEqual(before)
     })
+
+    // Catches a retry that records an unsettled file as left alone, so that `undo` finds nothing to put back.
+    it.each(['both names', 'only the new name'])('keeps a cut-off file with %s unclear through retries', (names) => {
+      const { plan, before } = crashHalfway()
+      if (names === 'only the new name') fs.rmSync(path.join(downloads, '1.txt'))
+      access(0)
+      const unclear = { moved: 0, waiting: 1, unclear: 1 }
+      expect(run(['status', '--plan', plan]).facts).toMatchObject(unclear)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 0, not_moved: 2 })
+        expect(run(['status', '--plan', plan]).facts).toMatchObject(unclear)
+      }
+      expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 0, not_put_back: 1 })
+      access(0o700)
+      expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
+      expect(snapshot()).toEqual(before)
+    })
+
+    // Catches a record that stays open for good, although a retry saw that the file had never moved.
+    it('settles a cut-off file once a retry has seen its new place', () => {
+      const { plan } = crashHalfway()
+      fs.rmSync(path.join(downloads, 'Texts', '1.txt'))
+      put('Texts/1.txt', 'another file')
+      const applied = run(['apply', '--plan', plan])
+      expect(applied.shown).toContain('- `1.txt`: the name is taken')
+      access(0)
+      const { facts } = run(['status', '--plan', plan])
+      expect(facts).toMatchObject({ moved: 1, waiting: 1 })
+      expect(facts).not.toHaveProperty('unclear')
+    })
   })
 
   it('leaves a file in place when its old name was taken again, and says so', () => {
