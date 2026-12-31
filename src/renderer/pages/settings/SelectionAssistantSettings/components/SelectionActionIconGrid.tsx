@@ -45,8 +45,7 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
           estimateSize={() => ICON_ROW_HEIGHT}
           itemContainerStyle={{ height: ICON_ROW_HEIGHT }}
           className="mt-2 h-64"
-          scrollerStyle={{ maxHeight: 'calc(var(--radix-popover-content-available-height) - 104px)' }}
-          scrollerProps={{ 'data-ui': 'part:selection-icon-grid' }}>
+          scrollerStyle={{ maxHeight: 'calc(var(--radix-popover-content-available-height) - 104px)' }}>
           {(row) => (
             <div className="grid h-full w-full grid-cols-6 gap-1">
               {row.map((icon) => (
