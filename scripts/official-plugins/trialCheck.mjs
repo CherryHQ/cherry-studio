@@ -1254,6 +1254,7 @@ async function verifyUpdates(model) {
     await detail.bringToFront()
     await expect(detail.getByText(/Close plugin pages/)).toBeVisible()
     await snap(detail, 'pending-detail')
+    await detail.getByRole('button', { name: /Requested host access/ }).click()
     const grant = detail.getByRole('switch', { name: 'Provide context to the agent' })
     await grant.click()
     await expect(grant).not.toBeChecked()
