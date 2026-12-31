@@ -8,6 +8,7 @@ import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/pl
 import type { VcsProvider } from '../contract'
 import type { VcsTurnSnapshotsUpdatedPayload } from '../contract/events'
 import { normalizeWorkspaceKeyPath } from './repo'
+import type { CheckoutTracker, RepoEngineRegistry } from './repoEngine'
 import { type VcsTurnSnapshotDto, type VcsTurnSnapshotIncompleteReason, VcsTurnSnapshotSchema } from './rpcContract'
 
 const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
@@ -24,6 +25,8 @@ interface PendingTurnCapture {
   readonly checkoutKey: string
   readonly storageKey: string
   readonly startedAt: number
+  readonly tracker?: CheckoutTracker
+  readonly releaseTurnActive?: () => void
   beforeTreeOid?: string
   incompleteReason?: VcsTurnSnapshotIncompleteReason
 }
@@ -87,7 +90,10 @@ export interface TurnSnapshotManager {
  * workspaces so users can inspect per-turn diffs (`最近一轮` / `轮次 >`).
  */
 export function createTurnSnapshotManager(deps: {
-  readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'>
+  readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'> & {
+    readonly engines?: RepoEngineRegistry
+  }
+  readonly engines?: RepoEngineRegistry
   readonly cache: PluginCache
   readonly logger?: Pick<ServerPluginLogger, 'debug' | 'warn'>
   readonly onSnapshotSaved?: (payload: VcsTurnSnapshotsUpdatedPayload) => void
@@ -98,11 +104,13 @@ export function createTurnSnapshotManager(deps: {
   const maxFiles = deps.maxFiles ?? DEFAULT_SNAPSHOT_MAX_FILES
   const beforeTimeoutMs = deps.beforeTimeoutMs ?? DEFAULT_BEFORE_SNAPSHOT_TIMEOUT_MS
   const afterTimeoutMs = deps.afterTimeoutMs ?? DEFAULT_AFTER_SNAPSHOT_TIMEOUT_MS
+  const engines = deps.engines ?? deps.provider.engines
 
   const pending = new Map<string, PendingTurnCapture>()
   const activeCheckoutTurns = new Map<string, Set<string>>()
   const inFlightBefore = new Map<string, Promise<void>>()
   const inFlightAfterBySession = new Map<string, Promise<void>>()
+  const lastAfterByCheckout = new Map<string, { readonly generationKey: string; readonly treeOid: string }>()
   const openTurns = (storageKey: string) =>
     deps.cache.namespace<VcsTurnSnapshotDto[]>(`turn-snapshots:${storageKey}`, { persist: true, maxEntries: 1 })
   function readTurnsByKey(storageKey: string, turns = openTurns(storageKey)): VcsTurnSnapshotDto[] {
@@ -147,15 +155,28 @@ export function createTurnSnapshotManager(deps: {
     const detectLeft = Math.max(1, deadline - Date.now())
     const detectTimer = setTimeout(() => detectTimeout.abort(), detectLeft)
     const detectSignal = callerSignal ? AbortSignal.any([callerSignal, detectTimeout.signal]) : detectTimeout.signal
-    let repo: Awaited<ReturnType<typeof deps.provider.detectRepository>> = null
+    let repoRoot: string | null = null
+    let tracker: CheckoutTracker | undefined
+    let releaseTurnActive: (() => void) | undefined
     try {
-      repo = await deps.provider.detectRepository(workspacePath, { signal: detectSignal }).catch(() => null)
+      if (engines) {
+        // Avoid `detectRepository()` remote enumeration (6+ wasted CLI spawns per turn).
+        const resolved = await engines.resolve(workspacePath, detectSignal).catch(() => null)
+        if (resolved) {
+          repoRoot = resolved.repo.root
+          tracker = resolved.engine.tracker(resolved.repo.root, resolved.repo.gitDir)
+          releaseTurnActive = resolved.engine.scheduler.markTurnActive()
+        }
+      } else {
+        const repo = await deps.provider.detectRepository(workspacePath, { signal: detectSignal }).catch(() => null)
+        repoRoot = repo?.root ?? null
+      }
     } finally {
       clearTimeout(detectTimer)
     }
-    if (!repo) return
+    if (!repoRoot) return
 
-    const checkoutKey = normalizeWorkspaceKeyPath(repo.root)
+    const checkoutKey = normalizeWorkspaceKeyPath(repoRoot)
     const entry: PendingTurnCapture = {
       turns,
       sessionId: input.sessionId,
@@ -163,7 +184,9 @@ export function createTurnSnapshotManager(deps: {
       workspacePath,
       checkoutKey,
       storageKey,
-      startedAt
+      startedAt,
+      tracker,
+      releaseTurnActive
     }
     pending.set(key, entry)
 
@@ -191,6 +214,14 @@ export function createTurnSnapshotManager(deps: {
     }
     if (timedOutWaitingPrev || callerSignal?.aborted || Date.now() >= deadline) {
       entry.incompleteReason = 'baseline-timeout'
+      return
+    }
+
+    // Fast path: when a worktree watcher tracks dirty generation and nothing changed since the prior turn,
+    // reuse its `afterTreeOid` with zero Git spawns.
+    const priorAfter = lastAfterByCheckout.get(checkoutKey)
+    if (priorAfter && tracker?.isWatchingWorktree && tracker.generationKey === priorAfter.generationKey) {
+      entry.beforeTreeOid = priorAfter.treeOid
       return
     }
 
@@ -233,6 +264,12 @@ export function createTurnSnapshotManager(deps: {
       opts
     )
     if (captured.incompleteReason) return
+    if (captured.tracker) {
+      lastAfterByCheckout.set(captured.checkoutKey, {
+        generationKey: captured.tracker.generationKey,
+        treeOid: after.treeOid
+      })
+    }
     const summary =
       beforeTreeOid === after.treeOid
         ? []
@@ -305,6 +342,7 @@ export function createTurnSnapshotManager(deps: {
         error: error instanceof Error ? error.message : String(error)
       })
     } finally {
+      captured.releaseTurnActive?.()
       pending.delete(key)
       removeActiveTurn(captured.checkoutKey, key)
     }

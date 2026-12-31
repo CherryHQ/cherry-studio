@@ -40,7 +40,7 @@ import {
   type RepoEngine,
   RepoEngineRegistry
 } from './repoEngine'
-import { captureTreeSnapshot } from './snapshot'
+import { ShadowCheckpointStore } from './shadowCheckpointStore'
 import { type PorcelainEntry, readPorcelainStatus, readPorcelainV2Status } from './status'
 import {
   BRANCH_BASE_REF_CONFIG_KEY,
@@ -63,15 +63,19 @@ export interface TargetBranchHintChangeEvent {
 }
 
 export interface CreateGitVcsProviderOptions {
-  /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
+  /** Directory for throwaway diff/temp files (`ctx.paths.data/tmp`). */
   readonly tempDir: string
   readonly storage?: PluginStorageHandle
   readonly engines?: RepoEngineRegistry
+  /** Isolated shadow checkpoint store; defaults under `tempDir` when omitted. */
+  readonly shadowStore?: ShadowCheckpointStore
+  readonly getMaxUntrackedFileBytes?: () => Promise<number>
   readonly onTargetBranchHintChanged?: (event: TargetBranchHintChangeEvent) => void
 }
 
 export interface GitVcsProvider extends VcsProvider {
   readonly engines: RepoEngineRegistry
+  readonly shadowStore: ShadowCheckpointStore
   getStatusSnapshot(cwd: string, opts?: CallOptions): Promise<CheckoutStatusSnapshot>
   getDiffSummaryWithHints(
     cwd: string,
@@ -395,6 +399,12 @@ async function readPushConfig(
 
 export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): GitVcsProvider {
   const engines = opts.engines ?? new RepoEngineRegistry(git)
+  const shadowStore =
+    opts.shadowStore ??
+    new ShadowCheckpointStore(git, {
+      checkpointsRoot: path.join(opts.tempDir, 'checkpoints'),
+      shadowIndexRoot: path.join(opts.tempDir, 'shadow-indexes')
+    })
   const targetWriteQueues = new Map<string, Promise<unknown>>()
 
   const serializeTargetWrite = <T>(queueKey: string, task: () => Promise<T>): Promise<T> => {
@@ -619,6 +629,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
   return {
     id: gitProviderId,
     engines,
+    shadowStore,
 
     async detectRepository(cwd, callOpts) {
       const signal = toSignal(callOpts)
@@ -851,17 +862,21 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       return engine.scheduler.runRead(
         REPO_PRIORITY.P1,
-        (runSignal) =>
-          readDiffSummary(git, repo.root, scope, {
+        async (runSignal) => {
+          const shadowRepoDir =
+            scope.kind === 'turn' ? await shadowStore.ensureShadowRepo(repo.commonDir, runSignal) : undefined
+          return readDiffSummary(git, repo.root, scope, {
             signal: runSignal,
             tempDir: opts.tempDir,
+            shadowRepoDir,
             revisionCache,
             untrackedPaths: callOpts?.untrackedPaths,
             knownHeadOid: callOpts?.knownHeadOid,
             workingSummary: callOpts?.workingSummary,
             resolveMergeBase: (targetBranch) =>
               engine.meta.getMergeBase(repo, targetBranch, callOpts?.knownHeadOid ?? undefined, runSignal)
-          }),
+          })
+        },
         signal
       )
     },
@@ -871,13 +886,17 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       return engine.scheduler.runRead(
         REPO_PRIORITY.P1,
-        (runSignal) =>
-          readDiffSummary(git, repo.root, scope, {
+        async (runSignal) => {
+          const shadowRepoDir =
+            scope.kind === 'turn' ? await shadowStore.ensureShadowRepo(repo.commonDir, runSignal) : undefined
+          return readDiffSummary(git, repo.root, scope, {
             signal: runSignal,
             tempDir: opts.tempDir,
+            shadowRepoDir,
             revisionCache,
             resolveMergeBase: (targetBranch) => engine.meta.getMergeBase(repo, targetBranch, undefined, runSignal)
-          }),
+          })
+        },
         signal
       )
     },
@@ -887,14 +906,18 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       return engine.scheduler.runRead(
         REPO_PRIORITY.P1,
-        (runSignal) =>
-          readFileDiff(git, repo.root, scope, filePath, {
+        async (runSignal) => {
+          const shadowRepoDir =
+            scope.kind === 'turn' ? await shadowStore.ensureShadowRepo(repo.commonDir, runSignal) : undefined
+          return readFileDiff(git, repo.root, scope, filePath, {
             signal: runSignal,
             full: callOpts?.full,
             tempDir: opts.tempDir,
+            shadowRepoDir,
             revisionCache,
             hint: callOpts?.hint
-          }),
+          })
+        },
         signal
       )
     },
@@ -1272,8 +1295,27 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
     },
 
     async captureTreeSnapshot(cwd, input, callOpts) {
-      const root = await requireRoot(cwd, callOpts)
-      return captureTreeSnapshot(git, root, opts.tempDir, input, toSignal(callOpts))
+      const signal = toSignal(callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const maxUntrackedFileBytes = opts.getMaxUntrackedFileBytes
+        ? await opts.getMaxUntrackedFileBytes().catch(() => undefined)
+        : undefined
+      return engine.scheduler.runRead(
+        REPO_PRIORITY.P0,
+        async (runSignal) => {
+          const captured = await shadowStore.captureWorktreeTree(
+            repo,
+            {
+              maxFiles: input.maxFiles,
+              timeoutMs: input.timeoutMs,
+              ...(maxUntrackedFileBytes !== undefined ? { maxUntrackedFileBytes } : {})
+            },
+            runSignal
+          )
+          return { treeOid: captured.treeOid, headOid: captured.headOid }
+        },
+        signal
+      )
     }
   }
 }

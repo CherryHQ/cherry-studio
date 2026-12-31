@@ -78,9 +78,12 @@ interface NumstatEntry {
 function buildArgs(
   revision: DiffRevision,
   mode: 'name-status' | 'raw' | 'numstat' | 'raw-numstat' | 'patch',
-  pathFilter?: string | readonly string[]
+  pathFilter?: string | readonly string[],
+  gitDirOverride?: string
 ): string[] {
-  const args = ['--literal-pathspecs', revision.subcommand, '--find-renames']
+  const args: string[] = []
+  if (gitDirOverride) args.push('--git-dir', gitDirOverride)
+  args.push('--literal-pathspecs', revision.subcommand, '--find-renames')
   if (mode === 'patch') args.push(...PATCH_ARGS)
   else if (mode === 'raw-numstat') args.push('--raw', '--numstat', '-z')
   else args.push(`--${mode}`, '-z')
@@ -549,6 +552,8 @@ export interface ReadDiffSummaryOptions {
   readonly signal?: AbortSignal
   readonly tempDir?: string
   readonly revisionCache?: DiffRevisionCache
+  /** Shadow bare repository path used to diff `turn` tree OIDs stored outside user `.git/objects`. */
+  readonly shadowRepoDir?: string
   /** Pre-scanned untracked paths from a same-generation status snapshot; avoids redundant `ls-files --others`. */
   readonly untrackedPaths?: readonly string[]
   /** Known HEAD commit OID (`null` when unborn); avoids redundant `rev-parse HEAD` checks. */
@@ -563,6 +568,7 @@ export interface ReadFileDiffOptions {
   readonly signal?: AbortSignal
   readonly full?: boolean
   readonly tempDir?: string
+  readonly shadowRepoDir?: string
   readonly revisionCache?: DiffRevisionCache
   readonly hint?: {
     readonly kind?: VcsFileChangeKind
@@ -619,8 +625,9 @@ export async function readDiffSummary(
   ) {
     return options.workingSummary
   }
+  const gitDirOverride = scope.kind === 'turn' ? options?.shadowRepoDir : undefined
   const [combinedOut, rawUntrackedPaths] = await Promise.all([
-    git.run(buildArgs(revision, 'raw-numstat'), { cwd: root, signal }),
+    git.run(buildArgs(revision, 'raw-numstat', undefined, gitDirOverride), { cwd: root, signal }),
     revision.includesUntracked
       ? options?.untrackedPaths !== undefined
         ? Promise.resolve(options.untrackedPaths)
@@ -772,10 +779,13 @@ export async function readFileDiff(
   }
 
   const revision = await resolveRevision(git, root, scope, signal, options?.revisionCache)
+  const gitDirOverride = scope.kind === 'turn' ? options?.shadowRepoDir : undefined
 
   if (hint?.kind && hint.kind !== 'untracked') {
     const pathArgs = hint.previousPath ? [hint.previousPath, filePath] : filePath
-    const directPatch = await git.run(buildArgs(revision, 'patch', pathArgs), { cwd: root, signal }).catch(() => '')
+    const directPatch = await git
+      .run(buildArgs(revision, 'patch', pathArgs, gitDirOverride), { cwd: root, signal })
+      .catch(() => '')
     const headerEnd = directPatch.indexOf('\n@@ ')
     const patchHeader = headerEnd >= 0 ? directPatch.slice(0, headerEnd) : directPatch
     // Fall through to temp-index reconciliation when a cached-deleted file still exists on disk.
@@ -789,7 +799,10 @@ export async function readFileDiff(
   }
 
   // Fallback: re-resolve rename/untracked collisions with a full status pass when hints are missing or stale.
-  const nameStatusOut = await git.run(buildArgs(revision, 'name-status'), { cwd: root, signal })
+  const nameStatusOut = await git.run(buildArgs(revision, 'name-status', undefined, gitDirOverride), {
+    cwd: root,
+    signal
+  })
   const entry = parseNameStatus(nameStatusOut).find((candidate) => candidate.path === filePath)
 
   if (!entry) {
@@ -859,7 +872,7 @@ export async function readFileDiff(
   }
 
   const patch = await git.run(
-    buildArgs(revision, 'patch', entry.previousPath ? [entry.previousPath, filePath] : filePath),
+    buildArgs(revision, 'patch', entry.previousPath ? [entry.previousPath, filePath] : filePath, gitDirOverride),
     { cwd: root, signal }
   )
   return formatPatchDiff(filePath, entry.previousPath, kindFromStatus(entry.status), patch, maxPatchBytes)
