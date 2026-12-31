@@ -1620,15 +1620,34 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
     }
   }, [open])
 
+  const reportSaveFailure = (session: object | null, error: unknown) => {
+    if (session && session === sessionRef.current) {
+      setSaveError(error)
+      return
+    }
+    toast.error({
+      title: t('common.save_failed'),
+      cause: error,
+      data: { source: 'settings.dependencies', operation: 'binary.save_install_settings' }
+    })
+  }
+
   const commitToken = (githubToken: string | null) => {
     // Only an explicit null clears the vault slot. Empty input preserves it.
     const next = { ...draftRef.current, githubToken } as BinaryInstallSettings
     const session = sessionRef.current
     const pending = commitQueueRef.current
       .then(() => setSettings(next))
-      .then(() => {
-        if (session && session === sessionRef.current) setSaveError(null)
-      })
+      .then(
+        () => {
+          if (session && session === sessionRef.current) setSaveError(null)
+        },
+        (error) => {
+          reportSaveFailure(session, error)
+          // The input keeps the typed token only when its commit rejects.
+          throw error
+        }
+      )
     commitQueueRef.current = pending.catch(() => undefined)
     return pending
   }
@@ -1643,17 +1662,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
         () => {
           if (session && session === sessionRef.current) setSaveError(null)
         },
-        (error) => {
-          if (session && session === sessionRef.current) {
-            setSaveError(error)
-            return
-          }
-          toast.error({
-            title: t('common.save_failed'),
-            cause: error,
-            data: { source: 'settings.dependencies', operation: 'binary.save_install_settings' }
-          })
-        }
+        (error) => reportSaveFailure(session, error)
       )
   }
   const commitUrl = (key: 'githubMirror' | 'npmRegistry' | 'pipIndexUrl', value: string) => {
@@ -1712,6 +1721,7 @@ const InstallSettingsDialog: FC<{ open: boolean; onOpenChange: (open: boolean) =
               saved={settings.githubToken}
               address={preferenceAddress(BINARY_INSTALL_PREFERENCE_KEY, 'githubToken')}
               onCommit={commitToken}
+              ownerReportsFailure
             />
             <FieldDescription>{t('settings.dependencies.installSettings.githubToken.help')}</FieldDescription>
           </Field>

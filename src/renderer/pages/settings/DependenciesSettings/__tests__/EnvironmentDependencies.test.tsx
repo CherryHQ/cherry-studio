@@ -287,6 +287,50 @@ describe('EnvironmentDependencies', () => {
     expect(screen.getByRole('dialog')).not.toHaveTextContent('common.save_failed')
   })
 
+  // The token input catches its own rejected commit, which used to leave only a toast without the cause.
+  it('reports a failed token write inside the open dialog and keeps the typed token', async () => {
+    setInstallSettingsMock.mockRejectedValueOnce(new Error('token preference write failed'))
+    render(<EnvironmentDependencies />)
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
+    const token = screen.getByLabelText('settings.dependencies.installSettings.githubToken.label')
+    fireEvent.change(token, { target: { value: 'typed-token' } })
+    fireEvent.blur(token)
+
+    const dialog = screen.getByRole('dialog')
+    expect(await within(dialog).findByText('common.save_failed')).toBeInTheDocument()
+    expect(token).toHaveValue('typed-token')
+    expect(toastMock.error).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: /common\.detail/ }))
+    await waitFor(() => expect(openErrorDetail).toHaveBeenCalledTimes(1))
+    const { context } = openErrorDetail.mock.calls[0][0]
+    expect(context).toMatchObject({
+      message: 'token preference write failed',
+      operation: 'binary.save_install_settings',
+      source: 'settings.dependencies'
+    })
+    expect(JSON.stringify(context)).not.toContain('typed-token')
+  })
+
+  it('reports a token write that fails after the dialog closed through one toast with the cause', async () => {
+    const write = Promise.withResolvers<void>()
+    setInstallSettingsMock.mockImplementationOnce(() => write.promise)
+    render(<EnvironmentDependencies />)
+    fireEvent.click(await screen.findByLabelText('settings.dependencies.installSettings.title'))
+    const token = screen.getByLabelText('settings.dependencies.installSettings.githubToken.label')
+    fireEvent.change(token, { target: { value: 'typed-token' } })
+    fireEvent.blur(token)
+    await waitFor(() => expect(setInstallSettingsMock).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('dialog-close'))
+    await act(async () => write.reject(new Error('token preference write failed')))
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1))
+    expect(toastMock.error.mock.calls[0][0]).toMatchObject({ title: 'common.save_failed' })
+    expect(reportedFailure('install-settings-token-save')).toMatchObject({
+      message: 'token preference write failed',
+      operation: 'binary.save_install_settings'
+    })
+  })
+
   it.each(['javascript:alert(1)', 'https://user:password@example.com'])(
     'does not persist invalid install URL %s',
     async (value) => {

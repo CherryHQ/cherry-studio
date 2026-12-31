@@ -77,6 +77,7 @@ export function VaultSecretInput({
   saved,
   address,
   onCommit,
+  ownerReportsFailure,
   onDraftChange,
   draftValue,
   className,
@@ -89,6 +90,8 @@ export function VaultSecretInput({
   saved?: string | boolean | null
   address?: VaultAddress
   onCommit: (value: string | null) => Promise<unknown> | unknown
+  /** The owner shows a rejected commit itself, so the input adds no toast of its own. */
+  ownerReportsFailure?: boolean
   onDraftChange?: (value: string) => void
   draftValue?: string
   className?: string
@@ -121,7 +124,7 @@ export function VaultSecretInput({
       reveal.hide()
       return true
     } catch {
-      toast.error(t('settings.vault.operationFailed'))
+      if (!ownerReportsFailure) toast.error(t('settings.vault.operationFailed'))
       return false
     } finally {
       pending.current = undefined
