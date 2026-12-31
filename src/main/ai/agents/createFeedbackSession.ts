@@ -7,25 +7,20 @@ import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { loadBuiltinAgentEnsureInput } from './ensureBuiltinAgent'
+import { requireBuiltinAssistantIdTx } from './requireBuiltinAssistant'
 
-/** Restore Cherry Support when needed and create a fresh system session atomically. */
-export function createBuiltinSupportSession(): AgentSessionEntity {
-  const supportInput = loadBuiltinAgentEnsureInput(BUILTIN_AGENT_ROLE.SUPPORT)
+/** Create a fresh system session for feedback, with Cherry Support when it is active and Cherry Assistant otherwise. */
+export function createFeedbackSession(): AgentSessionEntity {
   const sessionId = uuidv4()
-  const ensured = application.get('DbService').withWriteTx((tx) => {
-    const result = agentService.ensureBuiltinAgentTx(tx, supportInput)
+  application.get('DbService').withWriteTx((tx) => {
+    const support = agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.SUPPORT)
     agentSessionService.createTx(tx, sessionId, {
-      agentId: result.agent.id,
+      agentId: support?.id ?? requireBuiltinAssistantIdTx(tx),
       name: '',
       workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
     })
-    return result
   })
 
-  if (ensured.created || ensured.restored) {
-    agentService.emitAgentCreated(ensured.agent)
-  }
   agentSessionService.notifyReadModelChange([sessionId], 'membership')
   return agentSessionService.getById(sessionId)
 }

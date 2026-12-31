@@ -1,4 +1,4 @@
-import { type ChecksSummary, summarizeChecks } from '../review'
+import { type ChecksSummary, hasMergeConflicts, summarizeChecks } from '../review'
 import type {
   AccountPullRequestDetail,
   PullRequestDetail,
@@ -135,7 +135,7 @@ export function resolveMergeBlock(detail: MergeRequirementDetail): MergeBlockSta
   if (detail.isDraft) {
     return { kind: 'draft', reasonKey: 'pr.merge.blocked_draft', bypassable: false }
   }
-  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') {
+  if (hasMergeConflicts(detail)) {
     return { kind: 'conflicts', reasonKey: 'pr.merge.blocked_conflicts', bypassable: false }
   }
   if (detail.mergeStateStatus === 'BLOCKED') {
@@ -183,7 +183,7 @@ export function resolvePrimaryAction(
   if (detail.state === 'CLOSED') return 'closed'
   if (detail.isDraft) return 'ready'
   if (detail.autoMerge) return 'auto-merge-armed'
-  if (detail.mergeable === 'CONFLICTING' || detail.mergeStateStatus === 'DIRTY') return 'conflicts'
+  if (hasMergeConflicts(detail)) return 'conflicts'
   const checksRunning = detail.checksSummary
     ? detail.checksSummary.pending > 0 || detail.checksSummary.state === 'PENDING'
     : detail.checks.some((check) => check.normalizedState === 'PENDING')

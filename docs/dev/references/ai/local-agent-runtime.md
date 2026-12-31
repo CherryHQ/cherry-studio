@@ -42,6 +42,7 @@ sources:
   - src/main/ai/mcp/gateway
   - src/main/ai/runtime/LocalSessionCapabilityHost.ts
   - src/main/ai/runtime/localAgentSkillMount.ts
+  - src/main/ai/runtime/stdioHttpMcpShim.ts
   - packages/agent-runtime/src/fallbackSystemPrompt.ts
   - packages/agent-runtime/src/mcpEndpoint.ts
   - packages/agent-runtime/src/skillMount.ts
@@ -232,21 +233,38 @@ while retaining CLI installations and per-Agent skill choices.
   docs, accepts only matching `mcp-session` scoped tokens, and operates independently of
   `feature.api_gateway.enabled`. When a session has no active Cherry capabilities, no listener or
   lease is created.
-- `SessionMcpGateway` composes up to five providers (`BuiltinDomainProvider`, `AutomationProvider`,
-  `RedactionProvider` on non-headless ACP sessions, `ExternalMcpProvider`, `SkillsProvider`), enforces a dynamic
+- `SessionMcpGateway` composes up to six providers (`BuiltinDomainProvider`, `AutomationProvider`,
+  `RedactionProvider` on non-headless ACP sessions, `ExternalMcpProvider`, `RemoteMcpSkillsProvider`
+  exposing `list_mcp_skills` / `load_mcp_skill` / `read_mcp_skill_file` on demand when attached
+  external MCP servers publish enabled skills, and `SkillsProvider`), enforces a dynamic
   wire tool name budget (`<= 44` chars on `cherry_studio`, tightened automatically under longer ACP
   `unique-session-mcp` suffixes so `mcp__<wireServerName>__<wireName>` stays `<= 64` chars) with
-  SHA-256 truncation and O(1) reverse display lookup, and runs a single unified `tools/call`
-  approval gate (Plan, headless, live `disabledTools`, manual approval).
+  SHA-256 truncation and O(1) reverse display lookup, aggregates provider `instructions` into the
+  outer `initialize.instructions` (250 chars/section, 2,000 chars total), forwards `onProgress`
+  through a unified `GatewayCallWaitTimer` (50s idle / progress reset / 10m hard ceiling), and runs
+  a single unified `tools/call` approval gate (Plan, headless, live `disabledTools`, manual approval
+  using resolved display names). On-demand runtimes (Codex, ACP, Cursor, and Claude Code
+  when effective `ENABLE_TOOL_SEARCH` disables native tool search) automatically fold catalogs
+  above 10 tools behind `tool_search` and `tool_invoke` (keeping core tools flagged with
+  `_meta['anthropic/alwaysLoad']` and `_meta['antigravity/alwaysLoad']` inline) so catalog churn
+  preserves prompt prefixes and Codex `approvedTools`; `tool_invoke` re-enters the same approval
+  gate. `SessionMcpGateway` also forwards bidirectional `elicitation/create` prompts (pausing the
+  call idle wait timer while waiting for user input) and modern `input_required` continuations
+  with `[<serverName>] ` prefixes.
   `unwrapCherryGatewayToolName` restores canonical `mcp__<domain>__<tool>` identities (mapping
   `redaction` to `app` and supporting `mcp__`, dot, and colon variants) for stored `disabledTools`
-  rules and built-in UI cards. Codex receives `approvedTools` from the active lease; ACP
+  rules and built-in UI cards, with `projectBuiltinToolCall` falling back to
+  `resolveToolDisplayInfo` for truncated external or suffixed built-in wire names. Codex receives
+  `approvedTools` from the active lease and triggers `'rebuild'` in flat mode if SSE hot-reload
+  introduces a wire tool absent from its startup `approvedTools` set; ACP
   auto-delegation (`isCherryGatewayWireTool` delegating to `@cherrystudio/agent-runtime`) allows
   only `kind === 'other'` tools carrying an explicit prefix for that session's
   `gatewayWireServerName`.
-- When an ACP harness lacks HTTP MCP support, `stdioHttpMcpShim.ts` bridges stdio to HTTP, opens a
-  `GET` SSE stream after `initialize` to forward `notifications/tools/list_changed`, reconnects with
-  backoff while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
+- When an ACP harness lacks HTTP MCP support or Codex runs behind a SOCKS/bare `ALL_PROXY` proxy,
+  `stdioHttpMcpShim.ts` bridges stdio to HTTP, disables `NODE_USE_ENV_PROXY`, opens a `GET` SSE
+  stream after `initialize` to forward `notifications/tools/list_changed`, tracks `Last-Event-ID`
+  (emitting a self-healing `notifications/tools/list_changed` on reconnect), backs off on transient
+  drops while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
 - Per-agent `browserControl` (`inherit`, `readonly`, or `disabled`, defaulting to `disabled` for
   custom ACP) and session mode (`plan` / `readOnly`) enforce read-only or disabled isolation via
   `isHostBrowserControlAllowed` and `isHostBrowserControlReadOnly`. Headless scheduled tasks omit
@@ -274,22 +292,24 @@ while retaining CLI installations and per-Agent skill choices.
   entirely via `supportsSessionMcp: false`, and bundled `pi-acp@0.0.34` cannot invoke gateway
   skill tools until upstream MCP registration lands).
 - `reconcile()` splits `launchProfileSignature` (`instructions`, `memoryOverride`, `env_vars`,
-  `language`, `SOUL.md`/`USER.md` async stat), `gatewayCapabilitySignature` (persistent
+  `language`), `gatewayCapabilitySignature` (persistent
   `agent.knowledgeBaseIds`, active `mcps`), and `skillSignature` (enabled Skill IDs).
-  `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections are excluded from all
-  three restart signatures (`memory/FACT.md` and `disabledTools` trigger zero restarts). Ephemeral
+  `SOUL.md`, `USER.md`, `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections
+  are excluded from all three restart signatures (`SOUL.md`, `USER.md`, `memory/FACT.md`, and
+  `disabledTools` trigger zero restarts). Ephemeral
   turn-level KB selections update the live gateway in place via
   `LocalSessionCapabilityHost.syncSelectedKnowledgeBaseIds` when a gateway is already mounted and
   `kb_*` tools are already advertised or hot-reloadable over SSE, but still return `'rebuild'`
   when KB access requires acquiring a missing gateway (on a `supportsSessionMcp` runtime) or
   exposing previously unadvertised `kb_*` tools without an active SSE subscriber.
   `gatewayCapabilitySignature` changes push `notifications/tools/list_changed` when an active
-  gateway has an open `GET` SSE subscriber, and fall back conservatively to `'rebuild'` otherwise.
-  `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes only when a skill bridge
-  is already mounted (`hasSkillBridge`, i.e., skills were attached at connect time) and an active
-  gateway SSE subscriber exists; first skill attach (`0 -> >=1` without an existing skill bridge),
-  missing SSE subscribers, and `native-plugin` runtimes (Claude Code `--plugin-dir`) return
-  `'rebuild'`.
+  gateway has an open `GET` SSE or modern `POST subscriptions/listen` subscriber (and the
+  deterministic catalog digest changed), and fall back conservatively to `'rebuild'` otherwise.
+  `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes (including `0 -> >=1` and
+  `>=1 -> 0` transitions) when `hasSkillBridge` is enabled and an active gateway SSE subscriber
+  exists; dynamic `<attached_skills>` appendices are injected per turn with persisted
+  `injectedSkillsHash` deduplication rather than baked into `systemPrompt`. Missing SSE subscribers
+  and `native-plugin` runtimes (Claude Code `--plugin-dir`) return `'rebuild'`.
 - `LocalAgentMcpBridgeService` is retired and removed; all session-scoped MCP capabilities flow
   through `ApiGatewayService` and `SessionMcpGateway`.
 

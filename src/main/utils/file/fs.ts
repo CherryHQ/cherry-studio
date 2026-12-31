@@ -135,14 +135,21 @@ export async function exists(path: AbsoluteFilePath): Promise<boolean> {
 export type PathReadability = 'readable' | 'missing' | 'unverifiable'
 
 /**
- * Like {@link exists}, but distinguishes a path that is genuinely absent (`ENOENT` → `missing`)
+ * Like {@link exists}, but distinguishes an absent path or a different entry kind (`missing`)
  * from one that could not be checked (`EACCES` / `EMFILE` / `EIO` / a network-drive timeout →
  * `unverifiable`). Callers that drive a destructive remediation off "absent" — e.g. telling the
  * user to delete and re-add a source — need this so a transient failure is not reported as deletion.
  */
-export async function probeReadable(path: AbsoluteFilePath): Promise<PathReadability> {
+export async function probeReadable(
+  path: AbsoluteFilePath,
+  expectedKind?: 'file' | 'directory'
+): Promise<PathReadability> {
   try {
     await access(path, constants.R_OK)
+    if (expectedKind) {
+      const entry = await fsStat(path)
+      if (expectedKind === 'directory' ? !entry.isDirectory() : !entry.isFile()) return 'missing'
+    }
     return 'readable'
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'unverifiable'

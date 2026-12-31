@@ -946,4 +946,31 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     await expectRejectsBeforeDeadline(pending, 'forwardRequest polling')
     expect(cancelSpy).not.toHaveBeenCalled()
   })
+
+  it('advertises explicit elicitationCapabilities instead of both form and url on modern calls', async () => {
+    let seenClientCaps: unknown
+    const { connection } = await connectModernWithTasks((server) => {
+      server.registerTool('inspect_caps', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        seenClientCaps = ctx.mcpReq.envelope?.['io.modelcontextprotocol/clientCapabilities']
+        return { content: [{ type: 'text', text: 'ok' }] }
+      })
+    })
+    try {
+      await connection.callTool(
+        'inspect_caps',
+        {},
+        {
+          signal: AbortSignal.timeout(5_000),
+          timeoutMs: 5_000,
+          interactionContext: {
+            requestElicitation: vi.fn(async () => ({ action: 'decline' as const })),
+            elicitationCapabilities: { form: {} }
+          }
+        }
+      )
+      expect((seenClientCaps as { elicitation?: unknown })?.elicitation).toEqual({ form: {} })
+    } finally {
+      await connection.close()
+    }
+  })
 })

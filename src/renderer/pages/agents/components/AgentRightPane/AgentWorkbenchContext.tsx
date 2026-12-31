@@ -41,6 +41,7 @@ import {
   type AgentBrowserResource,
   agentBrowserRuntimeService as browserRuntime
 } from '@renderer/services/AgentBrowserRuntimeService'
+import type { AgentRightPanelTabStore } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   AGENT_WORKBENCH_TAB_GROUPS_EMPTY_KEY,
@@ -112,6 +113,7 @@ export type WorkbenchActiveHint = 'launcher' | 'terminal-dock' | null
 export interface WorkbenchPluginCapabilityMeta extends Readonly<RightPanelInstance> {
   readonly pluginId: string
   readonly titleKey?: string
+  readonly tab?: AgentRightPanelTabStore
 }
 
 function PluginIconErrorFallback() {
@@ -202,6 +204,7 @@ export type WorkbenchOpenTab =
       readonly id: string
       readonly pluginId: string
       readonly label: string
+      readonly tab?: AgentRightPanelTabStore
       readonly canMaximize: boolean
     }
 
@@ -975,6 +978,7 @@ export function AgentWorkbenchProvider({
         whenHidden: cap.whenHidden,
         pluginId: cap.pluginId,
         label,
+        tab: cap.tab,
         canMaximize: cap.canMaximize ?? true
       })
     }
