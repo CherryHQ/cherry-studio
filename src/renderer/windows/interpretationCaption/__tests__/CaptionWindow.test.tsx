@@ -177,7 +177,8 @@ describe('CaptionWindow', () => {
       ['stopping', {}, 'Finishing the last sentence…'],
       ['paused', { reason: 'user' }, 'Paused'],
       ['paused', { reason: 'screen-locked' }, 'Paused because the screen was locked'],
-      ['paused', { reason: 'system-sleep' }, 'Paused because the computer went to sleep']
+      ['paused', { reason: 'system-sleep' }, 'Paused because the computer went to sleep'],
+      ['paused', { reason: 'microphone-unavailable' }, 'Paused because the microphone is unavailable']
     ] as const)('says what happens while %s %o', async (phase, state, text) => {
       await open(snapshot(phase, { state }))
       expect(status()).toBe(text)
@@ -212,6 +213,23 @@ describe('CaptionWindow', () => {
       expect(status()).toBe(text)
       await act(() => vi.advanceTimersByTimeAsync(6_100))
       expect(status()).toBe('')
+    })
+
+    it('tells for a while how much is missing after lost microphone audio', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 4_200, reason: 'audio-lost' } })
+      expect(status()).toBe('The microphone cut out. 3 s have no captions.')
+      await act(() => vi.advanceTimersByTimeAsync(6_100))
+      expect(status()).toBe('')
+    })
+
+    it('offers system settings when microphone permission is denied', async () => {
+      await open(snapshot('failed', { state: { reason: 'microphone_permission' } }))
+      expect(screen.getByRole('alert')).toHaveTextContent('Microphone permission is required for live interpretation.')
+      await userEvent.click(screen.getByRole('button', { name: 'Open system settings' }))
+      expect(captionIpc.requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Start again' })).toBeVisible()
     })
 
     it('continues a paused session', async () => {

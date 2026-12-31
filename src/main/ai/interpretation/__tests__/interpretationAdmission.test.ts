@@ -175,4 +175,72 @@ describe('interpretation, dictation and read-aloud exclude each other', () => {
     await finish()
     await expect(dictate()).resolves.toMatchObject({ phase: 'recording' })
   })
+
+  it('grants microphone access only to the named window while audio is reserved', async () => {
+    const callbacks = {
+      request: undefined as
+        | ((
+            wc: unknown,
+            permission: string,
+            cb: (allowed: boolean) => void,
+            details: { isMainFrame: boolean; requestingUrl: string; mediaTypes: string[] }
+          ) => void)
+        | undefined
+    }
+    vi.mocked(session.defaultSession.setPermissionRequestHandler).mockImplementation((handler) => {
+      callbacks.request = handler as typeof callbacks.request
+    })
+    await voice._doStop()
+    await voice._doInit()
+    const captionWebContents = Object.assign(new EventEmitter(), {
+      id: 2,
+      isDestroyed: () => false
+    }) as unknown as VoiceOwner['webContents']
+    const captionId = randomUUID()
+    installRuntime({
+      VoiceSessionService: () => voice,
+      UtilityProcessManager: () => ({ register: vi.fn() }),
+      IpcApiService: () => ({ broadcast: vi.fn(), broadcastToType: vi.fn(), send }),
+      WindowManager: () => ({
+        getWindow: (id: string) =>
+          id === captionId
+            ? { webContents: captionWebContents, isDestroyed: () => false }
+            : { webContents: owner.webContents, isDestroyed: () => false },
+        getWindowType: (id: string) => (id === captionId ? WindowType.InterpretationCaption : WindowType.Main),
+        getWindowIdByWebContents: (wc: unknown) => (wc === captionWebContents ? captionId : owner.windowId)
+      })
+    })
+    const trustedUrl = new URL(`file://${path.join(scratch, 'renderer', 'index.html')}`).href
+    const ask = (wc: unknown) => {
+      let allowed = false
+      callbacks.request?.(wc, 'media', (value) => (allowed = value), {
+        isMainFrame: true,
+        requestingUrl: trustedUrl,
+        mediaTypes: ['audio']
+      })
+      return allowed
+    }
+
+    expect(() => voice.grantReservedMicrophone(captionWebContents as never)).toThrow('invalid_request')
+    const reservation = await voice.reserveAudio()
+    expect(ask(captionWebContents)).toBe(false)
+    expect(ask(owner.webContents)).toBe(false)
+
+    const grant = voice.grantReservedMicrophone(captionWebContents as never)
+    expect(ask(captionWebContents)).toBe(true)
+    expect(ask(owner.webContents)).toBe(false)
+
+    grant.dispose()
+    expect(ask(captionWebContents)).toBe(false)
+
+    voice.grantReservedMicrophone(captionWebContents as never)
+    expect(ask(captionWebContents)).toBe(true)
+    reservation.dispose()
+    expect(ask(captionWebContents)).toBe(false)
+
+    // A new reservation must not inherit a microphone grant leaked from the previous one.
+    const nextReservation = await voice.reserveAudio()
+    expect(ask(captionWebContents)).toBe(false)
+    nextReservation.dispose()
+  })
 })

@@ -144,6 +144,9 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
               const input = { engineId: state.engine.id, directions: [...state.directions] }
               void ipcApi.request('ai.interpretation.session.start', input).catch(refuse)
             }}
+            onOpenMicrophoneSettings={() =>
+              void ipcApi.request('ai.interpretation.microphone.open_settings').catch(ignore)
+            }
             onClose={() => void ipcApi.request('window.close')}
           />
         ) : (

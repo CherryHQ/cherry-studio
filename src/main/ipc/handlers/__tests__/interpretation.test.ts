@@ -5,33 +5,77 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { InterpretationRuntimeError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import { IpcRouter } from '@main/ipc/IpcRouter'
-import { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
+import { CAPTURE_CHUNK_FRAMES, interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
 
 import { interpretationHandlers } from '../interpretation'
 
 describe('interpretation routes', () => {
-  const service = { start: vi.fn(), stop: vi.fn() }
+  const sessionService = { start: vi.fn(), stop: vi.fn() }
+  const micService = {
+    getState: vi.fn(),
+    openSettings: vi.fn(),
+    attach: vi.fn(),
+    report: vi.fn(),
+    write: vi.fn()
+  }
   const router = new IpcRouter(interpretationRequestSchemas, interpretationHandlers)
   const input = { engineId: 'engine', directions: [{ source: 'en', target: 'zh' }] }
 
   beforeEach(() => {
-    vi.mocked(application.get).mockReturnValue(service as never)
+    vi.mocked(application.get).mockImplementation(((name: string) =>
+      name === 'InterpretationMicrophoneService' ? micService : sessionService) as typeof application.get)
+    micService.getState.mockReset()
+    micService.openSettings.mockReset()
+    micService.attach.mockReset()
+    micService.report.mockReset()
+    micService.write.mockReset()
   })
 
   it('tells the caller why a session was not admitted', async () => {
-    service.start.mockRejectedValue(new InterpretationRuntimeError('model_required'))
+    sessionService.start.mockRejectedValue(new InterpretationRuntimeError('model_required'))
     await expect(
       router.dispatch('ai.interpretation.session.start', input, { senderId: 'window' })
     ).rejects.toMatchObject({ code: 'INTERPRETATION_MODEL_REQUIRED', data: { reason: 'model_required' } })
   })
 
   it('does not pass on the text of an unexpected error', async () => {
-    service.stop.mockRejectedValue(new Error('private detail'))
+    sessionService.stop.mockRejectedValue(new Error('private detail'))
     const failure = router.dispatch(
       'ai.interpretation.session.stop',
       { sessionId: randomUUID() },
       { senderId: 'window' }
     )
     await expect(failure).rejects.toMatchObject({ code: 'INTERPRETATION_ENGINE_FAILED', message: 'engine_failed' })
+  })
+
+  it('dispatches microphone and capture routes to InterpretationMicrophoneService', async () => {
+    const captureId = randomUUID()
+    micService.getState.mockReturnValue({ permission: 'granted', capture: 'off' })
+    micService.attach.mockReturnValue({ captureId, deviceId: null })
+    micService.write.mockReturnValue(true)
+
+    await expect(
+      router.dispatch('ai.interpretation.microphone.get_state', undefined, { senderId: 'window' })
+    ).resolves.toEqual({ permission: 'granted', capture: 'off' })
+    await expect(
+      router.dispatch('ai.interpretation.capture.attach', undefined, { senderId: 'caption' })
+    ).resolves.toEqual({ captureId, deviceId: null })
+    await router.dispatch(
+      'ai.interpretation.capture.report',
+      { captureId, event: { type: 'opened', device: 'Built-in' } },
+      { senderId: 'caption' }
+    )
+    await expect(
+      router.dispatch(
+        'ai.interpretation.capture.write',
+        { captureId, startFrame: 0, samples: new Float32Array(CAPTURE_CHUNK_FRAMES) },
+        { senderId: 'caption' }
+      )
+    ).resolves.toBe(true)
+
+    micService.openSettings.mockRejectedValue(new InterpretationRuntimeError('unsupported'))
+    await expect(
+      router.dispatch('ai.interpretation.microphone.open_settings', undefined, { senderId: 'window' })
+    ).rejects.toMatchObject({ code: 'INTERPRETATION_UNSUPPORTED', data: { reason: 'unsupported' } })
   })
 })

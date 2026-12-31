@@ -2130,6 +2130,27 @@
       "defaultValue": "hy-mt3-1.8b-q4_k_m",
       "status": "classified",
       "description": "Translation model of the local interpretation engine. It stays when the model is deleted"
+    },
+    {
+      "targetKey": "feature.interpretation.microphone.auto_gain",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Raises quiet speech during live interpretation"
+    },
+    {
+      "targetKey": "feature.interpretation.microphone.device_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Microphone for live interpretation; null follows the system default"
+    },
+    {
+      "targetKey": "feature.interpretation.microphone.sensitivity",
+      "type": "PreferenceTypes.InterpretationMicrophoneSensitivity",
+      "defaultValue": "sensitive",
+      "status": "classified",
+      "description": "How easily a sound counts as speech during live interpretation"
     }
   ]
 }

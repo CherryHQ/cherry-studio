@@ -67,20 +67,36 @@ session has ended. Nothing is stored: the next session replaces it.
 
 ## Supply audio
 
-Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and
-`reportListening(sessionId, state)` with voice detection results. No IPC route exposes them yet;
-the capture layer adds its own.
+`InterpretationMicrophoneService` owns live microphone capture for every session. It coordinates with the
+caption window (`useInterpretationCapture` and `InterpretationCapture`), which runs an unlimited-duration
+16 kHz mono AudioWorklet and drops chunks beyond ten seconds of unacknowledged audio while keeping frame
+counters moving so lost audio is reported as an `audio-lost` gap.
 
-- Start capturing when the phase becomes `running`, and stop when it becomes `paused`, `stopping`, `stopped` or
-  `failed`. Carry on through `reconnecting` and `switching`. Audio sent in any other phase is ignored, and
-  `writeAudio` returns false.
-- While an engine restarts to change direction, `writeAudio` also returns false. The service records that audio as
-  a gap, so do not send it again.
-- `startFrame` counts captured frames. It continues where it stopped after a pause, because
-  `startFrame / 16` is the session time that captions refer to.
-- Send continuous audio, silence included. A cloud engine expects it, and the local engine ends a sentence
-  wherever frames are missing.
-- `VoiceSessionService` grants the microphone only to a dictation today.
+- The microphone is open only while the phase is `running`, `reconnecting`, or `switching` **and** the clock from
+  `getClock(sessionId)` runs. A paused session that changes direction is `switching` with a stopped clock, and a
+  locked screen during a change reports `switching` again with a stopped clock.
+- While an engine restarts to change direction, `writeAudio` returns false and records that audio as a gap, so do
+  not send it again.
+- `startFrame` counts captured frames on the main-process `CaptureTimeline`, continuing monotonically after
+  pauses and device replacements because `startFrame / 16` is the session time that captions refer to.
+- Preferences: `feature.interpretation.microphone.device_id` (`null` follows the system default) and
+  `feature.interpretation.microphone.auto_gain` (`true` by default). Both apply to a running session.
+- Automatic gain (`AutomaticGain`) runs causally in the main process with browser AGC, noise suppression, and
+  echo cancellation disabled.
+- Routes and events: `ai.interpretation.microphone.get_state`, `open_settings`, `state_changed`, `level`
+  (pre-gain, 0–1), and caption-window-only `ai.interpretation.capture.attach`, `report`, `write`, `requested`.
+- `VoiceSessionService.grantReservedMicrophone(webContents)` authorizes only the caption window while audio is
+  reserved for interpretation; dictation's lease rules and `PcmCapture` stay unchanged.
+- `reportGap` and `getClock` also accept the session that ended last, so audio that never arrived before a stop or
+  a failure is still reported.
+- `InterpretationSpeechDetectionService` connects the shared voice activity detector with `connectSpeechDetector` for
+  the length of a session. It gets the same chunks as the engine, in session frames, and only listens along. The
+  `listening` state comes from its `reading.speaking` and the level before gain. When it cannot be loaded or throws,
+  the session goes on without a `listening` state.
+- `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
+  values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
+- Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
+  The local engine ends a sentence wherever frames are missing.
 
 ## React in the main process
 
@@ -130,8 +146,8 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 
 Development builds register `scripted-local` (corrections, changes of speaker, silence, noise, no
 signal; changes direction in place), `scripted-cloud` (adds a connection gap; restarts to change direction) and
-`scripted-failure`. They ignore audio and
-repeat until stopped. A production build drops the module because it is imported behind
+`scripted-failure`. They repeat until stopped and never open the microphone, because they set
+`usesMicrophone: false`. An engine without that flag always gets the microphone. A production build drops the module because it is imported behind
 `import.meta.env.DEV`. From the DevTools console of a development window:
 
 ```js
