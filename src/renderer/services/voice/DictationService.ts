@@ -19,7 +19,13 @@ import {
   type VoiceOperation,
   type StreamingTranscription
 } from './VoiceService'
-import { voiceTargetManager, type CapturedVoiceTarget, type VoiceTargetInsertResult } from './VoiceTargetManager'
+import {
+  voiceTargetManager,
+  type CapturedVoiceTarget,
+  type VoiceTargetInsertResult,
+  type VoiceTargetPreviewResult,
+  type VoiceTranscriptPreview
+} from './VoiceTargetManager'
 
 const RECORDING_MIME_TYPE = 'audio/webm;codecs=opus'
 const MAX_RECORDING_DURATION_MS = 300_000
@@ -41,6 +47,13 @@ export type DictationErrorCategory =
   | 'clipboard_failed'
   | 'preparation_failed'
 
+/** Failures before anything was recorded that starting again can clear. */
+export const DICTATION_RESTART_ERRORS: ReadonlySet<DictationErrorCategory> = new Set([
+  'asset_required',
+  'locale_limit_reached',
+  'preparation_failed'
+])
+
 export interface DictationSnapshot {
   readonly phase: DictationPhase
   readonly elapsedMs: number
@@ -51,6 +64,8 @@ export interface DictationSnapshot {
   readonly error?: DictationErrorCategory
   readonly analyser?: AnalyserNode
   readonly transcript?: TranscriptRevision
+  /** The dictation target is displaying `transcript` itself, so other surfaces need not repeat it. */
+  readonly transcriptInTarget?: true
 }
 
 export interface DictationRun {
@@ -94,6 +109,7 @@ interface DictationVoiceService {
 interface DictationTargetManager {
   captureCurrent(): CapturedVoiceTarget | null
   insert(binding: CapturedVoiceTarget, text: string): VoiceTargetInsertResult
+  preview(binding: CapturedVoiceTarget, preview: VoiceTranscriptPreview | null): VoiceTargetPreviewResult
   insertIntoCurrent(text: string, intent: 'user_recovery'): VoiceTargetInsertResult
 }
 
@@ -138,6 +154,8 @@ interface ActiveDictation {
   pcm?: Pick<PcmCapture, 'start' | 'stop' | 'cancel'> & { readonly analyser?: AnalyserNode }
   streaming?: StreamingTranscription
   transcript?: TranscriptRevision
+  previewShown?: boolean
+  previewUsed?: true
   capture?: Promise<MediaStream>
   stream?: MediaStream
   spectrum?: AudioSpectrum
@@ -533,6 +551,7 @@ export class DictationService {
         (update) => {
           if (!this.isCurrent(active) || update.revision <= (active.transcript?.revision ?? -1)) return
           active.transcript = update
+          this.showPreview(active, update)
           this.publish(this.snapshot.phase, this.elapsed(active))
         }
       )
@@ -655,6 +674,7 @@ export class DictationService {
 
   private async complete(active: ActiveDictation, text: string): Promise<void> {
     let inserted: VoiceTargetInsertResult = 'unavailable'
+    this.clearPreview(active)
     try {
       if (active.target) inserted = this.targets.insert(active.target, text)
     } catch {
@@ -730,6 +750,7 @@ export class DictationService {
     { abandonPendingCapture = false }: { abandonPendingCapture?: boolean } = {}
   ): Promise<DictationErrorCategory | undefined> {
     this.clearTimers(active)
+    this.clearPreview(active)
     this.stopRecorder(active)
     this.stopActiveTracks(active)
     const pcmCleanup = active.pcm?.cancel()
@@ -769,6 +790,30 @@ export class DictationService {
       return await this.voice.createRecording({ sessionId: active.sessionId, audio, durationMs })
     } finally {
       this.clearRecordingData(active)
+    }
+  }
+
+  private showPreview(active: ActiveDictation, update: TranscriptRevision): void {
+    active.previewShown = false
+    if (!active.target) return
+    try {
+      const { text, provisionalStart } = update
+      active.previewShown = this.targets.preview(active.target, { text, provisionalStart }) === 'shown'
+    } catch {
+      active.previewShown = false
+    }
+    if (active.previewShown) active.previewUsed = true
+  }
+
+  /** A preview is never a result: completion, cancellation and failure all remove it. */
+  private clearPreview(active: ActiveDictation): void {
+    active.previewShown = false
+    if (!active.previewUsed || !active.target) return
+    active.previewUsed = undefined
+    try {
+      this.targets.preview(active.target, null)
+    } catch {
+      // The target is gone, and its preview with it.
     }
   }
 
@@ -914,7 +959,11 @@ export class DictationService {
           analyser: this.active.pcm?.analyser ?? this.active.spectrum?.analyser
         }),
       ...(['recording', 'stopping', 'transcribing'].includes(phase) &&
-        this.active?.transcript && { transcript: this.active.transcript }),
+        // An empty revision withdraws words the recogniser no longer stands by.
+        this.active?.transcript?.text && {
+          transcript: this.active.transcript,
+          ...(this.active.previewShown && { transcriptInTarget: true as const })
+        }),
       ...(phase === 'starting' && this.preparation && { preparing: true as const }),
       ...(retryAvailable && { retryAvailable }),
       ...(error && { error })

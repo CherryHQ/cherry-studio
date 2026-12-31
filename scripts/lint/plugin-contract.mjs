@@ -130,6 +130,8 @@ export const overrides = [
       'src/shared/**/*.{ts,tsx}',
       'src/{main,renderer}/services/plugins/**/*.{ts,tsx}',
       'src/renderer/components/plugins/**/*.{ts,tsx}',
+      'src/renderer/hooks/plugins/**/*.{ts,tsx}',
+      'src/renderer/utils/{pluginUi,agentPluginSlots}.ts',
       'src/main/{ai,features,services}/**/*PluginApi.ts',
       'packages/plugin-sdk/src/**/*.{ts,tsx}',
       'plugins/*/src/**/*.{ts,tsx}'
@@ -158,8 +160,6 @@ export default {
         const file = path.relative(root, context.filename).split(path.sep).join('/')
         const api = file.startsWith('packages/plugin-sdk/src/api/')
         const sdk = file.startsWith('packages/plugin-sdk/src/')
-        const isPublicSdkUiEntry =
-          file === 'packages/plugin-sdk/src/ui/index.ts' || file === 'packages/plugin-sdk/src/ui/agent/index.ts'
         const isPluginSource = /^plugins\/[^/]+\/src\//.test(file)
         function isExportedDecl(node) {
           return (
@@ -172,16 +172,16 @@ export default {
           if (retiredEscapeHatches.has(name)) {
             context.report({
               node,
-              message: `Do not reference retired plugin host escape hatch \`${name}\`; use scoped @cherrystudio/plugin-sdk/ui capability hooks.`
+              message: `Do not reference retired plugin host escape hatch \`${name}\`. Use scoped plugin APIs.`
             })
           }
         }
         function checkHostOnlySymbol(node, name, exported) {
           if (!name || !hostOnlySdkSymbols.has(name)) return
-          if (isPublicSdkUiEntry && exported) {
+          if (sdk && exported) {
             context.report({
               node,
-              message: `Do not export host-assembly symbol \`${name}\` from plugin-sdk/ui; expose it only from @cherrystudio/plugin-sdk/host.`
+              message: `Do not export host-assembly symbol \`${name}\` from the SDK. Keep it in the renderer.`
             })
           }
         }
@@ -323,12 +323,12 @@ export default {
             outside ||
             /^@(?:renderer|main|shared|preload|application|data|cherrystudio\/protocol)(?:\/|$)/.test(spec) ||
             /^@pierre\/diffs(?:\/|$)/.test(spec) ||
-            /^@cherrystudio\/plugin-sdk\/host(?:\/|$)/.test(spec) ||
+            /^@cherrystudio\/plugin-sdk\/(?:host|ui)(?:\/|$)/.test(spec) ||
             /^@cherrystudio\/plugin-(?!sdk(?:\/|$))[^/]+(?!(?:\/contract)?$)(?:\/.*)?$/.test(spec)
           ) {
             context.report({
               node: source,
-              message: 'Use public plugin contracts or the host DiffView. Do not reach into other implementations.'
+              message: 'Use public plugin contracts. Host renderer modules and sibling implementations are private.'
             })
           }
         }

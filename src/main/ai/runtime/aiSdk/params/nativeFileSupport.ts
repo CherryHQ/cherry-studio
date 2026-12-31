@@ -30,12 +30,14 @@ export interface NativeFileSupport {
   readonly pdf: boolean
   readonly audio: boolean
   readonly video: boolean
+  /** Explicitly verified converter support for assistant-role audio replay. */
+  readonly assistantAudio?: true
   readonly audioInputPolicy?: 'openai-responses' | 'openai-chat'
 }
 
 /** Native file parts left in the primary request and reused unchanged on retry. */
 export interface RequiredNativeFileSupport extends NativeFileSupport {
-  readonly audioMediaTypes?: string[]
+  readonly audioInputs?: { mediaType: string; encodedBytes: number; role: 'user' | 'assistant' }[]
 }
 
 /** Resolved request routing needed to identify the actual AI SDK converter. */
@@ -182,6 +184,10 @@ export function resolveNativeFileSupport(
   return {
     ...(openaiMedia || aihubmixAudio ? { audioInputPolicy: 'openai-responses' as const } : {}),
     ...(usesOpenAIChatAudio(model, provider, routing) ? { audioInputPolicy: 'openai-chat' as const } : {}),
+    ...(routing.endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT &&
+    (routing.runtimeProviderId === 'google' || routing.runtimeProviderId === 'google-vertex')
+      ? { assistantAudio: true as const }
+      : {}),
     image: isVisionModel(model),
     pdf: supportsNativePdf(provider, model, routing.aiSdkProviderId),
     audio: mediaSupport.audio && isAudioModel(model),

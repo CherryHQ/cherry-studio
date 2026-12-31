@@ -96,9 +96,9 @@ QuickJS adds a second engine, explicit API injection and resource controls. Thos
 
 ### Admit the code separately
 
-The [official extension](../../../../src/main/features/plugins/package/official/contracts.ts) requires a server. An optional Worker requires `ui.worker` in `hostAccess`. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../src/main/features/plugins/package/official/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
+The [official extension](../../../../packages/agent-plugin-format/src/extension.ts) requires a server. An optional Worker requires `ui.worker` in `hostAccess`. Its `workers` object declares protocol 1 and the ID and fixed module path for each summary or dynamic header. [Archive validation](../../../../packages/agent-plugin-format/src/archive.ts) rejects missing, oversized, undeclared or importing entries. A module may contain up to 512 KiB. The host keeps [Electron worker Node integration](https://www.electronjs.org/docs/latest/tutorial/multithreading) off and leaves CSP and preload unchanged.
 
-The manifest, archive, capability digest and window messages share the [protocol 1 slot definitions](../../../../src/shared/utils/pluginWorkerSlots.ts). The digest encodes contribution IDs in protocol order regardless of manifest field order. Offline validation runs no plugin code. The server registers contributions during `setup(ctx)`.
+The manifest, archive, capability digest and window messages share the [protocol 1 slot definitions](../../../../packages/agent-plugin-format/src/workerSlots.ts). The digest encodes contribution IDs in protocol order regardless of manifest field order. Offline validation runs no plugin code. The server registers contributions during `setup(ctx)`.
 
 The [loader](../../../../src/main/features/plugins/package/official/runtime.ts) keeps verified Worker code private until the user allows `ui.worker` and a signed decision matches the catalog sequence, plugin ID, version and SHA-512 integrity. A server cannot grant itself access. The publication checks contribution IDs, filters display props by slot and requires a matching fallback. A fixed `header.route` cannot claim a Worker.
 
@@ -114,7 +114,7 @@ The server produces both fallback and display props from one set of facts. Only 
 
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 
-The [GitHub build](../../../../plugins/github/build.mjs) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
+The [GitHub build](../../../../plugins/github/vite.config.ts) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.
 
 ## Consequences
 

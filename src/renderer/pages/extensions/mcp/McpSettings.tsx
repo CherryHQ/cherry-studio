@@ -5,6 +5,13 @@ import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import type {
+  McpServerType,
+  McpPrompt,
+  McpResource,
+  McpResourceTemplate,
+  McpTool
+} from '@cherrystudio/protocol/domain/mcp'
 import {
   Alert,
   Button,
@@ -49,8 +56,7 @@ import { cn } from '@renderer/utils/style'
 import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpResourceTemplate, McpTool } from '@shared/types/mcp'
+import type { McpServer } from '@shared/data/types/mcpServer'
 import { isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
 import { encodeVaultSecretKey } from '@shared/utils/vault'
 
@@ -833,7 +839,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   options={tabs.map((tab) => ({ value: tab.key, label: tab.label }))}
                   onValueChange={setActiveTab}
                   size="sm"
-                  className="min-w-0 max-w-full overflow-x-auto border-0 bg-muted/60"
+                  className="max-w-full min-w-0 overflow-x-auto border-0 bg-muted/60"
                   aria-label={t('settings.mcp.title')}
                 />
                 {activeTabValue === 'tools' && tools.length > 0 && (
@@ -929,7 +935,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             </div>
           </ScrollArea>
           {activeTabValue === 'settings' && (
-            <div className="flex min-h-14 shrink-0 items-center border-border-subtle border-t px-6">
+            <div className="flex min-h-14 shrink-0 items-center border-t border-border-subtle px-6">
               <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
                 {isPluginManaged ? (
                   <Button size="sm" variant="ghost" onClick={handleManagePlugin}>
@@ -940,7 +946,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     size="sm"
                     variant="ghost"
                     onClick={() => void onDeleteMcpServer()}
-                    className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
+                    className="-mt-1 -ml-2 rounded-full text-destructive opacity-60 hover:!bg-destructive hover:!text-destructive-foreground hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
                     <DeleteIcon size={14} className="lucide-custom" />
                     {t('common.delete')}
                   </Button>
@@ -988,7 +994,7 @@ const McpFormSection = ({ className, ...props }: React.ComponentPropsWithoutRef<
 )
 
 const VersionText = ({ className, ...props }: React.ComponentProps<'span'>) => (
-  <span className={cn('shrink-0 text-[11px] text-muted-foreground leading-4', className)} {...props} />
+  <span className={cn('shrink-0 text-[11px] leading-4 text-muted-foreground', className)} {...props} />
 )
 
 const McpRuntimeStatusBadge = ({

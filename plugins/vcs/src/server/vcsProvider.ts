@@ -18,7 +18,7 @@ import type {
   VcsStatus
 } from '../contract'
 import { gitProviderId, parseTargetBranchRef } from '../contract'
-import { checkIgnoredPaths, createDiffRevisionCache, readDiffSummary, readFileDiff } from './diff'
+import { checkIgnoredPaths, createDiffRevisionCache, readDiffSummary, readFileDiff, readWorkingRenames } from './diff'
 import type { Git } from './git'
 import { listGitRefs } from './refs'
 import { currentBranch, type GitRepo, readRepo } from './repo'
@@ -37,7 +37,6 @@ const WORKTREE_ENTITY_NAMESPACE = 'worktree'
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
-  readonly onCheckout?: () => void
   readonly storage?: PluginStorageHandle
 }
 
@@ -484,7 +483,6 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         await git.run(args, { cwd: root, signal })
       } finally {
         invalidateCaches()
-        opts.onCheckout?.()
       }
     },
 
@@ -708,13 +706,15 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const commitPaths = new Set(requestedPaths)
       const untrackedToTrack: string[] = []
 
-      for (const filePath of requestedPaths) {
-        const pathEntries = entriesByPath.get(filePath)
-        if (!pathEntries) continue
-        for (const entry of pathEntries) {
-          if (entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath)) {
-            commitPaths.add(entry.previousPath)
-          }
+      // The working diff can pair a staged addition with an unstaged deletion that porcelain reports separately.
+      if (entries.some(({ index, worktree }) => index === 'R' || index === 'D' || worktree === 'D')) {
+        for (const { path, previousPath } of await readWorkingRenames(git, root, signal)) {
+          if (
+            previousPath &&
+            commitPaths.has(path) &&
+            !entriesByPath.get(previousPath)?.some((entry) => entry.untracked)
+          )
+            commitPaths.add(previousPath)
         }
       }
 
@@ -777,7 +777,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         if (remote === '.') {
           throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
             outcome: 'response-received',
-            data: { reason: 'local_publish_target' }
+            data: { reason: 'local_publish_target', labelKey: 'changes.push.local_target' }
           })
         }
       }

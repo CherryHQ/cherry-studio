@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { describe, expect, it } from 'vitest'
 
-import { parseOfficialManifest } from '../package/official/manifest'
+import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
 
 const key = 'com.cherryai.studio'
 const extension = {
@@ -28,7 +28,9 @@ function manifest(overrides: object) {
 
 describe('official plugin manifest', () => {
   it('pins the exact upstream Agent Plugins 1.1.0 schema bytes', () => {
-    const bytes = readFileSync(new URL('../package/official/agentPlugins.schema.json', import.meta.url))
+    const bytes = readFileSync(
+      new URL('../../../../../packages/agent-plugin-format/src/agentPlugins.schema.json', import.meta.url)
+    )
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(
       '58edf739f599ba05c7faa4d62eca1895131d12bbf95b22ada92d76a0d70968e3'
     )

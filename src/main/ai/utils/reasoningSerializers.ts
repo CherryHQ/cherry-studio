@@ -128,6 +128,10 @@ function resolveMode(
   return profile.effort
 }
 
+function modeRequiresEffort(mode: ReasoningWireMode): boolean {
+  return mode.operations.some((operation) => operation.value.source === 'effort')
+}
+
 /**
  * An `effortMap` entry keyed by a real tier translates a selection the model already declared into
  * the vendor's token, so it is deliberately outside the model's vocabulary and must stand. The
@@ -140,7 +144,19 @@ function resolveModeEffort(
   mode: ReasoningWireMode,
   model: Model
 ): ReasoningEffort | undefined {
-  if (selection === 'default' || selection === 'none') return undefined
+  if (selection === 'none') return undefined
+  if (selection === 'default') {
+    if (!modeRequiresEffort(mode)) return undefined
+    const tier = model.reasoning?.defaultEffort
+    if (tier === undefined || tier === 'auto' || tier === 'none') return undefined
+
+    const declared = declaredEfforts(model)
+    if (declared.length === 0) return mode.effortMap?.[tier] ?? tier
+
+    const projected = nearestThinkingOption(tier, declared)
+    const nearest = declared.find((effort) => effort === projected)
+    return nearest ? (mode.effortMap?.[nearest] ?? nearest) : (mode.effortMap?.[tier] ?? tier)
+  }
   const mapped = mode.effortMap?.[selection] ?? selection
   if (selection !== 'auto') return mapped
 
@@ -197,6 +213,7 @@ export function resolveReasoningInvocation(input: ResolveReasoningInvocationInpu
   const mode = resolveMode(selection, input.profile)
   if (!mode) return omit('the profile has no wire mode for this effort', input.model, selection)
 
+  const requiresEffort = modeRequiresEffort(mode)
   const effort = resolveModeEffort(selection, mode, input.model)
   const budgetTokens =
     'budget' in mode ? resolveModeBudget(selection, input.model, mode.budget, input.maxTokens) : undefined
@@ -210,6 +227,10 @@ export function resolveReasoningInvocation(input: ResolveReasoningInvocationInpu
 
   if ('budget' in mode && mode.budget.missing.type === 'omit-mode' && budgetTokens === undefined) {
     return omit('the wire requires a thinking budget and none could be derived', input.model, selection)
+  }
+
+  if (selection === 'default' && requiresEffort && effort === undefined) {
+    return omit('the default wire mode requires an effort and the model declares none', input.model, selection)
   }
 
   const emissions: ResolvedReasoningEmission[] = []

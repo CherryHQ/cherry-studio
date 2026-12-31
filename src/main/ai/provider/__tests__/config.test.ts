@@ -34,6 +34,7 @@ import type { AuthConfig } from '@shared/data/types/provider'
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { splitParamValues } from '../../utils/imageOptions'
+import { runWithResponsesStoreObserver } from '../../utils/responsesSseNormalizer'
 import { resolveImageTransport } from '../custom/imageTransportRegistry'
 import { createNewApi, type NewApiProviderSettings } from '../custom/newapiProvider'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
@@ -429,6 +430,119 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
       expect(config.providerSettings).toMatchObject({ headers: { [name]: 'custom' } })
       expect(config.conversationHeader).toBeUndefined()
+    })
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible', 'openai-compatible'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', 'openai'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'open-responses', 'open-responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic', 'anthropic']
+    ] as const)(
+      'attaches the session header for a custom provider on %s using adapter %s',
+      async (endpoint, adapterFamily, expected) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          defaultChatEndpoint: endpoint,
+          endpointConfigs: { [endpoint]: { baseUrl, adapterFamily } }
+        })
+        const config = await providerToAiSdkConfig(
+          provider,
+          makeModel({ providerId: provider.id, endpointTypes: [endpoint] })
+        )
+        expect(config.providerId).toBe(expected)
+        expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+      }
+    )
+
+    it.each([
+      'https://api.commandcode.ai/provider',
+      'https://api.commandcode.ai/provider/v1/',
+      'https://api.commandcode.ai/provider/v1/chat/completions#',
+      'https://api.commandcode.ai/provider#'
+    ])('attaches the session header for custom provider URL variant %s', async (url) => {
+      const provider = makeProvider({
+        id: 'custom-provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: url, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+    })
+
+    it.each(['CommandCode-Session-Id', 'commandcode-session-id'])(
+      'respects an explicit %s on a custom provider targeting Command Code',
+      async (name) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          settings: { extraHeaders: { [name]: 'custom' } },
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+        })
+        const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+        expect(config.providerSettings).toMatchObject({ headers: { [name]: 'custom' } })
+        expect(config.conversationHeader).toBeUndefined()
+      }
+    )
+
+    it.each(['', '   '])(
+      'still declares the session header when a custom provider has blank explicit header %j',
+      async (value) => {
+        const provider = makeProvider({
+          id: 'custom-provider',
+          settings: { extraHeaders: { 'CommandCode-Session-Id': value } },
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+        })
+        const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+        expect(config.conversationHeader).toBe('CommandCode-Session-Id')
+      }
+    )
+
+    it.each([
+      'https://api.commandcode.ai.example.test/provider/v1',
+      'http://api.commandcode.ai/provider/v1',
+      'https://api.commandcode.ai:8443/provider/v1',
+      'https://api.commandcode.ai/other/v1',
+      'https://api.commandcode.ai/provider-fake/v1',
+      'https://api.openai.com/v1'
+    ])('does not attach the session header for non-matching custom provider URL %s', async (url) => {
+      const provider = makeProvider({
+        id: 'custom-provider',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: url, adapterFamily: 'openai-compatible' }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBeUndefined()
+    })
+
+    it('preserves an existing conversationHeader declared by another builder', async () => {
+      const provider = makeProvider({
+        id: 'custom-opencode',
+        presetProviderId: 'opencode',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl, adapterFamily: 'openai-compatible' } }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('x-opencode-session')
+    })
+
+    it('still attaches the session header for the built-in commandcode preset on a proxy URL', async () => {
+      const provider = makeProvider({
+        id: 'commandcode',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://proxy.example.test/v1',
+            adapterFamily: 'openai-compatible'
+          }
+        }
+      })
+      const config = await providerToAiSdkConfig(provider, makeModel({ providerId: provider.id }))
+      expect(config.conversationHeader).toBe('CommandCode-Session-Id')
     })
   })
 
@@ -2833,6 +2947,41 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
         [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: 'https://chat.aihubmix.example/v1',
         [ENDPOINT_TYPE.OPENAI_RESPONSES]: 'https://responses.aihubmix.example/v1'
       })
+    })
+
+    it('wraps AiHubMix Responses models with the SSE store observer even without an explicit openai-responses endpointConfig (#30037)', async () => {
+      const provider = makeProvider({
+        id: 'aihubmix',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+            baseUrl: 'https://aihubmix.com/v1',
+            adapterFamily: 'aihubmix'
+          }
+        }
+      })
+      const model = makeModel({
+        id: 'aihubmix::gpt-4o-mini',
+        providerId: 'aihubmix',
+        apiModelId: 'gpt-4o-mini'
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      expect(config.providerId).toBe('aihubmix')
+      const sseBody =
+        'data: {"type":"response.created","response":{"id":"resp_1","store":false}}\n\n' +
+        'data: {"type":"response.output_text.delta","delta":"{\\"store\\":true}"}\n\n' +
+        'data: [DONE]\n\n'
+      vi.mocked(net.fetch).mockResolvedValueOnce(
+        new Response(sseBody, { headers: { 'content-type': 'text/event-stream' } })
+      )
+
+      const observer = { responseStore: undefined as boolean | undefined }
+      const response = await runWithResponsesStoreObserver(observer, () =>
+        config.providerSettings.fetch!('https://aihubmix.com/v1/responses')
+      )
+      await response.text()
+      expect(observer.responseStore).toBe(false)
     })
 
     it('keeps DMXAPI native IMAGE models (gpt-image / dall-e / imagen) on openai-compatible (unchanged path)', async () => {

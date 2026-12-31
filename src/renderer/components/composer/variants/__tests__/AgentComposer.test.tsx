@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
@@ -33,6 +33,7 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -395,6 +396,18 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         }
       })
     }, [props])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface: once per target, not again when another composer closes.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
 
     mocks.surfaceProps = props
     const inputAdapter = {
@@ -1094,6 +1107,58 @@ describe('AgentComposer', () => {
     catalog = enUs
     rerender(<AgentComposer {...props} />)
     expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
+  })
+
+  it.each([
+    ['', false],
+    [' after editing a message was cancelled', true]
+  ])('shows a failed dictation above the input and retries into the same composer%s', async (_, afterEditing) => {
+    mocks.optionalQuickPanel = { isVisible: false, symbol: '', updateList: vi.fn() }
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, start].forEach((spy) => spy.mockRestore()))
+    const composer = (launchOptions?: ComponentProps<typeof AgentComposer>['launchOptions']) => (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+        launchOptions={launchOptions}
+      />
+    )
+    // The session composer stays mounted under the one that edits a message.
+    const view = render(<>{composer()}</>)
+    if (afterEditing) {
+      view.rerender(
+        <>
+          {composer()}
+          {composer({
+            initialDraft: { text: 'Earlier message', tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          })}
+        </>
+      )
+      view.rerender(<>{composer()}</>)
+    }
+
+    const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(start).toHaveBeenCalledOnce()
+    expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'session-1' })
   })
 
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
@@ -4780,6 +4845,10 @@ describe('AgentComposer', () => {
     )
     await waitFor(() => expect(mocks.registeredLaunchers.get('agent-skills')?.[0].rootSearchItems).toHaveLength(5))
     const items = mocks.registeredLaunchers.get('agent-skills')![0].rootSearchItems!
+    expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
+      'mcp.server.list_skills',
+      expect.objectContaining({ serverId: 'one', owner: { agentId: 'agent-1', sessionId: 'session-1' } })
+    )
     expect(new Set(items.map((item) => item.id)).size).toBe(5)
     expect(items.filter((item) => item.label === 'pdf · one')).toHaveLength(2)
     expect(items.find((item) => item.label === 'pdf · two')?.description).toContain('skill://pdf/SKILL.md')
@@ -7292,8 +7361,16 @@ describe('AgentComposer', () => {
   })
 
   // Durable withdrew this message at Stop: resending must deliver it as it was, editing must not erase a draft.
-  it('resends or restores a message that Stop withdrew before sending', async () => {
-    const parts = [{ type: 'text' as const, text: 'Queued question' }]
+  it('keeps attachments when resending or editing a message that Stop withdrew before sending', async () => {
+    mocks.useRealToolState = true
+    const file: FileUIPart = {
+      type: 'file',
+      filename: 'report.pdf',
+      mediaType: 'application/pdf',
+      url: 'file:///managed/entry.pdf',
+      providerMetadata: { cherry: { fileEntryId: 'entry', fileTokenSourceId: 'report' } }
+    }
+    const parts = [{ type: 'text' as const, text: 'Queued question' }, file]
     render(
       <AgentComposer
         agentId="agent-1"
@@ -7327,6 +7404,17 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Queued question')
     expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+
+    act(() => mocks.surfaceProps?.onTextChange('Updated question'))
+    const { text, tokens, onSendDraft } = mocks.surfaceProps!
+    await act(async () => {
+      await onSendDraft({ text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) })
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mocks.sendMessage.mock.calls[1][1].body.userMessageParts).toEqual([
+      expect.objectContaining({ text: 'Updated question' }),
+      file
+    ])
   })
 
   it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {

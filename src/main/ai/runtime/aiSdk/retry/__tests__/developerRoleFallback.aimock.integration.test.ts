@@ -10,7 +10,9 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import '@data/services/ProviderRegistryService'
+import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { AiService } from '@main/ai/AiService'
+import { redactionService } from '@main/ai/redaction/RedactionService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle'
@@ -18,6 +20,7 @@ import type { ApiGatewayService } from '@main/features/apiGateway/ApiGatewayServ
 import { createGatewayObjectTransports } from '@main/features/apiGateway/objectStream'
 import { processMessage } from '@main/features/apiGateway/proxyStream'
 import { ENDPOINT_TYPE, type EndpointType, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -225,6 +228,52 @@ describe('developer role endpoint dialect + retry fallback end-to-end (@copilotk
       })
       .run()
   }
+
+  it.each([
+    { internal: true, sourceType: 'agent' },
+    { internal: false, sourceType: 'gateway' }
+  ])(
+    'attributes a masked $sourceType request without usage capture to its verified source',
+    async ({ internal, sourceType }) => {
+      mocks.internal = internal
+      vi.spyOn(redactionService, 'getSettings').mockReturnValue({
+        ...DEFAULT_REDACTION_SETTINGS,
+        enabled: true,
+        exemptLocalModels: false,
+        failureMode: 'fail-closed'
+      })
+      const audit = vi.spyOn(redactionAuditService, 'enqueueRequestAudit').mockImplementation(() => {})
+      seedProviderAndModel({
+        providerId: 'relay-dsh',
+        endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        modelId: 'o3',
+        developerRole: false
+      })
+      ai.on({ model: 'o3' }, { content: 'OK [CS_EMAIL_1]' })
+
+      const response = await processMessage({
+        params: {
+          model: 'relay-dsh:o3',
+          messages: [{ role: 'user', content: 'Contact first@example.test' }],
+          stream: true
+        },
+        inputFormat: 'openai',
+        outputFormat: 'openai',
+        // Presenting the same header on a public call must not confer Agent identity.
+        requestHeaders: new Headers({ 'x-cherry-agent-session-id': mocks.sessionId })
+      })
+      expect(response.status).toBe(200)
+      expect(extractSseText(await response.text())).toBe('OK first@example.test')
+      expect(ai.wireRequests).toHaveLength(1)
+      const body = JSON.stringify(ai.wireRequests[0].body)
+      expect(body).toContain('[CS_EMAIL_1]')
+      expect(body).not.toContain('first@example.test')
+      expect(audit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceType, restoredCount: 1 }))
+      const { sessionId } = audit.mock.calls[0][0]
+      if (internal) expect(sessionId).toBe(mocks.sessionId)
+      else expect(sessionId).not.toBe(mocks.sessionId)
+    }
+  )
 
   it('prefers endpoint dialect.developerRole=false (custom default) on Chat Completions without triggering retry', async () => {
     rejection = ENUM_400_REJECTION

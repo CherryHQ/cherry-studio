@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 
 import { expect, it, onTestFinished, vi } from 'vitest'
 
+import { inspectCommunityPackage, previewCommunityPackage } from '@cherrystudio/agent-plugin-format/community'
+
 import { npmFixture } from '../../src/main/features/plugins/__tests__/npmFixture'
-import { inspectCommunityPackage, previewCommunityPackage } from '../../src/main/features/plugins/package/community'
 import { buildIndex, pluginIdFor, resolvePin } from './registry'
 import { generateSchemas } from './schemas'
 
@@ -12,7 +13,7 @@ const manifest = JSON.parse(generateSchemas(true).get('examples/community.json')
 const bytes = npmFixture(
   new Map([
     ['plugin.json', Buffer.from(JSON.stringify(manifest))],
-    ['com.cherryai.studio/ui/index.mjs', Buffer.from('throw new Error("do not run")')]
+    ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("do not run"); export default {}')]
   ]),
   { name, version: '1.0.0' }
 )
@@ -46,7 +47,8 @@ it('resolves npm latest to the inspected artifact and never follows metadata URL
     version: '1.0.0',
     integrity,
     hostAccess: [],
-    entries: ['ui']
+    format: 2,
+    entries: ['server']
   })
   expect(previewCommunityPackage('alice.notes', pin, bytes, target)).toEqual({ source: 'community', ...pin })
   expect(() =>
@@ -86,6 +88,7 @@ it('keeps reviewed identities on removal, locks equal versions and emits active 
       old
     )
   ).toThrow('new version')
+  expect(buildIndex(old, old).format).toBe(2)
   const unlisted = update('1.0.0', false)
   expect(buildIndex(unlisted, old).plugins).toEqual([])
   expect(() => buildIndex(update('999.0.0', false), old)).toThrow('reviewed pin')
@@ -96,4 +99,12 @@ it('keeps reviewed identities on removal, locks equal versions and emits active 
   const proposed = update('1.0.1').set(bob.pluginId, { listed: true, pin: bob })
   expect(buildIndex(proposed, old).plugins.map((p) => p.version)).toEqual(['1.0.1', '1.0.0'])
   expect(buildIndex(new Map([...proposed].reverse()), old)).toEqual(buildIndex(proposed, old))
+})
+
+it('rejects a legacy or unknown pin without upgrading its claims', () => {
+  const pin = inspectCommunityPackage(bytes, integrity)
+  for (const format of [undefined, 3]) {
+    const old = Object.freeze({ ...pin, format, entries: ['ui'], hostedServers: ['review'] })
+    expect(() => previewCommunityPackage('alice.notes', old, bytes, target)).toThrow('Unsupported community pin')
+  }
 })

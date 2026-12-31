@@ -40,7 +40,7 @@ export function usesOpenAIChatAudio(
   const family = routing?.runtimeProviderId ?? provider?.endpointConfigs?.[endpoint]?.adapterFamily
   if (family === 'aihubmix') return resolveAihubmixChatFamily(model.apiModelId ?? model.id) === 'openai-chat'
   if (family === 'dmxapi') return resolveDmxapiChatFamily(model.apiModelId ?? model.id) === 'openai'
-  return family === 'openai' || family === 'openai-chat' || family === 'azure'
+  return family === 'openai' || family === 'openai-chat' || family === 'azure' || family === 'openai-compatible'
 }
 
 export function usesOpenAIResponsesAudio(model: Model, provider?: Provider): boolean {
