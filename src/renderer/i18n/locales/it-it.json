@@ -2847,6 +2847,8 @@
   "library.assistant_catalog.preview_description": "Panoramica",
   "library.assistant_catalog.preview_prompt": "Prompt",
   "library.assistant_catalog.title": "Libreria degli assistenti",
+  "library.config.agent.field.auto_compact_pct.help": "Compacta la conversazione quando l'uso del contesto raggiunge questa percentuale della finestra di auto-compattazione, più piccola della finestra completa del modello. Valori più bassi compattano prima; il massimo è 80. Un CLAUDE_AUTOCOMPACT_PCT_OVERRIDE impostato esplicitamente nelle variabili d'ambiente ha la precedenza.",
+  "library.config.agent.field.auto_compact_pct.label": "Soglia di compattazione automatica (%)",
   "library.config.agent.field.bootstrap_disabled.hint": "Non mostrare mai la configurazione iniziale di personalizzazione per questo agente. Disattivando questa opzione si ripristina la regola normale: la configurazione smette di essere proposta solo dopo essere stata completata o rifiutata.",
   "library.config.agent.field.bootstrap_disabled.label": "Disattiva la richiesta di configurazione",
   "library.config.agent.field.description.hint": "Aiuta a identificare lo scopo dell'agente",
