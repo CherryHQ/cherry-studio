@@ -1040,6 +1040,17 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
+          {catalogItem?.official && (
+            <OfficialPluginPermissionsSection
+              key={`permissions-${pluginId}`}
+              pluginId={pluginId}
+              version={catalogItem.version}
+              official={catalogItem.official}
+              reload={reloadCatalogItem}
+              className={detailGroupClassName}
+            />
+          )}
+
           {infoRows.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
@@ -1065,17 +1076,6 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 </div>
               ))}
             </SettingGroup>
-          )}
-
-          {catalogItem?.official && (
-            <OfficialPluginPermissionsSection
-              key={`permissions-${pluginId}`}
-              pluginId={pluginId}
-              version={catalogItem.version}
-              official={catalogItem.official}
-              reload={reloadCatalogItem}
-              className={detailGroupClassName}
-            />
           )}
         </div>
       )}

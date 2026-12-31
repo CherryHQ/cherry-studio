@@ -282,8 +282,8 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
 
     expect(preferencesHeading.compareDocumentPosition(skillsHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(skillsHeading.compareDocumentPosition(mcpHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(mcpHeading.compareDocumentPosition(infoHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(infoHeading.compareDocumentPosition(permissionsToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(mcpHeading.compareDocumentPosition(permissionsToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(permissionsToggle.compareDocumentPosition(infoHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     await user.click(permissionsToggle)
     expect(permissionsToggle).toHaveAttribute('aria-expanded', 'true')
