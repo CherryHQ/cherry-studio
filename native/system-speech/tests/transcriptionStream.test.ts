@@ -95,12 +95,30 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
     expect(seen).toEqual([4])
   })
 
+  it('delivers an empty revision when the recogniser revokes what it reported', async () => {
+    const { client } = await helper(`
+      process.stdout.write(${JSON.stringify(lines(ready, revision(1, '嗯')))});
+      process.stdin.once('data',()=>setTimeout(()=>process.stdout.write(${JSON.stringify(lines(revision(2, '')))}),100));
+      process.stdin.on('end',()=>process.stdout.write(${JSON.stringify(lines(revision(3, '你好世界', 4, true), result))}));
+    `)
+    const stream = await client.transcribeStream(request)
+    await stream.ready
+    const revisions = stream.revisions[Symbol.asyncIterator]()
+    expect(await revisions.next()).toMatchObject({ value: { revision: 1, text: '嗯' } })
+    expect(await revisions.next()).toEqual({
+      done: false,
+      value: { revision: 2, text: '', provisionalStart: 0, final: false }
+    })
+    await stream.finish()
+    await expect(stream.completed).resolves.toMatchObject({ text: '你好世界' })
+  })
+
   it.each([
     lines(revision(1, '你')),
     lines(ready, ready),
     lines(ready, revision(2, '你好'), revision(2, '你好世')),
     lines(ready, revision(1, '你好', 3)),
-    lines(ready, revision(1, '')),
+    lines(ready, revision(1, '', 1)),
     lines(ready, { ...revision(1, '你'), extra: true }),
     lines(ready, result),
     lines(ready) + 'x'.repeat(262_145)
@@ -244,7 +262,8 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
 
   it.each([
     ['no revisions', lines()],
-    ['only provisional revisions', lines(revision(1, '你', 0, false))]
+    ['only provisional revisions', lines(revision(1, '你', 0, false))],
+    ['revoked revisions', lines(revision(1, '你', 0, false), revision(2, '', 0, false))]
   ])('accepts an empty transcript with %s', async (_label, emitted) => {
     const emptyResult = { ok: true, value: { operation: 'transcribe_stream', result: { locale: 'zh_CN', text: '' } } }
     const { client } = await helper(`
@@ -274,6 +293,13 @@ describe.skipIf(process.platform === 'win32')('system speech transcription strea
     ['non-empty result without final', lines(result)],
     ['non-empty result after provisional only', lines(revision(1, '你好世界', 0, false), result)],
     ['mismatched final text', lines(revision(1, '你好', 2, true), result)],
+    [
+      'final without text',
+      lines(revision(1, '', 0, true), {
+        ok: true,
+        value: { operation: 'transcribe_stream', result: { locale: 'zh_CN', text: '' } }
+      })
+    ],
     [
       'empty result after final',
       lines(revision(1, '你好', 2, true), {

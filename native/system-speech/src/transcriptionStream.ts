@@ -113,7 +113,8 @@ export function openTranscriptionStream(
               finalRevision !== undefined ||
               frame.revision <= revision ||
               frame.provisionalStart > frame.text.length ||
-              (frame.final && (state.phase !== 'finishing' || frame.provisionalStart !== frame.text.length))
+              (frame.final &&
+                (state.phase !== 'finishing' || !frame.text || frame.provisionalStart !== frame.text.length))
             )
               throw new SystemSpeechError('native_helper_failed')
             revision = frame.revision

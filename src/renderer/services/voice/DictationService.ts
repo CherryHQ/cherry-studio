@@ -884,7 +884,8 @@ export class DictationService {
           analyser: this.active.pcm?.analyser ?? this.active.spectrum?.analyser
         }),
       ...(['recording', 'stopping', 'transcribing'].includes(phase) &&
-        this.active?.transcript && {
+        // An empty revision withdraws words the recogniser no longer stands by.
+        this.active?.transcript?.text && {
           transcript: this.active.transcript,
           ...(this.active.previewShown && { transcriptInTarget: true as const })
         }),

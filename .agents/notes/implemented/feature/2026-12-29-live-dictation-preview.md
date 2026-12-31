@@ -59,6 +59,7 @@ A revision flows from the recogniser through `VoiceSessionService` to `Dictation
 | Event | Result | Recovery |
 | --- | --- | --- |
 | A revision arrives | The target replaces its live text with the new revision | None needed |
+| The recogniser revokes everything it reported | An empty revision removes the live text; recording goes on | None needed |
 | The user types or moves the caret while speaking | The draft changes as usual; live text follows the caret | None needed |
 | The user stops | Live text is removed, then the final text is inserted once at the caret | Undo removes the dictated text |
 | The user cancels, or dictation fails or times out | Live text is removed; the draft is as it was | Start again. A streamed dictation keeps no recording, so there is nothing to transcribe again |

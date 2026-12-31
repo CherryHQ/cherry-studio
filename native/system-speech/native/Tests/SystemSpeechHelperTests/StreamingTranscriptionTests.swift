@@ -161,6 +161,33 @@ struct StreamingTranscriptionTests {
     }
 
     @Test
+    func reportsRevokedTextAsAnEmptyRevision() {
+        var assembler = TranscriptAssembler()
+        #expect(assembler.receive(text: "um", isFinal: false)
+            == TranscriptRevision(revision: 1, text: "um", provisionalStart: 0, final: false))
+        #expect(assembler.receive(text: "", isFinal: false)
+            == TranscriptRevision(revision: 2, text: "", provisionalStart: 0, final: false))
+        #expect(assembler.receive(text: "", isFinal: true) == nil)
+        #expect(assembler.receive(text: "Hello", isFinal: true)
+            == TranscriptRevision(revision: 3, text: "Hello", provisionalStart: 5, final: false))
+        #expect(assembler.receive(text: " um", isFinal: false)
+            == TranscriptRevision(revision: 4, text: "Hello um", provisionalStart: 5, final: false))
+        #expect(assembler.receive(text: "", isFinal: true)
+            == TranscriptRevision(revision: 5, text: "Hello", provisionalStart: 5, final: false))
+        #expect(assembler.finish()
+            == TranscriptRevision(revision: 6, text: "Hello", provisionalStart: 5, final: true))
+    }
+
+    @Test
+    func endsWithoutAFinalRevisionWhenEverythingWasRevoked() {
+        var assembler = TranscriptAssembler()
+        _ = assembler.receive(text: "um", isFinal: false)
+        _ = assembler.receive(text: "", isFinal: true)
+        #expect(assembler.finish() == nil)
+        #expect(assembler.finalized.isEmpty)
+    }
+
+    @Test
     func reportsNothingForSilence() {
         var assembler = TranscriptAssembler()
         #expect(assembler.receive(text: "", isFinal: false) == nil)

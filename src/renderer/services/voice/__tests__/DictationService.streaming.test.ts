@@ -250,6 +250,30 @@ describe('streaming dictation lifecycle', () => {
     expect(h.service.getSnapshot()).toMatchObject({ phase: 'idle', recoveryAvailable: false })
   })
 
+  it.each([
+    ['the target showed them', true],
+    ['other displays showed them', false]
+  ])('withdraws words the recogniser revoked when %s', async (_name, showsPreview) => {
+    const h = harness(undefined, { showsPreview, insert: 'inserted' })
+    const run = h.service.startScoped()
+    await run.result
+    h.revise({ revision: 1, text: 'um', provisionalStart: 0, final: false })
+    expect(h.service.getSnapshot().transcript?.text).toBe('um')
+
+    h.revise({ revision: 2, text: '', provisionalStart: 0, final: false })
+
+    expect(h.targetEvents.at(-1)).toEqual(['preview', { text: '', provisionalStart: 0 }])
+    expect(h.service.getSnapshot().phase).toBe('recording')
+    expect(h.service.getSnapshot()).not.toHaveProperty('transcript')
+    expect(h.service.getSnapshot()).not.toHaveProperty('transcriptInTarget')
+    h.revise({ revision: 1, text: 'um', provisionalStart: 0, final: false })
+    expect(h.service.getSnapshot()).not.toHaveProperty('transcript')
+
+    h.revise({ revision: 3, text: 'hello', provisionalStart: 0, final: false })
+    expect(h.service.getSnapshot().transcript?.text).toBe('hello')
+    await run.cancel()
+  })
+
   it('removes the preview without committing it when dictation is cancelled', async () => {
     const h = harness(undefined, { showsPreview: true, insert: 'inserted' })
     const run = h.service.startScoped()

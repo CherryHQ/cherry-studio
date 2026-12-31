@@ -13,9 +13,10 @@ struct TranscriptRevision: Encodable, Equatable, Sendable {
 struct TranscriptAssembler {
     private(set) var finalized = ""
     private var revision = 0
-    private var last: (text: String, provisionalStart: Int)?
+    private var last = (text: "", provisionalStart: 0)
 
-    /// A volatile result replaces the previous volatile text; a final result is appended for good.
+    /// A volatile result replaces the previous volatile text, and an empty one revokes it; a final
+    /// result is appended for good.
     mutating func receive(text: String, isFinal: Bool) -> TranscriptRevision? {
         if isFinal { finalized += text }
         return emit(isFinal ? finalized : finalized + text, final: false)
@@ -28,8 +29,8 @@ struct TranscriptAssembler {
 
     private mutating func emit(_ text: String, final: Bool) -> TranscriptRevision? {
         let provisionalStart = finalized.utf16.count
-        if !final, let last, last.text == text, last.provisionalStart == provisionalStart { return nil }
-        if text.isEmpty { return nil }
+        // An empty transcript is only news when it revokes text that was already reported.
+        if final ? text.isEmpty : last == (text, provisionalStart) { return nil }
         last = (text, provisionalStart)
         revision += 1
         return TranscriptRevision(revision: revision, text: text, provisionalStart: provisionalStart, final: final)

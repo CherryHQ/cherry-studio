@@ -147,7 +147,7 @@ export const transcriptionStreamFrameSchema = z.union([
   z.strictObject({
     type: z.literal('revision'),
     revision: z.number().int().positive(),
-    text: z.string().min(1),
+    text: z.string(),
     provisionalStart: z.number().int().nonnegative(),
     final: z.boolean()
   }),
@@ -166,6 +166,7 @@ export const transcriptionStreamFrameSchema = z.union([
 
 export interface NativeTranscriptRevision {
   revision: number
+  /** The whole transcript; empty when the recogniser revoked everything it had reported. */
   text: string
   /** UTF-16 offset where the text that may still change begins. */
   provisionalStart: number

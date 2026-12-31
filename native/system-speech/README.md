@@ -103,7 +103,8 @@ inside strings, and each PCM line is capped at 16 KiB.
 
 Stdout carries one `ready`, then a `revision` whenever the transcript changes, then
 the result envelope. A revision holds the whole transcript and `provisionalStart`, the
-UTF-16 offset from which the text may still change. Non-empty transcripts end with a
+UTF-16 offset from which the text may still change. Its text is empty when the
+recogniser revokes everything it had reported. Non-empty transcripts end with a
 `final` revision (only after `end`) whose `provisionalStart` equals its text length
 and whose text matches the result envelope; an empty transcript emits no `final`
 revision, and any revision after `final` is rejected.
