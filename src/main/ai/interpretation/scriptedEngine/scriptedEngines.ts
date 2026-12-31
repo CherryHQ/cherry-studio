@@ -1,6 +1,11 @@
 import type { CaptionSegment, CaptionText, InterpretationEngineKind } from '@shared/ai/interpretation'
 
-import type { InterpretationEngine, InterpretationEngineRequest, InterpretationEngineRun } from '../engineTypes'
+import type {
+  InterpretationEngine,
+  InterpretationEngineEvent,
+  InterpretationEngineRequest,
+  InterpretationEngineRun
+} from '../engineTypes'
 import { conversationScript, failingScript, reconnectingScript, type ScriptStep } from './scripts'
 import { buildTimeline, type TimedEvent } from './timeline'
 
@@ -32,6 +37,7 @@ class ScriptedRun implements InterpretationEngineRun {
   private elapsedMs = 0
   private resumedAt?: number
   private timer?: ReturnType<typeof setTimeout>
+  private listening?: InterpretationEngineEvent
   private readonly open = new Map<string, CaptionSegment>()
   private readonly settledEarly = new Set<string>()
 
@@ -52,6 +58,8 @@ class ScriptedRun implements InterpretationEngineRun {
 
   async resume(): Promise<void> {
     this.startClock()
+    // The service forgets it on pause, and the script only reports changes.
+    if (this.listening) this.request.emit(this.listening)
   }
 
   async stop(): Promise<void> {
@@ -99,6 +107,7 @@ class ScriptedRun implements InterpretationEngineRun {
         if (segment.final) this.open.delete(segment.id)
         else this.open.set(segment.id, segment)
       }
+      if (event.type === 'listening') this.listening = event
       this.request.emit(event)
       if (this.request.signal.aborted) return
     }

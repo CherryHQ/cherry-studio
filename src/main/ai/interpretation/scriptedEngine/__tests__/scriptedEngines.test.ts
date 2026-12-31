@@ -89,6 +89,20 @@ describe('scripted engines through the session service', () => {
     expect(segments.at(-1)).toMatchObject({ final: false, source: { settled: '大约三百人。' } })
   })
 
+  it('reports a dead microphone again after a pause', async () => {
+    const id = await start('scripted-local')
+    const listening = () => service.getSnapshot().listening
+    for (let step = 0; step < 120 && listening() !== 'no-signal'; step++) await vi.advanceTimersByTimeAsync(500)
+    expect(listening()).toBe('no-signal')
+
+    service.pause(id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(listening()).toBeUndefined()
+    service.resume(id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listening()).toBe('no-signal')
+  })
+
   it('keeps going past five minutes with every caption accepted', async () => {
     const id = await start('scripted-local')
     const chunk = { startFrame: 16_000 * 301, samples: new Float32Array(1_600) }
