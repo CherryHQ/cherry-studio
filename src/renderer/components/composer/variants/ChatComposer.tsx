@@ -1124,6 +1124,9 @@ const ChatComposerInner = ({
         .find((provider) => provider?.isEnabled === false)
     : undefined
   const hasInheritedEditTargets = isEditingUserMessage && resendModelIds.length > 0
+  // Single-model resends use the assistant default, so the picker must update that default.
+  const useMentionedModelSelectorForControls =
+    useMentionedModelSelector && !(isEditingUserMessage && assistantId && !hasInheritedEditTargets)
   const disabledProviderReason = disabledProvider
     ? t(hasInheritedEditTargets ? 'error.chat.provider_disabled_locked' : 'error.chat.provider_disabled', {
         provider: getProviderDisplayName(disabledProvider)
@@ -2348,7 +2351,7 @@ const ChatComposerInner = ({
           mentionedModelSelectorValue={mentionedModelSelectorValue}
           lockedMentionedModels={lockedMentionedModels}
           mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
-          useMentionedModelSelector={useMentionedModelSelector}
+          useMentionedModelSelector={useMentionedModelSelectorForControls}
           selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
           side="top"
           align="end"
@@ -2378,7 +2381,7 @@ const ChatComposerInner = ({
       runtimeModelPending,
       speedControlConfig,
       t,
-      useMentionedModelSelector
+      useMentionedModelSelectorForControls
     ]
   )
 
@@ -2396,7 +2399,7 @@ const ChatComposerInner = ({
     mentionedModelSelectorValue,
     lockedMentionedModels,
     mentionedModelMultiSelectMode,
-    useMentionedModelSelector,
+    useMentionedModelSelector: useMentionedModelSelectorForControls,
     shouldAutoSelectCreatedAssistant: Boolean(onDraftAssistantChange),
     selectModelLabel: runtimeModelPending ? t('common.loading') : t('button.select_model'),
     topBarPortalAvailable,
