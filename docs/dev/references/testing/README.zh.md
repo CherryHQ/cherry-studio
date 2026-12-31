@@ -31,6 +31,14 @@ Cherry Studio 的测试规范与测试脚手架：明确什么测试值得编写
 | [数据库测试指南](./database-testing.md) | 面向 SQLite 主进程代码的 `setupTestDatabase` 脚手架、迁移实践与反模式 |
 | [远端智能体测试规范](../ai/remote-agent-testing.md) | 经由真实桌面端执行与持久化链路的本地 WebSocket 客户端验收测试 |
 
+## 测试运行时
+
+Vitest 运行在 `.node-version` 指定的系统 Node 上，但 [`tests/electronPool`](../../../../tests/electronPool/index.ts) 会让每个产品测试文件在使用 Electron 内置 Node 的 worker 中运行，与应用的 Node API、V8 和 `Intl` 保持一致。常用命令无需改动。
+
+- `scripts`、`docs-content-mapper` 和 `remote-transport` 留在系统 Node 上，包级 `vitest.config.ts` 也是如此。
+- worker 中的 `process.execPath` 是系统 Node，因此通过它启动的子进程不使用 Electron。
+- 在 Linux 上，`sharp` 在 Electron 下会崩溃（[#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)），因此 `tests/electronPool/linuxSharpTests.json` 中的文件使用系统 Node 运行；`pnpm test:main` 会包含它们。新增的图片解码测试若在 Linux 上因 `SIGSEGV` 失败，请加入该列表。
+
 ## 已废弃与反模式（Deprecated & Anti-patterns）
 
 - **行为钉死测试与夹具自测**：拒绝冻结可变产品默认项、复制实现输出、锁死提示词或日志文案、检查私有结构，或未运行生产代码仅对本地 mock 自证的测试。

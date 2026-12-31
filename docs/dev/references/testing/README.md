@@ -31,6 +31,19 @@ Testing policy and harnesses for Cherry Studio: what makes a test worth writing 
 | [Database Testing Guide](./database-testing.md) | The setupTestDatabase harness for SQLite-backed main-process code, with migration recipes and anti-patterns |
 | [Remote Agent Testing Specification](../ai/remote-agent-testing.md) | Target local WebSocket client acceptance through the real Desktop execution and persistence chain |
 
+## Test runtime
+
+Vitest runs on the system Node in `.node-version`, but
+[`tests/electronPool`](../../../../tests/electronPool/index.ts) runs each product test file in a worker on
+Electron's bundled Node, matching the app's Node APIs, V8, and `Intl`. The usual commands work unchanged.
+
+- `scripts`, `docs-content-mapper`, and `remote-transport` stay on the system Node, as do package-level
+  `vitest.config.ts` files.
+- `process.execPath` in a worker is the system Node, so child processes started through it are not on Electron.
+- On Linux, `sharp` crashes under Electron ([#20485](https://github.com/CherryHQ/cherry-studio/issues/20485)),
+  so files in `tests/electronPool/linuxSharpTests.json` run on the system Node; `pnpm test:main` includes them.
+  Add new image-decoding tests that fail there with `SIGSEGV`.
+
 ## Deprecated & Anti-patterns
 
 - **Behavior-pinning tests & fixture self-testing**: Reject tests that freeze changeable product defaults, copy implementation output, lock prose or log wording, inspect private structure, or assert against local mocks without exercising production code.
