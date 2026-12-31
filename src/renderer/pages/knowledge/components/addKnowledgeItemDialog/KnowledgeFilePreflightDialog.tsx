@@ -59,7 +59,8 @@ export function KnowledgeFilePreflightDialog({
           <DialogTitle>{t('knowledge.preflight.title')}</DialogTitle>
           <DialogDescription>{t('knowledge.preflight.description')}</DialogDescription>
         </DialogHeader>
-        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-4' }}>
+        {/* 3px inset so the focus halo on the supported-formats summary is not clipped by the viewport. */}
+        <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'space-y-4 p-[3px]' }}>
           <ul className="space-y-2" aria-label={t('knowledge.preflight.files')}>
             {results?.map((file, index) => (
               <li key={`${file.path}-${index}`} className="rounded-md border border-border p-3 text-sm">
