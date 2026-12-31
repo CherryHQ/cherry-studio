@@ -206,10 +206,12 @@ describe('changing direction and keeping time', () => {
     const id = await running()
     await service.setDirections(id, [ZH_EN])
     runtime.power.emit('lock')
+    // Windows count on by themselves until they hear that the clock stopped.
+    expect(runtime.events.at(-1)).toMatchObject({ state: { phase: 'switching' }, clock: { running: false } })
     expect(service.writeAudio(id, audioAt(0))).toBe(false)
     await settle()
     expect(snapshot().state).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
-    expect(runtime.phases()).toEqual(['starting', 'running', 'switching', 'paused'])
+    expect(runtime.phases()).toEqual(['starting', 'running', 'switching', 'switching', 'paused'])
     expect(engine.run.write).not.toHaveBeenCalled()
     expect(snapshot().gaps).toEqual([])
   })

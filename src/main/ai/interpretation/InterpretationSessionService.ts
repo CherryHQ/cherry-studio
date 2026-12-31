@@ -503,9 +503,11 @@ export class InterpretationSessionService extends BaseService {
   }
 
   private handlePowerInterruption(reason: InterpretationPauseReason): void {
-    if (this.admitting || this.sessionState.phase === 'starting' || this.sessionState.phase === 'switching') {
+    const { phase } = this.sessionState
+    if (this.admitting || phase === 'starting' || phase === 'switching') {
       this.pauseWhenReady ??= reason
-      this.clock.stop()
+      // Stops the clock and says so, because windows count on by themselves.
+      if (this.session && phase === 'switching') this.transition(this.session, { phase })
     } else if (this.session && this.isListening()) this.pause(this.session.id, reason)
   }
 }
