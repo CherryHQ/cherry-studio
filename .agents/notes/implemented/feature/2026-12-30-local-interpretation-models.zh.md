@@ -1,24 +1,18 @@
 # Agent Note: 实时传译所需的本地识别与翻译模型
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-30-local-interpretation-models.md) | 中文
 
 ## 问题
 
-离线实时传译需要两个本地模型同时工作：一个在人说话时识别语音，一个负责翻译。本地模型目录里两者都没有。现有的识别模型要么等录音结束才出结果，要么五分钟后停止，而且没有翻译模型。
+离线实时传译需要两个本地模型同时工作：一个在人说话时识别语音，一个负责翻译。本地模型目录里原先两者都没有。当时的识别模型要么等录音结束才出结果，要么五分钟后停止，而且没有翻译模型。
 
-围绕它们还缺三样东西。调用方无法询问某个模型是否适合实时使用，也得不到不适合的原因。同一时间只有一个本地语言模型保持加载，如果翻译模型占用这个位置，就会挤掉用户的聊天模型，或者被它挤掉。正在工作的模型还可以被删除。
+围绕它们当时还缺三样东西。调用方无法询问某个模型是否适合实时使用，也得不到不适合的原因。同一时间只有一个本地语言模型保持加载，如果翻译模型占用这个位置，就会挤掉用户的聊天模型，或者被它挤掉。模型在工作时也可以被删除。
 
 本文只涉及模型，以及让它们并行运行所需的部分。把识别与翻译连接起来的引擎、它的设置、麦克风采集和云服务是另外的工作。
 
 ## 当前行为与证据
-
-- `bundledModelAssets` 保存随客户端发布的模型的固定文件、校验和、下载来源与许可证。其中的语音识别模型是 FunASR Nano 和 Qwen3-ASR。已发布的聊天目录只包含语言模型。
-- `AsrInferenceService.stream()` 只接受 MLX 引擎，因此用下载的模型实时识别，只能在运行 macOS 26.2 或更高版本的 Apple 芯片电脑上进行。它的工作进程拒绝超过 300 秒的音频。从 macOS 26 起，Apple 的系统识别器也能流式识别，但一次只能识别一种语言。
-- 语音适配器声明带类型的操作，`voiceCapabilities` 由此推导。语言和最长流时长没有任何说明。
-- 每种推理任务在自己的工具进程中运行，并有一个常驻模型。请求另一个模型时，`LlmInferenceService` 会替换常驻模型，空闲一段时间后也会释放它。
-- `LocalModelService.remove()` 会向任务请求删除保护，只有嵌入模型实现了它。对其他任务，删除会停止工作进程，并中断进行中的请求。
 
 在一台 32 GB 内存的 Apple M5 Mac 上，用 Cherry 已经在使用的运行时测量了这两个模型：
 
@@ -94,36 +88,38 @@ Status: proposed
 - **给 `transcribe` 增加片段。** 它的修订携带全文，在长会话中会无限增长，而且没有词时间。实时片段是第二种流，听写再把它们合成修订。
 - **使用 480 ms 模型。** 它约早 0.15 秒给出结果，但错误更多，计算量也更大。两者都满足延迟目标。
 - **解压官方的 X-ASR 压缩包。** 它是一个 `.tar.bz2` 文件，安装器无法解压。校验和一致的单文件副本不需要新代码。
-- **停止工作并照常删除模型。** 这是现在的行为。它会在中途结束会话，而且没有解释。
+- **停止工作并照常删除模型。** 这是以前的行为。它会在中途结束会话，而且没有解释。
 
-## 提案
+## 决策
 
-1. **目录。** 加入 X-ASR-zh-en（960 ms，int8）及其语音检测文件，以及 Hy-MT3-1.8B（Q4_K_M），并固定版本、大小、SHA-256 摘要和许可证。两者都采用 Apache-2.0，语音检测采用 MIT。
-2. **实时识别。** 在现有的识别工作进程中，用 Cherry 已经会下载的 `sherpa-onnx` 运行时运行 X-ASR。`AsrInferenceService.recognize()` 返回片段。一个语音适配器让听写也能使用 X-ASR。
-3. **适用性。** 为 Apple、Windows、FunASR、Qwen3-ASR 和 X-ASR 说明语言与最长流时长。由一个函数把它们与平台检查和声明的操作结合起来。原因包括：未知模型，不支持的平台、架构或系统版本，只在语段结束后识别，语言，语言未知，以及会话过长。
-4. **翻译。** 增加模型任务 `translation` 和 `TranslationInferenceService.openSession()`，它返回 `translate()` 与 `close()`。它复用 `llama-server` 引擎及其内存规划，上下文为 2,048 个词元。同类检查也回答翻译方向，并说明哪些方向经过测量。
-5. **保护。** 识别、翻译和聊天告诉 `LocalModelService` 模型是否在使用。`local_model.remove` 保留 `removed: false`，并增加原因，由设置页显示。
+1. **目录。** `bundledModelAssets` 包含 X-ASR-zh-en（960 ms，int8）及其语音检测文件，以及 Hy-MT3-1.8B（Q4_K_M），并固定版本、大小、SHA-256 摘要和许可证。两者都采用 Apache-2.0，语音检测采用 MIT。
+2. **实时识别。** X-ASR 在现有的识别工作进程中用 `sherpa-onnx` 运行时运行。`AsrInferenceService.recognize()` 返回片段。语音适配器 `xAsr` 让听写也能使用它。
+3. **适用性。** `checkTranscriptionModel()` 为 Apple、Windows、FunASR、Qwen3-ASR 和 X-ASR 把语言、最长流时长、平台检查和声明的操作结合起来。原因包括：未知模型，不支持的平台、架构或系统版本，只在语段结束后识别，语言，语言未知，以及会话过长。
+4. **翻译。** 模型任务 `translation` 有自己的服务 `TranslationInferenceService`。`openSession()` 返回 `translate()` 与 `close()`。它复用 `llama-server` 引擎及其内存规划，上下文为 2,048 个词元。`checkModel()` 针对一个翻译方向给出回答，并说明该方向是否经过测量。
+5. **保护。** `InferenceServiceBase` 从接受工作的那一刻起统计每个模型的工作。只要还有工作，识别、翻译和聊天就会拒绝删除；打开的翻译会话即使处于静默也算使用中。`local_model.remove` 返回 `removed: false` 和 `reason`，由设置页显示。
 
 ## 兼容性与迁移
 
-现有安装、模型 ID 和偏好设置继续有效。`local_model.remove` 增加一个可选字段。现在会拒绝删除正在回答的聊天模型，以前则会中断回答。已发布的注册表格式不变，因此旧版客户端不受影响。
+现有安装、模型 ID 和偏好设置继续有效。模型被保留时，`local_model.remove` 和 `ai.voice.model.remove` 会增加 `reason`。已发布的注册表格式不变，因此旧版客户端不受影响。
 
-## 验收标准
+## 影响
 
-- AC1 — 目录提供两个模型，并固定版本、大小、SHA-256 摘要和许可证，安装器从声明的来源安装它们。(verification: unit, catalog; integration, real installer)
-- AC2 — 人在说话时，X-ASR 返回带词时间的片段，在达到上限后结束语段，并接受超过五分钟的流。(verification: unit, recognition worker)
-- AC3 — X-ASR 可以通过实时修订和完整录音两种方式用于听写，自动选择时优先使用其他任何已就绪的识别模型。(verification: unit, voice adapter)
-- AC4 — 对 Apple、Windows、FunASR、Qwen3-ASR 和 X-ASR，检查回答适合，或不适合并给出全部原因；对 Hy-MT3 则按翻译方向回答。(verification: unit, model facts)
-- AC5 — 聊天模型与翻译会话同时加载，互不卸载，翻译模型在静默期间保持加载。(verification: unit, inference services)
-- AC6 — 关闭、中止和应用停止都会结束翻译进程，崩溃之后的下一次翻译可以成功。(verification: unit, inference service)
-- AC7 — 内存太少时打开会话会失败并说明原因，聊天模型保持加载。(verification: unit, inference service)
-- AC8 — 在识别、翻译会话或聊天回答期间删除模型会被拒绝，设置页显示原因；空闲模型可以删除。(verification: unit, model service; renderer)
-- AC9 — 在翻译会话期间更新共享运行时会被拒绝并说明原因。(verification: unit, model service)
-- AC10 — 在 macOS 上由真实安装器安装两个模型，并与一个聊天模型并行运行，记录每个进程的内存。(verification: integration, recorded run)
-
-## 风险
-
-- Windows、Linux 和 Intel Mac 运行相同的代码，但没有测量。较慢的电脑可能跟不上。
-- X-ASR 副本的所有者可以删除它们。校验和能防止文件被改动，但不能防止文件消失。在项目自己的仓库中保存副本可以消除这个风险。
+- 聊天与翻译可以同时加载，代价是第二个 `llama-server` 进程。在一台 32 GB 内存的 Apple M5 Mac 上，识别占用 0.3 到 0.5 GB，翻译占用 1.6 GB，代替聊天模型的进程（第二个 Hy-MT3，上下文为 32,768 个词元）占用 5.5 GB。
+- 在 8 GB 内存的电脑上，聊天模型与翻译会话往往无法同时容纳。这时打开会话会失败并说明原因。
+- 现在会拒绝删除正在回答的聊天模型，以前则会中断回答。删除语音合成、OCR 和隐私脱敏的模型时，它们的工作仍会停止。
+- X-ASR 的单文件副本属于两位个人，他们可以删除这些文件。校验和能防止文件被改动，但不能防止文件消失。语音检测文件没有 ModelScope 副本。
 - X-ASR 只把训练数据描述为开源和采集的语音。它的许可证允许商用，但数据来源无法核实。
-- 在 8 GB 内存的电脑上，聊天模型与翻译会话往往无法同时容纳。拒绝时会说明原因，但不能解决这个问题。
+- Windows、Linux 和 Intel Mac 运行相同的代码，但没有测量。
+
+## 验证
+
+- AC1 — `modelBundles.test.ts`、`BundleInstaller.test.ts` 和一次有记录的运行：安装器装好了两个模型并核对了每个摘要；文件来自本地副本，每个声明的地址都报告了预期的大小
+- AC2 — `inferenceEntryStreamingAsr.test.ts`、`recognize.test.ts`、`recognizedText.test.ts`：词时间、语段上限、复用同一个流，以及超过五分钟的音频
+- AC3 — `xAsr.test.ts`、`localAdapters.test.ts`、`voiceConfiguration.test.ts`：两种方式的听写，以及在自动选择中排在最后
+- AC4 — `modelSuitability.test.ts`、`localTranslation.test.ts`：五个识别模型的全部原因、Hy-MT3 的翻译方向，以及哪些方向经过测量
+- AC5 — `TranslationInferenceService.test.ts` 和有记录的运行：聊天与翻译同时保持加载，静默期间也是如此
+- AC6 — `TranslationInferenceService.test.ts`：关闭、中止、应用停止和崩溃
+- AC7 — `TranslationInferenceService.test.ts`：内存太少时给出原因，并让聊天模型保持加载
+- AC8 — `InferenceServiceBase.test.ts`、`LlmInferenceService.test.ts`、`LocalModelService.test.ts`、`LocalModelsSection.test.tsx`：带原因的拒绝，以及删除空闲模型
+- AC9 — `LocalModelService.test.ts`、`LocalModelsSection.test.tsx`：会话期间不更新共享的服务器，设置页说明原因
+- AC10 — 在 macOS 上用普通 Node 运行生产构建的工作进程，并记录结果：识别并翻译了 65 秒的合成语音，同时聊天服务中的第二个 Hy-MT3 给出 33 次回答；没有进程被替换，删除被拒绝，关闭会话后翻译进程结束
