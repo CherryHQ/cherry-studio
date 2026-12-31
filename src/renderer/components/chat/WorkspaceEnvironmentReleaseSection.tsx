@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox, Label } from '@cherrystudio/ui'
+import { Checkbox, Label } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import { usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 
 const logger = loggerService.withContext('WorkspaceEnvironmentReleaseSection')
 
-function inspect(environmentId: string, excludeSessionId?: string) {
-  return ipcApi.request('agent.workspace.environment.inspect_release', {
+function readReleaseState(environmentId: string, excludeSessionId?: string) {
+  return ipcApi.request('agent.workspace.environment.get_release_state', {
     environmentId,
     ...(excludeSessionId ? { excludeSessionId } : {})
   })
 }
 
-type Inspection = Awaited<ReturnType<typeof inspect>>
+type ReleaseState = Awaited<ReturnType<typeof readReleaseState>>
 
 /** Environment id when `environment` is an unreleased workspace environment, else `null`. */
 export function getReleasableWorkspaceEnvironmentId(
@@ -27,8 +26,9 @@ export function getReleasableWorkspaceEnvironmentId(
 }
 
 /**
- * Lets the user remove or keep a session's isolated workspace environment
- * when the session is permanently deleted. Call `release` after deletion succeeds.
+ * Lets the user remove (asynchronously in the background) or keep a session's
+ * isolated workspace environment when the session is permanently deleted.
+ * Never blocks confirmation on VCS inspection; cleanup failures notify with "Delete anyway".
  */
 export function useWorkspaceEnvironmentRelease(
   environmentId: string | null,
@@ -36,39 +36,34 @@ export function useWorkspaceEnvironmentRelease(
   open: boolean
 ) {
   const { t } = useTranslation()
-  const [inspection, setInspection] = useState<Inspection | null>(null)
-  const [inspectError, setInspectError] = useState(false)
-  const [inspectAttempt, setInspectAttempt] = useState(0)
-  const [remove, setRemove] = useState(false)
-  const [optionValues, setOptionValues] = useState<Record<string, boolean>>({})
+  const [releaseState, setReleaseState] = useState<ReleaseState | null>(null)
+  const [remove, setRemove] = useState(true)
 
   useEffect(() => {
     if (!open || !environmentId) return
     let cancelled = false
-    setInspectError(false)
-    inspect(environmentId, sessionId)
+    setRemove(true)
+    readReleaseState(environmentId, sessionId)
       .then((result) => {
         if (cancelled) return
-        setInspection(result)
-        setRemove(result.available && result.risks.length === 0)
-        setOptionValues(Object.fromEntries(result.options.map((option) => [option.id, option.defaultChecked])))
+        setReleaseState(result)
+        if (!result.available) setRemove(false)
       })
       .catch((error: unknown) => {
-        logger.warn('Failed to inspect workspace environment release', error as Error)
-        if (!cancelled) setInspectError(true)
+        logger.warn('Failed to read workspace environment release state', error as Error)
       })
     return () => {
       cancelled = true
-      setInspection(null)
-      setInspectError(false)
+      setReleaseState(null)
     }
-  }, [open, sessionId, environmentId, inspectAttempt])
-
-  const retryInspect = useCallback(() => setInspectAttempt((n) => n + 1), [])
+  }, [open, sessionId, environmentId])
 
   const release = useCallback(async () => {
     if (!environmentId) return
-    if (inspectError) {
+    if (releaseState?.inUse) return
+
+    const keepFiles = (releaseState !== null && !releaseState.available) || !remove
+    if (keepFiles) {
       try {
         await ipcApi.request('agent.workspace.environment.release', {
           environmentId,
@@ -78,56 +73,27 @@ export function useWorkspaceEnvironmentRelease(
         })
       } catch (error) {
         if ((error as { code?: string }).code === 'WORKSPACE_ENVIRONMENT_IN_USE') return
-        logger.error('Failed to release workspace environment', error as Error)
+        logger.error('Failed to mark workspace environment as kept', error as Error)
         toast.error({ title: t('conversation.delete_permanently.derived_workspace.release_failed') })
       }
       return
     }
-    if (!inspection || inspection.inUse) return
-    const confirmedRisks = remove && inspection.risks.length > 0 ? inspection.risks : undefined
+
     try {
-      await ipcApi.request('agent.workspace.environment.release', {
-        environmentId,
-        keepFiles: !remove,
-        force: confirmedRisks !== undefined,
-        options: remove ? optionValues : {},
-        ...(confirmedRisks ? { confirmedRisks } : {})
-      })
+      await ipcApi.request('agent.workspace.environment.release_async', { environmentId })
     } catch (error) {
-      logger.error('Failed to release workspace environment', error as Error)
-      const key =
-        (error as { code?: string }).code === 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
-          ? 'conversation.delete_permanently.derived_workspace.release_risks_changed'
-          : 'conversation.delete_permanently.derived_workspace.release_failed'
-      toast.error({ title: t(key) })
+      logger.error('Failed to schedule workspace environment cleanup', error as Error)
+      toast.error({ title: t('conversation.delete_permanently.derived_workspace.release_failed') })
     }
-  }, [environmentId, inspectError, inspection, optionValues, remove, t])
+  }, [environmentId, releaseState, remove, t])
 
   return {
     applies: environmentId !== null,
-    loading: environmentId !== null && open && inspection === null && !inspectError,
-    inspection,
-    inspectError,
-    retryInspect,
+    releaseState,
     remove,
     setRemove,
-    optionValues,
-    setOptionValues,
     release
   }
-}
-
-function PluginReleaseLabel({
-  pluginId,
-  messageKey,
-  params
-}: {
-  readonly pluginId: string
-  readonly messageKey: string
-  readonly params?: Readonly<Record<string, string | number>>
-}) {
-  const { t } = usePluginNamespaceTranslation(pluginId)
-  return <>{t(messageKey, params)}</>
 }
 
 export function WorkspaceEnvironmentReleaseSection({
@@ -141,27 +107,13 @@ export function WorkspaceEnvironmentReleaseSection({
 }) {
   const { t } = useTranslation()
   const removeId = useId()
-  const { inspection, inspectError, retryInspect, remove, setRemove, optionValues, setOptionValues } = state
+  const { releaseState, remove, setRemove } = state
   if (!state.applies) return null
 
-  if (inspectError) {
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-        <span className="break-all">
-          {t('conversation.delete_permanently.derived_workspace.inspect_failed', { path })}
-        </span>
-        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={retryInspect}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  }
-  if (!inspection) return null
-
-  if (inspection.inUse) {
+  if (releaseState?.inUse) {
     return <p className="text-muted-foreground">{t('conversation.delete_permanently.derived_workspace.in_use')}</p>
   }
-  if (!inspection.available) {
+  if (releaseState && !releaseState.available) {
     return (
       <p className="break-all text-muted-foreground">
         {t('conversation.delete_permanently.derived_workspace.unavailable', { path })}
@@ -180,32 +132,6 @@ export function WorkspaceEnvironmentReleaseSection({
         />
         <Label htmlFor={removeId}>{t('conversation.delete_permanently.derived_workspace.remove')}</Label>
       </div>
-      {remove && inspection.risks.length > 0 && (
-        <div className="pl-6 text-destructive">
-          <p>{t('conversation.delete_permanently.derived_workspace.risks')}</p>
-          <ul className="list-disc pl-4">
-            {inspection.risks.map((risk) => (
-              <li key={risk.messageKey}>
-                <PluginReleaseLabel pluginId={inspection.pluginId} messageKey={risk.messageKey} params={risk.params} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {remove &&
-        inspection.options.map((option) => (
-          <div key={option.id} className="flex items-center gap-2 pl-6">
-            <Checkbox
-              id={`${removeId}-${option.id}`}
-              checked={optionValues[option.id] ?? false}
-              disabled={disabled}
-              onCheckedChange={(checked) => setOptionValues((values) => ({ ...values, [option.id]: checked === true }))}
-            />
-            <Label htmlFor={`${removeId}-${option.id}`}>
-              <PluginReleaseLabel pluginId={inspection.pluginId} messageKey={option.labelKey} />
-            </Label>
-          </div>
-        ))}
       {!remove && (
         <p className="pl-6 break-all text-muted-foreground">
           {t('conversation.delete_permanently.derived_workspace.kept', { path })}

@@ -214,6 +214,15 @@ export const agentRequestSchemas = {
     input: z.strictObject({ operationId: IdSchema }),
     output: z.object({ cancelled: z.boolean() })
   }),
+  /** Fast, non-blocking release eligibility check (no plugin VCS inspection). */
+  'agent.workspace.environment.get_release_state': defineRoute({
+    input: z.strictObject({ environmentId: IdSchema, excludeSessionId: IdSchema.optional() }),
+    output: z.object({
+      available: z.boolean(),
+      inUse: z.boolean(),
+      pluginId: z.string()
+    })
+  }),
   /** `excludeSessionId` names a session about to be deleted so it does not count as using the environment. */
   'agent.workspace.environment.inspect_release': defineRoute({
     input: z.strictObject({ environmentId: IdSchema, excludeSessionId: IdSchema.optional() }),
@@ -225,9 +234,15 @@ export const agentRequestSchemas = {
       options: z.array(WorkspaceEnvironmentReleaseOptionSchema)
     })
   }),
+  /** Schedule non-blocking background cleanup for an unreferenced environment; failures emit `cleanup_failed`. */
+  'agent.workspace.environment.release_async': defineRoute({
+    input: z.strictObject({ environmentId: IdSchema }),
+    output: z.void()
+  }),
   /**
    * `keepFiles` stops tracking the environment and leaves its directory. Otherwise the
-   * provisioner removes it; `force` confirms the risks shown by `inspect_release`.
+   * provisioner removes it; `force` confirms the risks shown by `inspect_release` or
+   * overrides a failed background cleanup.
    */
   'agent.workspace.environment.release': defineRoute({
     input: z.strictObject({
@@ -241,8 +256,19 @@ export const agentRequestSchemas = {
   })
 }
 
+export interface WorkspaceEnvironmentCleanupFailedEvent {
+  readonly environmentId: string
+  readonly name: string
+  readonly path: string
+  readonly pluginId: string
+  readonly reason: 'risks' | 'timeout' | 'error'
+  readonly risks?: readonly AgentProtocol.WorkspaceEnvironmentReleaseRisk[]
+  readonly errorMessage?: string
+}
+
 export type AgentEventSchemas = {
   'agent.workspace.cleanup_changed': void
   'agent.workspace.environment.progress': { operationId: string; progress: WorkspaceEnvironmentProgress }
   'agent.workspace.environment.changed': { workspaceId: string }
+  'agent.workspace.environment.cleanup_failed': WorkspaceEnvironmentCleanupFailedEvent
 }

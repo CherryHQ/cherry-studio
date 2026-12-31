@@ -1449,13 +1449,16 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       p.release({ path: created.path, state: created.state, force: false, options: { deleteBranch: true } }, call())
     ).rejects.toThrow(/locked/i)
-    await expect(
-      p.release({ path: created.path, state: created.state, force: true, options: { deleteBranch: true } }, call())
-    ).rejects.toThrow(/locked/i)
 
     await rename(offlinePath, created.path)
     expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain('locked')
     expect(sh(created.path, 'diff', '--cached', '--name-only')).toBe('staged.txt')
+
+    // Explicit forced release ("Delete anyway") removes a locked worktree and deletes its Cherry-created branch.
+    await p.release({ path: created.path, state: created.state, force: true, options: {} }, call())
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(created.path)
+    expect(sh(repo, 'branch', '--list', 'feat/locked-offline')).toBe('')
   })
 
   it('requires reachability from a retained branch or upstream before defaulting to safe branch deletion on detached HEAD bases', async () => {
@@ -2081,5 +2084,59 @@ describe('createWorktreeProvisioner with settings', () => {
     // Rollback clears cherryBaseRef along with branch creation state.
     await p.rollback({ path: remoteWt.path, state: remoteWt.state }, call())
     expect(await readBranchBaseRef(git, repo, remoteWt.state.branch)).toBeNull()
+  })
+
+  it('falls back to removing the managed directory and admin registration when forced git removal fails or times out', async () => {
+    const baseProvisioner = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await baseProvisioner.provision(
+      { parentPath: repo, options: { branch: 'feat/force-fallback' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(created.path, 'dirty.txt'), 'uncommitted')
+    sh(repo, 'worktree', 'lock', '--reason', 'locked before failure', created.path)
+
+    const failingRemoveGit: Git = {
+      ...git,
+      run: async (args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'remove') {
+          throw new GitCommandError('git worktree remove timed out', args, null, '', '', { timedOut: true })
+        }
+        return git.run(args, options)
+      }
+    }
+    const fallbackProvisioner = createWorktreeProvisioner({
+      git: failingRemoveGit,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await fallbackProvisioner.release({ path: created.path, state: created.state, force: true, options: {} }, call())
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(created.path)
+    expect(sh(repo, 'branch', '--list', 'feat/force-fallback')).toBe('')
+  })
+
+  it('honors worktreeDeleteBranchDefault=never when forced release omits explicit options', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      getSettings: async () => ({
+        ...DEFAULT_VCS_SETTINGS,
+        worktreeDeleteBranchDefault: 'never'
+      })
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/keep-branch-on-force' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    await p.release({ path: created.path, state: created.state, force: true, options: {} }, call())
+    expect(existsSync(created.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', 'feat/keep-branch-on-force')).toContain('feat/keep-branch-on-force')
   })
 })

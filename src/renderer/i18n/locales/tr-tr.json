@@ -1920,12 +1920,9 @@
   "common.you": "Siz",
   "conversation.delete_permanently.attachments": "Yalnızca burada kullanılan ekler daha sonra temizlenir. Dosya kitaplığındaki dosyalar korunur.",
   "conversation.delete_permanently.derived_workspace.in_use": "Diğer sohbetler bu yalıtılmış kopyayı hâlâ kullanıyor, bu yüzden korunuyor.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Bu yalıtılmış kopya denetlenemedi, bu nedenle {{path}} konumunda tutulacak.",
   "conversation.delete_permanently.derived_workspace.kept": "Yalıtılmış kopya {{path}} konumunda kalır. Cherry Studio onu izlemeyi bırakır.",
   "conversation.delete_permanently.derived_workspace.release_failed": "Sohbet silindi ancak yalıtılmış kopya kaldırılamadı.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "Sohbet silindi ancak yalıtılmış kopyada kaydedilmemiş yeni değişiklikler bulunduğu için kopya korundu.",
   "conversation.delete_permanently.derived_workspace.remove": "Yalıtılmış kopyayı da kaldır",
-  "conversation.delete_permanently.derived_workspace.risks": "Kaldırmak şu çalışmaların kaybolmasına yol açabilir:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Bu yalıtılmış kopyayı oluşturan eklenti kapalı. Kopya {{path}} konumunda kalır.",
   "conversation.delete_permanently.session_scope": "Bu konuşma, tüm mesajları ve alt konuşmaları kalıcı olarak silinecek. Bu işlem geri alınamaz.",
   "conversation.delete_permanently.system_workspace": "Çalışma klasörü de diskten silinecek. İçindeki dosyalar kurtarılamaz.",
@@ -8468,5 +8465,12 @@
   "webview.tabs.empty": "Bu konuşmada bir web sayfası açın",
   "webview.tabs.label": "Tarayıcı sekmeleri",
   "webview.tabs.new": "Yeni sekme",
-  "webview.tabs.view": "Görüntüle"
+  "webview.tabs.view": "Görüntüle",
+  "workspace_environment.cleanup.delete_anyway": "Yine de sil",
+  "workspace_environment.cleanup.deleted": "\"{{name}}\" çalışma alanı kaldırıldı",
+  "workspace_environment.cleanup.deleting": "\"{{name}}\" çalışma alanı kaldırılıyor…",
+  "workspace_environment.cleanup.failed_title": "\"{{name}}\" çalışma alanı kaldırılamadı",
+  "workspace_environment.cleanup.force_delete_failed": "\"{{name}}\" çalışma alanını kaldırma başarısız oldu",
+  "workspace_environment.cleanup.timeout": "Çalışma alanı ortamı kontrol edilirken veya kaldırılırken zaman aşımına uğradı.",
+  "workspace_environment.cleanup.unknown_error": "Beklenmeyen bir hata nedeniyle temizleme başarısız oldu."
 }

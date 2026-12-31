@@ -1960,12 +1960,9 @@
   "common.you": "Ty",
   "conversation.delete_permanently.attachments": "Załączniki używane tylko tutaj zostaną następnie usunięte. Pliki w bibliotece plików zostaną zachowane.",
   "conversation.delete_permanently.derived_workspace.in_use": "Inne rozmowy nadal używają tej izolowanej kopii, więc zostanie zachowana.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Nie udało się sprawdzić tej izolowanej kopii, dlatego zostanie zachowana w {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "Izolowana kopia pozostaje w {{path}}. Cherry Studio przestaje ją śledzić.",
   "conversation.delete_permanently.derived_workspace.release_failed": "Rozmowa została usunięta, ale nie udało się usunąć izolowanej kopii.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "Rozmowa została usunięta, ale w izolowanej kopii znaleziono nowe niezapisane zmiany, więc została zachowana.",
   "conversation.delete_permanently.derived_workspace.remove": "Usuń również izolowaną kopię",
-  "conversation.delete_permanently.derived_workspace.risks": "Usunięcie może spowodować utratę pracy:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Wtyczka, która utworzyła tę izolowaną kopię, jest wyłączona. Kopia pozostaje w {{path}}.",
   "conversation.delete_permanently.session_scope": "Ta rozmowa, wszystkie jej wiadomości oraz jej podrozmowy zostaną trwale usunięte. Tej operacji nie można cofnąć.",
   "conversation.delete_permanently.system_workspace": "Jej folder roboczy zostanie również usunięty z dysku. Znajdujących się w nim plików nie można odzyskać.",
@@ -8590,5 +8587,12 @@
   "webview.tabs.empty": "Otwórz stronę internetową w tej rozmowie",
   "webview.tabs.label": "Karty przeglądarki",
   "webview.tabs.new": "Nowa karta",
-  "webview.tabs.view": "Pokaż"
+  "webview.tabs.view": "Pokaż",
+  "workspace_environment.cleanup.delete_anyway": "Usuń mimo to",
+  "workspace_environment.cleanup.deleted": "Usunięto przestrzeń roboczą „{{name}}”",
+  "workspace_environment.cleanup.deleting": "Usuwanie przestrzeni roboczej „{{name}}”…",
+  "workspace_environment.cleanup.failed_title": "Nie można usunąć przestrzeni roboczej „{{name}}”",
+  "workspace_environment.cleanup.force_delete_failed": "Nie udało się usunąć przestrzeni roboczej „{{name}}”",
+  "workspace_environment.cleanup.timeout": "Przekroczono limit czasu sprawdzania lub usuwania środowiska przestrzeni roboczej.",
+  "workspace_environment.cleanup.unknown_error": "Czyszczenie nie powiodło się z powodu nieoczekiwanego błędu."
 }

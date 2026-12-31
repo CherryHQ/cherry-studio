@@ -365,7 +365,7 @@ describe('aiHandlers', () => {
     await expect(aiHandlers['ai.agent.workspace.delete']({ workspaceId: 'workspace-1' }, ctx)).resolves.toEqual({
       deletedIds: ['session-1']
     })
-    expect(agentLifecycleService.deleteWorkspace).toHaveBeenCalledWith('workspace-1')
+    expect(agentLifecycleService.deleteWorkspace).toHaveBeenCalledWith('workspace-1', { targetWindowId: 'w1' })
   })
 
   it('reports a missing workspace as a branchable Assistant-session error', async () => {

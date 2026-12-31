@@ -29,6 +29,7 @@ import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceE
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService } from '@main/core/lifecycle'
+import { WindowType } from '@main/core/window/types'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -1127,5 +1128,112 @@ describe('WorkspaceEnvironmentService', () => {
       })
     ).rejects.toMatchObject({ code: IpcErrorCode.VALIDATION_FAILED })
     expect(provisioner.provision).not.toHaveBeenCalled()
+  })
+
+  it('checks release eligibility without invoking provisioner inspectRelease', async () => {
+    const session = await create({ operationId: 'op-fast-state', options: { label: 'fast' } })
+    const envId = session.environmentId!
+    vi.mocked(provisioner.inspectRelease).mockClear()
+
+    expect(service.getReleaseState(envId)).toEqual({
+      available: true,
+      inUse: true,
+      pluginId: 'fixture.copy'
+    })
+    expect(service.getReleaseState(envId, session.id)).toEqual({
+      available: true,
+      inUse: false,
+      pluginId: 'fixture.copy'
+    })
+    expect(provisioner.inspectRelease).not.toHaveBeenCalled()
+  })
+
+  it('runs a single inspectRelease pass during background cleanup and emits cleanup_failed on risks, timeout, or git error', async () => {
+    const ipc = application.get('IpcApiService')
+    vi.mocked(ipc.broadcastToType).mockClear()
+    vi.mocked(ipc.send).mockClear()
+
+    // 1. Clean environment: inspectRelease runs once (not twice), release runs, no failure notification.
+    const clean = await create({ operationId: 'op-bg-clean', options: { label: 'bg-clean' } })
+    const cleanEnvId = clean.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, clean.id)).run()
+    vi.mocked(provisioner.inspectRelease).mockClear()
+    vi.mocked(provisioner.release).mockClear()
+
+    await service.releaseUnreferenced([cleanEnvId])
+    expect(provisioner.inspectRelease).toHaveBeenCalledTimes(1)
+    expect(provisioner.release).toHaveBeenCalledTimes(1)
+    expect(ipc.broadcastToType).not.toHaveBeenCalledWith(
+      WindowType.Main,
+      'agent.workspace.environment.cleanup_failed',
+      expect.anything()
+    )
+
+    // 2. Risky environment: emits cleanup_failed with risks and leaves environment unreleased until forced.
+    const risky = await create({ operationId: 'op-bg-risky', options: { label: 'bg-risky' } })
+    const riskyEnvId = risky.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, risky.id)).run()
+    risks = [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }]
+
+    await service.releaseUnreferenced([riskyEnvId])
+    expect(ipc.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'agent.workspace.environment.cleanup_failed', {
+      environmentId: riskyEnvId,
+      name: 'bg-risky',
+      path: '/tmp/env-parent-bg-risky',
+      pluginId: 'fixture.copy',
+      reason: 'risks',
+      risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }]
+    })
+    expect(envRows().find((row) => row.id === riskyEnvId)?.releasedAt).toBeNull()
+
+    // 3. Forced "Delete anyway" skips inspectRelease and removes the risky environment.
+    vi.mocked(provisioner.inspectRelease).mockClear()
+    vi.mocked(provisioner.release).mockClear()
+    await service.release(riskyEnvId, { keepFiles: false, force: true, options: {} })
+    expect(provisioner.inspectRelease).not.toHaveBeenCalled()
+    expect(provisioner.release).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/tmp/env-parent-bg-risky', force: true, options: {} }),
+      expect.anything()
+    )
+    expect(envRows().find((row) => row.id === riskyEnvId)?.releasedAt).not.toBeNull()
+
+    // 4. Timeout during inspectRelease aborts and emits cleanup_failed with reason: timeout.
+    const timedService = new WorkspaceEnvironmentService({ autoReleaseTimeoutMs: 25 })
+    const slow = await create({ operationId: 'op-bg-timeout', options: { label: 'bg-timeout' } })
+    const slowEnvId = slow.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, slow.id)).run()
+    vi.mocked(ipc.broadcastToType).mockClear()
+    vi.mocked(provisioner.inspectRelease).mockImplementationOnce(
+      (_input, ctx) =>
+        new Promise((_resolve, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+        })
+    )
+
+    await timedService.releaseUnreferenced([slowEnvId])
+    expect(ipc.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'agent.workspace.environment.cleanup_failed', {
+      environmentId: slowEnvId,
+      name: 'bg-timeout',
+      path: '/tmp/env-parent-bg-timeout',
+      pluginId: 'fixture.copy',
+      reason: 'timeout'
+    })
+
+    // 5. Git/provisioner exception emits cleanup_failed with reason: error and errorMessage.
+    const errored = await create({ operationId: 'op-bg-error', options: { label: 'bg-error' } })
+    const erroredEnvId = errored.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, errored.id)).run()
+    vi.mocked(ipc.broadcastToType).mockClear()
+    vi.mocked(provisioner.inspectRelease).mockRejectedValueOnce(new Error('fatal: index.lock exists'))
+
+    await service.releaseUnreferenced([erroredEnvId])
+    expect(ipc.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'agent.workspace.environment.cleanup_failed', {
+      environmentId: erroredEnvId,
+      name: 'bg-error',
+      path: '/tmp/env-parent-bg-error',
+      pluginId: 'fixture.copy',
+      reason: 'error',
+      errorMessage: 'fatal: index.lock exists'
+    })
   })
 })

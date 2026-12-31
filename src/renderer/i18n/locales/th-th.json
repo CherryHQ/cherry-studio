@@ -1920,12 +1920,9 @@
   "common.you": "คุณ",
   "conversation.delete_permanently.attachments": "ไฟล์แนบที่ใช้เฉพาะที่นี่จะถูกล้างในภายหลัง ไฟล์ในคลังไฟล์จะยังคงเก็บไว้",
   "conversation.delete_permanently.derived_workspace.in_use": "การสนทนาอื่นยังใช้สำเนาแยกนี้อยู่ จึงจะเก็บไว้",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "ไม่สามารถตรวจสอบสำเนาแยกนี้ได้ จึงจะเก็บไว้ที่ {{path}}",
   "conversation.delete_permanently.derived_workspace.kept": "สำเนาแยกจะยังอยู่ที่ {{path}} และ Cherry Studio จะหยุดติดตาม",
   "conversation.delete_permanently.derived_workspace.release_failed": "ลบการสนทนาแล้ว แต่ไม่สามารถนำสำเนาแยกออกได้",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "ลบการสนทนาแล้ว แต่พบการเปลี่ยนแปลงใหม่ที่ยังไม่ได้บันทึกในสำเนาแยก จึงเก็บสำเนาไว้",
   "conversation.delete_permanently.derived_workspace.remove": "นำสำเนาแยกออกด้วย",
-  "conversation.delete_permanently.derived_workspace.risks": "การนำออกอาจทำให้งานต่อไปนี้สูญหาย:",
   "conversation.delete_permanently.derived_workspace.unavailable": "ปลั๊กอินที่สร้างสำเนาแยกนี้ปิดอยู่ สำเนาจะยังอยู่ที่ {{path}}",
   "conversation.delete_permanently.session_scope": "การสนทนานี้ ข้อความทั้งหมด และการสนทนาย่อยจะถูกลบอย่างถาวร การกระทำนี้ย้อนกลับไม่ได้",
   "conversation.delete_permanently.system_workspace": "โฟลเดอร์ทำงานของการสนทนานี้จะถูกลบออกจากดิสก์ด้วย ไฟล์ในโฟลเดอร์จะกู้คืนไม่ได้",
@@ -8468,5 +8465,12 @@
   "webview.tabs.empty": "เปิดหน้าเว็บในการสนทนานี้",
   "webview.tabs.label": "แท็บเบราว์เซอร์",
   "webview.tabs.new": "แท็บใหม่",
-  "webview.tabs.view": "ดู"
+  "webview.tabs.view": "ดู",
+  "workspace_environment.cleanup.delete_anyway": "ลบต่อไป",
+  "workspace_environment.cleanup.deleted": "ลบพื้นที่ทำงาน \"{{name}}\" แล้ว",
+  "workspace_environment.cleanup.deleting": "กำลังลบพื้นที่ทำงาน \"{{name}}\"…",
+  "workspace_environment.cleanup.failed_title": "ไม่สามารถลบพื้นที่ทำงาน \"{{name}}\" ได้",
+  "workspace_environment.cleanup.force_delete_failed": "ลบพื้นที่ทำงาน \"{{name}}\" ไม่สำเร็จ",
+  "workspace_environment.cleanup.timeout": "หมดเวลาขณะตรวจสอบหรือลบสภาพแวดล้อมของพื้นที่ทำงาน",
+  "workspace_environment.cleanup.unknown_error": "การล้างข้อมูลล้มเหลวเนื่องจากข้อผิดพลาดที่ไม่คาดคิด"
 }

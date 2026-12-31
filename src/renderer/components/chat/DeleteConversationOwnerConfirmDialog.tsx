@@ -245,7 +245,7 @@ export function PermanentConversationDeleteDialog({
       destructive
       cancelDisabled={pending}
       confirmLoading={pending}
-      confirmDisabled={pending || environmentRelease.loading}
+      confirmDisabled={pending}
       onOpenChange={handleOpenChange}
       onConfirm={() =>
         runConfirm(async () => {

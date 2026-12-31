@@ -15,11 +15,14 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
+import { WindowType } from '@main/core/window/types'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AgentWorkspaceEnvironmentEntity } from '@shared/data/api/schemas/agentWorkspaceEnvironments'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
+import type { WorkspaceEnvironmentCleanupFailedEvent } from '@shared/ipc/schemas/agent'
+import type { WindowId } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('WorkspaceEnvironmentService')
 
@@ -37,14 +40,22 @@ export interface WorkspaceEnvironmentProvisionerInfo {
   readonly labelKey: string
 }
 
-export interface WorkspaceEnvironmentReleaseInspection {
+export interface WorkspaceEnvironmentReleaseState {
   /** False when the provisioning plugin is not active: only `keepFiles` releases are possible. */
   readonly available: boolean
   /** True while a bound session is not trashed or still settling; release is refused. */
   readonly inUse: boolean
   readonly pluginId: string
+}
+
+export interface WorkspaceEnvironmentReleaseInspection extends WorkspaceEnvironmentReleaseState {
   readonly risks: WorkspaceEnvironmentReleaseRisk[]
   readonly options: WorkspaceEnvironmentReleaseOption[]
+}
+
+export interface ReleaseUnreferencedOptions {
+  readonly targetWindowId?: WindowId | null
+  readonly notifyOnFailure?: boolean
 }
 
 export interface WorkspaceEnvironmentDefault {
@@ -103,8 +114,16 @@ interface ResolvedProvisioner {
  * be attached via `plugin_entity_state`.
  */
 export class WorkspaceEnvironmentService {
+  static readonly DEFAULT_AUTO_RELEASE_TIMEOUT_MS = 15_000
+
   private readonly operations = new Map<string, { controller: AbortController; result: Promise<AgentSessionEntity> }>()
+  private readonly autoReleaseTimeoutMs: number
   private releaseSweep: Promise<void> = Promise.resolve()
+
+  constructor(options?: { readonly autoReleaseTimeoutMs?: number }) {
+    this.autoReleaseTimeoutMs =
+      options?.autoReleaseTimeoutMs ?? WorkspaceEnvironmentService.DEFAULT_AUTO_RELEASE_TIMEOUT_MS
+  }
 
   /** Pin one provider until the caller finishes publication or compensation, even if its registration changes. */
   withForkProvisioner<T>(
@@ -310,6 +329,21 @@ export class WorkspaceEnvironmentService {
     return true
   }
 
+  /** Fast, non-blocking release eligibility check without invoking plugin VCS inspection. */
+  getReleaseState(environmentId: string, excludeSessionId?: string): WorkspaceEnvironmentReleaseState {
+    const environment = this.getUnreleased(environmentId)
+    const inUse =
+      agentWorkspaceEnvironmentService.isReleasing(environmentId) ||
+      this.isInUse(environmentId, excludeSessionId) ||
+      agentWorkspaceEnvironmentService.isClaimedByWorkspace(environment.path)
+    const { pluginId, provisionerId } = environment
+    return {
+      available: Boolean(this.findProvisioner(pluginId, provisionerId)),
+      inUse,
+      pluginId
+    }
+  }
+
   /** `excludeSessionId` is a session about to be deleted, so it does not count as using the environment. */
   async inspectRelease(
     environmentId: string,
@@ -426,18 +460,27 @@ export class WorkspaceEnvironmentService {
     }
   }
 
+  /** Schedules non-blocking background cleanup for one environment after session deletion. */
+  scheduleRelease(environmentId: string, options?: ReleaseUnreferencedOptions): void {
+    void this.releaseUnreferenced([environmentId], options)
+  }
+
   /**
    * After sessions are purged: release environments left without sessions
-   * whose provisioner reports no risks. Sweeps run one at a time.
+   * whose provisioner reports no risks. Failures emit `cleanup_failed` so the
+   * user can inspect the reason and choose to force-delete. Sweeps run one at a time.
    */
-  releaseUnreferenced(environmentIds?: readonly string[]): Promise<void> {
+  releaseUnreferenced(environmentIds?: readonly string[], options?: ReleaseUnreferencedOptions): Promise<void> {
     const scope = environmentIds ? [...new Set(environmentIds)] : undefined
     if (scope && scope.length === 0) return this.releaseSweep
-    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced(scope))
+    this.releaseSweep = this.releaseSweep.then(() => this.sweepUnreferenced(scope, options))
     return this.releaseSweep
   }
 
-  private async sweepUnreferenced(environmentIds?: readonly string[]): Promise<void> {
+  private async sweepUnreferenced(
+    environmentIds?: readonly string[],
+    options?: ReleaseUnreferencedOptions
+  ): Promise<void> {
     let environments: AgentWorkspaceEnvironmentEntity[]
     try {
       environments = agentWorkspaceEnvironmentService.listUnreferenced(environmentIds)
@@ -445,15 +488,123 @@ export class WorkspaceEnvironmentService {
       logger.warn('Listing unreferenced workspace environments failed', error as Error)
       return
     }
+    const notifyOnFailure = options?.notifyOnFailure ?? true
     for (const environment of environments) {
+      await this.sweepSingleEnvironment(environment, {
+        targetWindowId: options?.targetWindowId,
+        notifyOnFailure
+      })
+    }
+  }
+
+  private async sweepSingleEnvironment(
+    environment: AgentWorkspaceEnvironmentEntity,
+    options: { readonly targetWindowId?: WindowId | null; readonly notifyOnFailure: boolean }
+  ): Promise<void> {
+    const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environment.id)
+    if (!releaseReservation) return
+    let pathReservation: (() => void) | undefined
+    try {
+      let current: AgentWorkspaceEnvironmentEntity
       try {
-        const inspection = await this.inspectRelease(environment.id)
-        if (!inspection.available || inspection.inUse || inspection.risks.length > 0) continue
-        const options = Object.fromEntries(inspection.options.map((option) => [option.id, option.defaultChecked]))
-        await this.release(environment.id, { keepFiles: false, force: false, options })
-      } catch (error) {
-        logger.warn(`Automatic release of workspace environment ${environment.id} failed`, error as Error)
+        current = this.getUnreleased(environment.id)
+      } catch {
+        return
       }
+      pathReservation = application.get('AgentWorkspaceStorageService').reserveEnvironmentPath(current.path)
+      if (this.isInUse(current.id) || agentWorkspaceEnvironmentService.isClaimedByWorkspace(current.path)) {
+        return
+      }
+      const resolved = this.findProvisioner(current.pluginId, current.provisionerId)
+      if (!resolved) return
+      const stored = await this.readState(current.id, resolved)
+      if (!stored.ok) {
+        logger.warn(`Workspace environment ${current.id} has invalid provisioner state: ${stored.message}`)
+        return
+      }
+      const state = stored.value
+      const timeoutController = new AbortController()
+      let timedOut = false
+      const timeoutTimer = setTimeout(() => {
+        timedOut = true
+        timeoutController.abort()
+      }, this.autoReleaseTimeoutMs)
+      try {
+        const outcome = await application.get('PluginRegistryService').runPluginOperation(
+          current.pluginId,
+          async (ctx) => {
+            const inspection = await resolved.provider.inspectRelease({ path: current.path, state }, ctx)
+            if (inspection.risks.length > 0) {
+              return { kind: 'risks' as const, risks: [...inspection.risks] }
+            }
+            const releaseOptions = Object.fromEntries(
+              inspection.options.map((option) => [option.id, option.defaultChecked])
+            )
+            await resolved.provider.release({ path: current.path, state, force: false, options: releaseOptions }, ctx)
+            return { kind: 'released' as const }
+          },
+          timeoutController.signal
+        )
+        if (outcome.kind === 'risks') {
+          if (options.notifyOnFailure) {
+            this.notifyCleanupFailed(
+              {
+                environmentId: current.id,
+                name: current.name,
+                path: current.path,
+                pluginId: current.pluginId,
+                reason: 'risks',
+                risks: outcome.risks
+              },
+              options.targetWindowId
+            )
+          }
+          return
+        }
+        const released = application
+          .get('DbService')
+          .withWriteTx((tx) => agentWorkspaceEnvironmentService.markReleasedTx(tx, current.id))
+        if (released) this.notifyReleased(current.id, current.workspaceId)
+      } catch (error) {
+        if (!timedOut && error instanceof PluginError && error.code === PluginErrorCode.UNAVAILABLE) {
+          logger.warn(`Provisioner for workspace environment ${current.id} became unavailable during cleanup`)
+          return
+        }
+        logger.warn(`Automatic release of workspace environment ${current.id} failed`, error as Error)
+        if (options.notifyOnFailure) {
+          if (timedOut || isTimeoutError(error)) {
+            this.notifyCleanupFailed(
+              {
+                environmentId: current.id,
+                name: current.name,
+                path: current.path,
+                pluginId: current.pluginId,
+                reason: 'timeout'
+              },
+              options.targetWindowId
+            )
+          } else {
+            this.notifyCleanupFailed(
+              {
+                environmentId: current.id,
+                name: current.name,
+                path: current.path,
+                pluginId: current.pluginId,
+                reason: 'error',
+                errorMessage: formatCleanupErrorMessage(error)
+              },
+              options.targetWindowId
+            )
+          }
+        }
+      } finally {
+        clearTimeout(timeoutTimer)
+      }
+    } catch (error) {
+      logger.warn(`Automatic release of workspace environment ${environment.id} failed`, error as Error)
+    } finally {
+      pathReservation?.()
+      releaseReservation()
     }
   }
 
@@ -681,6 +832,37 @@ export class WorkspaceEnvironmentService {
     }
     logger.info(`Released workspace environment ${environmentId}`)
   }
+
+  private notifyCleanupFailed(payload: WorkspaceEnvironmentCleanupFailedEvent, targetWindowId?: WindowId | null): void {
+    const ipc = application.get('IpcApiService')
+    if (targetWindowId != null) {
+      const windowManager = application.get('WindowManager')
+      const targetType = windowManager.getWindowType(targetWindowId)
+      const targetWindow = windowManager.getWindow(targetWindowId)
+      if (
+        targetWindow &&
+        !targetWindow.isDestroyed() &&
+        (targetType === WindowType.Main || targetType === WindowType.SubWindow)
+      ) {
+        ipc.send(targetWindowId, 'agent.workspace.environment.cleanup_failed', payload)
+        return
+      }
+    }
+    ipc.broadcastToType(WindowType.Main, 'agent.workspace.environment.cleanup_failed', payload)
+  }
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  if ('timedOut' in error && (error as { timedOut?: unknown }).timedOut === true) return true
+  if (error instanceof Error && (error.name === 'TimeoutError' || /\btimed out\b/i.test(error.message))) return true
+  return false
+}
+
+function formatCleanupErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const trimmed = raw.trim()
+  return trimmed.length > 300 ? `${trimmed.slice(0, 297)}...` : trimmed
 }
 
 function serializeReleaseRisk(risk: WorkspaceEnvironmentReleaseRisk): string {
