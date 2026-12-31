@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ScrollArea } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 import { tryFileUrlToPath } from '@shared/utils/file'
 
 import ImageBlock from '../../blocks/ImageBlock'
@@ -17,10 +18,11 @@ const LazyToolAudioBlock = lazy(async () => {
 })
 const LazyMessageVideo = lazy(() => import('../../frame/MessageVideo'))
 
-/** Standalone inline renderer for MCP multimedia blocks (images, video, audio, resources, resource_links). */
-export function McpResultMediaPreview({ media }: { media: ExtractedMcpResultMedia }) {
+/** Inline renderer for MCP multimedia blocks (images, video, audio, resources, resource_links). */
+export function McpResultMediaPreview({ media, className }: { media: ExtractedMcpResultMedia; className?: string }) {
   const { t } = useTranslation()
 
+  const imageSources = media.images.map((item) => item.src)
   const httpLinks: ToolResultLinkData[] = []
   const otherLinks: ExtractedMcpResultMedia['resourceLinks'][number][] = []
   for (const link of media.resourceLinks) {
@@ -39,8 +41,8 @@ export function McpResultMediaPreview({ media }: { media: ExtractedMcpResultMedi
   }
 
   return (
-    <div className="mt-1.5 flex min-w-0 flex-col gap-2">
-      {media.images.length > 0 ? <ImageBlock images={media.images} isSingle={media.images.length === 1} /> : null}
+    <div className={cn('mt-1.5 flex min-w-0 flex-col gap-2', className)}>
+      {imageSources.length > 0 ? <ImageBlock images={imageSources} isSingle={imageSources.length === 1} /> : null}
 
       {media.videos.map((video, index) => (
         <div key={`${index}:${video.url ?? video.filePath ?? ''}`} className="min-w-0">

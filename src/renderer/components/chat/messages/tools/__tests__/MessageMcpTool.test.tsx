@@ -309,22 +309,31 @@ describe('MessageMcpTool', () => {
     if (!view) throw new Error('Expected ToolCallView')
 
     render(<ToolPartRenderer view={view} />)
-    // Image renders standalone before expanding the MCP details drawer.
-    expect(await screen.findByRole('img')).toHaveAttribute('src', `data:image/png;base64,${png}`)
+    // Unannotated MCP images stay inside the drawer instead of expanding every row (the group filmstrip handles preview).
+    expect(screen.queryByRole('img')).toBeNull()
 
     await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
     expect(await screen.findByText('Image generated')).toBeVisible()
+    expect(await screen.findByRole('img')).toHaveAttribute('src', `data:image/png;base64,${png}`)
   })
 
-  it('renders standalone audio player for unwrapped MCP audio results instead of raw JSON', async () => {
-    const { container } = render(
-      <MessageMcpTool
-        view={createMcpToolView({ rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }] })}
-      />
-    )
-
+  it('promotes user-audience MCP audio standalone and renders unannotated MCP audio inside the expanded body', async () => {
+    const userView = createMcpToolView({
+      rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav', annotations: { audience: ['user'] } }]
+    })
+    const { container, unmount } = render(<MessageMcpTool view={userView} />)
     await waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
     expect(container).not.toHaveTextContent('YXVkaW8=')
+    unmount()
+
+    const defaultView = createMcpToolView({
+      rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }]
+    })
+    const { container: defaultContainer } = render(<MessageMcpTool view={defaultView} />)
+    expect(defaultContainer.querySelector('audio')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
+    await waitFor(() => expect(defaultContainer.querySelector('audio')).toBeTruthy())
+    expect(defaultContainer).not.toHaveTextContent('YXVkaW8=')
   })
 
   it('previews links in MCP text and resource blocks without displaying their JSON', async () => {

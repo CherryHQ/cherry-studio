@@ -10,7 +10,13 @@ import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { useIsStreaming } from '../shared/GenericTools'
-import { type ExtractedMcpResultMedia, extractMcpResultMedia, hasMcpResultMedia } from '../shared/mcpResultMedia'
+import {
+  type ExtractedMcpResultMedia,
+  extractMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia
+} from '../shared/mcpResultMedia'
 import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import ToolHeader from '../ToolHeader'
 
@@ -66,13 +72,15 @@ function CodemodeBody({
   logs,
   logCount,
   error,
-  result
+  result,
+  bodyMedia
 }: {
   code: string
   logs?: string
   logCount: number
   error?: string
   result?: string
+  bodyMedia?: ExtractedMcpResultMedia
 }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('tool')
@@ -155,6 +163,8 @@ function CodemodeBody({
           </ScrollArea>
         </div>
       ) : null}
+
+      {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-0" /> : null}
     </div>
   )
 }
@@ -172,18 +182,21 @@ export function CodemodeTool({
   const code = typeof args?.code === 'string' ? args.code : ''
   const description = nonEmptyString(args?.description)
   const media = extractMcpResultMedia(output, { hasError })
+  const promotedMedia = filterPromotedMcpResultMedia(media)
+  const bodyMedia = filterRemainingMcpResultMedia(media)
   const parsed = parseCodemodeOutput(output, media)
   const logs = parsed.logs?.length ? parsed.logs.join('\n') : undefined
   const result = parsed.isError ? undefined : parsed.result !== undefined ? stringifyResponse(parsed.result) : undefined
-  const hasDetails = Boolean(code || logs || parsed.error || result !== undefined)
-  const showInlineMedia = hasMcpResultMedia(media)
+  const showPromotedMedia = hasMcpResultMedia(promotedMedia)
+  const showBodyMedia = hasMcpResultMedia(bodyMedia)
+  const hasDetails = Boolean(code || logs || parsed.error || result !== undefined || showBodyMedia)
 
   return {
     key: 'codemode',
     header: (
       <ToolHeader toolName="codemode" args={input} params={description} variant="collapse-label" showStatus={false} />
     ),
-    ...(showInlineMedia ? { inlineContent: <McpResultMediaPreview media={media} /> } : {}),
+    ...(showPromotedMedia ? { inlineContent: <McpResultMediaPreview media={promotedMedia} /> } : {}),
     renderBody: hasDetails
       ? () => (
           <CodemodeBody
@@ -192,6 +205,7 @@ export function CodemodeTool({
             logCount={parsed.logs?.length ?? 0}
             error={parsed.error}
             result={result}
+            bodyMedia={showBodyMedia ? bodyMedia : undefined}
           />
         )
       : undefined,

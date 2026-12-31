@@ -525,7 +525,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByText(/Script completed/)).toBeInTheDocument()
   })
 
-  it('renders standalone media previews below collapsed cherry:meta codemode rows and omits raw base64 from text output', async () => {
+  it('promotes user-audience media outside collapsed codemode rows and renders remaining media cleanly inside the expanded body', async () => {
     const user = userEvent.setup()
     const { container } = render(
       <AgentToolCallCard
@@ -543,8 +543,8 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
         output={{
           content: [
             { type: 'text', text: 'WeChat QR ready to scan.' },
-            { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png' },
-            { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' },
+            { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png', annotations: { audience: ['user'] } },
+            { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav', annotations: { audience: ['user'] } },
             {
               type: 'resource',
               resource: { uri: 'file:///tmp/summary.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
@@ -560,21 +560,23 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
 
-    // Media previews render standalone outside the collapsed code drawer.
+    // User-audience image & audio render standalone outside the collapsed code drawer; resources stay in the body.
     expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
     const img = screen.getByRole('img')
     expect(img).toHaveAttribute('src', 'data:image/png;base64,UE5HREFUQQ==')
+    expect(screen.queryByRole('link', { name: 'Channel Setup Guide' })).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
+
+    // Expanding shows clean text output + remaining resource/links without duplicating promoted media or raw base64.
+    await user.click(screen.getByRole('button', { name: /Create channel & export media/i }))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('return 1')
+    expect(screen.getByText('WeChat QR ready to scan.')).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Channel Setup Guide' })).toBeInTheDocument()
     const downloadLink = screen.getByRole('link', { name: 'common.download' })
     expect(downloadLink).toHaveAttribute('download', 'summary.pdf')
     expect(downloadLink).toHaveAttribute('href', 'data:application/octet-stream;base64,JVBERi0xLjQ=')
     await screen.findByText('summary.pdf')
-    await vi.waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
-
-    // Expanding shows clean text output without raw base64 JSON blobs.
-    await user.click(screen.getByRole('button', { name: /Create channel & export media/i }))
-    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('return 1')
-    expect(screen.getByText('WeChat QR ready to scan.')).toBeInTheDocument()
+    expect(screen.getAllByRole('img')).toHaveLength(1)
     expect(screen.queryByText(/UE5HREFUQQ==/)).not.toBeInTheDocument()
   })
 })

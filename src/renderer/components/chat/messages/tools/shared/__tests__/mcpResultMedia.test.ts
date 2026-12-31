@@ -3,14 +3,24 @@ import { describe, expect, it } from 'vitest'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { isInlineResultToolPart } from '../../../blocks/messagePartLayouts'
-import { extractMcpResultMedia, hasMcpResultMedia, isMcpMediaResultPart } from '../mcpResultMedia'
+import {
+  extractMcpResultMedia,
+  extractProcessGroupFilmstripMedia,
+  filterFilmstripMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia,
+  hasPromotedMcpResultMedia,
+  isMcpMediaResultPart
+} from '../mcpResultMedia'
 
 describe('mcpResultMedia', () => {
-  it('extracts images, audio, video links, embedded resources, resource links, and clean text while downgrading SVG safely', () => {
+  it('extracts images, audio, video links, embedded resources, resource links, audience, and clean text while downgrading SVG safely', () => {
     const extracted = extractMcpResultMedia({
       content: [
         { type: 'text', text: 'WeChat channel ready.' },
-        { type: 'image', data: 'UE5H', mimeType: 'image/png' },
+        { type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['user'] } },
+        { type: 'image', data: 'QVNTSVNU', mimeType: 'image/png', annotations: { audience: ['assistant'] } },
         { type: 'image', data: 'PHN2Zy8+', mimeType: 'image/svg+xml' },
         { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' },
         {
@@ -21,7 +31,8 @@ describe('mcpResultMedia', () => {
           type: 'resource_link',
           uri: 'https://example.com/demo.mp4',
           name: 'demo.mp4',
-          mimeType: 'video/mp4'
+          mimeType: 'video/mp4',
+          annotations: { audience: ['user', 'assistant'] }
         },
         {
           type: 'resource_link',
@@ -39,23 +50,72 @@ describe('mcpResultMedia', () => {
 
     expect(hasMcpResultMedia(extracted)).toBe(true)
     expect(extracted.contentText).toBe('WeChat channel ready.')
-    expect(extracted.images).toEqual(['data:image/png;base64,UE5H', 'data:image/webp;base64,QUNQ'])
-    expect(extracted.audios).toEqual([{ data: 'UklGRg==', mimeType: 'audio/wav' }])
-    expect(extracted.videos).toEqual([{ url: 'https://example.com/demo.mp4', mimeType: 'video/mp4', name: 'demo.mp4' }])
+    expect(extracted.images).toEqual([
+      { src: 'data:image/png;base64,UE5H', audience: 'user' },
+      { src: 'data:image/png;base64,QVNTSVNU', audience: 'assistant' },
+      { src: 'data:image/webp;base64,QUNQ', audience: 'default' }
+    ])
+    expect(extracted.audios).toEqual([{ data: 'UklGRg==', mimeType: 'audio/wav', audience: 'default' }])
+    expect(extracted.videos).toEqual([
+      { url: 'https://example.com/demo.mp4', mimeType: 'video/mp4', name: 'demo.mp4', audience: 'user' }
+    ])
     expect(extracted.resources).toEqual([
-      { uri: 'inline:image.svg', mimeType: 'image/svg+xml', blob: 'PHN2Zy8+', filename: 'image.svg' },
-      { uri: 'file:///tmp/report.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=', filename: 'report.pdf' }
+      {
+        uri: 'inline:image.svg',
+        mimeType: 'image/svg+xml',
+        blob: 'PHN2Zy8+',
+        filename: 'image.svg',
+        audience: 'default'
+      },
+      {
+        uri: 'file:///tmp/report.pdf',
+        mimeType: 'application/pdf',
+        blob: 'JVBERi0xLjQ=',
+        filename: 'report.pdf',
+        audience: 'default'
+      }
     ])
     expect(extracted.resourceLinks).toEqual([
-      { uri: 'https://example.com/spec', name: 'API Spec', description: 'Reference document' }
+      { uri: 'https://example.com/spec', name: 'API Spec', description: 'Reference document', audience: 'default' }
     ])
+
+    // Promoted filter selects only visual/playable blocks explicitly tagged for `'user'`.
+    const promoted = filterPromotedMcpResultMedia(extracted)
+    expect(hasPromotedMcpResultMedia(extracted)).toBe(true)
+    expect(promoted.images).toEqual([{ src: 'data:image/png;base64,UE5H', audience: 'user' }])
+    expect(promoted.videos).toHaveLength(1)
+    expect(promoted.audios).toEqual([])
+    expect(promoted.resources).toEqual([])
+    expect(promoted.resourceLinks).toEqual([])
+
+    // Remaining filter keeps everything not promoted so expanded tool bodies avoid duplicates.
+    const remaining = filterRemainingMcpResultMedia(extracted)
+    expect(remaining.images).toEqual([
+      { src: 'data:image/png;base64,QVNTSVNU', audience: 'assistant' },
+      { src: 'data:image/webp;base64,QUNQ', audience: 'default' }
+    ])
+    expect(remaining.audios).toHaveLength(1)
+    expect(remaining.videos).toEqual([])
+    expect(remaining.resources).toHaveLength(2)
+    expect(remaining.resourceLinks).toHaveLength(1)
+
+    // Filmstrip filter excludes assistant-only observations and plain resources/resource_links.
+    const filmstrip = filterFilmstripMcpResultMedia(extracted)
+    expect(filmstrip.images).toEqual([
+      { src: 'data:image/png;base64,UE5H', audience: 'user' },
+      { src: 'data:image/webp;base64,QUNQ', audience: 'default' }
+    ])
+    expect(filmstrip.audios).toHaveLength(1)
+    expect(filmstrip.videos).toHaveLength(1)
+    expect(filmstrip.resources).toEqual([])
+    expect(filmstrip.resourceLinks).toEqual([])
   })
 
   it('ignores errored or plain structured outputs', () => {
     expect(
       hasMcpResultMedia(
         extractMcpResultMedia({
-          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }],
+          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['user'] } }],
           isError: true
         })
       )
@@ -63,31 +123,31 @@ describe('mcpResultMedia', () => {
     expect(hasMcpResultMedia(extractMcpResultMedia({ result: { count: 42 }, logs: ['ok'] }))).toBe(false)
   })
 
-  it('promotes any MCP tool, tool_invoke, or codemode part returning media while keeping text-only tools and SVG Read grouped', () => {
-    const externalMcpImage = {
+  it('promotes only user-audience visual/playable MCP parts while folding unannotated, assistant-only, and resource parts into process groups', () => {
+    const userChartImage = {
       type: 'dynamic-tool',
       toolName: 'mcp__charts__render',
-      toolCallId: 'call-mcp-img',
+      toolCallId: 'call-mcp-user-img',
       state: 'output-available',
       input: { title: 'Revenue' },
       output: {
         content: [
           { type: 'text', text: 'Chart rendered' },
-          { type: 'image', data: 'UE5H', mimeType: 'image/png' }
+          { type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['user'] } }
         ]
       }
     } as unknown as CherryMessagePart
-    expect(isMcpMediaResultPart(externalMcpImage)).toBe(true)
-    expect(isInlineResultToolPart(externalMcpImage)).toBe(true)
+    expect(isMcpMediaResultPart(userChartImage)).toBe(true)
+    expect(isInlineResultToolPart(userChartImage)).toBe(true)
 
-    const toolInvokeAudio = {
+    const userToolInvokeAudio = {
       type: 'dynamic-tool',
       toolName: 'mcp__cherry_studio__tool_invoke',
       toolCallId: 'call-invoke-audio',
       state: 'output-available',
       input: { name: 'ext_tts__speak', arguments: { text: 'hello' } },
       output: {
-        content: [{ type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' }]
+        content: [{ type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav', annotations: { audience: ['user'] } }]
       },
       callProviderMetadata: {
         cherry: {
@@ -100,9 +160,56 @@ describe('mcpResultMedia', () => {
         }
       }
     } as unknown as CherryMessagePart
-    expect(isMcpMediaResultPart(toolInvokeAudio)).toBe(true)
-    expect(isInlineResultToolPart(toolInvokeAudio)).toBe(true)
+    expect(isMcpMediaResultPart(userToolInvokeAudio)).toBe(true)
+    expect(isInlineResultToolPart(userToolInvokeAudio)).toBe(true)
 
+    // Unannotated screenshots (e.g. Playwright / Computer Use) stay folded in the process group instead of fragmenting it.
+    const unannotatedScreenshot = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__playwright__screenshot',
+      toolCallId: 'call-shot-1',
+      state: 'output-available',
+      input: {},
+      output: { content: [{ type: 'image', data: 'U0hPVA==', mimeType: 'image/png' }] }
+    } as unknown as CherryMessagePart
+    expect(isMcpMediaResultPart(unannotatedScreenshot)).toBe(false)
+    expect(isInlineResultToolPart(unannotatedScreenshot)).toBe(false)
+
+    // Assistant-only screenshots stay folded and are also excluded from the collapsed filmstrip.
+    const assistantOnlyScreenshot = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__playwright__screenshot',
+      toolCallId: 'call-shot-2',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [{ type: 'image', data: 'QVNTSVNU', mimeType: 'image/png', annotations: { audience: ['assistant'] } }]
+      }
+    } as unknown as CherryMessagePart
+    expect(isMcpMediaResultPart(assistantOnlyScreenshot)).toBe(false)
+    expect(isInlineResultToolPart(assistantOnlyScreenshot)).toBe(false)
+
+    // Plain resources and resource links never break out of process groups even with audience: ['user'].
+    const userResource = {
+      type: 'dynamic-tool',
+      toolName: 'mcp__docs__export',
+      toolCallId: 'call-resource',
+      state: 'output-available',
+      input: {},
+      output: {
+        content: [
+          {
+            type: 'resource',
+            annotations: { audience: ['user'] },
+            resource: { uri: 'file:///tmp/report.pdf', mimeType: 'application/pdf', blob: 'JVBERg==' }
+          }
+        ]
+      }
+    } as unknown as CherryMessagePart
+    expect(isMcpMediaResultPart(userResource)).toBe(false)
+    expect(isInlineResultToolPart(userResource)).toBe(false)
+
+    // Deferred media stays in the process group and hydrates lazily in the group filmstrip.
     const codemodeDeferredMedia = {
       type: 'dynamic-tool',
       toolName: 'mcp__cherry_studio__codemode',
@@ -124,19 +231,16 @@ describe('mcpResultMedia', () => {
         }
       }
     } as unknown as CherryMessagePart
-    expect(isMcpMediaResultPart(codemodeDeferredMedia)).toBe(true)
-    expect(isInlineResultToolPart(codemodeDeferredMedia)).toBe(true)
+    expect(isMcpMediaResultPart(codemodeDeferredMedia)).toBe(false)
 
-    const textOnlyMcp = {
-      type: 'dynamic-tool',
-      toolName: 'mcp__notes__list',
-      toolCallId: 'call-mcp-txt',
-      state: 'output-available',
-      input: {},
-      output: { content: [{ type: 'text', text: 'only text' }] }
-    } as unknown as CherryMessagePart
-    expect(isMcpMediaResultPart(textOnlyMcp)).toBe(false)
-    expect(isInlineResultToolPart(textOnlyMcp)).toBe(false)
+    const strip = extractProcessGroupFilmstripMedia([
+      unannotatedScreenshot,
+      assistantOnlyScreenshot,
+      userResource,
+      codemodeDeferredMedia
+    ])
+    expect(strip.images).toEqual(['data:image/png;base64,U0hPVA=='])
+    expect(strip.deferredRefs).toEqual([{ topicId: 'topic-1', messageId: 'msg-1', toolCallId: 'call-codemode-def' }])
 
     // Built-in Read retains its own SVG path-only rule via isReadImageResultPart.
     const svgRead = {

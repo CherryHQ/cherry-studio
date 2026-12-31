@@ -1212,14 +1212,16 @@ describe('Read image inline layout', () => {
       }
     ],
     [
-      'third-party MCP PNG',
+      'user-audience third-party MCP PNG',
       {
         type: 'dynamic-tool',
-        toolCallId: 'mcp-read',
+        toolCallId: 'mcp-read-user',
         toolName: 'mcp__other__read',
         state: 'output-available',
         input: { path: '/workspace/a.png' },
-        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }] }
+        output: {
+          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['user'] } }]
+        }
       }
     ]
   ])('keeps %s outside the collapsed process group in live and completed layouts', (_label, readPart) => {
@@ -1291,6 +1293,30 @@ describe('Read image inline layout', () => {
         state: 'output-available',
         input: { file_path: '/workspace/icon.svg' },
         output: { content: [{ type: 'image', data: 'PHN2Zz4=', mimeType: 'image/svg+xml' }] }
+      }
+    ],
+    [
+      'unannotated third-party MCP PNG (stays in process group for compact filmstrip)',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-screenshot',
+        toolName: 'mcp__playwright__screenshot',
+        state: 'output-available',
+        input: {},
+        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }] }
+      }
+    ],
+    [
+      'assistant-audience third-party MCP PNG',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-assistant-shot',
+        toolName: 'mcp__playwright__screenshot',
+        state: 'output-available',
+        input: {},
+        output: {
+          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['assistant'] } }]
+        }
       }
     ],
     [

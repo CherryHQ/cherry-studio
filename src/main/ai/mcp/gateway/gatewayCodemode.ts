@@ -72,11 +72,36 @@ function extractTextParts(result: CallToolResult): string[] {
   return parts
 }
 
+function sanitizeAnnotations(raw: unknown): ImageContent['annotations'] | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const out: NonNullable<ImageContent['annotations']> = {}
+  if (Array.isArray(record.audience)) {
+    const audience = record.audience.filter(
+      (entry): entry is 'user' | 'assistant' => entry === 'user' || entry === 'assistant'
+    )
+    if (audience.length > 0) out.audience = audience
+  }
+  if (typeof record.priority === 'number' && Number.isFinite(record.priority)) {
+    out.priority = record.priority
+  }
+  if (typeof record.lastModified === 'string' && record.lastModified) {
+    out.lastModified = record.lastModified
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function extractImageParts(result: CallToolResult): ImageContent[] {
   const parts: ImageContent[] = []
   for (const item of result.content ?? []) {
     if (item.type === 'image' && typeof item.data === 'string' && typeof item.mimeType === 'string') {
-      parts.push({ type: 'image', data: item.data, mimeType: item.mimeType })
+      const annotations = sanitizeAnnotations(item.annotations)
+      parts.push({
+        type: 'image',
+        data: item.data,
+        mimeType: item.mimeType,
+        ...(annotations ? { annotations } : {})
+      })
     }
   }
   return parts
@@ -107,6 +132,7 @@ function validateEmittedContentBlock(raw: unknown): EmittedContentBlock {
   }
   const block = raw as Record<string, unknown>
   const type = block.type
+  const annotations = sanitizeAnnotations(block.annotations)
   if (type === 'text') {
     throw new Error('Use text() or return for text output; emitContent() is for non-text MCP content blocks.')
   }
@@ -114,13 +140,13 @@ function validateEmittedContentBlock(raw: unknown): EmittedContentBlock {
     if (typeof block.data !== 'string' || !block.data || typeof block.mimeType !== 'string' || !block.mimeType) {
       throw new Error('emitContent(image) requires non-empty string `data` and `mimeType`.')
     }
-    return { type: 'image', data: block.data, mimeType: block.mimeType }
+    return { type: 'image', data: block.data, mimeType: block.mimeType, ...(annotations ? { annotations } : {}) }
   }
   if (type === 'audio') {
     if (typeof block.data !== 'string' || !block.data || typeof block.mimeType !== 'string' || !block.mimeType) {
       throw new Error('emitContent(audio) requires non-empty string `data` and `mimeType`.')
     }
-    return { type: 'audio', data: block.data, mimeType: block.mimeType }
+    return { type: 'audio', data: block.data, mimeType: block.mimeType, ...(annotations ? { annotations } : {}) }
   }
   if (type === 'resource') {
     const resource = block.resource
@@ -133,10 +159,18 @@ function validateEmittedContentBlock(raw: unknown): EmittedContentBlock {
     }
     const mimeType = typeof res.mimeType === 'string' && res.mimeType ? res.mimeType : undefined
     if (typeof res.text === 'string') {
-      return { type: 'resource', resource: { uri: res.uri, text: res.text, ...(mimeType ? { mimeType } : {}) } }
+      return {
+        type: 'resource',
+        resource: { uri: res.uri, text: res.text, ...(mimeType ? { mimeType } : {}) },
+        ...(annotations ? { annotations } : {})
+      }
     }
     if (typeof res.blob === 'string') {
-      return { type: 'resource', resource: { uri: res.uri, blob: res.blob, ...(mimeType ? { mimeType } : {}) } }
+      return {
+        type: 'resource',
+        resource: { uri: res.uri, blob: res.blob, ...(mimeType ? { mimeType } : {}) },
+        ...(annotations ? { annotations } : {})
+      }
     }
     throw new Error('emitContent(resource) requires either string `resource.text` or base64 `resource.blob`.')
   }
@@ -151,7 +185,8 @@ function validateEmittedContentBlock(raw: unknown): EmittedContentBlock {
       ...(typeof block.title === 'string' ? { title: block.title } : {}),
       ...(typeof block.description === 'string' ? { description: block.description } : {}),
       ...(typeof block.mimeType === 'string' ? { mimeType: block.mimeType } : {}),
-      ...(typeof block.size === 'number' && Number.isFinite(block.size) ? { size: block.size } : {})
+      ...(typeof block.size === 'number' && Number.isFinite(block.size) ? { size: block.size } : {}),
+      ...(annotations ? { annotations } : {})
     }
   }
   throw new Error(

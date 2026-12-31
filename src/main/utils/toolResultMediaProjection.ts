@@ -56,11 +56,22 @@ function projectRecognizedToolResultMedia(
   return mapRecognizedToolMediaBlocks(output, (block) => {
     const image = toolResultImageSchema.safeParse(block)
     if (image.success) {
+      const annotations =
+        block &&
+        typeof block === 'object' &&
+        !Array.isArray(block) &&
+        'annotations' in block &&
+        block.annotations &&
+        typeof block.annotations === 'object' &&
+        !Array.isArray(block.annotations)
+          ? (block.annotations as Record<string, unknown>)
+          : undefined
       return {
         type: 'resource_link',
         uri: `cherry-media://tool-result/${prefix}/${imageIndex++}${partSuffix}`,
         name: 'image',
-        mimeType: getToolResultImageMimeType(image.data)
+        mimeType: getToolResultImageMimeType(image.data),
+        ...(annotations ? { annotations } : {})
       }
     }
     if (!options.includeNonImageRefs) return block

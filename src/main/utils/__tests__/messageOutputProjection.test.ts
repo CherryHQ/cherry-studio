@@ -741,4 +741,27 @@ describe('deferred plan outcomes', () => {
     })
     expect(projected.output).not.toHaveProperty('hasToolMedia')
   })
+
+  it('preserves MCP annotations.audience when projecting inline images to tool-result resource links', () => {
+    const largeBase64 = 'D'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1024)
+    const output = {
+      content: [
+        {
+          type: 'image',
+          data: largeBase64,
+          mimeType: 'image/png',
+          annotations: { audience: ['assistant'] }
+        }
+      ],
+      isError: false
+    }
+    const projected = projectMessagePartForRenderer(partWith(output), TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: { content: Array<Record<string, unknown>> }
+    }
+    expect(projected.output.content[0]).toMatchObject({
+      type: 'resource_link',
+      mimeType: 'image/png',
+      annotations: { audience: ['assistant'] }
+    })
+  })
 })

@@ -160,15 +160,15 @@ describe('MessageMetaTool', () => {
     expect(await screen.findByText(/console\.log/)).toBeTruthy()
   })
 
-  it('renders standalone multimedia previews for tool_invoke MCP results and keeps text output free of base64', async () => {
+  it('promotes user-audience multimedia outside tool_invoke and renders remaining resources cleanly in the expanded body', async () => {
     const view = createMetaToolView({
       name: 'tool_invoke',
       input: { name: 'workspace__config', arguments: { action: 'add_channel', type: 'wechat' } },
       output: {
         content: [
           { type: 'text', text: 'Scan QR with WeChat.' },
-          { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png' },
-          { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' },
+          { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png', annotations: { audience: ['user'] } },
+          { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav', annotations: { audience: ['user'] } },
           {
             type: 'resource',
             resource: { uri: 'file:///tmp/auth.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
@@ -178,13 +178,16 @@ describe('MessageMetaTool', () => {
     })
     const { container } = render(<MessageMetaTool view={view} />)
 
-    // Media renders standalone below the collapsed tool_invoke row.
+    // User-audience image & audio render standalone below the collapsed tool_invoke row.
     expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,UE5HREFUQQ==')
-    expect(screen.getByRole('link', { name: i18n.t('common.download') })).toHaveAttribute('download', 'auth.pdf')
+    expect(screen.queryByRole('link', { name: i18n.t('common.download') })).toBeNull()
     await vi.waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
 
+    // Expanding shows clean text + PDF attachment without duplicating the promoted image or leaking base64.
     await expandCard(/tool_invoke · workspace__config/)
     expect(await screen.findByText('Scan QR with WeChat.')).toBeTruthy()
+    expect(screen.getByRole('link', { name: i18n.t('common.download') })).toHaveAttribute('download', 'auth.pdf')
+    expect(screen.getAllByRole('img')).toHaveLength(1)
     expect(screen.queryByText(/UE5HREFUQQ==/)).toBeNull()
   })
 })

@@ -323,7 +323,12 @@ describe('gatewayCodemode', () => {
       })
     ]
 
-    const audioBlock = { type: 'audio' as const, data: 'UklGRg==', mimeType: 'audio/wav' }
+    const audioBlock = {
+      type: 'audio' as const,
+      data: 'UklGRg==',
+      mimeType: 'audio/wav',
+      annotations: { audience: ['user' as const] }
+    }
     const pdfResource = {
       type: 'resource' as const,
       resource: { uri: 'file:///report.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
