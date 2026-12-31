@@ -32,7 +32,10 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
         value={query}
         onChange={(event) => {
           setQuery(event.target.value)
-          // A new result set starts at its first row, not at the previous scroll position.
+          // A new result set starts at its first row, not at the previous scroll position. The
+          // scrollport resets immediately; scrollToOffset keeps the virtualizer's own offset in step.
+          const scroller = listRef.current?.scrollElement()
+          if (scroller) scroller.scrollTop = 0
           listRef.current?.scrollToOffset(0)
         }}
       />
