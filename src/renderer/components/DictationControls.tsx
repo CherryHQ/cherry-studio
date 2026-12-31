@@ -54,7 +54,7 @@ export function DictationControls({
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
   const isBusy = useDictationBusy(snapshot)
-  const isActive = !isBusy && (snapshot.phase === 'starting' || snapshot.phase === 'recording')
+  const isActive = snapshot.phase === 'starting' || snapshot.phase === 'recording'
   const showVoiceButton = snapshot.phase === 'idle' || isActive
   const run = (action: () => Promise<unknown>) => {
     void action()
@@ -84,7 +84,7 @@ export function DictationControls({
           </span>
         </span>
       )}
-      {isBusy && (
+      {isBusy && !isActive && (
         <LoaderCircle aria-hidden className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
       )}
       {snapshot.phase !== 'idle' && (
@@ -122,7 +122,11 @@ export function DictationControls({
             data-active={isActive || undefined}
             disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase === 'starting'}
             onClick={snapshot.phase === 'recording' ? () => run(() => dictationService.stop()) : start}>
-            <VoiceInputIcon listening={snapshot.phase === 'recording'} className="size-4" />
+            {isBusy ? (
+              <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
+            ) : (
+              <VoiceInputIcon listening={snapshot.phase === 'recording'} className="size-4" />
+            )}
           </Button>
         </NormalTooltip>
       )}

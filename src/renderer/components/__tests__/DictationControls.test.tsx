@@ -106,6 +106,7 @@ describe('DictationControls', () => {
 
     emitSnapshot({ phase: 'transcribing', elapsedMs: 2_000, recoveryAvailable: false })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
     await user.click(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' }))
     expect(mocks.cancel).toHaveBeenCalledOnce()
 
@@ -115,24 +116,26 @@ describe('DictationControls', () => {
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
   })
 
-  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
+  it('goes from the microphone to a spinner to the wave in the same button when speech files have to be prepared', () => {
     render(<DictationControls targetId="notes:test" disabled={false} focusInput={vi.fn()} />)
 
     emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+    const button = screen.getByRole('button', { name: 'chat.input.dictation.title' })
 
     emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false })
     expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
     expect(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' })).toBeEnabled()
 
     emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
 
     emitSnapshot({ phase: 'recording', elapsedMs: 0, recoveryAvailable: false })
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')?.closest('button')).toBe(button)
     expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })
 })

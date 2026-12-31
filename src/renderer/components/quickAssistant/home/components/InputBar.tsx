@@ -115,7 +115,7 @@ const InputBar = ({
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
-  const isActive = !isBusy && (dictation.phase === 'starting' || dictation.phase === 'recording')
+  const isActive = dictation.phase === 'starting' || dictation.phase === 'recording'
   const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || isActive)
 
   return (
@@ -155,10 +155,14 @@ const InputBar = ({
           data-active={isActive || undefined}
           disabled={dictation.phase === 'idle' ? loading : dictation.phase === 'starting'}
           onClick={dictation.phase === 'recording' ? () => void dictationService.stop() : startDictation}>
-          <VoiceInputIcon listening={dictation.phase === 'recording'} className="size-4" />
+          {isBusy ? (
+            <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
+          ) : (
+            <VoiceInputIcon listening={dictation.phase === 'recording'} className="size-4" />
+          )}
         </Button>
       )}
-      {enabled && isBusy && (
+      {enabled && isBusy && !isActive && (
         <LoaderCircle aria-hidden className="size-4 text-muted-foreground motion-safe:animate-spin" />
       )}
       {enabled && ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase) && (

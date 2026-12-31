@@ -354,7 +354,7 @@ describe('InputBar', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
-  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', () => {
+  it('goes from the microphone to a spinner to the wave in the same button when speech files have to be prepared', () => {
     render(
       <InputBar
         text=""
@@ -368,19 +368,21 @@ describe('InputBar', () => {
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+    const button = screen.getByRole('button', { name: 'Dictate' })
 
     act(() => emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }))
     expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
     expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
 
     act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')?.closest('button')).toBe(button)
 
     act(() => emitSnapshot({ phase: 'recording', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')?.closest('button')).toBe(button)
     expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })
 
