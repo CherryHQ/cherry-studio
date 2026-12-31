@@ -25,14 +25,14 @@ export function DingTalkForm(props: ChannelFormProps) {
     <div className="flex flex-col gap-3">
       {!draft && <ChannelQrRegistration channel={channel} />}
       <p className="text-xs text-muted-foreground">{t('agent.channels.dingtalk.setupHint')}</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {fields.map((field) => {
           const value = field.list
             ? ((channel.config[field.key] as string[]) ?? []).join(', ')
             : ((channel.config[field.key] as string) ?? '')
           return (
             <div key={field.key}>
-              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block font-normal text-xs">
+              <Label htmlFor={`${id}-${field.key}`} className="mb-1 block text-xs font-normal">
                 {field.label}
               </Label>
               {field.secret ? (

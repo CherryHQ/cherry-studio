@@ -315,12 +315,12 @@ export const ClearCachePopupContainer: React.FC<Props> = ({ open, resolve, onCle
                     <span className="flex items-start justify-between gap-3">
                       <span className="font-medium">{t(titleKey)}</span>
                       <ControlSlot>
-                        <span className="flex items-center gap-1 text-muted-foreground text-xs">
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
                           {renderSize(state)}
                         </span>
                       </ControlSlot>
                     </span>
-                    <span className="mt-1 block text-muted-foreground text-xs leading-5">{t(descriptionKey)}</span>
+                    <span className="mt-1 block text-xs leading-5 text-muted-foreground">{t(descriptionKey)}</span>
                   </span>
                 </ControlRow>
               )
