@@ -7,6 +7,7 @@
  *   prints is a count or a fixed code, so contents, hashes and system messages never reach the model.
  * - A plan is stored under the digest of its own text. Main and this script both recompute the digest.
  */
+import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -14,8 +15,12 @@ import path from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 
 const MAX_FILES = 500
-/** The Agent's shell tool cuts output off at 50 KB. */
-const MAX_OUTPUT_BYTES = 40_000
+/**
+ * The shell tool cuts output off at 50 KB, and the model gets only an excerpt of more than 20,000 characters.
+ * `costOf` counts both, so output within this limit arrives whole.
+ */
+const MAX_OUTPUT = 36_000
+const costOf = (text) => Math.max(Buffer.byteLength(text), 2 * text.length)
 const MAX_INPUT_BYTES = 4_000_000
 const MAX_COMPARE_MS = 60_000
 const LARGE_FILE_BYTES = 10_000_000n
@@ -206,10 +211,10 @@ const codeOf = (error) => (error instanceof Stop ? error.code : (ERROR_CODES[err
 const print = (value) => process.stdout.write(`${JSON.stringify(value)}\n`)
 
 /** Prints rows until the output budget is used up and says how many are left out. */
-function printRows(rows, budget = MAX_OUTPUT_BYTES) {
+function printRows(rows, budget) {
   let used = 0
   for (const [index, row] of rows.entries()) {
-    used += Buffer.byteLength(JSON.stringify(row)) + 1
+    used += costOf(`${JSON.stringify(row)}\n`)
     if (used > budget) return print({ not_shown: rows.length - index })
     print(row)
   }
@@ -239,7 +244,8 @@ const plainText = (text) => visibleName(text).replace(/[\\`*_~[\]<>|$&!#]/g, '\\
 /** Collects what the user reads. The model only copies it, because names that it writes out itself come out wrong. */
 class Reply {
   #blocks = []
-  #budget = MAX_OUTPUT_BYTES
+  // The rest is for the JSON lines around the text.
+  #budget = MAX_OUTPUT - 4_000
   #hasMarks = false
 
   constructor(lang) {
@@ -259,7 +265,7 @@ class Reply {
 
   /** The lines that fit in what is left of the output limit. */
   fit(lines) {
-    return lines.filter((line) => (this.#budget -= Buffer.byteLength(line)) >= 0)
+    return lines.filter((line) => (this.#budget -= costOf(line)) >= 0)
   }
 
   add(...blocks) {
@@ -341,6 +347,8 @@ function lstatOrNull(file) {
 
 /** Changes when a file is edited or replaced, and stays the same when it is moved or renamed. */
 const identity = (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ino}`
+/** A file that takes up no disk space is stored in the cloud. Opening it could download it. */
+const isCloudOnly = (stat) => stat.size > 4096n && stat.blocks === 0n
 const isFileWith = (stat, id) => stat !== null && stat.isFile() && identity(stat) === id
 
 /** File systems may treat names as equal that differ only in case or Unicode form. */
@@ -540,18 +548,45 @@ class Journal {
   }
 }
 
-/** Where each planned file is now: `waiting` at its old place, or `moved` to its new one. */
+/** The planned file in its new place, or `null`. A link that took the place of the subfolder is not followed. */
+function movedFile(plan, file) {
+  if (file.to !== null && !lstatOrNull(path.join(plan.folder, file.to))?.isDirectory()) return null
+  const stat = lstatOrNull(targetOf(plan, file))
+  return isFileWith(stat, file.id) ? stat : null
+}
+
+/**
+ * Where each planned file is now: `waiting` or `restored` at its old place, or `moved` to its new one.
+ * Main lists the same files on the approval card, so `isAffected` in `fileTasks.ts` has to follow the same rules.
+ */
 function fileStates(plan, journal) {
   return plan.files.map((file, index) => {
     const entry = journal.last.get(index)
     if (!entry) return { state: 'waiting' }
-    if (entry.step === 'done') return { state: entry.command === 'apply' ? 'moved' : 'restored' }
-    if (entry.step === 'skip') return { state: entry.command === 'apply' ? 'waiting' : 'moved', code: entry.code }
-    // The run ended between the two lines, so the file system has the answer. A file can still have both names.
-    if (!isFileWith(lstatOrNull(targetOf(plan, file)), file.id))
+    const isAtOldPlace = isFileWith(lstatOrNull(sourceOf(plan, file)), file.id)
+    const isAtNewPlace = movedFile(plan, file) !== null
+    // A run that ended between its two lines leaves the answer to the file system.
+    const isMoved = entry.step === 'start' ? isAtNewPlace : entry.command === (entry.step === 'done' ? 'apply' : 'undo')
+    // The user may have moved the file back by hand since then.
+    if (!isMoved || (isAtOldPlace && !isAtNewPlace))
       return { state: entry.command === 'apply' ? 'waiting' : 'restored' }
-    return { state: 'moved', unfinished: isFileWith(lstatOrNull(sourceOf(plan, file)), file.id) }
+    return { state: 'moved', unfinished: entry.step === 'start' && isAtOldPlace }
   })
+}
+
+const O_EXLOCK = 0x20
+/** macOS lets a file be moved while another app has it locked, so ask for the lock first. This reads nothing. */
+function assertNotLocked(file, stat) {
+  if (process.platform !== 'darwin' || isCloudOnly(stat)) return
+  const { O_RDONLY, O_NONBLOCK, O_NOFOLLOW } = fs.constants
+  let handle
+  try {
+    handle = fs.openSync(file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_EXLOCK)
+  } catch (error) {
+    if (error?.code === 'EAGAIN') throw new Stop('in_use')
+  } finally {
+    if (handle !== undefined) fs.closeSync(handle)
+  }
 }
 
 /**
@@ -559,7 +594,9 @@ function fileStates(plan, journal) {
  * the claim are one file system operation. The old name goes only after both names are known to be the same file.
  */
 function moveFile(from, to, id) {
-  if (!isFileWith(lstatOrNull(from), id)) throw new Stop(lstatOrNull(from) ? 'changed' : 'missing')
+  const stat = lstatOrNull(from)
+  if (!isFileWith(stat, id)) throw new Stop(stat ? 'changed' : 'missing')
+  assertNotLocked(from, stat)
   const existing = lstatOrNull(to)
   // A run that ended halfway leaves the file under both names.
   if (!isFileWith(existing, id)) {
@@ -608,9 +645,7 @@ function findDuplicates(folder, files) {
     if (size === 0n || group.length < 2) continue
     const seen = new Set()
     for (const file of group) {
-      // A file that takes up no disk space is stored in the cloud. Reading it would download it.
-      const isCloudOnly = size > 4096n && file.stat.blocks === 0n
-      const hash = isCloudOnly ? null : hashFile(path.join(folder, file.name), deadline)
+      const hash = isCloudOnly(file.stat) ? null : hashFile(path.join(folder, file.name), deadline)
       if (hash === null) result.set(file, null)
       else if (seen.has(hash)) result.set(file, true)
       else seen.add(hash)
@@ -638,14 +673,24 @@ function hashFile(file, deadline) {
   }
 }
 
-function scan({ folder: requested, downloads, after }) {
-  if ([requested, downloads, after].filter(Boolean).length !== 1) throw new Stop('bad_command')
+/** Names that Finder hides although they do not start with a dot. Node does not report this mark. */
+function listHidden(folder) {
+  if (process.platform !== 'darwin') return new Set()
+  const options = { encoding: 'utf8', timeout: 20_000, maxBuffer: 64_000_000 }
+  const { stdout } = spawnSync('/usr/bin/find', [folder, '-maxdepth', '1', '-flags', '+hidden', '-print0'], options)
+  return new Set((stdout ?? '').split('\0').map((file) => path.basename(file)))
+}
+
+function scan({ folder: requested, downloads, after, of, from }) {
+  if ([requested, downloads, after, of].filter(Boolean).length !== 1 || !of !== !from) throw new Stop('bad_command')
+  if (of) return printFiles(of, readScan(of).files, Number(from) - 1, 0)
   const earlier = after ? readScan(after) : undefined
   const source = earlier?.folder ?? (downloads ? process.env.CHERRY_STUDIO_DOWNLOADS_DIR : requested)
   if (!source) throw new Stop('not_available')
   const folder = openFolder(source)
   const names = listFolder(folder)
   const folded = new Set(names.map(foldName))
+  const hidden = listHidden(folder)
   const files = []
   const left = { folders: 0, links: 0, hidden: 0, still_downloading: [], no_permission: [] }
   for (const name of names) {
@@ -658,7 +703,8 @@ function scan({ folder: requested, downloads, after }) {
     }
     if (stat.isSymbolicLink()) left.links++
     else if (stat.isDirectory()) left.folders++
-    else if (!stat.isFile() || name.startsWith('.') || SYSTEM_FILES.has(name.toLowerCase())) left.hidden++
+    else if (!stat.isFile() || name.startsWith('.') || hidden.has(name) || SYSTEM_FILES.has(name.toLowerCase()))
+      left.hidden++
     else if (isDownloading(name, folded)) left.still_downloading.push(name)
     else files.push({ name, stat })
   }
@@ -668,33 +714,18 @@ function scan({ folder: requested, downloads, after }) {
   const knownCopies = new Set(earlier?.copies)
   for (const file of files) if (knownCopies.has(identity(file.stat))) duplicates.set(file, true)
   // Renamed files are still in the folder, so a later round has to leave out what earlier ones listed.
-  const done = new Set(earlier ? [...earlier.done, ...earlier.files.map(({ id }) => id)] : [])
+  const done = new Set(earlier ? [...earlier.done, ...(earlier.lists ?? []), ...earlier.files.map(({ id }) => id)] : [])
   const waiting = files.filter((file) => !done.has(identity(file.stat)))
 
-  const rows = []
-  let used = 0
-  for (const file of waiting.slice(0, MAX_FILES)) {
-    const row = [
-      rows.length + 1,
-      file.name,
-      formatSize(file.stat.size),
-      formatDate(Number(file.stat.mtimeMs)),
-      duplicates.get(file) ?? 'not_compared'
-    ]
-    used += Buffer.byteLength(JSON.stringify(row)) + 1
-    if (used > MAX_OUTPUT_BYTES) break
-    rows.push(row)
-  }
-
   const id = newId()
-  const stored = waiting.slice(0, rows.length).map((file, index) => ({
+  const listed = waiting.slice(0, MAX_FILES).map((file) => ({
     name: file.name,
     id: identity(file.stat),
-    size: rows[index][2],
-    date: rows[index][3],
-    duplicate: duplicates.get(file) === true
+    size: formatSize(file.stat.size),
+    date: formatDate(Number(file.stat.mtimeMs)),
+    duplicate: duplicates.get(file) ?? 'not_compared'
   }))
-  const remaining = waiting.length - rows.length
+  const remaining = waiting.length - listed.length
   const largest = waiting
     .filter((file) => file.stat.size >= LARGE_FILE_BYTES)
     .sort((a, b) => Number(b.stat.size - a.stat.size))
@@ -705,7 +736,7 @@ function scan({ folder: requested, downloads, after }) {
     storePath('scans', `${id}.json`),
     JSON.stringify({
       folder,
-      files: stored,
+      files: listed,
       remaining,
       largest,
       done: [...done],
@@ -714,13 +745,13 @@ function scan({ folder: requested, downloads, after }) {
     { flag: 'wx' }
   )
 
-  print({
+  const facts = {
     ok: true,
     command: 'scan',
     scan: id,
     folder: path.basename(folder),
     files: waiting.length,
-    listed: rows.length,
+    listed: listed.length,
     remaining,
     duplicates: copies.length,
     not_compared: waiting.filter((file) => duplicates.get(file) === null).length,
@@ -731,7 +762,8 @@ function scan({ folder: requested, downloads, after }) {
       still_downloading: left.still_downloading.length,
       no_permission: left.no_permission.length
     }
-  })
+  }
+  print(facts)
   printRows(
     [
       ...left.still_downloading.map((name) => ['still_downloading', name]),
@@ -740,10 +772,29 @@ function scan({ folder: requested, downloads, after }) {
     2_000
   )
   if (largest.length) print({ largest })
-  if (!rows.length) return
+  if (listed.length) printFiles(id, listed, 0, costOf(JSON.stringify([facts, largest])) + 2_000)
+}
+
+/** Prints the files of a round from `start` on. What does not fit is one more call away. */
+function printFiles(id, files, start, used) {
+  if (!(start >= 0 && start < files.length)) throw new Stop('bad_command')
+  let budget = MAX_OUTPUT - 2_000 - used
+  let end = start
   print(['id', 'name', 'size', 'modified', 'duplicate'])
-  for (const row of rows) print(row)
-  print({ next: { write_plan_to: storePath('requests', `${id}.json`), then_run: commandLine('plan', '--scan', id) } })
+  for (const { name, size, date, duplicate } of files.slice(start)) {
+    const row = [end + 1, name, size, date, duplicate]
+    budget -= costOf(`${JSON.stringify(row)}\n`)
+    if (budget < 0) break
+    print(row)
+    end++
+  }
+  print({
+    next: {
+      ...(end < files.length ? { first_see_more_files: commandLine('scan', '--of', id, '--from', end + 1) } : {}),
+      write_plan_to: storePath('requests', `${id}.json`),
+      then_run: commandLine('plan', '--scan', id)
+    }
+  })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -785,7 +836,7 @@ function planTidy(request, files) {
     const type = path.extname(file.name).slice(1).toLowerCase()
     const to =
       chosen.get(index) ??
-      (file.duplicate ? copies?.name : undefined) ??
+      (file.duplicate === true ? copies?.name : undefined) ??
       rules.find((rule) => (type ? rule.types.has(type) : false))?.name
     return to ? [{ from: file.name, to, name: file.name, id: file.id }] : []
   })
@@ -893,7 +944,12 @@ function plan({ scan: scanId }) {
 
   const taken = new Set(listFolder(folder).map(foldName))
   const moves = request.task === 'tidy' ? planTidy(request, files) : planRename(request, files, taken, done.length > 0)
-  if (!moves.length) throw new Stop('nothing_to_do')
+  // Without the next command, a round in which every file stays would hide the files after it.
+  if (!moves.length)
+    throw new Stop(
+      'nothing_to_do',
+      remaining > 0 ? { remaining, next: { next_round: commandLine('scan', '--after', scanId) } } : undefined
+    )
   const numbers = new Map(files.map((file, index) => [file.name, index + 1]))
   checkTargets(folder, moves, taken, (move) => numbers.get(move.from))
 
@@ -906,7 +962,7 @@ function plan({ scan: scanId }) {
 
   const moving = new Set(moves.map((move) => move.from))
   const staying = files.filter((entry) => !moving.has(entry.name)).map((entry) => entry.name)
-  const copies = files.filter((entry) => entry.duplicate).map((entry) => entry.name)
+  const copies = files.filter((entry) => entry.duplicate === true).map((entry) => entry.name)
   print({
     ok: true,
     command: 'plan',
@@ -999,6 +1055,7 @@ function apply({ plan: id }) {
   const states = fileStates(current, journal)
   const moved = states.filter(({ state }) => state === 'moved').length
   const list = moved > 0 ? writeList(current, states) : {}
+  if (list.list && current.rest) leaveOutOfLaterRounds(current.rest.scan, list.list)
   print({
     ok: !stopped,
     command: 'apply',
@@ -1055,6 +1112,17 @@ function writeList(current, states) {
   }
 }
 
+/** The working directory can be the folder itself, and the list is not one of the user's files. */
+function leaveOutOfLaterRounds(scanId, list) {
+  try {
+    const stored = readScan(scanId)
+    const lists = [...(stored.lists ?? []), identity(lstatOrNull(list))]
+    fs.writeFileSync(storePath('scans', `${scanId}.json`), JSON.stringify({ ...stored, lists }))
+  } catch {
+    // The files have moved, and that is what the user has to hear about.
+  }
+}
+
 function undo({ plan: id }) {
   if (!id) throw new Stop('bad_command')
   const current = readPlan(id)
@@ -1063,6 +1131,8 @@ function undo({ plan: id }) {
   if (!moved.length) throw new Stop('nothing_to_undo')
   const { skipped, stopped } = moveAll('undo', journal, moved.toReversed(), (index) => {
     const file = current.files[index]
+    // Without this, a link that took the place of the subfolder would lead to files somewhere else.
+    if (!movedFile(current, file)) throw new Stop(lstatOrNull(targetOf(current, file)) ? 'changed' : 'missing')
     moveFile(targetOf(current, file), sourceOf(current, file), file.id)
   })
   // Only folders this plan created go, and only when they are empty.
@@ -1211,11 +1281,16 @@ function sheet({ id }) {
     throw new Stop('bad_rows', { where: 'files' })
   if (!Array.isArray(rows) || !rows.every((row) => row !== null && typeof row === 'object'))
     throw new Stop('bad_rows', { where: 'rows' })
-  const missing = files.flatMap((file, index) => (rows.some((row) => row.file === file) ? [] : [index + 1]))
+  // Two invoices can have the same name, so every file takes one row with its name.
+  const spare = rows.map((row) => row.file)
+  const missing = files.flatMap((file, index) => {
+    const row = spare.indexOf(file)
+    if (row < 0) return [index + 1]
+    spare.splice(row, 1)
+    return []
+  })
   if (missing.length) throw new Stop('file_without_row', { files: missing })
-  const sources = rows.map((row) => row.file)
-  if (rows.length !== files.length || new Set(sources).size !== sources.length)
-    throw new Stop('one_row_per_file', { files: files.length, rows: rows.length })
+  if (spare.length) throw new Stop('one_row_per_file', { files: files.length, rows: rows.length })
 
   const entries = rows.map((row, index) => {
     const where = (field) => `rows[${index}].${field}`
@@ -1433,7 +1508,11 @@ function zip(entries) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const COMMANDS = {
-  scan: { run: scan, options: { '--folder': 'folder', '--after': 'after' }, flags: { '--downloads': 'downloads' } },
+  scan: {
+    run: scan,
+    options: { '--folder': 'folder', '--after': 'after', '--of': 'of', '--from': 'from' },
+    flags: { '--downloads': 'downloads' }
+  },
   plan: { run: plan, options: { '--scan': 'scan' } },
   apply: { run: apply, options: { '--plan': 'plan' } },
   undo: { run: undo, options: { '--plan': 'plan' } },

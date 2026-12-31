@@ -20,7 +20,7 @@ description: '整理下载等文件夹、批量改名、把发票做成 Excel �
 
 ## 整理文件夹
 
-1. 扫描。下载文件夹用 `scan --downloads`，不要自己猜它的路径。其他文件夹用 `scan --folder '<绝对路径>'`。
+1. 扫描。下载文件夹用 `scan --downloads`，不要自己猜它的路径。其他文件夹用 `scan --folder '<绝对路径>'`。输出里有 `first_see_more_files` 时，先运行它，把这一轮的文件看全。
 2. 用写文件工具把计划写到 `write_plan_to` 给出的路径：
 
    ```json
@@ -79,7 +79,7 @@ description: '整理下载等文件夹、批量改名、把发票做成 Excel �
    }
    ```
 
-   - `files` 列出全部发票的原文件名，照抄用户消息里引号中的名字，不要写路径里的编号。读不出来的也要有一行，字段写 `null`。
+   - `files` 列出全部发票的原文件名，照抄用户消息里引号中的名字，不要写路径里的编号。同名的发票各写一次，各占一行。读不出来的也要有一行，字段写 `null`。
    - `total` 是价税合计，`tax` 是税额合计，`date` 是开票日期。有多个项目时用「、」连起来。
    - 看不清、缺失或前后对不上的字段写 `null`，或把字段名放进 `unclear`。不要猜，也不要用别的数字倒推。表格会把它们标黄。
 4. 运行 `then_run`。然后把每一行的日期和金额与发票原文再核对一遍，有错就改 JSON，重新运行。
@@ -93,6 +93,7 @@ description: '整理下载等文件夹、批量改名、把发票做成 Excel �
 | `folder_not_allowed` | 说明不能整理磁盘根目录、用户主目录、系统文件夹和 Cherry Studio 自己的数据，请用户换一个文件夹 |
 | `folder_not_found` | 请用户确认文件夹的位置 |
 | `target_exists`、`folder_name_taken`、`bad_name`、`path_too_long`、`extension_changed`、`unknown_file` | 按提示的编号改计划，再运行 `plan` |
+| `nothing_to_do` | 有 `next_round` 时直接运行它，看下一批文件，从第 2 步继续。没有时说明没有要改动的文件 |
 | `plan_changed`、`plan_broken`、`plan_not_found` | 重新扫描，重新给用户看计划 |
 | `not_available`、`unsupported_volume` 或其他代码 | 说明现在做不了，不要换别的办法 |
 

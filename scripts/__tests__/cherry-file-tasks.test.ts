@@ -17,6 +17,8 @@ const script = path.join(
 const runtime = process.env.CHERRY_FILE_TASKS_RUNTIME ?? process.execPath
 const ExcelJS = createRequire(path.join(projectRoot, 'packages/file-preview/package.json'))('exceljs')
 const MARKER = 'SECRET-MARKER-7f3a'
+/** The shell tool cuts output at 50 KB, and a longer text than this reaches the model only as an excerpt. */
+const MAX_TOOL_RESULT_CHARACTERS = 20_000
 
 let root: string
 let downloads: string
@@ -263,6 +265,69 @@ syncBuiltinESMExports()`
     expect(snapshot()).toMatchObject({ 'a.txt': 'file a.txt' })
   })
 
+  // Catches an undo that takes files out of a folder elsewhere, because a link has the name of the subfolder.
+  it.each(['done', 'start'])('does not undo through a link that took the place of a subfolder (%s)', (step) => {
+    put('a.txt')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    run(['apply', '--plan', plan])
+    const outside = path.join(root, 'outside')
+    fs.renameSync(path.join(downloads, 'Texts'), outside)
+    fs.symlinkSync(outside, path.join(downloads, 'Texts'), process.platform === 'win32' ? 'junction' : 'dir')
+    if (step === 'start') fs.appendFileSync(record(plan), '\n{"command":"undo","file":0,"step":"start"}')
+    const undone = run(['undo', '--plan', plan])
+    expect(undone.facts).toMatchObject(
+      step === 'done' ? { put_back: 0, not_put_back: 1 } : { ok: false, error: 'nothing_to_undo' }
+    )
+    if (step === 'done') expect(undone.shown).toContain('- `Texts/a.txt`: changed after the plan')
+    expect(fs.readdirSync(outside)).toEqual(['a.txt'])
+    expect(fs.readdirSync(downloads)).toEqual(['Texts'])
+  })
+
+  // Catches a plan that counts as done because an equal one was applied before the user moved the file back.
+  it('moves a file again that the user moved back by hand', () => {
+    put('a.txt')
+    const first = tidy(byType('Texts', 'txt')).facts.plan
+    run(['apply', '--plan', first])
+    fs.renameSync(path.join(downloads, 'Texts', 'a.txt'), path.join(downloads, 'a.txt'))
+    fs.rmdirSync(path.join(downloads, 'Texts'))
+    expect(run(['status', '--plan', first]).facts).toMatchObject({ moved: 0, waiting: 1 })
+    expect(run(['undo', '--plan', first]).facts).toMatchObject({ ok: false, error: 'nothing_to_undo' })
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 1 })
+    expect(snapshot()).toEqual({ Texts: 'folder', 'Texts/a.txt': 'file a.txt' })
+    expect(run(['undo', '--plan', plan]).facts).toMatchObject({ put_back: 1 })
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Other systems have neither the lock nor the mark.
+  it.runIf(process.platform === 'darwin')('leaves a file that another app has locked, and moves it later', () => {
+    const file = put('a.txt')
+    put('b.txt')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    const O_EXLOCK = 0x20
+    const handle = fs.openSync(file, fs.constants.O_RDONLY | O_EXLOCK)
+    try {
+      const applied = run(['apply', '--plan', plan])
+      expect(applied.facts).toMatchObject({ ok: true, moved: 1, not_moved: 1 })
+      expect(applied.shown).toContain('- `a.txt`: in use')
+      expect(snapshot()).toMatchObject({ 'a.txt': 'file a.txt', 'Texts/b.txt': 'file b.txt' })
+    } finally {
+      fs.closeSync(handle)
+    }
+    expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 2 })
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- Other systems have neither the lock nor the mark.
+  it.runIf(process.platform === 'darwin')(
+    'leaves out files that Finder hides although no dot starts their name',
+    () => {
+      put('a.txt')
+      spawnSync('/usr/bin/chflags', ['hidden', put('line\nbreak.txt'), put('hidden.txt')])
+      const scan = run(['scan', '--downloads'])
+      expect(scan.facts).toMatchObject({ files: 1, left_alone: { hidden: 2 } })
+      expect(scan.text).not.toContain('hidden.txt')
+    }
+  )
+
   it('stays within 500 files a round, oldest first, and says how many remain', () => {
     for (let index = 0; index < 505; index++) put(`f${index}.txt`, `${index}`, index < 5 ? 20 : 1)
     const first = tidy(byType('Texts', 'txt'))
@@ -299,12 +364,50 @@ syncBuiltinESMExports()`
     expect(snapshot()).toEqual(before)
   })
 
-  it('keeps the scan of long names below the shell output limit and counts the rest', () => {
-    for (let index = 0; index < 400; index++) put(`${'长'.repeat(60)}${index}.txt`)
-    const scan = run(['scan', '--downloads'])
-    expect(Buffer.byteLength(scan.text)).toBeLessThan(50_000)
-    expect(scan.facts.listed + scan.facts.remaining).toBe(400)
-    expect(scan.facts.remaining).toBeGreaterThan(0)
+  // Catches a first round without a change that hides the files after it.
+  it('goes on to the next files when all of the first 500 stay', () => {
+    for (let index = 0; index < 500; index++) put(`f${index}.log`)
+    put('new.txt', 'new', 20)
+    const first = tidy(byType('Texts', 'txt'))
+    expect(first.facts).toMatchObject({ ok: false, error: 'nothing_to_do', remaining: 1 })
+    const second = makePlan({ task: 'tidy', folders: [byType('Texts', 'txt')] }, nextRound(first))
+    expect(second.facts).toMatchObject({ ok: true, files: 1 })
+    const last = makePlan({ task: 'tidy', folders: [byType('Pictures', 'jpg')] }, nextRound(first))
+    expect(last.facts).toEqual({ ok: false, error: 'nothing_to_do' })
+  })
+
+  it('does not take its own list for a file of the next round', () => {
+    workspace = downloads
+    for (let index = 0; index < 501; index++) put(`f${index}.txt`)
+    const first = run(['apply', '--plan', tidy(byType('Texts', 'txt')).facts.plan])
+    expect(path.dirname(first.facts.list)).toBe(downloads)
+    expect(run(['scan', ...nextRound(first)]).facts).toMatchObject({ files: 1, listed: 1 })
+  })
+
+  // Catches a list of files that the model gets only as an excerpt, and then plans without the rest.
+  it.each([
+    ['wide', '长'.repeat(60)],
+    ['narrow', 'n'.repeat(80)]
+  ])('prints all 500 files of a round in parts that reach the model whole (%s names)', (_, name) => {
+    for (let index = 0; index < 505; index++) put(`${name}${index}.txt`)
+    let part = run(['scan', '--downloads'])
+    const { scan } = part.facts
+    expect(part.facts).toMatchObject({ listed: 500, remaining: 5 })
+    const listed: any[][] = []
+    for (let parts = 1; ; parts++) {
+      expect(part.text.length).toBeLessThan(MAX_TOOL_RESULT_CHARACTERS)
+      expect(Buffer.byteLength(part.text)).toBeLessThan(50_000)
+      listed.push(...part.rows.filter(([id]) => typeof id === 'number'))
+      expect(part.facts.next.then_run).toContain(`plan --scan ${scan}`)
+      const more = part.facts.next.first_see_more_files?.match(/--of \w+ --from \d+$/)?.[0]
+      if (!more) break
+      expect(parts).toBeLessThan(10)
+      part = run(['scan', ...more.split(' ')])
+    }
+    expect(listed.map(([id]) => id)).toEqual(Array.from({ length: 500 }, (_, index) => index + 1))
+    expect(new Set(listed.map(([, file]) => file)).size).toBe(500)
+    for (const from of ['0', '501', 'x'])
+      expect(run(['scan', '--of', scan, '--from', from]).facts).toEqual({ ok: false, error: 'bad_command' })
   })
 })
 
@@ -398,11 +501,30 @@ describe('the plan that the user sees', () => {
     const plan = tidy(...types.map((type) => byType(`${'夹'.repeat(84)}${type}`, type)))
     expect(plan.facts).toMatchObject({ ok: true, files: 135, subfolders: 45 })
     expect(Buffer.byteLength(plan.text)).toBeLessThan(50_000)
+    expect(plan.text.length).toBeLessThan(MAX_TOOL_RESULT_CHARACTERS)
     expect(plan.shown.filter((line) => /^\| `夹+t\d\d` \| 3 \| /.test(line))).toHaveLength(45)
     const duplicates = plan.shown.filter((line) => line.startsWith('- `长')).length
     expect(plan.shown).toContain(`Not listed here: ${134 - duplicates} more.`)
     expect(plan.facts.next.after_the_user_agrees).toContain(plan.facts.plan)
   })
+})
+
+// Names in Latin letters reach the number of characters long before the number of bytes.
+it('reports a rename of the longest names in texts that reach the model whole', () => {
+  for (let index = 0; index < 120; index++) put(`${'n'.repeat(190)}${index}.txt`)
+  const names = Object.fromEntries(
+    Array.from({ length: 119 }, (_, index) => [index + 1, `${'m'.repeat(190)}${index}.txt`])
+  )
+  const plan = makePlan({ task: 'rename', names })
+  const applied = run(['apply', '--plan', plan.facts.plan])
+  const status = run(['status', '--plan', plan.facts.plan])
+  expect(applied.facts).toMatchObject({ ok: true, renamed: 119 })
+  for (const { text, shown } of [plan, status]) {
+    expect(text.length).toBeLessThan(MAX_TOOL_RESULT_CHARACTERS)
+    const listed = shown.filter((line) => line.startsWith('| `n')).length
+    expect(listed).toBeGreaterThan(20)
+    expect(shown).toContain(`Not listed here: ${119 - listed} more.`)
+  }
 })
 
 // These lines end the reply. A name that the model writes from memory instead comes out wrong now and then.
@@ -743,6 +865,14 @@ describe('the invoice sheet', () => {
   ])('refuses %s', (_, request, error) => {
     expect(write(request).facts).toMatchObject({ ok: false, error })
     expect(fs.readdirSync(workspace)).toEqual([])
+  })
+
+  it('takes two invoices with the same name, one row each', async () => {
+    const same = [rows[0], { ...rows[1], file: 'a.pdf' }]
+    const result = write({ files: ['a.pdf', 'a.pdf'], rows: same })
+    expect(result.facts).toMatchObject({ ok: true, rows: 2, total: '1234.30' })
+    expect(write({ files: ['a.pdf', 'a.pdf'], rows: [rows[0]] }).facts).toMatchObject({ error: 'file_without_row' })
+    expect(write({ files: ['a.pdf', 'b.pdf'], rows: same }).facts).toMatchObject({ error: 'file_without_row' })
   })
 
   it('never replaces an earlier sheet', () => {
