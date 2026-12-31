@@ -6498,6 +6498,7 @@
   "settings.mcp.builtinServersDescriptions.hypepaper": "Encontre artigos científicos, os seus resultados em benchmarks e o respetivo código. Requer uma conta HypePaper (início de sessão gratuito). As chamadas de ferramentas consomem créditos.",
   "settings.mcp.builtinServersDescriptions.kling": "Inicie sessão com uma conta global do Kling AI para gerar imagens e vídeos. A geração consome créditos.",
   "settings.mcp.builtinServersDescriptions.kling_cn": "Inicie sessão com uma conta da China continental do Kling AI para gerar imagens e vídeos. A geração consome créditos.",
+  "settings.mcp.builtinServersDescriptions.markdownregistry": "Encontre competências para agentes e veja quem publicou cada uma e o que mudou, grátis e sem conta.",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "Instalação automática do serviço MCP (beta)",
   "settings.mcp.builtinServersDescriptions.memory": "Implementação base de memória persistente baseada em grafos de conhecimento locais. Isso permite que o modelo lembre informações relevantes do utilizador entre diferentes conversas. É necessário configurar a variável de ambiente MEMORY_FILE_PATH.",
   "settings.mcp.builtinServersDescriptions.no": "sem descrição",
