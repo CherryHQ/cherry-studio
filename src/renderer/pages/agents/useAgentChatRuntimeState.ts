@@ -24,6 +24,7 @@ import { useToolApprovalComposerOverrides } from '@renderer/components/composer/
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { cacheService } from '@renderer/data/CacheService'
+import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgentSessionReadiness } from '@renderer/hooks/agent/useAgentSessionReadiness'
 import { useAgentSessionSlashCommands } from '@renderer/hooks/agent/useAgentSessionSlashCommands'
@@ -71,7 +72,12 @@ import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { stripContextHandoffPart, stripEditDraftMetadata } from '@shared/data/types/uiParts'
-import { aiErrorCodes, agentSessionForkFailureReason, aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
+import {
+  aiErrorCodes,
+  agentSessionForkFailureReason,
+  aiStreamAdmissionReason,
+  isAgentSessionNotFoundError
+} from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
@@ -130,6 +136,56 @@ export interface AgentTurnInput {
 export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
   const parts = input.parts ?? input.options?.body?.userMessageParts
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
+}
+
+function extractTurnDraftText(input?: AgentTurnInput): string {
+  if (!input) return ''
+  if (input.text) return input.text
+  return getAgentTurnParts(input)
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('')
+}
+
+interface SessionNotFoundDeps {
+  sessionId: string
+  t: (key: string) => string
+  invalidateCache: (keys: string[]) => Promise<unknown>
+  onCreateEmptySession?: () => void | Promise<unknown>
+  clearEditDraft: () => void
+}
+
+function notifyAgentSessionNotFound(deps: SessionNotFoundDeps, input?: AgentTurnInput): void {
+  deps.clearEditDraft()
+  const draftText = extractTurnDraftText(input)
+  const createNewSession = deps.onCreateEmptySession
+  const toastKey = `agent-session-deleted:${deps.sessionId}`
+  toast.warning({
+    key: toastKey,
+    title: deps.t('agent.session.error.deleted'),
+    description: deps.t('agent.session.error.deleted_description'),
+    timeout: createNewSession ? 0 : undefined,
+    action: createNewSession
+      ? {
+          label: deps.t('agent.session.new'),
+          onClick: async () => {
+            toast.closeToast(toastKey)
+            const created = await createNewSession()
+            const createdId =
+              created && typeof created === 'object' && 'id' in created && typeof created.id === 'string'
+                ? created.id
+                : undefined
+            if (createdId && draftText) {
+              handOffAgentDraft(createdId, { text: draftText, tokens: [], files: [], knowledgeBaseIds: [] })
+            }
+          }
+        }
+      : undefined
+  })
+  void deps.invalidateCache(['/agent-sessions', `/agent-sessions/${deps.sessionId}`]).catch((err) => {
+    logger.warn('Failed to invalidate cache after missing agent session', err as Error, {
+      sessionId: deps.sessionId
+    })
+  })
 }
 
 export function buildAgentSubmitStreamRequest(topicId: string, input: AgentTurnInput): AiStreamOpenRequest {
@@ -308,6 +364,7 @@ interface UseAgentChatRuntimeStateParams {
   sessionMessagesEnabled: boolean
   sessionHistoryFetchOnMount?: boolean
   reservedMessages: CherryUIMessage[]
+  onCreateEmptySession?: () => void | Promise<unknown>
 }
 
 export function useAgentChatRuntimeState({
@@ -319,10 +376,12 @@ export function useAgentChatRuntimeState({
   permissionRequestComponent,
   sessionMessagesEnabled,
   sessionHistoryFetchOnMount,
-  reservedMessages
+  reservedMessages,
+  onCreateEmptySession
 }: UseAgentChatRuntimeStateParams): AgentChatRuntimeState {
   const [autoReadEnabled] = usePreference('feature.voice.auto_read.enabled')
   const { t } = useTranslation()
+  const invalidateCache = useInvalidateCache()
   const errorToastsRef = useRef<ReturnType<typeof useConversationErrorToasts> | null>(null)
   const liveSlashCommands = useAgentSessionSlashCommands(sessionId)
   const slashCommands = liveSlashCommands ?? (agentType ? AGENT_RUNTIME_CAPABILITIES[agentType]?.slashCommands : [])
@@ -342,6 +401,13 @@ export function useAgentChatRuntimeState({
   )
   const currentSessionRef = useRef(sessionId)
   currentSessionRef.current = sessionId
+  const sessionNotFoundRef = useLatest<SessionNotFoundDeps>({
+    sessionId,
+    t,
+    invalidateCache,
+    onCreateEmptySession,
+    clearEditDraft: () => setEditDraft(undefined)
+  })
   const reportEditError = useCallback(
     (error: unknown, messageId: string) => {
       const forkReason = agentSessionForkFailureReason(error)
@@ -431,7 +497,7 @@ export function useAgentChatRuntimeState({
   )
   const { send } = useConversationTurnController<AgentTurnInput, { topicId: string }>({
     scopeKey: sessionTopicId,
-    onRollback: refresh,
+    onRollback: (error) => (isAgentSessionNotFoundError(error) ? undefined : refresh()),
     ensureConversation,
     buildStreamRequest,
     onAccepted: async (ack, input) => {
@@ -440,6 +506,10 @@ export function useAgentChatRuntimeState({
       else if (ack.reservedMessages?.length) await refreshReservedMessages(ack.reservedMessages.map(({ id }) => id))
     },
     onError: (error, input) => {
+      if (isAgentSessionNotFoundError(error)) {
+        notifyAgentSessionNotFound(sessionNotFoundRef.current, input)
+        return
+      }
       const reason = aiStreamAdmissionReason(error)
       if (reason === 'AGENT_PROVIDER_DISABLED' || reason === 'AGENT_MODEL_DISABLED') {
         const selected = modelId && parseUniqueModelId(modelId)
@@ -683,13 +753,16 @@ export function useAgentChatRuntimeState({
           setEditDraft({ ...draft, parts: stripEditDraftMetadata(stripContextHandoffPart(draft.parts)), sessionId })
         }
       } catch (error) {
-        if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
+        if (currentSessionRef.current === sessionId) {
+          if (isAgentSessionNotFoundError(error)) notifyAgentSessionNotFound(sessionNotFoundRef.current)
+          else reportEditError(error, messageId)
+        }
       } finally {
         editRequestRef.current = false
         setEditPending(false)
       }
     },
-    [editBusyRef, editingRef, reportEditError, sessionId]
+    [editBusyRef, editingRef, reportEditError, sessionId, sessionNotFoundRef]
   )
   const resendEditedMessage = useCallback<AgentChatRuntimeState['sendMessage']>(
     async (message, options) => {
@@ -794,7 +867,10 @@ export function useAgentChatRuntimeState({
           editTarget: { messageId: draft.messageId, version: draft.version }
         })
       } catch (error) {
-        if (currentSessionRef.current === sessionId) reportEditError(error, messageId)
+        if (currentSessionRef.current === sessionId) {
+          if (isAgentSessionNotFoundError(error)) notifyAgentSessionNotFound(sessionNotFoundRef.current)
+          else reportEditError(error, messageId)
+        }
         return false
       } finally {
         setResendingHistory(undefined)
@@ -802,7 +878,7 @@ export function useAgentChatRuntimeState({
         setEditPending(false)
       }
     },
-    [editBusyRef, editingRef, getMessageSiblingsRef, reportEditError, send, sessionId, t]
+    [editBusyRef, editingRef, getMessageSiblingsRef, reportEditError, send, sessionId, sessionNotFoundRef, t]
   )
 
   const composerContext = useMemo<ComposerContextValue>(

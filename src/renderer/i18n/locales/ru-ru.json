@@ -479,6 +479,8 @@
   "agent.session.edit.title": "Сессия редактирования",
   "agent.session.empty.description": "Задания появятся здесь после того, как вы начнёте одно из них.",
   "agent.session.empty.title": "Пока нет задач",
+  "agent.session.error.deleted": "Эта беседа была удалена",
+  "agent.session.error.deleted_description": "Начните новую беседу, чтобы продолжить.",
   "agent.session.file_manager.file_explorer": "Проводник",
   "agent.session.file_manager.files": "Файлы",
   "agent.session.file_manager.finder": "Finder",

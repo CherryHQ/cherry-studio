@@ -543,6 +543,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         : '⚠ placeholder alias for lost-thread was lost or expired — start a new thread, or /resume a listed session'
       return emit({ id, error: { code: -32603, message: 'Internal error', data: { details } } })
     }
+    if (
+      (method === 'session/resume' || method === 'session/load') &&
+      scenario === 'resume-hermes-not-found-details' &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      return emit({ id, error: { code: -32603, message: 'Internal error', data: { details: 'not_found' } } })
+    }
+    if (
+      (method === 'session/resume' || method === 'session/load') &&
+      scenario === 'resume-hermes-not-found-string' &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      return emit({ id, error: { code: -32603, message: 'Internal error', data: 'not_found' } })
+    }
+    if (
+      (method === 'session/resume' || method === 'session/load') &&
+      scenario === 'resume-hermes-other-internal' &&
+      message.params.sessionId === 'lost-thread'
+    ) {
+      return emit({ id, error: { code: -32603, message: 'Internal error', data: 'admitted_turn_failed' } })
+    }
     cwd = message.params.cwd
     if (scenario === 'pi-startup-early') text(piBanner)
     if (method === 'session/load') {

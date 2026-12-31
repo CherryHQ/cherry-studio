@@ -8,6 +8,8 @@ function hermesModelId(model: string) {
 }
 
 export const hermesAcpAdapter: AcpHarnessAdapter = {
+  // Hermes reports a missing native session on session/load|resume as -32603 with detail "not_found".
+  isMissingSessionError: ({ code, message }) => code === -32603 && /(?:^|\s)not_found(?:\s|$)/i.test(message),
   projectToolCall: projectHermesToolCall
 }
 

@@ -465,6 +465,8 @@
   "agent.session.edit.title": "編輯任務名",
   "agent.session.empty.description": "開始任務後，任務記錄會顯示在這裡。",
   "agent.session.empty.title": "目前沒有任務",
+  "agent.session.error.deleted": "該會話已被刪除",
+  "agent.session.error.deleted_description": "請新建會話以繼續。",
   "agent.session.file_manager.file_explorer": "檔案總管",
   "agent.session.file_manager.files": "檔案",
   "agent.session.file_manager.finder": "Finder",

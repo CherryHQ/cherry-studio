@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Upravit název úlohy",
   "agent.session.empty.description": "Jakmile úlohu spustíte, zobrazí se zde.",
   "agent.session.empty.title": "Žádné úlohy",
+  "agent.session.error.deleted": "Tato konverzace byla smazána",
+  "agent.session.error.deleted_description": "Chcete-li pokračovat, spusťte novou konverzaci.",
   "agent.session.file_manager.file_explorer": "Průzkumník souborů",
   "agent.session.file_manager.files": "Soubory",
   "agent.session.file_manager.finder": "Finder",

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 
 import type { StreamListener } from '../../types'
 import type { MainDispatchRequest } from '../dispatch'
@@ -55,9 +56,10 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
   AgentSessionDeliveryRoutingError: class extends Error {
     constructor(
       readonly code: string,
-      message: string
+      message: string,
+      options?: ErrorOptions
     ) {
-      super(message)
+      super(message, options)
     }
   },
   agentSessionMessageService: {
@@ -904,5 +906,20 @@ describe('AgentChatContextProvider', () => {
     )
     expect(mocks.saveMessage).not.toHaveBeenCalled()
     expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+  })
+
+  it('preserves the underlying Session NOT_FOUND cause on TARGET_UNAVAILABLE routing errors', async () => {
+    const notFound = DataApiErrorFactory.notFound('Session', 'session-1')
+    mocks.getSession.mockImplementationOnce(() => {
+      throw notFound
+    })
+
+    const caught = await provider.validateDispatch(openReq()).catch((error) => error)
+
+    expect(caught).toMatchObject({
+      code: 'TARGET_UNAVAILABLE',
+      message: 'Target Session is unavailable: session-1',
+      cause: notFound
+    })
   })
 })

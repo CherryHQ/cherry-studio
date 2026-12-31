@@ -7,7 +7,10 @@ import { isTrashTopicPinnedError, trashErrorCodes } from '@shared/ipc/errors/tra
 
 const { appGetMock } = vi.hoisted(() => ({ appGetMock: vi.fn() }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
-vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService: {} }))
+vi.mock('@data/services/AgentSessionMessageService', () => ({
+  AgentSessionDeliveryRoutingError: class AgentSessionDeliveryRoutingError extends Error {},
+  agentSessionMessageService: {}
+}))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: {} }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService: {} }))
 vi.mock('@data/services/MessageService', () => ({ messageService: {} }))

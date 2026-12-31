@@ -138,7 +138,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
       session = agentSessionService.getById(sessionId)
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
-        throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Target Session is unavailable: ${sessionId}`)
+        throw new AgentSessionDeliveryRoutingError(
+          'TARGET_UNAVAILABLE',
+          `Target Session is unavailable: ${sessionId}`,
+          {
+            cause: error
+          }
+        )
       }
       throw error
     }

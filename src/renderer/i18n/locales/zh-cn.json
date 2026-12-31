@@ -465,6 +465,8 @@
   "agent.session.edit.title": "编辑任务名",
   "agent.session.empty.description": "开始任务后，任务记录会显示在这里。",
   "agent.session.empty.title": "暂无任务",
+  "agent.session.error.deleted": "该会话已被删除",
+  "agent.session.error.deleted_description": "请新建会话以继续。",
   "agent.session.file_manager.file_explorer": "资源管理器",
   "agent.session.file_manager.files": "Files",
   "agent.session.file_manager.finder": "访达",

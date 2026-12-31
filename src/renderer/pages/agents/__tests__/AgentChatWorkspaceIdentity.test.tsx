@@ -1,7 +1,7 @@
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseInvalidateCache, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren, ReactNode } from 'react'
 import { SWRConfig } from 'swr'
@@ -13,7 +13,10 @@ import { type RightPanelCapability, RightPanelProvider } from '@renderer/compone
 import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import i18n from '@renderer/i18n/resolver'
+import { ipcApi } from '@renderer/ipc'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import AgentChat from '../AgentChat'
 import type { AgentConversationBootstrap } from '../useAgentConversationBootstrap'
@@ -448,5 +451,23 @@ describe('AgentChat top-bar controls', () => {
         name: i18n.t('chat.profile_pane.open', { name: 'My agent' })
       })
     ).not.toBeInTheDocument()
+  })
+
+  it('invalidates session cache when prewarming the active session reports AI_AGENT_SESSION_NOT_FOUND', async () => {
+    const invalidate = vi.fn().mockResolvedValue(undefined)
+    mockUseInvalidateCache.mockReturnValue(invalidate)
+    const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'ai.agent.session.commands' || route === 'ai.local_agents.set_session_interactive') {
+        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+      }
+      return undefined
+    })
+
+    renderConversation(vi.fn())
+
+    await waitFor(() => {
+      expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
+    })
+    requestSpy.mockRestore()
   })
 })

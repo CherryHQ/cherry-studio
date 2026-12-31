@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Sitzung bearbeiten",
   "agent.session.empty.description": "Aufgaben werden hier angezeigt, nachdem Sie eine gestartet haben.",
   "agent.session.empty.title": "Noch keine Aufgaben",
+  "agent.session.error.deleted": "Diese Unterhaltung wurde gelöscht",
+  "agent.session.error.deleted_description": "Starten Sie eine neue Unterhaltung, um fortzufahren.",
   "agent.session.file_manager.file_explorer": "Datei-Explorer",
   "agent.session.file_manager.files": "Dateien",
   "agent.session.file_manager.finder": "Finder",

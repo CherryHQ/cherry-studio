@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Sesión de edición",
   "agent.session.empty.description": "Las tareas aparecerán aquí después de que inicies una.",
   "agent.session.empty.title": "Aún no hay tareas",
+  "agent.session.error.deleted": "Esta conversación ha sido eliminada",
+  "agent.session.error.deleted_description": "Inicia una nueva conversación para continuar.",
   "agent.session.file_manager.file_explorer": "Explorador de archivos",
   "agent.session.file_manager.files": "Archivos",
   "agent.session.file_manager.finder": "Buscador",

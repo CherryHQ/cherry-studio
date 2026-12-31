@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Chỉnh sửa phiên",
   "agent.session.empty.description": "Các nhiệm vụ sẽ xuất hiện ở đây sau khi bạn bắt đầu một nhiệm vụ.",
   "agent.session.empty.title": "Chưa có nhiệm vụ nào",
+  "agent.session.error.deleted": "Cuộc trò chuyện này đã bị xóa",
+  "agent.session.error.deleted_description": "Hãy bắt đầu cuộc trò chuyện mới để tiếp tục.",
   "agent.session.file_manager.file_explorer": "Trình quản lý tệp",
   "agent.session.file_manager.files": "Tệp",
   "agent.session.file_manager.finder": "Trình tìm kiếm",

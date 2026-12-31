@@ -1,6 +1,6 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseInvalidateCache } from '@test-mocks/renderer/useDataApi'
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -2070,4 +2070,173 @@ describe('useAgentChatRuntimeState', () => {
 
     expect(result.current.editing?.parts).toEqual([{ type: 'text', text: 'Original user message' }])
   })
+
+  it('recovers from AI_AGENT_SESSION_NOT_FOUND on send without rolling back messages or showing raw errors', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    const invalidate = vi.fn().mockResolvedValue(undefined)
+    mockUseInvalidateCache.mockReturnValue(invalidate)
+    const onCreateEmptySession = vi.fn().mockResolvedValue({ id: 'session-new' })
+    const closeToastSpy = vi.spyOn(toast, 'closeToast').mockImplementation(() => {})
+    mocks.streamOpen.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: [],
+        onCreateEmptySession
+      })
+    )
+
+    let sent: boolean | undefined
+    await act(async () => {
+      sent = await result.current.sendMessage({ text: 'draft to preserve' })
+    })
+
+    expect(sent).toBe(false)
+    expect(mocks.refresh).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'agent-session-deleted:session-1',
+        title: 'agent.session.error.deleted',
+        description: 'agent.session.error.deleted_description',
+        timeout: 0,
+        action: expect.objectContaining({
+          label: 'agent.session.new',
+          onClick: expect.any(Function)
+        })
+      })
+    )
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
+
+    const warningConfig = mocks.toastWarning.mock.calls.at(-1)?.[0] as { action: { onClick: () => Promise<void> } }
+    await act(async () => {
+      await warningConfig.action.onClick()
+    })
+
+    expect(closeToastSpy).toHaveBeenCalledWith('agent-session-deleted:session-1')
+    expect(onCreateEmptySession).toHaveBeenCalledTimes(1)
+    expect(takeAgentDraftHandoffs('session-new')).toEqual([
+      { text: 'draft to preserve', tokens: [], files: [], knowledgeBaseIds: [] }
+    ])
+    closeToastSpy.mockRestore()
+  })
+
+  it('auto-dismisses the deleted-session warning toast without an action when onCreateEmptySession is omitted', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    const invalidate = vi.fn().mockResolvedValue(undefined)
+    mockUseInvalidateCache.mockReturnValue(invalidate)
+    mocks.streamOpen.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    let sent: boolean | undefined
+    await act(async () => {
+      sent = await result.current.sendMessage({ text: 'draft text' })
+    })
+
+    expect(sent).toBe(false)
+    expect(mocks.refresh).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'agent-session-deleted:session-1',
+        title: 'agent.session.error.deleted',
+        description: 'agent.session.error.deleted_description',
+        timeout: undefined,
+        action: undefined
+      })
+    )
+    expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
+  })
+
+  it('still rolls back conversation history for ordinary stream open failures', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mocks.streamOpen.mockRejectedValue(new Error('Network failed'))
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: []
+      })
+    )
+
+    await act(async () => {
+      await result.current.sendMessage({ text: 'hello' })
+    })
+
+    expect(mocks.refresh).toHaveBeenCalledTimes(1)
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it.each(['edit_target', 'edit_resend'] as const)(
+    'handles AI_AGENT_SESSION_NOT_FOUND on %s with the deleted-session warning and cache invalidation',
+    async (path) => {
+      const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+        '@renderer/hooks/useConversationTurnController'
+      )
+      mocks.controllerOptions.mockImplementation(useConversationTurnController)
+      const invalidate = vi.fn().mockResolvedValue(undefined)
+      mockUseInvalidateCache.mockReturnValue(invalidate)
+      const notFound = new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+      mocks.editTarget.mockResolvedValue({
+        messageId: 'user-1',
+        version: 'v1',
+        parts: [{ type: 'text', text: 'Original' }]
+      })
+      if (path === 'edit_target') mocks.editTarget.mockRejectedValue(notFound)
+      else mocks.editResend.mockRejectedValue(notFound)
+      const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+
+      const { result } = renderHook(() =>
+        useAgentChatRuntimeState({
+          sessionId: 'session-1',
+          sessionMessagesEnabled: true,
+          reservedMessages: []
+        })
+      )
+
+      if (path === 'edit_target') {
+        await act(() => result.current.startEditing('user-1'))
+      } else {
+        await act(() => result.current.startEditing('user-1'))
+        await act(() => result.current.resendEditedMessage({ text: 'Edited' }))
+      }
+
+      expect(mocks.refresh).not.toHaveBeenCalled()
+      expect(mocks.toastError).not.toHaveBeenCalled()
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: 'agent-session-deleted:session-1',
+          title: 'agent.session.error.deleted',
+          description: 'agent.session.error.deleted_description',
+          timeout: undefined,
+          action: undefined
+        })
+      )
+      expect(invalidate).toHaveBeenCalledWith(['/agent-sessions', '/agent-sessions/session-1'])
+      confirmSpy.mockRestore()
+    }
+  )
 })

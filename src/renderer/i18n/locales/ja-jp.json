@@ -465,6 +465,8 @@
   "agent.session.edit.title": "編集セッション",
   "agent.session.empty.description": "タスクは、1つを開始するとここに表示されます。",
   "agent.session.empty.title": "まだタスクはありません",
+  "agent.session.error.deleted": "この会話は削除されました",
+  "agent.session.error.deleted_description": "続行するには新しい会話を開始してください。",
   "agent.session.file_manager.file_explorer": "ファイルエクスプローラー",
   "agent.session.file_manager.files": "ファイル",
   "agent.session.file_manager.finder": "ファインダー",

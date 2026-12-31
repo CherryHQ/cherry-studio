@@ -479,6 +479,8 @@
   "agent.session.edit.title": "Edytuj nazwę zadania",
   "agent.session.empty.description": "Zadania pojawią się tutaj po ich uruchomieniu.",
   "agent.session.empty.title": "Brak zadań",
+  "agent.session.error.deleted": "Ta rozmowa została usunięta",
+  "agent.session.error.deleted_description": "Rozpocznij nową rozmowę, aby kontynuować.",
   "agent.session.file_manager.file_explorer": "Eksplorator plików",
   "agent.session.file_manager.files": "Pliki",
   "agent.session.file_manager.finder": "Finder",

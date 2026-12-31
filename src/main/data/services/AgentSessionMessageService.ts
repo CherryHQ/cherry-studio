@@ -613,9 +613,10 @@ export type AgentSessionDeliveryErrorCode =
 export class AgentSessionDeliveryRoutingError extends Error {
   constructor(
     readonly code: AgentSessionDeliveryErrorCode,
-    message: string
+    message: string,
+    options?: ErrorOptions
   ) {
-    super(message)
+    super(message, options)
     this.name = 'AgentSessionDeliveryRoutingError'
   }
 }

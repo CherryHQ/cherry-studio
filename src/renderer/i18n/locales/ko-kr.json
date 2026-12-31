@@ -465,6 +465,8 @@
   "agent.session.edit.title": "작업 이름 편집",
   "agent.session.empty.description": "작업을 시작하면 여기에 표시됩니다.",
   "agent.session.empty.title": "작업 없음",
+  "agent.session.error.deleted": "이 대화가 삭제되었습니다",
+  "agent.session.error.deleted_description": "계속하려면 새 대화를 시작하세요.",
   "agent.session.file_manager.file_explorer": "파일 탐색기",
   "agent.session.file_manager.files": "파일",
   "agent.session.file_manager.finder": "Finder",

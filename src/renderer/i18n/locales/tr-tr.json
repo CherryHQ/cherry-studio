@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Görev adını düzenle",
   "agent.session.empty.description": "Bir görev başlatıldıktan sonra görevler burada görünür.",
   "agent.session.empty.title": "Görev yok",
+  "agent.session.error.deleted": "Bu konuşma silindi",
+  "agent.session.error.deleted_description": "Devam etmek için yeni bir konuşma başlatın.",
   "agent.session.file_manager.file_explorer": "Dosya Gezgini",
   "agent.session.file_manager.files": "Dosyalar",
   "agent.session.file_manager.finder": "Finder",

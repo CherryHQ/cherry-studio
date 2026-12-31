@@ -46,6 +46,7 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache } from '@renderer/data/hooks/useCache'
+import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
@@ -80,6 +81,7 @@ import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
@@ -364,7 +366,17 @@ const AgentChat = ({
     permissionRequestComponent: AgentPermissionRequestComposer,
     sessionMessagesEnabled,
     sessionHistoryFetchOnMount: shouldFetchSessionHistoryOnMount,
-    reservedMessages: EMPTY_MESSAGES
+    reservedMessages: EMPTY_MESSAGES,
+    onCreateEmptySession:
+      sessionSnapshot && sessionAgentId && onCreateEmptySession
+        ? () =>
+            onCreateEmptySession({
+              agentId: sessionSnapshot.agentId,
+              workspace: activeUserWorkspaceId
+                ? { type: 'user', workspaceId: activeUserWorkspaceId }
+                : { type: 'system' }
+            })
+        : undefined
   })
   const {
     hasOlder: runtimeHasOlder,
@@ -933,6 +945,7 @@ const AgentChatSessionCenter = ({
   onCancelProvision
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
+  const invalidateCache = useInvalidateCache()
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   useEffect(() => {
@@ -1034,7 +1047,14 @@ const AgentChatSessionCenter = ({
       ? ipcApi.request('ai.local_agents.set_session_interactive', { sessionId, active: true, prewarmOnly: true })
       : ipcApi.request('ai.agent.session.commands', { sessionId, refresh: true })
     void activate.catch((error) => {
-      if (active) logger.warn('Failed to prepare active agent session', { sessionId, error })
+      if (!active) return
+      if (isAgentSessionNotFoundError(error)) {
+        void invalidateCache(['/agent-sessions', `/agent-sessions/${sessionId}`]).catch((err) => {
+          logger.warn('Failed to invalidate cache after missing agent session prewarm', err as Error, { sessionId })
+        })
+        return
+      }
+      logger.warn('Failed to prepare active agent session', { sessionId, error })
     })
     return () => {
       active = false
@@ -1044,7 +1064,7 @@ const AgentChatSessionCenter = ({
         })
       }
     }
-  }, [agentId, canActivateRuntime, sessionId, usesSessionLease, workspacePath])
+  }, [agentId, canActivateRuntime, invalidateCache, sessionId, usesSessionLease, workspacePath])
 
   const showGreeting = isEmptyConversation && !provisioning.activity
   const workspaceControls =

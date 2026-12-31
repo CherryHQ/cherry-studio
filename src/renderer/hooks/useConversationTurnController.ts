@@ -13,7 +13,7 @@ export type ConversationTurnPhase = 'draft' | 'persisting' | 'opening' | 'stream
 
 export interface UseConversationTurnControllerOptions<TInput, TConversation> {
   scopeKey: string
-  onRollback: () => Promise<unknown> | unknown
+  onRollback: (error?: unknown) => Promise<unknown> | unknown
   ensureConversation: (input: TInput) => Promise<TConversation | null> | TConversation | null
   buildStreamRequest: (input: TInput, conversation: TConversation) => AiStreamOpenRequest
   openStream?: (request: AiStreamOpenRequest, input: TInput) => Promise<AiStreamOpenResponse>
@@ -80,7 +80,7 @@ export function useConversationTurnController<TInput, TConversation>(
       } catch (err) {
         if (!isCurrentScope()) return false
         try {
-          await onRollback()
+          await onRollback(err)
         } catch (rollbackErr) {
           logger.warn('Failed to rollback conversation history after stream open failure', rollbackErr as Error)
         }

@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Συνεδρία επεξεργασίας",
   "agent.session.empty.description": "Οι εργασίες θα εμφανιστούν εδώ αφού ξεκινήσετε μία.",
   "agent.session.empty.title": "Καμία εργασία ακόμα",
+  "agent.session.error.deleted": "Αυτή η συνομιλία έχει διαγραφεί",
+  "agent.session.error.deleted_description": "Ξεκινήστε μια νέα συνομιλία για να συνεχίσετε.",
   "agent.session.file_manager.file_explorer": "Εξερευνητής Αρχείων",
   "agent.session.file_manager.files": "Αρχεία",
   "agent.session.file_manager.finder": "Εξερευνητής",

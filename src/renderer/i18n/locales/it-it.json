@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Modifica nome dell'attività",
   "agent.session.empty.description": "Le attività appariranno qui dopo averne avviata una.",
   "agent.session.empty.title": "Nessuna attività",
+  "agent.session.error.deleted": "Questa conversazione è stata eliminata",
+  "agent.session.error.deleted_description": "Avvia una nuova conversazione per continuare.",
   "agent.session.file_manager.file_explorer": "Esplora file",
   "agent.session.file_manager.files": "File",
   "agent.session.file_manager.finder": "Finder",

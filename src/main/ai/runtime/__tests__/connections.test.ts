@@ -3326,6 +3326,20 @@ describe('local protocol processes', () => {
     await expect(nonZcode.start(cwd, 'lost-thread')).rejects.not.toBeInstanceOf(LocalAgentSessionRestoreError)
   })
 
+  it('classifies Hermes -32603 not_found restore errors as missing sessions without affecting other errors or presets', async () => {
+    const hermesDetails = create('acp', 'resume-hermes-not-found-details', undefined, 'hermes').connection
+    await expect(hermesDetails.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const hermesString = create('acp', 'resume-hermes-not-found-string', undefined, 'hermes').connection
+    await expect(hermesString.start(cwd, 'lost-thread')).rejects.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const hermesOther = create('acp', 'resume-hermes-other-internal', undefined, 'hermes').connection
+    await expect(hermesOther.start(cwd, 'lost-thread')).rejects.not.toBeInstanceOf(LocalAgentSessionRestoreError)
+
+    const nonHermes = create('acp', 'resume-hermes-not-found-string', undefined, 'opencode').connection
+    await expect(nonHermes.start(cwd, 'lost-thread')).rejects.not.toBeInstanceOf(LocalAgentSessionRestoreError)
+  })
+
   it('exposes and executes Codex native slash commands (/compact, /usage, /clear, /review)', async () => {
     const { connection, events, text, closeAndDrain } = create('codex')
     await connection.start(cwd)

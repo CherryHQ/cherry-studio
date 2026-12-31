@@ -465,6 +465,8 @@
   "agent.session.edit.title": "แก้ไขชื่องาน",
   "agent.session.empty.description": "งานจะปรากฏที่นี่หลังจากคุณเริ่มงาน",
   "agent.session.empty.title": "ไม่มีงาน",
+  "agent.session.error.deleted": "การสนทนานี้ถูกลบแล้ว",
+  "agent.session.error.deleted_description": "เริ่มการสนทนาใหม่เพื่อดำเนินการต่อ",
   "agent.session.file_manager.file_explorer": "ตัวสำรวจไฟล์",
   "agent.session.file_manager.files": "ไฟล์",
   "agent.session.file_manager.finder": "Finder",

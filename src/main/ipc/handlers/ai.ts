@@ -7,6 +7,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
+import { AgentSessionDeliveryRoutingError } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
@@ -68,15 +69,29 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
 }
 
-async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
+async function exposeAgentSessionNotFound<T>(op: () => Promise<T>): Promise<T> {
   try {
     return await op()
+  } catch (error) {
+    if (isDataApiResourceNotFoundError(error, 'Session')) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
+    }
+    throw error
+  }
+}
+
+async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await exposeAgentSessionNotFound(op)
   } catch (error) {
     if (error instanceof AgentSessionEditError) {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_EDIT_FAILED, error.reason, { reason: error.reason })
     }
     if (error instanceof AiStreamAdmissionError) {
       throw new IpcError(aiErrorCodes.AI_STREAM_ADMISSION_REJECTED, error.reason, { reason: error.reason })
+    }
+    if (error instanceof AgentSessionDeliveryRoutingError && isDataApiResourceNotFoundError(error.cause, 'Session')) {
+      throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.cause.message)
     }
     throw error
   }
@@ -336,9 +351,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentSessionRuntimeService').getLocalSessionView(sessionId),
   'ai.local_agents.set_session_interactive': async ({ sessionId, active, prewarmOnly }, { senderId }) => {
     if (senderId)
-      await application
-        .get('AgentSessionRuntimeService')
-        .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
+      await exposeAgentSessionNotFound(() =>
+        application
+          .get('AgentSessionRuntimeService')
+          .setLocalSessionInteractive(senderId, sessionId, active, { prewarmOnly })
+      )
   },
   'ai.local_agents.detect': detectLocalAgents,
   'ai.local_agents.web_start': ({ agentId, ...config }) =>
@@ -501,7 +518,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.skill_session.create': async ({ skillId }) => ({ sessionId: createBuiltinSkillSession(skillId).id }),
   'ai.agent.session.commands': async ({ sessionId, refresh }) => {
-    if (refresh) await application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
+    if (refresh)
+      await exposeAgentSessionNotFound(() =>
+        application.get('AgentSessionRuntimeService').refreshSessionCommands(sessionId)
+      )
   },
   'ai.agent.session.delete': async ({ sessionIds, permanent }) => {
     // Project the public shape: workspace cleanup details travel with the main-process
@@ -521,8 +541,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     } catch (error) {
       if (isDataApiResourceNotFoundError(error, 'Workspace'))
         throw new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND, error.message)
-      if (isDataApiResourceNotFoundError(error, 'Session'))
-        throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, error.message)
       if (
         isDataApiError(error) &&
         (error.code === ErrorCode.INVALID_OPERATION || error.code === ErrorCode.RESOURCE_LOCKED)

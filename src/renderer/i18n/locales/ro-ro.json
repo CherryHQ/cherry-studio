@@ -465,6 +465,8 @@
   "agent.session.edit.title": "Editează sesiunea",
   "agent.session.empty.description": "Sarcinile vor apărea aici după ce începeți una.",
   "agent.session.empty.title": "Nicio sarcină încă",
+  "agent.session.error.deleted": "Această conversație a fost ștearsă",
+  "agent.session.error.deleted_description": "Începeți o conversație nouă pentru a continua.",
   "agent.session.file_manager.file_explorer": "Explorer de fișiere",
   "agent.session.file_manager.files": "Fișiere",
   "agent.session.file_manager.finder": "Găsitor",

@@ -14,6 +14,7 @@ import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
+  AgentSessionDeliveryRoutingError: MockAgentSessionDeliveryRoutingError,
   appGetMock,
   agentService,
   agentSessionMessageService,
@@ -27,6 +28,16 @@ const {
   localAgentAuthService,
   openRequestPath
 } = vi.hoisted(() => ({
+  AgentSessionDeliveryRoutingError: class AgentSessionDeliveryRoutingError extends Error {
+    constructor(
+      readonly code: string,
+      message: string,
+      options?: ErrorOptions
+    ) {
+      super(message, options)
+      this.name = 'AgentSessionDeliveryRoutingError'
+    }
+  },
   appGetMock: vi.fn(),
   agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
   agentSessionMessageService: {
@@ -50,7 +61,10 @@ const {
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentService', () => ({ agentService }))
-vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
+vi.mock('@data/services/AgentSessionMessageService', () => ({
+  AgentSessionDeliveryRoutingError: MockAgentSessionDeliveryRoutingError,
+  agentSessionMessageService
+}))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
@@ -105,6 +119,9 @@ const fileManager = { read: vi.fn(), readChunk: vi.fn() }
 const claudeCodeWarmQueryManager = { prewarmAgentSession: vi.fn() }
 const agentSessionRuntimeService = {
   listSessionCommands: vi.fn(),
+  refreshSessionCommands: vi.fn(),
+  setLocalSessionInteractive: vi.fn(),
+  getEditTarget: vi.fn(),
   forkSession: vi.fn(),
   getTransitionPreview: vi.fn()
 }
@@ -118,7 +135,8 @@ const agentLifecycleService = {
   archiveAgent: vi.fn(),
   deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
-  deleteWorkspace: vi.fn()
+  deleteWorkspace: vi.fn(),
+  setSessionWorkspace: vi.fn()
 }
 const claudeCodeTraceBridgeService = { isTraceModeEnabled: vi.fn() }
 const agentJobsService = {
@@ -691,6 +709,127 @@ describe('aiHandlers — streaming', () => {
     expect(error).toMatchObject({
       code: aiErrorCodes.AI_STREAM_ADMISSION_REJECTED,
       data: { reason: aiStreamAdmissionReasons.MODEL_ALREADY_IN_LIVE_GROUP }
+    })
+  })
+
+  it.each(['ai.stream.open', 'ai.agent.session.edit_resend'] as const)(
+    '%s converts a missing-Session routing error into AI_AGENT_SESSION_NOT_FOUND',
+    async (route) => {
+      const cause = DataApiErrorFactory.notFound('Session', 'session-1')
+      aiStreamManager.dispatchCommand.mockRejectedValue(
+        new MockAgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', 'Target Session is unavailable: session-1', {
+          cause
+        })
+      )
+      const input =
+        route === 'ai.stream.open'
+          ? { trigger: 'submit-message', topicId: 'agent-session:session-1', userMessageParts: [] }
+          : {
+              sessionId: 'session-1',
+              target: { messageId: 'm1', version: 'v1' },
+              userMessageParts: []
+            }
+
+      const error = await aiHandlers[route](input as never, { senderId: 'w1' }).catch((caught) => caught)
+
+      expect(error).toBeInstanceOf(IpcError)
+      expect(error).toMatchObject({
+        code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND,
+        message: cause.message
+      })
+    }
+  )
+
+  it('stream_open does not convert unrelated TARGET_UNAVAILABLE errors into AI_AGENT_SESSION_NOT_FOUND', async () => {
+    const routingError = new MockAgentSessionDeliveryRoutingError(
+      'TARGET_UNAVAILABLE',
+      'Agent agent-1 has no model configured'
+    )
+    aiStreamManager.dispatchCommand.mockRejectedValue(routingError)
+
+    const error = await aiHandlers['ai.stream.open'](
+      { trigger: 'submit-message', topicId: 'agent-session:session-1', userMessageParts: [] } as never,
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(error).toBe(routingError)
+  })
+
+  it('edit_target converts a missing Session error into AI_AGENT_SESSION_NOT_FOUND', async () => {
+    const notFound = DataApiErrorFactory.notFound('Session', 'session-1')
+    agentSessionRuntimeService.getEditTarget.mockRejectedValue(notFound)
+
+    const error = await aiHandlers['ai.agent.session.edit_target'](
+      { sessionId: 'session-1', messageId: 'm1' },
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND,
+      message: notFound.message
+    })
+  })
+
+  it('set_session_interactive converts a missing Session error into AI_AGENT_SESSION_NOT_FOUND', async () => {
+    const notFound = DataApiErrorFactory.notFound('Session', 'session-1')
+    agentSessionRuntimeService.setLocalSessionInteractive.mockRejectedValue(notFound)
+
+    const error = await aiHandlers['ai.local_agents.set_session_interactive'](
+      { sessionId: 'session-1', active: true, prewarmOnly: true },
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND,
+      message: notFound.message
+    })
+  })
+
+  it('session commands refresh converts a missing Session error into AI_AGENT_SESSION_NOT_FOUND', async () => {
+    const notFound = DataApiErrorFactory.notFound('Session', 'session-1')
+    agentSessionRuntimeService.refreshSessionCommands.mockRejectedValue(notFound)
+
+    const error = await aiHandlers['ai.agent.session.commands'](
+      { sessionId: 'session-1', refresh: true },
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND,
+      message: notFound.message
+    })
+  })
+
+  it('workspace.set converts missing Session and Workspace errors to their respective IPC error codes', async () => {
+    const missingSession = DataApiErrorFactory.notFound('Session', 'session-1')
+    agentLifecycleService.setSessionWorkspace.mockRejectedValueOnce(missingSession)
+
+    const sessionError = await aiHandlers['ai.agent.session.workspace.set'](
+      { sessionId: 'session-1', workspace: { type: 'system' } },
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(sessionError).toBeInstanceOf(IpcError)
+    expect(sessionError).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND,
+      message: missingSession.message
+    })
+
+    const missingWorkspace = DataApiErrorFactory.notFound('Workspace', 'ws-1')
+    agentLifecycleService.setSessionWorkspace.mockRejectedValueOnce(missingWorkspace)
+
+    const workspaceError = await aiHandlers['ai.agent.session.workspace.set'](
+      { sessionId: 'session-1', workspace: { type: 'user', workspaceId: 'ws-1' } },
+      { senderId: 'w1' }
+    ).catch((caught) => caught)
+
+    expect(workspaceError).toBeInstanceOf(IpcError)
+    expect(workspaceError).toMatchObject({
+      code: aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND,
+      message: missingWorkspace.message
     })
   })
 
