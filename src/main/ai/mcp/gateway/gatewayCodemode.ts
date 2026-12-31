@@ -1,13 +1,12 @@
-import {
-  type CodemodeOutputItem,
-  type CodemodeResult,
+import type {
+  CodemodeOutputItem,
+  CodemodeResult,
   CodemodeSandbox,
-  type CodemodeStoreWrites,
-  type CodemodeTool,
-  MAX_STORE_TOTAL_CHARS
+  CodemodeStoreWrites,
+  CodemodeTool
 } from '@earendil-works/pi-codemode'
-import { DISCOVERY_GLOBALS, discover, type DiscoveryCatalog } from '@earendil-works/pi-codemode/discovery'
-import { CodemodeSourceError, parseCodemodeSource } from '@earendil-works/pi-codemode/source'
+import type { DiscoveryCatalog } from '@earendil-works/pi-codemode/discovery'
+import type { ParsedCodemodeSource } from '@earendil-works/pi-codemode/source'
 import {
   type AudioContent,
   type CallToolResult,
@@ -23,6 +22,7 @@ import { loggerService } from '@logger'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { buildGatewayDiscoveryCatalog, GATEWAY_TOOL_INVOKE_NAME } from './metaTools'
+import { loadPiCodemode, type PiCodemodeModules } from './piCodemodeLoader'
 import type { GatewayInstructionSection, GatewayMappedTool } from './types'
 import { DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, GatewayCallWaitTimer } from './waitTimer'
 
@@ -36,6 +36,7 @@ const CHARS_PER_TOKEN = 4
 const MAX_OUTPUT_IMAGES = 8
 const MAX_EMITTED_CONTENT_BLOCKS = 8
 const MAX_EMITTED_CONTENT_TOTAL_CHARS = 8 * 1024 * 1024
+const DEFAULT_MAX_STORE_TOTAL_CHARS = 1024 * 1024
 
 export interface GatewayCodemodeExecutionHooks {
   readonly signal: AbortSignal
@@ -361,7 +362,8 @@ function formatCodemodeCallResult(
 /** Merge successful script `store()` writes into a session store while respecting the 1 MiB ceiling. */
 export function applyCodemodeStoreWrites(
   current: Readonly<Record<string, unknown>> | undefined,
-  writes: CodemodeStoreWrites
+  writes: CodemodeStoreWrites,
+  maxStoreTotalChars: number = DEFAULT_MAX_STORE_TOTAL_CHARS
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...current }
   for (const key of writes.delete) {
@@ -371,35 +373,40 @@ export function applyCodemodeStoreWrites(
     next[key] = value
   }
   const serialized = JSON.stringify(next)
-  if (serialized && serialized.length > MAX_STORE_TOTAL_CHARS) {
+  if (serialized && serialized.length > maxStoreTotalChars) {
     logger.warn('Ignoring codemode store writes that exceed total size budget', {
       size: serialized.length,
-      limit: MAX_STORE_TOTAL_CHARS
+      limit: maxStoreTotalChars
     })
     return { ...current }
   }
   return next
 }
 
-function buildDiscoveryGlobals(catalog: DiscoveryCatalog, onActivity: () => void): CodemodeTool[] {
-  return DISCOVERY_GLOBALS.map((globalName) => ({
+function buildDiscoveryGlobals(
+  discovery: PiCodemodeModules['discovery'],
+  catalog: DiscoveryCatalog,
+  onActivity: () => void
+): CodemodeTool[] {
+  return discovery.DISCOVERY_GLOBALS.map((globalName) => ({
     name: globalName,
     spread: true,
     execute: (rawArgs) => {
       onActivity()
       const args = Array.isArray(rawArgs) ? rawArgs : rawArgs === undefined ? [] : [rawArgs]
-      return discover(catalog, globalName, args)
+      return discovery.discover(catalog, globalName, args)
     }
   }))
 }
 
 /** Execute a gateway `codemode` script in an isolated QuickJS WASM sandbox with pause-aware timeouts. */
 export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promise<CallToolResult> {
-  let parsed: ReturnType<typeof parseCodemodeSource>
+  const { codemode, discovery, source } = await loadPiCodemode()
+  let parsed: ParsedCodemodeSource
   try {
-    parsed = parseCodemodeSource(input.code)
+    parsed = source.parseCodemodeSource(input.code)
   } catch (error) {
-    const message = error instanceof CodemodeSourceError ? error.message : String(error)
+    const message = error instanceof source.CodemodeSourceError ? error.message : String(error)
     return { isError: true, content: [{ type: 'text', text: message }] }
   }
 
@@ -442,7 +449,7 @@ export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promis
       return undefined
     }
   }
-  const globals = [...buildDiscoveryGlobals(catalog, () => waitTimer.touch()), emitContentGlobal]
+  const globals = [...buildDiscoveryGlobals(discovery, catalog, () => waitTimer.touch()), emitContentGlobal]
   let nestedReturnedImages = 0
   let nestedReturnedOtherMedia = 0
 
@@ -476,7 +483,7 @@ export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promis
   }))
 
   // Delegate timeout enforcement to GatewayCallWaitTimer so user approval and elicitation pause the idle clock.
-  const sandbox = new CodemodeSandbox({
+  const sandbox = new codemode.CodemodeSandbox({
     tools,
     globals,
     timeoutMs: Number.POSITIVE_INFINITY,

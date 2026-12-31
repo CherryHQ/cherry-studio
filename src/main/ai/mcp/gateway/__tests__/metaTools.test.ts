@@ -65,7 +65,7 @@ describe('metaTools', () => {
     expect(isAlwaysLoadTool(providerOptIn)).toBe(true)
   })
 
-  it('ranks with pi-codemode BM25 over names, descriptions, and $ref input schemas, and returns TypeScript signatures', () => {
+  it('ranks with pi-codemode BM25 over names, descriptions, and $ref input schemas, and returns TypeScript signatures', async () => {
     const catalog = [
       makeMapped('knowledge/kb_search', 'knowledge__kb_search', 'knowledge', '检索本地知识库文档'),
       makeMapped('ext:gh/create_issue', 'ext_gh__create_issue', 'GitHub', 'Create issues in repositories', {
@@ -89,29 +89,29 @@ describe('metaTools', () => {
       makeMapped('ext:mail/send_mail', 'ext_mail__send_mail', 'Mail', '发送邮件通知', { wirePrefix: 'ext_mail' })
     ]
 
-    const en = searchGatewayTools(catalog, { query: 'creating issue' })
+    const en = await searchGatewayTools(catalog, { query: 'creating issue' })
     expect(en.matches[0]?.wireName).toBe('ext_gh__create_issue')
     expect(en.matches[0]?.signature).toContain('ext_gh__create_issue(')
     expect(en.matches[0]?.signature).toContain('title: string')
     expect(en.matches[0]?.namespace).toBe('ext_gh')
 
     // Matches parameter description resolved through local $ref.
-    const byParamRef = searchGatewayTools(catalog, { query: 'taxonomy' })
+    const byParamRef = await searchGatewayTools(catalog, { query: 'taxonomy' })
     expect(byParamRef.matches[0]?.wireName).toBe('ext_gh__create_issue')
 
-    const zh = searchGatewayTools(catalog, { query: '知识库' })
+    const zh = await searchGatewayTools(catalog, { query: '知识库' })
     expect(zh.matches[0]?.wireName).toBe('knowledge__kb_search')
 
-    const filtered = searchGatewayTools(catalog, { server: 'mail', includeSchema: true })
+    const filtered = await searchGatewayTools(catalog, { server: 'mail', includeSchema: true })
     expect(filtered.total).toBe(1)
     expect(filtered.matches[0]?.inputSchema).toBeDefined()
 
-    const byNamespace = searchGatewayTools(catalog, { namespace: 'gh' })
+    const byNamespace = await searchGatewayTools(catalog, { namespace: 'gh' })
     expect(byNamespace.total).toBe(1)
     expect(byNamespace.matches[0]?.wireName).toBe('ext_gh__create_issue')
   })
 
-  it('builds discovery catalogs with namespace aliases, instructions, and compact codemode instructions', () => {
+  it('builds discovery catalogs with namespace aliases, instructions, and compact codemode instructions', async () => {
     const mapped = [
       makeMapped('ext:gh/list_prs', 'ext_github__list_prs', 'GitHub', 'List pull requests', {
         wirePrefix: 'ext_github'
@@ -131,7 +131,7 @@ describe('metaTools', () => {
     })
     expect(ghNs?.aliases).toEqual(expect.arrayContaining(['GitHub', 'github']))
 
-    const instructions = buildGatewayCodemodeInstructions(mapped, sections)
+    const instructions = await buildGatewayCodemodeInstructions(mapped, sections)
     expect(instructions).toContain('ext_github')
     expect(instructions).toContain('api("<namespace>")')
   })
@@ -162,14 +162,14 @@ describe('metaTools', () => {
     )
   })
 
-  it('guards non-finite and negative limits and handles single-character CJK queries deterministically', () => {
+  it('guards non-finite and negative limits and handles single-character CJK queries deterministically', async () => {
     const catalog = [
       makeMapped('ext:b/table_view', 'ext_b__table_view', 'B', '查询表格'),
       makeMapped('ext:a/table_edit', 'ext_a__table_edit', 'A', '编辑表格')
     ]
 
     for (const limit of [Number.NaN, Number.POSITIVE_INFINITY, -10]) {
-      const res = searchGatewayTools(catalog, { query: '表', limit })
+      const res = await searchGatewayTools(catalog, { query: '表', limit })
       expect(res.total).toBe(2)
       expect(res.matches.length).toBeGreaterThanOrEqual(1)
       expect(res.matches.map((m) => m.wireName)).toEqual(

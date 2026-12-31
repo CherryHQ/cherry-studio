@@ -34,12 +34,12 @@ import {
   buildGatewayCodemodeInstructions,
   DEFAULT_META_TOOL_THRESHOLD,
   GATEWAY_CODEMODE_NAME,
-  GATEWAY_CODEMODE_TOOL,
   GATEWAY_TOOL_INVOKE_NAME,
   GATEWAY_TOOL_INVOKE_TOOL,
   GATEWAY_TOOL_SEARCH_NAME,
   GATEWAY_TOOL_SEARCH_TOOL,
   type GatewayClientCapabilityTier,
+  getGatewayCodemodeTool,
   isAlwaysLoadTool,
   prefixElicitationMessage,
   searchGatewayTools
@@ -300,7 +300,7 @@ export class SessionMcpGateway {
     const taskRef: { current?: Promise<Tool[]> } = {}
     const run = async (): Promise<Tool[]> => {
       try {
-        let latest: Tool[] = this.buildExposedTools()
+        let latest: Tool[] = await this.buildExposedTools()
         do {
           this.evalDirty = false
           const ctx = this.evalContext()
@@ -335,7 +335,7 @@ export class SessionMcpGateway {
           if (this.capabilityTier === 'on-demand' && mapped.length > this.metaToolThreshold) {
             this.onDemandActive = true
           }
-          latest = this.buildExposedTools()
+          latest = await this.buildExposedTools()
         } while (this.evalDirty && !this.disposed)
         return latest
       } finally {
@@ -348,17 +348,13 @@ export class SessionMcpGateway {
     return task
   }
 
-  private buildExposedTools(): Tool[] {
+  private async buildExposedTools(): Promise<Tool[]> {
     const annotated = this.lastMappedTools.map(({ wireName, descriptor }) =>
       annotateAlwaysLoadMeta(descriptor, { ...descriptor.tool, name: wireName })
     )
     if (!this.onDemandActive) return annotated
-    return [
-      ...annotated.filter(isAlwaysLoadTool),
-      GATEWAY_TOOL_SEARCH_TOOL,
-      GATEWAY_TOOL_INVOKE_TOOL,
-      GATEWAY_CODEMODE_TOOL
-    ]
+    const codemodeTool = await getGatewayCodemodeTool()
+    return [...annotated.filter(isAlwaysLoadTool), GATEWAY_TOOL_SEARCH_TOOL, GATEWAY_TOOL_INVOKE_TOOL, codemodeTool]
   }
 
   private updateCodemodeStore(storeKey: string, writes: CodemodeStoreWrites): void {
@@ -470,7 +466,7 @@ export class SessionMcpGateway {
     if (this.capabilityTier === 'on-demand') {
       await this.evaluateTools()
       if (this.onDemandActive) {
-        const codemodeDirectory = buildGatewayCodemodeInstructions(this.lastMappedTools, collected)
+        const codemodeDirectory = await buildGatewayCodemodeInstructions(this.lastMappedTools, collected)
         if (codemodeDirectory) {
           return aggregated ? `${aggregated}\n\n${codemodeDirectory}` : codemodeDirectory
         }
@@ -518,7 +514,7 @@ export class SessionMcpGateway {
 
       if (this.onDemandActive && requestedName === GATEWAY_TOOL_SEARCH_NAME) {
         if (!evaluatedInCall) await this.evaluateTools()
-        const result = searchGatewayTools(this.lastMappedTools, {
+        const result = await searchGatewayTools(this.lastMappedTools, {
           query: typeof args.query === 'string' ? args.query : undefined,
           server: typeof args.server === 'string' ? args.server : undefined,
           namespace: typeof args.namespace === 'string' ? args.namespace : undefined,

@@ -186,12 +186,12 @@ describe('gatewayCodemode', () => {
       code: `return await tools.ext_srv__gated({});`,
       mappedTools,
       signal: new AbortController().signal,
-      idleTimeoutMs: 120,
+      idleTimeoutMs: 400,
       maxTotalTimeoutMs: 5_000,
       executeTool: async (_entry, _args, hooks) => {
         hooks.onWaitStart()
         try {
-          await new Promise((resolve) => setTimeout(resolve, 240))
+          await new Promise((resolve) => setTimeout(resolve, 650))
         } finally {
           hooks.onWaitEnd()
         }

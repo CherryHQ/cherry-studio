@@ -1,17 +1,10 @@
-import { renderToolSignature } from '@earendil-works/pi-codemode/declarations'
-import {
-  CODEMODE_DESCRIPTION,
-  codemodeSection,
-  type DiscoveryCatalog,
-  type DiscoveryNamespace,
-  type DiscoveryTool,
-  searchCatalog
-} from '@earendil-works/pi-codemode/discovery'
+import type { DiscoveryCatalog, DiscoveryNamespace, DiscoveryTool } from '@earendil-works/pi-codemode/discovery'
 import type { InputRequiredResult, Tool } from '@modelcontextprotocol/server'
 
 import type { CliMcpToolDiscoveryCapability, CliPresetInfo } from '@cherrystudio/agent-runtime/cli'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import { loadPiCodemode } from './piCodemodeLoader'
 import type { GatewayInstructionSection, GatewayMappedTool, GatewayToolDescriptor } from './types'
 
 export type GatewayClientCapabilityTier = 'flat' | 'native-ts' | 'on-demand'
@@ -118,28 +111,36 @@ export const GATEWAY_TOOL_INVOKE_TOOL: Tool = {
   _meta: { 'anthropic/alwaysLoad': true, 'antigravity/alwaysLoad': true }
 }
 
-export const GATEWAY_CODEMODE_TOOL: Tool = {
-  name: GATEWAY_CODEMODE_NAME,
-  title: 'Run JavaScript codemode',
-  description:
-    `${CODEMODE_DESCRIPTION}\n` +
-    'This tool orchestrates Cherry Studio gateway tools in an isolated QuickJS sandbox (use `automation__js` instead for interactive browser DOM automation). Every nested `tools.<name>(args)` call enforces the same approval and policy gates as direct calls; if a tool requires multi-step `input_required` continuation, call it directly via `tool_invoke`. Nested calls resolve to `structuredContent` when present, a plain string for text-only results, a single non-text block (or image array) when no text is present, or `{ text, images?, content }` when a tool returns mixed text and multimedia (`image`, `audio`, `resource`, `resource_link`) — pass PNG/JPEG/GIF/WebP blocks in `result.images` to `image(block)`, and pass `audio`, `resource`, `resource_link`, or non-raster images (e.g. SVG) from `result.content` to `await emitContent(block)`.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      code: {
-        type: 'string',
-        description:
-          'JavaScript async function body (raw source, no markdown fences). Optional first line: `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`.'
+const GATEWAY_CODEMODE_DESCRIPTION_SUFFIX =
+  'This tool orchestrates Cherry Studio gateway tools in an isolated QuickJS sandbox (use `automation__js` instead for interactive browser DOM automation). Every nested `tools.<name>(args)` call enforces the same approval and policy gates as direct calls; if a tool requires multi-step `input_required` continuation, call it directly via `tool_invoke`. Nested calls resolve to `structuredContent` when present, a plain string for text-only results, a single non-text block (or image array) when no text is present, or `{ text, images?, content }` when a tool returns mixed text and multimedia (`image`, `audio`, `resource`, `resource_link`) — pass PNG/JPEG/GIF/WebP blocks in `result.images` to `image(block)`, and pass `audio`, `resource`, `resource_link`, or non-raster images (e.g. SVG) from `result.content` to `await emitContent(block)`.'
+
+let cachedGatewayCodemodeTool: Tool | undefined
+
+export async function getGatewayCodemodeTool(): Promise<Tool> {
+  if (cachedGatewayCodemodeTool) return cachedGatewayCodemodeTool
+  const { discovery } = await loadPiCodemode()
+  cachedGatewayCodemodeTool = {
+    name: GATEWAY_CODEMODE_NAME,
+    title: 'Run JavaScript codemode',
+    description: `${discovery.CODEMODE_DESCRIPTION}\n${GATEWAY_CODEMODE_DESCRIPTION_SUFFIX}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: {
+          type: 'string',
+          description:
+            'JavaScript async function body (raw source, no markdown fences). Optional first line: `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`.'
+        },
+        description: {
+          type: 'string',
+          description: 'Optional short summary of what this script does.'
+        }
       },
-      description: {
-        type: 'string',
-        description: 'Optional short summary of what this script does.'
-      }
+      required: ['code']
     },
-    required: ['code']
-  },
-  _meta: { 'anthropic/alwaysLoad': true, 'antigravity/alwaysLoad': true }
+    _meta: { 'anthropic/alwaysLoad': true, 'antigravity/alwaysLoad': true }
+  }
+  return cachedGatewayCodemodeTool
 }
 
 function normalizeInstructionLookupKey(label: string): string {
@@ -216,14 +217,15 @@ export function buildGatewayDiscoveryCatalog(
 }
 
 /** Build a compact namespace directory for gateway `initialize.instructions` when on-demand mode is active. */
-export function buildGatewayCodemodeInstructions(
+export async function buildGatewayCodemodeInstructions(
   mapped: readonly GatewayMappedTool[],
   instructionSections?: readonly GatewayInstructionSection[],
   maxChars: number = MAX_CODEMODE_INSTRUCTIONS_CHARS
-): string | undefined {
+): Promise<string | undefined> {
   if (mapped.length === 0) return undefined
+  const { discovery } = await loadPiCodemode()
   const catalog = buildGatewayDiscoveryCatalog(mapped, instructionSections)
-  const section = codemodeSection(catalog, 0)
+  const section = discovery.codemodeSection(catalog, 0)
   if (!section) return undefined
   if (section.length <= maxChars) return section
   return `${section.slice(0, clampSurrogateBoundary(section, Math.max(0, maxChars - 1))).trimEnd()}…`
@@ -264,10 +266,11 @@ function matchesSubstringFallback(entry: GatewayMappedTool, lowerQuery: string):
   return haystack.includes(lowerQuery)
 }
 
-export function searchGatewayTools(
+export async function searchGatewayTools(
   mapped: readonly GatewayMappedTool[],
   options: SearchGatewayToolsOptions = {}
-): { readonly total: number; readonly matches: readonly SearchGatewayToolHit[] } {
+): Promise<{ readonly total: number; readonly matches: readonly SearchGatewayToolHit[] }> {
+  const { declarations, discovery } = await loadPiCodemode()
   const rawLimit =
     typeof options.limit === 'number' && Number.isFinite(options.limit) ? options.limit : DEFAULT_SEARCH_LIMIT
   const limit = Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(rawLimit)))
@@ -300,7 +303,7 @@ export function searchGatewayTools(
     })
   } else {
     const catalog = buildGatewayDiscoveryCatalog(filtered)
-    const ranked = searchCatalog(catalog, query, filtered.length)
+    const ranked = discovery.searchCatalog(catalog, query, filtered.length)
     const seen = new Set<string>()
     ordered = []
     for (const hit of ranked) {
@@ -322,7 +325,7 @@ export function searchGatewayTools(
     matches: ordered.slice(0, limit).map((entry) => {
       const wireTool = annotateAlwaysLoadMeta(entry.descriptor, { ...entry.descriptor.tool, name: entry.wireName })
       const alwaysLoaded = isAlwaysLoadTool(wireTool)
-      const signature = renderToolSignature(
+      const signature = declarations.renderToolSignature(
         {
           name: entry.wireName,
           inputSchema: wireTool.inputSchema,
