@@ -1,5 +1,11 @@
 # @cherrystudio/agent-runtime-codex
 
+## 0.3.6
+
+### Patch Changes
+
+- [#31412](https://github.com/CherryHQ/cherry-studio/pull/31412) [`1e3cc84`](https://github.com/CherryHQ/cherry-studio/commit/1e3cc8454fdbc872c8b90490d05e853dfd795232) Thanks [@1lck](https://github.com/1lck)! - Support stdio MCP server configuration (`command`, `args`, `env`, `envVars`) in Codex session launch and thread options.
+
 ## 0.3.5
 
 ### Patch Changes

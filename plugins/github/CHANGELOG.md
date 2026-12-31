@@ -2,6 +2,10 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.1.3
+
+- Pull request badges now show a single status icon. On supported desktops, click a badge to open the pull request in the right panel and see its number and state in the tab. Hover over the badge for check results.
+
 ## 1.1.2
 
 - Show list skeletons while pull requests and issues load instead of a generic spinner.
