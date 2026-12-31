@@ -45,8 +45,12 @@ type HostIconSymbol = z.infer<typeof genUiIconSymbol>
 type HostSurfaceIcon = Omit<SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
 type HostSurfacePageTab = Omit<SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
 type HostSurfaceAction = Omit<SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
-type HostSurfaceSnapshot = Omit<SurfaceSnapshot<HostSurfaceAction | SurfaceHostAction | SurfaceCommand>, 'badge'> & {
+type HostSurfaceSnapshot = Omit<
+  SurfaceSnapshot<HostSurfaceAction | SurfaceHostAction | SurfaceCommand>,
+  'badge' | 'summaryRow'
+> & {
   badge?: Omit<NonNullable<SurfaceSnapshot['badge']>, 'icon'> & { icon?: HostSurfaceIcon }
+  summaryRow?: Omit<NonNullable<SurfaceSnapshot['summaryRow']>, 'icon'> & { icon?: HostSurfaceIcon }
 }
 type DeepMutable<T> = T extends GenUiInput | ((...args: never[]) => unknown)
   ? T
@@ -73,10 +77,11 @@ export function bindingKey(slot: SurfaceSlot, ref: string) {
 /** Validate the whole snapshot before publishing any controls. Executable bindings never enter the reading. */
 export function bindSurface(declaration: PublishedDeclaration, source: unknown, demand: readonly SurfaceSlot[]) {
   const snapshot = surfaceSnapshot.parse(source)
-  const { header, summary, summaryCount, summaryInline, badge, actions } = snapshot
+  const { header, summary, summaryCount, summaryInline, summaryRow, badge, actions } = snapshot
   if (
     (header && (!declaration.header || declaration.header.route)) ||
-    (summary && !declaration.summary) ||
+    ((summary || summaryRow) && !declaration.summary) ||
+    (summary && summaryRow) ||
     ((summaryCount !== undefined || summaryInline) && !summary) ||
     (summaryInline && summaryCount !== undefined) ||
     (badge && !declaration.badge)
@@ -104,6 +109,17 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       if (node.type !== 'Button') continue
       if (!node.props.actionRef) throw new Error('A plugin surface cannot submit a chat message')
       registerButton(node.props.actionRef, slot)
+    }
+  }
+  const rowRefs = new Set<string>()
+  if (summaryRow) {
+    if (summaryRow.actionRef) {
+      registerButton(summaryRow.actionRef, 'summary')
+      rowRefs.add(summaryRow.actionRef)
+    }
+    for (const item of summaryRow.menu?.items ?? []) {
+      registerButton(item.actionRef, 'summary')
+      rowRefs.add(item.actionRef)
     }
   }
   if (summaryInline?.hint && !buttons.get(summaryInline.hint.actionRef)?.has('summary'))
@@ -139,8 +155,14 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
         bindings.push({ kind: 'host', slot, ref })
       }
     } else {
-      const document = documents.get(slot)!
-      const inputs = commandFields(document, action.fields)
+      const document = documents.get(slot)
+      const inputs = document
+        ? commandFields(document, action.fields)
+        : action.fields.length === 0
+          ? []
+          : (() => {
+              throw new Error('Unknown command field')
+            })()
       for (const field of action.fields) {
         const key = JSON.stringify([slot, field])
         if (forms.has(key) && forms.get(key) !== action.form) throw new Error('Ambiguous command field')
@@ -153,7 +175,10 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       }
     }
   }
-  if (buttons.size) throw new Error('Missing surface action')
+  for (const [ref, slots] of buttons) {
+    if (rowRefs.has(ref) && slots.size === 1 && slots.has('summary')) continue
+    throw new Error('Missing surface action')
+  }
   return {
     bound,
     pageActions,
@@ -162,6 +187,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
       bindings,
       ...(demand.includes('badge') && badge && { badge }),
       ...(demand.includes('summary') && summary && { summary, summaryCount, summaryInline }),
+      ...(demand.includes('summary') && summaryRow && { summaryRow }),
       ...(demand.includes('header') && header && { header })
     }
   }

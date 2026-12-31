@@ -270,6 +270,35 @@ export const surfaceResult = z.union([
 ])
 export type SurfaceResult = z.infer<typeof surfaceResult>
 
+const surfaceRowTrailing = z.strictObject({
+  text: z.string().min(1).max(64),
+  tone: z.enum(['default', 'muted', 'success', 'warning', 'error']).optional()
+})
+const surfaceRowMenuItem = z.strictObject({
+  id,
+  label,
+  actionRef,
+  disabled: z.boolean().optional()
+})
+const surfaceRowMenu = z.strictObject({
+  label,
+  items: z
+    .array(surfaceRowMenuItem)
+    .min(1)
+    .max(32)
+    .refine((items) => new Set(items.map((item) => item.id)).size === items.length)
+})
+const surfaceRow = z.strictObject({
+  icon: surfaceIcon.optional(),
+  title: label,
+  subtitle: label.optional(),
+  label: z.string().min(1).max(512).optional(),
+  trailing: z.array(surfaceRowTrailing).max(8).optional(),
+  actionRef: actionRef.optional(),
+  hint: statusContent(false, 24).optional().catch(undefined),
+  menu: surfaceRowMenu.optional()
+})
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
@@ -293,6 +322,7 @@ export const surfaceReading = z.strictObject({
         .catch(undefined)
     })
     .optional(),
+  summaryRow: surfaceRow.optional(),
   bindings: z.array(binding).max(1024),
   selectedTab: z.strictObject({ token: z.uuid(), tab: surfacePageTab.nullable() }).optional()
 })

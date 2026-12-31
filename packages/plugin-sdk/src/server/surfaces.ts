@@ -8,6 +8,11 @@ import type {
   SurfaceHostAction,
   SurfaceIcon,
   SurfacePageTab,
+  SurfaceRowData,
+  SurfaceRowMenu,
+  SurfaceRowMenuItem,
+  SurfaceRowTrailingItem,
+  SurfaceRowTrailingTone,
   SurfaceScope,
   SurfaceSlot,
   SurfaceSnapshotData,
@@ -27,6 +32,11 @@ export type {
   SurfaceHostAction,
   SurfaceIcon,
   SurfacePageTab,
+  SurfaceRowData,
+  SurfaceRowMenu,
+  SurfaceRowMenuItem,
+  SurfaceRowTrailingItem,
+  SurfaceRowTrailingTone,
   SurfaceScope,
   SurfaceSlot,
   SurfaceValues,
@@ -95,6 +105,8 @@ export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
   /** Older hosts reject unknown badge fields. Only supply an action when supported. */
   readonly supportsBadgeAction?: boolean
+  /** Older hosts reject unknown summaryRow fields. Only supply summaryRow when supported. */
+  readonly supportsSummaryRow?: boolean
 }
 
 export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {

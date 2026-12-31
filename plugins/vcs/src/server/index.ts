@@ -160,7 +160,14 @@ export default defineServerPlugin({
         if (!overview) return snapshot
         return {
           ...snapshot,
-          ...changesSummary({ ...overview, locale: scope.locale, workspacePath: path, provider, mutate })
+          ...changesSummary({
+            ...overview,
+            locale: scope.locale,
+            workspacePath: path,
+            provider,
+            mutate,
+            supportsSummaryRow: reader.supportsSummaryRow
+          })
         }
       }
     })

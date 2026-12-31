@@ -138,15 +138,15 @@ export function AgentSessionChangesSummary({
       <ItemMedia variant="icon-compact">
         <FileDiff className="lucide-custom text-muted-foreground" />
       </ItemMedia>
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        <span className="shrink-0 text-[13px] leading-5 font-normal text-foreground">{title}</span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+        <span className="min-w-0 shrink truncate text-[13px] leading-5 font-normal text-foreground">{title}</span>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{scopeLabel}</span>
       </span>
       {partial && !hasTotals ? (
-        <span className="shrink-0 text-xs text-muted-foreground">{partialLabel}</span>
+        <span className="max-w-24 shrink-0 truncate text-xs text-muted-foreground">{partialLabel}</span>
       ) : (
         <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
-          {partial ? <span className="text-[11px] text-muted-foreground">{partialLabel}</span> : null}
+          {partial ? <span className="max-w-20 truncate text-[11px] text-muted-foreground">{partialLabel}</span> : null}
           <span className="text-success">+{additions}</span>
           <span className="text-destructive">−{deletions}</span>
         </span>

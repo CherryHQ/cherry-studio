@@ -177,6 +177,7 @@ export class SurfacePublication {
           demand.includes('badge') &&
           !!this.declaration.panel &&
           (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
+        supportsSummaryRow: demand.includes('summary'),
         changed: () => {
           if (visible.aborted || queued) return
           queued = true

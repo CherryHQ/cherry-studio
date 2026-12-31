@@ -15,6 +15,7 @@ type Input = ChangesOverview & {
   workspacePath: string
   provider: VcsProvider
   mutate: <T>(path: string, operation: () => Promise<T>) => Promise<T>
+  supportsSummaryRow?: boolean
 }
 
 function category(path: string) {
@@ -51,7 +52,8 @@ export function changesSummary({
   comparison,
   status,
   provider,
-  mutate
+  mutate,
+  supportsSummaryRow
 }: Input): SurfaceSnapshot {
   const languages = surfaces.i18n!
   const labels = languages[locale.toLowerCase()] ?? languages['en-us']
@@ -88,39 +90,75 @@ export function changesSummary({
         ))}
     </ui.Stack>
   )
-  return {
-    summaryInline: { hint: { actionRef: 'review', content: hint } },
-    summary: genUi(
-      <ui.Row gap="xs" align="center">
-        <ui.Button id="open" actionRef="review" grow basis="fill" align="start" size="sm" variant="ghost" label={label}>
-          <ui.Row grow gap="xs" align="center" padding="xs">
-            <ui.Icon
-              id="diff"
-              name="code"
-              symbol="file-diff"
+  const projection: Pick<SurfaceSnapshot, 'summaryRow' | 'summary' | 'summaryInline'> = supportsSummaryRow
+    ? {
+        summaryRow: {
+          icon: { symbol: 'file-diff', tone: status.hasConflicts ? 'warning' : 'muted' },
+          title,
+          subtitle: base,
+          label,
+          trailing: [
+            { text: '+' + additions, tone: 'success' },
+            { text: '−' + deletions, tone: 'error' }
+          ],
+          actionRef: 'review',
+          hint,
+          ...(items.length > 0 && {
+            menu: {
+              label: t('changes.quick.title'),
+              items: items.map((action) => ({
+                id: action.id,
+                label: t(action.labelKey) + ('count' in action && action.count ? ' (' + action.count + ')' : ''),
+                actionRef: action.id
+              }))
+            }
+          })
+        }
+      }
+    : {
+        summaryInline: { hint: { actionRef: 'review', content: hint } },
+        summary: genUi(
+          <ui.Row gap="xs" align="center">
+            <ui.Button
+              id="open"
+              actionRef="review"
+              grow
+              basis="fill"
+              align="start"
               size="sm"
-              tone={status.hasConflicts ? 'warning' : 'muted'}
-            />
-            <ui.Text id="title" shrink={false} text={title} variant="label" />
-            <ui.Text id="base" grow basis="fill" truncate text={base} variant="caption" tone="muted" />
-            <ui.Text id="add" shrink={false} variant="caption" tone="success" text={'+' + additions} />
-            <ui.Text id="del" shrink={false} variant="caption" tone="error" text={'−' + deletions} />
+              variant="ghost"
+              label={label}>
+              <ui.Row grow gap="xs" align="center" padding="xs">
+                <ui.Icon
+                  id="diff"
+                  name="code"
+                  symbol="file-diff"
+                  size="sm"
+                  tone={status.hasConflicts ? 'warning' : 'muted'}
+                />
+                <ui.Text id="title" shrink={false} text={title} variant="label" />
+                <ui.Text id="base" grow basis="fill" truncate text={base} variant="caption" tone="muted" />
+                <ui.Text id="add" shrink={false} variant="caption" tone="success" text={'+' + additions} />
+                <ui.Text id="del" shrink={false} variant="caption" tone="error" text={'−' + deletions} />
+              </ui.Row>
+            </ui.Button>
+            {items.length > 0 && (
+              <ui.Menu id="actions" label={t('changes.quick.title')} compact>
+                {items.map((action) => (
+                  <ui.Button
+                    id={action.id}
+                    key={action.id}
+                    actionRef={action.id}
+                    label={t(action.labelKey) + ('count' in action && action.count ? ' (' + action.count + ')' : '')}
+                  />
+                ))}
+              </ui.Menu>
+            )}
           </ui.Row>
-        </ui.Button>
-        {items.length > 0 && (
-          <ui.Menu id="actions" label={t('changes.quick.title')} compact>
-            {items.map((action) => (
-              <ui.Button
-                id={action.id}
-                key={action.id}
-                actionRef={action.id}
-                label={t(action.labelKey) + ('count' in action && action.count ? ' (' + action.count + ')' : '')}
-              />
-            ))}
-          </ui.Menu>
-        )}
-      </ui.Row>
-    ),
+        )
+      }
+  return {
+    ...projection,
     actions: [
       {
         kind: 'host',
