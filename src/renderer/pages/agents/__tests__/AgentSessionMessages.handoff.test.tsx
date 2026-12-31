@@ -75,15 +75,20 @@ vi.mock('../messages/AgentPendingAttachments', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/frame/ContextHandoffDivider', () => ({
-  ContextHandoffDivider: ({ state, mode, fromAgent, toAgent, deltaMessageCount }: any) => (
+  ContextHandoffDivider: ({ state, mode, fromAgent, toAgent, deltaMessageCount, onCancel }: any) => (
     <div
       data-testid="pending-handoff-divider"
       data-state={state}
       data-mode={mode}
       data-from={fromAgent?.name}
       data-to={toAgent?.name}
-      data-delta={deltaMessageCount ?? ''}
-    />
+      data-delta={deltaMessageCount ?? ''}>
+      {onCancel ? (
+        <button type="button" data-testid="cancel-pending-handoff" onClick={onCancel}>
+          cancel
+        </button>
+      ) : null}
+    </div>
   )
 }))
 
@@ -353,5 +358,43 @@ describe('AgentSessionMessages pending handoff divider', () => {
     )
 
     expect(requestSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('previews a deferred pendingHandoffAgentId via targetAgentId and wires divider cancel', async () => {
+    const onCancelPendingHandoff = vi.fn()
+    sessionMock.value = { id: 'session-1', agentId: 'agent-a', name: 'Session', createdAt: '', updatedAt: '' }
+    requestSpy.mockResolvedValue({
+      kind: 'full',
+      fromAgent: { id: 'agent-a', name: 'Agent A' },
+      toAgent: { id: 'agent-b', name: 'Agent B' }
+    })
+
+    render(
+      <AgentSessionMessages
+        agentId="agent-a"
+        sessionId="session-1"
+        messages={[
+          { id: 'msg-1', role: 'user', parts: [{ type: 'text', text: 'hi' }], metadata: { status: 'success' } }
+        ]}
+        partsByMessageId={{ 'msg-1': [{ type: 'text', text: 'hi' }] }}
+        isLoading={false}
+        pendingHandoffAgentId="agent-b"
+        onCancelPendingHandoff={onCancelPendingHandoff}
+      />
+    )
+
+    await waitFor(() =>
+      expect(requestSpy).toHaveBeenCalledWith('ai.agent.session.get_transition_preview', {
+        sessionId: 'session-1',
+        branchHeadId: 'msg-1',
+        targetAgentId: 'agent-b'
+      })
+    )
+    const divider = await screen.findByTestId('pending-handoff-divider')
+    expect(divider).toHaveAttribute('data-mode', 'full')
+    expect(divider).toHaveAttribute('data-to', 'Agent B')
+
+    screen.getByTestId('cancel-pending-handoff').click()
+    expect(onCancelPendingHandoff).toHaveBeenCalledWith('agent-a')
   })
 })

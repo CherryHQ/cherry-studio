@@ -33,6 +33,7 @@ import {
 import {
   AgentConversationControls,
   type AgentConversationControlsProps,
+  AgentHandoffControl,
   WorkspaceControl
 } from '@renderer/components/composer/variants/agent/AgentConversationControls'
 import {
@@ -47,7 +48,7 @@ import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache } from '@renderer/data/hooks/useCache'
-import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
+import { useAgent, useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
@@ -137,6 +138,60 @@ interface ModelSwitchTarget {
 interface CitationPanelState {
   sessionId: string
   citations: Citation[]
+}
+
+function useDeferredAgentHandoff(options: {
+  sessionId: string | null
+  currentAgentId: string | null
+  enabled: boolean
+  onImmediateReassign: (agentId: string) => void | Promise<void>
+}) {
+  const { sessionId, currentAgentId, enabled, onImmediateReassign } = options
+  const [pendingHandoff, setPendingHandoff] = useState<{ sessionId: string; agentId: string } | null>(null)
+  const pendingHandoffAgentId =
+    sessionId && enabled && pendingHandoff?.sessionId === sessionId && pendingHandoff.agentId !== currentAgentId
+      ? pendingHandoff.agentId
+      : null
+  const { agent: pendingHandoffAgent } = useAgent(pendingHandoffAgentId)
+
+  const selectPendingHandoff = useCallback(
+    (nextAgentId: string | null) => {
+      if (!sessionId) return
+      if (!nextAgentId || nextAgentId === currentAgentId) {
+        setPendingHandoff(null)
+        return
+      }
+      setPendingHandoff({ sessionId, agentId: nextAgentId })
+    },
+    [currentAgentId, sessionId]
+  )
+
+  const cancelPendingHandoff = useCallback(
+    (fromAgentId?: string) => {
+      if (pendingHandoffAgentId) {
+        setPendingHandoff(null)
+        return
+      }
+      if (fromAgentId && sessionId && fromAgentId !== currentAgentId) {
+        void onImmediateReassign(fromAgentId)
+      }
+    },
+    [currentAgentId, onImmediateReassign, pendingHandoffAgentId, sessionId]
+  )
+
+  const clearPendingHandoff = useCallback((targetSessionId: string, targetAgentId: string) => {
+    setPendingHandoff((current) =>
+      current?.sessionId === targetSessionId && current.agentId === targetAgentId ? null : current
+    )
+  }, [])
+
+  return {
+    pendingHandoffAgentId,
+    pendingHandoffAgent,
+    selectPendingHandoff,
+    cancelPendingHandoff,
+    clearPendingHandoff
+  }
 }
 
 type AgentTopBarControlsProps = Omit<AgentConversationControlsProps, 'iconOnly' | 'side'>
@@ -269,6 +324,7 @@ const AgentChat = ({
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
   const [messageStyle] = usePreference('chat.message.style')
+  const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const showIdentityCapsule = useMessageHeadersHidden() && !minimalHome
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const currentSessionId = conversationBootstrap.session?.id
@@ -390,7 +446,12 @@ const AgentChat = ({
     runtime.uiMessages.length === 0
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
-  const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
+  const visibleAgentTriggerMode: AgentConversationControlsProps['agentTriggerMode'] =
+    sessionSnapshot?.deletedAt || onStartNewTaskConversation
+      ? 'edit'
+      : isEmptyConversation && sessionDisplayMode !== 'agent'
+        ? 'selector'
+        : 'profile'
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
       if (requestFileNavigation) {
@@ -413,6 +474,20 @@ const AgentChat = ({
     },
     [reassignSessionAgent, sessionAgentChanging, sessionSnapshot]
   )
+  const {
+    pendingHandoffAgentId,
+    pendingHandoffAgent,
+    selectPendingHandoff: handleSelectPendingHandoff,
+    cancelPendingHandoff: handleCancelPendingHandoff,
+    clearPendingHandoff
+  } = useDeferredAgentHandoff({
+    sessionId: sessionSnapshot?.id ?? null,
+    currentAgentId: sessionSnapshot?.agentId ?? null,
+    enabled: Boolean(
+      sessionSnapshot && !sessionSnapshot.deletedAt && !onStartNewTaskConversation && !isEmptyConversation
+    ),
+    onImmediateReassign: handleSessionAgentChange
+  })
   const applyModelSwitch = useCallback(
     ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
       updateAgentDefault
@@ -492,6 +567,7 @@ const AgentChat = ({
     session: sessionSnapshot ?? null,
     runtimeSessionId: runtime.sessionId,
     isEmptyConversation,
+    pendingHandoffAgentId,
     sendMessage: runtime.sendMessage,
     onEnvironmentSessionUpdated
   })
@@ -499,6 +575,7 @@ const AgentChat = ({
     session: sessionSnapshot ?? null,
     runtimeSessionId: runtime.sessionId,
     isEmptyConversation,
+    pendingHandoffAgentId,
     sendMessage: runtime.sendMessage,
     onEnvironmentSessionUpdated
   }
@@ -529,6 +606,17 @@ const AgentChat = ({
     async (message, options) => {
       const targetSession = liveSessionRef.current.session
       if (!targetSession) return false
+      const nextHandoffAgentId = liveSessionRef.current.pendingHandoffAgentId
+      if (nextHandoffAgentId && nextHandoffAgentId !== targetSession.agentId) {
+        setSessionAgentChanging(true)
+        try {
+          const reassigned = await reassignSessionAgent(targetSession.id, nextHandoffAgentId)
+          if (!reassigned) return false
+          clearPendingHandoff(targetSession.id, nextHandoffAgentId)
+        } finally {
+          setSessionAgentChanging(false)
+        }
+      }
       const previewParts = options?.body?.userMessageParts ?? []
       const preview = {
         text: message?.text ?? '',
@@ -558,7 +646,7 @@ const AgentChat = ({
         preview
       )
     },
-    [getPageContext, runTurnWithProvision]
+    [clearPendingHandoff, getPageContext, reassignSessionAgent, runTurnWithProvision]
   )
 
   const handleSelectEnvironment = useCallback(
@@ -787,6 +875,14 @@ const AgentChat = ({
         activeModel={activeModel}
         workspaceWarning={workspaceWarning}
         isEmptyConversation={isEmptyConversation}
+        topBarShowsProfile={!minimalHome && !conversationToolbar && visibleAgentTriggerMode === 'profile'}
+        canHandoff={!minimalHome && !sessionSnapshot.deletedAt && !onStartNewTaskConversation && Boolean(activeAgent)}
+        handoffDisabled={isAgentSwitchDisabled || sessionAgentChanging}
+        pendingHandoffAgentId={pendingHandoffAgentId}
+        pendingHandoffAgent={pendingHandoffAgent}
+        onSelectPendingHandoff={handleSelectPendingHandoff}
+        onCancelPendingHandoff={handleCancelPendingHandoff}
+        onRestoreComposerFocus={handleRestoreComposerFocus}
         isMultiSelectMode={isMultiSelectMode}
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
@@ -873,6 +969,14 @@ interface AgentChatSessionCenterProps {
   activeModel?: Model
   workspaceWarning?: string
   isEmptyConversation: boolean
+  topBarShowsProfile: boolean
+  canHandoff: boolean
+  handoffDisabled: boolean
+  pendingHandoffAgentId: string | null
+  pendingHandoffAgent?: GetAgentResponse
+  onSelectPendingHandoff: (agentId: string | null) => void
+  onCancelPendingHandoff: (fromAgentId?: string) => void
+  onRestoreComposerFocus: () => void
   isMultiSelectMode: boolean
   sessionMessagesEnabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
@@ -909,6 +1013,14 @@ const AgentChatSessionCenter = ({
   activeModel,
   workspaceWarning,
   isEmptyConversation,
+  topBarShowsProfile,
+  canHandoff,
+  handoffDisabled,
+  pendingHandoffAgentId,
+  pendingHandoffAgent,
+  onSelectPendingHandoff,
+  onCancelPendingHandoff,
+  onRestoreComposerFocus,
   isMultiSelectMode,
   sessionMessagesEnabled,
   onAgentChange,
@@ -1051,7 +1163,7 @@ const AgentChatSessionCenter = ({
 
   const showGreeting = isEmptyConversation && !provisioning.activity
   const profileLabel =
-    !minimalHome && showGreeting && profile && activeAgent
+    !minimalHome && showGreeting && !topBarShowsProfile && profile && activeAgent
       ? t('chat.profile_pane.open', { name: activeAgent.name })
       : undefined
   const workspaceControls =
@@ -1085,6 +1197,7 @@ const AgentChatSessionCenter = ({
         data={environmentBarData}
       />
     ) : undefined
+  const showHandoffControl = !isEmptyConversation && !provisioning.activity && canHandoff
   const aboveControls =
     profile && profileLabel ? (
       <div className="flex min-w-0 items-center gap-1.5">
@@ -1103,6 +1216,17 @@ const AgentChatSessionCenter = ({
             </Button>
           </Tooltip>
         </div>
+      </div>
+    ) : showHandoffControl ? (
+      <div className="flex min-w-0 items-center gap-1.5">
+        <AgentHandoffControl
+          currentAgentId={session.agentId}
+          pendingAgent={pendingHandoffAgent}
+          disabled={handoffDisabled}
+          side="top"
+          onSelectAgent={onSelectPendingHandoff}
+          onDialogCloseAutoFocus={onRestoreComposerFocus}
+        />
       </div>
     ) : (
       workspaceControls
@@ -1204,6 +1328,8 @@ const AgentChatSessionCenter = ({
       respondToolApproval={runtime.respondToolApproval}
       readOnly={checkingRestore || historyOnly}
       onLocalRestoreChecked={checkLocalRestore ? setLocalRestoreUnavailable : undefined}
+      pendingHandoffAgentId={pendingHandoffAgentId}
+      onCancelPendingHandoff={onCancelPendingHandoff}
     />
   )
   const main = (

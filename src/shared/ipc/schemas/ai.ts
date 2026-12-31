@@ -1026,7 +1026,8 @@ export const aiRequestSchemas = {
   'ai.agent.session.get_transition_preview': defineRoute({
     input: z.strictObject({
       sessionId: z.string().min(1),
-      branchHeadId: z.string().min(1).optional()
+      branchHeadId: z.string().min(1).optional(),
+      targetAgentId: z.string().min(1).optional()
     }),
     output: AgentSessionTransitionPreviewSchema
   }),

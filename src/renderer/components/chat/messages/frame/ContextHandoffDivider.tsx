@@ -1,8 +1,8 @@
-import { ArrowLeftRight, ArrowRight, Bot } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Bot, X } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage, AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
@@ -23,6 +23,7 @@ export interface ContextHandoffDividerProps {
   fromAgent?: ContextHandoffAgentInfo
   toAgent: ContextHandoffAgentInfo
   deltaMessageCount?: number
+  onCancel?: () => void
   className?: string
 }
 
@@ -112,6 +113,7 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
   fromAgent,
   toAgent,
   deltaMessageCount,
+  onCancel,
   className
 }: ContextHandoffDividerProps) {
   const { t } = useTranslation()
@@ -138,26 +140,42 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
       data-handoff-mode={mode}
       aria-label={label}
       className={className}>
-      <Tooltip asChild content={tooltip} delay={300}>
-        <span
-          tabIndex={0}
-          className={cn(
-            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-            state === 'committed'
-              ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
-              : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
-          )}>
-          <ArrowLeftRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
-          <span className="shrink-0">{label}</span>
-          {fromAgent && (
-            <>
-              <HandoffAgentBadge agent={fromAgent} state={state} />
-              <ArrowRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0 rtl:-scale-x-100" />
-            </>
-          )}
-          <HandoffAgentBadge agent={toAgent} state={state} />
-        </span>
-      </Tooltip>
+      <div className="inline-flex max-w-full min-w-0 items-center gap-0.5">
+        <Tooltip asChild content={tooltip} delay={300}>
+          <span
+            tabIndex={0}
+            className={cn(
+              'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+              state === 'committed'
+                ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
+                : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'
+            )}>
+            <ArrowLeftRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0" />
+            <span className="shrink-0">{label}</span>
+            {fromAgent && (
+              <>
+                <HandoffAgentBadge agent={fromAgent} state={state} />
+                <ArrowRight aria-hidden="true" strokeWidth={1.5} className="size-3 shrink-0 rtl:-scale-x-100" />
+              </>
+            )}
+            <HandoffAgentBadge agent={toAgent} state={state} />
+          </span>
+        </Tooltip>
+        {state === 'pending' && onCancel ? (
+          <Tooltip asChild content={t('agent.session.handoff.cancel')} delay={300}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="cancel-pending-handoff"
+              aria-label={t('agent.session.handoff.cancel')}
+              className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              onClick={onCancel}>
+              <X aria-hidden="true" strokeWidth={1.75} className="size-3" />
+            </Button>
+          </Tooltip>
+        ) : null}
+      </div>
     </MessageTimelineMarker>
   )
 })

@@ -9,6 +9,7 @@ const logger = loggerService.withContext('useSessionTransitionPreview')
 export interface UseSessionTransitionPreviewOptions {
   sessionId?: string
   agentId?: string | null
+  targetAgentId?: string | null
   branchHeadId?: string
   /** Opaque revision marker updated when settled messages, handoffs, or head state change. */
   revisionKey?: string
@@ -23,12 +24,15 @@ export interface UseSessionTransitionPreviewResult {
 export function useSessionTransitionPreview({
   sessionId,
   agentId,
+  targetAgentId,
   branchHeadId,
   revisionKey,
   enabled = true
 }: UseSessionTransitionPreviewOptions): UseSessionTransitionPreviewResult {
   const queryKey =
-    enabled && sessionId ? `${sessionId}\0${agentId ?? ''}\0${branchHeadId ?? ''}\0${revisionKey ?? ''}` : null
+    enabled && sessionId
+      ? `${sessionId}\0${agentId ?? ''}\0${targetAgentId ?? ''}\0${branchHeadId ?? ''}\0${revisionKey ?? ''}`
+      : null
   const [snapshot, setSnapshot] = useState<{
     key: string
     preview: AgentSessionTransitionPreview | null
@@ -50,7 +54,8 @@ export function useSessionTransitionPreview({
     void ipcApi
       .request('ai.agent.session.get_transition_preview', {
         sessionId,
-        ...(branchHeadId ? { branchHeadId } : {})
+        ...(branchHeadId ? { branchHeadId } : {}),
+        ...(targetAgentId ? { targetAgentId } : {})
       })
       .then((result) => {
         if (cancelled || requestSeqRef.current !== requestSeq) return
@@ -65,7 +70,7 @@ export function useSessionTransitionPreview({
     return () => {
       cancelled = true
     }
-  }, [agentId, branchHeadId, enabled, queryKey, refreshSeq, revisionKey, sessionId])
+  }, [agentId, branchHeadId, enabled, queryKey, refreshSeq, revisionKey, sessionId, targetAgentId])
 
   const preview = queryKey && snapshot?.key === queryKey ? snapshot.preview : null
   return { preview, refresh }

@@ -622,8 +622,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       channel: 'ai.agent.session.open_path'
     })
   },
-  'ai.agent.session.get_transition_preview': async ({ sessionId, branchHeadId }) =>
-    application.get('AgentSessionRuntimeService').getTransitionPreview(sessionId, branchHeadId),
+  'ai.agent.session.get_transition_preview': async ({ sessionId, branchHeadId, targetAgentId }) =>
+    application.get('AgentSessionRuntimeService').getTransitionPreview(sessionId, branchHeadId, targetAgentId),
 
   // ── Agent scheduled-task commands — thin delegation to the owning AgentJobsService. ──
   'ai.agent.task.create': ({ agentId, ...form }) =>

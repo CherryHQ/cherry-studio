@@ -1733,8 +1733,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return turn
   }
 
-  async getTransitionPreview(sessionId: string, branchHeadId?: string): Promise<AgentSessionTransitionPreview> {
-    return previewSessionTransition(sessionId, branchHeadId)
+  async getTransitionPreview(
+    sessionId: string,
+    branchHeadId?: string,
+    targetAgentId?: string
+  ): Promise<AgentSessionTransitionPreview> {
+    return previewSessionTransition(sessionId, branchHeadId, targetAgentId)
   }
 
   private getAgentExecutionId(

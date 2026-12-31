@@ -1440,6 +1440,14 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
   ).toBeUndefined()
   expect(contexts.context(hPiId).status).toBe('active')
 
+  // 2b. Deferred preview via targetAgentId computes full handoff without mutating session.agentId.
+  await expect(service.getTransitionPreview('switch-session', undefined, 'ag-cc')).resolves.toEqual({
+    kind: 'full',
+    fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
+    toAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' }
+  })
+  expect(agentSessionService.getById('switch-session').agentId).toBe('ag-pi-1')
+
   // 3. Reassign to Claude without sending keeps Pi warm; preview shows full handoff.
   cacheDeletes.length = 0
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-cc' })
@@ -1478,7 +1486,14 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
   })
   expect(contexts.context(hPiId).status).toBe('active')
 
-  // 6. Switch back to Pi One: preview shows delta=2, Turn 3 reuses H_Pi and injects ONLY Claude delta (not Turn 1).
+  // 6. Deferred preview via targetAgentId computes delta=2 before reassign; then switch back to Pi One.
+  await expect(service.getTransitionPreview('switch-session', undefined, 'ag-pi-1')).resolves.toEqual({
+    kind: 'delta',
+    fromAgent: { id: 'ag-cc', name: 'Claude Two', type: 'claude-code', emoji: '🧠' },
+    toAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
+    deltaMessageCount: 2
+  })
+  expect(agentSessionService.getById('switch-session').agentId).toBe('ag-cc')
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-pi-1' })
   await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
     kind: 'delta',

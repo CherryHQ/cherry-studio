@@ -221,4 +221,38 @@ describe('ContextHandoffDivider', () => {
     fireEvent.error(img!)
     expect(separator.querySelector('[data-cherry-ip-outfit="fox"][data-cherry-ip-color="cobalt"]')).toBeInTheDocument()
   })
+
+  it('renders a cancel button only for pending dividers when onCancel is provided', async () => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    const { rerender } = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ContextHandoffDivider
+          state="pending"
+          mode="full"
+          fromAgent={{ id: 'agent-a', name: 'Agent A' }}
+          toAgent={{ id: 'agent-b', name: 'Agent B' }}
+          onCancel={onCancel}
+        />
+      </SWRConfig>
+    )
+
+    const cancelButton = screen.getByRole('button', { name: i18n.t('agent.session.handoff.cancel') })
+    await user.click(cancelButton)
+    expect(onCancel).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ContextHandoffDivider
+          state="committed"
+          mode="full"
+          fromAgent={{ id: 'agent-a', name: 'Agent A' }}
+          toAgent={{ id: 'agent-b', name: 'Agent B' }}
+          onCancel={onCancel}
+        />
+      </SWRConfig>
+    )
+
+    expect(screen.queryByTestId('cancel-pending-handoff')).not.toBeInTheDocument()
+  })
 })

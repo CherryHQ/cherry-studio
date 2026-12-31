@@ -200,7 +200,8 @@ function buildContextHandoffData(
 /** Read-only preview of what switching/sending next on a session will do. */
 export async function previewSessionTransition(
   sessionId: string,
-  branchHeadId?: string
+  branchHeadId?: string,
+  targetAgentId?: string
 ): Promise<AgentSessionTransitionPreview> {
   let session: ReturnType<typeof agentSessionService.getById>
   try {
@@ -208,8 +209,9 @@ export async function previewSessionTransition(
   } catch {
     return { kind: 'none' }
   }
-  if (!session?.agentId || session.deletedAt) return { kind: 'none' }
-  const agent = agentService.getAgent(session.agentId)
+  const effectiveAgentId = targetAgentId ?? session?.agentId
+  if (!effectiveAgentId || session.deletedAt) return { kind: 'none' }
+  const agent = agentService.getAgent(effectiveAgentId)
   if (!agent || !isLiveRuntimeKind(agent.type)) return { kind: 'none' }
 
   const db = application.get('DbService').getDb()
@@ -217,7 +219,8 @@ export async function previewSessionTransition(
   if (!head) return { kind: 'none' }
 
   const target = await resolveTargetAgentRuntime(sessionId, agent, {
-    sessionModel: session.model ?? null,
+    // Previewing another Agent drops the current session's model override, matching reassignSession.
+    sessionModel: targetAgentId && targetAgentId !== session.agentId ? null : (session.model ?? null),
     headless: false
   })
   if (!target) return { kind: 'none' }
