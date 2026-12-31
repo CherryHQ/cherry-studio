@@ -28,7 +28,8 @@ const {
   createBuiltinSkillSession,
   createFeedbackSession,
   localAgentAuthService,
-  openRequestPath
+  openRequestPath,
+  mockSafeStorage
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
   agentProviderService: {
@@ -61,9 +62,30 @@ const {
     onLocalAgentEnabled: vi.fn(),
     onLocalAgentDisabled: vi.fn()
   },
-  openRequestPath: vi.fn()
+  openRequestPath: vi.fn(),
+  mockSafeStorage: {
+    isEncryptionAvailable: vi.fn(() => true),
+    getSelectedStorageBackend: vi.fn(() => 'gnome_libsecret'),
+    encryptString: vi.fn((text: string) => Buffer.from(`enc:${text}`, 'utf8')),
+    decryptString: vi.fn((buf: Buffer) => buf.toString('utf8').replace(/^enc:/, ''))
+  }
 }))
-vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('electron', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safeStorage: mockSafeStorage
+}))
+vi.mock('@application', () => ({
+  application: {
+    get: appGetMock,
+    getExisting: (name: string) => {
+      try {
+        return appGetMock(name)
+      } catch {
+        return undefined
+      }
+    }
+  }
+}))
 vi.mock('@data/services/AgentProviderService', () => ({ agentProviderService }))
 vi.mock('@data/services/AgentService', () => ({ agentService, BuiltinAgentAlreadyActiveError }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
@@ -134,7 +156,8 @@ const agentLifecycleService = {
   archiveAgent: vi.fn(),
   deleteActiveAgentPermanently: vi.fn(),
   archiveAgentSessions: vi.fn(),
-  deleteWorkspace: vi.fn()
+  deleteWorkspace: vi.fn(),
+  stopLocalRuntimeAgents: vi.fn().mockResolvedValue(undefined)
 }
 const claudeCodeTraceBridgeService = { isTraceModeEnabled: vi.fn() }
 const agentJobsService = {
@@ -154,6 +177,11 @@ const localAgentInstallService = { onLocalAgentEnabled: vi.fn(), getVersion: vi.
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockSafeStorage.isEncryptionAvailable.mockReturnValue(true)
+  mockSafeStorage.getSelectedStorageBackend.mockReturnValue('gnome_libsecret')
+  mockSafeStorage.encryptString.mockImplementation((text: string) => Buffer.from(`enc:${text}`, 'utf8'))
+  mockSafeStorage.decryptString.mockImplementation((buf: Buffer) => buf.toString('utf8').replace(/^enc:/, ''))
+  agentLifecycleService.stopLocalRuntimeAgents.mockResolvedValue(undefined)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createFeedbackSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -1157,6 +1185,100 @@ describe('aiHandlers — local agent enable-time notifications', () => {
 
     expect(localAgentAuthService.invalidateAgentSubscriptionUsage).toHaveBeenCalledWith('agent-local')
     expect(localAgentInstallService.onLocalAgentEnabled).not.toHaveBeenCalled()
+  })
+
+  it('creates an unconfigured runtime with protected API key credentials without leaking clearEnvironment', async () => {
+    agentProviderService.getRuntimeByPresetId.mockReturnValue(undefined)
+    agentProviderService.listBoundAgentIds.mockReturnValue([])
+    const createdRuntime = {
+      id: 'preset:cursor',
+      runtimeId: 'preset:cursor',
+      name: 'Cursor',
+      enabled: true,
+      presetId: 'cursor' as const,
+      providerId: 'prov-cursor',
+      args: [],
+      env: {}
+    }
+    agentService.createLocalRuntime.mockReturnValue(createdRuntime)
+
+    await expect(
+      aiHandlers['ai.local_runtimes.create'](
+        {
+          name: 'Cursor',
+          settings: {
+            presetId: 'cursor',
+            enabled: true,
+            env: { CURSOR_API_KEY: 'sk-test-key', FOO: 'bar' }
+          },
+          createDefaultAgent: false
+        },
+        ctx
+      )
+    ).resolves.toEqual({ runtime: createdRuntime })
+
+    const createArg = agentService.createLocalRuntime.mock.calls.at(-1)?.[0]
+    expect(createArg).toMatchObject({
+      name: 'Cursor',
+      settings: {
+        presetId: 'cursor',
+        enabled: true,
+        env: { FOO: 'bar' }
+      }
+    })
+    expect(Object.hasOwn(createArg.settings, 'clearEnvironment')).toBe(false)
+    expect(typeof createArg.settings.encryptedEnv).toBe('string')
+  })
+
+  it('interrupts active bound agent turns when disabling or deleting a local runtime', async () => {
+    agentProviderService.getRuntime.mockReturnValue({
+      id: 'preset:codex',
+      runtimeId: 'preset:codex',
+      name: 'Codex',
+      enabled: true,
+      presetId: 'codex',
+      providerId: 'prov-codex',
+      args: [],
+      env: {}
+    })
+    const disabledRuntime = {
+      id: 'preset:codex',
+      runtimeId: 'preset:codex',
+      name: 'Codex',
+      enabled: false,
+      presetId: 'codex' as const,
+      providerId: 'prov-codex',
+      args: [],
+      env: {}
+    }
+    agentService.updateLocalRuntime.mockReturnValue({
+      runtime: disabledRuntime,
+      affectedAgentIds: ['agent-1', 'agent-2']
+    })
+
+    await aiHandlers['ai.local_runtimes.update']({ runtimeId: 'preset:codex', settings: { enabled: false } }, ctx)
+    expect(agentLifecycleService.stopLocalRuntimeAgents).toHaveBeenCalledWith(['agent-1', 'agent-2'])
+
+    agentLifecycleService.stopLocalRuntimeAgents.mockClear()
+    agentProviderService.getRuntime.mockReturnValue({
+      id: 'custom-rt',
+      runtimeId: 'custom-rt',
+      name: 'Custom ACP',
+      enabled: true,
+      executableOverride: '/bin/acp',
+      providerId: 'prov-custom',
+      args: [],
+      env: {}
+    })
+    agentService.deleteLocalRuntime.mockReturnValue({
+      deleted: true,
+      softDeleted: true,
+      affectedAgentIds: ['agent-custom'],
+      taskScheduleIds: []
+    })
+
+    await aiHandlers['ai.local_runtimes.delete']({ runtimeId: 'custom-rt' }, ctx)
+    expect(agentLifecycleService.stopLocalRuntimeAgents).toHaveBeenCalledWith(['agent-custom'])
   })
 
   it('notifies the installer when creating an enabled local agent and skips disabled ones', async () => {

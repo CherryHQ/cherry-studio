@@ -48,6 +48,7 @@ export type LocalRuntimeCreateInput = {
   id?: string
   name: string
   settings: CreateLocalRuntimeSettingsDto & {
+    clearEnvironment?: string[]
     encryptedEnv?: string | null
   }
 }
@@ -274,8 +275,8 @@ class AgentProviderService {
   createRuntimeTx(tx: WriteDb, input: LocalRuntimeCreateInput): LocalRuntimeEntity {
     const name = input.name.trim()
     if (!name) throw DataApiErrorFactory.invalidOperation('create local runtime', 'Runtime name is required')
-    const { account, encryptedEnv, ...fields } = input.settings
-    if (Object.keys(fields.env ?? {}).some(isSensitiveKey)) {
+    const { account, clearEnvironment, encryptedEnv, ...fields } = input.settings
+    if (Object.keys(fields.env ?? {}).some(isSensitiveKey) || clearEnvironment?.some(isSensitiveKey)) {
       throw DataApiErrorFactory.invalidOperation(
         'create local runtime',
         'Protected environment requires the local runtime command'
@@ -288,7 +289,7 @@ class AgentProviderService {
       if (existing) {
         return this.updateRuntimeTx(tx, existing.id, {
           name,
-          settings: { ...fields, account, encryptedEnv }
+          settings: { ...fields, account, clearEnvironment, encryptedEnv }
         }).runtime
       }
     }

@@ -55,10 +55,11 @@ export function protectLocalAgentEnvironment<
   if (!isDeepStrictEqual(previous, protectedEnv)) {
     encryptedEnv = Object.keys(protectedEnv).length ? encryptEnvironment(protectedEnv) : null
   }
+  const remainingClear = settings.clearEnvironment?.filter((key) => !isSensitiveKey(key))
   return {
     ...settings,
     env: settings.env && Object.fromEntries(entries.filter(([key]) => !isSensitiveKey(key))),
-    clearEnvironment: settings.clearEnvironment?.filter((key) => !isSensitiveKey(key)),
+    ...(remainingClear !== undefined ? { clearEnvironment: remainingClear } : {}),
     encryptedEnv
   }
 }

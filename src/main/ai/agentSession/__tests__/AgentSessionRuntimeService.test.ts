@@ -3838,6 +3838,59 @@ describe('AgentSessionRuntimeService', () => {
     await reader.cancel().catch(() => undefined)
   })
 
+  it('interrupts a live turn and tears the session down when a local runtime is disabled', async () => {
+    const connection = {
+      ...createAsyncQueue<any>(),
+      send: vi.fn(),
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      reconcile: vi.fn().mockResolvedValue('rebuild')
+    }
+    const connect = vi.fn().mockResolvedValue(connection)
+    runtimeDriverRegistry.register({
+      type: 'test-runtime',
+      connect,
+      validateSession: vi.fn()
+    })
+    const service = new AgentSessionRuntimeService()
+    const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+    const stream = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    })
+    const reader = stream.getReader()
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith({ message: userMessage('user-1'), systemReminder: false })
+    )
+    const turn = getEntry(service).currentTurn
+
+    await (service as any).handleAgentUpdated(
+      'agent-1',
+      { localRuntime: { enabled: false } },
+      {
+        id: 'agent-1',
+        type: 'local',
+        model: null,
+        localRuntime: {
+          runtimeId: 'preset:codex',
+          providerId: 'prov-codex',
+          presetId: 'codex',
+          enabled: false,
+          args: [],
+          env: {}
+        }
+      }
+    )
+
+    expect(mocks.pauseRuntimeTurn).toHaveBeenCalledWith('agent-session:session-1', 'local-runtime-disabled')
+    expect(turn.controller).toBeUndefined()
+    await vi.waitFor(() => expect(connection.interrupt).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(connection.close).toHaveBeenCalledOnce())
+    expect(service.inspect('session-1')).toBeUndefined()
+    await reader.cancel().catch(() => undefined)
+  })
+
   it('keeps the live connection across a steer roll when the agent model changes mid-roll', async () => {
     const service = new AgentSessionRuntimeService()
     service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })

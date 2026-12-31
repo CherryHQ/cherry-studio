@@ -6,6 +6,16 @@ import path from 'node:path'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('electron', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptString: (text: string) => Buffer.from(`enc:${text}`, 'utf8'),
+    decryptString: (buf: Buffer) => buf.toString('utf8').replace(/^enc:/, '')
+  }
+}))
+
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
@@ -23,6 +33,7 @@ import { AgentSessionMessageBackend } from '@main/ai/agentSession/persistence/Ag
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AgentChatContextProvider } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { getProviderModelId } from '@shared/ai/executionIdentity'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import { CreateAgentCommandSchema } from '@shared/ipc/schemas/ai'
@@ -508,6 +519,26 @@ describe('local runtimes and agents on migrated SQLite', () => {
       nativeModel: 'native-fallback',
       sourceModelId: undefined,
       sourceModelViaGateway: undefined
+    })
+  })
+
+  it('persists a first-time runtime created with protected API key credentials via protectLocalAgentEnvironment', () => {
+    const prepared = protectLocalAgentEnvironment({
+      presetId: 'cursor',
+      enabled: true,
+      env: { CURSOR_API_KEY: 'sk-first-time-key', FOO: 'bar' }
+    })
+    const runtime = agentService.createLocalRuntime({
+      name: 'Cursor',
+      settings: prepared
+    })
+    expect(runtime).toMatchObject({ presetId: 'cursor', enabled: true, env: { FOO: 'bar' } })
+    const stored = agentProviderService.getRuntimeWithCredentials(runtime.id)
+    expect(stored?.encryptedEnv).toBeTruthy()
+    expect(stored?.env).toEqual({ FOO: 'bar' })
+    expect(resolveLocalAgentCredentials(stored!).env).toEqual({
+      FOO: 'bar',
+      CURSOR_API_KEY: 'sk-first-time-key'
     })
   })
 })

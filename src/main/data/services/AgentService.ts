@@ -1104,7 +1104,8 @@ export class AgentService {
             getDataService('AgentGlobalSkillService').applyJoinUpdatesByAgentTx(tx, id, newSkillUpdates)
           }
           if (replaceAvatarImage) this.clearAvatarSlotTx(tx, id)
-          const taskScheduleIds = changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id]) : []
+          const taskScheduleIds =
+            changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id]).scheduleIds : []
           return {
             taskScheduleIds,
             clearedLocalModelSessionIds,
@@ -1140,7 +1141,7 @@ export class AgentService {
 
   /** Create (or idempotently update an existing preset) first-class local runtime. */
   createLocalRuntime(input: LocalRuntimeCreateInput): LocalRuntimeEntity {
-    const { runtime, affectedAgentIds, taskScheduleIds } = withSqliteErrors(
+    const { runtime, affectedAgentIds, taskScheduleIds, taskScheduleIdsByAgent } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const runtime = agentProviderService.createRuntimeTx(tx, input)
@@ -1148,8 +1149,9 @@ export class AgentService {
           if (affectedAgentIds.length > 0) {
             agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, affectedAgentIds)
           }
-          const taskScheduleIds = this.syncLocalSchedulesTx(tx, affectedAgentIds)
-          return { runtime, affectedAgentIds, taskScheduleIds }
+          const { scheduleIds: taskScheduleIds, scheduleIdsByAgent: taskScheduleIdsByAgent } =
+            this.syncLocalSchedulesTx(tx, affectedAgentIds)
+          return { runtime, affectedAgentIds, taskScheduleIds, taskScheduleIdsByAgent }
         }),
       defaultHandlersFor('Local runtime', input.name)
     )
@@ -1160,7 +1162,7 @@ export class AgentService {
     if (taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(taskScheduleIds)
     if (affectedAgentIds.length > 0) {
       this.notifyReadModelChange(affectedAgentIds, 'projection')
-      this.notifyLocalCascadeUpdated(affectedAgentIds, runtime.enabled)
+      this.notifyLocalCascadeUpdated(affectedAgentIds, runtime.enabled, taskScheduleIdsByAgent)
     }
     return runtime
   }
@@ -1205,8 +1207,10 @@ export class AgentService {
               }
             }
           }
-          const taskScheduleIds = enabledChanged ? this.syncLocalSchedulesTx(tx, affectedAgentIds) : []
-          return { ...update, clearedLocalModelSessionIds, taskScheduleIds }
+          const { scheduleIds: taskScheduleIds, scheduleIdsByAgent: taskScheduleIdsByAgent } = enabledChanged
+            ? this.syncLocalSchedulesTx(tx, affectedAgentIds)
+            : { scheduleIds: [], scheduleIdsByAgent: new Map<string, string[]>() }
+          return { ...update, clearedLocalModelSessionIds, taskScheduleIds, taskScheduleIdsByAgent }
         }),
       defaultHandlersFor('Local runtime', runtimeId)
     )
@@ -1228,7 +1232,7 @@ export class AgentService {
     }
     if (result.affectedAgentIds.length > 0) {
       this.notifyReadModelChange(result.affectedAgentIds, 'projection')
-      this.notifyLocalCascadeUpdated(result.affectedAgentIds, result.runtime.enabled)
+      this.notifyLocalCascadeUpdated(result.affectedAgentIds, result.runtime.enabled, result.taskScheduleIdsByAgent)
     }
     return result
   }
@@ -1239,8 +1243,10 @@ export class AgentService {
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const outcome = agentProviderService.deleteRuntimeTx(tx, runtimeId)
-          const taskScheduleIds = outcome.deleted ? this.syncLocalSchedulesTx(tx, outcome.affectedAgentIds) : []
-          return { ...outcome, taskScheduleIds }
+          const { scheduleIds: taskScheduleIds, scheduleIdsByAgent: taskScheduleIdsByAgent } = outcome.deleted
+            ? this.syncLocalSchedulesTx(tx, outcome.affectedAgentIds)
+            : { scheduleIds: [], scheduleIdsByAgent: new Map<string, string[]>() }
+          return { ...outcome, taskScheduleIds, taskScheduleIdsByAgent }
         }),
       defaultHandlersFor('Local runtime', runtimeId)
     )
@@ -1252,27 +1258,43 @@ export class AgentService {
     if (result.taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(result.taskScheduleIds)
     if (result.affectedAgentIds.length > 0) {
       this.notifyReadModelChange(result.affectedAgentIds, 'projection')
-      this.notifyLocalCascadeUpdated(result.affectedAgentIds, false)
+      this.notifyLocalCascadeUpdated(result.affectedAgentIds, false, result.taskScheduleIdsByAgent)
     }
     return result
   }
 
-  private syncLocalSchedulesTx(tx: DbOrTx, agentIds: string[]): string[] {
+  private syncLocalSchedulesTx(
+    tx: DbOrTx,
+    agentIds: string[]
+  ): { scheduleIds: string[]; scheduleIdsByAgent: Map<string, string[]> } {
     const now = Date.now()
-    return agentIds.flatMap((id) => {
+    const scheduleIds: string[] = []
+    const scheduleIdsByAgent = new Map<string, string[]>()
+    for (const id of agentIds) {
       const active = agentTaskService.getTaskOwnerStateTx(tx, id) === 'active'
-      return agentTaskService.setOwnerStateTx(tx, id, active ? 'active' : 'trashed', now).scheduleIds
-    })
+      const changed = agentTaskService.setOwnerStateTx(tx, id, active ? 'active' : 'trashed', now).scheduleIds
+      if (changed.length > 0) {
+        scheduleIds.push(...changed)
+        scheduleIdsByAgent.set(id, changed)
+      }
+    }
+    return { scheduleIds, scheduleIdsByAgent }
   }
 
-  notifyLocalCascadeUpdated(cascadedAgentIds: readonly string[], _enabled: boolean): void {
+  notifyLocalCascadeUpdated(
+    cascadedAgentIds: readonly string[],
+    _enabled: boolean,
+    taskScheduleIdsByAgent?: ReadonlyMap<string, string[]>
+  ): void {
     for (const siblingId of cascadedAgentIds) {
       const sibling = this.getAgent(siblingId)
       if (sibling) {
+        const taskScheduleIds = taskScheduleIdsByAgent?.get(siblingId)
         this._onAgentUpdated.fire({
           agentId: siblingId,
           updates: { localRuntime: { enabled: sibling.localRuntime?.enabled } },
-          agent: sibling
+          agent: sibling,
+          ...(taskScheduleIds?.length ? { taskScheduleIds } : {})
         })
       }
     }

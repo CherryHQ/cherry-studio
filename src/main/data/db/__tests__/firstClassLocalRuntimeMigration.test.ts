@@ -4,6 +4,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 
 describe('0074_first_class_local_runtime migration', () => {
   const dbh = setupTestDatabase({ beforeMigration: '0074_first_class_local_runtime' })
@@ -155,7 +156,8 @@ describe('0074_first_class_local_runtime migration', () => {
       }
     ])
 
-    // Legacy browser_control = 'disabled' migrates into disabled_tools ('mcp__browser').
+    // Legacy browser_control = 'disabled' and 'readonly' migrate conservatively into disabled_tools ('mcp__browser')
+    // so an upgrade never silently grants write access to previously read-only browser agents.
     const disabledByAgent = new Map(
       (
         dbh.sqlite.prepare('SELECT id, disabled_tools FROM agent').all() as Array<{
@@ -165,9 +167,30 @@ describe('0074_first_class_local_runtime migration', () => {
       ).map((row) => [row.id, JSON.parse(row.disabled_tools)])
     )
     expect(disabledByAgent.get('agent-agy-base')).toEqual([])
+    expect(disabledByAgent.get('agent-agy-custom')).toEqual(['mcp__browser'])
     expect(disabledByAgent.get('agent-custom-base')).toEqual(['mcp__browser'])
     expect(disabledByAgent.get('agent-custom-archived-base')).toEqual(['mcp__browser'])
-    expect(disabledByAgent.get('agent-custom-profile')).toEqual([])
+    expect(disabledByAgent.get('agent-custom-profile')).toEqual(['mcp__browser'])
+
+    // Verify effective automation permission after migration denies browser mutations on former readonly agents.
+    expect(
+      resolveAutomationAccess(
+        {
+          type: 'local',
+          configuration: {},
+          disabledTools: disabledByAgent.get('agent-agy-custom') as string[],
+          localRuntime: {
+            runtimeId: 'prov-agy',
+            providerId: 'prov-agy',
+            presetId: 'antigravity-acp',
+            enabled: true,
+            args: [],
+            env: {}
+          }
+        },
+        { channelLinked: false, browserEnabled: true }
+      )
+    ).toEqual({ browser: false, computer: false })
 
     // configuration.local_profile is completely removed while preserving custom avatar and other keys.
     const configs = dbh.sqlite.prepare('SELECT id, configuration FROM agent ORDER BY id').all() as Array<{

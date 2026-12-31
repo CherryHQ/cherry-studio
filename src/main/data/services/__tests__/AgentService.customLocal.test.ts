@@ -170,32 +170,54 @@ describe('first-class local runtimes and unified local agents on migrated SQLite
     }).id
   }
 
-  it('pauses bound schedules when disabling a runtime and resumes them on re-enable without soft-deleting agents', async () => {
+  it('pauses bound schedules when disabling a runtime and rearms timers on re-enable without soft-deleting agents', async () => {
     const { runtime, agent1, agent2 } = await seedSharedRuntimeAndAgents()
     const schedule1Id = scheduleFor(agent1.id, 'Task 1')
     const schedule2Id = scheduleFor(agent2.id, 'Task 2')
 
-    expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
-    expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
+    const armedTimers = new Set<string>([schedule1Id, schedule2Id])
+    const syncedEvents: string[][] = []
+    const sub = agentService.onAgentUpdated(({ taskScheduleIds }) => {
+      if (!taskScheduleIds?.length) return
+      syncedEvents.push([...taskScheduleIds])
+      for (const id of taskScheduleIds) {
+        if (jobScheduleService.getById(id)?.enabled) armedTimers.add(id)
+        else armedTimers.delete(id)
+      }
+    })
 
-    agentService.updateLocalRuntime(runtime.id, { settings: { enabled: false } })
-    expect(agentService.getAgent(agent1.id)?.deletedAt).toBeUndefined()
-    expect(agentService.getAgent(agent2.id)?.deletedAt).toBeUndefined()
-    expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(false)
-    expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(false)
-    expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
-    expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(false)
+    try {
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
 
-    // Startup reconciliation keeps bound schedules paused while the runtime is disabled.
-    database.db.transaction((tx) => agentTaskService.reconcileOwnerStatesTx(tx, Date.now()))
-    expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
-    expect(agentTaskService.getTaskOwnerStateTx(database.db, agent1.id)).toBe('disabled')
+      agentService.updateLocalRuntime(runtime.id, { settings: { enabled: false } })
+      expect(agentService.getAgent(agent1.id)?.deletedAt).toBeUndefined()
+      expect(agentService.getAgent(agent2.id)?.deletedAt).toBeUndefined()
+      expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(false)
+      expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(false)
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(false)
+      expect([...armedTimers]).toEqual([])
+      expect(syncedEvents.flat().sort()).toEqual([schedule1Id, schedule2Id].sort())
 
-    agentService.updateLocalRuntime(runtime.id, { settings: { enabled: true } })
-    expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(true)
-    expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(true)
-    expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
-    expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
+      // Simulate restart while disabled: startup reconciliation keeps schedules disabled and timers empty.
+      armedTimers.clear()
+      syncedEvents.length = 0
+      database.db.transaction((tx) => agentTaskService.reconcileOwnerStatesTx(tx, Date.now()))
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
+      expect(agentTaskService.getTaskOwnerStateTx(database.db, agent1.id)).toBe('disabled')
+
+      // Re-enabling after restart must emit taskScheduleIds so AgentJobsService rearms both timers.
+      agentService.updateLocalRuntime(runtime.id, { settings: { enabled: true } })
+      expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(true)
+      expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
+      expect([...armedTimers].sort()).toEqual([schedule1Id, schedule2Id].sort())
+      expect(syncedEvents.flat().sort()).toEqual([schedule1Id, schedule2Id].sort())
+    } finally {
+      sub.dispose()
+    }
   })
 
   it('hard-deletes unbound custom ACP runtimes, soft-deletes bound ones, and prunes once the last bound agent is permanently deleted', async () => {

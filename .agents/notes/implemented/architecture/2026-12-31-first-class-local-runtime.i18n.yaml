@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-first-class-local-runtime.md
-2026-12-31-first-class-local-runtime.md: b9068f2ae1f8d8694dbbe4429eb38749db3e9b42
-2026-12-31-first-class-local-runtime.zh.md: ed6b9d542b36a20b1ab2016179157330536bfeae
+2026-12-31-first-class-local-runtime.md: d4781b5069449ff9baddbd14cb379397d17843f7
+2026-12-31-first-class-local-runtime.zh.md: e67c72cedfbbe5c49fbe59bad1fb70fcd8f8b84d

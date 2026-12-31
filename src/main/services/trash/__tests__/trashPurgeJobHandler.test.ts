@@ -594,21 +594,15 @@ describe('trashPurgeJobHandler', () => {
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
     expect(agentSessionDeliveryServiceMock.purgeExpiredAgents).toHaveBeenCalledWith(
       expect.any(Number),
-      expect.any(Number),
-      {
-        cascadeCustomAcpOrphans: false
-      }
+      expect.any(Number)
     )
   })
 
-  it('passes cascadeCustomAcpOrphans: true for scheduled retention purges', async () => {
+  it('invokes purgeExpiredAgents for scheduled retention purges', async () => {
     await trashPurgeJobHandler.execute(makeCtx({ emptyAll: false }))
     expect(agentSessionDeliveryServiceMock.purgeExpiredAgents).toHaveBeenCalledWith(
       expect.any(Number),
-      expect.any(Number),
-      {
-        cascadeCustomAcpOrphans: true
-      }
+      expect.any(Number)
     )
   })
 

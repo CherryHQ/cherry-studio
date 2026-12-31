@@ -932,6 +932,21 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
+  /** Interrupt active turns and release live connections for agents whose local runtime was disabled or deleted. */
+  async stopLocalRuntimeAgents(agentIds: readonly string[], reason = 'local-runtime-disabled'): Promise<void> {
+    if (agentIds.length === 0) return
+    const sessionIds = [...new Set(agentIds.flatMap((agentId) => agentSessionService.listIdsByAgent(agentId)))]
+    if (sessionIds.length === 0) return
+    const streamManager = application.getExisting?.('AiStreamManager')
+    const runtimeService = application.getExisting?.('AgentSessionRuntimeService')
+    for (const sessionId of sessionIds) {
+      streamManager?.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), reason)
+    }
+    if (runtimeService) {
+      await Promise.allSettled(sessionIds.map((sessionId) => runtimeService.closeSession(sessionId, true)))
+    }
+  }
+
   /** Non-transactional twin used by the orphan sweep. */
   private enqueueWorkspaceArchive(sessionId: string): void {
     application

@@ -53,7 +53,7 @@
 - **修改启动配置**：在 `withWriteTx` 中更新 `local_runtime` 的 `executableOverride`、`args`、`env` 或 `encryptedEnv` 时，新建 `agent_provider` 快照（保留仍被 `agent_session_context` 引用的历史快照）、更新 `local_runtime.current_provider_id`、清理绑定智能体不兼容的 `agent_session.local_model` 覆盖、失效 ACP 能力缓存与预热连接，并清理无引用快照。
 - **登录与登出**：在 `expected` 前置条件保护下原地更新 `local_runtime.current_provider_id` 对应的 `account` 与 `encryptedEnv`，使绑定到该运行时的所有智能体即时共享最新登录态。
 - **停用运行时与删除自定义 ACP**：停用时设置 `local_runtime.enabled = false`、停止托管 WebUI 与活跃连接，并将绑定智能体的定时任务置为 `'disabled'`。删除仍有绑定智能体的自定义 ACP 运行时仅将其标记 `deleted_at` 并停用（不连带删除用户智能体）；待引用智能体后续被永久清理时由 `pruneUnreferencedTx` 自动回收。
-- **迁移恢复**：`0074_first_class_local_runtime.sql` 创建 `local_runtime` 表，按去重后的 `agent_provider_binding.provider_id` 回填运行时（保留自定义 ACP 原 Base ID 以兼容快捷方式与排序），重建 `agent_provider_binding` 指向 `runtime_id` 并使 `model` 可空，清除 `configuration.local_profile`，且完全不改动既有 `agent_provider` 与 `agent_session_context` 行。
+- **迁移恢复**：`0074_first_class_local_runtime.sql` 创建 `local_runtime` 表，按去重后的 `agent_provider_binding.provider_id` 回填运行时（保留自定义 ACP 原 Base ID 以兼容快捷方式与排序），将历史 `browser_control` 限制（`'disabled'`、`'readonly'` 及自定义 ACP 默认关闭）保守迁移至 `agent.disabled_tools`（`mcp__browser`），重建 `agent_provider_binding` 指向 `runtime_id` 并使 `model` 可空，清除 `configuration.local_profile`，且完全不改动既有 `agent_provider` 与 `agent_session_context` 行。
 
 ## 可证伪假设与重访条件
 

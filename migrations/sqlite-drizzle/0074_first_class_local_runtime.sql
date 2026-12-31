@@ -93,7 +93,7 @@ WHERE `id` IN (
 	SELECT b.`agent_id`
 	FROM `agent_provider_binding` b
 	INNER JOIN `agent_provider` ap ON ap.`id` = b.`provider_id`
-	WHERE b.`browser_control` = 'disabled' OR (b.`browser_control` IS NULL AND ap.`preset_id` IS NULL)
+	WHERE b.`browser_control` IN ('disabled', 'readonly') OR (b.`browser_control` IS NULL AND ap.`preset_id` IS NULL)
 )
 AND NOT EXISTS (
 	SELECT 1

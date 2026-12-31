@@ -100,7 +100,7 @@ async function ensureDefaultAgentForLocalRuntime(runtimeId: string, name: string
   })
 }
 
-function notifyLocalRuntimeBoundAgents(
+async function notifyLocalRuntimeBoundAgents(
   affectedAgentIds: readonly string[],
   options: { enabled: boolean; wasEnabled?: boolean; presetId?: string }
 ) {
@@ -108,6 +108,22 @@ function notifyLocalRuntimeBoundAgents(
   const runtimeService = application.getExisting?.('AgentSessionRuntimeService')
   const channelManager = application.getExisting?.('ChannelManager')
   const lifecycleService = application.getExisting?.('AgentLifecycleService')
+  if (!options.enabled && affectedAgentIds.length > 0) {
+    if (lifecycleService?.stopLocalRuntimeAgents) {
+      await lifecycleService.stopLocalRuntimeAgents(affectedAgentIds)
+    } else {
+      const sessionIds = [
+        ...new Set(affectedAgentIds.flatMap((agentId) => agentSessionService.listIdsByAgent(agentId)))
+      ]
+      const streamManager = application.getExisting?.('AiStreamManager')
+      for (const sessionId of sessionIds) {
+        streamManager?.pauseRuntimeTurn?.(buildAgentSessionTopicId(sessionId), 'local-runtime-disabled')
+      }
+      if (runtimeService?.closeSession) {
+        await Promise.allSettled(sessionIds.map((sessionId) => runtimeService.closeSession(sessionId, true)))
+      }
+    }
+  }
   for (const agentId of affectedAgentIds) {
     void invalidateLocalWarmAgent(agentId).catch(() => {})
     if (!options.enabled) {
@@ -485,7 +501,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       ? await ensureDefaultAgentForLocalRuntime(runtime.id, runtime.name, runtime.enabled)
       : undefined
     const affectedIds = agentProviderService.listBoundAgentIds(runtime.id, { activeOnly: true })
-    notifyLocalRuntimeBoundAgents(affectedIds, {
+    await notifyLocalRuntimeBoundAgents(affectedIds, {
       enabled: runtime.enabled,
       wasEnabled,
       presetId: runtime.presetId
@@ -513,7 +529,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         ? await ensureDefaultAgentForLocalRuntime(updated.runtime.id, updated.runtime.name, updated.runtime.enabled)
         : undefined
     const affectedIds = [...new Set([...updated.affectedAgentIds, ...(defaultAgent ? [defaultAgent.id] : [])])]
-    notifyLocalRuntimeBoundAgents(affectedIds, {
+    await notifyLocalRuntimeBoundAgents(affectedIds, {
       enabled: updated.runtime.enabled,
       wasEnabled,
       presetId: updated.runtime.presetId
@@ -533,7 +549,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const result = agentService.deleteLocalRuntime(runtimeId)
     if (result.deleted) {
       if (previousResolved) invalidateLocalAgentCapabilities(previousResolved)
-      notifyLocalRuntimeBoundAgents(result.affectedAgentIds, {
+      await notifyLocalRuntimeBoundAgents(result.affectedAgentIds, {
         enabled: false,
         wasEnabled: previous?.enabled === true,
         presetId: previous?.presetId
