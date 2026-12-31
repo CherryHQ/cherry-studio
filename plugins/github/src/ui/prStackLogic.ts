@@ -1,3 +1,4 @@
+import type { PullRequestStatus } from '../review'
 import type {
   AccountPullRequestDetail,
   AccountPullRequestItem,
@@ -6,14 +7,12 @@ import type {
   ReviewDecision
 } from '../server/rpcContract'
 
-export interface PrStackItemLike {
+export interface PrStackItemLike extends PullRequestStatus {
   readonly owner: string
   readonly repo: string
   readonly nameWithOwner: string
   readonly number: number
   readonly title: string
-  readonly state: PullRequestState
-  readonly isDraft: boolean
   readonly baseRefName: string
   readonly headRefName: string
   readonly checksState: 'SUCCESS' | 'FAILURE' | 'PENDING' | 'NONE'
@@ -94,6 +93,9 @@ export function detailToStackItem(detail: AccountPullRequestDetail): PrStackItem
     title: detail.title,
     state: detail.state,
     isDraft: detail.isDraft,
+    mergeable: detail.mergeable,
+    mergeStateStatus: detail.mergeStateStatus,
+    isInMergeQueue: detail.isInMergeQueue,
     baseRefName: detail.baseRefName,
     headRefName: detail.headRefName,
     checksState,

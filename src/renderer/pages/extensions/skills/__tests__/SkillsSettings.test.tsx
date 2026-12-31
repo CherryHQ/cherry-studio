@@ -65,7 +65,7 @@ vi.mock('@renderer/components/resourceCatalog/catalog', () => ({
       <>
         {props.headerActions}
         {props.toolbarLeading}
-        {props.toolbarFooter}
+        {props.toolbarTabs}
         <ul aria-label="Installed skills">
           {installed.map((skill) => {
             const resource = { id: skill.name, type: 'skill', raw: skill } as ResourceItem

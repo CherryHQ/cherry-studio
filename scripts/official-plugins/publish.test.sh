@@ -31,6 +31,7 @@ case "$url" in
     if [[ -f $fixture/unavailable ]]; then exit 22; fi
     git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
   https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/*)
+    if [[ -f $fixture/unavailable ]]; then exit 22; fi
     resource=${url#https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/}
     ref=${resource%%/*}
     if [[ $resource == refs/tags/* ]]; then
@@ -83,6 +84,43 @@ expect_failure() {
   if "$@"; then echo "Unexpected success: $1" >&2; exit 1; fi
 }
 
+cat > "$fixture/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "${!#}" in
+  "repos/$GITHUB_REPOSITORY/commits/$merge/pulls?per_page=100") cat "$fixture/pulls" ;;
+  "repos/$GITHUB_REPOSITORY/compare/$merge...$GITHUB_SHA?per_page=1") echo "$ancestor" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$fixture/bin/gh"
+export RUNNER_TEMP=$fixture GITHUB_REPOSITORY=CherryHQ/cherry-studio GITHUB_EVENT_NAME=push BOOTSTRAP=false
+export merge=$GITHUB_SHA ancestor=$GITHUB_SHA
+pr=$(jq -cn '{merged_at:"2026-12-31T05:19:31Z",merge_commit_sha:env.merge,
+  base:{ref:"main",repo:{full_name:env.GITHUB_REPOSITORY}},
+  head:{ref:"changeset-release/main",repo:{full_name:env.GITHUB_REPOSITORY}}}')
+echo "[[],[$pr]]" > "$fixture/pulls"
+test "$(run_step source)" = "$merge"
+export GITHUB_SHA=1111111111111111111111111111111111111111 GITHUB_EVENT_NAME=workflow_dispatch VALUE=$merge
+test "$(run_step source)" = "$merge"
+test "$(BOOTSTRAP=true run_step source)" = "$GITHUB_SHA"
+ancestor=$GITHUB_SHA expect_failure run_step source
+VALUE=main expect_failure run_step source
+for change in '.merged_at=null' '.merge_commit_sha="other"' '.base.ref="release"' '.head.ref="feature"' \
+    '.head.repo.full_name="fork/cherry-studio"' '.base.repo.full_name="fork/cherry-studio"'; do
+  jq -c "[[. | $change]]" <<<"$pr" > "$fixture/pulls"
+  expect_failure run_step source
+  skipped=$(GITHUB_EVENT_NAME=push GITHUB_SHA=$merge run_step source)
+  test -z "$skipped"
+done
+echo "[[$pr,$pr]]" > "$fixture/pulls"
+expect_failure run_step source
+rm "$fixture/pulls"
+expect_failure run_step source
+export GITHUB_SHA=$merge
+unset GITHUB_EVENT_NAME VALUE
+echo 'Only the merged version PR on main selects a release source'
+
 snapshot() {
   export RUNNER_TEMP="$fixture/$1"
   mkdir "$RUNNER_TEMP"
@@ -118,22 +156,38 @@ test -z "$(git -C "$fixture/remote" ls-tree --name-only catalog)"
 snapshot recovered
 run_step schemas
 
-# The live repository already has independent main and catalog branches, but no schema tag.
+# A reviewed bump creates only a tag. Until then, recovery must still fail on the missing contract.
 git -C "$fixture/remote" update-ref -d "refs/tags/$tag" "$published"
 git -C "$fixture/remote" update-ref refs/heads/main "$published"
 branches=$(git -C "$fixture/remote" show-ref --heads)
 export BOOTSTRAP=false
 snapshot provisioned
+mv "$fixture/remote" "$fixture/offline"
+expect_failure run_step schema-state
+mv "$fixture/offline" "$fixture/remote"
+git -C "$fixture/remote" branch "$tag" main
+expect_failure run_step schema-state
+git -C "$fixture/remote" branch -D "$tag"
+expect_failure run_step verify-schemas
+test "$(run_step schema-state)" = missing
+BOOTSTRAP=true expect_failure run_step schemas
+test -z "$(git -C "$fixture/remote" tag)"
 run_step schemas
 test "$(git -C "$fixture/remote" show-ref --heads)" = "$branches"
 published=$(git -C "$fixture/remote" rev-parse --verify "refs/tags/$tag")
 snapshot next-version
 echo changed > "$RUNNER_TEMP/schemas/examples/github.json"
+touch "$fixture/unavailable"
+expect_failure run_step schema-state
+rm "$fixture/unavailable"
 run_step verify-schemas
+test "$(run_step schema-state)" = verified
+test "$(git -C "$fixture/remote" rev-parse "refs/tags/$tag")" = "$published"
 snapshot changed
 echo ' ' >> "$RUNNER_TEMP/schemas/extension.schema.json"
 expect_failure run_step schemas
 expect_failure run_step verify-schemas
+expect_failure run_step schema-state
 test "$(git -C "$fixture/remote" rev-parse "refs/tags/$tag")" = "$published"
 git -C "$fixture/remote" branch "$tag" main
 # Consumers follow the URL already published in the manifest, without a new publisher preflight.
@@ -142,6 +196,7 @@ curl -o "$fixture/extension.json" "$schema_url"
 cmp "$fixture/extension.json" "$fixture/generated/extension.schema.json"
 snapshot shadow
 expect_failure run_step verify-schemas
+expect_failure run_step schema-state
 expect_failure run_step schemas
 git -C "$fixture/remote" branch -D "$tag"
 echo 'Atomic bootstrap, anonymous schema readback and immutable retry checks passed'
@@ -150,6 +205,8 @@ export ACTION=append BOOTSTRAP=false
 expect_failure stage missing-bootstrap
 export BOOTSTRAP=true
 stage first
+expect_failure run_step verify-npm "$package"
+test ! -e "$fixture/registry.tgz"
 expect_failure env PLUGIN_ID=cherry.unknown bash scripts/official-plugins/publish.sh npm "$package"
 touch "$fixture/reject-publish"
 expect_failure run_step npm "$package"
@@ -178,13 +235,18 @@ export BOOTSTRAP=false
 stage interrupted
 echo tampered >> "$fixture/registry.tgz"
 expect_failure run_step npm "$package"
+expect_failure run_step verify-npm "$package"
 # A conflicting archive must leave discovery on the last verified snapshot.
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cp "$fixture/package.tgz" "$fixture/registry.tgz"
 stage retry
 run_step npm "$package"
+export PLUGIN_SOURCE_SHA=$merge GITHUB_SHA=1111111111111111111111111111111111111111
+run_step verify-npm "$package"
 sign_catalog
 run_step push
+export GITHUB_SHA=$merge
+unset PLUGIN_SOURCE_SHA
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"

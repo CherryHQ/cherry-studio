@@ -17,6 +17,8 @@ import {
   summarizePrChecks,
   getGitHubIdentityKey,
   gitHubViewerKey,
+  pullRequestStatus,
+  type PullRequestStatus,
   reviewSettings,
   sessionOverviewPrKey
 } from '../review'
@@ -47,26 +49,21 @@ const publishedBranch = ExpectedGitHubRepoSchema.extend({
   targetBranch: z.string().min(1),
   ready: z.literal(true)
 })
-type Row = GitHubItemTarget & { current?: boolean } & Pick<
+type Row = GitHubItemTarget &
+  PullRequestStatus & { current?: boolean } & Pick<
     PullRequestSummary,
-    'title' | 'isDraft' | 'state' | 'checksState' | 'checksFailed' | 'checksPending' | 'checksPassed'
+    'title' | 'checksState' | 'checksFailed' | 'checksPending' | 'checksPassed'
   >
 type Language = Readonly<Record<string, string>>
 type Bindings = (sessionId: string, account: string) => Promise<readonly GitHubItemTarget[]>
 
-function reviewTone(row: Row) {
-  if (row.state === 'MERGED') return 'info'
-  if (row.state === 'CLOSED' || row.checksState === 'FAILURE' || row.checksFailed > 0) return 'error'
-  return row.isDraft ? 'muted' : 'success'
-}
-
-function reviewState(row: Row, labels: Language) {
-  if (row.state === 'CLOSED') return labels['pr.state.closed']
-  if (row.state === 'MERGED') return labels['pr.state.merged']
-  return row.isDraft ? labels['pr.state.draft'] : undefined
-}
-
-function snapshot(rows: Row[], labels: Language, account: string, repository?: ExpectedGitHubRepo): SurfaceSnapshot {
+function snapshot(
+  rows: Row[],
+  labels: Language,
+  account: string,
+  repository?: ExpectedGitHubRepo,
+  supportsBadgeAction?: boolean
+): SurfaceSnapshot<SurfaceAction> {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
     const target = { host, owner, repo, number, account }
@@ -77,11 +74,14 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
     const key = failed ? 'failure' : pending ? 'pending' : checksPassed ? 'success' : 'neutral'
     const label = labels['pr.checks.state.' + key]
     const id = 'review-' + ref.toLowerCase()
-    const state = reviewState(row, labels)
+    const { labelKey, icon } = pullRequestStatus(row)
+    const tab = { label: '#' + number + ' · ' + labels[labelKey], icon }
+    const state = labelKey === 'inbox.state_filter.OPEN' ? undefined : labels[labelKey]
+    const iconTone = icon.tone === 'done' ? 'info' : icon.tone
     const name = ['#' + number + ' ' + row.title, state, label].filter(Boolean).join(' · ')
-    return { row, id, ref, target, tone, label, state, name } as const
+    return { row, id, ref, target, tone, label, state, name, icon, iconTone, tab } as const
   })
-  const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
+  const actions: SurfaceAction[] = entries.map(({ target, ref, tab }) => ({ ref, target, route: 'detail', tab }))
   let header: SurfaceSnapshot['header']
   if (repository && !rows.some((row) => row.current && row.state === 'OPEN')) {
     const create = labels['header.quick.create_pr']
@@ -104,14 +104,14 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
     actions,
     badge: {
       tone: primary.tone,
-      label: [number, checks, more].filter(Boolean).join(' · '),
+      label: [number, primary.state, checks, more].filter(Boolean).join(' · '),
+      ...(supportsBadgeAction && { actionRef: primary.ref, icon: primary.icon }),
       content: genUi(
         <ui.Stack id="status" direction="horizontal" align="center" gap="xs">
-          <ui.Icon id="state" name="code" symbol="pull-request" size="sm" tone={reviewTone(primary.row)} />
-          <ui.Text id="number" text={number} variant="caption" />
-          {primary.row.state === 'OPEN' && primary.tone !== 'neutral' && (
-            <ui.Icon id="checks" name="info" symbol="dot" size="sm" tone={primary.tone} />
+          {!supportsBadgeAction && (
+            <ui.Icon id="state" name="code" symbol={primary.icon.symbol} size="sm" tone={primary.iconTone} />
           )}
+          <ui.Text id="number" text={number} variant="caption" />
           {!!more && <ui.Text id="remaining" text={more} variant="caption" tone="muted" />}
         </ui.Stack>
       )
@@ -139,7 +139,7 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
           id="pulls"
           plain
           preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
-          {entries.map(({ id, ref, row, name, state, tone, label }) => (
+          {entries.map(({ id, ref, row, name, state, tone, label, icon, iconTone }) => (
             <ui.Button
               key={id}
               id={id}
@@ -150,7 +150,7 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
               label={name}
               actionRef={ref}>
               <ui.Grid columns={2} widths={['content', 'fill']} gap="sm" align="start" width="fill" padding="xs">
-                <ui.Icon id={id + '-state'} name="code" symbol="pull-request" tone={reviewTone(row)} />
+                <ui.Icon id={id + '-state'} name="code" symbol={icon.symbol} tone={iconTone} />
                 <ui.Stack gap="xs">
                   <ui.Text id={id + '-title'} lineClamp={2} weight="regular">
                     {row.title}
@@ -193,7 +193,7 @@ export function createReviewSurfaces(
   bindings: Bindings,
   i18n: Readonly<Record<string, Language>>,
   events?: ServerPluginContext['events']
-): SurfaceProvider<GitHubModel> {
+): SurfaceProvider<GitHubModel, SurfaceAction> {
   const declaration: SurfaceDeclaration = {
     workspace: {
       ...githubSlots.workspace,
@@ -276,7 +276,11 @@ export function createReviewSurfaces(
           tokens['github.pr.sessions.changed'],
           (change) => !configuredHost || change.host.toLowerCase() === configuredHost.toLowerCase()
         )
-      return (!page || page.route === 'create') && !!view.scope?.workspacePath && matches(vcsTargetBranchChangedEvent)
+      return (
+        (!page || page.route === 'create') &&
+        !!view.scope?.workspacePath &&
+        matches(vcsTargetBranchChangedEvent, (payload) => payload.source !== 'inferred')
+      )
     },
     async readStatus(locale, signal) {
       const labels = language(locale)
@@ -385,6 +389,9 @@ export function createReviewSurfaces(
             title: result.title,
             state: result.state,
             isDraft: result.isDraft,
+            mergeable: result.mergeable,
+            mergeStateStatus: result.mergeStateStatus,
+            isInMergeQueue: result.isInMergeQueue,
             ...summarizePrChecks(result.checks, result.checksSummary)
           })
         } catch (error) {
@@ -393,7 +400,7 @@ export function createReviewSurfaces(
         }
       }
       if (!rows.length && unavailable) throw unavailable
-      return snapshot(rows, language(scope.locale), account, repository)
+      return snapshot(rows, language(scope.locale), account, repository, reader?.supportsBadgeAction)
     },
     async readPage({ route, scope, target, locale }, signal, reader) {
       const configured = await adapter.getAuthStatus(signal, true)

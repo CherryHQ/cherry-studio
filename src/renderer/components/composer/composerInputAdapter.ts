@@ -20,6 +20,7 @@ import { COMPOSER_INPUT_MAX_LENGTH, serializeComposerDocument } from './composer
 import { createComposerLineSlice } from './composerLines'
 import { createComposerPlainTextContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME } from './ComposerTokenNode'
+import { setComposerDictationPreview } from './dictationPreview'
 import { hasMarkdownLivePreview, isMarkdownFencedCodePosition } from './markdownLivePreview/livePreviewPlugin'
 import {
   createPromptVariableInlineContent,
@@ -177,6 +178,7 @@ export function createComposerInputAdapter(editor: Editor): QuickPanelInputAdapt
       editor.commands.focus()
       return true
     },
+    setDictationPreview: (preview) => setComposerDictationPreview(editor, preview),
     insertText: (insertedText, options) => {
       const chain = editor
         .chain()

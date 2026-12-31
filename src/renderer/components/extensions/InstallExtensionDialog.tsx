@@ -25,6 +25,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
+import { getPluginDisplayName } from '@renderer/utils/pluginDisplay'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -397,7 +398,9 @@ export function InstallExtensionDialog({
         invalidateCache('/mcp-servers'),
         installed.skills.length > 0 ? invalidateSkills() : Promise.resolve()
       ])
-      toast.success({ title: t('settings.plugins.installSuccess', { name: installed.display.displayName }) })
+      toast.success({
+        title: t('settings.plugins.installSuccess', { name: getPluginDisplayName(installed, t) })
+      })
       resetState()
       onOpenChange(false)
       onInstalled?.(installed)

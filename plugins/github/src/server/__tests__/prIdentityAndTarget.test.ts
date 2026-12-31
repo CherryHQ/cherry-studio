@@ -34,6 +34,11 @@ function createFakeVcs(opts?: {
   readonly remotes?: readonly VcsRemoteInfo[]
   readonly defaultTarget?: VcsTargetBranch
   readonly sessionTarget?: VcsTargetBranch
+  readonly onHint?: (
+    cwd: string,
+    sessionId: string,
+    hint: { readonly branch: string; readonly candidates: readonly string[] } | null
+  ) => VcsTargetBranch | null
   readonly commits?: readonly { readonly sha: string; readonly shortSha: string; readonly subject: string }[]
 }): VcsProvider {
   const remotes = opts?.remotes ?? [{ name: 'origin', url: 'git@github.com:CherryHQ/cherry-studio.git' }]
@@ -68,6 +73,9 @@ function createFakeVcs(opts?: {
     })),
     listBranches: vi.fn(async () => []),
     resolveTargetBranch: vi.fn(async (_cwd, callOpts) => (callOpts?.sessionId ? sessionTarget : defaultTarget)),
+    setSessionTargetBranchHint: opts?.onHint
+      ? vi.fn(async (cwd, sessionId, hint) => opts.onHint!(cwd, sessionId, hint))
+      : undefined,
     checkoutBranch: vi.fn(async () => {}),
     listCommits: vi.fn(async () =>
       (opts?.commits ?? []).map((c) => ({
@@ -518,5 +526,167 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
     const logCall = calls.find((c) => c.args[0] === 'run' && c.args[1] === 'view')
     expect(logCall?.opts?.host).toBe(gheHost)
     expect(getArgValue(logCall!.args, '-R')).toBe('ghe.example.com/corp/app')
+  })
+
+  it('syncs open PR base branch as a non-manual P2 hint and clears it when no open PR exists', async () => {
+    const hints: Array<{
+      readonly sessionId: string
+      readonly hint: { readonly branch: string; readonly candidates: readonly string[] } | null
+    }> = []
+    let prState: 'OPEN' | 'MERGED' = 'OPEN'
+
+    const vcs = createFakeVcs({
+      branch: 'feat/retargeted',
+      defaultTarget: {
+        ref: 'refs/remotes/origin/main',
+        branchName: 'main',
+        kind: 'remote',
+        remoteName: 'origin',
+        source: 'default'
+      },
+      sessionTarget: {
+        ref: 'refs/remotes/origin/main',
+        branchName: 'main',
+        kind: 'remote',
+        remoteName: 'origin',
+        source: 'default'
+      },
+      onHint: (_cwd, sessionId, hint) => {
+        hints.push({ sessionId, hint })
+        if (!hint) {
+          return {
+            ref: 'refs/remotes/origin/main',
+            branchName: 'main',
+            kind: 'remote',
+            remoteName: 'origin',
+            source: 'default'
+          }
+        }
+        return {
+          ref: hint.candidates[0],
+          branchName: 'release/1.0',
+          kind: 'remote',
+          remoteName: 'origin',
+          source: 'inferred'
+        }
+      }
+    })
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account dev\n', stderr: '' }
+      if (args[0] === 'api' && args.includes('graphql')) {
+        const query = getArgValue(args, '-f') ?? args.join(' ')
+        const isOpenQuery = query.includes('states: [OPEN]')
+        const nodes =
+          prState === 'OPEN' && isOpenQuery
+            ? [
+                {
+                  number: 205,
+                  title: 'Backport to release/1.0',
+                  state: 'OPEN',
+                  isDraft: false,
+                  url: 'https://github.com/CherryHQ/cherry-studio/pull/205',
+                  headRefName: 'feat/retargeted',
+                  baseRefName: 'release/1.0',
+                  reviewDecision: null,
+                  headRepositoryOwner: { login: 'CherryHQ' },
+                  commits: { nodes: [] }
+                }
+              ]
+            : []
+        return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes } } } }), stderr: '' }
+      }
+      return { stdout: '', stderr: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+
+    // Without a manual P1 target, auto-discovery finds the OPEN PR targeting release/1.0 and syncs P2 hint.
+    const openStatus = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-p2', force: true })
+    expect(openStatus.pr?.number).toBe(205)
+    expect(openStatus.targetBranch).toBe('release/1.0')
+    expect(hints).toEqual([
+      {
+        sessionId: 'sess-p2',
+        hint: {
+          branch: 'feat/retargeted',
+          candidates: ['refs/remotes/origin/release/1.0', 'refs/heads/release/1.0']
+        }
+      }
+    ])
+
+    // Once the PR is no longer OPEN, GitHub clears the stale P2 hint.
+    prState = 'MERGED'
+    const mergedStatus = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-p2', force: true })
+    expect(mergedStatus.pr).toBeNull()
+    expect(mergedStatus.targetBranch).toBe('main')
+    expect(hints.at(-1)).toEqual({ sessionId: 'sess-p2', hint: null })
+  })
+
+  it('syncs upstream remote candidate first for provisioned PR review worktrees', async () => {
+    const hints: Array<{
+      readonly sessionId: string
+      readonly hint: { readonly branch: string; readonly candidates: readonly string[] } | null
+    }> = []
+
+    const vcs = createFakeVcs({
+      branch: 'pr/42-upstream',
+      isLinkedWorktree: true,
+      fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+      remotes: [
+        { name: 'origin', url: 'git@github.com:alice-fork/cherry-studio.git' },
+        { name: 'upstream', url: 'git@github.com:CherryHQ/cherry-studio.git' }
+      ],
+      onHint: (_cwd, sessionId, hint) => {
+        hints.push({ sessionId, hint })
+        return hint
+          ? {
+              ref: hint.candidates[0],
+              branchName: 'release/2.0',
+              kind: 'remote',
+              remoteName: 'upstream',
+              source: 'inferred'
+            }
+          : null
+      }
+    })
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account alice\n', stderr: '' }
+      if (args[0] === 'pr' && args[1] === 'view' && args[2] === '42') {
+        return {
+          stdout: JSON.stringify({
+            number: 42,
+            title: 'Upstream release PR',
+            state: 'OPEN',
+            isDraft: false,
+            url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+            headRefName: 'fix/release',
+            headRefOid: 'a'.repeat(40),
+            baseRefName: 'release/2.0',
+            reviewDecision: null,
+            statusCheckRollup: []
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: '', stderr: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+    const status = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-review', force: true })
+    expect(status.pr?.number).toBe(42)
+    expect(status.targetBranch).toBe('release/2.0')
+    expect(hints).toEqual([
+      {
+        sessionId: 'sess-review',
+        hint: {
+          branch: 'pr/42-upstream',
+          candidates: ['refs/remotes/upstream/release/2.0', 'refs/remotes/origin/release/2.0', 'refs/heads/release/2.0']
+        }
+      }
+    ])
   })
 })

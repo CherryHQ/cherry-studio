@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { BadgeCheck, Download, ExternalLink, Puzzle } from 'lucide-react'
+import { BadgeCheck, Download, Plug } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -8,30 +8,35 @@ import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogHeader, 
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
 import { ipcApi } from '@renderer/ipc'
-import { openExternalWebsite } from '@renderer/services/website'
 import { formatFileSize } from '@renderer/utils/file'
 import type { OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
 
-import { MarketplaceGrid, MarketplaceLoadState } from './MarketplaceComponents'
+import { MarketplaceCard, MarketplaceError, MarketplaceGrid, MarketplaceSkeleton } from './MarketplaceComponents'
 import { MarketplacePluginDetails } from './MarketplacePluginDetails'
 
-export function useMarketplacePlugins(enabled: boolean) {
-  const { i18n } = useTranslation()
-  const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
-  return useSWR(
-    enabled ? ['plugin.official.list', language] : null,
-    () => ipcApi.request('plugin.official.list', { language }),
-    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false, dedupingInterval: 0 }
-  )
+function getReleaseName({ manifest, introduction, pluginId }: OfficialPluginRelease) {
+  return manifest?.display.displayName?.trim() || introduction?.title.trim() || pluginId
 }
 
-function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; onDownload: () => void }) {
+function isInstalledRelease({ managed, base }: OfficialPluginRelease) {
+  return Boolean(managed || base)
+}
+
+function PluginCard({
+  release,
+  loadingAvailability,
+  onDownload
+}: {
+  release: OfficialPluginRelease
+  loadingAvailability: boolean
+  onDownload: () => void
+}) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const [failedLogo, setFailedLogo] = useState<string>()
   const [open, setOpen] = useState(false)
   const { pluginId, introduction, manifest, version, base, tarballLength, managed, logoDataUrl } = release
-  const title = manifest?.display.displayName ?? introduction?.title ?? pluginId.replace(/^cherry\./, '')
+  const title = getReleaseName(release)
   const description = introduction?.summary ?? manifest?.display.shortDescription
   const source = t('extensions.install.official.title')
   const localizedDescription = i18n.language.toLowerCase().startsWith('zh')
@@ -48,7 +53,7 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
       />
     ) : (
       <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-background-subtle text-muted-foreground">
-        <Puzzle className="size-5" />
+        <Plug className="size-5" />
       </div>
     )
   const action = managed ? (
@@ -62,6 +67,7 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
     <Button
       size="sm"
       variant="outline"
+      disabled={loadingAvailability}
       onClick={() => {
         setOpen(false)
         onDownload()
@@ -70,68 +76,33 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
       {t('common.download')}
     </Button>
   )
-  const guides = introduction && (
-    <div className="-mx-1.5 flex flex-wrap">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 gap-1 px-1.5 text-xs"
-        onClick={() => void openExternalWebsite(introduction.readme)}>
-        {t('marketplace.plugin.readme')}
-        <ExternalLink className="size-3" />
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 gap-1 px-1.5 text-xs"
-        onClick={() => void openExternalWebsite(introduction.changelog)}>
-        {t('marketplace.plugin.changelog')}
-        <ExternalLink className="size-3" />
-      </Button>
-    </div>
-  )
-
   return (
-    <article
-      aria-label={title}
-      className="relative isolate flex h-full min-w-0 flex-col gap-3 rounded-xl border border-border-subtle p-4 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          {icon}
-          <div className="flex min-w-0 flex-col items-start gap-1">
-            <h3 className="text-sm font-medium wrap-anywhere">
-              {manifest ? (
-                <Button
-                  variant="ghost"
-                  aria-haspopup="dialog"
-                  className="h-auto min-h-0 p-0 text-left whitespace-normal after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:bg-transparent"
-                  onClick={() => setOpen(true)}>
-                  {title}
-                </Button>
-              ) : (
-                title
-              )}
-            </h3>
-            <Badge variant="info" className="gap-1 px-1.5 py-0 text-xs">
-              <BadgeCheck />
-              {source}
-            </Badge>
-          </div>
+    <article aria-label={title} className="h-full">
+      <MarketplaceCard
+        name={title}
+        description={
+          <span className="block truncate" title={description}>
+            {description}
+          </span>
+        }
+        icon={icon}
+        onOpen={manifest ? () => setOpen(true) : undefined}
+        opensDialog
+        action={action}>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+          <Badge variant="info" className="gap-1 px-1.5 py-0 text-xs">
+            <BadgeCheck />
+            {source}
+          </Badge>
+          <span className="wrap-anywhere">
+            {base && base.version + ' → '}
+            {version} · {formatFileSize(tarballLength)}
+          </span>
         </div>
-        <div className="relative z-10">{action}</div>
-      </div>
-      {description && <p className="line-clamp-3 text-sm wrap-anywhere">{description}</p>}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="wrap-anywhere">
-          {base && base.version + ' → '}
-          {version} · {formatFileSize(tarballLength)}
-        </span>
-        {guides && <div className="relative z-10">{guides}</div>}
-      </div>
+      </MarketplaceCard>
       {manifest && (
         <Dialog open={open} onOpenChange={setOpen}>
           <MarketplacePluginDetails manifest={manifest} icon={icon} source={source} summary={localizedDescription}>
-            {guides}
             {action}
           </MarketplacePluginDetails>
         </Dialog>
@@ -140,64 +111,57 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
   )
 }
 
-export function MarketplacePlugins({
-  query,
-  catalog
-}: {
-  query: string
-  catalog: ReturnType<typeof useMarketplacePlugins>
-}) {
-  const { t } = useTranslation()
-  const navigate = useNavigate()
+export function MarketplacePlugins() {
+  const { t, i18n } = useTranslation()
   const extensions = useOptionalExtensionsContext()
   const [target, setTarget] = useState<OfficialPluginRelease>()
   const [installing, setInstalling] = useState(false)
-  const { data, error, isValidating, mutate } = catalog
-  const filter = query.trim().toLowerCase()
+  const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  // The catalog includes install and update actions, which depend on local package versions.
+  const installedVersions = extensions?.pluginsCatalog
+    .filter((plugin) => !plugin.builtin)
+    .map(({ id, version, official }) => [id, version, official?.digest, official?.pending?.version])
+  const { data, error, isLoading, mutate } = useSWR(
+    extensions?.pluginsCatalogStatus !== 'loading' ? ['plugin.official.list', language, installedVersions] : null,
+    () => ipcApi.request('plugin.official.list', { language }),
+    {
+      dedupingInterval: 0,
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false
+    }
+  )
   const items = (data ?? [])
-    .filter(({ pluginId, introduction, manifest }) => {
-      const display = manifest?.display
-      return [
-        pluginId,
-        introduction?.title,
-        introduction?.summary,
-        display?.displayName,
-        display?.shortDescription,
-        display?.developerName,
-        ...(display?.keywords ?? [])
-      ].some((text) => text?.toLowerCase().includes(filter))
-    })
+    .toSorted((left, right) => Number(isInstalledRelease(right)) - Number(isInstalledRelease(left)))
     .map((release) => ({ id: release.pluginId, release }))
 
   function installed() {
     setTarget(undefined)
     setInstalling(false)
-    void mutate(undefined, { revalidate: false })
+    void mutate().catch(() => {})
     void extensions?.refreshPluginsCatalog()
-    void navigate({ to: '/app/marketplace/plugins' })
   }
 
   return (
     <>
-      {error ? (
-        <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-destructive">
-          {t('extensions.install.official.unavailable')}
-          <Button variant="outline" size="sm" onClick={() => void mutate().catch(() => {})}>
-            {t('common.retry')}
-          </Button>
-        </div>
-      ) : !data || isValidating ? (
-        <MarketplaceLoadState loading empty={false} />
+      {error && !data ? (
+        <MarketplaceError
+          message={t('extensions.install.official.unavailable')}
+          retry={() => mutate().catch(() => {})}
+        />
+      ) : !data ? (
+        <MarketplaceSkeleton count={4} />
       ) : data.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t('extensions.install.official.empty')}
         </p>
-      ) : items.length === 0 ? (
-        <MarketplaceLoadState empty />
       ) : (
         <MarketplaceGrid
           items={items}
-          renderItem={({ release }) => <PluginCard release={release} onDownload={() => setTarget(release)} />}
+          renderItem={({ release }) => (
+            <PluginCard release={release} loadingAvailability={isLoading} onDownload={() => setTarget(release)} />
+          )}
         />
       )}
       <Dialog
@@ -213,6 +177,7 @@ export function MarketplacePlugins({
             </DialogHeader>
             <OfficialPluginInstaller
               release={target}
+              displayName={getReleaseName(target)}
               installing={installing}
               setInstalling={setInstalling}
               onCancel={() => setTarget(undefined)}

@@ -98,7 +98,7 @@ export const genUiCatalog = {
     group: 'layout',
     container: true,
     description: 'A labeled actions menu. Supply one or more labeled Button children directly.',
-    props: trigger
+    props: trigger.extend({ compact: z.boolean().optional() })
   },
   Card: {
     group: 'layout',
@@ -333,7 +333,15 @@ export const genUiCatalog = {
     group: 'input',
     container: false,
     description: 'Visible list of options; pick any number. The value is the picked options joined by commas.',
-    props: z.strictObject({ ...field, options, defaultValue: z.array(z.string()).optional() })
+    props: z.strictObject({
+      ...field,
+      options,
+      defaultValue: z.array(z.string()).optional(),
+      hideLabel: z
+        .boolean()
+        .optional()
+        .describe('For a single checkbox with an adjacent label. Keep the accessible name in label.')
+    })
   },
   Button: {
     group: 'input',
