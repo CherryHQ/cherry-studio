@@ -21,7 +21,14 @@ vi.mock('@main/data/bootConfig', () => ({
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const app = mockApplicationFactory()
-  return { application: { ...app.application, get: () => ({ getDb: () => db }), getPath: () => '/mock/app.root' } }
+  return {
+    application: {
+      ...app.application,
+      // PreferenceService writes through a DbService transaction; the fake db stands in for it.
+      get: () => ({ getDb: () => db, withWriteTx: (fn: (tx: typeof db) => unknown) => fn(db) }),
+      getPath: () => '/mock/app.root'
+    }
+  }
 })
 
 // Sender shapes for the in-handler source-trust gate (validateSender).
@@ -43,6 +50,12 @@ const db = {
       writes.run(value)
       return { where: () => ({ run: () => {} }) }
     }
+  }),
+  // The preference upsert path: insert(...).values(row).onConflictDoUpdate(...).run()
+  insert: () => ({
+    values: (value: unknown) => ({
+      onConflictDoUpdate: () => ({ run: () => writes.run(value) })
+    })
   })
 }
 
