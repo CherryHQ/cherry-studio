@@ -18,6 +18,7 @@ import {
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import {
   REDACTION_LAYERS,
   type RedactionAuditRecord,
@@ -142,7 +143,8 @@ export function AuditConsoleSection({ days, overview, enabled }: AuditConsoleSec
     if (sourceFilter !== 'all' && event.sourceType !== sourceFilter) return false
     if (providerFilter !== 'all' && event.providerId !== providerFilter) return false
     if (layerFilter !== 'all' && !event[layerIndicators[layerFilter].hits]) return false
-    return `${event.sourceName} ${event.providerName} ${event.modelId}`
+    const presetName = event.sourceType === 'agent' ? getLocalAgentPreset(event.sourceAgentPresetId)?.name : undefined
+    return `${event.sourceName} ${presetName ?? ''} ${event.providerName} ${event.modelId}`
       .toLowerCase()
       .includes(search.trim().toLowerCase())
   })

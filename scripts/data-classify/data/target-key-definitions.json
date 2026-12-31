@@ -1924,6 +1924,10 @@
           "visible": true
         },
         {
+          "id": "changes",
+          "visible": true
+        },
+        {
           "id": "context",
           "visible": true
         }

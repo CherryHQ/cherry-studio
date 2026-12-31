@@ -28,12 +28,37 @@ it('starts automatic signing from main because the catalog environment rejects p
   expect(on).not.toHaveProperty('pull_request')
 })
 
+it('reconciles schema bumps and plugin releases on the same protected main workflow', () => {
+  const { on, jobs } = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  expect(on.push.paths).toEqual(
+    expect.arrayContaining([
+      'packages/agent-plugin-format/src/distribution.json',
+      '.github/workflows/plugin-release.yml',
+      'plugins/*/plugin.json'
+    ])
+  )
+  expect(jobs.npm.needs).toContain('schemas')
+  expect(jobs.schemas.environment).toBe('official-plugin-catalog')
+  expect(jobs.publish.strategy).toBeUndefined()
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  expect(schemas.jobs.publish).toBeUndefined()
+})
+
 it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
   const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  expect(release.concurrency).toMatchObject({ group: 'official-plugin-publication', queue: 'max' })
+  expect(release.concurrency['cancel-in-progress']).not.toBe(true)
+})
+
+it('scopes pull request schema checks away from unrelated UI, plugin, root, and trial paths', () => {
   const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
-  for (const policy of [release.concurrency, schemas.jobs.publish.concurrency]) {
-    expect(policy).toMatchObject({ group: 'official-plugin-publication', queue: 'max' })
-    expect(policy['cancel-in-progress']).not.toBe(true)
+  const paths: string[] = schemas.on.pull_request.paths
+  expect(paths).toContain('!scripts/official-plugins/trial*')
+  expect(paths.indexOf('!scripts/official-plugins/trial*')).toBeGreaterThan(
+    paths.indexOf('scripts/official-plugins/**')
+  )
+  for (const broad of ['packages/ui/src/**', 'plugins/**', 'package.json', 'pnpm-lock.yaml', 'vitest.config.ts']) {
+    expect(paths).not.toContain(broad)
   }
 })
 
@@ -68,15 +93,15 @@ it('requires the protected variable to match the host catalog pin', () => {
   expect(() => run(catalog.publicKey, undefined, 'verify-pin')).toThrow('Unexpected catalog')
 }, 30000)
 
-function fixture(source = 'throw new Error("never import"); export default {}') {
+function fixture(source = 'throw new Error("never import"); export default {}', version = manifest.version) {
   const dir = mkdtempSync(join(tmpdir(), 'plugin-release-'))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const archive = packFixture(
     new Map([
-      ['plugin.json', Buffer.from(JSON.stringify(manifest))],
+      ['plugin.json', Buffer.from(JSON.stringify({ ...manifest, version }))],
       ['com.cherryai.studio/server/index.mjs', Buffer.from(source)]
     ]),
-    npmMetadata({ pluginId: manifest.name, version: manifest.version }, sha)
+    npmMetadata({ pluginId: manifest.name, version }, sha)
   )
   const path = join(dir, 'package.tgz')
   writeFileSync(path, archive.bytes)
@@ -134,10 +159,19 @@ it('replays a confirmed revocation without changing the signed catalog or accept
   expect(() => cli(catalog.privateKey, 'revoke', revoked, retry, 'cherry.other', archive.integrity)).toThrow()
   expect(cli(catalog.privateKey, 'revoke', revoked, retry, pluginId, archive.integrity)).toEqual(result)
   expect(readFileSync(retry)).toEqual(readFileSync(revoked))
-  await checkpoint(revoked, { ...(await verifyCatalog(readFileSync(revoked), key)), expiresAt: 1 })
-  expect(() => cli(catalog.privateKey, 'revoke', revoked, out + '.stale', pluginId, archive.integrity)).toThrow(
-    'Expired catalog'
-  )
+}, 60000)
+
+it('appends multiple plugins in one catalog sequence and replays idempotently', async () => {
+  const first = fixture('export default { a: 1 }', '1.0.0')
+  const second = fixture('export default { b: 2 }', '1.1.0')
+  const result = cli(catalog.privateKey, 'append', '-', first.out, first.path, sha, second.path, sha)
+  expect(result.sequence).toBe(1)
+  const parsed = await verifyCatalog(readFileSync(first.out), key)
+  expect(parsed.releases.map((r) => r.version)).toEqual(['1.0.0', '1.1.0'])
+  expect(
+    cli(catalog.privateKey, 'append', first.out, first.out + '.retry', first.path, sha, second.path, sha).sequence
+  ).toBe(1)
+  expect(readFileSync(first.out + '.retry')).toEqual(readFileSync(first.out))
 }, 60000)
 
 it('replays an identical append but rejects other sources, signing keys or bytes for the same version', () => {

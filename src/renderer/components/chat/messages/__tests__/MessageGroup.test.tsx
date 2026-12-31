@@ -1826,24 +1826,16 @@ describe('MessageGroup', () => {
     expect(selectMessage).toHaveBeenCalledWith('msg-1', true)
   })
 
-  it('notifies parent layout when multi-model group style changes', () => {
-    mocks.settings.mockReturnValue({
-      multiModelMessageStyle: 'fold',
-      gridColumns: 2,
-      gridPopoverTrigger: 'click',
-      messageFont: 'system',
-      fontSize: 14,
-      messageStyle: 'plain',
-      showMessageOutline: false
-    })
+  it('keeps the chosen group layout when regenerated replies replace the originals', () => {
     const onMultiModelMessageStyleChange = vi.fn()
-    const updateMessageUiState = vi.fn()
-    mocks.messageListActions.mockReturnValue({
-      updateMessageUiState
-    })
-    const messages = [createMessage('msg-1', 0, 'fold'), createMessage('msg-2', 1, 'fold')]
+    mocks.messageListActions.mockReturnValue({ updateMessageUiState: updateCachedMessageUiState })
+    mocks.messageListUiSelectors.mockReturnValue({ getMessageUiState: getCachedMessageUiState })
+    const messages = [createMessage('msg-1', 0, 'horizontal'), createMessage('msg-2', 1, 'horizontal')]
+    const replacements = [createMessage('msg-3', 2, 'horizontal'), createMessage('msg-4', 3, 'horizontal')]
 
-    render(<MessageGroup messages={messages} onMultiModelMessageStyleChange={onMultiModelMessageStyleChange} />)
+    const first = render(
+      <MessageGroup messages={messages} onMultiModelMessageStyleChange={onMultiModelMessageStyleChange} />
+    )
 
     const lastMenuCall = mocks.MessageGroupMenuBar.mock.calls.at(-1) as unknown as [
       {
@@ -1852,12 +1844,19 @@ describe('MessageGroup', () => {
     ]
     const menuProps = lastMenuCall[0]
     act(() => {
-      menuProps.setMultiModelMessageStyle('horizontal')
+      menuProps.setMultiModelMessageStyle('fold')
     })
 
-    expect(onMultiModelMessageStyleChange).toHaveBeenCalledWith('horizontal')
-    expect(updateMessageUiState).toHaveBeenCalledWith('msg-1', { multiModelMessageStyle: 'horizontal' })
-    expect(updateMessageUiState).toHaveBeenCalledWith('msg-2', { multiModelMessageStyle: 'horizontal' })
+    expect(onMultiModelMessageStyleChange).toHaveBeenCalledWith('fold')
+    // Only the selected sibling is shown in a folded group, even after every reply has been replaced.
+    expect(first.container.querySelector('#message-msg-2')).toHaveClass('fold', 'selected')
+    first.rerender(<MessageGroup messages={[...messages, ...replacements]} />)
+    first.rerender(<MessageGroup messages={replacements} />)
+    expect(first.container.querySelector('#message-msg-4')).toHaveClass('fold', 'selected')
+    first.unmount()
+
+    const { container } = render(<MessageGroup messages={replacements} />)
+    expect(container.querySelector('#message-msg-4')).toHaveClass('fold', 'selected')
   })
 
   it('selects a newly added assistant sibling in fold layout', async () => {
@@ -1896,6 +1895,19 @@ describe('MessageGroup', () => {
       )
     })
     expect(updateMessageUiState).toHaveBeenCalledWith('msg-3', expect.objectContaining({ foldSelected: true }))
+  })
+
+  it('keeps the checked folded reply visible when another model joins during multi-select', () => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), multiModelMessageStyle: 'fold' })
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: ['first'] })
+    const first = { ...createMessage('first', 0, 'fold'), isActiveBranch: true }
+    const { container, rerender } = render(<MessageGroup messages={[first]} />)
+
+    rerender(<MessageGroup messages={[first, createMessage('second', 1, 'fold')]} />)
+
+    // Fold layout hides every sibling without .selected, including an already checked reply.
+    expect(container.querySelector('#message-first')).toHaveClass('fold', 'selected')
+    expect(container.querySelector('#message-second')).not.toHaveClass('selected')
   })
 
   it('follows the active branch message when a multi-model group keeps the same columns', async () => {

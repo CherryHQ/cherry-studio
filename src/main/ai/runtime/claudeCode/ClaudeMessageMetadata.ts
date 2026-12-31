@@ -72,7 +72,10 @@ export class ClaudeMessageMetadata {
   constructor(
     private readonly mcpToolMetadata: Record<string, McpToolDisplayMetadata> = {},
     private readonly localAgentProtocol?: 'claude',
-    private readonly refusalAttribution?: ClaudeRefusalAttribution
+    private readonly refusalAttribution?: ClaudeRefusalAttribution,
+    private readonly resolveGatewayToolDisplayInfo?: (
+      wireName: string
+    ) => { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string } | undefined
   ) {}
 
   private catalogChanged(batch: ClaudeObservation): boolean {
@@ -260,8 +263,9 @@ export class ClaudeMessageMetadata {
     const canonicalOutput =
       part.state === 'output-available' ? (this.fileToolResults.get(part.toolCallId) ?? output) : undefined
     const rawCanonical =
-      projectBuiltinToolCall(part.toolName, part.input, canonicalOutput) ??
-      projectClaudeToolCall(part.toolName, part.input, canonicalOutput)
+      projectBuiltinToolCall(part.toolName, part.input, canonicalOutput, {
+        resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
+      }) ?? projectClaudeToolCall(part.toolName, part.input, canonicalOutput)
     const canonicalTool = part.state === 'output-available' ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
     const metadata = this.buildToolProviderMetadata(state, canonicalTool)
     const title = this.getToolTitle(state)

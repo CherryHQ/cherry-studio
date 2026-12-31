@@ -164,7 +164,6 @@ export function isCatalogExpired(catalog: Catalog) {
 export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, key)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
-  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 

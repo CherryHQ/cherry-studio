@@ -1435,7 +1435,7 @@ export function GitHubPrInboxPage() {
           }`}>
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <PrStateIcon state={item.state} isDraft={item.isDraft} />
+              <PrStateIcon pr={item} />
               <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
               <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
             </div>
@@ -1788,7 +1788,7 @@ export function GitHubPrInboxPage() {
                       closeLabel={t('inbox.close_tab')}
                       onSelect={() => setActiveKey(tab.key)}
                       onClose={() => closePrTab(tab.key)}
-                      icon={<PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />}
+                      icon={<PrStateIcon pr={tabDetail ?? { state: 'OPEN', isDraft: false }} />}
                     />
                   )
                 })}

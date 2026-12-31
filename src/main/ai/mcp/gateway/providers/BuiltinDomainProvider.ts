@@ -24,6 +24,7 @@ import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayInstructionSection,
   GatewayToolDescriptor,
   SessionMcpCapabilityProvider
 } from '../types'
@@ -313,6 +314,18 @@ export class BuiltinDomainProvider implements SessionMcpCapabilityProvider {
     return descriptors
   }
 
+  async getInstructions(): Promise<readonly GatewayInstructionSection[] | undefined> {
+    const scope = await this.syncMountedDomains()
+    if (this.disposed || scope.size === 0) return undefined
+    const sections: GatewayInstructionSection[] = []
+    for (const serverId of [...scope.keys()].sort()) {
+      const domain = this.mounted.get(serverId)
+      const text = domain?.connection.client.getInstructions()?.trim()
+      if (domain && text) sections.push({ label: domain.serverId, text })
+    }
+    return sections.length > 0 ? sections : undefined
+  }
+
   async callTool(
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
@@ -339,7 +352,9 @@ export class BuiltinDomainProvider implements SessionMcpCapabilityProvider {
         }
       }
     }
-    return callInProcessTool(domain.connection.client, descriptor.rawToolName, args, ctx.signal)
+    return callInProcessTool(domain.connection.client, descriptor.rawToolName, args, ctx.signal, {
+      onProgress: ctx.onProgress
+    })
   }
 
   async dispose(): Promise<void> {

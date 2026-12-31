@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-dictation-speech-asset-preparation.md
+2026-12-29-dictation-speech-asset-preparation.md: 3f0aaeca292c259b883cf81d9d72bb319014a693
+2026-12-29-dictation-speech-asset-preparation.zh.md: 86a6773d09e73e45627be88f56ae614288e14a4c

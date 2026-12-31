@@ -1,17 +1,9 @@
-import {
-  ArrowLeft,
-  CircleDot,
-  CircleSlash,
-  ExternalLink,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed
-} from 'lucide-react'
+import { ArrowLeft, CircleDot, CircleSlash, ExternalLink } from 'lucide-react'
 
 import { Badge, ScrollArea, Skeleton } from '@cherrystudio/ui'
 
 import type { AccountIssueItem, AccountPullRequestItem } from '../server/rpcContract'
-import { formatRelativeTime, GitHubLabelBadge, MERGED_BADGE_CLASS, SmallAvatar } from './githubVisuals'
+import { formatRelativeTime, GitHubLabelBadge, PrStateBadge, SmallAvatar } from './githubVisuals'
 
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
@@ -67,28 +59,7 @@ export function PrDetailGhost({ seed, t }: { readonly seed: AccountPullRequestIt
             </span>
             <ExternalLink className="size-3 opacity-60" />
           </div>
-          <div className="flex items-center gap-1.5">
-            {seed.state === 'MERGED' ? (
-              <Badge variant="outline" className={`gap-1 text-[11px] ${MERGED_BADGE_CLASS}`}>
-                <GitMerge className="size-3" />
-                <span>{t('inbox.state_filter.MERGED')}</span>
-              </Badge>
-            ) : seed.state === 'CLOSED' ? (
-              <Badge
-                variant="outline"
-                className="gap-1 border-error-border bg-error-subtle text-[11px] text-error-subtle-foreground">
-                <GitPullRequestClosed className="size-3" />
-                <span>{t('inbox.state_filter.CLOSED')}</span>
-              </Badge>
-            ) : (
-              <Badge
-                variant="outline"
-                className="gap-1 border-success-border bg-success-subtle text-[11px] text-success-subtle-foreground">
-                <GitPullRequest className="size-3" />
-                <span>{seed.isDraft ? t('pr.state.draft') : t('inbox.state_filter.OPEN')}</span>
-              </Badge>
-            )}
-          </div>
+          <PrStateBadge pr={seed} t={t} />
         </div>
 
         <h2 className="mt-2 text-base font-semibold leading-snug text-foreground">{seed.title}</h2>
