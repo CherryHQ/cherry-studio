@@ -7,5 +7,6 @@ export function providerChatBaseUrl(provider: Provider): string | null {
     (provider.defaultChatEndpoint && endpointConfigs[provider.defaultChatEndpoint]?.baseUrl) ||
     Object.values(endpointConfigs)[0]?.baseUrl
   if (!baseUrl) return null
-  return baseUrl.startsWith('http') ? baseUrl : `https://${baseUrl}`
+  // Anchor on "://" so scheme-less hosts starting with "http" get https and schemes match case-insensitively.
+  return /^https?:\/\//i.test(baseUrl) ? baseUrl : `https://${baseUrl}`
 }

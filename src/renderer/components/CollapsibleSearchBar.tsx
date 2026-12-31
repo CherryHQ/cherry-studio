@@ -2,14 +2,14 @@ import { Search, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 
-import { Input, Tooltip } from '@cherrystudio/ui'
+import { Input } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
 
 interface CollapsibleSearchBarProps {
   onSearch: (text: string) => void
   value?: string
   placeholder?: string
-  tooltip?: string
+  label?: string
   clearLabel?: string
   icon?: React.ReactNode
   variant?: 'settings'
@@ -27,7 +27,7 @@ const CollapsibleSearchBar = ({
   onSearch,
   value,
   placeholder = i18n.t('common.search'),
-  tooltip = i18n.t('common.search'),
+  label = i18n.t('common.search'),
   clearLabel = i18n.t('common.clear'),
   icon = <Search size={14} color="var(--muted-foreground)" />,
   variant,
@@ -102,7 +102,7 @@ const CollapsibleSearchBar = ({
           <Input
             ref={inputRef}
             type="search"
-            aria-label={tooltip}
+            aria-label={label}
             placeholder={placeholder}
             value={searchText}
             tabIndex={searchVisible ? 0 : -1}
@@ -130,7 +130,7 @@ const CollapsibleSearchBar = ({
           />
           <button
             type="button"
-            aria-label={searchText ? clearLabel : tooltip}
+            aria-label={searchText ? clearLabel : label}
             tabIndex={searchVisible ? 0 : -1}
             className="absolute right-2 flex size-4 items-center justify-center text-muted-foreground hover:text-foreground"
             onMouseDown={(e) => e.preventDefault()}
@@ -142,7 +142,7 @@ const CollapsibleSearchBar = ({
       <motion.button
         ref={triggerRef}
         type="button"
-        aria-label={tooltip}
+        aria-label={label}
         aria-hidden={searchVisible}
         tabIndex={searchVisible ? -1 : 0}
         initial={false}
@@ -167,9 +167,7 @@ const CollapsibleSearchBar = ({
           pointerEvents: searchVisible ? 'none' : 'auto'
         }}
         onClick={() => setSearchVisible(true)}>
-        <Tooltip content={tooltip} delay={500}>
-          {icon}
-        </Tooltip>
+        {icon}
       </motion.button>
     </motion.div>
   )

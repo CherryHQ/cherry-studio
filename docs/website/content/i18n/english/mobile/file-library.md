@@ -4,7 +4,7 @@ icon: folder-open
 
 # File library and shared workspaces
 
-Open **Files** in the sidebar to manage imported attachments, generated files, and exported work. The library supports folders, conversation workspaces, and a 30-day trash.
+Open **More → Files** or tap the pinned **Files** tab to manage imported attachments, generated files, and exported work. The library supports folders, conversation workspaces, and a 30-day trash.
 
 ## Organize material in folders
 
@@ -16,11 +16,6 @@ Open **Files** in the sidebar to manage imported attachments, generated files, a
 Multi-select files for batch moves and check the destination. Library batch sharing uses originals; open file preview before converting HTML. See [sharing](sharing-and-export.md).
 
 A rename cannot conflict with another item in the same folder. Imports, moves, and restores may add a numbered suffix to resolve a collision; check the resulting name.
-
-<div data-mobile-gallery="pair">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/new-folder.webp"><img src="../../../assets/mobile/en/new-folder.webp" alt="Create a folder from the library directory view"></a><figcaption><p><strong>iPhone walkthrough</strong> · Create a folder from the library directory view</p></figcaption></figure>
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/file-library.webp"><img src="../../../assets/mobile/en/file-library.webp" alt="Browse the library by recent items or folders, filtered by type"></a><figcaption><p><strong>iPhone</strong> · Browse the library by recent items or folders, filtered by type</p></figcaption></figure>
-</div>
 
 ## Give a conversation a workspace
 

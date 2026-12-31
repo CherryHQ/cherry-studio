@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import type { CherryMessagePart } from '../../../../../src/shared/data/types/message'
 import type { CherryDataPartTypes } from '../../../../../src/shared/data/types/uiParts'
 
-type PersistedDataKind = Exclude<keyof CherryDataPartTypes, 'retry'>
+type PersistedDataKind = Exclude<keyof CherryDataPartTypes, 'retry' | 'runtime-status'>
 
 export const catalogueReport = [
   '## Catalogue review',
@@ -14,6 +14,7 @@ export const catalogueReport = [
 
 export function conversationParts(origin: string, attachment: string, forkSource: string) {
   const data = {
+    'prompt-progress': { type: 'data-prompt-progress', data: { percent: 100, etaMs: 0 } },
     'agent-plan': {
       type: 'data-agent-plan',
       data: { entries: [{ content: 'Review inventory', priority: 'medium', status: 'completed' }] }
@@ -31,12 +32,30 @@ export function conversationParts(origin: string, attachment: string, forkSource
       data: { status: 'done', phase: 'in-loop', preTokens: 60_000, postTokens: 19_000, foldedCount: 18 }
     },
     'conversation-reset': { type: 'data-conversation-reset', data: {} },
+    handoff: {
+      type: 'data-handoff',
+      data: {
+        mode: 'full',
+        fromAgent: { id: 'fixture-planner', name: 'Planner' },
+        toAgent: { id: 'fixture-reviewer', name: 'Reviewer' }
+      }
+    },
     'agent-session-fork': { type: 'data-agent-session-fork', data: { sourceSessionId: forkSource } },
     'agent-task-event': {
       type: 'data-agent-task-event',
       data: { event: 'notification', status: 'completed', taskId: 'fixture-task', title: 'Fixture background task' }
     },
     'knowledge-scope': { type: 'data-knowledge-scope', data: { baseIds: [] } },
+    'scheduled-run-report': {
+      type: 'data-scheduled-run-report',
+      data: {
+        taskId: 'fixture-task',
+        taskName: 'Fixture Digest',
+        runId: 'fixture-run',
+        firedAt: '2026-12-14T08:00:00.000Z',
+        report: 'Fixture scheduled run report summary.'
+      }
+    },
     clear: { type: 'data-clear', data: {} },
     code: {
       type: 'data-code',
@@ -202,7 +221,13 @@ export function conversationParts(origin: string, attachment: string, forkSource
     [data.compact, data['compaction-anchor']],
     [data['conversation-reset'], data['agent-session-fork']],
     [data['imported-status'], data.error],
-    [data['agent-task-event'], data['knowledge-scope'], data['agent-plan']]
+    [
+      data['agent-task-event'],
+      data['knowledge-scope'],
+      data['scheduled-run-report'],
+      data['agent-plan'],
+      data['prompt-progress']
+    ]
   ]
   return { history, clear: data.clear, code }
 }

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import { formatQuoteTokenPromptText } from '@renderer/components/composer/quoteToken'
+import { formatReplyTokenPromptText } from '@renderer/components/composer/replyToken'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
 import { type ComposerReplyDraft, composerReplyDraftService } from '@renderer/services/ComposerReplyDraftService'
@@ -23,6 +24,20 @@ export const createQuoteToken = (
   label,
   description: selectedText,
   promptText: formatQuoteTokenPromptText(selectedText)
+})
+
+export const createReplyToken = (
+  selectedText: string,
+  replyText: string,
+  label: string,
+  sourceMessageId?: string
+): ComposerDraftToken & { kind: 'reply'; promptText: string; description: string } => ({
+  ...(sourceMessageId && { sourceMessageId }),
+  id: `reply:${Date.now()}:${Math.random().toString(36).slice(2)}`,
+  kind: 'reply',
+  label,
+  description: selectedText,
+  promptText: formatReplyTokenPromptText(selectedText, replyText)
 })
 
 type QuoteInsertionActions = Pick<ComposerSurfaceActions, 'focus' | 'getDraft' | 'insertToken' | 'replaceDraft'>
@@ -49,13 +64,13 @@ export function useComposerQuoteInsertion<T extends QuoteInsertionActions>(
 
   const saveReply = useEffectEvent(({ selectedText, text, sourceMessageId }: ComposerReplyDraft) => {
     if (!layerActive || !canSaveReply) return false
-    const token = createQuoteToken(selectedText, t('selection.action.builtin.quote'), sourceMessageId)
+    const token = createReplyToken(selectedText, text, t('chat.message.reply'), sourceMessageId)
     const actions = actionsRef.current
     const draft = actions.getDraft()
     const prefix = draft.text ? draft.text + '\n\n' : ''
     const saved = actions.replaceDraft(
       {
-        text: `${prefix}${token.promptText}\n${text}`,
+        text: `${prefix}${token.promptText}`,
         tokens: [...draft.tokens, { ...token, index: draft.tokens.length, textOffset: prefix.length }]
       },
       { emitUpdate: true }

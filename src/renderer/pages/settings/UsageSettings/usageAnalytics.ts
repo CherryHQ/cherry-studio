@@ -3,6 +3,7 @@ import type {
   AiUsageRecordDailyCost,
   AiUsageRecordGroupFilter,
   AiUsageRecordGroupIdentity,
+  AiUsageRecordScope,
   AiUsageRecordStatsMetrics,
   AiUsageRecordStatsResponse,
   AiUsageRecordTimelineBucket
@@ -13,6 +14,7 @@ import { CURRENCY } from '@shared/data/types/model'
 import { DEFAULT_COST_CURRENCY, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 
 export const WINDOW_KEYS = ['30d', '90d', '365d'] as const
+export const SCOPE_KEYS = ['provider', 'local-agent'] as const
 export const GROUP_BY_KEYS = ['provider', 'model', 'apiKey', 'source'] as const
 export const METRIC_KEYS = ['tokens', 'requests', 'cost'] as const
 export const CHART_TYPE_KEYS = ['bar', 'line', 'pie'] as const
@@ -20,6 +22,7 @@ export const ROLLUP_KEYS = ['total', 'daily', 'weekly', 'monthly'] as const
 export const TOP_COUNT_KEYS = [5, 10, 20] as const
 
 export type WindowKey = (typeof WINDOW_KEYS)[number]
+export type UsageScopeKey = (typeof SCOPE_KEYS)[number]
 export type GroupByKey = (typeof GROUP_BY_KEYS)[number]
 export type UsageMetricKey = (typeof METRIC_KEYS)[number]
 export type UsageChartType = (typeof CHART_TYPE_KEYS)[number]
@@ -38,6 +41,7 @@ export const EMPTY_STATS_METRICS: AiUsageRecordStatsMetrics = {
   totalCacheWriteTokens: 0,
   recordCount: 0,
   requestCount: 0,
+  turnCount: 0,
   estimatedRequestCount: 0,
   unpricedRequestCount: 0
 }
@@ -59,6 +63,11 @@ export const WINDOW_LABEL_KEYS: Record<WindowKey, string> = {
   '365d': 'settings.usage.window.365d'
 }
 
+export const SCOPE_LABEL_KEYS: Record<UsageScopeKey, string> = {
+  provider: 'settings.usage.scope.provider',
+  'local-agent': 'settings.usage.scope.localAgent'
+}
+
 export const GROUP_BY_LABEL_KEYS: Record<GroupByKey, string> = {
   provider: 'settings.usage.groupBy.provider',
   model: 'settings.usage.groupBy.model',
@@ -70,6 +79,10 @@ export const METRIC_LABEL_KEYS: Record<UsageMetricKey, string> = {
   tokens: 'settings.usage.metric.tokens',
   requests: 'settings.usage.metric.requests',
   cost: 'settings.usage.metric.cost'
+}
+
+export function getUsageMetricLabelKey(metric: UsageMetricKey, scope: AiUsageRecordScope): string {
+  return metric === 'requests' && scope === 'local-agent' ? 'settings.usage.metric.turns' : METRIC_LABEL_KEYS[metric]
 }
 
 export const CHART_TYPE_LABEL_KEYS: Record<UsageChartType, string> = {
@@ -170,24 +183,12 @@ export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: tr
 }
 
 export function getMetricValue(
-  bucket: { totalTokens: number; totalCost: number; requestCount: number },
+  bucket: { totalTokens: number; totalCost: number; requestCount: number; turnCount?: number },
   metric: UsageMetricKey
 ): number {
-  if (metric === 'requests') return bucket.requestCount
+  if (metric === 'requests') return bucket.requestCount + (bucket.turnCount ?? 0)
   if (metric === 'cost') return bucket.totalCost
   return bucket.totalTokens
-}
-
-export function getGenerationTokensPerSecond(entry: {
-  outputTokens: number | null
-  timeFirstTokenMs: number | null
-  timeCompletionMs: number | null
-}): number | undefined {
-  if (!entry.outputTokens || !entry.timeCompletionMs) return undefined
-  const ttftMs = entry.timeFirstTokenMs
-  const generationMs =
-    ttftMs !== null && ttftMs < entry.timeCompletionMs ? entry.timeCompletionMs - ttftMs : entry.timeCompletionMs
-  return generationMs > 0 ? entry.outputTokens / (generationMs / 1000) : undefined
 }
 
 export function getLongestStreak(dateKeys: string[]): number {
@@ -280,7 +281,8 @@ export function buildChartSeries(
       {
         totalTokens: bucket.totalTokens,
         totalCost: getScopedCost(bucket, options.currency),
-        requestCount: bucket.requestCount
+        requestCount: bucket.requestCount,
+        turnCount: bucket.turnCount
       },
       options.metric
     )

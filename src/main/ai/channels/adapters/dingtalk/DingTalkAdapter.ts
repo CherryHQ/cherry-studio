@@ -13,9 +13,10 @@ import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 import { sanitizeFilename } from '@shared/utils/file'
 
 import {
+  CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
-  type ChannelStreamErrorOptions,
+  type ChannelRecovery,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -95,7 +96,7 @@ export class DingTalkAdapter extends ChannelAdapter {
   private readonly replies = new Map<string, ReplyContext>()
   private readonly downloads = new PQueue({ concurrency: 4 })
   private pending = 0
-  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private retirementTimer?: ReturnType<typeof setTimeout>
 
   constructor(config: ChannelAdapterConfig<'dingtalk'>) {
     super(config)
@@ -132,13 +133,15 @@ export class DingTalkAdapter extends ChannelAdapter {
     client.on('connectionState', (connected: boolean) => {
       if (!this.alive || this.client !== client) return
       if (connected) {
-        clearTimeout(this.reconnectTimer)
-        this.reconnectTimer = undefined
+        clearTimeout(this.retirementTimer)
+        this.retirementTimer = undefined
         this.markConnected()
       } else {
         this.markDisconnected(t('common.dingtalk_connection_lost'))
-        this.reconnectTimer ??= setTimeout(() => this.retire(t('common.dingtalk_connection_failed')), 5 * 60_000)
-        this.reconnectTimer.unref()
+        this.retirementTimer ??= setTimeout(() => {
+          this.retire(t('common.dingtalk_connection_failed'), 'restart')
+        }, 5 * 60_000)
+        this.retirementTimer.unref()
       }
     })
     client.on('connectionFailed', () => {
@@ -165,7 +168,7 @@ export class DingTalkAdapter extends ChannelAdapter {
             resolve()
           }
         }
-        const timer = setTimeout(failed, 30_000)
+        const timer = setTimeout(failed, CHANNEL_HANDSHAKE_TIMEOUT_MS)
         timer.unref()
         this.on('statusChange', changed)
         this.lifetime.signal.addEventListener('abort', failed, { once: true })
@@ -177,10 +180,10 @@ export class DingTalkAdapter extends ChannelAdapter {
     }
   }
 
-  private retire(reason?: string): void {
+  private retire(reason?: string, recovery?: ChannelRecovery): void {
     this.alive = false
-    clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = undefined
+    clearTimeout(this.retirementTimer)
+    this.retirementTimer = undefined
     this.stopConnectWatch?.()
     this.stopConnectWatch = undefined
     this.lifetime.abort()
@@ -190,7 +193,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     for (const context of this.replies.values()) this.closeContext(context)
     this.replies.clear()
     this.seen.clear()
-    this.markDisconnected(reason)
+    this.markDisconnected(reason, recovery)
   }
 
   protected async performDisconnect(): Promise<void> {
@@ -260,8 +263,7 @@ export class DingTalkAdapter extends ChannelAdapter {
     this.pending++
     ack()
     const signal = this.lifetime.signal
-    void this.downloads
-      .add(() => this.receive(chatId, message, signal), { signal })
+    void this.receive(chatId, message, signal)
       .catch(() => {
         if (!signal.aborted) this.log.warn('DingTalk inbound message failed')
       })
@@ -270,7 +272,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       })
   }
 
-  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+  private async prepareMessage(chatId: string, message: IncomingMessage, signal: AbortSignal) {
     const options = { replyToMessageId: message.msgId }
     let text = ''
     const images: ImageAttachment[] = []
@@ -354,8 +356,16 @@ export class DingTalkAdapter extends ChannelAdapter {
       if (!signal.aborted) await this.sendMessage(chatId, t('common.dingtalk_attachment_failed'), options)
       return
     }
+    return { text: text.trim(), images, files }
+  }
+
+  private async receive(chatId: string, message: IncomingMessage, signal: AbortSignal): Promise<void> {
+    using delivery = this.reserveInbound(chatId)
+    const prepared = await this.downloads.add(() => this.prepareMessage(chatId, message, signal), { signal })
+    if (!prepared) return
+    if (delivery.previous) await delivery.previous
     if (signal.aborted || !this.alive) return
-    text = text.trim()
+    const { text, images, files } = prepared
     const identity = {
       chatId,
       conversationId: chatId,
@@ -364,7 +374,7 @@ export class DingTalkAdapter extends ChannelAdapter {
       messageId: message.msgId
     }
     const command = /^\/(new|compact|help|whoami)(?:\s+(.*))?$/s.exec(text)
-    if (command && message.msgtype !== 'audio' && !media.length) {
+    if (command && message.msgtype !== 'audio' && !images.length && !files.length) {
       const context = this.replies.get(this.key(chatId, message.msgId))
       if (context) this.closeContext(context)
       this.emit('command', {
@@ -372,7 +382,7 @@ export class DingTalkAdapter extends ChannelAdapter {
         command: command[1] as 'new' | 'compact' | 'help' | 'whoami',
         args: command[2]
       })
-    } else if (text || media.length) this.emit('message', { ...identity, text, images, files })
+    } else if (text || images.length || files.length) this.emit('message', { ...identity, text, images, files })
   }
 
   private requireSend(chatId: string): void {
@@ -449,17 +459,16 @@ export class DingTalkAdapter extends ChannelAdapter {
     chatId: string,
     text: string,
     opts: SendMessageOptions | undefined,
-    error: boolean,
-    suppress = false
+    error: boolean
   ): Promise<boolean> {
     const context = this.replies.get(this.key(chatId, opts?.replyToMessageId))
-    if (!context) return suppress
+    if (!context) return false
     this.closeContext(context)
     await context.cardPromise
     await context.flusher?.waitForFlush()
     context.active = false
     context.expiresAt = Date.now() + 10 * 60_000
-    if (suppress || !this.alive) return true
+    if (!this.alive) return true
     if (context.cardState === 'uncertain') throw new Error(t('common.dingtalk_delivery_failed'))
     if (context.cardState !== 'delivered') return false
     await this.api.updateCard(context.cardId!, text, true, error)
@@ -480,13 +489,8 @@ export class DingTalkAdapter extends ChannelAdapter {
     return true
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
-    return this.finish(chatId, error, opts, true, options?.suppressDelivery)
+  override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
+    return this.finish(chatId, error, opts, true)
   }
 }
 

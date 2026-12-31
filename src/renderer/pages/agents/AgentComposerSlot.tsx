@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
@@ -8,13 +8,12 @@ import AgentComposer, {
   type AgentComposerLaunchOptions,
   MissingAgentHomeComposer
 } from '@renderer/components/composer/variants/AgentComposer'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
 
 import { ClaudeCodeDownloadStatus } from './ClaudeCodeDownloadStatus'
@@ -24,20 +23,16 @@ import { useClaudeCodeBinary } from './useClaudeCodeBinary'
 
 interface AgentComposerSlotProps {
   agentId?: string
-  activeAgent?: GetAgentResponse
-  activeModel?: Model
-  workspaceWarning?: string
+  agentType?: GetAgentResponse['type']
   isMultiSelectMode: boolean
-  session: AgentSessionEntity
   sessionId: string
   sendMessage: AgentChatRuntimeState['sendMessage']
   stop: AgentChatRuntimeState['stop']
   isStreaming: boolean
-  messages?: readonly CherryUIMessage[]
   sendDisabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   onCreateEmptySession?: () => void | Promise<unknown>
   composerContext: ComposerContextValue
   composerLaunchOptions?: AgentComposerLaunchOptions
@@ -46,21 +41,18 @@ interface AgentComposerSlotProps {
   cancelEditing: () => void
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
-  providerQuotaExhausted?: boolean
+  aboveControls?: ReactNode
+  belowControls?: ReactNode
 }
 
 function AgentComposerSlot({
   agentId,
-  activeAgent,
-  activeModel,
-  workspaceWarning,
+  agentType,
   isMultiSelectMode,
-  session,
   sessionId,
   sendMessage,
   stop,
   isStreaming,
-  messages,
   sendDisabled,
   onAgentChange,
   agentChanging,
@@ -73,10 +65,14 @@ function AgentComposerSlot({
   cancelEditing,
   resendEditedMessage,
   steerWhileBusy,
-  providerQuotaExhausted
+  aboveControls,
+  belowControls
 }: AgentComposerSlotProps) {
-  const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
-  const compactWhenSingleLine = useRightPanelPresentationMaximized()
+  const streamTopic = useAgentSessionStreamTopic(sessionId)
+  const binary = useClaudeCodeBinary(agentType === 'claude-code')
+  const maximized = useRightPanelPresentationMaximized()
+  const minimalHome = useIsMinimalHome()
+  const compactWhenSingleLine = maximized || minimalHome
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const { t } = useTranslation()
   const [queuedEdit, setQueuedEdit] = useState<{
@@ -166,27 +162,24 @@ function AgentComposerSlot({
       <AgentComposer
         agentId={agentId}
         sessionId={sessionId}
-        sessionOverride={session}
-        resolvedAgent={activeAgent}
-        resolvedModel={activeModel}
-        resolvedWorkspaceWarning={workspaceWarning ?? null}
         externalContextControls
         canChangeModel={!isEditing}
         onModelSelect={onModelSelect}
         sendMessage={isEditing ? (isQueuedEdit ? saveQueuedEdit : resendEditedMessage) : sendMessage}
         stop={stop}
         isStreaming={!isEditing && isStreaming}
-        messages={isEditing ? undefined : messages}
         sendDisabled={binary.blocked || sendDisabled || (isEditing && !isQueuedEdit && (isStreaming || editBusy))}
         onCreateEmptySession={isEditing ? undefined : onCreateEmptySession}
         compactWhenSingleLine={compactWhenSingleLine}
         previewInputFile={
           rightPaneActions?.canPreviewInputFileInRightPane ? rightPaneActions.previewInputFileInRightPane : undefined
         }
+        onLocateFileRange={rightPaneActions?.canOpenArtifactFile ? rightPaneActions.openArtifactFile : undefined}
         launchOptions={isEditing ? editLaunchOptions : composerLaunchOptions}
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
-        providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        aboveControls={isEditing ? undefined : aboveControls}
+        belowControls={isEditing ? undefined : belowControls}
       />
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />
@@ -206,7 +199,11 @@ function AgentComposerSlot({
       {!isMultiSelectMode && binary.blocked && (
         <ClaudeCodeDownloadStatus status={binary.status} onRetry={binary.retry} />
       )}
-      <ConversationComposerSlot composerContext={context} fallback={!isMultiSelectMode && renderComposer()} />
+      <ConversationComposerSlot
+        topicId={streamTopic}
+        composerContext={context}
+        fallback={!isMultiSelectMode && renderComposer()}
+      />
     </>
   )
 }

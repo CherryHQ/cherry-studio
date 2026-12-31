@@ -46,7 +46,7 @@ export function FileEditRecovery({
             const reopen = session.target !== 'retired' && !session.sealed ? getReopenAction?.(session) : undefined
             return (
               <div key={session.sessionId} role="alert" className="space-y-1">
-                <p className="break-all text-xs">{session.locator}</p>
+                <p className="text-xs break-all">{session.locator}</p>
                 <p className="text-sm">
                   {t(
                     session.target === 'retired'

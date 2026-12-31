@@ -11,21 +11,25 @@ import {
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { ConversationNotificationRuntime } from '@renderer/components/ConversationNotificationRuntime'
+import { DataApiSwrProvider } from '@renderer/components/DataApiSwrProvider'
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
-import { AppShell } from '@renderer/components/layout/AppShell'
 import { TabsProvider } from '@renderer/components/layout/TabsProvider'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
 import { McpInteractionHost } from '@renderer/components/McpInteractionHost'
+import { OnboardingGuideHost } from '@renderer/components/onboarding'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
 import { PopupHost } from '@renderer/components/PopupHost'
+import { QuitConfirmationHost } from '@renderer/components/QuitConfirmationHost'
+import { WorkspaceCreationTaskDock } from '@renderer/components/resourceCatalog/WorkspaceCreationTaskDock'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import ToastHost from '@renderer/components/ToastHost'
 import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
+import { useForegroundAnalytics } from '@renderer/hooks/useForegroundAnalytics'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
@@ -39,12 +43,15 @@ import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
+import { MainWindowShell } from './MainWindowShell'
+import { MAIN_WINDOW_ONBOARDING_GUIDES } from './onboarding/guides'
 import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 
 const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
 function MainContentReady(): null {
+  useForegroundAnalytics()
   useLayoutEffect(() => {
     const logo = document.getElementById('spinner')
     if (logo) {
@@ -147,19 +154,23 @@ export function MainWindowContent(): React.ReactElement {
             </Suspense>
           ) : (
             <>
-              <AppShell />
+              <McpInteractionHost>
+                <MainWindowShell />
+              </McpInteractionHost>
               <MainContentReady />
             </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
-          <McpInteractionHost />
           <PopupHost />
           <ToastHost />
+          <WorkspaceCreationTaskDock />
           <WindowFileEditRecovery />
           <DictationShortcutHost />
           <VoicePlaybackHost />
           {providerSetupStatus === 'pending' ? null : <PrivacyPolicyUpdateGate />}
+          <QuitConfirmationHost />
+          {providerSetupStatus === 'pending' ? null : <OnboardingGuideHost guides={MAIN_WINDOW_ONBOARDING_GUIDES} />}
         </MandatoryGateProvider>
       </SidebarShortcutRegistryProvider>
     </TabsProvider>
@@ -173,19 +184,21 @@ function MainApp(): React.ReactElement {
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render (e.g. reading preferences) falls back instead of white-screening.
     <ErrorBoundary fallbackComponent={MainWindowFatalFallback}>
-      <ThemeProvider>
-        <CodeStyleProvider>
-          <FileEditSessionProvider>
-            <CommandContextKeyProvider>
-              <CherryPluginUiHostProvider>
-                <CommandProvider>
-                  <MainWindowContent />
-                </CommandProvider>
-              </CherryPluginUiHostProvider>
-            </CommandContextKeyProvider>
-          </FileEditSessionProvider>
-        </CodeStyleProvider>
-      </ThemeProvider>
+      <DataApiSwrProvider>
+        <ThemeProvider>
+          <CodeStyleProvider>
+            <FileEditSessionProvider>
+              <CommandContextKeyProvider>
+                <CherryPluginUiHostProvider>
+                  <CommandProvider>
+                    <MainWindowContent />
+                  </CommandProvider>
+                </CherryPluginUiHostProvider>
+              </CommandContextKeyProvider>
+            </FileEditSessionProvider>
+          </CodeStyleProvider>
+        </ThemeProvider>
+      </DataApiSwrProvider>
     </ErrorBoundary>
   )
 }

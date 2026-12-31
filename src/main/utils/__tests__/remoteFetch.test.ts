@@ -25,7 +25,13 @@ vi.mock('node:dns/promises', () => ({
   lookup: lookupMock
 }))
 
-import { fetchRemoteBytes, fetchRemoteBytesWithUrl, fetchRemoteFile, fetchRemoteText } from '../remoteFetch'
+import {
+  fetchRemoteBytes,
+  fetchRemoteBytesWithUrl,
+  fetchRemoteDocument,
+  fetchRemoteFile,
+  fetchRemoteText
+} from '../remoteFetch'
 
 async function downloadPath() {
   const directory = await mkdtemp(join(tmpdir(), 'remote-fetch-'))
@@ -75,6 +81,19 @@ describe('fetchRemoteText', () => {
     lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
     MockMainPreferenceServiceUtils.resetMocks()
     MockMainPreferenceServiceUtils.setPreferenceValue('app.fetch.allow_private_network', false)
+  })
+
+  it.each([
+    ['text/plain', 'text'],
+    ['Text/Markdown; charset=UTF-8', 'text'],
+    ['application/json', 'text'],
+    ['application/xml', 'text'],
+    ['application/xhtml+xml', 'html'],
+    ['text/html', 'html'],
+    [undefined, 'html']
+  ])('selects the document parser from %s', async (contentType, inputKind) => {
+    mockHttpsResponse({ body: '<input>', headers: { 'content-type': contentType } })
+    expect(await fetchRemoteDocument('https://example.com/raw')).toEqual({ text: '<input>', inputKind })
   })
 
   it('preserves arbitrary binary bytes and response metadata', async () => {

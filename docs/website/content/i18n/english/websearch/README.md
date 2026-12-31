@@ -23,15 +23,15 @@ Click the 🌐 **globe** icon in the toolbar of the chat input box to turn on we
 
 ## Configured Service or the Model's Own Search
 
-Which route web search takes is decided by the **Prefer model-native web tools in chat** switch at the top of **Settings → Tools → Web Search**, which is **on by default**:
+Which route web search takes is decided by the **Prefer model-native web tools in chat** switch at the top of **Settings → Built-in Tools → Web Search**, which is **on by default**:
 
-* **Off**: clicking 🌐 uses the service configured in **Settings → Tools → Web Search** — initially the key-free Exa MCP.
+* **Off**: clicking 🌐 uses the service configured in **Settings → Built-in Tools → Web Search** — initially the key-free Exa MCP.
 * **On (default)**: if the model itself has **native search** (a small globe icon 🌐 next to the model name), the model handles web search on its own.
 
 {% hint style="info" %}
 This switch determines which route is used for **web search from the chat input box (🌐)**.
 
-**Agent conversations** (Claude Code, pi, pi durable) currently **always** use the search and URL fetch services you configure in **Settings → Tools → Web Search**, so they still consume the corresponding providers' quotas.
+**Agent conversations** (Claude Code, pi, pi durable) currently **always** use the search and URL fetch services you configure in **Settings → Built-in Tools → Web Search**, so they still consume the corresponding providers' quotas.
 
 There are two reasons. Agent sessions that forward model requests through the local gateway (pi, pi durable, and Claude Code on an API key) get no provider-side native web tool declarations from the gateway, and their runtimes have no path for injecting those tools. Subscription-backed Claude Code sessions do not go through the gateway at all: their native `WebSearch` / `WebFetch` tools are disabled for that runtime separately.
 {% endhint %}
@@ -51,7 +51,7 @@ A few models can search the web even without the globe icon, depending on the pr
 
 ## Configure Services in Settings
 
-Open **Settings → Tools → Web Search**. Under **Providers**, select **Configure** in the row you want to change, then use the dropdown to choose a provider. The app saves separate defaults for keyword search and reading web pages:
+Open **Settings → Built-in Tools → Web Search**. Under **Providers**, select **Configure** in the row you want to change, then use the dropdown to choose a provider. The app saves separate defaults for keyword search and reading web pages:
 
 | Section | Purpose |
 | ------------- | --------------------- |
@@ -69,7 +69,7 @@ The following services are built in, in two types — **API** and **MCP**:
 | **Bocha** | API | Search | Chinese search API for AI use cases, with real-time web and structured results |
 | **Exa** | API | Search | Neural search designed for AI apps, good at semantic retrieval |
 | **Zhipu** | API | Search | Zhipu GLM Web Search, for web search and real-time information |
-| **Querit** | API | Search | Web retrieval service for AI applications |
+| **Querit** | API | Search · URL fetch | Web retrieval and page-content service for AI applications |
 | **SearXNG** | API | Search | Free, self-hostable metasearch engine |
 | **Firecrawl** | API | Search | Web scraping and search; can convert results to Markdown |
 | **Jina** | API | Search · URL fetch | Jina Reader; also the **default URL fetch provider** |

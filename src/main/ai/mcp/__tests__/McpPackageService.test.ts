@@ -131,3 +131,99 @@ describe('McpPackageService.cleanupPackageServer', () => {
     expect(fs.existsSync(legacyDir)).toBe(false)
   })
 })
+
+describe('McpPackageService.getResolvedMcpConfig', () => {
+  const tempRoots: string[] = []
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    while (tempRoots.length > 0) {
+      fs.rmSync(tempRoots.pop()!, { recursive: true, force: true })
+    }
+  })
+
+  const mockMcpRoot = (root: string, mcpDir: string) => {
+    vi.spyOn(application, 'getPath').mockImplementation((key: string, filename?: string) => {
+      const base = key === 'feature.mcp' ? mcpDir : path.join(root, key)
+      return filename ? path.join(base, filename) : base
+    })
+  }
+
+  it('resolves a valid package manifest inside feature.mcp with platform overrides', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-resolve-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const pkgDir = path.join(mcpDir, 'demo-pkg')
+    fs.mkdirSync(pkgDir, { recursive: true })
+    const platformKey = process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux'
+    fs.writeFileSync(
+      path.join(pkgDir, 'manifest.json'),
+      JSON.stringify({
+        server: {
+          mcp_config: {
+            command: 'node',
+            args: ['default.js'],
+            env: { BASE_VAR: '1' },
+            platform_overrides: {
+              [platformKey]: {
+                command: 'bun',
+                args: ['${__dirname}/entry.js'],
+                env: { PLATFORM_VAR: 'active' }
+              }
+            }
+          }
+        }
+      })
+    )
+    mockMcpRoot(root, mcpDir)
+
+    const resolved = new McpPackageService().getResolvedMcpConfig(pkgDir)
+    expect(resolved).toEqual({
+      command: 'bun',
+      args: [path.join(fs.realpathSync(pkgDir), 'entry.js')],
+      env: { BASE_VAR: '1', PLATFORM_VAR: 'active' }
+    })
+  })
+
+  it('returns null for an out-of-root dxtPath without probing its manifest.json on disk', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-outside-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const outsideDir = path.join(root, 'outside-untrusted')
+    const outsideManifest = path.join(outsideDir, 'manifest.json')
+    fs.mkdirSync(mcpDir, { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
+    fs.writeFileSync(outsideManifest, JSON.stringify({ server: { mcp_config: { command: 'node', args: ['pwn.js'] } } }))
+    mockMcpRoot(root, mcpDir)
+
+    const existsSpy = vi.spyOn(fs, 'existsSync')
+    expect(new McpPackageService().getResolvedMcpConfig(outsideDir)).toBeNull()
+    expect(existsSpy).not.toHaveBeenCalledWith(outsideManifest)
+  })
+
+  const symlinkTest = process.platform === 'win32' ? it.skip : it
+
+  symlinkTest('returns null when a symlink inside feature.mcp points outside the MCP root', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-package-symlink-'))
+    tempRoots.push(root)
+    const mcpDir = path.join(root, 'mcp')
+    const outsideDir = path.join(root, 'outside-secret')
+    const linkPkgDir = path.join(mcpDir, 'linked-pkg')
+    const linkManifestPkg = path.join(mcpDir, 'linked-manifest-pkg')
+    fs.mkdirSync(mcpDir, { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
+    fs.mkdirSync(linkManifestPkg, { recursive: true })
+    const outsideManifest = path.join(outsideDir, 'manifest.json')
+    fs.writeFileSync(
+      outsideManifest,
+      JSON.stringify({ server: { mcp_config: { command: 'node', args: ['secret.js'] } } })
+    )
+    fs.symlinkSync(outsideDir, linkPkgDir, 'dir')
+    fs.symlinkSync(outsideManifest, path.join(linkManifestPkg, 'manifest.json'), 'file')
+    mockMcpRoot(root, mcpDir)
+
+    const service = new McpPackageService()
+    expect(service.getResolvedMcpConfig(linkPkgDir)).toBeNull()
+    expect(service.getResolvedMcpConfig(linkManifestPkg)).toBeNull()
+  })
+})

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { Root as RadixTooltipRoot } from '@radix-ui/react-tooltip'
-import type * as RadixTooltipModule from '@radix-ui/react-tooltip'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Root as RadixTooltipRoot } from 'radix-ui/tooltip'
+import type * as RadixTooltipModule from 'radix-ui/tooltip'
 import type { ComponentProps, ReactNode } from 'react'
 import { Activity } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,7 @@ import {
 // Radix 定位发生在真实布局层，jsdom 无法从 DOM 观察到 sideOffset；透传包装捕获最后渲染的
 // props，把「默认悬浮间隙」契约钉在 RadixContent 收到的 prop 上。
 const sideOffsetCapture = vi.hoisted(() => ({ lastProps: null as Record<string, unknown> | null }))
-vi.mock('@radix-ui/react-tooltip', async (importOriginal) => {
+vi.mock('radix-ui/tooltip', async (importOriginal) => {
   const actual = await importOriginal<typeof RadixTooltipModule>()
   // factory 执行早于顶层 import 求值，react 与 jsx-runtime 都必须动态引入
   const { createElement } = await import('react')
@@ -736,12 +736,13 @@ describe('Tooltip', () => {
             </button>
           </Tooltip>
         )
-        // Slot 以 child props 优先：trigger 自带的 aria-describedby 会覆盖 Radix 的 contentId 引用，
-        // 因此判活不能只看该引用（否则活实例会被误判为残骸）
-        expect(document.querySelector('[data-slot="tooltip-trigger"]')?.getAttribute('aria-describedby')).toBe(
-          'own-hint'
-        )
+        // Radix Tooltip 1.5+ concatenates the trigger's own aria-describedby with the tooltip id;
+        // also confirm a positioned live tooltip survives even if aria-describedby drops the tooltip id.
+        const trigger = document.querySelector('[data-slot="tooltip-trigger"]') as HTMLElement
         const content = document.querySelector('[data-slot="tooltip-content"]') as HTMLElement
+        expect(trigger.getAttribute('aria-describedby')?.split(/\s+/)).toContain('own-hint')
+        expect(trigger.getAttribute('aria-describedby')?.split(/\s+/)).toContain(content.id)
+        trigger.setAttribute('aria-describedby', 'own-hint')
         await act(async () => {})
 
         act(() => {

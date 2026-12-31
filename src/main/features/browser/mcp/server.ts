@@ -30,8 +30,8 @@ export class BrowserServer {
 
   createServer(): McpServer {
     const server = new McpServer({ name: '@cherry/browser', version: '0.1.0' })
-    for (const { name, description, inputSchema } of toolDefinitions) {
-      server.registerTool(name, { description, inputSchema }, (args, context) =>
+    for (const { name, title, description, inputSchema } of toolDefinitions) {
+      server.registerTool(name, { title, description, inputSchema }, (args, context) =>
         this.callTool(name, args, context.mcpReq.signal)
       )
     }

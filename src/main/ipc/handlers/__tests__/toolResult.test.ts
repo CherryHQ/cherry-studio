@@ -109,3 +109,20 @@ describe('tool-result image preview', () => {
     await expect(preview()).resolves.toBeNull()
   })
 })
+
+describe('tool-result shell command classification', () => {
+  it('classifies commands via tree-sitter for valid senders and returns nulls when senderId is missing', async () => {
+    const input = {
+      commands: [
+        { command: 'cd /repo && git status', dialect: 'bash' as const },
+        { command: 'pnpm lint && git status', dialect: 'bash' as const }
+      ]
+    }
+    await expect(toolResultHandlers['tool_result.classify_shell_commands'](input, { senderId: null })).resolves.toEqual(
+      [null, null]
+    )
+    await expect(toolResultHandlers['tool_result.classify_shell_commands'](input, { senderId: 'w1' })).resolves.toEqual(
+      [{ program: 'git', detail: 'status' }, null]
+    )
+  })
+})

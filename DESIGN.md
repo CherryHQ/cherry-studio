@@ -171,6 +171,11 @@ containers use larger ones, and `rounded-full` is limited to pills, avatars, and
 - Icon-only controls require an accessible label and a tooltip when their meaning is not obvious.
 - Dangerous row actions need not remain permanently red; the destructive decision must be clear at confirmation.
 
+### Closing tabs
+
+Individually closable tabs must support middle-click to close, even when inactive.
+Use the standard close action, including any unsaved-changes confirmation.
+
 ### Utility icon states
 
 Neutral toolbar and row-level icon actions use this hierarchy:

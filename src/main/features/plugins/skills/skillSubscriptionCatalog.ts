@@ -13,6 +13,7 @@ import type {
 import { buildGithubSkillResult } from '@shared/utils/skillMarketplace'
 import { normalizeSubscriptionUrl, skillInstallIdentity } from '@shared/utils/skillSubscription'
 
+import { isClaudeMarketplaceJson, parseClaudeMarketplaceJson } from './claudeMarketplaceParser'
 import { readGithubSkillCatalog, resolveGithubSkillSourceUrl } from './skillRemoteSource'
 
 const MAX_FEED_BYTES = 16 * 1024 * 1024
@@ -93,6 +94,19 @@ export async function readSkillSubscription(
   if (new URL(source.url).hostname === 'github.com') {
     const catalog = await readGithubSkillCatalog(source.url)
     signal.throwIfAborted()
+    if ('marketplace' in catalog && catalog.marketplace) {
+      const parsed = parseClaudeMarketplaceJson(catalog.marketplace.data, {
+        sourceId: source.id,
+        baseUrl: catalog.marketplace.baseUrl,
+        baseRepo: catalog.marketplace.baseRepo
+      })
+      return {
+        source: { ...source, kind: 'github', name: parsed.name || catalog.name },
+        fetchedAt: Date.now(),
+        skipped: parsed.skipped,
+        items: parsed.items
+      }
+    }
     return {
       source: { ...source, kind: 'github', name: catalog.name },
       fetchedAt: Date.now(),
@@ -124,7 +138,17 @@ export async function readSkillSubscription(
     const json = page.body.trimStart().startsWith('{')
     if (kind && kind !== (json ? 'json' : 'rss')) throw new Error('Subscription format changed between pages')
     if (json) {
-      const feed = jsonFeedSchema.parse(JSON.parse(page.body))
+      const parsedJson: unknown = JSON.parse(page.body)
+      if (!kind && isClaudeMarketplaceJson(parsedJson)) {
+        const parsed = parseClaudeMarketplaceJson(parsedJson, { sourceId: source.id, baseUrl: page.url })
+        return {
+          source: { ...source, name: parsed.name || source.name, kind: 'json' },
+          items: parsed.items,
+          fetchedAt: Date.now(),
+          skipped: parsed.skipped
+        }
+      }
+      const feed = jsonFeedSchema.parse(parsedJson)
       kind = 'json'
       sourceName ||= feed.title
       entries = feed.items

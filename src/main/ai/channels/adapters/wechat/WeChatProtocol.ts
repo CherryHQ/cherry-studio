@@ -192,6 +192,7 @@ const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const CDN_BASE_URL = 'https://novac2c.cdn.weixin.qq.com/c2c'
 const CHANNEL_VERSION = '1.0.0'
 const QR_POLL_INTERVAL_MS = 2_000
+const CDN_TRANSFER_TIMEOUT_MS = 60_000
 const MAX_CONTEXT_TOKENS = 1000
 
 // --------------- AES-128-ECB helpers ---------------
@@ -207,14 +208,18 @@ function aesEcbEncrypt(data: Buffer, key: Buffer): Buffer {
 }
 
 /**
- * Resolve the 16-byte AES key from an image_item.
- * Priority: image_item.aeskey (hex) > image_item.media.aes_key (base64)
+ * Resolve the 16-byte AES key from a media item.
+ * Priority: item.aeskey (32-char hex) > item.media.aes_key (base64, with hex re-decode for files)
  */
-function resolveImageAesKey(item: ImageItem): Buffer | null {
-  if (item.aeskey) {
-    return Buffer.from(item.aeskey, 'hex')
+function resolveAesKey(item: { aeskey?: string; media?: CDNMedia }): Buffer | null {
+  const hexKey = typeof item.aeskey === 'string' ? item.aeskey.trim() : ''
+  if (hexKey) {
+    if (/^[0-9a-fA-F]{32}$/.test(hexKey)) {
+      return Buffer.from(hexKey, 'hex')
+    }
+    logger.warn('Ignoring invalid hex aeskey', { length: hexKey.length })
   }
-  if (item.media?.aes_key) {
+  if (typeof item.media?.aes_key === 'string' && item.media.aes_key) {
     return parseAesKey(item.media.aes_key)
   }
   return null
@@ -222,18 +227,32 @@ function resolveImageAesKey(item: ImageItem): Buffer | null {
 
 // --------------- CDN download ---------------
 
-function resolveCdnDownloadUrl(media?: CDNMedia): string | null {
-  const fullUrl = media?.full_url?.trim()
-  if (fullUrl) {
-    try {
-      const url = new URL(fullUrl)
-      if (url.protocol === 'https:' && url.hostname.endsWith('.cdn.weixin.qq.com')) return url.toString()
-      logger.warn('Ignoring an untrusted WeChat CDN URL', { hostname: url.hostname })
-    } catch {
-      logger.warn('Ignoring an invalid WeChat CDN URL')
+function parseTrustedCdnUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl)
+    const host = url.hostname.toLowerCase()
+    if (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      (host === 'cdn.weixin.qq.com' || host.endsWith('.cdn.weixin.qq.com'))
+    ) {
+      return url.toString()
     }
+    logger.warn('Ignoring an untrusted WeChat CDN URL', { hostname: url.hostname })
+  } catch {
+    logger.warn('Ignoring an invalid WeChat CDN URL')
   }
-  if (!media?.encrypt_query_param) return null
+  return null
+}
+
+function resolveCdnDownloadUrl(media?: CDNMedia): string | null {
+  const fullUrl = typeof media?.full_url === 'string' ? media.full_url.trim() : ''
+  if (fullUrl) {
+    const trustedUrl = parseTrustedCdnUrl(fullUrl)
+    if (trustedUrl) return trustedUrl
+  }
+  if (typeof media?.encrypt_query_param !== 'string' || !media.encrypt_query_param) return null
   return `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(media.encrypt_query_param)}`
 }
 
@@ -241,15 +260,20 @@ async function cdnDownloadImage(item: ImageItem): Promise<Buffer | null> {
   const url = resolveCdnDownloadUrl(item.media)
   if (!url) return null
 
-  const aesKey = resolveImageAesKey(item)
+  const aesKey = resolveAesKey(item)
   if (!aesKey) {
     logger.warn('Image item has CDN media but no AES key')
     return null
   }
 
-  const response = await net.fetch(url, { method: 'GET' })
+  const response = await net.fetch(url, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
+  })
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     return null
   }
 
@@ -281,33 +305,24 @@ function parseAesKey(aesKeyBase64: string): Buffer | null {
   return null
 }
 
-/**
- * Resolve the 16-byte AES key from a file_item.
- * Priority: file_item.aeskey (hex) > file_item.media.aes_key (base64, with hex re-decode for files)
- */
-function resolveFileAesKey(item: DownloadableFileItem): Buffer | null {
-  if (item.aeskey) {
-    return Buffer.from(item.aeskey, 'hex')
-  }
-  if (item.media?.aes_key) {
-    return parseAesKey(item.media.aes_key)
-  }
-  return null
-}
-
 async function cdnDownloadFile(item: DownloadableFileItem): Promise<Buffer | null> {
   const url = resolveCdnDownloadUrl(item.media)
   if (!url) return null
 
-  const aesKey = resolveFileAesKey(item)
+  const aesKey = resolveAesKey(item)
   if (!aesKey) {
     logger.warn('File item has CDN media but no AES key')
     return null
   }
 
-  const response = await net.fetch(url, { method: 'GET' })
+  const response = await net.fetch(url, {
+    method: 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
+  })
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     return null
   }
 
@@ -368,34 +383,41 @@ async function cdnUploadMedia(
   )
   const resp = GetUploadUrlRespSchema.parse(raw)
   const uploadFullUrl = resp.upload_full_url?.trim()
-  const uploadParam = resp.upload_param
-  if (!uploadFullUrl && !uploadParam) {
-    logger.error('getuploadurl response missing both upload_full_url and upload_param')
+  const trustedUploadFullUrl = uploadFullUrl ? parseTrustedCdnUrl(uploadFullUrl) : null
+  const uploadParam = resp.upload_param?.trim()
+  if (!trustedUploadFullUrl && !uploadParam) {
+    logger.error('getuploadurl response missing a trusted upload_full_url and upload_param')
     return null
   }
 
   // Step 2: upload（官方优先直接 POST upload_full_url，否则回退用 upload_param 拼接）
-  const uploadUrl = uploadFullUrl
-    ? uploadFullUrl
+  const uploadUrl = trustedUploadFullUrl
+    ? trustedUploadFullUrl
     : `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(uploadParam!)}&filekey=${encodeURIComponent(filekey)}`
   const uploadResp = await net.fetch(uploadUrl, {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/octet-stream' },
-    body: new Uint8Array(ciphertext)
+    body: new Uint8Array(ciphertext),
+    signal: AbortSignal.timeout(CDN_TRANSFER_TIMEOUT_MS)
   })
 
-  if (!uploadResp.ok) {
-    logger.error('CDN upload failed', { status: uploadResp.status })
-    return null
-  }
+  try {
+    if (!uploadResp.ok) {
+      logger.error('CDN upload failed', { status: uploadResp.status })
+      return null
+    }
 
-  const downloadEncryptedQueryParam = uploadResp.headers.get('x-encrypted-param')
-  if (!downloadEncryptedQueryParam) {
-    logger.error('CDN upload response missing x-encrypted-param header')
-    return null
-  }
+    const downloadEncryptedQueryParam = uploadResp.headers.get('x-encrypted-param')
+    if (!downloadEncryptedQueryParam) {
+      logger.error('CDN upload response missing x-encrypted-param header')
+      return null
+    }
 
-  return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+    return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+  } finally {
+    await uploadResp.body?.cancel().catch(() => {})
+  }
 }
 
 // --------------- API helpers ---------------
@@ -483,9 +505,14 @@ async function apiFetch(
   return parseJsonResponse(response, endpoint)
 }
 
-async function apiGet(baseUrlOrigin: string, urlPath: string, headers: Record<string, string> = {}): Promise<unknown> {
+async function apiGet(
+  baseUrlOrigin: string,
+  urlPath: string,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal
+): Promise<unknown> {
   const url = `${baseUrlOrigin}${urlPath}`
-  const response = await net.fetch(url, { method: 'GET', headers })
+  const response = await net.fetch(url, { method: 'GET', headers, ...(signal ? { signal } : {}) })
   return parseJsonResponse(response, urlPath)
 }
 
@@ -561,19 +588,30 @@ async function apiSendTyping(
   await apiFetch(baseUrl, '/ilink/bot/sendtyping', body, token, uin, 15_000)
 }
 
-async function apiNotifyLifecycle(baseUrl: string, token: string, uin: string, event: 'start' | 'stop'): Promise<void> {
-  await apiFetch(baseUrl, `/ilink/bot/msg/notify${event}`, { base_info: buildBaseInfo() }, token, uin, 15_000)
+async function apiNotifyLifecycle(
+  baseUrl: string,
+  token: string,
+  uin: string,
+  event: 'start' | 'stop',
+  signal?: AbortSignal
+): Promise<void> {
+  await apiFetch(baseUrl, `/ilink/bot/msg/notify${event}`, { base_info: buildBaseInfo() }, token, uin, 15_000, signal)
 }
 
-async function fetchQrCode(baseUrl: string): Promise<QrCodeResponse> {
-  const raw = await apiGet(baseUrl, '/ilink/bot/get_bot_qrcode?bot_type=3')
+async function fetchQrCode(baseUrl: string, signal?: AbortSignal): Promise<QrCodeResponse> {
+  const raw = await apiGet(baseUrl, '/ilink/bot/get_bot_qrcode?bot_type=3', {}, signal)
   return QrCodeResponseSchema.parse(raw)
 }
 
-async function pollQrStatus(baseUrl: string, qrcode: string): Promise<QrStatusResponse> {
-  const raw = await apiGet(baseUrl, `/ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`, {
-    'iLink-App-ClientVersion': '1'
-  })
+async function pollQrStatus(baseUrl: string, qrcode: string, signal?: AbortSignal): Promise<QrStatusResponse> {
+  const raw = await apiGet(
+    baseUrl,
+    `/ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`,
+    {
+      'iLink-App-ClientVersion': '1'
+    },
+    signal
+  )
   return QrStatusResponseSchema.parse(raw)
 }
 
@@ -641,8 +679,15 @@ interface LoginOptions {
 const MAX_QR_RETRIES = 3
 
 async function loginFlow(options: LoginOptions): Promise<Credentials> {
+  if (options.signal?.aborted) {
+    throw new Error('Login cancelled')
+  }
+
   if (!options.force) {
     const existing = await loadCredentials(options.tokenPath)
+    if (options.signal?.aborted) {
+      throw new Error('Login cancelled')
+    }
     if (existing) return existing
   }
 
@@ -653,7 +698,10 @@ async function loginFlow(options: LoginOptions): Promise<Credentials> {
       throw new Error('Login cancelled')
     }
 
-    const qr = await fetchQrCode(options.baseUrl)
+    const qr = await fetchQrCode(options.baseUrl, options.signal)
+    if (options.signal?.aborted) {
+      throw new Error('Login cancelled')
+    }
     options.onQrUrl?.(qr.qrcode_img_content)
     logger.info('QR code generated, waiting for scan', { attempt: qrRetries + 1, maxAttempts: MAX_QR_RETRIES })
 
@@ -664,7 +712,10 @@ async function loginFlow(options: LoginOptions): Promise<Credentials> {
         throw new Error('Login cancelled')
       }
 
-      const status = await pollQrStatus(options.baseUrl, qr.qrcode)
+      const status = await pollQrStatus(options.baseUrl, qr.qrcode, options.signal)
+      if (options.signal?.aborted) {
+        throw new Error('Login cancelled')
+      }
 
       if (status.status !== lastStatus) {
         if (status.status === 'scaned') {
@@ -694,7 +745,7 @@ async function loginFlow(options: LoginOptions): Promise<Credentials> {
 
       if (status.status === 'expired') break
 
-      await delay(QR_POLL_INTERVAL_MS)
+      await delay(QR_POLL_INTERVAL_MS, undefined, { signal: options.signal })
     }
 
     qrRetries++
@@ -731,7 +782,7 @@ export class WeixinBot {
   private credentials?: Credentials
   private cursor = ''
   private stopped = false
-  private currentPollController: AbortController | null = null
+  private runAbort: AbortController | null = null
   private loginAbort: AbortController | null = null
   private runPromise: Promise<void> | null = null
 
@@ -752,18 +803,33 @@ export class WeixinBot {
   }
 
   async login(options: { force?: boolean; signal?: AbortSignal } = {}): Promise<Credentials> {
+    if (options.signal?.aborted) {
+      throw new Error('Login cancelled')
+    }
+
     const previousToken = this.credentials?.token
     // Use provided signal or create an internal one that stop() can cancel
-    this.loginAbort = new AbortController()
-    const signal = options.signal ? AbortSignal.any([options.signal, this.loginAbort.signal]) : this.loginAbort.signal
-    const credentials = await loginFlow({
-      baseUrl: this.baseUrl,
-      tokenPath: this.tokenPath!,
-      force: options.force,
-      signal,
-      onQrUrl: this.onQrUrlCallback
-    })
-    this.loginAbort = null
+    const loginAbort = new AbortController()
+    this.loginAbort = loginAbort
+    const signal = options.signal ? AbortSignal.any([options.signal, loginAbort.signal]) : loginAbort.signal
+    let credentials: Credentials
+    try {
+      credentials = await loginFlow({
+        baseUrl: this.baseUrl,
+        tokenPath: this.tokenPath!,
+        force: options.force,
+        signal,
+        onQrUrl: this.onQrUrlCallback
+      })
+    } finally {
+      if (this.loginAbort === loginAbort) {
+        this.loginAbort = null
+      }
+    }
+
+    if (signal.aborted) {
+      throw new Error('Login cancelled')
+    }
 
     this.credentials = credentials
     this.baseUrl = normalizeBaseUrl(credentials.baseUrl)
@@ -899,56 +965,73 @@ export class WeixinBot {
     )
   }
 
-  async run(): Promise<void> {
+  async run(options: { signal?: AbortSignal } = {}): Promise<void> {
     if (this.runPromise) return this.runPromise
+    if (options.signal?.aborted) return
 
     this.stopped = false
-    this.runPromise = this.runLoop()
+    const runAbort = new AbortController()
+    this.runAbort = runAbort
+    const signal = options.signal ? AbortSignal.any([options.signal, runAbort.signal]) : runAbort.signal
+    this.runPromise = this.runLoop(signal)
 
     try {
       await this.runPromise
     } finally {
       this.runPromise = null
-      this.currentPollController = null
+      if (this.runAbort === runAbort) {
+        this.runAbort = null
+      }
     }
   }
 
   stop(): void {
+    const wasStopped = this.stopped
     this.stopped = true
-    this.currentPollController?.abort()
+    this.runAbort?.abort()
     this.loginAbort?.abort()
-    void this.notifyStop()
+    if (!wasStopped) {
+      void this.notifyStop()
+    }
   }
 
-  private async runLoop(): Promise<void> {
-    const credentials = await this.ensureCredentials()
+  private async runLoop(signal: AbortSignal): Promise<void> {
+    let credentials: Credentials
     try {
-      await apiNotifyLifecycle(this.baseUrl, credentials.token, this.uin, 'start')
+      credentials = await this.ensureCredentials(signal)
     } catch (error) {
-      logger.warn('Failed to notify WeChat that the bot started', {
-        error: error instanceof Error ? error.message : String(error)
-      })
+      if (this.stopped || signal.aborted) return
+      throw error
     }
+    if (this.stopped || signal.aborted) return
+
+    try {
+      await apiNotifyLifecycle(this.baseUrl, credentials.token, this.uin, 'start', signal)
+    } catch (error) {
+      if (!this.stopped && !signal.aborted) {
+        logger.warn('Failed to notify WeChat that the bot started', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    if (this.stopped || signal.aborted) return
+
     logger.info('Long-poll loop started')
     let retryDelayMs = 1_000
 
-    while (!this.stopped) {
+    while (!this.stopped && !signal.aborted) {
       try {
-        const credentials = await this.ensureCredentials()
-        this.currentPollController = new AbortController()
-        const updates = await getUpdates(
-          this.baseUrl,
-          credentials.token,
-          this.uin,
-          this.cursor,
-          this.currentPollController.signal
-        )
+        const credentials = await this.ensureCredentials(signal)
+        if (this.stopped || signal.aborted) break
 
-        this.currentPollController = null
+        const updates = await getUpdates(this.baseUrl, credentials.token, this.uin, this.cursor, signal)
+        if (this.stopped || signal.aborted) break
+
         this.cursor = updates.get_updates_buf || this.cursor
         retryDelayMs = 1_000
 
         for (const raw of updates.msgs ?? []) {
+          if (this.stopped || signal.aborted) break
           this.rememberContext(raw)
           const incoming = this.toIncomingMessage(raw)
           if (incoming) {
@@ -956,9 +1039,7 @@ export class WeixinBot {
           }
         }
       } catch (error) {
-        this.currentPollController = null
-
-        if (this.stopped && isAbortError(error)) break
+        if (this.stopped || signal.aborted) break
 
         if (isSessionExpired(error)) {
           logger.info('Session expired, re-authenticating')
@@ -968,17 +1049,25 @@ export class WeixinBot {
 
           try {
             await clearCredentials(this.tokenPath!)
-            await this.login({ force: true })
+            if (this.stopped || signal.aborted) break
+            await this.login({ force: true, signal })
             retryDelayMs = 1_000
             continue
           } catch (loginError) {
+            if (this.stopped || signal.aborted) break
             this.reportError(loginError)
           }
         } else {
           this.reportError(error)
         }
 
-        await delay(retryDelayMs)
+        if (this.stopped || signal.aborted) break
+
+        try {
+          await delay(retryDelayMs, undefined, { signal })
+        } catch {
+          if (this.stopped || signal.aborted) break
+        }
         retryDelayMs = Math.min(retryDelayMs * 2, 10_000)
       }
     }
@@ -986,7 +1075,7 @@ export class WeixinBot {
     logger.info('Long-poll loop stopped')
   }
 
-  private async ensureCredentials(): Promise<Credentials> {
+  private async ensureCredentials(signal?: AbortSignal): Promise<Credentials> {
     if (this.credentials) return this.credentials
 
     const stored = await loadCredentials(this.tokenPath!)
@@ -996,7 +1085,7 @@ export class WeixinBot {
       return stored
     }
 
-    return this.login()
+    return this.login({ signal })
   }
 
   private async sendText(userId: string, text: string, contextToken: string): Promise<void> {
@@ -1250,10 +1339,6 @@ function detectImageMime(data: Buffer): string {
   if (data[0] === 0x47 && data[1] === 0x49) return 'image/gif'
   if (data[0] === 0x52 && data[1] === 0x49) return 'image/webp'
   return 'image/jpeg'
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 }
 
 function isSessionExpired(error: unknown): boolean {

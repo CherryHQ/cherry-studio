@@ -45,8 +45,8 @@ bottom of this document — read them.
    `src/shared/ai/agentRuntimeCapabilities.ts`. This single entry drives all
    generic renderer behavior — the runtime selector option, the
    permission-mode choices, whether the edit dialog shows model tiers / Soul /
-   MCP / skills, the create-dialog defaults, builtin slash commands, the model
-   picker filter, the transport tag, and the builtin-tools catalog:
+   MCP / skills, the create-dialog defaults, builtin slash commands, and the model
+   picker filter:
 
    - `permissionModes` — only modes the runtime actually honors. Don't list
      `plan` if the runtime has no plan mode.
@@ -62,12 +62,14 @@ bottom of this document — read them.
    - `transport` — a unique tag stamped on every tool part by your stream
      adapter (`providerMetadata.cherry.transport`); the renderer uses it to
      route tool parts to the right card renderer.
-   - `builtinTools(platform?)` — the edit-dialog catalog, filtered for the supplied
-     platform. Omit the platform when resolving tool identities in historical messages.
-     If the runtime ships its own
+   - Runtime-native edit-dialog tools come from `src/shared/ai/agentNativeTools.ts`,
+     filtered for the supplied platform. Omit the platform when resolving tool
+     identities in historical messages. If the runtime ships its own
      tool set, define the descriptors in one shared module (pattern:
      `src/shared/ai/piBuiltinTools.ts`) carrying name, category, **and**
-     approval default, and derive everything else from it.
+     approval default, and derive everything else from it. Cherry built-in plugin
+     tools are listed separately in `src/shared/ai/builtinPluginTools.ts` and shared
+     across runtimes.
 
 3. **Add i18n keys** for the runtime option label (`labelKey`) and
    `agent.tools.builtin.<id>.*` entries for each builtin tool. Add the canonical English
@@ -247,6 +249,10 @@ These are the choices nothing enforces:
   regression to guard against. See
   [pi driver resource boundary](./agent-session-runtime.md#pi-driver-resource-boundary)
   for the concrete enforcement pattern.
+- **Bind the MCP call in Main.** Adapt the [host gate](./tool-approval.md#live-tool-access)
+  to the SDK's permission protocol. A new adapter needs a reviewed import edge in
+  `scripts/lint/restricted-syntax.mjs`. Exercise `tests/helpers/mcpApprovalCases.ts`
+  and count actual dispatches after denial, cancellation and revocation.
 - **Permission posture matches the shared policy.** Claude Code and Pi Durable use
   `auto` with the same [command policy](./tool-approval.md#shell-command-policy).
   A runtime must evaluate the whole invocation before starting any command, preserve forced

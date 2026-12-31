@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Dialog, DialogContent, Dropzone, DropzoneEmptyState, ScrollArea } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -285,10 +286,10 @@ export function ImportSkillDialog({ open, onOpenChange }: Props) {
             className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-border-subtle bg-transparent p-8 text-center whitespace-normal shadow-none transition-colors hover:border-border-strong hover:bg-accent disabled:pointer-events-none disabled:opacity-60">
             <DropzoneEmptyState>
               <Import size={26} strokeWidth={1.2} className="mb-3 text-foreground-tertiary" />
-              <p className="mb-1 w-full text-xs whitespace-normal text-wrap break-words text-muted-foreground">
+              <p className="mb-1 w-full text-xs text-wrap break-words whitespace-normal text-muted-foreground">
                 {t('library.import_skill_dialog.local.drop_hint')}
               </p>
-              <p className="w-full text-xs whitespace-normal text-wrap break-words text-muted-foreground">
+              <p className="w-full text-xs text-wrap break-words whitespace-normal text-muted-foreground">
                 {t('library.import_skill_dialog.local.formats')}
               </p>
             </DropzoneEmptyState>
@@ -340,9 +341,9 @@ function ImportResultList({ items }: { items: ImportItem[] }) {
             <div key={item.id} className="flex min-w-0 items-start gap-2 px-3 py-2 text-xs">
               <ImportItemStatusIcon status={item.status} />
               <div className="min-w-0 flex-1">
-                <div className="truncate text-foreground" title={displayName}>
-                  {displayName}
-                </div>
+                <OverflowTitle title={displayName}>
+                  <div className="truncate text-foreground">{displayName}</div>
+                </OverflowTitle>
                 {item.status !== 'success' ? (
                   <div
                     className="mt-0.5 min-w-0 [overflow-wrap:anywhere] break-words whitespace-normal text-foreground-tertiary"

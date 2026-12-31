@@ -17,18 +17,17 @@ import { useProviderById } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
+import { getPermissionModeCards } from '@renderer/utils/agent'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
-import { DEFAULT_AGENT_CREATE_AVATAR } from '@shared/ai/agentCreateCommand'
 import {
-  DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-  DEFAULT_HEARTBEAT_ENABLED,
-  DEFAULT_HEARTBEAT_TIMEOUT_MINUTES
-} from '@shared/ai/agentHeartbeat'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import { DEFAULT_ASSISTANT_CREATE_AVATAR } from '@shared/ai/assistantCreateDto'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
+import { pickRandomCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import {
   resourceDialogCloseButtonClassName,
@@ -70,6 +69,7 @@ type ResourceCreateWizardProps = {
   isSubmitting?: boolean
   /** Seeds the name field when the caller already knows it (e.g. the picker's search query). */
   initialName?: string
+  initialModelId?: UniqueModelId
   initialValues?: Partial<Pick<ResourceCreateWizardFormValues, 'name' | 'description' | 'avatar' | 'prompt'>>
 }
 
@@ -78,24 +78,29 @@ type WizardView = 'entry' | 'steps' | 'working' | 'result'
 
 const AUTO_CREATE_TIMEOUT_MS = 60_000
 
-/** The avatar a brand-new resource starts with — exported so callers can preview what they'd create. */
+/** The avatar a brand-new resource starts with; each call gives an Agent a new random Cherry IP avatar. */
 export function getResourceCreateDefaultAvatar(kind: ResourceCreateWizardKind) {
-  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : DEFAULT_AGENT_CREATE_AVATAR
+  return kind === 'assistant' ? DEFAULT_ASSISTANT_CREATE_AVATAR : pickRandomCherryIpAvatar()
 }
 
 function getDefaultValues(
   kind: ResourceCreateWizardKind,
+  defaultAvatar: string,
   initialName = '',
   initialValues: ResourceCreateWizardProps['initialValues'] = {}
 ): ResourceCreateWizardFormValues {
   const agentType = kind === 'agent' ? 'pi-durable' : 'claude-code'
   return {
-    avatar: getResourceCreateDefaultAvatar(kind),
+    avatar: defaultAvatar,
     avatarImage: null,
     name: initialName,
     description: '',
     agentType,
-    permissionMode: AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
+    localProviderId: null,
+    localPresetId: undefined,
+    localBrowserControl: undefined,
+    permissionMode:
+      kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
     prompt: '',
     knowledgeBaseIds: [],
@@ -107,9 +112,6 @@ function getDefaultValues(
     languageMode: 'inherit',
     languageCustom: '',
     claudeCodeNativePromptEnabled: true,
-    heartbeatEnabled: DEFAULT_HEARTBEAT_ENABLED,
-    heartbeatInterval: DEFAULT_HEARTBEAT_INTERVAL_MINUTES,
-    heartbeatTimeoutMinutes: DEFAULT_HEARTBEAT_TIMEOUT_MINUTES,
     envVarsText: '',
     ...initialValues
   }
@@ -134,8 +136,7 @@ function applyAutoConfigDraft(
     knowledgeBaseIds: draft.knowledgeBaseIds,
     mcpServerIds: draft.mcpServerIds,
     skillIds: draft.skillIds,
-    enableWebSearch: draft.enableWebSearch,
-    ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {})
+    enableWebSearch: draft.enableWebSearch
   }
 }
 
@@ -162,15 +163,19 @@ function EntryFooter({
 }) {
   const { t } = useTranslation()
   const { ready: catalogsReady, generate, installFeaturedMcpServers } = useResourceAutoConfigure(kind)
-  const [name, modelId] = useWatch({ control: form.control, name: ['name', 'modelId'] })
+  const [name, modelId, agentType, localProviderId] = useWatch({
+    control: form.control,
+    name: ['name', 'modelId', 'agentType', 'localProviderId']
+  })
   const busy = isSubmitting || form.formState.isSubmitting || imagePending
   const rootError = form.formState.errors.root?.message
-  const canAuto = (name?.trim().length ?? 0) > 0 && Boolean(modelId) && catalogsReady
+  const hasRuntimeTarget = kind === 'agent' && agentType === 'local' ? Boolean(localProviderId) : Boolean(modelId)
+  const canAuto = (name?.trim().length ?? 0) > 0 && hasRuntimeTarget && catalogsReady
 
   return (
-    <div className="flex shrink-0 items-center justify-end gap-2 px-6 pb-5">
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-5 pb-5">
       {rootError ? (
-        <span role="alert" className="mr-auto text-destructive text-xs">
+        <span role="alert" className="mr-auto text-xs text-destructive">
           {rootError}
         </span>
       ) : null}
@@ -220,17 +225,21 @@ function WizardFooter({
   onCreate: () => void
 }) {
   const { t } = useTranslation()
-  const [name, modelId, channels] = useWatch({ control: form.control, name: ['name', 'modelId', 'channels'] })
+  const [name, modelId, agentType, localProviderId, channels] = useWatch({
+    control: form.control,
+    name: ['name', 'modelId', 'agentType', 'localProviderId', 'channels']
+  })
   const submitting = isSubmitting || form.formState.isSubmitting
   const rootError = form.formState.errors.root?.message
-  const basicValid = (name?.trim().length ?? 0) > 0 && Boolean(modelId)
+  const basicValid =
+    (name?.trim().length ?? 0) > 0 && (agentType === 'local' ? Boolean(localProviderId) : Boolean(modelId))
   // A channel the main process would reject fails the whole create, so it blocks here instead.
   const channelsValid = channels.every((channel) => toAgentChannelDraft(channel, channels) !== null)
   const canProceed = (stepIndex !== 0 || basicValid) && (stepId !== 'channels' || channelsValid)
 
   return (
-    <div className="flex shrink-0 items-center justify-end gap-2 border-border-subtle border-t px-6 py-3">
-      {rootError ? <span className="mr-auto text-destructive text-xs">{rootError}</span> : null}
+    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border-subtle px-5 py-3">
+      {rootError ? <span className="mr-auto text-xs text-destructive">{rootError}</span> : null}
       <Button type="button" variant="ghost" disabled={submitting} className="text-muted-foreground" onClick={onCancel}>
         {t('common.cancel')}
       </Button>
@@ -271,7 +280,7 @@ function WizardFooter({
  * caller's `onStartConversation`.
  *
  * In the steps, Assistants go basic → System Prompt → knowledge; Agents go basic → tools → skills →
- * knowledge → MCP → channels → advanced (System Prompt, language, heartbeat, env vars), each shown only when
+ * knowledge → MCP → channels → advanced (System Prompt, language, env vars), each shown only when
  * the runtime supports it. A left rail tracks step progress
  * (completed and current steps keep their numbers); the right pane swaps the active
  * step's form as the footer drives navigation. One form collects every field
@@ -291,28 +300,67 @@ export function ResourceCreateWizard({
   modelFilter,
   isSubmitting = false,
   initialName,
+  initialModelId,
   initialValues
 }: ResourceCreateWizardProps) {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
+  // Picked once per open so the preview and the created resource agree across re-renders.
+  const [defaultAvatar, setDefaultAvatar] = useState(() => getResourceCreateDefaultAvatar(kind))
   const form = useForm<ResourceCreateWizardFormValues>({
-    defaultValues: getDefaultValues(kind, initialName, initialValues)
+    defaultValues: getDefaultValues(kind, defaultAvatar, initialName, initialValues)
   })
   const agentType = form.watch('agentType')
+  const localPresetId = form.watch('localPresetId')
+  const permissionMode = useWatch({ control: form.control, name: 'permissionMode' })
+
+  // Switching runtime engines rewrites the permission select to a mode the new engine offers, which loses the mode the
+  // user had already chosen for the engine they came from: an OpenCode round trip turned Full Access into Smart
+  // Approval (#31211). Remember each engine's own choice and put it back when the user returns to that engine. One
+  // effect handles both sides of the switch so a rewrite that lands with the switch cannot be recorded as the choice of
+  // the engine the user just left.
+  const permissionModeByEngine = useRef(new Map<string, ResourceCreateWizardFormValues['permissionMode']>())
+  const previousAgentType = useRef(agentType)
+  const permissionModeBeforeSwitch = useRef(permissionMode)
+
+  useEffect(() => {
+    const previous = previousAgentType.current
+    if (previous === agentType) {
+      permissionModeBeforeSwitch.current = permissionMode
+      if (!permissionMode) return
+      if (!getPermissionModeCards(agentType).some((card) => card.mode === permissionMode)) return
+      permissionModeByEngine.current.set(agentType, permissionMode)
+      return
+    }
+
+    const leaving = permissionModeBeforeSwitch.current
+    if (leaving && getPermissionModeCards(previous).some((card) => card.mode === leaving))
+      permissionModeByEngine.current.set(previous, leaving)
+    previousAgentType.current = agentType
+    const remembered = permissionModeByEngine.current.get(agentType)
+    if (remembered && remembered !== form.getValues('permissionMode')) {
+      form.setValue('permissionMode', remembered, { shouldDirty: true })
+      permissionModeBeforeSwitch.current = remembered
+      return
+    }
+    permissionModeBeforeSwitch.current = permissionMode
+  }, [agentType, permissionMode, form])
   const agentModelFilter = useAgentModelFilter(kind === 'agent' ? agentType : undefined)
   const activeModelFilter = kind === 'agent' ? agentModelFilter : modelFilter
   const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
   const { models: availableModels } = useModels({ enabled: true }, { fetchEnabled: open })
   const { defaultModel, isDefaultModelLoading } = useDefaultModel({ enabled: open })
+  const preferredModel = initialModelId ? availableModels.find((model) => model.id === initialModelId) : defaultModel
+  const { provider: preferredProvider } = useProviderById(open ? preferredModel?.providerId : undefined)
   const { provider: defaultModelProvider } = useProviderById(open ? defaultModel?.providerId : undefined)
   const selectableDefaultModelId =
     open &&
-    defaultModel?.isEnabled &&
-    availableModels.some((model) => model.id === defaultModel.id) &&
-    defaultModelProvider?.isEnabled &&
-    (!activeModelFilter || activeModelFilter(defaultModel, defaultModelProvider)) &&
-    isModelSelectable(defaultModel)
-      ? defaultModel.id
+    preferredModel?.isEnabled &&
+    availableModels.some((model) => model.id === preferredModel.id) &&
+    preferredProvider?.isEnabled &&
+    (!activeModelFilter || activeModelFilter(preferredModel, preferredProvider)) &&
+    isModelSelectable(preferredModel)
+      ? preferredModel.id
       : null
   const autoSelectedDefaultModelIdRef = useRef<UniqueModelId | null>(null)
   const [stepIndex, setStepIndex] = useState(0)
@@ -355,17 +403,20 @@ export function ResourceCreateWizard({
     const mcp = { id: 'mcp' as const, label: t('library.config.agent.section.tools.tab.mcp') }
     const channels = { id: 'channels' as const, label: t('settings.channels.title') }
     const advanced = { id: 'advanced' as const, label: t('library.config.dialogs.edit.advanced_tab') }
-    const caps = AGENT_RUNTIME_CAPABILITIES[agentType]
+    const baseCaps = AGENT_RUNTIME_CAPABILITIES[agentType]
+    const localCaps =
+      agentType === 'local' ? resolveEffectiveLocalRuntimeCapabilities({ presetId: localPresetId }) : undefined
+    const supportsSessionMcp = localCaps?.supportsSessionMcp ?? true
     return [
       basic,
-      tools,
-      ...(caps.skills ? [capability] : []),
-      ...(caps.knowledgeBases ? [knowledge] : []),
-      ...(caps.mcp ? [mcp] : []),
+      ...(supportsSessionMcp ? [tools] : []),
+      ...(baseCaps.skills && supportsSessionMcp ? [capability] : []),
+      ...(baseCaps.knowledgeBases && supportsSessionMcp ? [knowledge] : []),
+      ...(baseCaps.mcp && supportsSessionMcp ? [mcp] : []),
       channels,
       advanced
     ]
-  }, [agentType, kind, t])
+  }, [agentType, kind, localPresetId, t])
 
   useEffect(() => {
     setStepIndex((index) => Math.min(index, steps.length - 1))
@@ -376,7 +427,9 @@ export function ResourceCreateWizard({
   // user is already filling in — the shared wizard has five callers and a comment would not hold them.
   const resetForOpen = useEffectEvent(() => {
     autoSelectedDefaultModelIdRef.current = null
-    form.reset(getDefaultValues(kind, initialName, initialValues))
+    const avatar = getResourceCreateDefaultAvatar(kind)
+    setDefaultAvatar(avatar)
+    form.reset(getDefaultValues(kind, avatar, initialName, initialValues))
     form.clearErrors()
     setMcpInstallPending(false)
     setStepIndex(0)
@@ -406,7 +459,7 @@ export function ResourceCreateWizard({
   // empty field, and retract only a value that this effect auto-selected if it
   // later falls outside the active model filter.
   useEffect(() => {
-    if (!open) {
+    if (!open || agentType === 'local') {
       autoSelectedDefaultModelIdRef.current = null
       return
     }
@@ -455,8 +508,9 @@ export function ResourceCreateWizard({
   const goNext = () => {
     if (mcpInstallDraft.current.pending > 0) return
     if (stepIndex === 0) {
-      const { name, modelId } = form.getValues()
-      if (!(name.trim().length > 0 && modelId)) return
+      const { name, modelId, agentType: currentType, localProviderId } = form.getValues()
+      const valid = name.trim().length > 0 && (currentType === 'local' ? Boolean(localProviderId) : Boolean(modelId))
+      if (!valid) return
     }
     setStepIndex((index) => Math.min(index + 1, steps.length - 1))
   }
@@ -508,7 +562,8 @@ export function ResourceCreateWizard({
 
   /** Resolves whether the resource was created; on success the dialog moves to the result page. */
   const submitValues = async (values: ResourceCreateWizardFormValues, generated = false): Promise<boolean> => {
-    if (!values.modelId) return false
+    const isLocal = values.agentType === 'local'
+    if (isLocal ? !values.localProviderId : !values.modelId) return false
     form.clearErrors('root')
     const channels = values.channels.map((channel) => toAgentChannelDraft(channel, values.channels))
     if (channels.some((channel) => channel === null)) {
@@ -522,13 +577,22 @@ export function ResourceCreateWizard({
       agentType: values.agentType,
       permissionMode: values.permissionMode,
       name: values.name.trim(),
-      modelId: values.modelId,
+      modelId: isLocal ? null : values.modelId,
+      ...(isLocal && values.localProviderId
+        ? {
+            localRuntime: {
+              providerId: values.localProviderId,
+              ...(values.localPresetId ? { presetId: values.localPresetId } : {}),
+              enabled: true
+            }
+          }
+        : {}),
       description: values.description.trim(),
       prompt: values.prompt.trim(),
       knowledgeBaseIds: values.knowledgeBaseIds,
       skillIds: values.skillIds,
       mcpServerIds: values.mcpServerIds,
-      enableWebSearch: values.enableWebSearch,
+      enableWebSearch: isLocal ? false : values.enableWebSearch,
       disabledTools: values.disabledTools,
       channels: channels.filter((channel) => channel !== null),
       agentSettings: {
@@ -537,9 +601,6 @@ export function ResourceCreateWizard({
         ...(values.agentType === 'claude-code' && !values.claudeCodeNativePromptEnabled
           ? { claudeCodeNativePromptEnabled: false }
           : {}),
-        heartbeatEnabled: values.heartbeatEnabled,
-        heartbeatInterval: values.heartbeatInterval,
-        heartbeatTimeoutMinutes: values.heartbeatTimeoutMinutes,
         envVarsText: values.envVarsText
       }
     }
@@ -548,7 +609,11 @@ export function ResourceCreateWizard({
       const image = values.avatarImage
       const saved = image && (kind === 'agent' || (await saveAssistantAvatar(id, image.data)))
       const avatarSrc = saved ? image.previewUrl : undefined
-      setCreated({ id, values: payload, generated, avatarSrc })
+      // The binding inherits browser control on save. Keep the selected mode for the tools and skills summary.
+      const resultValues = payload.localRuntime
+        ? { ...payload, localRuntime: { ...payload.localRuntime, browserControl: values.localBrowserControl } }
+        : payload
+      setCreated({ id, values: resultValues, generated, avatarSrc })
       setView('result')
       return true
     } catch (error) {
@@ -574,8 +639,12 @@ export function ResourceCreateWizard({
 
   const handleAutoCreate = async ({ generate, installFeaturedMcpServers }: AutoConfigure) => {
     const values = form.getValues()
-    if (!values.modelId || !values.name.trim()) return
-    if (!defaultModel && !isDefaultModelLoading) {
+    const isLocal = kind === 'agent' && values.agentType === 'local'
+    if ((isLocal ? !values.localProviderId : !values.modelId) || !values.name.trim()) return
+    if (
+      (!defaultModel || !defaultModel.isEnabled || defaultModelProvider?.isEnabled === false) &&
+      !isDefaultModelLoading
+    ) {
       form.setError('root', { message: t('library.config.prompt.no_default_model') })
       return
     }
@@ -597,6 +666,14 @@ export function ResourceCreateWizard({
         cancelled,
         generate({
           agentType: values.agentType,
+          ...(isLocal
+            ? {
+                localRuntime: {
+                  presetId: values.localPresetId,
+                  browserControl: values.localBrowserControl
+                }
+              }
+            : {}),
           purpose: values.description,
           name: values.name,
           signal,
@@ -637,7 +714,7 @@ export function ResourceCreateWizard({
       await form.handleSubmit(async (current) => {
         const merged = {
           ...current,
-          ...applyAutoConfigDraft(current, generated, current.avatar !== form.formState.defaultValues?.avatar)
+          ...applyAutoConfigDraft(current, generated, form.getFieldState('avatar').isTouched)
         }
         // Featured MCP servers install before the resource is created, so a failed install creates no resource;
         // servers installed before the failure stay installed for reuse.
@@ -693,7 +770,7 @@ export function ResourceCreateWizard({
           size="xl"
           className={cn(
             // Narrows with the window instead of filling a small one edge to edge.
-            'flex flex-col gap-0 p-0',
+            'flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0',
             view === 'entry' ? 'sm:max-w-[min(560px,85vw)]' : 'sm:max-w-[min(720px,85vw)]',
             view === 'steps' && 'h-[min(600px,76vh)]',
             resourceDialogCloseButtonClassName
@@ -710,12 +787,12 @@ export function ResourceCreateWizard({
             <form onSubmit={(event) => event.preventDefault()} className="flex min-h-0 flex-1 flex-col overflow-hidden">
               {view === 'entry' ? (
                 <>
-                  <div className="px-6 pt-6 pb-5">
+                  <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
                     <AutoCreateEntry
                       kind={kind}
                       form={form}
                       portalContainer={dialogContentElement}
-                      fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                      fallbackAvatar={defaultAvatar}
                       modelFilter={activeModelFilter}
                       includeAgentOnlyModels={kind === 'agent'}
                       disabled={submitting}
@@ -753,7 +830,7 @@ export function ResourceCreateWizard({
                 <>
                   <div className="flex min-h-0 flex-1">
                     {/* Step rail */}
-                    <ol className="w-48 shrink-0 space-y-1 border-border border-r-[0.5px] bg-background-subtle p-3">
+                    <ol className="w-44 shrink-0 space-y-1 overflow-y-auto border-r-[0.5px] border-border-subtle bg-background-subtle p-2">
                       {steps.map((step, index) => {
                         const active = index === stepIndex
                         const done = index < stepIndex
@@ -763,7 +840,7 @@ export function ResourceCreateWizard({
                               icon={
                                 <span
                                   className={cn(
-                                    'flex size-5 shrink-0 items-center justify-center rounded-full font-medium text-[11px]',
+                                    'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium',
                                     active
                                       ? 'bg-foreground text-background'
                                       : done
@@ -787,7 +864,7 @@ export function ResourceCreateWizard({
 
                     {/* Active step */}
                     <ScrollArea
-                      contentProps={{ className: cn('px-6 py-5', currentStep.id === 'system-prompt' && 'h-full') }}
+                      contentProps={{ className: cn('px-5 py-4', currentStep.id === 'system-prompt' && 'h-full') }}
                       className="min-w-0 flex-1">
                       {currentStep.id === 'basic' ? (
                         <BasicInfoStep
@@ -795,7 +872,7 @@ export function ResourceCreateWizard({
                           onImagePendingChange={setImagePending}
                           form={form}
                           portalContainer={dialogContentElement}
-                          fallbackAvatar={getResourceCreateDefaultAvatar(kind)}
+                          fallbackAvatar={defaultAvatar}
                           modelFilter={activeModelFilter}
                           showAgentFields={kind === 'agent'}
                           onSettingsNavigate={closeBeforeAction}

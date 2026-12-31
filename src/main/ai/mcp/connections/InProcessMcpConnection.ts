@@ -1,7 +1,7 @@
 import { InMemoryTransport } from '@modelcontextprotocol/client'
+import type { McpRequestContext, McpServerFactory } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 
-import type { BuiltinMcpEndpoint } from '../servers/factory'
 import { ClientMcpConnection } from './ClientMcpConnection'
 import type { McpConnection, McpConnectionEvents } from './McpConnection'
 
@@ -12,12 +12,17 @@ export async function createInProcessMcpConnection({
   connectTimeoutMs
 }: {
   appVersion: string
-  endpoint: BuiltinMcpEndpoint
+  endpoint: {
+    createServer(
+      context: McpRequestContext,
+      pending: ClientMcpConnection['getPendingRequest']
+    ): ReturnType<McpServerFactory>
+    close(): Promise<void>
+  }
   events: McpConnectionEvents
   connectTimeoutMs: number
 }): Promise<McpConnection> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-  const handle = serveStdio(() => endpoint.createServer(), { transport: serverTransport, legacy: 'reject' })
   const connection = new ClientMcpConnection(
     { name: 'Cherry Studio', version: appVersion },
     {
@@ -34,6 +39,10 @@ export async function createInProcessMcpConnection({
     events
   )
 
+  const handle = serveStdio((context) => endpoint.createServer(context, (id) => connection.getPendingRequest(id)), {
+    transport: serverTransport,
+    legacy: 'reject'
+  })
   try {
     await connection.connect(clientTransport, { timeout: connectTimeoutMs })
     if (connection.era !== 'modern') {

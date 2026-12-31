@@ -1,12 +1,12 @@
 import { lazy, type ReactElement, Suspense, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { SelectorContentProps, SelectorMountStrategy } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import {
   ResourceCreateWizard,
   type ResourceCreateWizardValues
 } from '@renderer/components/resourceCatalog/dialogs/create'
-import type { SelectorShellMountStrategy, SelectorShellProps } from '@renderer/components/SelectorShell'
 import { useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useGroups } from '@renderer/hooks/useGroups'
 import { usePins } from '@renderer/hooks/usePins'
@@ -43,10 +43,10 @@ type SharedProps = {
   onOpenChange?: (open: boolean) => void
   onDialogCloseAutoFocus?: () => void
   autoSelectOnCreate?: boolean
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
 }
 
 export type AssistantSelectorSingleIdProps = SharedProps & {
@@ -205,8 +205,9 @@ export function AssistantSelector(props: AssistantSelectorProps) {
     async (values: ResourceCreateWizardValues) => {
       let created: Assistant
       try {
+        if (!values.modelId) throw new Error('Assistant requires a model')
         created = await createAssistant({
-          body: buildCreateAssistantDto(values)
+          body: buildCreateAssistantDto({ ...values, modelId: values.modelId })
         })
       } catch (error) {
         logger.error('Failed to create assistant from selector', error as Error)

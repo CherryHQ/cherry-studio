@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
-import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
+import type { Components } from '@cherrystudio/ui'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 
 import { AppMarkdown } from '../AppMarkdown'
