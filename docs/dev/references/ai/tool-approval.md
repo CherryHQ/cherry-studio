@@ -350,22 +350,23 @@ disabled tools, install and role-specific guards can independently tighten the o
 The new-user guide tells the user that file contents are not sent to the model and that the Assistant asks
 before it looks at one. `contentRule.ts` keeps that promise in the Pi tool gate. It is on for one
 conversation from the moment the user picks the tidy or rename task until that task is over: the last round
-was applied, an invoice sheet was delivered, the user left the task, or the conversation was deleted or
-handed to another Agent. An error, a stop, a refused card, a rewritten request and a restart leave it on. The
-state is the `newUserGuide:progress` record, read for every call. A record that cannot be read counts as on.
+was applied or had nothing to change after an applied one, an invoice sheet was delivered, the user left the
+task, or the conversation was deleted or handed to another Agent. An error, a stop, a refused card, a
+rewritten request and a restart leave it on. The state is the `newUserGuide:progress` record, read for every call. A record that cannot be read counts as on.
 
 While it is on, every call asks unless it is on a fixed list:
 
 - tools whose result holds no file contents, such as the to-do list, a question to the user and starting a
   subagent. The calls that a subagent or code mode makes pass the gate one by one;
 - one recognized call of the `cherry-file-tasks` script;
-- `write` for the plan that the script asks for. A file anywhere else could change what a later call of the
-  script runs;
+- `write` for the plan that the script asks for, if this conversation wrote that file or it does not exist
+  yet. A file anywhere else could change what a later call of the script runs, and a request of another
+  conversation can hold contents, such as the rows of invoices;
 - `read`, `read_file` and `to_markdown` for a file that the user attached to their own message, and `read` for
-  its converted text, for the files of the skill, and for the plans, records and lists of the task. An
-  attached folder does not count for the files in it. Files in the working directory are attached by their
-  place, so they ask again once a call ran that may have moved files. The check takes a path as it is written,
-  like the tools do.
+  its converted text, for the files of the skill, and for the requests that this conversation wrote and the
+  plans, records and lists that its own results of the script name. An attached folder does not count for the
+  files in it. Files in the working directory are attached by their place, so they ask again once a call ran
+  that may have moved files. The check takes a path as it is written, like the tools do.
 
 Any command can print a text that looks like a result of the script. The gate therefore reports each call
 that it lets run and that names the script through `onFileTasksCall`. The progress record keeps the IDs of the

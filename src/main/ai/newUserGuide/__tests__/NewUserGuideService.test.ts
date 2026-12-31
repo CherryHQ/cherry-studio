@@ -51,6 +51,12 @@ const shell = (command: string, result: object): CherryMessagePart => ({
 const plan = (task: 'tidy' | 'rename') =>
   shell('plan --scan 1', { ok: true, command: 'plan', plan: '1'.repeat(32), task, files: 2 })
 const applied = (remaining?: number) => shell('apply --plan 1', { ok: true, command: 'apply', moved: 2, remaining })
+const nothingToDo = (remaining?: number) =>
+  shell(`plan --scan ${remaining}`, {
+    ok: false,
+    error: 'nothing_to_do',
+    ...(remaining && { remaining, next: { next_round: `${SCRIPT} scan --after 1` } })
+  })
 
 describe('NewUserGuideService', () => {
   const dbh = setupTestDatabase()
@@ -327,6 +333,13 @@ describe('NewUserGuideService', () => {
       send([plan('tidy'), text('This is the plan.')])
       for (let index = 0; index < 12; index++) send([text('It moves two files.')])
       expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
+      send([nothingToDo(), text('That would change nothing.')])
+      expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
+    })
+
+    it('keeps the choices of a shown plan when a second one in the same reply changes nothing', () => {
+      send([plan('tidy'), nothingToDo(), text('This is the plan.')])
+      expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
     })
 
     it('ends when the user leaves it for now', async () => {
@@ -480,6 +493,43 @@ describe('NewUserGuideService', () => {
       recognize([part])
       finishTurn({ sessionId, assistantMessageId: reply.id })
       expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    it.each([
+      ['the last round has nothing to change', [nothingToDo(), text('Nothing else to change.')]],
+      ['a round is passed over before it', [nothingToDo(300), nothingToDo(), text('Nothing else to change.')]],
+      ['the round before it is in the same reply', [applied(300), nothingToDo(), text('Nothing else to change.')]]
+    ])('ends after an applied round when %s', async (_case, parts) => {
+      await start()
+      await choose('tidy')
+      send([applied(500), text('500 are left. Go on?')])
+      send([plan('tidy'), text('This is the next plan.')])
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      send(parts)
+      expect(service.getView(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
+      expect(isContentRuleOn(sessionId)).toBe(false)
+    })
+
+    const undone = shell('undo --plan 1', { ok: true, command: 'undo', restored: 2 })
+    it.each<[string, () => void]>([
+      ['no file was changed yet', () => send([nothingToDo(), text('Nothing to change.')])],
+      ['more files are left', () => send([applied(500), nothingToDo(300), text('Go on?')])],
+      ['the last round stopped halfway', () => send([applied(500), nothingToDo(), text('Noth')], 'paused')],
+      [
+        'the round before it did not finish',
+        () => send([shell('apply', { ok: false, command: 'apply', remaining: 500 }), nothingToDo(), text('Done.')])
+      ],
+      ['the files were put back', () => send([applied(500), undone, nothingToDo(), text('Nothing to change.')])],
+      [
+        'another command printed it',
+        () => send([applied(500), nothingToDo(), text('Nothing to change.')], 'success', [applied(500)])
+      ]
+    ])('stays on when a round has nothing to change but %s', async (_case, run) => {
+      await start()
+      await choose('tidy')
+      run()
+      expect(isContentRuleOn(sessionId)).toBe(true)
+      expect(choicesOf()).toEqual(['leave'])
     })
 
     it('outlasts a finished run whose background subagent is still going', async () => {
