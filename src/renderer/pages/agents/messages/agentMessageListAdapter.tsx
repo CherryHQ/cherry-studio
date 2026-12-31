@@ -901,7 +901,6 @@ export function useAgentMessageListProviderValue({
       headerCapabilities,
       toggleAuthorProfile,
       isDirectory,
-      isVoiceTurnRow,
       leafCapabilities,
       navigateToRoute,
       loadOlder,
