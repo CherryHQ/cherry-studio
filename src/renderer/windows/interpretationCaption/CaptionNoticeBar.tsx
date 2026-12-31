@@ -61,7 +61,7 @@ export function useCaptionMessage(
 }
 
 export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
-  return t(GAP_KEYS[reason], { seconds: Math.max(1, Math.round((toMs - fromMs) / 1000)) })
+  return t(GAP_KEYS[reason], { seconds: Math.round((toMs - fromMs) / 1000) })
 }
 
 export const CaptionMessageIcon: FC<{ icon: LucideIcon }> = ({ icon: Icon }) => (

@@ -6,14 +6,20 @@ import type { InterpretationGap, InterpretationSessionEvent, InterpretationSnaps
 
 const logger = loggerService.withContext('InterpretationCaption')
 
+/** A shorter gap costs a word or two, and a notice about it takes longer to read. */
+const MIN_TOLD_GAP_MS = 1_000
+
 /** The session as this window knows it. Moments are `performance.now()` values of this window. */
 export interface CaptionSession extends InterpretationSnapshot {
   /** When `clock` was received. */
   readonly clockAt: number
   /** Since when voice detection has heard no speech. */
   readonly quietSince?: number
+  /** The last gap that is long enough to tell. */
   readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
 }
+
+export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'
@@ -55,7 +61,11 @@ export function applyCaptionEvent(
         quietSince: event.listening === 'speech' ? undefined : (session.quietSince ?? now)
       }
     case 'gap':
-      return { ...next, gaps: [...session.gaps, event.gap], lastGap: { gap: event.gap, at: now } }
+      return {
+        ...next,
+        gaps: [...session.gaps, event.gap],
+        ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, at: now } })
+      }
   }
 }
 

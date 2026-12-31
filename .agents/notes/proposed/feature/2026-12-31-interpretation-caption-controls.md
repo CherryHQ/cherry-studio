@@ -112,7 +112,7 @@ New preferences have defaults that give the look of today, so nothing is migrate
 - AC1 — Every toolbar button explains itself with Cherry's tooltip on hover and on keyboard focus, and the window has room for it beside the toolbar. (verification: renderer)
 - AC2 — The two languages are chosen separately; the swap button reverses a one-way pair; choosing the other side's language swaps the two; both directions are offered only when the engine supports both. (verification: renderer)
 - AC3 — A choice never requests directions the engine does not list: the other side changes to a supported language instead. (verification: renderer)
-- AC4 — The transcript shows every finished utterance with its time, its speaker when known, the original and the translation, and every gap at its time, during the session and after it. (verification: renderer)
+- AC4 — The transcript shows every finished utterance with its time, its speaker when known, the original and the translation, and every gap of one second or longer at its time, during the session and after it. (verification: renderer)
 - AC5 — The transcript follows new entries at its end, stays where it is while someone reads further up, and stays open when the window loses focus. (verification: renderer)
 - AC6 — Copying puts the whole transcript on the clipboard as plain text and says whether it worked. (verification: renderer)
 - AC7 — Font, colours, edge and lines apply to open captions at once, and a stored value that is not valid falls back to a readable one. (verification: renderer)

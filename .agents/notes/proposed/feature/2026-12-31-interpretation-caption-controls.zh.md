@@ -112,7 +112,7 @@ Status: proposed
 - AC1 — 工具条的每个按钮在鼠标悬停和键盘选中时，都用 Cherry 的提示说明自己，窗口在工具条旁边为它留有空间。(verification: renderer)
 - AC2 — 两种语言分开选择；对调按钮把单向的语言对反过来；选到另一边的语言时两边对调；只有引擎支持双向时才提供双向互译。(verification: renderer)
 - AC3 — 任何选择都不会请求引擎没有列出的方向：另一边会改成支持的语言。(verification: renderer)
-- AC4 — 文字记录显示每个已完成句子的时间、已知的说话人、原文和译文，并在相应的时间显示每段缺口，会话中和结束后都可以看。(verification: renderer)
+- AC4 — 文字记录显示每个已完成句子的时间、已知的说话人、原文和译文，并在相应的时间显示每段一秒及以上的缺口，会话中和结束后都可以看。(verification: renderer)
 - AC5 — 文字记录在末尾时跟随新内容，用户看前面的内容时保持不动，窗口失去焦点时继续开着。(verification: renderer)
 - AC6 — 复制会把全部文字记录以纯文本放进剪贴板，并说明是否成功。(verification: renderer)
 - AC7 — 字体、颜色、边缘和行数马上应用到打开的字幕；保存的值无效时，改用看得清的值。(verification: renderer)
