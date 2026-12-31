@@ -86,7 +86,12 @@ import {
 import { productInputId, readDurableInput, submissionState } from './inputLookup'
 import { previewContentIndices, previewTextAppends } from './previewTextAppends'
 import { DurableProjection, type DurableObservation } from './projection'
-import { readDurableWork, registerFollowupProjection, type DurableRecoveryWork } from './recovery'
+import {
+  nonterminalTaskStates,
+  readDurableWork,
+  registerFollowupProjection,
+  type DurableRecoveryWork
+} from './recovery'
 import { toolPreviewIndices, toolResultSlot } from './toolOutputOps'
 
 function queuedInputId(view: ConversationView, record: SubmissionRecord): InputId | undefined {
@@ -235,6 +240,11 @@ export interface PiDurableRuntime extends AgentRuntime<PiDurableSessionOptions, 
   create(options: PiDurableSessionOptions): Promise<OperationResult<PiDurableThreadHandle>>
   open(ref: Thread): Promise<OperationResult<PiDurableThreadHandle>>
   resume(): Promise<OperationResult<void>>
+  /**
+   * Admit roots that resume scope dropped as unhosted after their product host returns: unhide their work and reload
+   * the live tasks the scheduler skipped at open.
+   */
+  admitRoots?(threads: readonly ThreadId[]): Promise<OperationResult<void>>
   /** Join admitted native work without closing the owner. Writes mode joins tasks and tracked operations without waiting for future input. */
   settled(mode?: 'writes'): Promise<void>
 }
@@ -607,6 +617,9 @@ export async function createPiDurableRuntime(
   const pending = new Set<Promise<unknown>>()
   let storage: Storage | undefined
   let harness: Harness | undefined
+  // Roots resume dropped for lacking a product host (and everything owned below them): hidden from the scheduler
+  // until a product host admits them again.
+  const excluded = new Set<ConversationId>()
   try {
     // Built-in tasks share module-local state with the scheduler that runs them.
     const registry = createRegistry()
@@ -635,8 +648,9 @@ export async function createPiDurableRuntime(
     // Resume excluded roots without a product host. The native scheduler scans the store on its own, so hide their
     // unfinished tasks and submissions (and every conversation owned below them) from this runtime's storage view:
     // excluded work must stay untouched until a product host claims it again.
-    const excluded = work?.unhostedRoots.size ? await excludedConversations(owned, work.unhostedRoots) : undefined
-    const hidden = excluded?.size ? hideExcludedWork(owned, excluded) : undefined
+    if (work?.unhostedRoots.size)
+      for (const id of await excludedConversations(owned, work.unhostedRoots)) excluded.add(id)
+    const hidden = excluded.size ? hideExcludedWork(owned, excluded) : undefined
     const finalArchive = new Proxy(owned, {
       get(target, key) {
         if (hidden && typeof key === 'string') {
@@ -1718,6 +1732,39 @@ export async function createPiDurableRuntime(
       } catch (cause) {
         report(cause)
         return { status: 'unknown', error: error('resume', 'native-error') }
+      }
+    },
+    async admitRoots(threads) {
+      if (closing) return rejected('admit', 'closed')
+      const roots = new Set<ThreadId>()
+      for (const thread of threads) if (excluded.has(Number(thread) as ConversationId)) roots.add(thread)
+      if (!roots.size) return { status: 'confirmed', value: undefined }
+      try {
+        const admitted = await excludedConversations(committedStorage, roots)
+        for (const id of admitted) excluded.delete(id)
+        // The scheduler only scanned the store at open, while these records were hidden from its view. Re-announce the
+        // live tasks in one commit so the commit listener loads them, then enable scheduling.
+        const records: Awaited<ReturnType<Storage['scanTasks']>>['items'][number][] = []
+        for (const status of nonterminalTaskStates) {
+          let cursor: Cursor | undefined
+          do {
+            const page = await committedStorage.scanTasks({ status }, 128, cursor, context)
+            for (const record of page.items) if (admitted.has(record.conversationId)) records.push(record)
+            cursor = page.next
+          } while (cursor)
+        }
+        if (!records.length) return { status: 'confirmed', value: undefined }
+        await native.commit(async (tx) => {
+          // Rewrite each record as it stands: `setTask` is the write the scheduler's own commit listener expects for a
+          // task it has not tracked yet, but it is not part of the public `Tx` surface.
+          const writer = tx as unknown as { setTask(record: (typeof records)[number]): void }
+          for (const record of records) writer.setTask(record)
+        }, context)
+        native.resume()
+        return { status: 'confirmed', value: undefined }
+      } catch (cause) {
+        report(cause)
+        return { status: 'unknown', error: error('admit', 'native-error') }
       }
     },
     async settled(mode) {

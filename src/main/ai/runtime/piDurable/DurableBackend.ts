@@ -444,7 +444,13 @@ export class DurableBackend {
       } else {
         this.roots.set(context.id, host)
       }
-      if (context.nativeThreadId) this.nativeRoots.set(runtimeId(context.nativeThreadId), context.id)
+      if (context.nativeThreadId) {
+        const thread = runtimeId<'thread'>(context.nativeThreadId)
+        this.nativeRoots.set(thread, context.id)
+        // A root whose product host returns (a session restored from trash) is admitted again: the running runtime
+        // unhides its work and reloads the tasks the scheduler skipped while the root was unhosted.
+        await this.runtime?.admitRoots?.([thread])
+      }
       return host
     } catch (error) {
       await desktop.close()
