@@ -416,14 +416,15 @@ describe('the approval summary', () => {
     // The undo of this one ended halfway, so it has both names.
     fs.linkSync(path.join(closed, 'undo-skipped.txt'), path.join(downloads, 'undo-skipped.txt'))
     fs.chmodSync(closed, 0)
+    const listedBy = async (command: 'apply' | 'undo') => {
+      const summary = await summaryOf(`${command} --plan ${id}`)
+      return summary?.files?.map(({ from, to }) => path.posix.basename(command === 'apply' ? from : to))
+    }
+    const lists = { undo: ['done.txt', 'cut-off.txt', 'undo-skipped.txt'], apply: ['cut-off.txt', 'skipped.txt'] }
     try {
-      for (const [command, expected] of [
-        ['undo', ['done.txt', 'cut-off.txt', 'undo-skipped.txt']],
-        ['apply', ['cut-off.txt', 'skipped.txt']]
-      ] as const) {
-        const summary = await summaryOf(`${command} --plan ${id}`)
-        const listed = summary?.files?.map(({ from, to }) => path.posix.basename(command === 'apply' ? from : to))
-        expect(listed, command).toEqual(expected)
+      for (const command of ['undo', 'apply'] as const) {
+        const expected = lists[command]
+        expect(await listedBy(command), command).toEqual(expected)
         const file = path.join(context.agentDataPath, 'file-tasks', 'records', `${id}.jsonl`)
         const before = fs.readFileSync(file, 'utf8')
         spawnSync(process.execPath, [installed, command, '--plan', id], {
@@ -433,6 +434,8 @@ describe('the approval summary', () => {
         const added = fs.readFileSync(file, 'utf8').slice(before.length)
         const tried = [...added.matchAll(/"file":(\d+),"step":"start"/g)].map(([, index]) => names[Number(index)])
         expect(tried.sort(), command).toEqual([...expected].sort())
+        // Nothing moved, so a run without access takes no file off either card.
+        expect({ undo: await listedBy('undo'), apply: await listedBy('apply') }, command).toEqual(lists)
         fs.writeFileSync(file, before)
       }
     } finally {
