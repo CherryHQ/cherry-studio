@@ -1,6 +1,12 @@
 import type { InputRequiredResult, Tool } from '@modelcontextprotocol/server'
 import { describe, expect, it } from 'vitest'
 
+import { claudeCli } from '@cherrystudio/agent-runtime-claude-code/cli'
+import { codexCli } from '@cherrystudio/agent-runtime-codex/cli'
+import { cursorPreset } from '@cherrystudio/agent-runtime-cursor/cli'
+import { openCodeCli } from '@cherrystudio/agent-runtime-opencode-acp/cli'
+import { qwenCli } from '@cherrystudio/agent-runtime-qwen-acp/cli'
+
 import {
   annotateAlwaysLoadMeta,
   buildGatewayCodemodeInstructions,
@@ -8,6 +14,7 @@ import {
   isAlwaysLoadTool,
   prefixElicitationMessage,
   prefixInputRequiredResult,
+  resolveGatewayCapabilityTier,
   searchGatewayTools
 } from '../metaTools'
 import type { GatewayMappedTool } from '../types'
@@ -169,5 +176,31 @@ describe('metaTools', () => {
         limit < 0 ? ['ext_a__table_edit'] : ['ext_a__table_edit', 'ext_b__table_view']
       )
     }
+  })
+
+  it('derives gateway capabilityTier from runtime mcpToolDiscovery declarations', () => {
+    expect(resolveGatewayCapabilityTier(undefined)).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier({ id: 'custom' })).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier({ mcpToolDiscovery: undefined })).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier({ mcpToolDiscovery: {} })).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier({ mcpToolDiscovery: { nativeCodemode: true } })).toBe('flat')
+    expect(resolveGatewayCapabilityTier({ mcpToolDiscovery: { nativeCodemode: true, nativeToolSearch: true } })).toBe(
+      'flat'
+    )
+    expect(
+      resolveGatewayCapabilityTier({ mcpToolDiscovery: { nativeCodemode: true } }, { nativeToolSearchDisabled: true })
+    ).toBe('flat')
+    expect(resolveGatewayCapabilityTier({ mcpToolDiscovery: { nativeToolSearch: true } })).toBe('native-ts')
+    expect(
+      resolveGatewayCapabilityTier({ mcpToolDiscovery: { nativeToolSearch: true } }, { nativeToolSearchDisabled: true })
+    ).toBe('on-demand')
+
+    // Verify real harness preset declarations in @cherrystudio/agent-runtime-* packages.
+    expect(resolveGatewayCapabilityTier(openCodeCli)).toBe('flat')
+    expect(resolveGatewayCapabilityTier(claudeCli)).toBe('native-ts')
+    expect(resolveGatewayCapabilityTier(claudeCli, { nativeToolSearchDisabled: true })).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier(qwenCli)).toBe('native-ts')
+    expect(resolveGatewayCapabilityTier(codexCli)).toBe('on-demand')
+    expect(resolveGatewayCapabilityTier(cursorPreset)).toBe('on-demand')
   })
 })

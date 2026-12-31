@@ -106,6 +106,13 @@ export interface CliSkillMountCapability {
   readonly isolatesProcessPool?: boolean
 }
 
+export interface CliMcpToolDiscoveryCapability {
+  /** True when the CLI natively defers and searches MCP tools on the client side (e.g. Claude Code, Qwen Code). */
+  readonly nativeToolSearch?: boolean
+  /** True when the CLI natively wraps MCP tools inside its own Code Mode sandbox (e.g. OpenCode `execute`). */
+  readonly nativeCodemode?: boolean
+}
+
 export interface CliPresetInfo {
   id: string
   name: string
@@ -118,6 +125,8 @@ export interface CliPresetInfo {
   modeForLaunch?: (env: Readonly<Record<string, string>>) => PermissionModeCatalog
   /** Skill mounting strategy declared by the harness package (defaults to `mcp-gateway` or `none`). */
   skillMount?: CliSkillMountCapability
+  /** Measured native MCP tool discovery / Code Mode capability declared by the harness package. */
+  mcpToolDiscovery?: CliMcpToolDiscoveryCapability
   /** False when the harness explicitly rejects per-session MCP injection (e.g. OpenClaw). */
   supportsSessionMcp?: boolean
   /** False when the runtime does not accept per-turn environment variable overrides (e.g. Cursor). */

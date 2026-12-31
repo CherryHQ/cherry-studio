@@ -243,9 +243,15 @@ while retaining CLI installations and per-Agent skill choices.
   outer `initialize.instructions` (250 chars/section, 2,000 chars total), forwards `onProgress`
   through a unified `GatewayCallWaitTimer` (50s idle / progress reset / 10m hard ceiling), and runs
   a single unified `tools/call` approval gate (Plan, headless, live `disabledTools`, manual approval
-  using resolved display names). On-demand runtimes (Codex, ACP, Cursor, and Claude Code
-  when effective `ENABLE_TOOL_SEARCH` disables native tool search) automatically fold catalogs
-  above 10 tools behind `tool_search` (powered by `@earendil-works/pi-codemode` Okapi BM25 over
+  using resolved display names). Gateway exposure is driven by each runtime preset's declared
+  `mcpToolDiscovery` capability via `resolveGatewayCapabilityTier`: presets declaring
+  `nativeCodemode: true` (OpenCode) use `'flat'` so the CLI's native Code Mode sandbox wraps tools
+  directly without double-codemode nesting; presets declaring `nativeToolSearch: true` (Claude Code
+  unless effective `ENABLE_TOOL_SEARCH=false`, and Qwen Code) use `'native-ts'` so native client
+  ToolSearch indexes tools with `alwaysLoad` hints; and all remaining runtimes (Codex, Cursor,
+  other ACP presets, and Claude Code with `ENABLE_TOOL_SEARCH=false`) use `'on-demand'` and
+  automatically fold catalogs above 10 tools behind `tool_search` (powered by
+  `@earendil-works/pi-codemode` Okapi BM25 over
   names, descriptions, and `$ref` input schemas, returning compact TypeScript signatures),
   `tool_invoke`, and `codemode` (QuickJS WASM sandbox via `@earendil-works/pi-codemode` with
   `api()`/`searchTools()`/`describeTool()`/`describeNamespace()` discovery globals, per-session
@@ -283,7 +289,7 @@ while retaining CLI installations and per-Agent skill choices.
   **Runtime settings** button (`/settings/local-agents?id=<agentId>`) plus independent per-binding
   `browserControl` and `model` controls.
 - Harness-owned capabilities live in `packages/agent-runtime*`: browser-safe preset declarations
-  (`skillMount`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
+  (`skillMount`, `mcpToolDiscovery`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
   `RuntimeMcpEndpoint` / strict wire-name matching & normalization, attached Skill prompt appendix
   and `/skill:*` expansion (`commands.ts`), `FallbackSystemPromptTracker` and
   `SkillMountHost` / `CliSkillMountAdapter` (`./stdio`), Claude's `claudeSkillMountAdapter`, and

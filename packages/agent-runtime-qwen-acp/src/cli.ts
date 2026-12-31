@@ -11,6 +11,7 @@ export const qwenCli = {
   modelConfig: { tool: 'qwen-code', target: 'qwen-settings', overrides: [] },
   modelSupport: { endpoints: ['openai-chat-completions', 'openai-responses'] },
   launchBinding: { kind: 'overlay-home', variable: 'QWEN_HOME' },
+  mcpToolDiscovery: { nativeToolSearch: true },
   id: 'qwen',
   permissionMode: {
     values: { default: 'default', plan: 'plan', 'auto-edit': 'acceptEdits', auto: 'auto', yolo: 'bypassPermissions' }

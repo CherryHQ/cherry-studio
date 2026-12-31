@@ -9,11 +9,38 @@ import {
 } from '@earendil-works/pi-codemode/discovery'
 import type { InputRequiredResult, Tool } from '@modelcontextprotocol/server'
 
+import type { CliMcpToolDiscoveryCapability, CliPresetInfo } from '@cherrystudio/agent-runtime/cli'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { GatewayInstructionSection, GatewayMappedTool, GatewayToolDescriptor } from './types'
 
 export type GatewayClientCapabilityTier = 'flat' | 'native-ts' | 'on-demand'
+
+export interface ResolveGatewayCapabilityTierOptions {
+  /** True when runtime launch env/config explicitly disables the CLI's native tool search. */
+  readonly nativeToolSearchDisabled?: boolean
+}
+
+export type GatewayPresetDiscoverySource =
+  | Pick<CliPresetInfo, 'id' | 'mcpToolDiscovery'>
+  | { readonly mcpToolDiscovery: CliMcpToolDiscoveryCapability | undefined }
+
+/**
+ * Derive the Session MCP Gateway exposure tier from a runtime preset's declared native MCP tool
+ * discovery capability (`mcpToolDiscovery`).
+ * - `nativeCodemode: true` -> `'flat'` (expose tools directly so the CLI's native Code Mode wraps them without nesting).
+ * - `nativeToolSearch: true` (unless disabled) -> `'native-ts'` (expose tools with alwaysLoad hints for CLI native ToolSearch).
+ * - Otherwise -> `'on-demand'` (gateway folds catalogs > `metaToolThreshold` behind `tool_search`, `tool_invoke`, and `codemode`).
+ */
+export function resolveGatewayCapabilityTier(
+  preset?: GatewayPresetDiscoverySource,
+  options?: ResolveGatewayCapabilityTierOptions
+): GatewayClientCapabilityTier {
+  const discovery = preset?.mcpToolDiscovery
+  if (discovery?.nativeCodemode) return 'flat'
+  if (discovery?.nativeToolSearch && !options?.nativeToolSearchDisabled) return 'native-ts'
+  return 'on-demand'
+}
 
 export const DEFAULT_META_TOOL_THRESHOLD = 10
 export const GATEWAY_TOOL_SEARCH_NAME = 'tool_search'
