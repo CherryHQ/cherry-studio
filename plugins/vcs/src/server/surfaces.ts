@@ -2,6 +2,7 @@ import type { SurfaceDeclaration } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeId } from '../contract'
 import { versionControlEvents } from '../contract/events'
+import { DEFAULT_VCS_SETTINGS, VCS_SETTING_KEYS } from './settings'
 
 const catalogs = import.meta.glob<Record<string, string>>('../locales/*.json', { eager: true, import: 'default' })
 
@@ -16,11 +17,10 @@ export const surfaces: SurfaceDeclaration = {
     defaultVisible: false,
     icon: 'git-branch'
   },
+  summary: { id: 'git-changes', icon: 'file-diff', order: 5, labelKey: 'changes.title' },
   versionControl: {
     version: 1,
     changeEvent: versionControlEvents.changes,
-    header: { id: 'git-quick-actions', icon: 'git-branch', order: 10, labelKey: 'changes.quick.title' },
-    summary: { id: 'git-changes', icon: 'file-diff', order: 5, labelKey: 'changes.title' },
     branch: { id: 'git-branch-status' },
     options: { id: 'worktree-options', provisionerId: gitWorktreeId },
     projectSettings: { id: 'worktree-project-settings' },
@@ -89,6 +89,15 @@ export const surfaces: SurfaceDeclaration = {
         labelKey: 'settings.git.inject_agent_context.label',
         descriptionKey: 'settings.git.inject_agent_context.description',
         defaultValue: true
+      },
+      {
+        key: VCS_SETTING_KEYS.gitCommitPrompt,
+        type: 'string',
+        sectionKey: 'settings.section.git',
+        inputKind: 'text',
+        labelKey: 'settings.git.commit_prompt.label',
+        descriptionKey: 'settings.git.commit_prompt.description',
+        defaultValue: DEFAULT_VCS_SETTINGS.gitCommitPrompt
       },
       {
         key: 'git.executablePath',

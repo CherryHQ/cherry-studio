@@ -14,7 +14,6 @@ import {
   DialogTitle,
   EmptyState,
   HorizontalScrollContainer,
-  Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
@@ -476,57 +475,47 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
   )
 }
 
-export function MarketplaceSkeleton({ count }: { count: number }) {
+export function MarketplaceSkeleton({ count, children }: { count: number; children?: ReactNode }) {
   const { t } = useTranslation()
+  const card = children ?? (
+    <div className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
+      <Skeleton className="size-10 rounded-xl" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-3 w-2/5" />
+        <Skeleton className="h-2.5 w-3/5" />
+        <Skeleton className="h-2.5 w-1/4" />
+      </div>
+    </div>
+  )
   return (
     <div
       role="status"
       aria-label={t('common.loading')}
       className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
-          <Skeleton className="size-10 rounded-xl" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-2/5" />
-            <Skeleton className="h-2.5 w-3/5" />
-            <Skeleton className="h-2.5 w-1/4" />
-          </div>
+        <div key={i} aria-hidden>
+          {card}
         </div>
       ))}
     </div>
   )
 }
 
-export function MarketplaceLoadState({
-  loading,
-  error,
-  empty,
-  retry
-}: {
-  loading?: boolean
-  error?: unknown
-  empty: boolean
-  retry?: () => unknown
-}) {
+export function MarketplaceError({ message, retry }: { message?: string; retry: () => unknown }) {
   const { t } = useTranslation()
-  if (error)
-    return (
-      <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-error">
-        {t('marketplace.catalog_load_failed')}
-        <Button variant="outline" size="sm" onClick={() => void retry?.()}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  if (loading)
-    return (
-      <div className="flex h-24 items-center justify-center">
-        <Spinner text={t('common.loading')} />
-      </div>
-    )
-  if (empty)
-    return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
-  return null
+  return (
+    <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-destructive">
+      {message ?? t('marketplace.catalog_load_failed')}
+      <Button variant="outline" size="sm" onClick={() => void retry()}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  )
+}
+
+export function MarketplaceEmpty() {
+  const { t } = useTranslation()
+  return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
 }
 
 export function MarketplaceDetailContent({ className, ...props }: ComponentProps<typeof DialogContent>) {

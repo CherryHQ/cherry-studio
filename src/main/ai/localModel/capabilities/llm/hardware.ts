@@ -33,7 +33,7 @@ export function planChatRuntime(bundle: ChatBundle, host: Host, settings: LocalC
   const { target, runtime } = resolveChatPlan(bundle, settings)
   const fixed = engine === 'mlx' || engine === 'ryzen-hybrid-bridge'
   const mode = fixed && settings.memoryMode === 'cpu' ? 'balanced' : (settings.memoryMode ?? 'balanced')
-  const backend = target.backend === 'auto' ? host.backend : target.backend
+  let backend = target.backend === 'auto' ? host.backend : target.backend
   // Never budget a different adapter from the selected device's counters.
   const gpuMemory = backend === host.backend ? host.gpuMemory : undefined
   const artifact = requiredArtifacts(bundle.runtime)[0]
@@ -43,14 +43,20 @@ export function planChatRuntime(bundle: ChatBundle, host: Host, settings: LocalC
       ? bundle.release.runtime.version
       : ''
   const weightBytes = bundle.release.files.reduce((sum, file) => sum + file.sizeBytes, 0)
-  const memory = planChatMemory(config, { ...host, backend, engineVersion, gpuMemory }, weightBytes, {
+  const options = {
     modelId: bundle.release.modelId,
     contextSize: runtime.maxContextSize,
     mode,
     parallel: engine === 'llama-server',
     allowPartialOffload: engine === 'llama-server',
     placement: target.placement
-  })
+  }
+  let memory = planChatMemory(config, { ...host, backend, engineVersion, gpuMemory }, weightBytes, options)
+  // Some drivers report only total VRAM. A measured zero still means the GPU is full.
+  if (target.backend === 'auto' && (backend === 'cuda' || backend === 'vulkan') && memory.budgetBytes === undefined) {
+    backend = 'cpu'
+    memory = planChatMemory(config, { ...host, backend, engineVersion, gpuMemory: undefined }, weightBytes, options)
+  }
   const fitTargetMiB =
     gpuMemory?.kind === 'dedicated' && gpuMemory.freeBytes !== undefined && memory.gpuBudgetBytes !== undefined
       ? Math.ceil((gpuMemory.freeBytes - memory.gpuBudgetBytes) / 1024 ** 2)

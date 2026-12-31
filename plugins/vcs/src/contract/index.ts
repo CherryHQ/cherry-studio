@@ -42,6 +42,8 @@ export interface VcsFetchSource {
 }
 
 export interface VcsStatus {
+  /** Absent until the first commit. */
+  readonly headOid?: string
   readonly head: VcsHead
   /** Tracking ref of the current branch, e.g. `origin/main`; `null` when unset. */
   readonly upstream: string | null

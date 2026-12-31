@@ -373,7 +373,13 @@ interface FieldsProps {
 }
 
 /** Name / type / description — always visible. */
-export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleColumn }: FieldsProps) {
+export function McpIdentityFields({
+  form,
+  onServerTypeChange,
+  isBuiltin,
+  singleColumn,
+  readOnlyName
+}: FieldsProps & { readOnlyName?: string }) {
   const { t } = useTranslation()
 
   return (
@@ -385,7 +391,13 @@ export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleC
           <FormItem className="min-w-0 gap-3">
             <FormLabel required>{t('settings.mcp.name')}</FormLabel>
             <FormControl>
-              <Input required placeholder={t('common.name')} disabled={isBuiltin} {...field} />
+              <Input
+                required
+                placeholder={t('common.name')}
+                disabled={isBuiltin || readOnlyName !== undefined}
+                {...field}
+                value={readOnlyName ?? field.value}
+              />
             </FormControl>
             <FormMessage />
           </FormItem>

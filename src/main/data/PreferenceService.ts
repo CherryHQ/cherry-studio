@@ -483,6 +483,35 @@ export class PreferenceService extends BaseService {
   }
 
   /**
+   * Clear default-scope string preferences whose current value matches one of
+   * `values` inside an existing SQLite write transaction.
+   *
+   * Returns the keys updated to `null` so callers can sync the in-memory cache
+   * and notify listeners only after the transaction commits.
+   */
+  public clearMatchingDefaultValuesTx<K extends PreferenceKeyType>(
+    tx: Pick<DbType, 'select' | 'update'>,
+    keys: readonly K[],
+    values: readonly string[]
+  ): K[] {
+    if (keys.length === 0 || values.length === 0) return []
+
+    const valueSet = new Set(values)
+    const clearedKeys: K[] = []
+
+    for (const key of keys) {
+      const where = and(eq(preferenceTable.scope, DefaultScope), eq(preferenceTable.key, key))
+      const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
+      if (typeof row?.value !== 'string' || !valueSet.has(row.value)) continue
+
+      tx.update(preferenceTable).set({ value: null }).where(where).run()
+      clearedKeys.push(key)
+    }
+
+    return clearedKeys
+  }
+
+  /**
    * Sync the in-memory cache and notify listeners after a preference row was updated
    * directly inside an external SQLite write transaction.
    */

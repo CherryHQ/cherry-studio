@@ -856,22 +856,43 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ shouldAutoName: false }))
   })
 
-  it('rejects a local turn with a Cherry knowledge scope before saving messages', async () => {
+  it('persists a local turn with a Cherry knowledge scope and rejects runtimes without knowledge base support', async () => {
+    const { AGENT_RUNTIME_CAPABILITIES } = await import('@shared/ai/agentRuntimeCapabilities')
     runtimeDriverRegistry.register({ type: 'local', connect: vi.fn(), validateSession: mocks.runtimeValidateSession })
     mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'local', model: null, configuration: {} })
 
-    await expect(
-      provider.prepareDispatch(
-        makeSubscriber(),
-        openReq({
-          userMessageParts: [
-            { type: 'text', text: 'search the selected base' },
-            { type: 'data-knowledge-scope', data: { baseIds: ['base-1'] } }
-          ]
+    const knowledgeParts = [
+      { type: 'text' as const, text: 'search the selected base' },
+      { type: 'data-knowledge-scope' as const, data: { baseIds: ['base-1'] } }
+    ]
+
+    await provider.prepareDispatch(makeSubscriber(), openReq({ userMessageParts: knowledgeParts }))
+    expect(mocks.saveMessagesTx).toHaveBeenCalledTimes(1)
+    expect(mocks.saveMessagesTx.mock.calls[0]?.[1]?.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'user',
+          data: {
+            parts: expect.arrayContaining([
+              expect.objectContaining({ type: 'data-knowledge-scope', data: { baseIds: ['base-1'] } })
+            ])
+          }
         })
-      )
-    ).rejects.toThrow('knowledge bases are not supported by the agent runtime')
-    expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+      ])
+    )
+
+    mocks.saveMessagesTx.mockClear()
+    const localCaps = AGENT_RUNTIME_CAPABILITIES.local as { knowledgeBases: boolean }
+    const original = localCaps.knowledgeBases
+    localCaps.knowledgeBases = false
+    try {
+      await expect(
+        provider.prepareDispatch(makeSubscriber(), openReq({ userMessageParts: knowledgeParts }))
+      ).rejects.toThrow('knowledge bases are not supported by the agent runtime')
+      expect(mocks.saveMessagesTx).not.toHaveBeenCalled()
+    } finally {
+      localCaps.knowledgeBases = original
+    }
   })
 
   it('rejects agent sessions without a registered runtime driver', async () => {

@@ -170,7 +170,7 @@ function createExportView(parts: any[], role: 'user' | 'assistant' | 'system' = 
 function createPastedTextExportView(
   sourceId: string,
   fileUrl: string,
-  options?: { label?: string; preface?: string }
+  options?: { label?: string; preface?: string; suffix?: string }
 ): MessageExportView {
   const label = options?.label ?? 'Pasted text.txt'
   const preface = options?.preface ?? 'Look at this:'
@@ -178,7 +178,7 @@ function createPastedTextExportView(
     [
       {
         type: 'text',
-        text: preface,
+        text: preface + (options?.suffix ?? ''),
         providerMetadata: {
           cherry: {
             composer: {
@@ -400,16 +400,20 @@ describe('export', () => {
       expect.soft(await messagesToPlainText([message])).toBe(`User:\nCheck: ${pasted}`)
     })
 
-    it('keeps terminal output after a reference-like error summary', async () => {
+    it.each([
+      ['Error [ERR_MODULE_NOT_FOUND]: Cannot find package ', '', 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package '],
+      ['**Explain** [ERROR]: ', '', 'Explain [ERROR]: '],
+      ['**Explain** [cite:', '] **now**', 'Explain [cite:']
+    ])('keeps terminal output and formats prose around %s', async (preface, suffix, expected) => {
       const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
       vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
-      const preface = 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package '
       const pasted = 'Traceback\n    at main'
       readTextMock.mockResolvedValue(pasted)
-      const message = createPastedTextExportView('trace', 'file:///tmp/trace.txt', { preface })
+      const message = createPastedTextExportView('trace', 'file:///tmp/trace.txt', { preface, suffix })
+      const plain = expected + pasted + (suffix ? '] now' : '')
 
-      expect(await messageToPlainText(message)).toBe(preface + pasted)
-      expect(await messagesToPlainText([message])).toBe(`User:\n${preface}${pasted}`)
+      expect.soft(await messageToPlainText(message)).toBe(plain)
+      expect.soft(await messagesToPlainText([message])).toBe(`User:\n${plain}`)
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {
