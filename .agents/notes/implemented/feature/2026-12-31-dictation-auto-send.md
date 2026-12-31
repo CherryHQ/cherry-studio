@@ -25,15 +25,18 @@ The shipped Silero v6.3 network was run once over recorded Mandarin speech, and 
 
 "Too early" means the message would leave during a pause shorter than the setting. "Too late" means it would not leave within 4.5 seconds of the last word.
 
-| Threshold | Headset, 1.0 s pause: early / late | Headset, 1.3 s pause: early / late | Room: early / late |
+| Start / end threshold | Headset, 1.0 s pause: early / late | Headset, 1.3 s pause: early / late | Room: early / late |
 | --- | --- | --- | --- |
-| 0.2 | 5.8% / 2.4% | 6.0% / 1.5% | 4.2% / 15.1% |
-| **0.3** | **7.0% / 0.3%** | **8.7% / 0.2%** | **6.3% / 10.9%** |
-| 0.5 | 9.2% / 0.0% | 14.5% / 0.0% | 9.9% / 8.9% |
+| 0.2 / 0.05 | 5.8% / 2.4% | 6.0% / 1.5% | 4.2% / 15.1% |
+| 0.2 / 0.2 | 6.3% / 1.0% | 6.8% / 0.3% | 4.7% / 14.1% |
+| **0.3 / 0.15** | **7.0% / 0.3%** | **8.7% / 0.2%** | **6.3% / 10.9%** |
+| 0.3 / 0.3 | 6.8% / 0.3% | 11.3% / 0.2% | 7.3% / 10.4% |
+| 0.5 / 0.35 | 9.2% / 0.0% | 14.5% / 0.0% | 9.9% / 8.9% |
+| 0.5 / 0.5 | 9.1% / 0.0% | 15.2% / 0.0% | 10.9% / 8.3% |
 
 At 0.3 the median headset message leaves 1.6 seconds after the last word, and 95% leave within 2.8 seconds. In quiet, three of 65 turns with a 1.0 second pause still end early, all from one faint speaker whose word endings the network does not hear.
 
-A separate end threshold does not help: at 0.3, end thresholds of 0.05, 0.10, 0.15 and 0.30 give 7.9%, 8.0%, 8.7% and 11.3% early for the 1.3 second pause, and 0.9%, 0.3%, 0.2% and 0.2% late. The detector's own margin (0.15) is kept. Counting only voice that lasts 96 ms or more as an interruption of the pause made early sends more frequent and is not used.
+An end threshold above the detector's default (0.15 below the start) hardly makes messages leave sooner and sends more of them during a pause, so the default is kept. Counting only voice that lasts 96 ms or more as an interruption of the pause made early sends more frequent and is not used.
 
 These are recordings, not live use. Other languages, other microphones and Windows were not measured.
 
