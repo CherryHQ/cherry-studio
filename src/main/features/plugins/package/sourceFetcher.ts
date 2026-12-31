@@ -50,7 +50,7 @@ const GIT_WATCHDOG_INTERVAL_MS = 50
 export type PluginFetchLimits = PluginDirectoryLimits
 
 export type PluginInstallSourceInput =
-  | { readonly kind: 'url'; readonly target: string }
+  | { readonly kind: 'url'; readonly target: string; readonly preserveGithubRef?: boolean }
   | { readonly kind: 'local_dir'; readonly target: string }
   | { readonly kind: 'zip'; readonly target: string }
 
@@ -540,12 +540,12 @@ export async function fetchViaGitClone(
 }
 
 async function fetchRemoteUrl(
-  rawTarget: string,
+  input: Extract<PluginInstallSourceInput, { kind: 'url' }>,
   stagingDir: string,
   signal?: AbortSignal,
   limits?: PluginFetchLimits
 ): Promise<FetchedPluginSource> {
-  const trimmed = rawTarget.trim()
+  const trimmed = input.target.trim()
   if (!trimmed) {
     throw new Error('Plugin source URL cannot be empty')
   }
@@ -593,7 +593,11 @@ async function fetchRemoteUrl(
   }
 
   if (github) {
-    const { ref, subpath } = await resolveGitHubRefAndPath(github)
+    // Marketplace URLs encode the entire ref in one segment. A commit pin is also unambiguous.
+    const { ref, subpath } =
+      input.preserveGithubRef || (github.ref && FULL_COMMIT_SHA_RE.test(github.ref))
+        ? github
+        : await resolveGitHubRefAndPath(github)
     const archiveZipPath = path.join(stagingDir, 'repo.zip')
     const unpackDir = path.join(stagingDir, 'unpacked')
     const zipUrl = ref
@@ -779,7 +783,7 @@ export async function fetchPluginSource(
     }
   }
 
-  return fetchRemoteUrl(input.target, stagingDir, signal, limits)
+  return fetchRemoteUrl(input, stagingDir, signal, limits)
 }
 
 /**

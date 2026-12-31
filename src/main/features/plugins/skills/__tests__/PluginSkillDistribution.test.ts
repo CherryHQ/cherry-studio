@@ -1104,6 +1104,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(installDirectSpy).toHaveBeenCalledWith(
         {
           kind: 'url',
+          preserveGithubRef: true,
           target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
         },
         { allowUpgrade: false, initialMcpEnabled: false }

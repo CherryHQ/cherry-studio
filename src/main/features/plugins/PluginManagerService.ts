@@ -69,7 +69,8 @@ import {
   decodeUnreservedPercentEscapes,
   type FetchedPluginSource,
   fetchPluginArchiveBuffer,
-  fetchPluginSource
+  fetchPluginSource,
+  type PluginInstallSourceInput
 } from './package/sourceFetcher'
 import { applyPluginMcpProjectionTx } from './projection/mcpProjector'
 import { type PluginSkillProjectionOverride, preparePluginSkillsProjection } from './projection/skillProjector'
@@ -1122,7 +1123,7 @@ export class PluginManagerService extends BaseService {
    * unified source-specific skill installers (bypasses interactive preview/confirm).
    */
   async installPackageDirect(
-    input: PluginInstallSourceRequest,
+    input: PluginInstallSourceInput,
     options?: {
       readonly pluginIdOverride?: string
       readonly displayNameOverride?: string

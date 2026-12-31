@@ -481,6 +481,23 @@ describe('sourceFetcher hardening', () => {
     expect((await parsePluginPackage(blobFetched.packageRoot)).id).toBe('demo-sub')
   })
 
+  it.each(['v2', 'a'.repeat(40)])('keeps the selected revision %s separate from the plugin directory', async (ref) => {
+    const target = `https://github.com/acme/tools/tree/${ref}/packages/core`
+    const resolve = vi.mocked(resolveGithubCommit).mockClear()
+    const download = vi.spyOn(remoteFetch, 'fetchRemoteFile').mockImplementation(async (_, destination) => {
+      await writeZipArchive(destination, {
+        [`tools-${'a'.repeat(40)}/packages/core/plugin.json`]: JSON.stringify({ name: 'demo', version: '1.0.0' })
+      })
+    })
+    const fetched = await fetchPluginSource(
+      { kind: 'url', target, preserveGithubRef: ref === 'v2' },
+      path.join(tempRoot, 'staging-pinned')
+    )
+    expect(resolve).not.toHaveBeenCalled()
+    expect(download.mock.calls[0][0]).toBe(`https://codeload.github.com/acme/tools/zip/${ref}`)
+    expect((await parsePluginPackage(fetched.packageRoot)).id).toBe('demo')
+  })
+
   it('downloads a GitHub tree URL whose branch name contains a slash', async () => {
     vi.mocked(resolveGithubCommit).mockResolvedValueOnce({
       ref: 'release/1.0',
