@@ -5,6 +5,11 @@ import { type CaptionLook, captionMetrics, captionStyle, limitLook } from '../ca
 const LOOK: CaptionLook = {
   preset: 'dark',
   content: 'bilingual',
+  font: 'sans',
+  translationColor: '',
+  originalColor: '',
+  backgroundColor: '',
+  edge: 'none',
   size: 28,
   lines: 2,
   textOpacity: 100,
@@ -29,10 +34,60 @@ describe('caption style', () => {
     })
   })
 
-  it('outlines text on a faint background, in the colour that background would have', () => {
-    expect(captionStyle({ ...LOOK, backgroundOpacity: 35 }).textShadow).toBeUndefined()
-    expect(captionStyle({ ...LOOK, backgroundOpacity: 34 }).textShadow).toContain('rgb(0 0 0 /')
-    expect(captionStyle({ ...LOOK, preset: 'light', backgroundOpacity: 0 }).textShadow).toContain('rgb(255 255 255 /')
+  it('falls back to a readable look when stored values make no sense', () => {
+    const broken = {
+      ...LOOK,
+      preset: 'neon',
+      font: 'comic',
+      edge: 'glow',
+      translationColor: 'red',
+      originalColor: '#12',
+      backgroundColor: 'url(x)'
+    } as unknown as CaptionLook
+    expect(limitLook(broken)).toEqual(LOOK)
+    expect(limitLook({ ...LOOK, translationColor: '#FFe45c' }).translationColor).toBe('#FFe45c')
+  })
+
+  describe('edge', () => {
+    const shadows = (look: Partial<CaptionLook>) => {
+      const { source, translation } = captionStyle({ ...LOOK, ...look }).text
+      return [source.textShadow, translation.textShadow]
+    }
+    const BLACK = expect.stringContaining('rgb(0 0 0 /')
+    const WHITE = expect.stringContaining('rgb(255 255 255 /')
+
+    it('is an outline when the background is faint, and none of its own when it is not', () => {
+      expect(shadows({ backgroundOpacity: 35 })).toEqual([undefined, undefined])
+      expect(shadows({ backgroundOpacity: 34 })).toEqual([BLACK, BLACK])
+      expect(shadows({ preset: 'light', backgroundOpacity: 0 })).toEqual([WHITE, WHITE])
+    })
+
+    it('is an outline for only the text that is too similar to the background', () => {
+      expect(shadows({ backgroundColor: '#ffffff', translationColor: '#ffe45c', originalColor: '#404040' })).toEqual([
+        undefined,
+        BLACK
+      ])
+      expect(shadows({ originalColor: '#3a2317', backgroundColor: '#12324a' })).toEqual([WHITE, undefined])
+    })
+
+    it('is the chosen one on any background', () => {
+      const outline = shadows({ edge: 'outline' })
+      expect(outline).toEqual([BLACK, BLACK])
+      expect(shadows({ edge: 'shadow', backgroundOpacity: 0 })).toEqual([BLACK, BLACK])
+      expect(shadows({ edge: 'shadow', backgroundOpacity: 0 })).not.toEqual(outline)
+    })
+  })
+
+  it('uses own colours instead of those of the preset, also for an original that stands alone', () => {
+    const colors = (look: Partial<CaptionLook>) => {
+      const { source, translation } = captionStyle({ ...LOOK, ...look }).text
+      return [source.color, translation.color]
+    }
+    expect(colors({})).toEqual(['#e0e0e0', '#ffffff'])
+    expect(colors({ translationColor: '#ffe45c' })).toEqual(['#e0e0e0', '#ffe45c'])
+    expect(colors({ translationColor: '#ffe45c', content: 'original' })[0]).toBe('#ffe45c')
+    expect(colors({ translationColor: '#ffe45c', originalColor: '#bfe3ff', content: 'original' })[0]).toBe('#bfe3ff')
+    expect(captionStyle({ ...LOOK, backgroundColor: '#12324a' }).background).toBe('rgba(18, 50, 74, 0.74)')
   })
 
   it('never dims any words below half', () => {

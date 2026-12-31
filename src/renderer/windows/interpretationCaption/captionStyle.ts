@@ -1,6 +1,13 @@
+import Color from 'color'
 import { clamp } from 'es-toolkit'
 
-import type { InterpretationCaptionContent, InterpretationCaptionPreset } from '@shared/data/preference/preferenceTypes'
+import { isHexColor } from '@renderer/utils/color'
+import type {
+  InterpretationCaptionContent,
+  InterpretationCaptionEdge,
+  InterpretationCaptionFont,
+  InterpretationCaptionPreset
+} from '@shared/data/preference/preferenceTypes'
 
 import type { CaptionSide, StageLayout } from './captionStage'
 
@@ -8,6 +15,12 @@ import type { CaptionSide, StageLayout } from './captionStage'
 export interface CaptionLook {
   readonly preset: InterpretationCaptionPreset
   readonly content: InterpretationCaptionContent
+  readonly font: InterpretationCaptionFont
+  /** Own colours. Empty where the preset decides. */
+  readonly translationColor: string
+  readonly originalColor: string
+  readonly backgroundColor: string
+  readonly edge: InterpretationCaptionEdge
   /** Of the translation, in pixels. The original above it is smaller. */
   readonly size: number
   readonly lines: number
@@ -30,42 +43,81 @@ export const LOOK_LIMITS: Readonly<Record<CaptionRange, { readonly min: number; 
  * follow neither the theme nor the design tokens.
  */
 const PRESETS = {
-  dark: { color: '#ffffff', sourceColor: '#e0e0e0', background: '17 17 17', outline: '0 0 0', backgroundOpacity: 74 },
-  clear: { color: '#ffffff', sourceColor: '#ffffff', background: '17 17 17', outline: '0 0 0', backgroundOpacity: 0 },
-  light: {
-    color: '#171717',
-    sourceColor: '#404040',
-    background: '255 255 255',
-    outline: '255 255 255',
-    backgroundOpacity: 90
-  }
+  dark: { translation: '#ffffff', original: '#e0e0e0', background: '#111111', backgroundOpacity: 74 },
+  clear: { translation: '#ffffff', original: '#ffffff', background: '#111111', backgroundOpacity: 0 },
+  light: { translation: '#171717', original: '#404040', background: '#ffffff', backgroundOpacity: 90 }
 } as const satisfies Record<InterpretationCaptionPreset, object>
 
-/** Below this the background no longer separates the text from what is behind it. */
+/** Fonts that come with the systems and have Chinese characters. `sans` is the font of the application. */
+const FONTS: Readonly<Record<InterpretationCaptionFont, string | undefined>> = {
+  sans: undefined,
+  serif: '"Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, serif',
+  rounded: '"Yuanti SC", YouYuan, "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif',
+  kai: '"Kaiti SC", KaiTi, STKaiti, "LXGW WenKai", serif'
+}
+
+const EDGES: Readonly<Record<InterpretationCaptionEdge, readonly string[]>> = {
+  none: [],
+  outline: [
+    '1px 0 0',
+    '-1px 0 0',
+    '0 1px 0',
+    '0 -1px 0',
+    '1px 1px 0',
+    '-1px 1px 0',
+    '1px -1px 0',
+    '-1px -1px 0',
+    '0 0 5px'
+  ],
+  shadow: ['0 1px 2px', '0 2px 8px']
+}
+
+/** Below this opacity the background no longer separates the text from what is behind it. */
 const OUTLINE_BELOW = 35
+/** Below this contrast the background is too similar to the text. */
+const MIN_CONTRAST = 3
+/** Text lighter than this gets a black edge. */
+const LIGHT_TEXT = 0.35
 /** Below this, dimming parts of the text as well would make them less than half opaque. */
 const FAINT_BELOW = 72
 
 export interface CaptionStyle {
-  readonly color: string
-  readonly sourceColor: string
   readonly background: string
-  readonly textShadow?: string
+  readonly text: Readonly<Record<CaptionSide, { readonly color: string; readonly textShadow?: string }>>
   readonly textOpacity: number
   /** Mark uncertain words with a line instead of dimming them, and do not dim finished groups. */
   readonly faint: boolean
 }
 
-/** A preset brings its own opacities; size and lines stay as they are. */
+/** A preset brings its own colours and opacities; everything else stays as it is. */
 export function presetLook(preset: InterpretationCaptionPreset) {
-  return { preset, textOpacity: 100, backgroundOpacity: PRESETS[preset].backgroundOpacity }
+  return {
+    preset,
+    translationColor: '',
+    originalColor: '',
+    backgroundColor: '',
+    textOpacity: 100,
+    backgroundOpacity: PRESETS[preset].backgroundOpacity
+  }
 }
+
+export const hasOwnColor = ({ translationColor, originalColor, backgroundColor }: CaptionLook): boolean =>
+  Boolean(translationColor || originalColor || backgroundColor)
 
 /** Preferences may come from another version or be edited by hand. */
 export function limitLook(look: CaptionLook): CaptionLook {
   const within = (range: CaptionRange) => clamp(Math.round(look[range]), LOOK_LIMITS[range].min, LOOK_LIMITS[range].max)
+  const known = <T extends string>(options: Readonly<Record<T, unknown>>, value: T, fallback: T) =>
+    Object.hasOwn(options, value) ? value : fallback
+  const color = (value: string) => (isHexColor(value) ? value : '')
   return {
     ...look,
+    preset: known(PRESETS, look.preset, 'dark'),
+    font: known(FONTS, look.font, 'sans'),
+    edge: known(EDGES, look.edge, 'none'),
+    translationColor: color(look.translationColor),
+    originalColor: color(look.originalColor),
+    backgroundColor: color(look.backgroundColor),
     size: within('size'),
     lines: within('lines'),
     textOpacity: within('textOpacity'),
@@ -73,25 +125,30 @@ export function limitLook(look: CaptionLook): CaptionLook {
   }
 }
 
-export function captionStyle({ preset, textOpacity, backgroundOpacity }: Omit<CaptionLook, 'content'>): CaptionStyle {
-  const { color, sourceColor, background, outline } = PRESETS[preset]
-  const edge = `rgb(${outline} / 0.92)`
+export function captionStyle(look: CaptionLook): CaptionStyle {
+  const { textOpacity, backgroundOpacity } = look
+  const preset = PRESETS[look.preset]
+  const background = Color(look.backgroundColor || preset.background)
+  const translation = look.translationColor || preset.translation
+  // The original takes the place of the translation when it stands alone.
+  const original = look.originalColor || (look.content === 'original' ? translation : preset.original)
+  const textStyle = (color: string) => {
+    const text = Color(color)
+    const blends = backgroundOpacity < OUTLINE_BELOW || text.contrast(background) < MIN_CONTRAST
+    const edge = EDGES[look.edge === 'none' && blends ? 'outline' : look.edge]
+    const edgeColor = text.luminosity() > LIGHT_TEXT ? 'rgb(0 0 0 / 0.92)' : 'rgb(255 255 255 / 0.92)'
+    return { color, ...(edge.length > 0 && { textShadow: edge.map((shape) => `${shape} ${edgeColor}`).join(', ') }) }
+  }
   return {
-    color,
-    sourceColor,
-    background: `rgb(${background} / ${backgroundOpacity / 100})`,
-    ...(backgroundOpacity < OUTLINE_BELOW && {
-      textShadow: ['1px 0', '-1px 0', '0 1px', '0 -1px', '1px 1px', '-1px 1px', '1px -1px', '-1px -1px']
-        .map((offset) => `${offset} 0 ${edge}`)
-        .concat(`0 0 5px ${edge}`)
-        .join(', ')
-    }),
+    background: background.alpha(backgroundOpacity / 100).string(),
+    text: { source: textStyle(original), translation: textStyle(translation) },
     textOpacity: textOpacity / 100,
     faint: textOpacity < FAINT_BELOW
   }
 }
 
 export interface CaptionMetrics extends Omit<StageLayout, 'countLines'> {
+  readonly fontFamily?: string
   readonly fontSize: Readonly<Record<CaptionSide, number>>
   readonly paddingX: number
   readonly paddingY: number
@@ -101,7 +158,7 @@ export interface CaptionMetrics extends Omit<StageLayout, 'countLines'> {
 
 /** Room for `lines` groups of one line each, or for one group with `lines` lines, so the height never changes. */
 export function captionMetrics(
-  { size, lines, content }: Pick<CaptionLook, 'size' | 'lines' | 'content'>,
+  { font, size, lines, content }: Pick<CaptionLook, 'font' | 'size' | 'lines' | 'content'>,
   maxCaptionHeight = Infinity
 ): CaptionMetrics {
   const large = { font: size, line: Math.round(size * 1.36) }
@@ -118,6 +175,7 @@ export function captionMetrics(
   while (maxLines > 1 && heightFor(maxLines) + 2 * paddingY > maxCaptionHeight) maxLines--
   const labelSize = clamp(Math.round(smallFont * 0.86), 11, 22)
   return {
+    fontFamily: FONTS[font],
     fontSize: { source: source.font, translation: large.font },
     lineHeight,
     gap,

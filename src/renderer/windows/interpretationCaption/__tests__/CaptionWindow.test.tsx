@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import i18n from '@renderer/i18n/resolver'
 import type { CaptionSpeaker, InterpretationSnapshot } from '@shared/ai/interpretation'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -745,10 +746,78 @@ describe('CaptionWindow', () => {
       expect(storedPreferences.values).toEqual({
         'feature.interpretation.caption.preset': 'clear',
         'feature.interpretation.caption.background_opacity': 0,
+        'feature.interpretation.caption.translation_color': '',
+        'feature.interpretation.caption.original_color': '',
+        'feature.interpretation.caption.background_color': '',
         'feature.interpretation.caption.text_opacity': 100,
         'feature.interpretation.caption.font_size': 40
       })
       expect(screen.getByRole('radio', { name: 'None' })).toBeChecked()
+    })
+
+    it('draws the captions in the stored font and colours, and a preset leads back', async () => {
+      storedPreferences.values = {
+        'feature.interpretation.caption.font': 'kai',
+        'feature.interpretation.caption.translation_color': '#ffe45c',
+        'feature.interpretation.caption.original_color': '#bfe3ff',
+        'feature.interpretation.caption.edge': 'shadow'
+      }
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { translation: zh('嗨') })] }))
+      const shown = (text: string) => within(screen.getByRole('listitem')).getByText(text)
+      expect(shown('嗨')).toHaveStyle({ color: '#ffe45c' })
+      expect(shown('Hi')).toHaveStyle({ color: '#bfe3ff' })
+      expect(shown('嗨').style.fontFamily).toContain('KaiTi')
+      expect(shown('嗨').style.textShadow).not.toBe('')
+
+      await userEvent.click(button('Text style'))
+      const dark = await screen.findByRole('radio', { name: 'Dark' })
+      expect(dark).not.toBeChecked()
+      await userEvent.click(dark)
+      expect(dark).toBeChecked()
+      expect(shown('嗨')).toHaveStyle({ color: '#ffffff' })
+      expect(shown('嗨').style.fontFamily).toContain('KaiTi')
+    })
+
+    it('makes the text smaller and larger in steps, up to the limits', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.font_size': 65 }
+      await open(snapshot('running'))
+      await userEvent.click(button('Text style'))
+      const size = () => storedPreferences.read('feature.interpretation.caption.font_size')
+      const larger = await screen.findByRole('button', { name: 'Larger text' })
+      await userEvent.click(larger)
+      expect(size()).toBe(69)
+      expect(larger).toBeEnabled()
+      await userEvent.click(larger)
+      expect(size()).toBe(72)
+      expect(larger).toBeDisabled()
+      await userEvent.click(screen.getByRole('button', { name: 'Smaller text' }))
+      expect(size()).toBe(68)
+    })
+
+    it('goes back to the default style, but not to other text', async () => {
+      storedPreferences.values = {
+        'feature.interpretation.caption.preset': 'light',
+        'feature.interpretation.caption.content': 'translation',
+        'feature.interpretation.caption.font': 'kai',
+        'feature.interpretation.caption.edge': 'shadow',
+        'feature.interpretation.caption.translation_color': '#ffe45c',
+        'feature.interpretation.caption.original_color': '#bfe3ff',
+        'feature.interpretation.caption.background_color': '#12324a',
+        'feature.interpretation.caption.font_size': 60,
+        'feature.interpretation.caption.lines': 4,
+        'feature.interpretation.caption.text_opacity': 60,
+        'feature.interpretation.caption.background_opacity': 10
+      }
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { translation: zh('嗨') })] }))
+      await userEvent.click(button('Text style'))
+      await userEvent.click(await screen.findByRole('button', { name: 'Reset to default' }))
+      const caption = 'feature.interpretation.caption'
+      expect(storedPreferences.values).toEqual({
+        ...Object.fromEntries(Object.entries(DefaultPreferences.default).filter(([key]) => key.startsWith(caption))),
+        [`${caption}.content`]: 'translation'
+      })
+      expect(within(screen.getByRole('listitem')).getByText('嗨')).toHaveStyle({ color: '#ffffff', fontSize: '28px' })
+      expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
     })
 
     it('changes the text with the sliders, within the limits', async () => {
