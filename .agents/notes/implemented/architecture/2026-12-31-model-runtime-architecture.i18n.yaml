@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-model-runtime-architecture.md
+2026-12-31-model-runtime-architecture.md: ae8adb9920905e45d396877985296593e75314e0
+2026-12-31-model-runtime-architecture.zh.md: ff330d50c9f8737b6c39b8a491efd8fdf9f7cbb3
