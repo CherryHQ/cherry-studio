@@ -41,6 +41,7 @@ import {
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { KeyedMutex } from '@shared/utils/async'
 
+import { removeSessionSkillMounts } from '../runtime/localAgentSkillMount'
 import {
   AGENT_WORKSPACE_ARCHIVE_QUEUE,
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
@@ -701,6 +702,7 @@ export class AgentLifecycleService extends BaseService {
         const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds)
         const tokensBySession = agentSessionMessageService.listRuntimeResumeTokensBySession(expiredSessionIds)
         const envBySession = agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(expiredSessionIds)
+        const agentBySession = agentSessionService.listAgentIdsBySessionIds(expiredSessionIds)
         const purgedSystemWorkspacePaths: string[] = []
         const purgedIds =
           expiredSessionIds.length === 0
@@ -720,6 +722,12 @@ export class AgentLifecycleService extends BaseService {
           workspaces.filter(({ path }) => purgedSystemWorkspacePaths.includes(path))
         )
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
+        await Promise.allSettled(
+          purgedIds.flatMap((sessionId) => {
+            const agentId = agentBySession.get(sessionId)
+            return agentId ? [removeSessionSkillMounts(agentId, sessionId)] : []
+          })
+        )
         const purgedEnvIds = collectEnvironmentIds(envBySession, purgedIds)
         if (purgedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(purgedEnvIds)
         return { purgedIds, hasMore: sessionIds.length === limit, deferredWorkspacePaths }
@@ -748,6 +756,7 @@ export class AgentLifecycleService extends BaseService {
         permanent && releaseEnvironments
           ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(ids)
           : new Map<string, string>()
+      const agentBySession = permanent ? agentSessionService.listAgentIdsBySessionIds(ids) : new Map<string, string>()
       const archiveHold =
         !permanent && workspaces.length > 0
           ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
@@ -764,6 +773,12 @@ export class AgentLifecycleService extends BaseService {
         )
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
+          await Promise.allSettled(
+            result.deletedIds.flatMap((sessionId) => {
+              const agentId = agentBySession.get(sessionId)
+              return agentId ? [removeSessionSkillMounts(agentId, sessionId)] : []
+            })
+          )
           // Direct permanent deletion asks the user about the workspace environment instead.
           if (releaseEnvironments && result.deletedIds.length > 0) {
             const deletedEnvIds = collectEnvironmentIds(envBySession, result.deletedIds)

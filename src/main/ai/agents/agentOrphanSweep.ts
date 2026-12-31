@@ -4,6 +4,7 @@ import path from 'node:path'
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import type {
   AgentSessionContextRuntimeKind,
   AgentSessionContextRuntimeMeta
@@ -11,6 +12,7 @@ import type {
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { loggerService } from '@logger'
+import { sweepOrphanSkillMounts } from '@main/ai/runtime/localAgentSkillMount'
 import { listEntries, newestMtimeMs } from '@main/ai/runtime/orphanSessionReclaim'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { OrphanSessionReclaimOptions } from '@main/ai/runtime/types'
@@ -96,6 +98,19 @@ export async function sweepAgentOrphans(signal?: AbortSignal): Promise<AgentSwee
     signal?.throwIfAborted()
     if (!entry.isDirectory() || !AGENT_DIR_NAME.test(entry.name) || agentIds.has(entry.name)) continue
     if (await reclaimAgentDirectory(agentsRoot, entry.name, removed, options)) agentDirs++
+  }
+
+  // Sweep orphaned per-session Claude skill-mount snapshot directories for live agents.
+  const activeSessionIds = db
+    .select({ id: agentSessionTable.id })
+    .from(agentSessionTable)
+    .all()
+    .map((row) => row.id)
+  for (const agentId of agentIds) {
+    signal?.throwIfAborted()
+    await sweepOrphanSkillMounts(agentsRoot, agentId, activeSessionIds, options).catch((error) => {
+      logger.warn('Failed to sweep orphan skill mounts', { agentId, error })
+    })
   }
 
   for (const dateEntry of await listEntries(workspacesRoot)) {
