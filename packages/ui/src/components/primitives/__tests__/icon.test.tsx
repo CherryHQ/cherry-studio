@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react'
 import { FileDiff } from 'lucide-react'
 import { describe, expect, it } from 'vitest'
 
+import { GenUiIcon } from '../../composites/gen-ui/gen-ui-icon'
 import { DEFAULT_ICON_STROKE_WIDTH, Icon, type IconGlyphProps } from '../icon'
 
 describe('Icon', () => {
@@ -64,5 +65,22 @@ describe('Icon', () => {
 
     const icon = screen.getByRole('img', { name: 'Changed files' })
     expect(icon).not.toHaveAttribute('aria-hidden')
+  })
+
+  it('preserves boolean-only aria-hidden fallback compatibility and normalizes string aria-hidden values', () => {
+    let seen: boolean | undefined
+    function BooleanFallback(props: {
+      size?: number
+      className?: string
+      strokeWidth?: number
+      'aria-hidden'?: boolean
+    }) {
+      seen = props['aria-hidden']
+      return <svg data-testid="bool-fallback" aria-hidden={props['aria-hidden']} />
+    }
+
+    render(<GenUiIcon fallback={BooleanFallback} aria-hidden="false" />)
+    expect(seen).toBe(false)
+    expect(screen.getByTestId('bool-fallback')).toHaveAttribute('aria-hidden', 'false')
   })
 })

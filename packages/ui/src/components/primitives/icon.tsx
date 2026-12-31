@@ -46,7 +46,7 @@ export interface IconGlyphProps {
   className?: string
   size?: number
   strokeWidth?: number
-  'aria-hidden'?: boolean | 'true' | 'false'
+  'aria-hidden'?: boolean
   'aria-label'?: string
   role?: string
 }
@@ -84,11 +84,12 @@ export function Icon({
 }: UiIconProps) {
   const sizeVariant: IconSize | undefined = typeof size === 'number' ? undefined : (size ?? 'md')
   const pixelSize = typeof size === 'number' ? size : typeof size === 'string' ? ICON_SIZES[size] : undefined
+  const normalizedAriaHidden = ariaHidden === 'true' ? true : ariaHidden === 'false' ? false : ariaHidden
   return (
     <Glyph
       size={pixelSize}
       strokeWidth={strokeWidth}
-      aria-hidden={ariaHidden ?? (ariaLabel ? undefined : true)}
+      aria-hidden={normalizedAriaHidden ?? (ariaLabel ? undefined : true)}
       aria-label={ariaLabel}
       role={role ?? (ariaLabel ? 'img' : undefined)}
       className={cn(iconVariants({ size: sizeVariant, tone }), className)}
