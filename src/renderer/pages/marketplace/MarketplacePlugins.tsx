@@ -43,7 +43,15 @@ function getReleaseName({ manifest, introduction, pluginId }: OfficialPluginRele
   return manifest?.display.displayName?.trim() || introduction?.title.trim() || pluginId
 }
 
-function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; onDownload: () => void }) {
+function PluginCard({
+  release,
+  refreshing,
+  onDownload
+}: {
+  release: OfficialPluginRelease
+  refreshing: boolean
+  onDownload: () => void
+}) {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const [failedLogo, setFailedLogo] = useState<string>()
@@ -80,6 +88,7 @@ function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; o
     <Button
       size="sm"
       variant="outline"
+      disabled={refreshing}
       onClick={() => {
         setOpen(false)
         onDownload()
@@ -166,11 +175,10 @@ export function MarketplacePlugins({
   catalog: ReturnType<typeof useMarketplacePlugins>
 }) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const extensions = useOptionalExtensionsContext()
   const [target, setTarget] = useState<OfficialPluginRelease>()
   const [installing, setInstalling] = useState(false)
-  const { data, error, mutate } = catalog
+  const { data, error, isValidating, mutate } = catalog
   const filter = query.trim().toLowerCase()
   const items = (data ?? [])
     .filter(({ pluginId, introduction, manifest }) => {
@@ -190,9 +198,8 @@ export function MarketplacePlugins({
   function installed() {
     setTarget(undefined)
     setInstalling(false)
-    void mutate(undefined, { revalidate: false })
+    void mutate().catch(() => {})
     void extensions?.refreshPluginsCatalog()
-    void navigate({ to: '/app/marketplace/plugins' })
   }
 
   return (
@@ -232,7 +239,9 @@ export function MarketplacePlugins({
       ) : (
         <MarketplaceGrid
           items={items}
-          renderItem={({ release }) => <PluginCard release={release} onDownload={() => setTarget(release)} />}
+          renderItem={({ release }) => (
+            <PluginCard release={release} refreshing={isValidating} onDownload={() => setTarget(release)} />
+          )}
         />
       )}
       <Dialog

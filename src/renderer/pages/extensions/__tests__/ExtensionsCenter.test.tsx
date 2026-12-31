@@ -571,13 +571,14 @@ describe('Official plugin discovery', () => {
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(submit).toBeDisabled()
     await user.click(screen.getByRole('checkbox', { name: /Allow/ }))
-    mocks.ipcRequest.mockResolvedValueOnce({
-      version: base.version,
-      installState: 'installed-enabled',
-      runtimeState: 'active'
-    })
+    const refreshedRelease = { pluginId: target.pluginId, version: target.version, tarballLength: 4096, managed: true }
+    mocks.ipcRequest
+      .mockResolvedValueOnce({ version: base.version, installState: 'installed-enabled', runtimeState: 'active' })
+      .mockResolvedValueOnce([refreshedRelease])
     await user.click(submit)
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mocks.navigate).not.toHaveBeenCalled()
+    expect(await screen.findByRole('button', { name: 'Manage' })).toBeVisible()
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm_update', {
       ...consent,
       acceptAdditionalAccess: true
@@ -615,12 +616,15 @@ describe('Official plugin discovery', () => {
     })
     await user.click(download)
     expect(await screen.findByRole('dialog')).toHaveTextContent(expected)
-    mocks.ipcRequest.mockResolvedValueOnce({ version: target.version, runtimeState: 'active' })
+    mocks.ipcRequest
+      .mockResolvedValueOnce({ version: target.version, runtimeState: 'active' })
+      .mockResolvedValueOnce([{ ...target, base: undefined, introduction, tarballLength: 4096, managed: true }])
     await user.click(await screen.findByRole('button', { name: 'Update' }))
+    expect(await screen.findByRole('button', { name: 'Manage' })).toBeVisible()
     expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: `Updated ${expected} to 1.1.0` })
   })
 
-  it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
+  it('installs an official plugin after permission review and stays in the catalog with the plugin disabled', async () => {
     const user = userEvent.setup()
     const target = { pluginId: 'cherry.github', version: '1.2.3' }
     const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
@@ -644,11 +648,18 @@ describe('Official plugin discovery', () => {
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
     expect(mocks.navigate).not.toHaveBeenCalled()
-    mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+    mocks.ipcRequest
+      .mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
+      .mockResolvedValueOnce([{ ...target, tarballLength: 2048, managed: true }])
     await user.click(screen.getByRole('button', { name: 'Install' }))
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mocks.navigate).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace/plugins/$pluginId',
+      params: { pluginId: target.pluginId }
+    })
+    expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm', consent)
     expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: 'Installed GitHub' })
     expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
   })

@@ -90,6 +90,13 @@ async function discover(page, name, metadata = 'metadata.json') {
   return card
 }
 
+async function openInstalledPlugins(page) {
+  await page
+    .getByRole('complementary', { name: 'Extensions' })
+    .getByRole('button', { name: /^Plugins\b/ })
+    .click()
+}
+
 async function installPackage({ api, open }, name, archive) {
   const pluginId = 'cherry.' + name.toLowerCase()
   const installed = () => packageState(api, pluginId)
@@ -139,6 +146,9 @@ async function installPackage({ api, open }, name, archive) {
   const confirmation = await download(offer)
   await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
   await expect(settings.getByText('Installed ' + name, { exact: true })).toBeVisible()
+  await expect(confirmation).toHaveCount(0)
+  await expect(button(offer, 'Manage')).toBeVisible()
+  await openInstalledPlugins(settings)
   const toggle = settings.getByRole('switch', { name, exact: true })
   await expect(toggle).toBeVisible()
   await expect(toggle).not.toBeChecked()
@@ -1220,6 +1230,9 @@ async function verifyUpdates(model) {
       official: { pending: { version: firstUpdate, timing: 'busy' } }
     })
     assert.equal(await selected(), 'true')
+    const updatedOffer = settings.getByRole('article', { name: 'GitHub', exact: true })
+    await expect(button(updatedOffer, 'Manage')).toBeVisible()
+    await openInstalledPlugins(settings)
     const pending = settings.getByText('Update pending', { exact: false }).filter({ hasText: firstUpdate })
     await expect(pending.first()).toBeVisible()
     await pending.last().scrollIntoViewIfNeeded()
