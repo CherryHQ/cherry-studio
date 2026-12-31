@@ -24,6 +24,8 @@ const logger = loggerService.withContext('InterpretationCaption')
 const STRIP_HEIGHT = 48
 /** Room for the largest menu, beyond the strip. */
 const PANEL_ROOM = 344
+/** Room for a tooltip of two lines. */
+const TOOLTIP_ROOM = 56
 /** A closing menu still fades. */
 const PANEL_CLOSE_MS = 200
 const CARD_WIDTH = 460
@@ -43,15 +45,20 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ended = state.phase === 'stopped' || state.phase === 'failed'
   const content = useRef<HTMLDivElement>(null)
   const { panel, setPanel, needsRoom } = useCaptionPanel()
+  const toolbar = useToolbarVisible()
+  const showsToolbar = toolbar.visible || panel !== undefined || state.phase === 'paused'
+  // Set once someone reaches the toolbar, so that the window is large enough before a tooltip opens.
+  const [reached, setReached] = useState(false)
+  if (reached && !showsToolbar) setReached(false)
+  const room = needsRoom ? PANEL_ROOM : reached ? TOOLTIP_ROOM : 0
   const placement = useCaptionPlacement(
     content,
-    ended ? { width: CARD_WIDTH, stripHeight: 0 } : { stripHeight: STRIP_HEIGHT + (needsRoom ? PANEL_ROOM : 0) }
+    ended ? { width: CARD_WIDTH, stripHeight: 0 } : { stripHeight: STRIP_HEIGHT + room }
   )
   const controls = useCaptionLook()
   const { look } = controls
   const style = useMemo(() => captionStyle(look), [look])
   const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
-  const toolbar = useToolbarVisible()
   const move = useWindowMove()
   const [refusal, setRefusal] = useRefusal()
   const message = useCaptionMessage(session, refusal)
@@ -64,29 +71,29 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
 
-  const strip =
-    toolbar.visible || panel || state.phase === 'paused' ? (
-      <CaptionToolbar
-        session={session}
-        state={state}
-        message={message}
-        look={controls}
-        openPanel={placement && placement.stripHeight > STRIP_HEIGHT ? panel : undefined}
-        onPanelChange={setPanel}
-        panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
-        onPause={() => void ipcApi.request('ai.interpretation.session.pause', { sessionId }).catch(ignore)}
-        onResume={() => void ipcApi.request('ai.interpretation.session.resume', { sessionId }).catch(ignore)}
-        onStop={() => void ipcApi.request('ai.interpretation.session.stop', { sessionId }).catch(ignore)}
-        onDirections={(directions) => {
-          setRefusal(undefined)
-          void ipcApi
-            .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
-            .catch(refuse)
-        }}
-      />
-    ) : (
-      message && <CaptionNoticeBar message={message} />
-    )
+  const strip = showsToolbar ? (
+    <CaptionToolbar
+      session={session}
+      state={state}
+      message={message}
+      look={controls}
+      openPanel={placement && placement.stripHeight > STRIP_HEIGHT + TOOLTIP_ROOM ? panel : undefined}
+      onPanelChange={setPanel}
+      panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
+      onReach={() => setReached(true)}
+      onPause={() => void ipcApi.request('ai.interpretation.session.pause', { sessionId }).catch(ignore)}
+      onResume={() => void ipcApi.request('ai.interpretation.session.resume', { sessionId }).catch(ignore)}
+      onStop={() => void ipcApi.request('ai.interpretation.session.stop', { sessionId }).catch(ignore)}
+      onDirections={(directions) => {
+        setRefusal(undefined)
+        void ipcApi
+          .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
+          .catch(refuse)
+      }}
+    />
+  ) : (
+    message && <CaptionNoticeBar message={message} />
+  )
 
   return (
     <div
