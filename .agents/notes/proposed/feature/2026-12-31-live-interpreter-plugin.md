@@ -23,7 +23,7 @@ The session service and the caption window of live interpretation exist, but not
 | --- | --- |
 | Interpreter plugin | The built-in plugin `cherry.live-interpreter`. Its switch decides whether live interpretation exists for the person. |
 | Panel | A React component that ships with Cherry Studio and fills a topic page. It groups the controls around what they change. |
-| Chosen engine | The engine a person picked. Without a choice it is the first ready engine that runs on this computer. |
+| Chosen engine | The engine a person picked. Without a choice it is one that runs on this computer: a ready one first, then one that still lacks its models, and a demonstration last. |
 | Language pair | Two languages and whether both are interpreted. It becomes one or two directions when a session starts. |
 | Demonstration engine | A scripted engine of a development build. It says so in its own information. |
 
@@ -60,6 +60,8 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | A shortcut cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
+| A model is missing | The first page and the topic say so and offer the installation. Start becomes available by itself afterwards. |
+| A session breaks off | The first page shows the reason next to Start until the next session begins. |
 | Engine cannot interpret the language pair | The languages show it, and Start is not available. |
 | Languages change during a session | The session switches direction. If the engine refuses, the pair stays as it was. |
 
@@ -98,16 +100,16 @@ The settings contribution of a built-in module gains three optional parts:
 | `topicValues` | A component that computes the values of the topic rows in the renderer and passes them to its child. Without it the host reads them from the package as before. |
 | `permissionsPage` | `false` leaves out the Permissions page and its row. |
 
-The loader for packages builds a contribution field by field from validated data, so none of the parts can come from a package. Live interpretation has no Permissions page until it uses the microphone.
+The loader for packages builds a contribution field by field from validated data, so none of the parts can come from a package. Live interpretation has no Permissions page. The microphone is all that it needs, and the sound topic shows whether the system allows it.
 
 ### Pages
 
 - **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. The topic rows follow with their current values.
-- **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. The list of models arrives with the local engine.
+- **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. Below them are the models that the engine can use on this computer, for recognition and for translation. One button installs whatever is missing. It names the size, and it downloads nothing while the disk has too little room. Each model shows its progress, and the installation goes on when the page is closed. A link leads to Cherry's page for local models, the only place that deletes them.
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
 - **Transcript.** The text of the last session with its speakers and pauses, and a button to copy it. It stays in memory as today and ends with the application.
 - **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
-- **Sound.** It appears together with the microphone from [#31394](https://github.com/CherryHQ/cherry-studio/issues/31394).
+- **Sound.** The microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. When the system refuses the microphone, the topic says so and opens the system's settings.
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
 
@@ -141,9 +143,11 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC8 — No explanation is visible outside an info icon, and every info icon opens by hover, focus and click. (verification: renderer)
 - AC9 — In the running application, Start opens the caption window, width and place agree between the page and the window, and switching the plugin off closes the window. (verification: Electron)
 - AC10 — The shortcuts start, stop and pause a session, and do nothing while the plugin is off. (verification: unit)
+- AC11 — One button installs only the missing models, shows the progress of each, and downloads nothing when the disk is too full. Start becomes available without opening the page again. (verification: renderer and Electron)
+- AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
 
 ## Risks
 
 - Panels are not available to packages, so a second plugin that needs one has to wait for a host control.
-- A released build shows a feature that cannot start until an engine is ready. The page has to say so without looking broken.
+- A released build shows a feature that cannot start until its models are installed. The page has to say so without looking broken.
 - The interpretation stack is still in review. This work moves the caption components into a shared directory, which conflicts with later edits to those files.
