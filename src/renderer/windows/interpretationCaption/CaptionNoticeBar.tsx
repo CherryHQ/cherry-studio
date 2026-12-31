@@ -52,7 +52,7 @@ export function useCaptionMessage(
     case 'paused':
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
     case 'gap': {
-      const seconds = Math.max(1, Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000))
+      const seconds = Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000)
       return { icon: TriangleAlert, text: t(GAP_KEYS[notice.gap.reason], { seconds }) }
     }
     default:

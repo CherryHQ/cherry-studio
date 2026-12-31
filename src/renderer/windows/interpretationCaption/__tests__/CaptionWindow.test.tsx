@@ -200,6 +200,25 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
+    it.each([
+      [100, ''],
+      [999, ''],
+      [1_000, 'The connection was lost. 1 s have no captions.'],
+      [1_499, 'The connection was lost. 1 s have no captions.'],
+      [1_500, 'The connection was lost. 2 s have no captions.']
+    ])('neither mentions a gap below one second nor exaggerates a longer one (%i ms)', async (duration, text) => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 5_000, toMs: 5_000 + duration, reason: 'connection-lost' } })
+      expect(status()).toBe(text)
+    })
+
+    it('keeps telling about a gap when a negligible one follows', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 7_100, reason: 'connection-lost' } })
+      expect(status()).toBe('The connection was lost. 5 s have no captions.')
+    })
+
     it('continues a paused session', async () => {
       await open(snapshot('paused', { state: { reason: 'screen-locked' } }))
       await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
