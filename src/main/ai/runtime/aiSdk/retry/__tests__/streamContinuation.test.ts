@@ -682,6 +682,24 @@ describe('withStreamContinuation review follow-ups', () => {
     expect(spent.doStream).toHaveBeenCalledTimes(1)
   })
 
+  it('reserves a token of margin so a provider that counts the prefix higher cannot exceed the cap', async () => {
+    const { model, doStream } = scripted([
+      interrupted(),
+      {
+        parts: [
+          { type: 'text-start', id: 'b' },
+          { type: 'text-delta', id: 'b', delta: 'x' },
+          { type: 'text-end', id: 'b' },
+          finish
+        ]
+      }
+    ])
+    await collect((await withStreamContinuation(model, opts).doStream(withCap(3))).stream)
+    const resumed = (doStream.mock.calls[1] as unknown as [{ maxOutputTokens: number }])[0].maxOutputTokens
+    // "Hello " estimates as one token here; a provider that counts it as two still fits in three.
+    expect(resumed).toBe(1)
+  })
+
   it('resumes after a content-length mismatch body error', async () => {
     const { model, doStream } = scripted([
       { ...interrupted(), readError: new Error('ERR_CONTENT_LENGTH_MISMATCH') },

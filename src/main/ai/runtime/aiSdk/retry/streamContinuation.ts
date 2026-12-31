@@ -98,7 +98,12 @@ function retryAfterMs(error: unknown): number {
  */
 function remainingOutputTokens(cap: number | undefined, text: string): number | undefined {
   if (cap === undefined) return undefined
-  return Math.max(cap - tokenxTokenizer.count(text), 0)
+  // The estimate is not authoritative: provider tokenizers disagree with it by a token or two on
+  // short text (tokenx counts "Hello " as one, gpt-tokenizer as two), so a cap derived from the raw
+  // count can still be exceeded by the resume. Reserve a margin proportional to the prefix, at
+  // least one token, so the combined output stays inside the cap rather than trusting the estimate.
+  const estimate = tokenxTokenizer.count(text)
+  return Math.max(cap - estimate - Math.max(1, Math.ceil(estimate * 0.25)), 0)
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
