@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -7,7 +7,7 @@ import { useTabs } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { playCompletionSound } from '@renderer/services/notification'
 import { toast } from '@renderer/services/toast'
-import { findConversationTab } from '@renderer/utils/conversationNavigation'
+import { findConversationTab, getConversationTargetFromTab } from '@renderer/utils/conversationNavigation'
 import { getSidebarApp, resolveSidebarActiveItem } from '@renderer/utils/sidebar'
 
 import { notificationCategoryIcons, notificationPreview } from './notificationPresentation'
@@ -48,6 +48,23 @@ export function ConversationNotificationRuntime(): null {
       ? getSidebarApp(appId)?.conversationRoute?.keyFromUrl(url)
       : undefined
   useMarkConversationRead(appId === 'agents' ? 'agent' : 'assistant', conversationId)
+
+  // Reading it from a focused window is what clears the conversation from the taskbar badge.
+  const reportViewed = useCallback(() => {
+    if (!conversationId || !document.hasFocus()) return
+    void ipcApi
+      .request('notification.mark_conversation_viewed', {
+        conversationType: appId === 'agents' ? 'agent' : 'assistant',
+        conversationId
+      })
+      .catch((error) => logger.error('Failed to mark conversation viewed', error as Error))
+  }, [appId, conversationId])
+
+  useEffect(() => {
+    reportViewed()
+    window.addEventListener('focus', reportViewed)
+    return () => window.removeEventListener('focus', reportViewed)
+  }, [reportViewed])
 
   useIpcOn('notification.completion_sound', () => {
     playCompletionSound()
@@ -90,7 +107,10 @@ export function ConversationNotificationRuntime(): null {
   })
 
   useIpcOn('notification.conversation', (notification) => {
-    if (activeTab && findConversationTab([activeTab], notification.meta)) return
+    if (activeTab && findConversationTab([activeTab], notification.meta)) {
+      reportViewed()
+      return
+    }
 
     const showToast =
       notification.type === 'error'

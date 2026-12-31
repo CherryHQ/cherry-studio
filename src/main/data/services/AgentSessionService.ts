@@ -436,6 +436,7 @@ export class AgentSessionService {
   notifyPurged(sessionIds: readonly string[], options?: { touchedRunReports?: boolean }): void {
     if (sessionIds.length === 0) return
     this.notifyReadModelChange(sessionIds, 'membership', undefined, options)
+    application.get('NotificationService').dropUnreadConversations('agent', sessionIds)
     evictAgentWorkbenchTabGroups(sessionIds)
     notifyDataApiDataChange([
       { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership' },
@@ -2089,6 +2090,8 @@ export class AgentSessionService {
         pinService.notifyPurged()
         this.notifySessionsDeleted(trashedIds, false)
       }
+      // Trashed sessions can no longer be viewed, so they must not keep counting as unread.
+      application.get('NotificationService').dropUnreadConversations('agent', trashedIds)
       return { deletedIds: trashedIds, taskScheduleIds, deliveryResults }
     }
 
@@ -2112,6 +2115,7 @@ export class AgentSessionService {
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
       touchedRunReports: result.touchedRunReports
     })
+    application.get('NotificationService').dropUnreadConversations('agent', result.deletedIds)
     if (result.deletedIds.length > 0) {
       evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()
@@ -2210,6 +2214,7 @@ export class AgentSessionService {
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
       touchedRunReports: result.touchedRunReports
     })
+    application.get('NotificationService').dropUnreadConversations('agent', result.deletedIds)
     if (result.deletedIds.length > 0) {
       if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()
@@ -2551,6 +2556,7 @@ export class AgentSessionService {
     this.notifyReadModelChange(result.deletedIds, 'membership', undefined, {
       touchedRunReports: result.touchedRunReports
     })
+    application.get('NotificationService').dropUnreadConversations('agent', result.deletedIds)
     if (result.deletedIds.length > 0) {
       if (options.permanent === true) evictAgentWorkbenchTabGroups(result.deletedIds)
       pinService.notifyPurged()

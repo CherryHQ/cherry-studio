@@ -1,8 +1,8 @@
 import { type FC, Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { HelpTooltip, InputNumber, Switch } from '@cherrystudio/ui'
-import { useMultiplePreferences } from '@data/hooks/usePreference'
+import { HelpTooltip, InfoTooltip, InputNumber, Switch } from '@cherrystudio/ui'
+import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -21,6 +21,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import type { NotificationSource } from '@renderer/types/notification'
+import { isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 const logger = loggerService.withContext('NotificationSettings')
@@ -49,6 +50,7 @@ const NotificationSettings: FC = () => {
     threshold: 'app.notification.daily_budget.threshold'
   })
 
+  const [taskbarBadgeEnabled, setTaskbarBadgeEnabled] = usePreference('app.notification.taskbar_badge.enabled')
   const budgetEnabled = notificationSettings.budget > 0
 
   const saveSettings = (values: Partial<typeof notificationSettings>) =>
@@ -219,6 +221,19 @@ const NotificationSettings: FC = () => {
             onCheckedChange={(v) => handleNotificationChange('mini-app', v)}
           />
         </SettingRow>
+        {isWin && (
+          <>
+            <SettingDivider />
+            <SettingRow id="setting-notifications-taskbar-badge" className="scroll-mt-6">
+              <SettingRowTitle>{t('settings.notification.taskbar_badge')}</SettingRowTitle>
+              <Switch
+                aria-label={t('settings.notification.taskbar_badge')}
+                checked={taskbarBadgeEnabled}
+                onCheckedChange={(v) => void setTaskbarBadgeEnabled(v)}
+              />
+            </SettingRow>
+          </>
+        )}
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
