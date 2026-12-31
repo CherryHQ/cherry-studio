@@ -1827,6 +1827,37 @@ describe('listModels — newApiFetcher endpoint types', () => {
     expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
   })
 
+  it('keeps only Flatkey models that declare an endpoint Cherry can call', async () => {
+    const provider = makeProvider({
+      id: 'flatkey',
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://router.flatkey.ai' }
+      }
+    })
+    aiSdkGetFromApiMock.mockResolvedValue({
+      value: {
+        data: [
+          { id: 'gemini-4-neon', supported_endpoint_types: ['gemini', 'openai'] },
+          { id: 'glm-5.4', supported_endpoint_types: ['anthropic'] },
+          { id: 'seedream-5-0', supported_endpoint_types: ['image-generation'] },
+          { id: 'seedance-2.5', supported_endpoint_types: ['openai-video'] },
+          { id: 'MiniMax-H3', supported_endpoint_types: ['video'] },
+          { id: 'sonilo-video-to-music', supported_endpoint_types: ['video-to-music'] }
+        ]
+      }
+    })
+
+    const { models } = await listModels(provider)
+
+    expect(models.map((model) => [model.apiModelId, model.endpointTypes])).toEqual([
+      ['gemini-4-neon', [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
+      ['glm-5.4', [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
+      ['seedream-5-0', [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]],
+      ['seedance-2.5', [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]]
+    ])
+    expect(models[2].capabilities).toEqual([MODEL_CAPABILITY.IMAGE_GENERATION])
+  })
+
   it('ignores prototype-named endpoint routing metadata', async () => {
     const provider = makeProvider({
       id: 'new-api',

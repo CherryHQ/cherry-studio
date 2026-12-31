@@ -998,8 +998,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "824a568b71bd1f40",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1088,6 +1088,10 @@
       {
         "id": "tokendance",
         "name": "TokenDance"
+      },
+      {
+        "id": "flatkey",
+        "name": "Flatkey"
       },
       {
         "id": "new-api",

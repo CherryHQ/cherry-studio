@@ -724,6 +724,18 @@ const newApiFetcher: ModelFetcher = {
   }
 }
 
+/**
+ * Flatkey's list also holds models Cherry has no endpoint for (video-to-music, native video tasks).
+ * Those rows would fall back to the provider's chat endpoint, so they are left out.
+ */
+const flatkeyFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.flatkey),
+  fetch: async (provider, signal, options) => {
+    const { models } = await newApiFetcher.fetch(provider, signal, options)
+    return listing(models.filter((model) => model.endpointTypes?.length))
+  }
+}
+
 const tokenDanceFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.tokendance),
   fetch: async (provider, signal) => {
@@ -1439,6 +1451,7 @@ const fetchers: ModelFetcher[] = [
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,
+  flatkeyFetcher,
   newApiFetcher,
   tokenDanceFetcher,
   openRouterFetcher,

@@ -834,6 +834,45 @@
       "name": "TokenDance"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Flatkey - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "newapi"
+        },
+        "google-generate-content": {
+          "adapterFamily": "newapi"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "newapi",
+          "baseUrl": "https://router.flatkey.ai",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        },
+        "openai-image-edit": {
+          "adapterFamily": "newapi"
+        },
+        "openai-image-generation": {
+          "adapterFamily": "newapi"
+        },
+        "openai-responses": {
+          "adapterFamily": "newapi"
+        }
+      },
+      "id": "flatkey",
+      "metadata": {
+        "website": {
+          "apiKey": "https://console.flatkey.ai/keys",
+          "docs": "https://docs.flatkey.ai",
+          "models": "https://flatkey.ai/models",
+          "official": "https://flatkey.ai"
+        }
+      },
+      "name": "Flatkey"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "description": "New API - AI model provider",
       "endpointConfigs": {
@@ -3148,5 +3187,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "824a568b71bd1f40"
 }

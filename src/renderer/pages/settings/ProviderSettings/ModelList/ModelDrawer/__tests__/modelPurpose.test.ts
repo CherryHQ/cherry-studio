@@ -26,6 +26,7 @@ describe('getModelDrawerMode', () => {
     [{ id: 'cherryin', presetProviderId: 'cherryin' }, 'endpoint-types'],
     [{ id: 'custom-cherryin', presetProviderId: 'cherryin' }, 'endpoint-types'],
     [{ id: 'aionly', presetProviderId: 'aionly' }, 'endpoint-types'],
+    [{ id: 'flatkey', presetProviderId: 'flatkey' }, 'endpoint-types'],
     [{ id: 'openai', presetProviderId: undefined }, 'legacy'],
     [{ id: 'openai', presetProviderId: 'openai' }, 'legacy'],
     [{ id: 'custom-anthropic', presetProviderId: 'anthropic' }, 'legacy']
