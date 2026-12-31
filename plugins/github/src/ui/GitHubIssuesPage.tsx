@@ -12,7 +12,6 @@ import {
   Layers,
   LayoutList,
   Link2,
-  Loader2,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -62,7 +61,7 @@ import type {
   AccountIssueStateFilter,
   GhAuthStatus
 } from '../server/rpcContract'
-import { IssueDetailGhost } from './GitHubDetailGhosts'
+import { GitHubListGhost, IssueDetailGhost } from './GitHubDetailGhosts'
 import {
   FilterCountBadge,
   formatRelativeTime,
@@ -906,10 +905,7 @@ export function GitHubIssuesPage() {
           )}
 
           {loadingList && !issueList ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              <span>{t('common.loading')}</span>
-            </div>
+            <GitHubListGhost t={t} />
           ) : listError && (issueList?.items.length ?? 0) === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
               <AlertTriangle className="size-8 text-warning" />

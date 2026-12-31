@@ -6,6 +6,8 @@ Status: implemented
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)让正式版验证发布方对每个归档的审批。精确摘要校验、独立的 Worker 权限与静态回退规则仍然适用。
 
+[更新交付提案](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md)拟让 Worker 随已启用的官方包运行，取消用户开关和发布方的 Worker 单独审批。插槽契约和故障回退仍然适用。
+
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
 
 ## 问题
@@ -108,9 +110,11 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 `createSurfaceModule` 在 `agentSessionDetailsSlot` 和 `agentSessionHeaderSlot` 注册宿主组件。每项交互贡献实际挂载时，`SurfaceContent` 才启动一个专用 Web Worker。分区标题、计数和折叠控件仍由宿主管理。徽标、固定入口和普通文档不启动 Worker。
 
-服务端从同一组事实生成降级文档和展示属性。只发送有大小限制、可序列化的视图数据与该插槽可用的引用。稳定的对象 ID 与会过期的动作引用分别管理。业务数据和导航沿用 `plugin.surface.read` 和 `plugin.surface.select`，不新增任意 RPC 方法分发器、本地 HTTP 服务或每个会话常驻的后台 Worker。
+服务端从同一组事实生成降级文档和展示属性。只发送有大小限制、可序列化的视图数据与该插槽可用的引用。稳定的对象 ID 与会过期的动作引用分别管理。读取和绑定操作使用 `plugin.surface.read` 和 `plugin.surface.invoke`，不新增任意 RPC 方法分发器、本地 HTTP 服务或每个会话常驻的后台 Worker。
 
 ## 兼容性与迁移
+
+[插件插槽交互](2026-12-31-plugin-slot-interactions.md)保留每个字段的最后一次编辑，交给下一帧中匹配的回调。点击随帧失效。宿主分别校验命令、原生操作和页面绑定，Worker 授权只决定能否运行视图。
 
 `pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 

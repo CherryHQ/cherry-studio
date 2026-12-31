@@ -37,13 +37,24 @@ export async function connect(input: LocalRuntimeConnectInput, config: LocalAgen
   const { AcpConnection } = await import('./AcpConnection')
   const scopeKey = acpCoordinatorScopeKey(config)
   const start = (bypass = false) => {
-    const live = new AcpConnection(input.sessionId, input.agentId, config, input.localTarget, input.headless)
+    const live = new AcpConnection(
+      input.sessionId,
+      input.agentId,
+      config,
+      input.localTarget,
+      input.headless,
+      input.profileSignatures
+    )
     return withStartupSignal(
       AbortSignal.timeout(30_000),
       () =>
         live.start(cwd, input.resumeToken, bypass, input.localPermissionMode, {
           systemPrompt: input.systemPrompt,
+          allowSystemPromptFallback: input.allowSystemPromptFallback,
           additionalDirectories: input.additionalDirectories,
+          knowledgeBaseIds: input.knowledgeBaseIds,
+          attachedSkills: input.attachedSkills,
+          useSkillBridge: input.useSkillBridge,
           onConnectionStage: input.onConnectionStage
         }),
       async () => {

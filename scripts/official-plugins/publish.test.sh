@@ -83,6 +83,43 @@ expect_failure() {
   if "$@"; then echo "Unexpected success: $1" >&2; exit 1; fi
 }
 
+cat > "$fixture/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "${!#}" in
+  "repos/$GITHUB_REPOSITORY/commits/$merge/pulls?per_page=100") cat "$fixture/pulls" ;;
+  "repos/$GITHUB_REPOSITORY/compare/$merge...$GITHUB_SHA?per_page=1") echo "$ancestor" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$fixture/bin/gh"
+export RUNNER_TEMP=$fixture GITHUB_REPOSITORY=CherryHQ/cherry-studio GITHUB_EVENT_NAME=push BOOTSTRAP=false
+export merge=$GITHUB_SHA ancestor=$GITHUB_SHA
+pr=$(jq -cn '{merged_at:"2026-12-31T05:19:31Z",merge_commit_sha:env.merge,
+  base:{ref:"main",repo:{full_name:env.GITHUB_REPOSITORY}},
+  head:{ref:"changeset-release/main",repo:{full_name:env.GITHUB_REPOSITORY}}}')
+echo "[[],[$pr]]" > "$fixture/pulls"
+test "$(run_step source)" = "$merge"
+export GITHUB_SHA=1111111111111111111111111111111111111111 GITHUB_EVENT_NAME=workflow_dispatch VALUE=$merge
+test "$(run_step source)" = "$merge"
+test "$(BOOTSTRAP=true run_step source)" = "$GITHUB_SHA"
+ancestor=$GITHUB_SHA expect_failure run_step source
+VALUE=main expect_failure run_step source
+for change in '.merged_at=null' '.merge_commit_sha="other"' '.base.ref="release"' '.head.ref="feature"' \
+    '.head.repo.full_name="fork/cherry-studio"' '.base.repo.full_name="fork/cherry-studio"'; do
+  jq -c "[[. | $change]]" <<<"$pr" > "$fixture/pulls"
+  expect_failure run_step source
+  skipped=$(GITHUB_EVENT_NAME=push GITHUB_SHA=$merge run_step source)
+  test -z "$skipped"
+done
+echo "[[$pr,$pr]]" > "$fixture/pulls"
+expect_failure run_step source
+rm "$fixture/pulls"
+expect_failure run_step source
+export GITHUB_SHA=$merge
+unset GITHUB_EVENT_NAME VALUE
+echo 'Only the merged version PR on main selects a release source'
+
 snapshot() {
   export RUNNER_TEMP="$fixture/$1"
   mkdir "$RUNNER_TEMP"
@@ -150,6 +187,8 @@ export ACTION=append BOOTSTRAP=false
 expect_failure stage missing-bootstrap
 export BOOTSTRAP=true
 stage first
+expect_failure run_step verify-npm "$package"
+test ! -e "$fixture/registry.tgz"
 expect_failure env PLUGIN_ID=cherry.unknown bash scripts/official-plugins/publish.sh npm "$package"
 touch "$fixture/reject-publish"
 expect_failure run_step npm "$package"
@@ -178,13 +217,18 @@ export BOOTSTRAP=false
 stage interrupted
 echo tampered >> "$fixture/registry.tgz"
 expect_failure run_step npm "$package"
+expect_failure run_step verify-npm "$package"
 # A conflicting archive must leave discovery on the last verified snapshot.
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cp "$fixture/package.tgz" "$fixture/registry.tgz"
 stage retry
 run_step npm "$package"
+export PLUGIN_SOURCE_SHA=$merge GITHUB_SHA=1111111111111111111111111111111111111111
+run_step verify-npm "$package"
 sign_catalog
 run_step push
+export GITHUB_SHA=$merge
+unset PLUGIN_SOURCE_SHA
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
 cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"

@@ -56,8 +56,9 @@ flowchart TD
   D --> P
   C[Chat or history] --> P
   P --> R[Host renderer]
+  H[Host container] -->|Available space| R
   R -->|Resize, hover, focus, overlay| R
-  R -->|Current local click| W
+  R -->|Local click or typed field edit| W
   R -->|Bound selection| M[Main checks target]
   R -->|Explicit message| A[Chat checks submission]
 ```
@@ -91,7 +92,9 @@ Tailwind 子集能让作者沿用熟悉的写法，但 SDK 需要解析类名、
 
 父容器设置 `gap`、对齐和换行方式。子节点可指定 `grow`、`shrink`、`basis` 和 `alignSelf`。网格为 `content` 列保留内容所需的宽度，让 `fill` 列优先收缩。渲染器在宿主分配的区域内应用尺寸上下限。调整宽度时，同一棵树直接重排，无需生成新帧。
 
-只有 `Scroll`、`Popover` 和 `Menu` 需要新增节点类型。弹出框接收标签和内容子节点。菜单接收标签，直接子节点为一个或多个 `Button`。悬停、焦点、键盘导航、浮层定位和关闭都由宿主处理。菜单项沿用现有点击路径。`Input` 保留[本地表单状态](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx)。若将来确有场景需要 Worker 控制输入值，再单独定义带类型的变更事件。协议不包含此类事件、通用 RPC、DOM 代理、服务或插件包权限。
+[侧栏徽标](../../../../src/renderer/components/plugins/PluginSurface.tsx)通过 `badge` 强制单行显示。[宿主布局规则](./2026-12-31-gen-ui-slot-layout.md)按挂载实例分别生效。可移植文档树保留原有布局能力和子节点规则。
+
+只有 `Scroll`、`Popover` 和 `Menu` 需要新增节点类型。弹出框接收标签和内容子节点。菜单接收标签，直接子节点为一个或多个 `Button`。悬停、焦点、键盘导航、浮层定位和关闭都由宿主处理。菜单项沿用现有点击路径。非受控 `Input` 保留[本地表单状态](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx)。[插槽交互](2026-12-31-plugin-slot-interactions.md)负责将带类型的字段编辑事件传给获准运行的 Worker。布局协议不增加事件、通用 RPC、DOM 代理、服务或插件包权限。
 
 ### 用类型安全的 TSX 属性编写布局
 

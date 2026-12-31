@@ -13,6 +13,7 @@ import {
 
 import { allowRead, allowCommand } from '../pageCalls'
 import { gitHubViewerKey, repositoryName, sessionOverviewPrKey } from '../review'
+import { pageAvatars } from './avatars'
 import type { GitHubAdapter } from './githubAdapter'
 import { inboxPageLimit, invalidate, type GitHubReader, type Resource } from './githubQueries'
 import { listViewSchema } from './listView'
@@ -220,6 +221,8 @@ export function githubPages(
     selected?: AccountPullRequestDetail
   ) {
     let revision = 0
+    const avatars = pageAvatars(ctx.query, host)
+    avatars.remember(selected)
     const items: Item[] = selected ? [{ ...selected, pr: selected }] : []
     async function parse(request: unknown) {
       const rpc = await parsePageCall(pageContract, request)
@@ -248,6 +251,7 @@ export function githubPages(
         return { ...status, binaryPath: null, error: undefined }
       }
       if (!account) throw new Error('Sign in to GitHub')
+      if (method === 'avatar.read') return avatars.read(input.urls, signal)
       if (method === 'list.prefetch') {
         const { owner, repo, number } = input
         if (route === 'issues') await adapter.getRepoIssueDetail(owner, repo, number, signal)
@@ -289,6 +293,8 @@ export function githubPages(
         visible = readings.observe(reader, 'reports', { owner: input.owner, repo: input.repo, number: input.number })
       const result: unknown = await invoke(rpc, signal, undefined, visible).finally(visible?.retire)
       visible?.signal.throwIfAborted()
+      if (method === 'inbox.list' || method === 'issues.list' || method === 'inbox.reviewerCandidates')
+        avatars.remember(result)
       if (result && (method === 'inbox.detail' || method === 'issues.detail')) {
         const pr = method === 'inbox.detail' ? AccountPullRequestDetailSchema.parse(result) : undefined
         const item = pr ?? AccountIssueDetailSchema.parse(result)
@@ -298,6 +304,7 @@ export function githubPages(
           (pr?.viewerLogin && gitHubViewerKey(host, pr.viewerLogin) !== account)
         )
           throw new Error('GitHub detail changed')
+        avatars.remember(item)
         const index = items.findIndex((known) => matches(known, input))
         if (index >= 0) items.splice(index, 1)
         items.unshift({ owner: item.owner, repo: item.repo, number: item.number, pr })

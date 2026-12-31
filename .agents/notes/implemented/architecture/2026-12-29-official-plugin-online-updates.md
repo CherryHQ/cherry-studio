@@ -96,6 +96,8 @@ The [first-release decision](../simplification/2026-12-29-plugin-contribution-de
 
 ### Offer an update to an installed plugin
 
+The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) adds scheduled discovery and notifications. It removes separate Worker consent and approval, and automates live approval. This decision retains ownership of offer selection, confirmation of other host permissions, activation and recovery.
+
 Preserve [first-install consent](2026-12-28-plugin-host-extensions.md). On a catalog check, compare eligible versions with the installed official version, including disabled plugins. Show the highest newer match, size and current version. Keep initial installation and update distinct in IPC. Main must reject a stale base, a duplicate pending update, a downgrade or a change of source. Do not download automatically.
 
 The [installer](../../../../src/main/features/plugins/package/official/OfficialInstaller.ts) binds `plugin.official.preview_update` to the installed version and digest. Only `plugin.official.confirm_update` can stage that preview. The [settings panel](../../../../src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx) reads pending state from the installation and retries without downloading a second copy.

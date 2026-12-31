@@ -40,21 +40,13 @@ export type VcsSwitchPlan = { targetBranchName: string } & (
   | { action: 'confirm'; dirtyCount: number; choices: { value: string; labelKey: string }[] }
 )
 
-export type VcsAction = {
-  id: string
-  labelKey: string
-  disabled?: boolean
-} & (
-  | { kind: 'message'; titleKey: string; primary?: boolean }
-  | { kind: 'sync'; direction: 'up' | 'down'; count: number }
-)
-
-export type VcsActionStatus = {
-  label: string
+export type VcsCommitReview = {
+  actionId: string
   target: string | null
-  dirtyCount: number
-  summary?: string
-  actions: VcsAction[]
+  revision: string
+  count: number
+  titleKey: string
+  labelKey: string
 }
 
 export type VcsActionResult =
@@ -140,13 +132,12 @@ export type VersionControlOperations = {
     switch: Operation<ReferenceTarget & { strategy: string }, { branch: string | null; labelKey: string }>
   }
   changes: {
-    status: Operation<Workspace, VcsActionStatus>
     scopes: Operation<Session & { history: boolean }, VcsScope[]>
     setTargetBranch: Operation<
       Workspace & { sessionId: string; targetBranch: string },
       { branch: string; label: string }
     >
-    working: Operation<Workspace, { scopeId: string; files: DiffFileSummary[] }>
+    suggest: Operation<Workspace & { revision: string }, string>
     summary: Operation<Workspace & { scopeId: string }, DiffFileSummary[]>
     fileDiff: Operation<
       Workspace & {
@@ -160,7 +151,7 @@ export type VersionControlOperations = {
     >
     checkIgnored: Operation<Workspace & { paths: string[] }, string[]>
     execute: Operation<
-      Workspace & { actionId: string; target: string | null; message?: string; paths?: string[] },
+      Workspace & Pick<VcsCommitReview, 'actionId' | 'target' | 'revision'> & { message: string },
       VcsActionResult
     >
   }

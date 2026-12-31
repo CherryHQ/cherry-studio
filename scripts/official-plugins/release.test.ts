@@ -22,6 +22,12 @@ import {
 import manifest from './github.example.json'
 import { npmMetadata } from './package'
 
+it('starts automatic signing from main because the catalog environment rejects pull request refs', () => {
+  const { on } = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  expect(on.push?.branches).toEqual(['main'])
+  expect(on).not.toHaveProperty('pull_request')
+})
+
 it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
   const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
   const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))

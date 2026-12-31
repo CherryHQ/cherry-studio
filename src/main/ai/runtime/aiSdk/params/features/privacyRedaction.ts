@@ -57,6 +57,8 @@ function resolveSourceAttribution(
   if (agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
     return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
   }
+  const plugin = scope.request.pluginSource
+  if (plugin) return { sourceType: 'chat', sourceName: plugin.name || plugin.id }
   const source = scope.request.source
   if (source?.type === 'mini-app') {
     return { sourceType: 'chat', sourceName: source.name || source.id }

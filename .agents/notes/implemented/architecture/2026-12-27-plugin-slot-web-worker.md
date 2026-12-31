@@ -6,6 +6,8 @@ English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) lets production verify a publisher’s approval for each archive. The exact digest check, separate Worker permission and static fallback still apply.
 
+The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) would bind Workers to the enabled official package and retire both the user switch and the publisher’s separate Worker approval. The slot contract and failure fallback still apply.
+
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
 
 ## Problem
@@ -108,9 +110,11 @@ A browser Worker separates scheduling and DOM access. [Worker APIs](https://deve
 
 `createSurfaceModule` registers host components in `agentSessionDetailsSlot` and `agentSessionHeaderSlot`. `SurfaceContent` starts a dedicated Web Worker when the interactive contribution mounts. The host keeps the title, count and collapse control. Badges, fixed shortcuts and ordinary documents start no Worker.
 
-The server produces both fallback and display props from one set of facts. Only send bounded, serializable view data and the references available to that slot. Keep stable object IDs separate from expiring references. Use the existing `plugin.surface.read` and `plugin.surface.select` paths for business data and navigation. Do not add an arbitrary RPC method dispatcher, a local HTTP server or a background Worker for every session.
+The server produces both fallback and display props from one set of facts. Only send bounded, serializable view data and the references available to that slot. Keep stable object IDs separate from expiring references. Use the existing `plugin.surface.read` and `plugin.surface.invoke` paths for reads and bound actions. Do not add an arbitrary RPC method dispatcher, a local HTTP server or a background Worker for every session.
 
 ## Compatibility and migration
+
+[Plugin slot interactions](2026-12-31-plugin-slot-interactions.md) keeps the latest edit per field until the next matching handler appears. Clicks expire with their frame. The host validates command, native and page bindings independently of Worker approval.
 
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 

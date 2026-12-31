@@ -120,8 +120,10 @@ async function installPackage({ api, open }, name, archive) {
     const earlier = requests()
     const dialog = settings.getByRole('dialog')
     await button(from, 'Download').click()
-    await expect(dialog.getByText(pluginId, { exact: true })).toBeVisible()
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible()
+    await expect(dialog.getByText(pluginId, { exact: true })).toHaveCount(0)
     await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
+    if (name === 'Git') await expect(dialog.getByText('model.generate', { exact: true })).toBeVisible()
     expect(requests()).toEqual([...earlier, archive])
     expect(await installed()).toBeUndefined()
     return dialog
@@ -134,6 +136,7 @@ async function installPackage({ api, open }, name, archive) {
   expect(await installed()).toBeUndefined()
   const confirmation = await download(offer)
   await confirmation.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(settings.getByText('Installed ' + name, { exact: true })).toBeVisible()
   const toggle = settings.getByRole('switch', { name, exact: true })
   await expect(toggle).toBeVisible()
   await expect(toggle).not.toBeChecked()
@@ -461,11 +464,13 @@ async function overview(p, review = review42) {
   return summary
 }
 
-async function enablePrBadge(p) {
-  await expect(p.getByRole('img', { name: /^#42 · / })).toHaveCount(0)
+async function enableSessionBadge(p, name, label) {
+  if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
+  if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
+  await expect(p.getByRole('img', { name: label })).toHaveCount(0)
   await button(p, 'List options').press('Enter')
   await p.getByRole('menuitem', { name: 'Session display' }).hover()
-  const badge = p.getByRole('menuitemcheckbox', { name: 'PR status' })
+  const badge = p.getByRole('menuitemcheckbox', { name, exact: true })
   await expect(badge).toHaveAttribute('aria-checked', 'false')
   await badge.click()
   await expect(badge).toHaveAttribute('aria-checked', 'true')
@@ -531,9 +536,7 @@ async function sharedReview(p, { open, api }) {
 async function review(p, model, host, sessionId) {
   const { data } = host
   await expect(button(p, 'Overview')).toBeVisible()
-  if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
-  if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
-  await enablePrBadge(p)
+  await enableSessionBadge(p, 'PR status', /^#42 · /)
   const summary = await overview(p)
   await review42(summary).focus()
   const check = (text) => p.getByText(text, { exact: true })
@@ -773,7 +776,27 @@ async function restore({ api, open }, sessionId) {
   console.log('Restart, reordered reviews, correct target and disable passed')
 }
 
-async function gitControls({ api, data, open }, sessionId) {
+async function checkSlotLayout(page) {
+  const { reference, first, second } = await page.evaluate(async () => {
+    const { measureShortcut } = await import(new URL('../../slot-layout.js', location.href).href)
+    return {
+      reference: await measureShortcut(),
+      first: await measureShortcut('cherry.git'),
+      second: await measureShortcut('cherry.github')
+    }
+  })
+  for (const { width, lines, icon, button } of reference) {
+    assert.equal(lines, 1)
+    assert.ok(icon.every((size) => size > 0))
+    assert.ok(button[2] > 0 && button[0] + button[2] <= width)
+  }
+  assert.deepEqual(first, reference)
+  assert.deepEqual(second, reference)
+}
+
+async function gitControls({ api, data, open, page }, sessionId, model) {
+  await page.evaluate(() => window.api.preference.set('feature.quick_assistant.model_id', 'trial-review::trial-chat'))
+  const drafts = () => model.wireRequests.filter((r) => JSON.stringify(r.body).includes('Local changes')).length
   const workspacePath = join(root, 'widgets')
   const git = (...args) =>
     execFileSync('git', args, {
@@ -830,27 +853,47 @@ async function gitControls({ api, data, open }, sessionId) {
   await button(choices, 'Cancel').click()
   await expect(choices).toHaveCount(0)
   assert.equal(git('branch', '--show-current'), 'topic')
-  await button(p, 'Overview').click()
-  await expect(p.getByTestId('vcs-quick-actions').first()).toBeVisible()
-  await snap(p, 'git-changes')
-  const { scopeId, files } = await changes('working')
+  const { id: scopeId } = (await changes('scopes', { sessionId, history: false })).find(
+    (item) => item.labelKey === 'changes.scope.working'
+  )
+  const files = await changes('summary', { scopeId })
   const added = files.find((file) => file.path === filePath)
   assert.ok(added)
   const working = await changes('fileDiff', { filePath, scopeId, kind: added.kind })
   assert.ok(working.patch.includes('+Local edit'))
   await changes('stage', { paths: [filePath] })
   assert.equal(git('diff', '--cached', '--name-only'), filePath)
-  await button(p.getByTestId('vcs-quick-actions').first(), 'Commit').click()
-  const dialog = p.getByRole('dialog', { name: 'Commit changes' })
-  await dialog.getByPlaceholder('Commit message').fill('Save trial edit')
-  await snap(p, 'git-commit')
+  await button(p, 'Overview').click()
+  const actionsMenu = p.getByRole('button', { name: 'Git actions', exact: true }).first()
+  const row = p.getByRole('button', { name: /^Changes (vs |Working tree)/ }).first()
+  await expect(actionsMenu).toBeVisible()
+  await expect(row).toContainText('+1')
+  await p.bringToFront()
+  await actionsMenu.focus()
+  await p.keyboard.press('Shift+Tab')
+  const breakdown = p.getByRole('tooltip').filter({ hasText: 'Total' }).first()
+  await expect(row).toBeFocused()
+  await expect(breakdown).toBeVisible()
+  await snap(p, 'git-changes')
+  await actionsMenu.focus()
+  await expect(breakdown).toHaveCount(0)
+  assert.equal(drafts(), 0)
   const before = git('rev-parse', 'HEAD')
+  await actionsMenu.click()
+  await p.getByRole('menuitem', { name: 'Commit', exact: true }).click()
+  const dialog = p.getByRole('dialog', { name: 'Commit changes' })
+  await expect(dialog.getByRole('textbox')).toHaveValue('Save local changes')
+  assert.equal(drafts(), 1)
+  assert.equal(git('rev-parse', 'HEAD'), before)
+  await dialog.getByRole('textbox').fill('Save trial edit')
+  await snap(p, 'git-commit')
   await button(dialog, 'Commit').click()
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => git('log', '-1', '--format=%s')).toBe('Save trial edit')
   const sha = git('rev-parse', 'HEAD')
   assert.equal(git('rev-parse', 'HEAD^'), before)
   assert.equal(git('show', 'HEAD:' + filePath), 'Local edit')
+  assert.equal(drafts(), 1)
   const commit = (await changes('scopes', { history: true, sessionId })).find(
     (entry) => entry.kind === 'snapshot' && sha.startsWith(entry.values.sha)
   )
@@ -872,6 +915,7 @@ async function gitControls({ api, data, open }, sessionId) {
   await toggle.click()
   await expect(picker).toContainText('topic')
 
+  const branch = 'cherry/worktree-37a94b'
   const session = await api('agent.workspace.environment.create_session', {
     operationId: crypto.randomUUID(),
     agentId,
@@ -879,18 +923,26 @@ async function gitControls({ api, data, open }, sessionId) {
     name: 'Isolated worktree',
     pluginId: 'cherry.git',
     provisionerId: 'worktree',
-    options: { branch: 'review/check', baseRef: 'topic' }
+    options: { branch, baseRef: 'topic' }
   })
   const { environments } = await api('agent.workspace.environment.list_by_workspace', { workspaceId })
   const tree = environments.find((env) => env.id === session.environmentId)
   expect(tree).toMatchObject({ pluginId: 'cherry.git', provisionerId: 'worktree' })
   assert.ok(realpathSync(tree.path).startsWith(realpathSync(join(root, 'profile')) + '/'))
+  await enableSessionBadge(p, 'Worktree', branch)
+  const badge = p.getByRole('img', { name: branch, exact: true })
+  await expect(badge).toHaveAttribute('title', branch)
+  const name = badge.getByText(branch, { exact: true })
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis')
+  await expect(name).toHaveCSS('white-space', 'nowrap')
+  assert.ok((await name.boundingBox()).height <= (await badge.boundingBox()).height)
+  await snap(p, 'git-worktree-badge')
   assert.equal(readFileSync(join(tree.path, filePath), 'utf8'), 'Local edit\n')
   const marker = join(tree.path, 'untracked.txt')
   writeFileSync(marker, 'Keep local changes', { flag: 'wx' })
   await api('plugin.set_enabled', { pluginId: 'cherry.git', enabled: false })
   await expect(picker).toHaveCount(0)
-  await expect(p.getByTestId('vcs-quick-actions')).toHaveCount(0)
+  await expect(actionsMenu).toHaveCount(0)
   console.log('Restored unchanged turn, checkout, working and committed diffs, and worktree creation passed')
   return { session, tree, marker }
 }
@@ -918,6 +970,7 @@ async function preserveCheckout({ api, data }, { session, tree, marker }) {
 }
 
 async function verifyWorkflow(model) {
+  model.addFixture({ match: { userMessage: /Local changes/ }, response: { content: 'Save local changes' } })
   model.addFixture({
     match: { userMessage: /Review the edge case/ },
     response: {
@@ -933,6 +986,7 @@ async function verifyWorkflow(model) {
     await launchpad(host.open)
     expect(await gitState(host.api)).toBeUndefined()
     await installPackage(host, 'Git', 'git/package.tgz')
+    await checkSlotLayout(host.page)
     await workspacePreparations(host)
     const sessionId = await prepare(host, model)
     const route = '/app/agents?sessionId=' + sessionId
@@ -953,7 +1007,7 @@ async function verifyWorkflow(model) {
       expect(await gitState(host.api)).toMatchObject({ runtimeState: 'active', builtin: false })
       expect(requests()).toEqual([...beforeRestart, 'catalog.json'])
       await restore(host, sessionId)
-      return gitControls(host, sessionId)
+      return gitControls(host, sessionId, model)
     })
   } finally {
     renameSync(catalog + '.offline', catalog)
@@ -1135,7 +1189,7 @@ async function verifyUpdates(model) {
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
         expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
-        await expect(offer.getByText(pluginId, { exact: true })).toBeVisible()
+        await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       await snap(source, 'offer-' + version)

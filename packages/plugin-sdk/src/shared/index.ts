@@ -590,6 +590,6 @@ export type {
   VcsRef,
   VcsScope,
   VcsBaseSelection,
-  VcsActionStatus,
+  VcsCommitReview,
   VcsActionResult
 } from '@cherrystudio/protocol/domain/version-control'

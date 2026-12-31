@@ -3,6 +3,7 @@ import { createConnection } from 'node:net'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import type { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 
 import { buildApp } from './app'
 import { McpSessionStore } from './McpSessionStore'
@@ -84,7 +85,8 @@ export class ApiGateway {
 
   constructor(
     private readonly endpoint?: { host: string; port: number },
-    private readonly surface: GatewaySurface = 'public'
+    private readonly surface: GatewaySurface = 'public',
+    private readonly internalMcpGateway?: InternalMcpGatewayRegistry
   ) {}
 
   async start(): Promise<void> {
@@ -111,7 +113,13 @@ export class ApiGateway {
   }
 
   private async listen(host: string, port: number): Promise<void> {
-    const app = buildApp({ host, port, mcpSessions: this.mcpSessions, surface: this.surface })
+    const app = buildApp({
+      host,
+      port,
+      mcpSessions: this.mcpSessions,
+      surface: this.surface,
+      internalMcpGateway: this.surface === 'internal' ? this.internalMcpGateway : undefined
+    })
     // Explicit IPv6-only sockets avoid platform-dependent dual-stack defaults.
     const options = { port, hostname: host, reusePort: false, gracefulShutdown: false, node: { ipv6Only: true } }
     let created: NodeServerInfo | undefined
@@ -202,7 +210,7 @@ export class ApiGateway {
     if (!this.servers.length) return
     try {
       // End MCP notification streams before waiting for their HTTP sockets to close.
-      await this.mcpSessions.closeAll()
+      await Promise.all([this.mcpSessions.closeAll(), this.internalMcpGateway?.closeAll()])
       await Promise.all(this.servers.map((server) => this.closeHttpServer(server)))
     } finally {
       this.servers.length = 0

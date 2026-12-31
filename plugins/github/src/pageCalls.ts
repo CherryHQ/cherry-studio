@@ -8,7 +8,11 @@ const inboxRead = read('inbox')
 const inboxWrite = command('inbox')
 const issueWrite = command('issues')
 
+export const avatarBatchSize = 8
+export const avatarUrlLimit = 1024
+
 const access = {
+  'avatar.read': read('issues', 'inbox', 'detail'),
   'auth.status': read('issues', 'inbox', 'detail'),
   'list.view': read('issues', 'inbox'),
   'list.prefetch': read('issues', 'inbox'),

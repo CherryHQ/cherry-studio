@@ -12,7 +12,11 @@ import { agentSessionTable } from './agentSession'
 export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 
 export interface AgentSessionContextRuntimeMeta {
-  configDir: string
+  configDir?: string
+  /** SHA-256 digest of the last fallback `<agent_instructions>` delivered into this native thread. */
+  injectedPromptHash?: string
+  /** SHA-256 digest of the last `<agent_identity>` snapshot delivered into this native thread. */
+  injectedIdentityHash?: string
 }
 
 export interface ClaudeCodeReplayState {
