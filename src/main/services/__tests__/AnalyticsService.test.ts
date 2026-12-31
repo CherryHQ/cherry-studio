@@ -14,6 +14,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 const {
   mockInit,
   mockObserve,
+  mockTrack,
   mockTrackAppLaunch,
   mockTrackTokenUsage,
   mockTrackAppUpdate,
@@ -24,6 +25,7 @@ const {
 } = vi.hoisted(() => {
   const init = vi.fn()
   const track = vi.fn()
+  const trackEvent = vi.fn()
   const trackAppLaunch = vi.fn()
   const trackTokenUsage = vi.fn()
   const trackAppUpdate = vi.fn()
@@ -33,6 +35,7 @@ const {
   return {
     mockInit: init,
     mockObserve: track,
+    mockTrack: trackEvent,
     mockTrackAppLaunch: trackAppLaunch,
     mockTrackTokenUsage: trackTokenUsage,
     mockTrackAppUpdate: trackAppUpdate,
@@ -53,7 +56,7 @@ const {
             track(kind)
           }
         },
-        track: vi.fn(),
+        track: trackEvent,
         trackAppLaunch,
         trackTokenUsage,
         trackAppUpdate,
@@ -118,6 +121,7 @@ beforeEach(() => {
   destroyResolvers = []
   mockInit.mockReset()
   mockObserve.mockReset()
+  mockTrack.mockReset()
   mockTrackAppLaunch.mockReset()
   mockTrackTokenUsage.mockReset()
   mockTrackAppUpdate.mockReset()
@@ -382,6 +386,38 @@ describe('AnalyticsService consent revocation', () => {
     destroyResolvers[0]?.()
     await stopPromise
     expect(mockGetQueueSize).not.toHaveBeenCalled()
+  })
+})
+
+describe('AnalyticsService new-user guide events', () => {
+  it('waits for a client that starts after the consent, and sends nothing but the event', async () => {
+    captured.preferenceValues['app.privacy.policy_version'] = ''
+    const service = new AnalyticsService()
+    await service._doInit()
+    changePreference('app.privacy.policy_version', LATEST_PRIVACY_POLICY_VERSION)
+    expect(service.isActivated).toBe(false)
+
+    await service.trackNewUserGuide({ step: 'greeting_shown' })
+    await service.trackNewUserGuide({ choice: 'tidy' })
+    expect(mockTrack.mock.calls).toEqual([
+      ['new_user_guide', { step: 'greeting_shown' }],
+      ['new_user_guide', { choice: 'tidy' }]
+    ])
+  })
+
+  it('sends nothing without consent, and nothing later when the user consents', async () => {
+    captured.preferenceValues['app.privacy.data_collection.enabled'] = false
+    const service = new AnalyticsService()
+    await service._doInit()
+    await service.trackNewUserGuide({ choice: 'tidy' })
+    changePreference('app.privacy.data_collection.enabled', true)
+    await vi.waitFor(() => expect(service.isActivated).toBe(true))
+
+    // Withdrawn while the event waits for the client.
+    const waiting = service.trackNewUserGuide({ step: 'first_send' })
+    captured.preferenceValues['app.privacy.data_collection.enabled'] = false
+    await waiting
+    expect(mockTrack).not.toHaveBeenCalled()
   })
 })
 

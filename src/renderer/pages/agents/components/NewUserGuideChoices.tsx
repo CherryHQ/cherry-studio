@@ -60,7 +60,9 @@ export function NewUserGuideChoices({ guide }: { guide: NewUserGuide }) {
               // A click made with Enter or Space has no pointer detail.
               onClick={(event) => {
                 isKeyboardChoiceRef.current = event.detail === 0
-                void guide.choose(id, { keepFocus: event.detail === 0 })
+                void guide.choose(id, { keepFocus: event.detail === 0 }).then((isComposerFocused) => {
+                  if (isComposerFocused) isKeyboardChoiceRef.current = false
+                })
               }}>
               {label}
             </Button>

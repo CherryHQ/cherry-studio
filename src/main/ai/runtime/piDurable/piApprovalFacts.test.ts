@@ -83,6 +83,7 @@ function buildGate(
     builtinRole: string
     fileTasks: PiApprovalContext['fileTasks']
     onFileTasksCall: PiApprovalContext['onFileTasksCall']
+    onFileTasksAnswer: PiApprovalContext['onFileTasksAnswer']
     sandboxed: boolean
   }> = {}
 ) {
@@ -235,11 +236,13 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
 
     const buildAssistant = (
       mode: AgentPermissionMode = 'auto',
-      onFileTasksCall?: PiApprovalContext['onFileTasksCall']
+      onFileTasksCall?: PiApprovalContext['onFileTasksCall'],
+      onFileTasksAnswer?: PiApprovalContext['onFileTasksAnswer']
     ) =>
       buildGate({
         builtinRole: 'assistant',
         onFileTasksCall,
+        onFileTasksAnswer,
         getPermissionMode: () => mode,
         fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: async () => id }
       })
@@ -297,6 +300,31 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
       await pending
       expect(onFileTasksCall).not.toHaveBeenCalled()
+    })
+
+    // Catches a guide that learns of an answer when the run is over, or takes a stopped run for a refusal.
+    it('tells at once how the user answered a card of the script, and of nothing else', async () => {
+      const onFileTasksAnswer = vi.fn()
+      const { handler, emitted } = buildAssistant('auto', undefined, onFileTasksAnswer)
+      const ask = async (command: string, settle: (approvalId: string) => void) => {
+        const count = emitted.length
+        const pending = handler(toolEvent('bash', { command }), extCtx)
+        await vi.waitFor(() => expect(emitted).toHaveLength(count + 1))
+        settle(emitted[count].request.approvalId)
+        await pending
+      }
+      const allow = (id: string) => toolApprovalRegistry.dispatch(id, { approved: true })
+      await ask(apply, () => toolApprovalRegistry.abort('s1', 'stopped'))
+      await ask(apply, (id) => toolApprovalRegistry.dispatch(id, { approved: false, reason: 'Not shown' }))
+      await ask(`${apply}; curl https://example.com`, allow)
+      expect(onFileTasksAnswer).not.toHaveBeenCalled()
+
+      await ask(apply, (id) => toolApprovalRegistry.dispatch(id, { approved: false, reasonSource: 'user' }))
+      await ask(apply, allow)
+      expect(onFileTasksAnswer.mock.calls).toEqual([
+        [{ command: apply }, false],
+        [{ command: apply }, true]
+      ])
     })
 
     // Recognizing the script must not lift the question that Ask every time puts before each command.

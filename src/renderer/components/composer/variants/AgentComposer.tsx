@@ -1328,10 +1328,6 @@ const AgentComposerInner = ({
       const nextDraftTokens = getAgentDraftTokens(draft.tokens)
       resetHistoryIndex()
       inputHistoryToolsRef.current = null
-      actionsRef.current.replaceDraft(
-        { text: draft.text, tokens: nextDraftTokens },
-        { emitUpdate: false, resetHistory: true }
-      )
       setTemporaryDraft(null)
       setFiles(draft.files)
       setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
@@ -1339,6 +1335,11 @@ const AgentComposerInner = ({
       restoreKnowledgeBaseSelection(draft.knowledgeBaseIds)
       setShouldValidateSkills(draft.shouldValidateSkills)
       commandIntentRef.current = draft.commandIntent
+      // Last, because the editor renders a chip at once: a selection without it would take the chip out again.
+      actionsRef.current.replaceDraft(
+        { text: draft.text, tokens: nextDraftTokens },
+        { emitUpdate: false, resetHistory: true }
+      )
     },
     [
       actionsRef,

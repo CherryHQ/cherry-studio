@@ -8,6 +8,7 @@ import { createLatestReconciler, type LatestReconciler } from '@main/core/concur
 import { type Activatable, BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { getPackageEdition } from '@main/utils/appEdition'
 import { generateUserAgent, getClientId } from '@main/utils/systemInfo'
+import type { NewUserGuideEvent } from '@shared/ai/newUserGuide'
 
 import { analyticsOrigin, hasAnalyticsConsent } from './config'
 import { createExperiments } from './experiments/registry'
@@ -178,6 +179,13 @@ export class AnalyticsService extends BaseService implements Activatable {
   public trackTokenUsage(data: TokenUsageData): void {
     if (!this.isActivated || !this.desiredEnabled || (data.input_tokens === 0 && data.output_tokens === 0)) return
     this.client!.trackTokenUsage(data)
+  }
+
+  /** The guide starts right after the consent, so this waits for a client that is still starting. */
+  public async trackNewUserGuide(event: NewUserGuideEvent): Promise<void> {
+    if (!this.canSend) return
+    await this.reconciler.flush()
+    if (this.canSend) this.client?.track('new_user_guide', event)
   }
 
   public async trackAppUpdate(): Promise<void> {

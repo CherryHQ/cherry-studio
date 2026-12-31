@@ -7,11 +7,13 @@ import {
   type ComposerPrefill,
   requestComposerPrefill
 } from '@renderer/components/composer/variants/shared/useComposerPrefill'
+import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import {
   NEW_USER_GUIDE_TASKS,
+  type NewUserGuideAction,
   type NewUserGuideChoice,
   type NewUserGuideStepChoice,
   type NewUserGuideTask,
@@ -23,6 +25,9 @@ const logger = loggerService.withContext('useNewUserGuide')
 
 /** A preset line appears after a short pause, so the user sees that somebody answers. */
 const TYPING_MS = 700
+
+/** Set once the composer of the conversation got a text in this window. A draft does not survive a restart. */
+const prefilledKeyOf = (sessionId: string) => `agent.guide.prefilled.${sessionId}`
 
 const isTask = (choice: NewUserGuideChoice): choice is NewUserGuideTask =>
   NEW_USER_GUIDE_TASKS.some((task) => task === choice)
@@ -41,7 +46,8 @@ export interface NewUserGuide {
   isTyping: boolean
   choices: NewUserGuideView['choices']
   isTaskSent: boolean
-  choose: (choice: NewUserGuideChoice, options: { keepFocus: boolean }) => Promise<void>
+  /** Resolves to true when no choice follows, so the composer has taken the focus. */
+  choose: (choice: NewUserGuideChoice, options: { keepFocus: boolean }) => Promise<boolean>
   dismiss: () => Promise<void>
 }
 
@@ -62,12 +68,14 @@ export function useNewUserGuide({
   const isChoosingRef = useRef(false)
 
   const refresh = useCallback(async () => {
-    if (!sessionId) return
+    if (!sessionId) return undefined
     try {
       const view = await ipcApi.request('ai.agent.guide.get', { sessionId })
       setSnapshot({ sessionId, view })
+      return view
     } catch (error) {
       logger.warn('Failed to read the new-user guide', error as Error)
+      return undefined
     }
   }, [sessionId])
 
@@ -103,17 +111,17 @@ export function useNewUserGuide({
 
   const answer = useCallback(
     async (choice: NewUserGuideStepChoice) => {
-      if (!sessionId || !view || isChoosingRef.current) return false
+      if (!sessionId || !view || isChoosingRef.current) return undefined
       isChoosingRef.current = true
       try {
         const request = () => ipcApi.request('ai.agent.guide.choose', { sessionId, step: view.step, choice })
         const isAnswered = choice !== 'leave' && choice !== 'dismiss'
         const isAccepted = await (isAnswered ? withTyping(request) : request())
-        await refresh()
-        return isAccepted
+        const next = await refresh()
+        return isAccepted ? { isLast: next?.choices.length === 0 } : undefined
       } catch (error) {
         logger.warn('Failed to record a choice of the new-user guide', error as Error)
-        return false
+        return undefined
       } finally {
         isChoosingRef.current = false
       }
@@ -121,28 +129,47 @@ export function useNewUserGuide({
     [refresh, sessionId, view, withTyping]
   )
 
+  useEffect(() => {
+    if (!sessionId || !view?.task || cacheService.hasCasual(prefilledKeyOf(sessionId))) return
+    cacheService.setCasual(prefilledKeyOf(sessionId), true)
+    requestComposerPrefill(buildAgentSessionTopicId(sessionId), { ...prefillOf(view, view.task, false), onlyOwn: true })
+  }, [sessionId, view])
+
   const choose = useCallback<NewUserGuide['choose']>(
     async (choice, { keepFocus }) => {
-      if (!sessionId || !view) return
+      if (!sessionId || !view) return false
       const topicId = buildAgentSessionTopicId(sessionId)
       const label = view.choices.find(({ id }) => id === choice)?.label ?? ''
+      const report = (action: NewUserGuideAction) =>
+        void ipcApi.request('ai.agent.guide.report_action', { sessionId, action }).catch(() => undefined)
       switch (choice) {
         case 'choose_invoices':
-          return attachInvoices(topicId)
+          report(choice)
+          await attachInvoices(topicId)
+          return false
         case 'choose_folder':
-          return attachFolder(topicId)
+          report(choice)
+          await attachFolder(topicId)
+          return false
         case 'change':
+          report(choice)
           void EventEmitter.emit(EVENT_NAMES.FOCUS_CHAT_COMPOSER, { topicId })
-          return
+          return false
         case 'go_ahead':
+          report(choice)
           await sendMessage({ text: label })
-          return
+          return false
         case 'leave':
           if (await answer('leave')) await sendMessage({ text: label })
-          return
-        default:
-          if (!(await answer(choice))) return
-          requestComposerPrefill(topicId, prefillOf(view, isTask(choice) ? choice : undefined, !keepFocus))
+          return false
+        default: {
+          cacheService.setCasual(prefilledKeyOf(sessionId), true)
+          const answered = await answer(choice)
+          if (!answered) return false
+          const focus = !keepFocus || answered.isLast
+          requestComposerPrefill(topicId, prefillOf(view, isTask(choice) ? choice : undefined, focus))
+          return answered.isLast
+        }
       }
     },
     [answer, sendMessage, sessionId, view]

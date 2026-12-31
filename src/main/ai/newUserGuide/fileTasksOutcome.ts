@@ -111,6 +111,16 @@ export function outcomeOf(message: AgentSessionMessageEntity, guide: Guide): Fil
   return hasReply ? { kind: 'waiting', task: result.task } : { kind: 'other' }
 }
 
+/** What only the finished run can tell the usage events of the guide. */
+export function fileTasksStepsOf(message: AgentSessionMessageEntity, guide: Guide) {
+  const outcome = outcomeOf(message, guide)?.kind
+  return [
+    ...(outcome === 'waiting' ? (['plan_shown'] as const) : []),
+    ...(outcome === 'finished' ? (['result_delivered'] as const) : []),
+    ...(resultsOf(message, guide).some(({ command }) => command === 'undo') ? (['undone'] as const) : [])
+  ]
+}
+
 /** An earlier round was applied and left files, and none of those needs a change. */
 function endsLastRound(message: AgentSessionMessageEntity, guide: Guide): boolean {
   if (resultsOf(message, guide).at(-1)?.command !== 'nothing_to_do') return false

@@ -41,6 +41,7 @@ vi.mock('@main/ai/utils/customFetch', async (importOriginal) => ({
   ...(await importOriginal<typeof CustomFetch>()),
   customFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)
 }))
+vi.mock('@main/services/communityConfig', () => ({ getCommunityConfigs: async () => ({}) }))
 vi.mock('@main/utils/shellEnv', async (importOriginal) => ({
   ...(await importOriginal<typeof ShellEnv>()),
   getShellEnv: async () => ({ ...process.env }),
@@ -64,7 +65,6 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
   let sessionId: string
 
   beforeEach(async () => {
-    vi.stubEnv('CS_NEW_USER_GUIDE', '1')
     isProviderDown = false
     root = realpathSync(mkdtempSync(join(tmpdir(), 'cherry-new-user-guide-')))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
@@ -133,14 +133,14 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
     await runtime._doStop()
     await manager._doStop()
     MockApplicationUtils.resetServices()
-    vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
   })
 
   it('gives the model the preset lines without a handoff notice, also when it is tried again after a failure', async () => {
     const guide = new NewUserGuideService()
+    MockApplicationUtils.setService('NewUserGuideService', guide)
     await guide._doInit()
-    guide.prepare()
+    await guide.prepare()
     await guide.greet(sessionId)
     await guide.choose(sessionId, guide.getView(sessionId)!.step, 'tidy')
     const subscriber: StreamListener = {
@@ -165,7 +165,9 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
       }, 20_000)
     }
     const presetLines = [t('new_user_guide.greeting'), t('new_user_guide.choice.tidy'), t('new_user_guide.reply.tidy')]
-    const timesSent = (line: string) => JSON.stringify(ai.wireRequests.at(-1)?.body.messages).split(line).length - 1
+    // The history is JSON in a JSON body, so a line break in a preset line arrives escaped.
+    const timesSent = (line: string) =>
+      JSON.stringify(ai.wireRequests.at(-1)?.body.messages).replace(/\\+n/g, '\n').split(line).length - 1
 
     isProviderDown = true
     expect((await send('Tidy this folder.')).status).toBe('error')

@@ -117,7 +117,8 @@ export function useComposerPrefill(
       if (hideNextTime) cacheService.setPersist('ui.composer.prefill_confirm_hidden', true)
     }
     replaceDraft({ text, tokens })
-    focusComposer()
+    // A chip renders at once, so `focusComposer` would already take this replacement for a newer draft.
+    if (focus) actionsRef.current.focus('end')
   })
 
   useEffect(() => {

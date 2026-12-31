@@ -66,6 +66,8 @@ export interface PiApprovalContext {
   sandboxed?: boolean
   /** Called before a granted call runs that names the script of the `cherry-file-tasks` skill. */
   onFileTasksCall?(toolCallId: string, kind: FileTasksCall['kind']): void
+  /** Called as soon as the user answered the card of a call that changes files as that script. */
+  onFileTasksAnswer?(input: Input, isApproved: boolean): void
   /** What to ask, in every permission mode, before a call that may give file contents to the model. */
   findContentQuestion?(call: ContentRuleCall): Promise<string | undefined>
 }
@@ -487,6 +489,9 @@ export function createPiInteractionPorts(
           })
           if (!response) return { kind: 'unavailable' }
           if (response.reevaluated) return { kind: 'recheck' }
+          // A card that was closed because the run stopped is refused too, but not by the user.
+          if (initial.fileTasksCall === 'change' && (response.approved || response.reasonSource === 'user'))
+            ctx.onFileTasksAnswer?.(input, response.approved)
           return response.approved
             ? {
                 kind: 'granted',
