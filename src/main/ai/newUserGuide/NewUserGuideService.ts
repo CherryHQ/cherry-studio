@@ -114,16 +114,13 @@ export class NewUserGuideService extends BaseService {
     })
   }
 
-  /** Never fails, and takes as long as one read of the configuration at most. A failed read is tried again. */
+  /** Reads it once until the app is closed and never fails, so the greeting waits for one answer at most. */
   private readRemoteConfig(): Promise<void> {
     return (this.configRead ??= getCommunityConfigs()
       .then((configs) => {
         this.enabledTasks = readEnabledTasks(configs.new_user_guide)
       })
-      .catch((error) => {
-        this.configRead = undefined
-        logger.warn('The remote switch of the new-user guide could not be read', error as Error)
-      }))
+      .catch((error) => logger.warn('The remote switch of the new-user guide could not be read', error as Error)))
   }
 
   // PDF conversion is not available on Windows on ARM.

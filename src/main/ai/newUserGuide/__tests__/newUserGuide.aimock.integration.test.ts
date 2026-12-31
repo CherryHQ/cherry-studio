@@ -41,6 +41,7 @@ vi.mock('@main/ai/utils/customFetch', async (importOriginal) => ({
   ...(await importOriginal<typeof CustomFetch>()),
   customFetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)
 }))
+vi.mock('@main/services/communityConfig', () => ({ getCommunityConfigs: async () => ({}) }))
 vi.mock('@main/utils/shellEnv', async (importOriginal) => ({
   ...(await importOriginal<typeof ShellEnv>()),
   getShellEnv: async () => ({ ...process.env }),

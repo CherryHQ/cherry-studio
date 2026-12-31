@@ -267,10 +267,10 @@ describe('NewUserGuideService', () => {
           new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))
       )
       await Promise.race([
-        service.prepare(),
+        start(),
         new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still waiting')), 2500))
       ])
-      expect(service.getView(sessionId)?.phase).toBe('pending')
+      expect(choicesOf()).toEqual(['tidy', 'invoices', 'rename', 'look_around'])
     })
 
     it('needs no consent to usage data', async () => {
