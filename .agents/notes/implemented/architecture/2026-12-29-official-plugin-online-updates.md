@@ -10,7 +10,7 @@ A user reviewing PR 42 wants a GitHub plugin fix without upgrading Cherry Studio
 
 ## Current behavior and evidence
 
-At `001c222ca864`, changing only the [GitHub manifest](../../../../plugins/github/plugin.json) version from `1.0.0` to `1.1.0` passes the [offline parser](../../../../src/main/features/plugins/package/official/manifest.ts). Adding `extensions["com.cherryai.github"]` leaves the host projection unchanged. Adding `metadata` inside `com.cherryai.studio` or changing just the nested schema tag to `schema-v1.0.1` fails.
+At `001c222ca864`, changing only the [GitHub manifest](../../../../plugins/github/plugin.json) version from `1.0.0` to `1.1.0` passes the [offline parser](../../../../packages/agent-plugin-format/src/manifest.ts). Adding `extensions["com.cherryai.github"]` leaves the host projection unchanged. Adding `metadata` inside `com.cherryai.studio` or changing just the nested schema tag to `schema-v1.0.1` fails.
 
 At that revision the [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) filtered compatible releases, but the [manager](../../../../src/main/features/plugins/PluginManagerService.ts) removed installed IDs and the [IPC handler](../../../../src/main/ipc/handlers/plugin.ts) forced `installOnly: true`. The [restart test](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts) bypassed IPC to stage an update. Only the isolated trial supplied Worker approval.
 

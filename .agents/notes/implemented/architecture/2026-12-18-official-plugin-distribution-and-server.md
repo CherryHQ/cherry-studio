@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
+[Independent plugin tooling](2026-12-31-plugin-authoring-and-publication.md) shares build and archive checks with community authors. This decision owns official identity, provenance, catalog signing and admission.
+
 The [online update decision](2026-12-29-official-plugin-online-updates.md) allows reviewed releases to switch without a restart after the old instance drains. This note still governs signed releases, revocation, consent and recovery on restart.
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) restricts official packages to server entries. Distribution trust and consent stay here.
@@ -119,7 +121,7 @@ Select exactly one checked-in `plugins/*/plugin.json` by ID. Run its reviewed bu
 
 | Order | Publication contract |
 | --- | --- |
-| Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../src/main/features/plugins/package/official/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
+| Schema | CI commits generated files to a snapshot, tags the version in [distribution.json](../../../../packages/agent-plugin-format/src/distribution.json) and verifies anonymous raw downloads, references and hashes. Use explicit `refs/tags/` paths in schema URLs so a later branch with the same name cannot change the reference. Never overwrite published tags. An Actions artifact alone has no stable raw address. |
 | Package | Derive `@cherrystudio/official-github@1.0.0` from `cherry.github` and its version. Publish the exact tested `.tgz` containing `package.json`, `plugin.json` and the declared plugin tree. Keep SDK and contract exports separate. Publish with provenance in a protected job using the [official npm authorization decision](../bug-fix/2026-12-30-official-plugin-npm-auth.md). Verify the public tarball against the local bytes before admission. Only identical bytes permit retry. |
 | Catalog | Sign and publish `catalog.json` on the protected `catalog` branch last. Serialize updates against the latest catalog. Bind sequence, expiry, channel, source SHA, platform, compatibility, capability digest, npm SHA-512 integrity and tarball length, minimum safe version and revocations. Derive the registry URL from the ID and exact version. Failed publication leaves the previous catalog usable until expiry. |
 

@@ -1,6 +1,6 @@
 import { createContext, type ReactElement } from 'react'
 import Reconciler from 'react-reconciler'
-import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants'
+import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants.js'
 
 interface Children {
   nodes: Widget[]

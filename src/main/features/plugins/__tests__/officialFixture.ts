@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { vi } from 'vitest'
 
-import { type Catalog, type ExecutionApprovals, type Release, workerEntries } from '../package/official/contracts'
+import { workerEntries } from '@cherrystudio/agent-plugin-format/extension'
+
+import { type Catalog, type ExecutionApprovals, type Release } from '../package/official/contracts'
 import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
 import {
   approvalsHeader,
