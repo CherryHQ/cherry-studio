@@ -45,8 +45,10 @@ function explicitHttpStatus(text: string): number | undefined {
   const labelled = /\b(?:http(?:\/\d(?:\.\d)?)?|status(?:\s*code)?)\s*[:=]?\s*([45]\d\d)\b/i.exec(text)
   const prefixed = /\bAPI Error:\s*([45]\d\d)\b/i.exec(text)
   const parenthesized = /\b(?:Request rejected|API error) \(([45]\d\d)\)/i.exec(text)
-  const sdkPrefixed = /^\s*Error code:\s*([45]\d\d)\b/i.exec(text)
-  const match = leading ?? labelled ?? prefixed ?? parenthesized ?? sdkPrefixed
+  // The SDK prefix is the leading marker, so it resolves before any later mention, and the code must
+  // stand alone: `\b` would accept composite provider codes such as `400-01`, `400.1` or `400/abc`.
+  const sdkPrefixed = /^\s*Error code:\s*([45]\d\d)(?=\s|:|$)/i.exec(text)
+  const match = leading ?? sdkPrefixed ?? labelled ?? prefixed ?? parenthesized
   return match ? Number(match[1]) : undefined
 }
 
