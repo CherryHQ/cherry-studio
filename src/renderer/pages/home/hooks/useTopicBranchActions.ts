@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { useMutation } from '@data/hooks/useDataApi'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { messageEditingSessionService } from '@renderer/services/MessageEditingSessionService'
 
 import { getTopicBranchCachePaths } from './useTopicMessagesCache'
 
@@ -35,10 +36,14 @@ export function useTopicBranchActions(topicId: string) {
   )
 
   const deleteBranch = useCallback(
-    (messageId: string, awaitingInputOnly: boolean) =>
-      awaitingInputOnly
+    async (messageId: string, awaitingInputOnly: boolean) => {
+      const result = await (awaitingInputOnly
         ? deleteReservedBranchTrigger({ params: { id: messageId }, query: { awaitingInputOnly: true } })
-        : deleteBranchTrigger({ params: { id: messageId }, query: { topicId } }),
+        : deleteBranchTrigger({ params: { id: messageId }, query: { topicId } }))
+      const deletedIds = result?.deletedIds ?? [messageId]
+      messageEditingSessionService.invalidateMessages(deletedIds, topicId)
+      return result
+    },
     [deleteBranchTrigger, deleteReservedBranchTrigger, topicId]
   )
 

@@ -75,6 +75,8 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     navigationHistoryRef.current = null
   }, [])
 
+  const peekDraftBeforeHistory = useCallback(() => temporaryDraftRef.current, [])
+
   const saveHistory = useCallback(
     (content: string) => {
       const normalizedContent = content.trim()
@@ -93,6 +95,7 @@ export function useInputHistory({ applyDraft }: UseInputHistoryOptions) {
     isInputHistoryActive: historyIndex !== -1,
     navigateHistory,
     resetHistoryIndex,
+    peekDraftBeforeHistory,
     saveHistory
   }
 }
