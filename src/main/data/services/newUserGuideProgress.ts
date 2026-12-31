@@ -23,6 +23,8 @@ const progressSchema = z.object({
   /** Tidy or Rename was picked at least once, so the user has read that file contents are not sent. */
   promisedNoContents: z.boolean(),
   isTaskSent: z.boolean(),
+  /** The conversation accepted a message of the user, so no later one is the first. */
+  hasSent: z.boolean().optional(),
   /** IDs of the tool calls that Main let run as the script of the file tasks. Only their results count. */
   fileTasksCalls: z.array(z.string()).optional(),
   /** A call ran that may have moved or renamed files, so a path can lead to another file than before. */
@@ -100,15 +102,20 @@ export function recordNewUserGuideEventTx(tx: DbOrTx, sessionId: string, event: 
 }
 
 /**
- * Records that the conversation accepted a message, in the transaction that stores it. The first one starts
- * the task the user picked, also after × or "look around"; without a pick it ends the guide.
+ * Records that the conversation accepted a message, in the transaction that stores it, and says whether it is the
+ * first one. That one starts the task the user picked, also after × or "look around"; without a pick it ends the guide.
  */
-export function acceptNewUserGuideSendTx(tx: DbOrTx, sessionId: string): void {
+export function acceptNewUserGuideSendTx(tx: DbOrTx, sessionId: string): boolean {
   const progress = readNewUserGuideProgress(tx)
-  if (progress?.sessionId !== sessionId || progress.isTaskSent) return
-  if (progress.task || progress.promisedNoContents)
-    writeNewUserGuideProgressTx(tx, { ...progress, phase: 'working', isTaskSent: true })
-  else if (progress.phase !== 'ended') writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
+  if (progress?.sessionId !== sessionId || progress.isTaskSent || progress.hasSent) return false
+  const isTask = Boolean(progress.task) || progress.promisedNoContents
+  writeNewUserGuideProgressTx(tx, {
+    ...progress,
+    phase: isTask ? 'working' : 'ended',
+    isTaskSent: isTask,
+    hasSent: true
+  })
+  return true
 }
 
 /** Ends the guide for good when its conversation is deleted or handed to another Agent. */

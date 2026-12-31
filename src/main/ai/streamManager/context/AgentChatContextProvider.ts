@@ -102,6 +102,8 @@ export type ValidatedAgentDispatch = {
 
 export type PersistedAgentDispatch = {
   validated: ValidatedAgentDispatch
+  /** The first message in the conversation of the new-user guide. */
+  isFirstGuideSend?: boolean
   assistantMessageId: string
   traceId: string
   userMessage: AgentSessionMessageEntity
@@ -343,9 +345,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
     )
     if (validated.resendUnsent)
       agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
-    acceptNewUserGuideSendTx(tx, validated.sessionId)
+    const isFirstGuideSend = acceptNewUserGuideSendTx(tx, validated.sessionId)
     return {
       validated,
+      ...(isFirstGuideSend && { isFirstGuideSend }),
       assistantMessageId,
       traceId: agentSessionService.ensureTraceIdTx(tx, validated.sessionId),
       userMessage: savedMessages[0],
@@ -365,6 +368,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
   activateDispatch(persisted: PersistedAgentDispatch, subscriber: StreamListener): PreparedDispatch {
     const { validated, assistantMessageId, traceId, userMessage, savedMessages } = persisted
+    if (persisted.isFirstGuideSend) application.get('NewUserGuideService').reportFirstSend(validated.sessionId)
     if (validated.shouldAutoNameInitialTurn) {
       topicNamingService.maybeRenameAgentSessionFromFirstUserMessage(validated.sessionId, userMessage.data)
     }

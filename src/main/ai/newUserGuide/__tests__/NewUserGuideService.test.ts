@@ -61,10 +61,12 @@ describe('NewUserGuideService', () => {
   let isRunning: boolean
   let finishTurn: (event: Pick<AgentSessionTurnTerminalEvent, 'sessionId' | 'assistantMessageId'>) => void
   let becomeIdle: () => void
+  const fetchConfig = vi.fn<typeof fetch>()
 
   beforeEach(async () => {
-    // Nothing has to be set for the guide to start.
+    // Nothing has to be set or reached for the guide to start.
     vi.stubEnv('CS_NEW_USER_GUIDE', undefined)
+    vi.stubGlobal('fetch', fetchConfig.mockReset().mockRejectedValue(new TypeError('fetch failed')))
     BaseService.resetInstances()
     MockApplicationUtils.setService('AiStreamManager', {
       withDispatchLock: (_topicId: string, run: () => Promise<unknown>) => run()
@@ -101,6 +103,7 @@ describe('NewUserGuideService', () => {
     platform.isWinArm64 = false
     MockApplicationUtils.resetServices()
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
 
   const assignModel = (model: string) => dbh.db.update(agentTable).set({ model }).run()
@@ -116,7 +119,7 @@ describe('NewUserGuideService', () => {
         text: data.parts?.map((part) => (part.type === 'text' ? part.text : `[${part.type}]`)).join('')
       }))
   const start = async () => {
-    service.prepare()
+    await service.prepare()
     await service.greet(sessionId)
   }
   /** What the tool gate does when it lets a direct call of the script run. */
@@ -125,10 +128,18 @@ describe('NewUserGuideService', () => {
       if (part.type === 'dynamic-tool' && part.state === 'output-available')
         noteFileTasksCall(sessionId, part.toolCallId, 'report')
   }
+  /** What the send path does once it has stored the message. */
+  const accept = () => {
+    if (application.get('DbService').withWriteTx((tx) => acceptNewUserGuideSendTx(tx, sessionId)))
+      service.reportFirstSend(sessionId)
+  }
   /** A message of the user as the send path stores it, and the reply of its run. */
   const send = (parts: CherryMessagePart[], status: 'success' | 'error' | 'paused' = 'success', recognized = parts) => {
     recognize(recognized)
-    application.get('DbService').withWriteTx((tx) => acceptNewUserGuideSendTx(tx, sessionId))
+    accept()
+    finish(parts, status)
+  }
+  const finish = (parts: CherryMessagePart[], status: 'success' | 'error' | 'paused' = 'success') => {
     const save = (message: Parameters<typeof agentSessionMessageService.saveMessage>[0]['message']) =>
       agentSessionMessageService.saveMessage({ sessionId, message })
     save({ role: 'user', status: 'success', data: { parts: [text('Go')] } })
@@ -138,7 +149,7 @@ describe('NewUserGuideService', () => {
 
   describe('greeting (AC1)', () => {
     it('greets once in the first conversation of Cherry Assistant and offers four choices', async () => {
-      service.prepare()
+      await service.prepare()
       expect(service.getView(sessionId)).toMatchObject({ phase: 'pending', choices: [] })
       expect(conversation()).toEqual([])
 
@@ -156,49 +167,168 @@ describe('NewUserGuideService', () => {
       expect(await choose('invoices')).toBe(false)
     })
 
-    it('stays away when it is turned off', () => {
+    it('stays away when it is turned off', async () => {
       vi.stubEnv('CS_NEW_USER_GUIDE', '0')
-      service.prepare()
+      await service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
 
-    it('stays away when the assigned model cannot call tools', () => {
+    it('stays away when the assigned model cannot call tools', async () => {
       assignModel(PLAIN_MODEL)
-      service.prepare()
+      await service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
 
     // The promise about file contents is kept by the approval gate of the built-in runtime only.
-    it('stays away from an Agent that runs on another runtime', () => {
+    it('stays away from an Agent that runs on another runtime', async () => {
       dbh.db.update(agentTable).set({ type: 'claude-code' }).run()
-      service.prepare()
+      await service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
 
     it('says nothing when the model was changed to one without tools before the greeting', async () => {
-      service.prepare()
+      await service.prepare()
       assignModel(PLAIN_MODEL)
       expect(await service.greet(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
       expect(conversation()).toEqual([])
     })
 
-    it('stays away from a conversation that is already in use', () => {
+    it('stays away from a conversation that is already in use', async () => {
       agentSessionMessageService.saveMessage({
         sessionId,
         message: { role: 'user', status: 'success', data: { parts: [text('Hi')] } }
       })
-      service.prepare()
+      await service.prepare()
       expect(service.getView(sessionId)).toBeNull()
     })
 
     it('says nothing when the user wrote before the greeting', async () => {
-      service.prepare()
+      await service.prepare()
       agentSessionMessageService.saveMessage({
         sessionId,
         message: { role: 'user', status: 'success', data: { parts: [text('Hi')] } }
       })
       expect(await service.greet(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
       expect(conversation()).toEqual([{ role: 'user', isGuideLine: false, text: 'Hi' }])
+    })
+  })
+
+  describe('the remote switch', () => {
+    /** What the public community configuration says about the guide. */
+    const configure = (guide: unknown) =>
+      fetchConfig.mockResolvedValue(Response.json({ configs: { new_user_guide: guide } }))
+
+    it('turns the whole guide off', async () => {
+      configure({ enabled: false })
+      await start()
+      expect(service.getView(sessionId)).toBeNull()
+      expect(conversation()).toEqual([])
+    })
+
+    it.each([
+      { off: 'tidy', left: ['invoices', 'rename', 'look_around'] },
+      { off: 'invoices', left: ['tidy', 'rename', 'look_around'] },
+      { off: 'rename', left: ['tidy', 'invoices', 'look_around'] }
+    ] as const)('turns $off off on its own', async ({ off, left }) => {
+      configure({ tasks: { [off]: false } })
+      await start()
+      expect(choicesOf()).toEqual(left)
+      expect(service.getView(sessionId)?.drafts).not.toHaveProperty(off)
+      expect(await choose(off)).toBe(false)
+    })
+
+    it('does not greet when none of the tasks is left on this computer', async () => {
+      platform.isWinArm64 = true
+      configure({ enabled: true, tasks: { tidy: false, rename: false } })
+      await start()
+      expect(service.getView(sessionId)).toBeNull()
+    })
+
+    it.each([
+      ['is offline', () => Promise.reject(new TypeError('fetch failed'))],
+      ['gets an error', () => Promise.resolve(new Response(null, { status: 503 }))],
+      ['gets something else', () => Promise.resolve(new Response('<html>'))],
+      ['finds no entry', () => Promise.resolve(Response.json({ configs: { experiments: {} } }))],
+      [
+        'cannot understand the entry',
+        () => Promise.resolve(Response.json({ configs: { new_user_guide: { enabled: 'no', tasks: [0] } } }))
+      ],
+      ['finds null', () => Promise.resolve(Response.json({ configs: { new_user_guide: null } }))]
+    ])('leaves everything on when the app %s', async (_case, respond) => {
+      fetchConfig.mockImplementation(respond)
+      await start()
+      expect(conversation()).toHaveLength(1)
+      expect(choicesOf()).toEqual(['tidy', 'invoices', 'rename', 'look_around'])
+    })
+
+    it('greets after two seconds at most when the server never answers', async () => {
+      fetchConfig.mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)))
+      )
+      await Promise.race([
+        service.prepare(),
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still waiting')), 2500))
+      ])
+      expect(service.getView(sessionId)?.phase).toBe('pending')
+    })
+
+    it('needs no consent to usage data', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.privacy.data_collection.enabled', false)
+      configure({ enabled: false })
+      await start()
+      expect(service.getView(sessionId)).toBeNull()
+      MockMainPreferenceServiceUtils.resetMocks()
+    })
+
+    it('is asked again when the app starts with a guide that waits for its first send', async () => {
+      await start()
+      await choose('rename')
+      configure({ tasks: { rename: false } })
+      BaseService.resetInstances()
+      service = new NewUserGuideService()
+      await service._doInit()
+      const { broadcast } = application.get('IpcApiService')
+      vi.mocked(broadcast).mockClear()
+      await vi.waitFor(() => expect(choicesOf()).toEqual(['tidy', 'invoices', 'look_around']))
+      expect(broadcast).toHaveBeenCalledWith('ai.agent.guide.changed', { sessionId })
+      expect(service.getView(sessionId)?.task).toBeUndefined()
+
+      configure({ enabled: false })
+      BaseService.resetInstances()
+      service = new NewUserGuideService()
+      await service._doInit()
+      await vi.waitFor(() => expect(choicesOf()).toEqual([]))
+      // The user has read that file contents are not sent without asking.
+      expect(isContentRuleOn(sessionId)).toBe(true)
+    })
+
+    it('does not greet when it was turned off before the greeting', async () => {
+      await service.prepare()
+      configure({ enabled: false })
+      BaseService.resetInstances()
+      service = new NewUserGuideService()
+      await service._doInit()
+      expect(await service.greet(sessionId)).toMatchObject({ phase: 'ended', choices: [] })
+      expect(conversation()).toEqual([])
+    })
+
+    it('leaves a task alone that was already sent', async () => {
+      await start()
+      await choose('tidy')
+      send([plan('tidy'), text('This is the plan.')])
+      configure({ enabled: false })
+      BaseService.resetInstances()
+      service = new NewUserGuideService()
+      await service._doInit()
+      expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
+    })
+
+    it('is not asked when the guide is turned off on this computer', async () => {
+      vi.stubEnv('CS_NEW_USER_GUIDE', '0')
+      await start()
+      expect(service.getView(sessionId)).toBeNull()
+      expect(fetchConfig).not.toHaveBeenCalled()
     })
   })
 
@@ -233,7 +363,7 @@ describe('NewUserGuideService', () => {
       await choose('tidy')
       BaseService.resetInstances()
       const reopened = new NewUserGuideService()
-      reopened.prepare()
+      await reopened.prepare()
       expect(reopened.getView(sessionId)?.choices.map(({ id }) => id)).toEqual(['something_else'])
       expect(conversation()).toHaveLength(3)
     })
@@ -241,7 +371,7 @@ describe('NewUserGuideService', () => {
     it.each(['look_around', 'dismiss'] as const)('removes the choices for good on %s', async (choice) => {
       await start()
       await choose(choice)
-      service.prepare()
+      await service.prepare()
       await service.greet(sessionId)
       expect(service.getView(sessionId)).toMatchObject({ phase: 'ended', choices: [], drafts: {} })
       expect(conversation()).toHaveLength(choice === 'dismiss' ? 1 : 3)
@@ -258,7 +388,7 @@ describe('NewUserGuideService', () => {
       agentSessionService.delete(sessionId)
       const { id: agentId } = dbh.db.select({ id: agentTable.id }).from(agentTable).get()!
       const next = agentSessionService.create({ agentId, name: '', workspace: { type: 'system' } })
-      service.prepare()
+      await service.prepare()
       expect(service.getView(next.id)).toBeNull()
       expect(readNewUserGuideProgress(dbh.db)?.phase).toBe('ended')
     })
@@ -462,7 +592,7 @@ describe('NewUserGuideService', () => {
       expect(isContentRuleOn(sessionId)).toBe(true)
 
       BaseService.resetInstances()
-      new NewUserGuideService().prepare()
+      await new NewUserGuideService().prepare()
       expect(isContentRuleOn(sessionId)).toBe(true)
     })
 
@@ -632,8 +762,62 @@ describe('NewUserGuideService', () => {
       expect(reported().slice(before)).toEqual([{ step: 'first_send' }])
     })
 
-    it('ignores a user who was never greeted', () => {
-      service.prepare()
+    it.each([['tidy'], []] as const)(
+      'never makes up for a first send that was made without consent (picked: %s)',
+      async (...picked) => {
+        await start()
+        for (const task of picked) await choose(task)
+        const before = reported()
+        consent(false)
+        send([text('Which folder?')])
+        await choose('dismiss')
+        consent(true)
+        send([text('Something else entirely.')])
+        expect(reported()).toEqual(before)
+      }
+    )
+
+    it('goes by the consent at the first send, not at the end of its run', async () => {
+      await start()
+      consent(false)
+      accept()
+      consent(true)
+      finish([text('Done.')])
+      expect(reported()).toEqual([{ step: 'greeting_shown' }])
+    })
+
+    it('reports the first send of a user who closed the guide without picking a task', async () => {
+      await start()
+      await choose('dismiss')
+      send([text('Hello.')])
+      send([text('Hello again.')])
+      expect(reported()).toEqual([{ step: 'greeting_shown' }, { step: 'closed' }, { step: 'first_send' }])
+    })
+
+    it('reads a reply only while it can still tell something', async () => {
+      const read = vi.spyOn(agentSessionMessageService, 'getSessionMessage')
+      const readsOf = (parts: CherryMessagePart[]) => {
+        read.mockClear()
+        send(parts)
+        return read.mock.calls.length
+      }
+      await start()
+      await choose('tidy')
+      consent(false)
+      expect(readsOf([plan('tidy'), text('This is the plan.')])).toBe(0)
+      consent(true)
+      expect(readsOf([applied(), text('Done.')])).toBe(1)
+      expect(service.getView(sessionId)?.phase).toBe('ended')
+
+      expect(readsOf([text('Something else entirely.')])).toBe(0)
+      expect(readsOf([undone, text('Back.')])).toBe(1)
+      expect(reported()).toContainEqual({ step: 'undone' })
+      expect(readsOf([{ ...undone, toolCallId: 'again' } as CherryMessagePart, text('Back again.')])).toBe(0)
+      read.mockRestore()
+    })
+
+    it('ignores a user who was never greeted', async () => {
+      await service.prepare()
       send([plan('tidy'), text('The user wrote first.')])
       expect(reported()).toEqual([])
     })

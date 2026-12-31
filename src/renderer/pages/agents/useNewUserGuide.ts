@@ -7,6 +7,7 @@ import {
   type ComposerPrefill,
   requestComposerPrefill
 } from '@renderer/components/composer/variants/shared/useComposerPrefill'
+import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -25,8 +26,8 @@ const logger = loggerService.withContext('useNewUserGuide')
 /** A preset line appears after a short pause, so the user sees that somebody answers. */
 const TYPING_MS = 700
 
-/** Conversations whose composer got a text in this window. A draft does not survive a restart. */
-const prefilledSessions = new Set<string>()
+/** Set once the composer of the conversation got a text in this window. A draft does not survive a restart. */
+const prefilledKeyOf = (sessionId: string) => `agent.guide.prefilled.${sessionId}`
 
 const isTask = (choice: NewUserGuideChoice): choice is NewUserGuideTask =>
   NEW_USER_GUIDE_TASKS.some((task) => task === choice)
@@ -126,8 +127,8 @@ export function useNewUserGuide({
   )
 
   useEffect(() => {
-    if (!sessionId || !view?.task || prefilledSessions.has(sessionId)) return
-    prefilledSessions.add(sessionId)
+    if (!sessionId || !view?.task || cacheService.hasCasual(prefilledKeyOf(sessionId))) return
+    cacheService.setCasual(prefilledKeyOf(sessionId), true)
     requestComposerPrefill(buildAgentSessionTopicId(sessionId), { ...prefillOf(view, view.task, false), onlyOwn: true })
   }, [sessionId, view])
 
@@ -157,7 +158,7 @@ export function useNewUserGuide({
           if (await answer('leave')) await sendMessage({ text: label })
           return
         default:
-          prefilledSessions.add(sessionId)
+          cacheService.setCasual(prefilledKeyOf(sessionId), true)
           if (!(await answer(choice))) return
           requestComposerPrefill(topicId, prefillOf(view, isTask(choice) ? choice : undefined, !keepFocus))
       }

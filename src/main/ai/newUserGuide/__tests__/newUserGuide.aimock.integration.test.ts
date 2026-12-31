@@ -64,7 +64,6 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
   let sessionId: string
 
   beforeEach(async () => {
-    vi.stubEnv('CS_NEW_USER_GUIDE', '1')
     isProviderDown = false
     root = realpathSync(mkdtempSync(join(tmpdir(), 'cherry-new-user-guide-')))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
@@ -133,14 +132,14 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
     await runtime._doStop()
     await manager._doStop()
     MockApplicationUtils.resetServices()
-    vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
   })
 
   it('gives the model the preset lines without a handoff notice, also when it is tried again after a failure', async () => {
     const guide = new NewUserGuideService()
+    MockApplicationUtils.setService('NewUserGuideService', guide)
     await guide._doInit()
-    guide.prepare()
+    await guide.prepare()
     await guide.greet(sessionId)
     await guide.choose(sessionId, guide.getView(sessionId)!.step, 'tidy')
     const subscriber: StreamListener = {

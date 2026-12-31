@@ -1,3 +1,5 @@
+import * as z from 'zod'
+
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { DbOrTx } from '@data/db/types'
@@ -19,6 +21,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { hasAnalyticsConsent } from '@main/services/analytics/config'
+import { getCommunityConfigs } from '@main/services/communityConfig'
 import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -70,14 +73,28 @@ const REPLIES: Record<Exclude<NewUserGuideStepChoice, 'leave' | 'dismiss'>, () =
 /** On by default. `CS_NEW_USER_GUIDE=0` keeps the guide from starting. */
 const isGuideEnabled = () => process.env.CS_NEW_USER_GUIDE !== '0'
 
-// PDF conversion is not available on Windows on ARM.
-const offeredTasks = (): NewUserGuideTask[] => NEW_USER_GUIDE_TASKS.filter((task) => task !== 'invoices' || !isWinArm64)
+const remoteConfigSchema = z
+  .object({ enabled: z.unknown().optional(), tasks: z.record(z.string(), z.unknown()).catch({}) })
+  .catch({ tasks: {} })
+
+/**
+ * The tasks that `new_user_guide` of the public community configuration leaves on, for example
+ * `{ "enabled": true, "tasks": { "rename": false } }`. Only an explicit `false` turns something off.
+ */
+function readEnabledTasks(config: unknown): readonly NewUserGuideTask[] {
+  const { enabled, tasks } = remoteConfigSchema.parse(config)
+  return enabled === false ? [] : NEW_USER_GUIDE_TASKS.filter((task) => tasks[task] !== false)
+}
 
 /** Owns the preset conversation that greets a user who signed in to Cherry Cloud during onboarding. */
 @Injectable('NewUserGuideService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['AgentSessionRuntimeService'])
 export class NewUserGuideService extends BaseService {
+  /** All of them until the remote configuration says otherwise, so a network problem never hides the guide. */
+  private enabledTasks: readonly NewUserGuideTask[] = NEW_USER_GUIDE_TASKS
+  private configRead?: Promise<void>
+
   protected onInit(): void {
     const runtime = application.get('AgentSessionRuntimeService')
     this.registerDisposable(
@@ -88,9 +105,37 @@ export class NewUserGuideService extends BaseService {
     this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.settle(sessionId)))
   }
 
+  /** A guide that was left before its first send may show tasks that have been turned off since. */
+  protected onReady(): void {
+    const progress = readNewUserGuideProgress(application.get('DbService').getDb())
+    if (!progress || (progress.phase !== 'pending' && progress.phase !== 'talking')) return
+    void this.readRemoteConfig().then(() => {
+      if (this.enabledTasks.length < NEW_USER_GUIDE_TASKS.length) this.notifyChanged(progress.sessionId)
+    })
+  }
+
+  /** Never fails, and takes as long as one read of the configuration at most. A failed read is tried again. */
+  private readRemoteConfig(): Promise<void> {
+    return (this.configRead ??= getCommunityConfigs()
+      .then((configs) => {
+        this.enabledTasks = readEnabledTasks(configs.new_user_guide)
+      })
+      .catch((error) => {
+        this.configRead = undefined
+        logger.warn('The remote switch of the new-user guide could not be read', error as Error)
+      }))
+  }
+
+  // PDF conversion is not available on Windows on ARM.
+  private offeredTasks(): NewUserGuideTask[] {
+    return this.enabledTasks.filter((task) => task !== 'invoices' || !isWinArm64)
+  }
+
   /** Onboarding ended with a Cherry Cloud sign-in: greet the user in Cherry Assistant's first conversation. */
-  prepare(): void {
+  async prepare(): Promise<void> {
     if (!isGuideEnabled()) return
+    await this.readRemoteConfig()
+    if (!this.offeredTasks().length) return
     const db = application.get('DbService').getDb()
     const agent = agentService.findBuiltinAgentByRoleTx(db, BUILTIN_AGENT_ROLE.ASSISTANT)
     const session = agent && agentSessionService.getLatestActive({ agentId: agent.id })
@@ -112,26 +157,30 @@ export class NewUserGuideService extends BaseService {
   getView(sessionId: string): NewUserGuideView | null {
     const progress = readNewUserGuideProgress(application.get('DbService').getDb())
     if (progress?.sessionId !== sessionId) return null
+    const offered = this.offeredTasks()
     return {
       phase: progress.phase,
       step: progress.step,
-      choices: choicesOf(progress).map((id) => ({ id, label: labelOf(id, progress) })),
-      drafts:
-        progress.phase === 'talking' ? Object.fromEntries(offeredTasks().map((task) => [task, DRAFTS[task]()])) : {},
+      choices: choicesOf(progress, offered).map((id) => ({ id, label: labelOf(id, progress) })),
+      drafts: progress.phase === 'talking' ? Object.fromEntries(offered.map((task) => [task, DRAFTS[task]()])) : {},
       skill: { name: t('new_user_guide.skill'), filename: SKILL, builtinRole: BUILTIN_AGENT_ROLE.ASSISTANT },
-      ...(progress.phase === 'talking' && progress.menu === 'task' ? { task: progress.task } : {}),
+      ...(progress.phase === 'talking' && progress.menu === 'task' && progress.task && offered.includes(progress.task)
+        ? { task: progress.task }
+        : {}),
       isTaskSent: progress.isTaskSent
     }
   }
 
   /** Writes the greeting once. A conversation that is already in use, or a model without tools, gets none. */
   async greet(sessionId: string): Promise<NewUserGuideView | null> {
+    if (this.getView(sessionId)?.phase === 'pending') await this.readRemoteConfig()
     let isGreeted = false
     await this.change(sessionId, (tx, progress) => {
       if (progress.phase !== 'pending') return false
       const { agentId } = agentSessionService.getById(sessionId)
       const agent = agentId ? agentService.getAgent(agentId) : undefined
-      if (!canUseTools(agent) || agentSessionMessageService.hasSessionMessages(sessionId)) {
+      const isPossible = this.offeredTasks().length > 0 && canUseTools(agent)
+      if (!isPossible || agentSessionMessageService.hasSessionMessages(sessionId)) {
         writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
         return true
       }
@@ -155,7 +204,7 @@ export class NewUserGuideService extends BaseService {
         writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended' })
         return true
       }
-      if (!choicesOf(progress).includes(choice)) return false
+      if (!choicesOf(progress, this.offeredTasks()).includes(choice)) return false
       this.saveLines(tx, sessionId, [
         { role: 'user', text: labelOf(choice, progress) },
         { role: 'assistant', text: REPLIES[choice]() }
@@ -170,7 +219,15 @@ export class NewUserGuideService extends BaseService {
   /** The renderer carried out a choice that needs no preset line. */
   reportAction(sessionId: string, action: NewUserGuideAction): void {
     const progress = readNewUserGuideProgress(application.get('DbService').getDb())
-    if (progress && choicesOf(progress).includes(action)) this.report(sessionId, { choice: action })
+    if (progress && choicesOf(progress, this.offeredTasks()).includes(action))
+      this.report(sessionId, { choice: action })
+  }
+
+  /** Called right after the first message was stored, so the consent is the one that the user sent it under. */
+  reportFirstSend(sessionId: string): void {
+    const progress = readNewUserGuideProgress(application.get('DbService').getDb())
+    // A user who wrote before the greeting never saw the guide.
+    if (progress?.reported?.includes('greeting_shown')) this.report(sessionId, { step: 'first_send' })
   }
 
   /** Sends each choice and step at most once, so nothing tells how often it happened. */
@@ -234,13 +291,17 @@ export class NewUserGuideService extends BaseService {
 
   /** `before` is the guide as the run found it. */
   private reportRun(before: NewUserGuideProgress, replyId: string): void {
-    const { isTaskSent, reported, sessionId } = before
-    // A user who wrote before the greeting never saw the guide.
-    if (reported?.includes('greeting_shown')) this.report(sessionId, { step: 'first_send' })
-    if (!isTaskSent) return
-    // Undoing usually comes after the guide is over; anything else is no longer about its task.
+    const { fileTasksCalls = [], isTaskSent, reported, sessionId } = before
+    if (!isTaskSent || !hasAnalyticsConsent()) return
+    const isOver = isNewUserGuideOver(before)
+    if (isOver) {
+      // Only undoing is still about the task, so most replies need not be read.
+      if (reported?.includes('undone') || !fileTasksCalls.length) return
+      const facts = agentSessionMessageService.getStoredMessagePartFacts(sessionId, replyId)
+      if (!facts.some(({ toolCallId }) => toolCallId && fileTasksCalls.includes(toolCallId))) return
+    }
     for (const step of fileTasksStepsOf(agentSessionMessageService.getSessionMessage(sessionId, replyId), before))
-      if (step === 'undone' || !isNewUserGuideOver(before)) this.report(sessionId, { step })
+      if (step === 'undone' || !isOver) this.report(sessionId, { step })
   }
 
   private notifyChanged(sessionId: string): void {
@@ -264,9 +325,11 @@ function canUseTools(agent: AgentEntity | undefined | null): boolean {
   return provider.isEnabled && isAgentModelSelectable(agent.type, model, provider)
 }
 
-function choicesOf(progress: NewUserGuideProgress): NewUserGuideChoice[] {
+function choicesOf(progress: NewUserGuideProgress, offered: readonly NewUserGuideTask[]): NewUserGuideChoice[] {
   if (progress.phase === 'talking') {
-    if (progress.menu === 'tasks' || !progress.task) return [...offeredTasks(), 'look_around']
+    if (!offered.length) return []
+    if (progress.menu === 'tasks' || !progress.task || !offered.includes(progress.task))
+      return [...offered, 'look_around']
     const picker = { tidy: [], invoices: ['choose_invoices'], rename: ['choose_folder'] } as const
     return [...picker[progress.task], 'something_else']
   }
