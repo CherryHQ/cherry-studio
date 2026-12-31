@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { readFile, realpath } from 'node:fs/promises'
+import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 import * as z from 'zod'
@@ -54,7 +54,7 @@ const MAX_LISTED_FILES = 500
 const planSchema = z.object({
   task: z.enum(['tidy', 'rename']),
   folder: z.string().min(1),
-  files: z.array(z.object({ from: z.string(), to: z.string().nullable(), name: z.string() })).min(1)
+  files: z.array(z.object({ from: z.string(), to: z.string().nullable(), name: z.string(), id: z.string() })).min(1)
 })
 type Plan = z.infer<typeof planSchema>
 const recordSchema = z.object({
@@ -62,6 +62,7 @@ const recordSchema = z.object({
   file: z.number().int(),
   step: z.enum(['start', 'done', 'skip'])
 })
+type RecordEntry = z.infer<typeof recordSchema>
 
 /** Whether a shell command names the script. Such a command has to run with the PATH in `FileTasksContext`. */
 export const namesFileTasksScript = (command: string) => MENTION.test(command)
@@ -252,22 +253,43 @@ async function readPlan(id: string, agentDataPath: string): Promise<Plan | undef
   }
 }
 
-/** Files the script has moved and not put back. A file whose move was cut off counts as not moved. */
-async function readMoved(id: string, agentDataPath: string): Promise<Set<number>> {
-  const moved = new Set<number>()
+/** The last thing that the script recorded about each file of a plan. */
+async function readRecords(id: string, agentDataPath: string): Promise<Map<number, RecordEntry>> {
+  const last = new Map<number, RecordEntry>()
   const text = await readFile(path.join(storeOf(agentDataPath), 'records', `${id}.jsonl`), 'utf8').catch(() => '')
   for (const line of text.split('\n')) {
-    let entry: z.infer<typeof recordSchema> | undefined
     try {
-      entry = recordSchema.safeParse(JSON.parse(line)).data
+      const entry = recordSchema.safeParse(JSON.parse(line)).data
+      if (entry) last.set(entry.file, entry)
     } catch {
-      continue
+      // A crash can cut the last line short.
     }
-    if (entry?.step !== 'done') continue
-    if (entry.command === 'apply') moved.add(entry.file)
-    else moved.delete(entry.file)
   }
-  return moved
+  return last
+}
+
+/** The script identifies a file the same way, so that an edited or replaced file is not taken for the planned one. */
+async function isPlannedFile(file: string, id: string): Promise<boolean> {
+  const stat = await lstat(file, { bigint: true }).catch(() => undefined)
+  return !!stat?.isFile() && `${stat.size}:${stat.mtimeNs}:${stat.ino}` === id
+}
+
+/** Whether the next run of `command` handles a file. This follows `fileStates` in the script, rule by rule. */
+async function isAffected(
+  command: 'apply' | 'undo',
+  folder: string,
+  { from, to, name, id }: Plan['files'][number],
+  last: RecordEntry | undefined
+): Promise<boolean> {
+  if (!last) return command === 'apply'
+  const place = to === null ? folder : path.join(folder, to)
+  const isRealFolder = !!(await lstat(place).catch(() => undefined))?.isDirectory()
+  const isAtNewPlace = isRealFolder && (await isPlannedFile(path.join(place, name), id))
+  const isAtOldPlace = await isPlannedFile(path.join(folder, from), id)
+  // A run that ended between its two lines leaves the answer to the file system.
+  const isRecorded = last.step === 'start' ? isAtNewPlace : last.command === (last.step === 'done' ? 'apply' : 'undo')
+  const isMoved = isRecorded && (isAtNewPlace || !isAtOldPlace)
+  return command === 'undo' ? isMoved : !isMoved || (last.step === 'start' && isAtOldPlace)
 }
 
 async function summarize(
@@ -277,8 +299,11 @@ async function summarize(
 ): Promise<CommandApprovalSummary | undefined> {
   const plan = await readPlan(id, agentDataPath)
   if (!plan) return undefined
-  const moved = await readMoved(id, agentDataPath)
-  const affected = plan.files.filter((_, index) => moved.has(index) === (command === 'undo'))
+  const records = await readRecords(id, agentDataPath)
+  const isListed = await Promise.all(
+    plan.files.map((file, index) => isAffected(command, plan.folder, file, records.get(index)))
+  )
+  const affected = plan.files.filter((_, index) => isListed[index])
   if (!affected.length) return undefined
   return {
     text: await describe(command, plan, affected),
