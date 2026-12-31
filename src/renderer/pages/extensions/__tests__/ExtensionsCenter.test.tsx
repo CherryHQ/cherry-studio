@@ -560,13 +560,13 @@ describe('Official plugin discovery', () => {
       ...consent,
       hostAccess: ['agent.sessions.create', 'agent.context.provide'],
       denied: ['agent.context.provide'],
-      update: { base, added: ['agent.sessions.create'], removed: ['ui.worker'], timing: 'restart' }
+      update: { base, added: ['agent.sessions.create'], removed: ['workspace.list'], timing: 'restart' }
     })
     await user.click(screen.getByRole('button', { name: 'Download' }))
     const submit = await screen.findByRole('button', { name: 'Update' })
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
     expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
-    expect(screen.getByText('ui.worker').closest('li')).toHaveTextContent('Removed')
+    expect(screen.getByText('workspace.list').closest('li')).toHaveTextContent('Removed')
     expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(submit).toBeDisabled()
@@ -589,6 +589,37 @@ describe('Official plugin discovery', () => {
     ).toBe(false)
   })
 
+  it.each([
+    { title: 'GitHub', expected: 'GitHub' },
+    { title: undefined, expected: 'cherry.github' }
+  ])('uses $expected for an update without a package display name', async ({ title, expected }) => {
+    const user = userEvent.setup()
+    const base = { version: '1.0.0', digest: 'f'.repeat(128) }
+    const target = { pluginId: 'cherry.github', version: '1.1.0', base }
+    const introduction = title && {
+      title,
+      summary: 'Review pull requests',
+      readme: 'https://example.org/readme',
+      changelog: 'https://example.org/changes'
+    }
+    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, introduction, tarballLength: 4096 }])
+    renderPlugins()
+    const download = await screen.findByRole('button', { name: 'Download' })
+    mocks.ipcRequest.mockResolvedValueOnce({
+      ...target,
+      previewId: 'upgrade',
+      capabilityDigest: 'd'.repeat(64),
+      hostAccess: [],
+      denied: [],
+      update: { base, added: [], removed: [], timing: 'live' }
+    })
+    await user.click(download)
+    expect(await screen.findByRole('dialog')).toHaveTextContent(expected)
+    mocks.ipcRequest.mockResolvedValueOnce({ version: target.version, runtimeState: 'active' })
+    await user.click(await screen.findByRole('button', { name: 'Update' }))
+    expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: `Updated ${expected} to 1.1.0` })
+  })
+
   it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
     const target = { pluginId: 'cherry.github', version: '1.2.3' }
@@ -600,13 +631,15 @@ describe('Official plugin discovery', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
     mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('github')).toBeVisible()
+    expect(await screen.findByText(target.pluginId)).toBeVisible()
     expect(screen.getByText(/1\.2\.3/)).toHaveTextContent(/2.*KB/)
     expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
-    const preview = { ...target, ...consent, hostAccess: ['agent.context.provide'] }
+    const preview = { ...target, ...consent, displayName: 'GitHub', hostAccess: ['agent.context.provide'] }
     mocks.ipcRequest.mockResolvedValueOnce(preview)
     await user.click(screen.getByRole('button', { name: 'Download' }))
     expect(await screen.findByText('agent.context.provide')).toBeVisible()
+    expect(screen.getByRole('dialog')).toHaveTextContent('GitHub')
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(target.pluginId)
     expect(screen.getByText('Provide context to the agent')).toBeVisible()
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
@@ -616,6 +649,7 @@ describe('Official plugin discovery', () => {
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
+    expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: 'Installed GitHub' })
     expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
   })
 

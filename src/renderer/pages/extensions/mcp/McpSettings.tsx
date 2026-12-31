@@ -27,6 +27,7 @@ import {
 import { useMutation } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import {
   buildMcpSchema,
@@ -52,6 +53,7 @@ import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatMcpError } from '@renderer/utils/error'
+import { getPluginDisplayName, getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
 import { cn } from '@renderer/utils/style'
 import { vaultMask, isCredentialPlaceholder, vaultAddress } from '@renderer/utils/vaultCredentials'
 import type { UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
@@ -96,6 +98,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const search: { autoEnable?: 'true' } = useSearch({ strict: false })
   const serverId = server.id
   const isPluginManaged = Boolean(server.sourcePluginId) || server.installSource === 'plugin'
+  const owner = useOptionalExtensionsContext()?.pluginsCatalog.find((plugin) => plugin.id === server.sourcePluginId)
+  const pluginName = owner ? getPluginDisplayName(owner, t) : server.sourcePluginId
+  const managedServer = owner?.mcpServers.find((entry) => entry.installedServerId === serverId)
+  const displayName = owner && managedServer ? getPluginMcpDisplayName(owner, managedServer, t) : server.name
   const [initialFormValues] = useState(() => toMcpFormDefaultValues(server))
 
   const updateServerBody = useCallback((body: UpdateMcpServerDto) => updateMcpServer({ body }), [updateMcpServer])
@@ -614,7 +620,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                 type="info"
                 showIcon
                 message={t('settings.mcp.managedByPluginTitle')}
-                description={t('settings.mcp.managedByPluginDescription', { pluginId: server.sourcePluginId ?? '' })}
+                description={pluginName && t('settings.mcp.managedByPluginDescription', { pluginName })}
                 action={
                   <Button type="button" variant="outline" size="sm" onClick={handleManagePlugin}>
                     {t('settings.mcp.manageInPlugins')}
@@ -625,7 +631,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
             <fieldset disabled={isPluginManaged} className="contents">
               <McpFormSection>
-                <McpIdentityFields {...fieldsProps} />
+                <McpIdentityFields {...fieldsProps} readOnlyName={isPluginManaged ? displayName : undefined} />
               </McpFormSection>
 
               <McpFormSection>
@@ -782,7 +788,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     <ArrowLeft size={16} />
                   </Button>
                   <Flex className="min-w-0 flex-1 items-center gap-2">
-                    <ServerName className="truncate">{server?.name}</ServerName>
+                    <ServerName className="truncate">{displayName}</ServerName>
                     <McpRuntimeStatusBadge state={server.isActive ? runtimeStatus.state : 'disabled'}>
                       {runtimeStatusLabel}
                     </McpRuntimeStatusBadge>
@@ -839,7 +845,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   options={tabs.map((tab) => ({ value: tab.key, label: tab.label }))}
                   onValueChange={setActiveTab}
                   size="sm"
-                  className="min-w-0 max-w-full overflow-x-auto border-0 bg-muted/60"
+                  className="max-w-full min-w-0 overflow-x-auto border-0 bg-muted/60"
                   aria-label={t('settings.mcp.title')}
                 />
                 {activeTabValue === 'tools' && tools.length > 0 && (
@@ -935,7 +941,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
             </div>
           </ScrollArea>
           {activeTabValue === 'settings' && (
-            <div className="flex min-h-14 shrink-0 items-center border-border-subtle border-t px-6">
+            <div className="flex min-h-14 shrink-0 items-center border-t border-border-subtle px-6">
               <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3">
                 {isPluginManaged ? (
                   <Button size="sm" variant="ghost" onClick={handleManagePlugin}>
@@ -946,7 +952,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                     size="sm"
                     variant="ghost"
                     onClick={() => void onDeleteMcpServer()}
-                    className="-ml-2 -mt-1 hover:!bg-destructive hover:!text-destructive-foreground rounded-full text-destructive opacity-60 hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
+                    className="-mt-1 -ml-2 rounded-full text-destructive opacity-60 hover:!bg-destructive hover:!text-destructive-foreground hover:opacity-100 focus-visible:opacity-100 active:opacity-100">
                     <DeleteIcon size={14} className="lucide-custom" />
                     {t('common.delete')}
                   </Button>
@@ -994,7 +1000,7 @@ const McpFormSection = ({ className, ...props }: React.ComponentPropsWithoutRef<
 )
 
 const VersionText = ({ className, ...props }: React.ComponentProps<'span'>) => (
-  <span className={cn('shrink-0 text-[11px] text-muted-foreground leading-4', className)} {...props} />
+  <span className={cn('shrink-0 text-[11px] leading-4 text-muted-foreground', className)} {...props} />
 )
 
 const McpRuntimeStatusBadge = ({

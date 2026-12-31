@@ -141,13 +141,13 @@ export function DiffFileTree({
               {file.partial ? t('agent.diff.partial') : t('agent.diff.binary_short')}
             </span>
           ) : (
-            <span className="flex items-center gap-1 font-code text-[11px] tabular-nums">
+            <span className="font-code flex items-center gap-1 text-[11px] tabular-nums">
               {file.additions > 0 && <span className="text-success">+{file.additions}</span>}
               {file.deletions > 0 && <span className="text-destructive">-{file.deletions}</span>}
             </span>
           )}
           <span
-            className={cn('w-3 text-center font-code text-[11px]', kindMeta.className)}
+            className={cn('font-code w-3 text-center text-[11px]', kindMeta.className)}
             aria-label={t(kindMeta.labelKey)}>
             {kindMeta.badge}
           </span>

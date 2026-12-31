@@ -230,7 +230,12 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         windowsHide: true,
         encoding: 'utf8'
       })
+      // Git can reject a command before consuming a large path list. Preserve its exit status on a broken pipe.
+      let inputError: Error | undefined
       if (options.input !== undefined) {
+        execution.child.stdin?.once('error', (error) => {
+          inputError = error
+        })
         execution.child.stdin?.end(options.input)
       }
       if (options.onOutputLine) {
@@ -247,7 +252,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
           })
         }
       }
-      return (await execution).stdout
+      const { stdout } = await execution
+      if (inputError) throw inputError
+      return stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
       const failure = error as {

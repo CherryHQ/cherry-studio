@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
 
-import { loadClaudePluginsSkills, loadSkillsShLeaderboard } from '../skillSearch'
+import { loadClaudePluginsSkills, loadSkillsShLeaderboard, searchSkills } from '../skillSearch'
 
 // Shape verified against the official registry API on 2026-11-14.
 const pdf = {
@@ -113,3 +113,39 @@ describe('claude-plugins.dev independent skills', () => {
     ).rejects.toThrow('pagination')
   })
 })
+
+it.each(['search', 'browse'])(
+  'omits site-hosted skills.sh entries from %s while retaining repository results',
+  async (mode) => {
+    const site = {
+      id: 'skills.volces.com/byted-web-search',
+      source: 'skills.volces.com',
+      skillId: 'byted-web-search',
+      name: 'byted-web-search',
+      installs: 56734
+    }
+    const repository = {
+      ...site,
+      id: 'bytedance/agentkit-samples/byted-web-search',
+      source: 'bytedance/agentkit-samples',
+      installs: 636
+    }
+    const fetchPage = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({ query: 'byted-web-search', count: 2, page: 0, hasMore: true, skills: [site, repository] })
+      )
+    try {
+      const page = mode === 'browse' ? await loadSkillsShLeaderboard(0) : null
+      const entries = page ? page.items : await searchSkills('byted-web-search', 'skills.sh')
+      expect(entries.map((entry) => entry.installSource)).toEqual([
+        'skills.sh:bytedance/agentkit-samples/byted-web-search'
+      ])
+      expect(entries[0].sourceUrl).toBe('https://skills.sh/bytedance/agentkit-samples/byted-web-search')
+      expect(entries[0].downloads).toBe(636)
+      if (page) expect(page.hasMore).toBe(true)
+    } finally {
+      fetchPage.mockRestore()
+    }
+  }
+)

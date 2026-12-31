@@ -66,26 +66,23 @@ const sampleOverview: RedactionOverviewStats = {
 }
 
 describe('OverviewHeroCard', () => {
-  it('shows inspection and restoration totals, per-source results and the selected reporting period', async () => {
+  it('shows full-width timeline totals, bottom metrics and the selected reporting period', async () => {
     const user = userEvent.setup()
     const onDaysChange = vi.fn()
 
-    render(<OverviewHeroCard overview={sampleOverview} days={30} onDaysChange={onDaysChange} enabled />)
+    render(<OverviewHeroCard overview={sampleOverview} days={30} onDaysChange={onDaysChange} />)
 
     expect(screen.getByText('1,598')).toBeInTheDocument()
-    expect(screen.getByText('OpenAI')).toBeInTheDocument()
-    expect(screen.getByText('1,298')).toBeInTheDocument()
+    expect(screen.getByText('280')).toBeInTheDocument()
     expect(screen.getByText('132')).toBeInTheDocument()
+    expect(screen.getByText('1,590')).toBeInTheDocument()
     expect(screen.getByText('8')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'settings.redaction.hero.sparkline_label' })).toBeInTheDocument()
     expect(screen.getByText('12-20')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_30' })).toBeChecked()
-    expect(screen.getByText('Codex')).toBeInTheDocument()
-    expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
-    expect(screen.getByText(/source_summary_redacted.*"checked":250.*"redacted":185.*"ruleOnly":5/)).toBeInTheDocument()
-    expect(screen.getByText(/source_summary_redacted.*"checked":20.*"redacted":0.*"ruleOnly":0/)).toBeInTheDocument()
-    expect(screen.queryByText(/source_summary_clean/)).not.toBeInTheDocument()
     expect(screen.getByText(/settings.redaction.hero.today.*UTC/)).toBeInTheDocument()
+    expect(screen.queryByText(/source_summary_redacted/)).not.toBeInTheDocument()
+    expect(screen.queryByText('OpenAI')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('radio', { name: 'settings.redaction.reliability.retention.days_7' }))
     expect(onDaysChange).toHaveBeenCalledWith(7)

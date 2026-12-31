@@ -17,7 +17,7 @@ Status: implemented
 [双窗口基线](https://github.com/CherryHQ/cherry-studio/pull/31144/artifacts/1)（`637913849407`）与打包后的回放结果一致。两个窗口打开 #42 共读取一次详情，评论 #43 不增加 #42 的读取次数，手动刷新增加一次。这个计数只统计详情请求。
 
 - [GitHub 适配器](../../../../plugins/github/src/server/githubAdapter.ts)按已核实的主机、仓库、资源类型和筛选条件确定失效范围。[观察者](../../../../plugins/github/src/server/githubQueries.ts)只通知对应结果的订阅者。[智能体上下文](../../../../plugins/github/src/server/agentContext.ts)复用同一份经过授权的工作区读取。
-- [Git 服务端](../../../../plugins/vcs/src/server/index.ts)合并并发的状态和文件读取。[原生控件](../../../../src/renderer/components/plugins/versionControl/vcsChangesEvents.ts)在调用 RPC 前订阅工作区事件并丢弃迟到的回复。[分支列表](../../../../plugins/vcs/src/server/gitRefReader.ts)允许在有效期内复用。
+- [Git 服务端](../../../../plugins/vcs/src/server/index.ts)合并并发的状态和文件读取。[摘要读取器](../../../../plugins/vcs/src/server/changesReader.ts)先订阅再读取，与原生控件共享进行中的请求。[分支列表](../../../../plugins/vcs/src/server/gitRefReader.ts)允许在有效期内复用。
 - [宿主](../../../../src/main/services/plugins/pluginCache.ts)为每次激活分配隔离的查询客户端和可清除的存储。[回合快照](../../../../plugins/vcs/src/server/turnSnapshots.ts)可以清除。[评审会话关联](../../../../plugins/github/src/server/pageAgent.ts)用于校验打开和删除会话的权限，因此清缓存后仍须保留。
 
 ## 限界上下文与领域模型
@@ -35,7 +35,7 @@ GitHub 在同一次激活期间按已验证的主机和登录周期隔离查询�
 | 工作区状态 | 解析后的工作树、相关会话、实际远端、源分支和目标分支 | 该范围内的本地变化，或关联的远端 PR 和分支变化。尚无 PR 的分支也要感知 PR 创建。 |
 | PR 制品 | 已验证凭据下的仓库、PR 编号和最新提交 SHA | 同一 SHA 也可能出现新报告。保留[制品读取规则](../feature/2026-12-26-github-pr-artifacts.md)。 |
 | 本地 Git 分支和引用 | 解析后的工作树与所请求的引用列表，按需区分页大小、搜索词、偏移和置顶引用 | 分支切换、关联工作树变化、外部修改引用。选择器可复用观察结果，写入前必须检查 Git 实时状态。 |
-| 本地 Git 状态与工作树文件 | 解析后的工作树与数据范围（`changes.status` 或 `changes.working`） | 本地操作即使在后续步骤失败，也可能已修改这两项。重新挂载和恢复焦点时要能看到外部编辑。 |
+| 本地 Git 状态、比较基准和文件 | 规范化工作树路径与查询范围（状态、会话基准或差异范围） | 写入可能影响多个范围。重新挂载和恢复焦点时检查外部编辑。 |
 
 ## 所有权与边界
 
@@ -58,6 +58,8 @@ flowchart LR
   Write["GitHub write"] -->|changed item| Server
   Git["Git branch event"] -->|workspace and session| Server
   Server -->|read, observe, invalidate| Client["SDK ctx.query per activation"]
+  Summary["Mounted Git summary"] -->|observe before reading| GitServer["Git Server"]
+  GitServer -->|status, base and files by checkout| Client
   Lifecycle["Host activation and cache epoch"] -->|create, clear, dispose| Client
   Client -->|run plugin loader once| Remote["Local Git or GitHub"]
   Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
@@ -142,11 +144,13 @@ if (turns.set(turnKey, snapshot)) notifySaved(turnKey)
 
 **写入。** 服务端用 `invalidateQueries` 统一判断受影响的查询，覆盖已验证的条目、关联工作区和结果可能变化的列表。关闭 Issue 会同时影响打开和已关闭列表。同一搜索中受影响的分页都要失效。能确定无关的主机、仓库和资源类型应排除。目标信息不全时，只在已知范围内扩大失效范围。保留有独立消费者的类型安全事件，例如 Git 的会话目标分支变化。GitHub 自己的视图不再因同一次写入的事件重复取数。
 
-**原生版本控制。** Git 在同一激活实例中通过查询客户端共享 `changes.status` 和 `changes.working`。控件先订阅工作区变化，再经类型安全的 RPC 读取数据。控件管理自己的显示和请求生命周期。切换激活实例、切换工作区或卸载时，释放旧订阅并丢弃迟到响应。返回时重新读取 Git，刷新时保留提交内容和已选文件。发布变更前让对应工作树的两类查询失效，覆盖提交成功但推送失败的情形。其他工作树仍可复用原结果。
+**Git 工作树。** [改动读取器](../../../../plugins/vcs/src/server/changesReader.ts)让多个窗口共享同一工作树的并发查询，按状态、会话比较基准、工作区或分支差异区分。挂载摘要时先订阅再读取。即使提交成功而推送失败，写入操作也会先移除受影响工作树的查询，再通知原生控件。读取器合并通知，不唤醒其他工作树。
 
 **刷新。** 保留现有按钮和[用户操作校验](../../../../src/main/services/plugins/PluginPageService.ts)。当前已验证的查询和可选的焦点条目各刷新一次。页面不能请求 `force`。重新获得焦点或恢复连接时复查过期数据。保留[插槽每分钟一次的刷新](../../../../src/renderer/services/SurfaceViews.ts)，与可见页面对同一查询的检查合并。[服务端环境](https://github.com/TanStack/query/blob/main/packages/query-core/src/queryObserver.ts)不会启动浏览器的重新请求定时器，由宿主提供可见性和调度信号。保留现有容量上限，停止非活跃视图的后台任务。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)把草稿保存在窗口中，作用域消失时解除订阅。徽标无需读取变更数据。重新挂载或聚焦时检查外部编辑。清除查询时保留 `ctx.storage` 中的评审关联。
 
 [服务端上下文](2026-12-02-plugin-module-boundaries.md)、桌面端和 Git、GitHub 包同步调整。尚未发布的接口只保留当前实现，无兼容别名。发布插件时须按 [SDK 兼容规则](2026-12-29-official-plugin-online-updates.md)声明支持的宿主版本范围。
 
@@ -178,4 +182,4 @@ SDK 负责原生客户端 API 的兼容性。升级时要用打包后的消费�
 - AC11 — `CacheService.test.ts` 同时验证零 TTL、到期即失效和原有宿主行为。`pluginPersistCache.test.ts` 和 `PluginRegistryService.test.ts` 覆盖重启、配额、写入失败、隔离和清缓存后的保留范围。`turnSnapshots.test.ts` 拒绝迟到的捕获并允许下次保存。
 - AC12 — `gitRefReader.test.ts` 和 `refs.test.ts` 使用本地 Git 验证离线共享读取与切换分支。`turnSnapshots.test.ts` 和 Electron 试跑覆盖保存、写入失败、重启以及工作树不受影响。
 - AC13 — `githubAdapter.test.ts` 和 `PluginPageService.test.ts` 验证按账号隔离的过期预览不能用于授权克隆。`surfaces.test.ts` 验证清缓存会移除列表偏好、保留评审会话关联，并拒绝其他账号或仓库使用关联。
-- AC14 — `refs.test.ts` 统计并发调用和部分写入失败后的实际 Git 命令次数。`PluginCacheBridges.test.tsx` 和 `VcsChangesSection.test.tsx` 验证工作区切换、清缓存、停用、草稿和选择保留。`useDataApi.test.ts` 继续验证宿主 SWR。
+- AC14 — `refs.test.ts` 统计并发调用和部分写入失败后的实际 Git 命令次数。`PluginCacheBridges.test.tsx` 和 `PluginSurfaceWorker.test.tsx` 验证工作区切换、清缓存、停用、草稿和选择保留。`useDataApi.test.ts` 继续验证宿主 SWR。

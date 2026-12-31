@@ -244,7 +244,7 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
         </div>
       </div>
 
-      <div ref={heatmapRef} className="mt-2 min-w-0 max-w-full overflow-x-auto">
+      <div ref={heatmapRef} className="mt-2 max-w-full min-w-0 overflow-x-auto">
         <div ref={animationRef} className="flex w-max min-w-full justify-end" style={{ gap: CELL_GAP }}>
           {weeks.map((week, weekIndex) => (
             <div
@@ -257,7 +257,7 @@ export default function UsageHeatmap({ buckets, costCurrency, isLoading, range }
               }}>
               <div
                 className={cn(
-                  'h-4 overflow-visible whitespace-nowrap text-[10px] text-foreground-tertiary leading-4',
+                  'h-4 overflow-visible text-[10px] leading-4 whitespace-nowrap text-foreground-tertiary',
                   weekIndex === weeks.length - 1 && 'justify-self-end'
                 )}>
                 {monthLabels[weekIndex]}

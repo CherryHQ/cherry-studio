@@ -1,3 +1,4 @@
+import { EXTENSIONS_PLUGIN_SKILL_TOOLS } from '@shared/ai/builtinPluginTools'
 import {
   MCP_EVENTS_LIST_TOOL_NAME,
   MCP_EVENTS_UNWATCH_TOOL_NAME,
@@ -34,10 +35,7 @@ export const extensionsPlugin = {
   id: 'builtin.extensions',
   displayName: 'Extensions',
   skills: ['find-skills', 'skill-creator', 'cherry-cli-manager'],
-  skillTools: {
-    'cherry-cli-manager': ['cli_list', 'cli_search', 'cli_install'],
-    'find-skills': ['search_skills', 'install_skill']
-  },
+  skillTools: EXTENSIONS_PLUGIN_SKILL_TOOLS,
   runtimeOnly: false,
   runtimeOnlySkills: ['cherry-cli-manager'],
   standaloneSkills: ['skill-creator'],
