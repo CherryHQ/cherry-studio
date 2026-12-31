@@ -32,9 +32,12 @@ function useMemorySnapshot(agentId: string) {
     setError(false)
     try {
       const next = await ipcApi.request('agent.memory.read', { agentId })
-      if (id === requestId.current) setSnapshot(next)
+      if (id !== requestId.current) return false
+      setSnapshot(next)
+      return true
     } catch {
       if (id === requestId.current) setError(true)
+      return false
     } finally {
       if (id === requestId.current) setLoading(false)
     }
@@ -80,6 +83,7 @@ export function AgentMemoryPanel({
   // The unsaved text of the open file and the revision it was typed against.
   const [draft, setDraft] = useState<{ text: string; version: string } | null>(null)
   const [saving, setSaving] = useState(false)
+  const [conflictOpen, setConflictOpen] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
 
   const leaveRequest = useRef<{ promise: Promise<boolean>; resolve: (leave: boolean) => void } | null>(null)
@@ -123,9 +127,7 @@ export function AgentMemoryPanel({
     // The file may have been refreshed while this draft was open. Never submit a
     // draft against a revision the user has not seen.
     if (draft.version !== selected.version) {
-      toast.error(t('agent.memory.conflict'))
-      cancelEdit()
-      await reload()
+      setConflictOpen(true)
       return
     }
     setSaving(true)
@@ -142,9 +144,7 @@ export function AgentMemoryPanel({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (message.includes('AGENT_MEMORY_CONFLICT')) {
-        toast.error(t('agent.memory.conflict'))
-        cancelEdit()
-        await reload()
+        setConflictOpen(true)
       } else if (message.includes('AGENT_MEMORY_TOO_LARGE')) {
         toast.error(t('agent.memory.truncated_readonly'))
       } else if (message.includes('AGENT_MEMORY_READ_ONLY')) {
@@ -367,6 +367,21 @@ export function AgentMemoryPanel({
         ) : null}
       </section>
 
+      <ConfirmDialog
+        open={conflictOpen}
+        onOpenChange={setConflictOpen}
+        title={t('agent.preview_pane.edit.conflict.title')}
+        description={t('agent.preview_pane.edit.conflict.description')}
+        confirmText={t('agent.preview_pane.edit.conflict.reload')}
+        cancelText={t('agent.preview_pane.edit.conflict.keep_draft')}
+        destructive
+        onConfirm={async () => {
+          if (await reload()) {
+            cancelEdit()
+            toast.info(t('agent.memory.conflict'))
+          }
+        }}
+      />
       <ConfirmDialog
         open={discardOpen}
         onOpenChange={(next) => {

@@ -11,12 +11,12 @@ import {
 import type { ComposerToolFooterAction } from '@renderer/components/composer/toolLauncher'
 import { KNOWLEDGE_BASE_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import type { ToolLauncherApi } from '@renderer/components/composer/tools/types'
-import {
-  type QuickPanelCallBackOptions,
-  type QuickPanelInputAdapter,
-  type QuickPanelListItem,
-  type QuickPanelOpenOptions,
-  useQuickPanel
+import { useComposerToolPanel } from '@renderer/components/composer/tools/useComposerToolPanel'
+import type {
+  QuickPanelCallBackOptions,
+  QuickPanelInputAdapter,
+  QuickPanelListItem,
+  QuickPanelOpenOptions
 } from '@renderer/components/QuickPanel'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
@@ -47,12 +47,9 @@ const useKnowledgeBaseToolController = ({
 }: Props) => {
   const { i18n, t } = useTranslation()
   const language = i18n.resolvedLanguage ?? i18n.language
-  const { isVisible: isQuickPanelVisible, symbol: quickPanelSymbol, updateList: updateQuickPanelList } = useQuickPanel()
+  const { isOpen, isRootOpen, updateList } = useComposerToolPanel(ComposerPanelSymbol.KnowledgeBase)
   const [dataRequested, setDataRequested] = useState(false)
-  const panelNeedsData =
-    isQuickPanelVisible &&
-    (quickPanelSymbol === ComposerPanelSymbol.Root || quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase)
-  const knowledgeBasesEnabled = dataRequested || panelNeedsData || (selectedBases?.length ?? 0) > 0
+  const knowledgeBasesEnabled = dataRequested || isRootOpen || isOpen || (selectedBases?.length ?? 0) > 0
   const { bases: knowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesEnabled
   })
@@ -112,7 +109,7 @@ const useKnowledgeBaseToolController = ({
   )
 
   const buildKnowledgeBaseItems = useCallback((): QuickPanelListItem[] => {
-    void language
+    language
     return configuredBases.map((base) => ({
       id: `knowledge-base:${base.id}`,
       label: base.name,
@@ -164,10 +161,8 @@ const useKnowledgeBaseToolController = ({
   }, [t])
 
   useEffect(() => {
-    if (isQuickPanelVisible && quickPanelSymbol === ComposerPanelSymbol.KnowledgeBase) {
-      updateQuickPanelList(knowledgeBaseItems)
-    }
-  }, [isQuickPanelVisible, knowledgeBaseItems, quickPanelSymbol, updateQuickPanelList])
+    if (isOpen) updateList(knowledgeBaseItems)
+  }, [isOpen, knowledgeBaseItems, updateList])
 
   const openKnowledgeBasePanel = useCallback(
     ({

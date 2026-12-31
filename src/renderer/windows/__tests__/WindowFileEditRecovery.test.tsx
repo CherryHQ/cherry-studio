@@ -17,7 +17,7 @@ import { WindowFileEditRecovery } from '../WindowFileEditRecovery'
 
 vi.unmock('@cherrystudio/ui')
 const ipc = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn(() => () => {}) }))
-const navigation = vi.hoisted(() => ({ openTab: vi.fn() }))
+const navigation = vi.hoisted(() => ({ openTab: vi.fn(), replaceActiveRoute: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: ipc }))
 vi.mock('@renderer/services/fileObservation', async () => {
   const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')

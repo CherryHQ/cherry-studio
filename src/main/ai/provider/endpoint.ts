@@ -3,6 +3,7 @@
  * `docs/dev/references/ai/adapter-family.md` for design rationale.
  */
 
+import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -40,6 +41,20 @@ export function resolveWireModelId(model: Model, endpointType: EndpointType | un
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? rawId.replace(/^models\//, '') : rawId
 }
 
+/** Image transports whose URL a New API preset may leave blank. */
+const isImageEndpoint = (endpointType: EndpointType | undefined): boolean =>
+  endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+
+const isImageIntent = (intent: ResolveEndpointIntent): boolean => intent === 'image' || intent === 'image-edit'
+
+/** Blank New API image URLs inherit the model's primary host, not a saved chat default on another server. */
+function newApiImageHost(provider: Provider, model: Model, endpointType: EndpointType | undefined): string | undefined {
+  if (!endpointType || !isImageEndpoint(endpointType) || !isNewApiProvider(provider)) return undefined
+  if (provider.endpointConfigs?.[endpointType]?.baseUrl) return undefined
+  const primaryEndpoint = model.endpointTypes?.[0]
+  return primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.baseUrl : undefined
+}
+
 export function resolveEffectiveEndpoint(
   provider: Provider,
   model: Model,
@@ -47,26 +62,35 @@ export function resolveEffectiveEndpoint(
   intent: ResolveEndpointIntent = 'chat'
 ): ResolvedEndpoint {
   const { endpointType, gatewayRoute } = resolveEffectiveEndpointType(provider, model, preferredEndpointType, intent)
-  const providerOptionsKey =
+  let providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
+  // An older AiHubMix row may only have a chat URL. Its adapter still sends GPT
+  // models through the Responses SDK, which reads options from the OpenAI namespace.
+  if (
+    !providerOptionsKey &&
+    endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS &&
+    provider.endpointConfigs?.[endpointType]?.adapterFamily === 'aihubmix'
+  ) {
+    const route = resolveAihubmixChatRoute(model.apiModelId ?? model.id)
+    if (route.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) providerOptionsKey = route.providerOptionsKey
+  }
   // Blank New API image URLs inherit the model's primary host, not a saved
   // chat default on another server. Keep single-host relay presets working.
-  const primaryEndpoint = model.endpointTypes?.[0]
-  const imageHost =
-    (intent === 'image' || intent === 'image-edit') &&
-    isNewApiProvider(provider) &&
-    endpointType &&
-    !provider.endpointConfigs?.[endpointType]?.baseUrl &&
-    primaryEndpoint
-      ? provider.endpointConfigs?.[primaryEndpoint]?.baseUrl
-      : undefined
+  const imageHost = isImageIntent(intent) ? newApiImageHost(provider, model, endpointType) : undefined
   return { endpointType, baseUrl: imageHost || getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
-export function resolveEmbeddingEndpoint(provider: Provider, model: Model): ResolvedEndpoint {
-  const endpointType = ENDPOINT_TYPE.OPENAI_EMBEDDINGS
-  if (model.endpointTypes?.includes(endpointType)) {
-    return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
+/** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
+export function resolveModalityEndpoint(
+  provider: Provider,
+  model: Model,
+  endpointType?: EndpointType
+): ResolvedEndpoint {
+  if (endpointType && model.endpointTypes?.includes(endpointType)) {
+    return {
+      endpointType,
+      baseUrl: newApiImageHost(provider, model, endpointType) || getBaseUrl(provider, endpointType)
+    }
   }
   return resolveEffectiveEndpoint(provider, model)
 }
@@ -93,7 +117,7 @@ export function resolveProviderVariant(
 
 export function resolveAiSdkProviderId(provider: Provider, endpointType: EndpointType | undefined): AppProviderId {
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   if (endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) {
@@ -154,7 +178,7 @@ export function resolveProviderOptionsKey(
       if (context?.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES) return 'anthropic'
       if (context?.endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) return 'google'
       if (context?.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) return 'openai'
-      return providerId
+      return providerId === 'cherryin-chat' ? SystemProviderIds.cherryin : providerId
     default:
       return providerId
   }

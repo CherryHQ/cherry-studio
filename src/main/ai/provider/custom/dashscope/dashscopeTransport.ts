@@ -4,6 +4,7 @@ import { Agent } from 'undici'
 import { normalizeModelId } from '@cherrystudio/provider-registry'
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
 import { normalizePixelSize } from '@shared/ai/imageSize'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import {
   DEFAULT_IMAGE_REQUEST_TIMEOUT_MS,
@@ -564,7 +565,8 @@ class DashScopeTransport implements ImageGenerationTransport {
     try {
       const response = await (this.fetch ?? fetch)(`${this.baseURL}${path}`, fetchOptions)
       if (!response.ok) {
-        const errorText = (await response.text().catch(() => '')).slice(0, 500)
+        const rawErrorText = await response.text().catch(() => '')
+        const errorText = rawErrorText.slice(0, clampSurrogateBoundary(rawErrorText, 500))
         throw new DashScopeApiError(`DashScope API error: ${response.status} - ${errorText}`, response.status)
       }
       return (await response.json()) as T

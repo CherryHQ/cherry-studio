@@ -47,6 +47,42 @@ describe('Browser favicon cache', () => {
     await expectCachedIcon()
   })
 
+  it.each(['DATA:IMAGE/PNG;base64', 'data:IMAGE/PNG;base64'])(
+    'captures a mixed-case image data URL candidate (%s)',
+    async (prefix) => {
+      const { guest, mock } = createGuest()
+      const fetch = vi.fn().mockResolvedValue(new Response(png))
+      Object.assign(mock.session, { fetch })
+      browserHistoryService.record({ url: guest.getURL(), title: 'Case page', visitedAt: 1 })
+      await captureBrowserFavicon(
+        guest,
+        guest.getURL(),
+        [`${prefix},${png.toString('base64')}`],
+        new AbortController().signal
+      )
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(browserHistoryService.list({ offset: 0, limit: 10 }).items[0].favicon).toMatch(iconPattern)
+      await expectCachedIcon()
+    }
+  )
+
+  it.each(['data:text/html;base64', 'DATA:TEXT/HTML;base64'])(
+    'rejects non-image data URL candidates (%s)',
+    async (prefix) => {
+      const { guest, mock } = createGuest()
+      const fetch = vi.fn().mockResolvedValue(new Response(png))
+      Object.assign(mock.session, { fetch })
+      await captureBrowserFavicon(
+        guest,
+        guest.getURL(),
+        [`${prefix},${png.toString('base64')}`],
+        new AbortController().signal
+      )
+      expect(fetch).not.toHaveBeenCalled()
+      expect(application.get('CacheService').getPersist('browser.favicons')).toEqual({})
+    }
+  )
+
   it('bounds downloads, skips undecodable candidates, and falls back to a valid icon', async () => {
     const { guest, mock } = createGuest()
     Object.assign(mock.session, {

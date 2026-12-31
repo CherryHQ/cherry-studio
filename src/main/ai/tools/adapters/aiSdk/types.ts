@@ -22,6 +22,11 @@ export interface ToolApplyScope {
   readonly assistant?: Assistant
   readonly browserEnabled?: boolean
   readonly computerUseEnabled?: boolean
+  /**
+   * Whether this request offers `render_ui`: the `chat.gen_ui.enabled` switch is on, read once for this
+   * request, and the request is a topic conversation with an assistant. Defaults to false.
+   */
+  readonly genUiEnabled?: boolean
   /** Painting model resolved once for this request; dynamic builtins derive their schema from it. */
   readonly paintingModel?: {
     readonly uniqueModelId: UniqueModelId
@@ -115,7 +120,7 @@ export interface ToolEntry {
   tool: Tool
 
   /** Materialize a request-scoped tool (for example, a model-specific input schema). */
-  buildTool?(scope: ToolApplyScope): Tool
+  buildTool?(scope: ToolApplyScope): Tool | undefined
 
   applies?(scope: ToolApplyScope): boolean
 }

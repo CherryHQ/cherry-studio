@@ -93,11 +93,11 @@ describe('MessagePartBody', () => {
   it('prevents unbranded IDs, fake contract literals, and loose parallel partIds at compile time', () => {
     const compileTimeAssertions = () => {
       // @ts-expect-error raw string cannot be assigned to MessagePartId
-      const rawAsPartId: MessagePartId = 'raw-id'
+      'raw-id' satisfies MessagePartId
       // @ts-expect-error ToolCallId cannot be assigned to MessagePartId
-      const toolAsPartId: MessagePartId = asToolCallId('call_0')
+      asToolCallId('call_0') satisfies MessagePartId
       // @ts-expect-error AgentReplyId cannot be assigned to MessagePartId
-      const replyAsPartId: MessagePartId = asAgentReplyId('reply-1')
+      asAgentReplyId('reply-1') satisfies MessagePartId
 
       // @ts-expect-error plain object literals cannot satisfy branded ReadonlyMessagePartBody
       const fakeBody: ReadonlyMessagePartBody = {
@@ -127,8 +127,7 @@ describe('MessagePartBody', () => {
         // @ts-expect-error loose 5th partIds argument is rejected at compile time
         ['p1']
       )
-
-      void [rawAsPartId, toolAsPartId, replyAsPartId, fakeBody]
+      return fakeBody
     }
 
     expect(typeof compileTimeAssertions).toBe('function')

@@ -46,7 +46,9 @@ const ChatComposerContextControlsWithAutoFocus = ({
 }: ChatComposerControlProps & { side: 'top' | 'bottom'; iconOnly?: boolean; inputAdapter: ComposerInputAdapter }) => {
   const onDialogCloseAutoFocus = useCallback(() => restoreComposerInputFocus(inputAdapter), [inputAdapter])
 
-  return <ChatConversationControls {...props} onDialogCloseAutoFocus={onDialogCloseAutoFocus} />
+  return (
+    <ChatConversationControls {...props} showModelControl={false} onDialogCloseAutoFocus={onDialogCloseAutoFocus} />
+  )
 }
 
 const renderChatComposerContextControls = (

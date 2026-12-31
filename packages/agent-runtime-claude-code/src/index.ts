@@ -1,4 +1,4 @@
-export { createClaudeCodeRuntime } from './runtime'
+export { claudeCodeCapabilities, createClaudeCodeRuntime } from './runtime'
 export { claudeThread } from './identity'
 export {
   claudeEffortControl,
@@ -12,6 +12,7 @@ export type {
   ClaudeCodeRuntimeOptions,
   ClaudeCodeRuntime,
   ClaudeThreadHandle,
+  ClaudeLoadedSettings,
   ClaudeObservation,
   ClaudeInvocation,
   ClaudeObservationSink,

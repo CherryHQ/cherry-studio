@@ -375,7 +375,7 @@ describe('ChannelMessageHandler', () => {
   // stream-context-5: a workspace error is thrown before streaming starts, so onStreamError
   // (a no-op without a live controller on most adapters) can't surface it. The handler must
   // fall back to a plain sendMessage so the inbound message isn't silently dropped.
-  it('surfaces a pre-stream workspace error as a plain message (REGRESSION stream-context-5)', async () => {
+  it('surfaces a pre-stream workspace error as a path-free plain message (REGRESSION stream-context-5)', async () => {
     const adapter = createMockAdapter()
     const session = {
       id: 'session-1',
@@ -386,7 +386,9 @@ describe('ChannelMessageHandler', () => {
       configuration: {}
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
-    mockStartAgentSessionRun.mockRejectedValueOnce(new AgentSessionWorkspaceError('workspace is missing'))
+    mockStartAgentSessionRun.mockRejectedValueOnce(
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
+    )
 
     await handleIncomingAndFlush(adapter, {
       chatId: 'chat-1',
@@ -395,7 +397,10 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
     expect(adapter.onStreamError).not.toHaveBeenCalled()
   })
 
@@ -420,7 +425,7 @@ describe('ChannelMessageHandler', () => {
     }
     vi.mocked(agentSessionService.create).mockReturnValueOnce(session as any)
     mockPrepareAgentSessionWorkspaceDirectory.mockRejectedValueOnce(
-      new AgentSessionWorkspaceError('workspace is missing')
+      new AgentSessionWorkspaceError(t('agent.session.workspace_status.missing', { path: '/tmp/test-workspace' }))
     )
 
     await handleIncomingAndFlush(adapter, {
@@ -435,7 +440,10 @@ describe('ChannelMessageHandler', () => {
       expect.objectContaining({ agentId: 'agent-1', workspace: session.workspace })
     )
     expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
-    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'workspace is missing', { replyToMessageId: undefined })
+    expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', t('common.channel_workspace_unavailable'), {
+      replyToMessageId: undefined
+    })
+    expect(JSON.stringify(vi.mocked(adapter.sendMessage).mock.calls)).not.toContain('/tmp/test-workspace')
   })
 
   it.each(['Compare these attachments', ''])('sends structured attachments with unchanged text %j', async (text) => {
@@ -618,6 +626,9 @@ describe('ChannelMessageHandler', () => {
       text: 'Hi'
     })
 
+    const [run] = mockStartAgentSessionRun.mock.calls[0]
+    expect(run).toMatchObject({ headless: true, permissionModeOverride: undefined })
+    expect(run).not.toHaveProperty('autoApproveHeadlessTools')
     // The handler-level 4096-char chunking was dead code (post-hoc path never ran)
     // and has been removed; ChannelAdapterListener delivers the full text once and
     // each adapter splits per its own platform limit.
@@ -629,6 +640,7 @@ describe('ChannelMessageHandler', () => {
     const adapter = createMockAdapter()
     vi.mocked(channelService.getChannel).mockReturnValueOnce({
       id: 'channel-1',
+      agentId: 'agent-1',
       sessionId: null,
       permissionMode: null,
       workspace: { type: 'user', workspaceId: 'workspace-bound' }
@@ -822,6 +834,60 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('oc_123', expect.stringContaining('oc_123'), {
       replyToMessageId: undefined
     })
+  })
+
+  it('does not reuse an inactive channel session after it returns to the original agent', async () => {
+    const adapter = createMockAdapter()
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'new' })
+    const original = persistedChannelSessions.bindings.get('channel-1:chat-1')
+    // Reassigning the session deactivates its binding even if its owner later changes back.
+    persistedChannelSessions.bindings.delete('channel-1:chat-1')
+    listSessionCommands.mockResolvedValue([{ name: 'deploy', description: 'Old session command' }])
+
+    await channelMessageHandler.handleCommand(adapter, { ...chat, command: 'help' })
+    const help = adapter.sendMessage.mock.calls.at(-1)?.[1]
+    expect(help).toContain('/new')
+    expect(help).not.toContain('/deploy')
+    expect(persistedChannelSessions.bindings.size).toBe(0)
+
+    simulateStream([{ type: 'text-delta', delta: 'Ready' }])
+    await handleIncomingAndFlush(adapter, { ...chat, text: 'Continue' })
+    const target = mockStartAgentSessionRun.mock.calls[0][0].sessionId
+    expect(target).not.toBe(original)
+    expect(target).toBe(persistedChannelSessions.bindings.get('channel-1:chat-1'))
+  })
+
+  it('keeps the new agent binding when a queued message from the previous agent is admitted', async () => {
+    vi.mocked(agentSessionService.create).mockReset()
+    mockStartAgentSessionRun.mockReset()
+    const previous = createMockAdapter()
+    const current = createMockAdapter({ agentId: 'agent-2' })
+    const chat = { chatId: 'chat-1', userId: 'user-1', userName: 'User' }
+    const channel = channelService.getChannel('channel-1')!
+    const queued = channelMessageHandler.handleIncoming(previous, { ...chat, text: 'Queued for the previous agent' })
+
+    try {
+      vi.mocked(channelService.getChannel).mockReturnValue({ ...channel, agentId: 'agent-2' })
+      await channelMessageHandler.handleCommand(current, { ...chat, command: 'new' })
+      const binding = persistedChannelSessions.bindings.get('channel-1:chat-1')
+      expect(binding).toBeDefined()
+      expect(persistedChannelSessions.sessions.get(binding!)?.agentId).toBe('agent-2')
+
+      simulateStream([{ type: 'text-delta', delta: 'Stale reply' }])
+      await vi.advanceTimersByTimeAsync(1000)
+      await queued
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      await channelMessageHandler.handleCommand(previous, { ...chat, command: 'new' })
+
+      expect(persistedChannelSessions.bindings.get('channel-1:chat-1')).toBe(binding)
+      expect(agentSessionService.createTx).toHaveBeenCalledTimes(1)
+      expect(mockStartAgentSessionRun).not.toHaveBeenCalled()
+    } finally {
+      mockStartAgentSessionRun.mockReset()
+      vi.mocked(channelService.getChannel).mockReturnValue(channel)
+      channelMessageHandler.clearSessionTracker('agent-2')
+    }
   })
 
   it('clearSessionTracker causes fresh session resolution', async () => {

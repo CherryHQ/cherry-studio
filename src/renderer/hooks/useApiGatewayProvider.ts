@@ -2,24 +2,21 @@ import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useApiGateway } from '@renderer/hooks/useApiGateway'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
+import { createCliGatewayProvider } from '@shared/cliConfig'
 import type { Provider } from '@shared/data/types/provider'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
-import { createCliGatewayProvider } from '@shared/utils/cliConfig'
 
 const DEFAULT_GATEWAY_HOST = '127.0.0.1'
 const DEFAULT_GATEWAY_PORT = 23333
 
 /**
  * The synthetic "Cherry Gateway" entry for the code-CLI provider list, plus the
- * live gateway credential and a lifecycle action. The `provider` flows through the
- * normal provider pipeline (card / model picker / config write), so its
- * `endpointConfigs` point at the local gateway and its `apiKeys` carry a runtime
- * placeholder (the secret lives on `apiKey`, since `Provider.apiKeys` omits key
- * values by schema).
+ * masked gateway key and lifecycle actions. Resolve the key only for a write.
  */
 export interface ApiGatewayProviderBundle {
   provider: Provider
-  /** Current persisted gateway key; `null` before the gateway has ever started (main generates it lazily). */
+  /** Masked gateway key; `null` before the gateway has ever started (main generates it lazily). */
   apiKey: string | null
   /** Start the gateway if needed and confirm it is running. */
   ensureRunning: () => Promise<void>
@@ -54,7 +51,7 @@ export function useApiGatewayProvider(): ApiGatewayProviderBundle | null {
   }, [apiGatewayRunning, startApiGateway])
 
   const getApiKey = useCallback(async (): Promise<string> => {
-    const key = await window.api.preference.get('feature.api_gateway.api_key')
+    const key = await revealCredential(preferenceAddress('feature.api_gateway.api_key'))
     if (!key) {
       throw new Error('Unified Gateway did not provide a key')
     }

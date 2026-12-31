@@ -20,6 +20,16 @@ const shortcut = (providerId: string, resourceId: string, activationId?: string)
 }
 
 describe('sidebar shortcut storage transforms', () => {
+  it('discards the old Launchpad preference without changing the order of saved shortcuts', () => {
+    const launchpad = shortcut('core.launchpad', 'launchpad')
+    const marketplace = shortcut('core.app', 'marketplace')
+    const notes = shortcut('core.app', 'notes')
+    const stored = [marketplace, launchpad, notes]
+
+    expect(getVisibleSidebarShortcutItems(stored)).toEqual([marketplace, notes])
+    expect(addSidebarShortcut(stored, launchpad.target)).toEqual([marketplace, notes])
+  })
+
   it('inserts a new marketplace after paintings without resetting a saved launchpad order', () => {
     const order = getOrderedLaunchpadApps(['files', 'paintings', 'translate', 'agents'])
     expect(order.slice(0, 5)).toEqual(['files', 'paintings', 'marketplace', 'translate', 'agents'])

@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
@@ -220,6 +221,25 @@ describe('native context storage and reconciliation', () => {
       i18nKey: 'durable_storage_failed'
     })
     expect(existsSync(path)).toBe(false)
+  })
+
+  it.each([
+    [5, 'database is locked', 'durable_storage_failed'],
+    [8, 'attempt to write a readonly database', 'durable_storage_failed'],
+    [13, 'database or disk is full', 'durable_storage_failed'],
+    [1, 'SQL logic error', 'durable_sqlite_failed']
+  ] as const)('keeps SQLite error %i fatal with the database path and cause', async (errcode, message, i18nKey) => {
+    const intent = prepareDurableBranch(sessionId)
+    const backend = contexts.durableStore(intent.durableStoreId!)
+    const path = application.getPath('feature.agents.durable.stores', backend.fileName)
+    const error = Object.assign(new Error(message), { code: 'ERR_SQLITE_ERROR', errcode })
+    vi.spyOn(NodeSqliteDatabase.prototype, 'exec').mockRejectedValueOnce(error)
+    const caught = await prepareDurableRoot(intent.id).catch((error: unknown) => error)
+    expect(serializeError(caught)).toMatchObject({
+      message: expect.stringContaining(path),
+      cause: expect.stringContaining(message),
+      i18nKey
+    })
   })
 
   it.each(['schema', 'identity'] as const)(
@@ -587,6 +607,48 @@ describe('native context storage and reconciliation', () => {
     rmSync(path(left.id))
     await expect(openDurableStorage(contexts.durableStore(left.id))).rejects.toThrow()
     expect(existsSync(path(left.id))).toBe(false)
+  })
+
+  // Catches legacy v2 migration mutating a swapped database before backend identity is verified.
+  it('rejects a swapped legacy schema-v2 Durable store without migrating it while migrating owned v2 stores', async () => {
+    const left = await createDurableBackend()
+    const right = await createDurableBackend()
+    const path = (id: string) =>
+      application.getPath('feature.agents.durable.stores', contexts.durableStore(id).fileName)
+    const downgradeToV2 = (filePath: string) => {
+      const legacy = new DatabaseSync(filePath)
+      try {
+        legacy.exec(`
+          UPDATE durable_schema SET version = 2 WHERE singleton = 1;
+          UPDATE tasks SET kind = json_quote(kind);
+          UPDATE submissions SET request_id = json_quote(request_id) WHERE request_id IS NOT NULL;
+          UPDATE documents SET kind = json_quote(kind), key_value = json_quote(key_value);
+        `)
+      } finally {
+        legacy.close()
+      }
+    }
+    downgradeToV2(path(right.id))
+    copyFileSync(path(right.id), path(left.id))
+    const swappedBytes = readFileSync(path(left.id))
+
+    await expect(openDurableStorage(contexts.durableStore(left.id), 'ro')).rejects.toThrow('identity')
+    expect(readFileSync(path(left.id))).toEqual(swappedBytes)
+    await expect(openDurableStorage(contexts.durableStore(left.id), 'rw')).rejects.toThrow('identity')
+    expect(readFileSync(path(left.id))).toEqual(swappedBytes)
+
+    // Opening the legitimately owned legacy v2 store still migrates it cleanly to v3.
+    const owned = await openDurableStorage(contexts.durableStore(right.id), 'ro')
+    await owned.close(BACKGROUND_CONTEXT)
+    const migratedDb = new DatabaseSync(path(right.id))
+    try {
+      const version = (
+        migratedDb.prepare('SELECT version FROM durable_schema WHERE singleton = 1').get() as { version: number }
+      ).version
+      expect(version).toBe(3)
+    } finally {
+      migratedDb.close()
+    }
   })
 
   it('reconciles a native backend marker after the Cherry binding commit fails', async () => {

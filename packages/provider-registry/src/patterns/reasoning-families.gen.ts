@@ -31,6 +31,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: 'qwen-max-latest$', budget: { min: 0, max: 81920 }, template: true },
   { pattern: '^qwen3[.-][5-7](?!\\d)', budget: { min: 0, max: 81920 }, template: true },
   { pattern: 'qwen3-(?!max)(?!\\d+[.-]max).*$', budget: { min: 1024, max: 38912 }, template: true },
+  { pattern: '^qwen4-max$' },
   { pattern: '^qwen3.*thinking' },
   { pattern: 'qwq|qvq' },
   { pattern: '^(?!.*(?:coder|asr|tts|reranker|embedding|instruct|thinking))qwen-?3[.-][5-9](?!\\d)' },
@@ -60,7 +61,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
     wireDialect: 'adaptive-between-tools'
   },
   {
-    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-opus-5[.-]5(?:$|[\\[ @:-])',
+    pattern: '^(?:(?:[\\w-]+\\.)?anthropic\\.)?claude-(?:opus-5[.-][56]|sonnet-5[.-]6)(?:$|[\\[ @:-])',
     effort: ['low', 'medium', 'high', 'xhigh', 'max'],
     toggle: false,
     wireDialect: 'adaptive-always'
@@ -175,6 +176,12 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^gemini-4-carbon(?:$|[ @:-])', effort: ['low', 'medium', 'high'], toggle: false },
   { pattern: '^gemini-4-hydrogen(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
   { pattern: '^gemini-4-neon(?:$|[ @:-])', effort: ['low', 'medium', 'high', 'xhigh'], toggle: false },
+  {
+    pattern: '^gemini-helium(?:$|[ @:-])',
+    effort: ['minimal', 'low', 'medium', 'high'],
+    toggle: false,
+    wireDialect: 'effort'
+  },
   { pattern: '^gemini-2', wireDialect: 'budget', template: true },
   { pattern: '^gemini-omni', wireDialect: 'budget', template: true },
   { pattern: '^gemini-robotics', wireDialect: 'budget', template: true },
@@ -182,10 +189,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^(?:gemini-nano-banana|nano-banana-pro)', wireDialect: 'effort', template: true },
   { pattern: '^gemma-?4', toggle: true },
   { pattern: '^gemini-nano-banana', effort: ['minimal', 'medium', 'high'] },
-  {
-    pattern: '^gemini-3(?:\\.\\d+)?-flash|^gemini-3\\.1-flash-lite|^gemini-flash-latest',
-    effort: ['minimal', 'low', 'medium', 'high']
-  },
+  { pattern: '^gemini-3(?:[.-]\\d+)?-flash|^gemini-flash-latest', effort: ['minimal', 'low', 'medium', 'high'] },
   { pattern: '^(?:gemini-3-pro|nano-banana-pro)', effort: ['low', 'high'] },
   { pattern: '^gemini-3\\.\\d+-pro|^gemini-pro-latest', effort: ['low', 'medium', 'high'] },
   { pattern: '^gemini-robotics', toggle: true },
@@ -201,7 +205,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^gemini-3(?:[.-]\\d+)?-flash-tts' },
   {
     pattern:
-      '^(?!.*tts).*gemini-(?:2[.-]5.*(?:-latest)?|3(?:[.-]\\d+)?-(?:flash|pro)(?:-preview)?|flash-latest|pro-latest|flash-lite-latest)(?:-[\\w-]+)*$'
+      '^(?!.*(?:tts|gemini-2[.-]5-flash-image$)).*gemini-(?:2[.-]5.*(?:-latest)?|3(?:[.-]\\d+)?-(?:flash|pro)(?:-preview)?|flash-latest|pro-latest|flash-lite-latest)(?:-[\\w-]+)*$'
   },
   { pattern: '^gemini-omni-flash' },
   { pattern: '^gemini-robotics' },
@@ -224,6 +228,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^muse-spark' },
   // minimax
   { pattern: '^minimax-m(?:4|3[.-]1-flash)$', effort: ['low', 'medium', 'high', 'xhigh', 'max'], toggle: false },
+  { pattern: '^minimax-deepseek-flash$', effort: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], toggle: true },
   { pattern: 'minimax-m\\d' },
   // mistral
   { pattern: '^mistral-large-4(?:[-.]|$)', effort: ['low', 'medium', 'high'] },
@@ -232,6 +237,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: 'mistral-small-2603' },
   { pattern: '^mistral-(?:small|medium)(?!.*instruct)' },
   // moonshot
+  { pattern: '^k3[.-]2-flash$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k3[.-]1-pro(?:-highspeed)?$', effort: ['low', 'high', 'max'], toggle: false },
   { pattern: '^kimi-k2[.-]7-code', toggle: false },
   { pattern: '^kimi-k2[.-]8-preview$', effort: ['low', 'high', 'max'] },
@@ -244,6 +250,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '(?:llama-3-1-)?nemotron-(?:\\d+(?:-\\d+)*-)?(?:nano|super|ultra|lightning)' },
   { pattern: '^muse-glimmer' },
   // openai
+  { pattern: '^gpt-6[.-]3-astra(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6[.-]2-(?:astra|sol)(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6[.-]1-sol(?:$|-)', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^gpt-6-astra', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
@@ -277,6 +284,7 @@ export const REASONING_FAMILY_RULES: readonly ReasoningFamilyRule[] = [
   { pattern: '^fugu-(?:max|ultra(?:-v2)?)$', effort: ['high', 'xhigh', 'max'] },
   { pattern: '^namazu$', effort: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
   // stepfun
+  { pattern: '^step-5$', effort: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { pattern: '^step-5-preview$', effort: ['low', 'medium', 'high'] },
   { pattern: 'step-3' },
   { pattern: 'step-r1-v-mini' },

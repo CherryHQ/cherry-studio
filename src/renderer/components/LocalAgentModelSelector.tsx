@@ -12,7 +12,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PortalContainerProvider } from '@cherrystudio/ui'
+import { PortalContainerProvider, Selector, useSelectorLayout } from '@cherrystudio/ui'
 import { groupLocalAgentModels } from '@renderer/components/localAgent/groupLocalAgentModels'
 import { LocalAgentModelAvatar } from '@renderer/components/localAgent/LocalAgentModelAvatar'
 import {
@@ -20,11 +20,11 @@ import {
   MODEL_SELECTOR_TAGS,
   MODEL_SELECTOR_WIDTH,
   ModelSelectorFilterTags,
+  ModelSelectorFilterToggleButton,
   ModelSelectorRow,
   type ModelSelectorTag,
   useModelListKeyboardNav
 } from '@renderer/components/ModelSelector'
-import { SelectorShell } from '@renderer/components/SelectorShell'
 import { ModelTag } from '@renderer/components/tags/Model'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import type {
@@ -38,6 +38,15 @@ type ModelOption = { key: string; model?: LocalAgentModelOption; label: string; 
 type ModelSelectorListRow = { type: 'group'; key: string; label: string } | ({ type: 'option' } & ModelOption)
 
 const GROUP_HEADER_HEIGHT = 28
+
+function LocalAgentSelectorPortalBody({ children }: { children: ReactNode }) {
+  const { contentElement } = useSelectorLayout()
+  return (
+    <PortalContainerProvider container={contentElement ?? null}>
+      <div className="flex h-full min-h-0 flex-col">{children}</div>
+    </PortalContainerProvider>
+  )
+}
 
 interface LocalAgentModelSelectorProps {
   trigger: ReactElement
@@ -53,6 +62,7 @@ interface LocalAgentModelSelectorProps {
   onOpenSettings?: () => void
   footer?: ReactNode
   side?: 'top' | 'bottom'
+  align?: 'start' | 'center' | 'end'
   onLoad: () => void | Promise<void>
   onSelect: (value?: string) => Promise<boolean>
 }
@@ -71,6 +81,7 @@ export function LocalAgentModelSelector({
   onOpenSettings,
   footer,
   side = 'bottom',
+  align = 'start',
   onLoad,
   onSelect
 }: LocalAgentModelSelectorProps) {
@@ -80,6 +91,7 @@ export function LocalAgentModelSelector({
   const authenticationRequired = regionRestricted || classifiedError?.kind === 'authentication'
   const [open, setOpen] = useState(false)
   const [searchText, setSearchText] = useState('')
+  const [isFilterExpanded, setIsFilterExpanded] = useState(false)
   const [focusedKey, setFocusedKey] = useState('')
   const [virtualList, setVirtualList] = useState<DynamicVirtualListRef | null>(null)
   const pointerFocusKey = useRef('')
@@ -91,6 +103,7 @@ export function LocalAgentModelSelector({
     () => MODEL_SELECTOR_TAGS.filter((tag) => models.some((model) => model.tags?.includes(tag))),
     [models]
   )
+  const selectedTags = useMemo(() => availableTags.filter((tag) => tagSelection[tag]), [availableTags, tagSelection])
   const resetFocus = () => {
     pointerFocusKey.current = ''
     setFocusedKey('')
@@ -109,7 +122,6 @@ export function LocalAgentModelSelector({
     const optionIndexes = new Map<string, number>()
     if (!open) return { rows, items, optionIndexes }
 
-    const selectedTags = availableTags.filter((tag) => tagSelection[tag])
     const groups = groupLocalAgentModels(models, {
       officialLabel: t('local_agents.model_sources.native'),
       ungroupedLabel: t('models.group.ungrouped'),
@@ -136,7 +148,7 @@ export function LocalAgentModelSelector({
       }
     }
     return { rows, items, optionIndexes }
-  }, [availableTags, disabled, followCliLabel, models, open, searchText, sourceRestrictions, t, tagSelection, value])
+  }, [disabled, followCliLabel, models, open, searchText, selectedTags, sourceRestrictions, t, value])
   const selectedKey = value ? `model:${value}` : 'follow-cli'
   const activeKey = items.some(({ key }) => key === focusedKey)
     ? focusedKey
@@ -173,58 +185,57 @@ export function LocalAgentModelSelector({
     }
   }, [activeIndex, activeKey, open, virtualList])
   return (
-    <SelectorShell
-      trigger={trigger}
+    <Selector.Root
       open={open}
       onOpenChange={(next) => {
         setSearchText('')
         resetFocus()
+        setIsFilterExpanded(false)
         resetTags()
         setOpen(next)
         if (next && !loaded && !loading && !disabled) void onLoad()
-      }}
-      width={MODEL_SELECTOR_WIDTH}
-      contentHeight={MODEL_SELECTOR_CONTENT_HEIGHT}
-      side={side}
-      search={{
-        value: searchText,
-        onChange: (text) => {
-          setSearchText(text)
-          resetFocus()
-        },
-        placeholder: t('models.search.placeholder'),
-        ariaControls: rows.length > 0 ? listboxId : undefined,
-        activeDescendant: activeKey ? optionId(activeKey) : undefined,
-        onKeyDown: (event) => {
-          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Enter'].includes(event.key)) event.preventDefault()
-        }
-      }}
-      filterContent={
-        availableTags.length > 0 && (
-          <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
-        )
-      }
-      bottomAction={
-        onOpenSettings
-          ? {
-              icon: <Settings2 className="size-3.5" />,
-              label: t('local_agents.title'),
-              onClick: () => {
-                setOpen(false)
-                onOpenSettings()
-              }
-            }
-          : undefined
-      }>
-      {({ contentElement }) => (
-        <PortalContainerProvider container={contentElement ?? null}>
-          <div className="flex h-full min-h-0 flex-col">
+      }}>
+      <Selector.Trigger>{trigger}</Selector.Trigger>
+      <Selector.Content
+        width={MODEL_SELECTOR_WIDTH}
+        contentHeight={MODEL_SELECTOR_CONTENT_HEIGHT}
+        side={side}
+        align={align}
+        sideOffset={4}>
+        <Selector.Search
+          value={searchText}
+          onChange={(text) => {
+            setSearchText(text)
+            resetFocus()
+          }}
+          placeholder={t('models.search.placeholder')}
+          clearLabel={t('common.clear')}
+          ariaControls={rows.length > 0 ? listboxId : undefined}
+          activeDescendant={activeKey ? optionId(activeKey) : undefined}
+          onKeyDown={(event) => {
+            if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Enter'].includes(event.key)) event.preventDefault()
+          }}>
+          {availableTags.length > 0 ? (
+            <ModelSelectorFilterToggleButton
+              expanded={isFilterExpanded}
+              activeCount={selectedTags.length}
+              onToggle={() => setIsFilterExpanded((prev) => !prev)}
+            />
+          ) : null}
+        </Selector.Search>
+        {availableTags.length > 0 && isFilterExpanded ? (
+          <Selector.Filter>
+            <ModelSelectorFilterTags tags={availableTags} tagSelection={tagSelection} onToggleTag={toggleTag} />
+          </Selector.Filter>
+        ) : null}
+        <Selector.Body>
+          <LocalAgentSelectorPortalBody>
             {(error || footer || (!footer && !loading && loaded && !models.length)) && (
               <div className="shrink-0 space-y-2 border-b border-border-subtle px-3 py-2 text-xs">
                 {error && (
                   <div role="alert" className="flex gap-2">
                     {authenticationRequired && (
-                      <LockKeyhole className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
+                      <LockKeyhole className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                     )}
                     <p className={cn('min-w-0 break-words', !authenticationRequired && 'text-destructive')}>
                       {authenticationRequired
@@ -258,7 +269,7 @@ export function LocalAgentModelSelector({
                 {(row) => {
                   if (row.type === 'group') {
                     return (
-                      <div className="text-muted-foreground flex h-7 items-center bg-popover px-4 text-[11px]">
+                      <div className="flex h-7 items-center bg-popover px-4 text-[11px] text-muted-foreground">
                         {row.label}
                       </div>
                     )
@@ -322,11 +333,23 @@ export function LocalAgentModelSelector({
                 }}
               </DynamicVirtualList>
             ) : models.length > 0 ? (
-              <div className="text-muted-foreground px-3 py-4 text-center text-xs">{t('models.no_matches')}</div>
+              <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t('models.no_matches')}</div>
             ) : null}
-          </div>
-        </PortalContainerProvider>
-      )}
-    </SelectorShell>
+          </LocalAgentSelectorPortalBody>
+        </Selector.Body>
+        {onOpenSettings ? (
+          <Selector.Footer className="p-1">
+            <Selector.Action
+              icon={<Settings2 className="size-3.5" />}
+              onClick={() => {
+                setOpen(false)
+                onOpenSettings()
+              }}>
+              {t('local_agents.title')}
+            </Selector.Action>
+          </Selector.Footer>
+        ) : null}
+      </Selector.Content>
+    </Selector.Root>
   )
 }

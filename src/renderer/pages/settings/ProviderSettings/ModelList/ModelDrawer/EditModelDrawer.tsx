@@ -1,31 +1,21 @@
-import { Check, ChevronDown, ChevronUp, CircleHelp } from 'lucide-react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  Button,
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-  Switch,
-  Tooltip
-} from '@cherrystudio/ui'
-import CopyIcon from '@renderer/components/icons/CopyIcon'
+import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@cherrystudio/ui'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { toast } from '@renderer/services/toast'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import type { UpdateModelDto } from '@shared/data/api/schemas/models'
-import { type EndpointType, type Model } from '@shared/data/types/model'
+import { type EndpointType, MODALITY, type Model } from '@shared/data/types/model'
 import { parseUniqueModelId } from '@shared/data/types/model'
 
-import { useCopyToClipboard } from '../../hooks/useCopyToClipboard'
+import { ModelStreamingField } from '../../primitives/ModelStreamingField'
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
 import ProviderSettingsDrawer from '../../primitives/ProviderSettingsDrawer'
-import { drawerClasses, fieldClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
+import { drawerClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 import {
   areModelClassificationsEqual,
   buildModelCapabilities,
@@ -96,7 +86,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const { t } = useTranslation()
   const { provider } = useProvider(providerId)
   const { updateModel } = useModelMutations()
-  const [modelIdCopied, copyModelId] = useCopyToClipboard()
   // Keep the last opened model around so `PageSidePanel`'s exit animation has stable content
   // after the parent clears its `editingModel` selection on close.
   const previousModelRef = useRef<Model | null>(modelProp)
@@ -119,9 +108,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const [maxInputTokens, setMaxInputTokens] = useState<number | null>(null)
   const [maxOutputTokens, setMaxOutputTokens] = useState<number | null>(null)
   const [pricing, setPricing] = useState<Model['pricing']>()
+  const [failedPricing, setFailedPricing] = useState<Model['pricing']>()
   const [initializedModel, setInitializedModel] = useState<Model | null>(null)
   const autoSavePendingItemsRef = useRef(new Map<string, AutoSaveQueueItem>())
   const autoSaveRunningRef = useRef(false)
+  const inputModalitiesEditedRef = useRef(false)
 
   const mode: ModelDrawerMode = provider ? getModelDrawerMode(provider) : 'legacy'
   const providerChatEndpointTypes = provider ? getProviderChatEndpointTypes(provider) : []
@@ -129,7 +120,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
   const apiModelId = useMemo(() => (model ? getModelApiId(model) : ''), [model])
-  const savedClassification = useMemo(() => getInitialModelClassification(model), [model])
+  const savedClassification = useMemo(() => getInitialModelClassification(model, mode), [model, mode])
   const hasClassificationChanges = !areModelClassificationsEqual(classification, savedClassification)
 
   useLayoutEffect(() => {
@@ -137,6 +128,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       return
     }
 
+    inputModalitiesEditedRef.current = false
     setDefaultEffort(model.reasoning?.defaultEffort)
     setName(model.name)
     setGroup(model.group ?? '')
@@ -148,14 +140,14 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       outputModalities: model.outputModalities
     })
     setShowMoreSettings(true)
-    setClassification(getInitialModelClassification(model))
+    setClassification(savedClassification)
     setSupportsStreaming(model.supportsStreaming)
     setContextWindow(model.contextWindow ?? null)
     setMaxInputTokens(model.maxInputTokens ?? null)
     setMaxOutputTokens(model.maxOutputTokens ?? null)
     setPricing(model.pricing)
     setInitializedModel(model)
-  }, [model, open])
+  }, [model, open, savedClassification])
 
   const handleUpdateModel = useCallback(
     async ({ providerId, modelId, patch }: AutoSaveQueueItem) => {
@@ -185,13 +177,22 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       const nextClassification = overrides?.classification
       const shouldApplyPurpose = mode === 'purpose' && (hasPurposeFieldsOverride || nextClassification != null)
       const effectiveClassification = nextClassification ?? classification
+      const shouldApplyInputModalities =
+        inputModalitiesEditedRef.current ||
+        effectiveClassification.primaryType !== savedClassification.primaryType ||
+        effectiveClassification.inputModalities.size !== savedClassification.inputModalities.size ||
+        [...effectiveClassification.inputModalities].some(
+          (modality) => !savedClassification.inputModalities.has(modality)
+        )
       const classifiedCapabilities =
         shouldApplyPurpose || nextClassification
-          ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification)
+          ? buildModelCapabilities(model.capabilities ?? [], effectiveClassification, !shouldApplyInputModalities)
           : undefined
       const classifiedInputModalities =
         shouldApplyPurpose || nextClassification
-          ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
+          ? shouldApplyInputModalities
+            ? buildModelInputModalities(model.inputModalities ?? [], effectiveClassification)
+            : (model.inputModalities ?? [])
           : undefined
       const resolvedPurposeFields =
         shouldApplyPurpose && classifiedCapabilities && classifiedInputModalities
@@ -199,10 +200,11 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               {
                 ...nextPurposeFields,
                 capabilities: classifiedCapabilities,
-                inputModalities: classifiedInputModalities
+                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
               },
               inferModelPurpose(nextPurposeFields),
               {
+                explicitVision: effectiveClassification.inputModalities.has(MODALITY.IMAGE),
                 previousPurpose: inferModelPurpose(nextPurposeFields),
                 chatEndpointType: getInitialChatEndpointType(nextPurposeFields, defaultChatEndpoint)
               }
@@ -223,12 +225,12 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         ...(resolvedPurposeFields
           ? {
               capabilities: resolvedPurposeFields.capabilities,
-              inputModalities: resolvedPurposeFields.inputModalities
+              ...(shouldApplyInputModalities ? { inputModalities: resolvedPurposeFields.inputModalities } : {})
             }
           : nextClassification && classifiedCapabilities && classifiedInputModalities
             ? {
                 capabilities: classifiedCapabilities,
-                inputModalities: classifiedInputModalities
+                ...(shouldApplyInputModalities ? { inputModalities: classifiedInputModalities } : {})
               }
             : {}),
         ...(hasPurposeFieldsOverride && resolvedPurposeFields
@@ -255,6 +257,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
       name,
       purposeFields,
       classification,
+      savedClassification,
       defaultChatEndpoint,
       supportsStreaming
     ]
@@ -274,6 +277,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
         try {
           await handleUpdateModel(item)
         } catch {
+          if (item.patch.pricing) setFailedPricing(item.patch.pricing)
           toast.error(t('common.error'))
         }
       }
@@ -323,6 +327,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handlePrimaryTypeChange = useCallback(
     (primaryType: ModelPrimaryType) => {
+      inputModalitiesEditedRef.current = true
       commitClassification({ ...classification, primaryType })
     },
     [classification, commitClassification]
@@ -343,6 +348,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
 
   const handleToggleInputModality = useCallback(
     (modality: ModelInputModality) => {
+      inputModalitiesEditedRef.current = true
       const inputModalities = new Set(classification.inputModalities)
       if (inputModalities.has(modality)) {
         inputModalities.delete(modality)
@@ -355,6 +361,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
   )
 
   const handleResetClassification = useCallback(() => {
+    inputModalitiesEditedRef.current = true
     const nextClassification = {
       ...savedClassification,
       capabilities: new Set(savedClassification.capabilities),
@@ -394,17 +401,6 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
               showEndpointType={mode === 'endpoint-types'}
               endpointTypeControl="chips"
               modelIdDisabled
-              modelIdAction={
-                <button
-                  type="button"
-                  aria-label={t('message.copied')}
-                  className={fieldClasses.inputActionButton}
-                  onClick={() => {
-                    void copyModelId(apiModelId)
-                  }}>
-                  {modelIdCopied ? <Check size={14} className="text-success" /> : <CopyIcon size={14} />}
-                </button>
-              }
               onModelIdChange={(value) => {
                 setName(value)
                 setGroup(getDefaultGroupName(value))
@@ -425,6 +421,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 chatEndpointType={chatEndpointType}
                 chatEndpointTypes={providerChatEndpointTypes}
                 onPurposeChange={(nextPurpose) => {
+                  inputModalitiesEditedRef.current = true
                   const nextPurposeFields = applyModelPurpose(purposeFields, nextPurpose, {
                     previousPurpose: modelPurpose,
                     chatEndpointType
@@ -551,34 +548,19 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 </div>
               )}
 
-              <div className={drawerClasses.switchCard}>
-                <div className="flex min-w-0 items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate font-normal text-[13px] text-muted-foreground leading-5">
-                      {t('settings.models.add.supported_text_delta.label')}
-                    </span>
-                    <Tooltip content={t('settings.models.add.supported_text_delta.tooltip')}>
-                      <span className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground">
-                        <CircleHelp aria-hidden className="size-3" />
-                      </span>
-                    </Tooltip>
-                  </div>
-                  <Switch
-                    size="sm"
-                    aria-label={t('settings.models.add.supported_text_delta.label')}
-                    checked={supportsStreaming ?? false}
-                    onCheckedChange={(checked) => {
-                      setSupportsStreaming(checked)
-                      autoSave({ supportsStreaming: checked })
-                    }}
-                  />
-                </div>
-              </div>
+              <ModelStreamingField
+                checked={supportsStreaming ?? false}
+                onChange={(checked) => {
+                  setSupportsStreaming(checked)
+                  autoSave({ supportsStreaming: checked })
+                }}
+              />
 
               <div className={drawerClasses.sectionCard}>
                 <ModelPricingFields
                   key={`${providerId}:${model.id}`}
                   pricing={pricing}
+                  retrySave={!!pricing && pricing === failedPricing}
                   onCommit={handlePricingCommit}
                 />
               </div>

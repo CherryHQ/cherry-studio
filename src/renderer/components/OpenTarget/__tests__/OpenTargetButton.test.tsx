@@ -166,6 +166,23 @@ describe('OpenTargetButton', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to open /tmp/README.md: launch failed'))
   })
+
+  it('preserves the trailing period in the workspace open failure', async () => {
+    const user = userEvent.setup()
+    const workspacePath = '/tmp/project-folder.'
+    const reason = `Refusing to open an unavailable path: ${workspacePath}`
+    mocks.openTarget.mockRejectedValueOnce(new Error(reason))
+    mocks.usePreferredExternalOpenTarget.mockReturnValue({
+      targets: [fileManagerTarget, selectedTarget],
+      selectedTarget: fileManagerTarget,
+      openTarget: mocks.openTarget
+    })
+    render(<OpenTargetButton targetPath={workspacePath} pathKind="directory" menuAction="select" />)
+
+    await user.click(screen.getByRole('button', { name: 'Open in File manager' }))
+
+    expect(toast.error).toHaveBeenCalledWith(`Failed to open ${workspacePath}: ${reason}`)
+  })
 })
 
 // Selection is a preference change; only the separate primary action launches the selected app.

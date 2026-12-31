@@ -17,6 +17,7 @@ const quickPanel = {
   updateList: vi.fn(),
   updateFooterActions: vi.fn(),
   isVisible: false,
+  isLoading: false,
   symbol: '',
   list: [],
   defaultIndex: 0,
@@ -377,7 +378,7 @@ describe('createUnifiedQuickPanelOpenOptions', () => {
       ],
       {
         quickPanel,
-        resourceItems: [{ id: 'file:notes', label: 'notes.md', description: '/workspace/notes.md', icon: 'file' }]
+        additionalItems: [{ id: 'file:notes', label: 'notes.md', description: '/workspace/notes.md', icon: 'file' }]
       }
     )
 
@@ -497,7 +498,7 @@ describe('createUnifiedQuickPanelOpenOptions', () => {
     expect(labels(getVisibleItems(options, 'goal'))[0]).toBe('目标模式')
   })
 
-  it('lets exact or prefix name matches outrank section layer and breaks ties by section, order, and index', () => {
+  it('ranks exact matches before prefixes and description matches, preserving menu order for ties', () => {
     const options = createUnifiedQuickPanelOpenOptions(
       [
         {
@@ -528,15 +529,13 @@ describe('createUnifiedQuickPanelOpenOptions', () => {
       ],
       {
         quickPanel,
-        resourceItems: [
+        additionalItems: [
           { id: 'file:report', label: 'report', description: '/workspace/report', icon: 'file' },
           { id: 'file:report-draft', label: 'report-draft', description: '/workspace/report-draft', icon: 'file' }
         ]
       }
     )
 
-    // Exact match in resources outranks prefix/description matches in commands,
-    // while equal prefix scores keep commands before resources and static order within commands.
     expect(labels(getVisibleItems(options, 'report'))).toEqual([
       'report',
       'report-summary',
@@ -545,7 +544,7 @@ describe('createUnifiedQuickPanelOpenOptions', () => {
       'helper-tool'
     ])
 
-    // Reversed input order still resolves equal prefix scores by section layer and static order.
+    // Equal scores follow the original menu order even if the filtered input is reversed.
     const matching = options.list.filter((item) => item.label !== 'helper-tool')
     expect(labels(options.sortFn!([...matching].reverse(), 'report'))).toEqual([
       'report',
@@ -577,9 +576,9 @@ describe('createUnifiedQuickPanelOpenOptions', () => {
             filterText: 'pdf Read and analyze PDFs',
             searchAliases: ['Skills'],
             icon: 'skill'
-          }
-        ],
-        resourceItems: [{ id: 'quick-phrases', label: '提示词管理', icon: 'phrase' }]
+          },
+          { id: 'quick-phrases', label: '提示词管理', icon: 'phrase' }
+        ]
       }
     )
 
@@ -923,4 +922,25 @@ describe('hasUnifiedQuickPanelRootContent', () => {
       ])
     ).toBe(true)
   })
+})
+
+it('waits only for searchable launchers included in the root panel', () => {
+  const pending: ComposerToolLauncher = {
+    id: 'catalog',
+    label: 'Catalog',
+    icon: 'icon',
+    kind: 'command',
+    sources: ['root-panel'],
+    rootSearchLoading: true
+  }
+  const options = (launcher: ComposerToolLauncher) => createUnifiedQuickPanelOpenOptions([launcher], { quickPanel })
+  expect(options(pending).isLoading).toBe(true)
+  expect(options({ ...pending, hidden: true }).isLoading).toBeFalsy()
+  expect(options({ ...pending, disabled: true }).isLoading).toBeFalsy()
+  expect(
+    createUnifiedQuickPanelOpenOptions([pending], { quickPanel, excludedLauncherIds: new Set(['catalog']) }).isLoading
+  ).toBeFalsy()
+  const parent = { ...pending, id: 'parent', rootSearchLoading: false, submenu: [pending] }
+  expect(options(parent).isLoading).toBe(true)
+  expect(options({ ...parent, disabled: true }).isLoading).toBeFalsy()
 })

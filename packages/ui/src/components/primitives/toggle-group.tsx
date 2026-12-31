@@ -1,5 +1,5 @@
-import * as ToggleGroupPrimitive from '@radix-ui/react-toggle-group'
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as ToggleGroupPrimitive from 'radix-ui/toggle-group'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -31,9 +31,8 @@ const toggleGroupVariants = cva('group/toggle-group', {
 const toggleGroupItemVariants = cva(
   [
     'inline-flex shrink-0 cursor-pointer items-center justify-center font-medium whitespace-nowrap',
-    'transition-colors outline-none',
+    'transition-colors',
     'disabled:pointer-events-none disabled:opacity-50',
-    'focus-visible:ring-2 focus-visible:ring-primary/40',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.5'
   ],
   {

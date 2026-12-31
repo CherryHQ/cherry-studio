@@ -80,8 +80,12 @@ export function resolveEffectiveEndpointType(
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
+  // A New API relay lists vendor-native protocols next to its OpenAI row. When the user has
+  // saved a chat default the model declares, that default is the transport they chose; the
+  // native pick below only fills in when the relay has no default for this model.
   const userPreference =
     intent === 'chat' &&
+    isNewApiProvider(provider) &&
     provider.defaultChatEndpoint &&
     model.endpointTypes?.includes(provider.defaultChatEndpoint) &&
     provider.endpointConfigs?.[provider.defaultChatEndpoint]

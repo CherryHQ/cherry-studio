@@ -48,7 +48,9 @@ export default class S3Storage {
           return true
         }
 
-        const isInWhiteList = VIRTUAL_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))
+        const isInWhiteList = VIRTUAL_HOST_SUFFIXES.some(
+          (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`)
+        )
         const bucketPrefix = `${bucket.toLowerCase()}.`
         if (isInWhiteList && hostname.startsWith(bucketPrefix)) {
           endpointUrl.hostname = hostname.slice(bucketPrefix.length)

@@ -186,7 +186,7 @@ export const REGRESSION_CASES = [
   },
   {
     id: 'MP-139',
-    title: 'Tool settings (web search, file processing)',
+    title: 'Tool settings (file processing)',
     tasks: ['mcp-skills'],
     phase: 'integrations',
     capabilities: []
@@ -328,6 +328,13 @@ export const REGRESSION_CASES = [
     id: 'MP-44',
     title: 'Pin topics and reorder by dragging',
     tasks: ['topics'],
+    phase: 'topics',
+    capabilities: []
+  },
+  {
+    id: 'MP-45',
+    title: 'Topic list grouping and display mode',
+    tasks: ['topics', 'daily-20261211'],
     phase: 'topics',
     capabilities: []
   },
@@ -746,6 +753,13 @@ export const REGRESSION_CASES = [
     tasks: ['cherryin-chat'],
     phase: 'cherryIn',
     capabilities: []
+  },
+  {
+    id: 'MP-176',
+    title: 'Knowledge file sources accept OpenDocument and RTF documents',
+    tasks: ['knowledge', 'daily-20261211'],
+    phase: 'knowledge',
+    capabilities: ['desktopAutomation']
   }
 ] as const
 

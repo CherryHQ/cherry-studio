@@ -33,14 +33,18 @@ import {
   type ChatRecordCandidate,
   type ChatRecordCollection,
   collectChatRecords,
+  collectIncidentChatRecords,
   scanChatRecordStats,
   stageChatRecords
 } from './chatRecordCollector'
 import { cherryDiagnosticUploadClient } from './CherryDiagnosticUploadClient'
 import {
   buildScanReport,
+  collectCredentialLogRecords,
   collectErrorLogRecords,
   diagnose,
+  providerCredentialExposedRule,
+  SCAN_RULES,
   SCAN_REPORT_ARCHIVE_NAME,
   serializeScanReport
 } from './scan'
@@ -92,6 +96,11 @@ type SaveUploadInput = InputFor<'diagnostics.bundle.save_upload'>
 type SaveUploadResult = OutputFor<'diagnostics.bundle.save_upload'>
 type DiscardUploadInput = InputFor<'diagnostics.bundle.discard_upload'>
 type DiscardUploadResult = OutputFor<'diagnostics.bundle.discard_upload'>
+type IncidentAttachment = {
+  history: 'available' | 'unavailable'
+  exchanges?: InlineArchiveEntry
+  omittedExchanges?: number
+}
 
 type RetainedUploadBundle =
   | {
@@ -171,9 +180,34 @@ function mergeWarnings(target: Set<DiagnosticWarning>, source: ReadonlySet<Diagn
 
 type BundleSourceCandidate = ChatRecordCandidate | SourceCandidate
 
+function packIncidentExchanges(
+  incident: NonNullable<UploadInput['incident']>,
+  spans: readonly unknown[],
+  budget: number
+) {
+  const prefix = JSON.stringify(incident).slice(0, -1) + ',"spans":['
+  const suffix = ']}\n'
+  let remainingBytes = budget - Buffer.byteLength(prefix + suffix)
+  const included: string[] = []
+  for (let index = spans.length - 1; index >= 0; index--) {
+    const serialized = JSON.stringify(spans[index])
+    const bytes = Buffer.byteLength(serialized) + (included.length ? 1 : 0)
+    if (bytes > remainingBytes) continue
+    included.push(serialized)
+    remainingBytes -= bytes
+  }
+  return {
+    exchanges: included.length
+      ? { name: 'incident/trace.json', content: prefix + included.reverse().join(',') + suffix }
+      : undefined,
+    omittedExchanges: spans.length - included.length
+  }
+}
+
 async function selectBundleSources(
   fileCandidates: readonly SourceCandidate[],
-  chatCollection: ChatRecordCollection
+  chatCollection: ChatRecordCollection,
+  reserveTraceBytes?: (availableBytes: number) => number
 ): Promise<{
   allChatStats: ChatRecordStats
   expectedChatArchiveNames: ReadonlySet<string>
@@ -186,10 +220,14 @@ async function selectBundleSources(
   const chatIterator = chatCollection.candidates[Symbol.asyncIterator]()
   const selectedChats: ChatRecordCandidate[] = []
   const selectedFileCandidates = new Set<DiagnosticBudgetCandidate<SourceCandidate>>()
-  const selector = createDiagnosticBudgetSelector(DIAGNOSTIC_SOURCE_LIMIT_BYTES)
   const chatContextRecordKeys = new Set<string>()
   const expectedChatArchiveNames = new Set<string>()
   const allChatStats: ChatRecordStats = { bytes: 0, messageCount: 0, recordCount: 0 }
+  const firstChatResult = await chatIterator.next()
+  const firstChat = firstChatResult.done ? undefined : toChatBudgetCandidate(firstChatResult.value)
+  const recentChatBytes = firstChat?.parts.reduce((bytes, part) => bytes + part.bytes, 0) ?? 0
+  const reservedBytes = reserveTraceBytes?.(DIAGNOSTIC_SOURCE_LIMIT_BYTES - recentChatBytes) ?? 0
+  const selector = createDiagnosticBudgetSelector(DIAGNOSTIC_SOURCE_LIMIT_BYTES - reservedBytes)
 
   const observeChat = (candidate: ChatRecordCandidate): void => {
     addChatRecordStats(allChatStats, chatContextRecordKeys, candidate)
@@ -206,16 +244,17 @@ async function selectBundleSources(
     }
   }
 
-  const firstChatResult = await chatIterator.next()
-  const firstChat = firstChatResult.done ? undefined : toChatBudgetCandidate(firstChatResult.value)
-  if (firstChat) observeChat(firstChat.item)
+  if (firstChat) {
+    observeChat(firstChat.item)
+    if (reserveTraceBytes) trySelect(firstChat)
+  }
 
   const representatives: DiagnosticBudgetCandidate<BundleSourceCandidate>[] = []
   for (const kind of ['logs', 'traces'] as const) {
     const representative = sortedFiles.find((candidate) => candidate.kind === kind)
     if (representative) representatives.push(representative)
   }
-  if (firstChat) representatives.push(firstChat)
+  if (firstChat && !reserveTraceBytes) representatives.push(firstChat)
   for (const representative of representatives.sort(compareBudgetCandidates)) trySelect(representative)
 
   const representativeSet = new Set(representatives)
@@ -589,13 +628,40 @@ export class DiagnosticBundleService {
       let bundle: SavedBundle
       try {
         const range = toTimeRange(input.range, Date.now())
-        const collection = await collectDiagnosticSources(range, input)
-        const chatCollection = input.chatTopicId
-          ? collectChatRecords(range, input.chatTopicId)
-          : emptyChatRecordCollection()
-        const selection = await selectBundleSources([...collection.logs, ...collection.traces], chatCollection)
+        const includeTraces = !input.incident && input.includeTraces
+        // Development-only request logs can contain conversation bodies.
+        const collection = await collectDiagnosticSources(range, {
+          ...input,
+          includeTraces,
+          excludeVerboseLogs: !!input.incident
+        })
+        const incident = input.includeIncidentContext ? input.incident : undefined
+        const incidentChat = incident ? collectIncidentChatRecords(incident) : undefined
+        const chatCollection = incidentChat ?? emptyChatRecordCollection()
+        const exchanges =
+          incident?.traceAttemptId && incidentChat?.topicId
+            ? await application
+                .get('TraceStorageService')
+                .readFailedHttpTrace(incidentChat.topicId, incident.messageId, incident.traceAttemptId)
+            : undefined
+        const incidentAttachment: IncidentAttachment | undefined = incident
+          ? { history: incidentChat?.topicId ? 'available' : 'unavailable' }
+          : undefined
+        const reserveTraceBytes =
+          incident && incidentAttachment && exchanges
+            ? (availableBytes: number) => {
+                const packed = packIncidentExchanges(incident, exchanges.spans, availableBytes)
+                Object.assign(incidentAttachment, packed)
+                return Buffer.byteLength(packed.exchanges?.content ?? '')
+              }
+            : undefined
+        const selection = await selectBundleSources(
+          [...collection.logs, ...collection.traces],
+          chatCollection,
+          reserveTraceBytes
+        )
         mergeWarnings(collection.warnings, chatCollection.warnings)
-        if (selection.omittedFiles.length > 0 || selection.omittedChats) {
+        if (selection.omittedFiles.length > 0 || selection.omittedChats || incidentAttachment?.omittedExchanges) {
           collection.warnings.add('size_limit_reached')
         }
         bundle = await this.buildBundle({
@@ -605,7 +671,8 @@ export class DiagnosticBundleService {
           destination,
           destinationIdentity: { status: 'missing' },
           expectedChatArchiveNames: selection.expectedChatArchiveNames,
-          input: { ...input, includeChatRecords: input.chatTopicId !== undefined },
+          input: { ...input, includeTraces, includeChatRecords: incident !== undefined },
+          incidentAttachment,
           range,
           selectedChats: selection.selectedChats,
           selectedFiles: selection.selectedFiles,
@@ -800,7 +867,8 @@ export class DiagnosticBundleService {
     selectedFiles,
     sizeOmittedFiles,
     tempRoot,
-    uploadedAutomatically
+    uploadedAutomatically,
+    incidentAttachment
   }: {
     allChatStats: ChatRecordStats
     bundleId: string
@@ -815,6 +883,7 @@ export class DiagnosticBundleService {
     sizeOmittedFiles: SourceCandidate[]
     tempRoot: AbsoluteFilePath
     uploadedAutomatically: boolean
+    incidentAttachment?: IncidentAttachment
   }): Promise<SavedBundle> {
     const staged: StagedSource[] = []
     const failedCandidates: SourceCandidate[] = []
@@ -836,7 +905,8 @@ export class DiagnosticBundleService {
     let adjustedAllChatStats = allChatStats
     if (selectedChats.length > 0) {
       try {
-        const stagedFileBytes = staged.reduce((bytes, source) => bytes + source.bytes, 0)
+        const reservedBytes = Buffer.byteLength(incidentAttachment?.exchanges?.content ?? '')
+        const stagedFileBytes = staged.reduce((bytes, source) => bytes + source.bytes, reservedBytes)
         const chatResult = await stageChatRecords(
           selectedChats,
           tempRoot,
@@ -854,8 +924,7 @@ export class DiagnosticBundleService {
       }
     }
 
-    // Mechanical error scan over the raw error logs. Gated on includeLogs so the
-    // report cannot leak log contents the user opted out of; failure never blocks export.
+    // Scan error logs and credential-shaped values in staged regular logs. Failure never blocks export.
     let scanReportJson: string | undefined
     let scan:
       | { status: 'included'; findingCount: number; truncated: boolean; skippedFileCount: number }
@@ -864,14 +933,20 @@ export class DiagnosticBundleService {
     if (input.includeLogs) {
       try {
         const scanned = await collectErrorLogRecords(application.getPath('app.logs'), range)
-        const findings = diagnose(scanned.records)
+        const credentialScan = await collectCredentialLogRecords(staged)
+        const findings = [
+          ...diagnose(scanned.records, {
+            rules: SCAN_RULES.filter((rule) => rule.id !== providerCredentialExposedRule.id)
+          }),
+          ...diagnose([...scanned.records, ...credentialScan.records], { rules: [providerCredentialExposedRule] })
+        ].sort((a, b) => b.count - a.count || a.ruleId.localeCompare(b.ruleId))
         scanReportJson = serializeScanReport(
           buildScanReport(findings, {
             range,
-            scannedRecordCount: scanned.records.length,
+            scannedRecordCount: scanned.records.length + credentialScan.scannedRecordCount,
             unparsedLineCount: scanned.unparsedLineCount,
             skippedFileCount: scanned.skippedFileCount,
-            truncated: scanned.truncated
+            truncated: scanned.truncated || credentialScan.truncated
           })
         )
         // an incomplete scan must be visible in the manifest: triage should not have to open
@@ -879,7 +954,7 @@ export class DiagnosticBundleService {
         scan = {
           status: 'included',
           findingCount: findings.length,
-          truncated: scanned.truncated,
+          truncated: scanned.truncated || credentialScan.truncated,
           skippedFileCount: scanned.skippedFileCount
         }
       } catch (error) {
@@ -931,6 +1006,24 @@ export class DiagnosticBundleService {
         totalBytes: crashDumps.totalBytes
       },
       scan,
+      ...(incidentAttachment && {
+        incidentContext: {
+          history: included.chatRecords.messageCount
+            ? 'included'
+            : incidentAttachment.history === 'available'
+              ? 'omitted'
+              : 'unavailable',
+          providerExchanges: {
+            status: incidentAttachment.exchanges
+              ? 'included'
+              : incidentAttachment.omittedExchanges
+                ? 'omitted'
+                : 'unavailable',
+            ...(incidentAttachment.exchanges && { archiveName: incidentAttachment.exchanges.name }),
+            ...(incidentAttachment.omittedExchanges && { omittedExchanges: incidentAttachment.omittedExchanges })
+          }
+        }
+      }),
       sources: {
         chatRecords: { included: included.chatRecords, omitted: omitted.chatRecords },
         logs: { included: included.logs, omitted: omitted.logs },
@@ -941,6 +1034,7 @@ export class DiagnosticBundleService {
 
     const entries = [
       { name: 'diagnostics.json', content: `${JSON.stringify(manifest, null, 2)}\n` },
+      ...(incidentAttachment?.exchanges ? [incidentAttachment.exchanges] : []),
       ...(scanReportJson !== undefined ? [{ name: SCAN_REPORT_ARCHIVE_NAME, content: scanReportJson }] : [])
     ]
     await writeBundleZip(destination, destinationIdentity, entries, staged)

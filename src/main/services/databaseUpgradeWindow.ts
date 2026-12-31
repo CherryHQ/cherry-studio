@@ -15,16 +15,26 @@ import { DATABASE_UPGRADE_COMPLETED_CHANNEL } from '@shared/types/databaseUpgrad
 const logger = loggerService.withContext('DatabaseUpgradeWindow')
 
 export function watchDatabaseUpgradeWindow(): Disposable {
-  const pending = new AbortController()
+  const active = new Set<AbortController>()
   const subscription = onDatabaseUpgradeStarted(({ readSnapshot, completion }) => {
+    const pending = new AbortController()
+    active.add(pending)
     const timer = setTimeout(() => {
       void showDatabaseUpgradeWindow(readSnapshot, pending.signal).catch((error) => {
         if (!pending.signal.aborted) logger.warn('Could not show the database upgrade window', error)
       })
     }, STARTUP_FEEDBACK_DELAY_MS)
-    pending.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+    pending.signal.addEventListener(
+      'abort',
+      () => {
+        active.delete(pending)
+        clearTimeout(timer)
+      },
+      { once: true }
+    )
     void completion.then(
       () => {
+        if (pending.signal.aborted) return
         pending.abort()
         application.startupPanel?.webContents.send(DATABASE_UPGRADE_COMPLETED_CHANNEL)
       },
@@ -33,7 +43,7 @@ export function watchDatabaseUpgradeWindow(): Disposable {
   })
   return toDisposable(() => {
     subscription.dispose()
-    pending.abort()
+    for (const pending of active) pending.abort()
   })
 }
 
@@ -45,13 +55,11 @@ async function showDatabaseUpgradeWindow(
   if (signal.aborted) return
   const settings = readSnapshot([
     'app.language',
-    'app.tray.on_launch',
     'app.zoom_factor',
     'ui.theme_mode',
     'ui.theme_user.color_primary',
     'ui.theme_user.font_family'
   ])
-  if (settings['app.tray.on_launch']) return
 
   const theme = settings['ui.theme_mode']
   if (theme === 'dark' || theme === 'light') nativeTheme.themeSource = theme
@@ -77,7 +85,11 @@ async function showDatabaseUpgradeWindow(
   signal.addEventListener('abort', release, { once: true })
   try {
     await Promise.all([once(window, 'ready-to-show', { signal }), loadWindowEntry(window, metadata.htmlPath, query)])
-    if (!signal.aborted && !window.isDestroyed()) application.showStartupPanel(window)
+    if (!signal.aborted && !window.isDestroyed()) {
+      application.dismissStartupPanel()
+      application.showStartupPanel(window)
+      logger.info('Database upgrade window shown', { usedDatabaseBytes: settings.usedDatabaseBytes })
+    }
   } catch (error) {
     signal.removeEventListener('abort', release)
     release()
