@@ -27,15 +27,13 @@ sources:
 
 English | [中文](publishing.zh.md)
 
-The [distribution settings](../../../../packages/agent-plugin-format/src/distribution.json) select the public repository and schema tag. Release only from reviewed commits on protected `main` in `CherryHQ/cherry-studio`. Restrict both deployment environments to `main`.
+The [distribution settings](../../../../packages/agent-plugin-format/src/distribution.json) select the public repository and schema tag. Release only from reviewed commits on protected `main` in `CherryHQ/cherry-studio`. Restrict the `official-plugin-catalog` deployment environment to `main`.
 
 ## Configure release access
 
-- Keep required reviewers on `official-plugin-npm`. Approve only distribution bootstrap and manual catalog operations here. Merging a schema version into protected `main` authorizes the new tag. Merging the Changesets version PR authorizes the selected plugin releases.
+- Merging a schema version into protected `main` authorizes the new tag. Merging the Changesets version PR authorizes the selected plugin releases. Manual `workflow_dispatch` operations (`bootstrap`, `recover`, `renew`, `revoke`, `floor`) also run directly from protected `main` without a separate approval job.
 - The npm publish step alone receives the repository's `NPM_TOKEN` as `NODE_AUTH_TOKEN` in this workflow. Use a granular token with write access to the relevant `@cherrystudio` packages, permission to create new packages on first release and settings for unattended publishing. The npm job uses `id-token: write` for provenance.
 - `official-plugin-catalog` holds `PLUGIN_DISTRIBUTION_TOKEN` (Contents write on the distribution repository only) and `PLUGIN_CATALOG_SIGNING_KEY` (Ed25519 PEM). Set the matching public PEM in the repository variable `PLUGIN_CATALOG_PUBLIC_KEY`. Only the publisher may advance `catalog` or create `schema-v*` tags. Block force pushes and deletion on `catalog`, changes and deletion of published tags, and same-named branches.
-
-**Cutover.** Wait for both updated workflows to reach `main` and for older runs to finish. Check that manual writes still require approval in `official-plugin-npm`. Then remove only the required reviewers from `official-plugin-catalog`. Keep both branch restrictions and all secrets in place. Restore catalog reviewers before rolling back either workflow or rerunning an older workflow.
 
 The npm and catalog jobs each check the public key against the [host pin](../../../../src/main/features/plugins/package/official/trust.ts) before publishing or signing. With only the public variable exported, run `pnpm plugin:release verify-pin` locally. A mismatch stops publication. A key change requires a reviewed host release. Rehearse rotation and emergency revocation before rollout.
 
@@ -113,7 +111,7 @@ If a branch shadows a schema tag, resolve the branch conflict. If the published 
 
 An npm mirror may return 404 briefly after a successful publish. Wait for propagation before retrying a download. For a failed `push` run, rerun the original release at the same commit. The workflow downloads an existing version for byte comparison before reuse. Different bytes require a new version. A completed retry leaves the catalog sequence unchanged.
 
-If npm succeeded but signing failed, run **Publish official plugin** on `main` with `operation=recover`. Set `value` to the full merge SHA of the original version PR and leave `plugin_id` blank. After approval, the workflow verifies that merge in the history of `main`, rebuilds its releases from that commit and checks them against the public npm bytes. Recovery cannot publish to npm. A missing or mismatched archive stops signing.
+If npm succeeded but signing failed, run **Publish official plugin** on `main` with `operation=recover`. Set `value` to the full merge SHA of the original version PR and leave `plugin_id` blank. The workflow verifies that merge in the history of `main`, rebuilds its releases from that commit and checks them against the public npm bytes. Recovery cannot publish to npm. A missing or mismatched archive stops signing.
 
 ## Renewals and revocations
 

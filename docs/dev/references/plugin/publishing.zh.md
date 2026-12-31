@@ -27,15 +27,13 @@ sources:
 
 [English](publishing.md) | 中文
 
-[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。只从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交发布。两个部署环境都只允许从 `main` 部署。
+[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。只从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交发布。将 `official-plugin-catalog` 部署环境限制为只允许从 `main` 部署。
 
 ## 配置发布权限
 
-- 保留 `official-plugin-npm` 的指定审批人。该环境仅审批分发仓库初始化和手动目录操作。将 Schema 版本合入受保护的 `main` 即授权创建新标签。合并 Changesets 版本 PR 即授权发布此次升版的插件。
+- 将 Schema 版本合入受保护的 `main` 即授权创建新标签。合并 Changesets 版本 PR 即授权发布此次升版的插件。手动 `workflow_dispatch` 操作（`bootstrap`、`recover`、`renew`、`revoke`、`floor`）也直接从受保护的 `main` 运行，不再经过单独的审批作业。
 - 在此工作流中，只有 npm 发布步骤会收到仓库的 `NPM_TOKEN`，变量名为 `NODE_AUTH_TOKEN`。使用对 `@cherrystudio` 下相关包有写入权限的细粒度令牌，首次发布时还须有权创建新包，并按 npm 要求配置无人值守发布。npm 作业通过 `id-token: write` 生成来源证明。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
-
-**切换审批。** 等两个新版工作流都合入 `main`，且旧任务都已结束。确认手动写入仍需通过 `official-plugin-npm` 审批后，只移除 `official-plugin-catalog` 的指定审批人。保留两个环境的分支限制和所有密钥。回滚任何一个工作流或重跑旧版工作流前，先恢复目录环境的审批。
 
 npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。
 
@@ -113,7 +111,7 @@ bash scripts/official-plugins/trial.sh --verify
 
 npm 发布成功后，镜像可能短暂返回 404。等待同步后重试下载。如果由 `push` 触发的作业失败，请在同一提交上重跑原发布任务。重试遇到已有版本时，工作流会下载归档并逐字节比对，一致才复用。产物不同就需要新版本。重跑已完成的发布不会增加目录序号。
 
-如果 npm 已发布但签名失败，请在 `main` 上运行 **Publish official plugin**，选择 `operation=recover`。在 `value` 中填入原版本 PR 的完整合并提交 SHA，留空 `plugin_id`。审批通过后，工作流确认该合并提交属于 `main` 的历史，从该提交重新构建当时升版的插件，并核对 npm 公开归档的每个字节。补签不会向 npm 发布。归档不存在或内容不同时停止签名。
+如果 npm 已发布但签名失败，请在 `main` 上运行 **Publish official plugin**，选择 `operation=recover`。在 `value` 中填入原版本 PR 的完整合并提交 SHA，留空 `plugin_id`。工作流会确认该合并提交属于 `main` 的历史，从该提交重新构建当时升版的插件，并核对 npm 公开归档的每个字节。补签不会向 npm 发布。归档不存在或内容不同时停止签名。
 
 ## 续期与撤销
 
