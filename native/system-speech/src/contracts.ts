@@ -5,6 +5,7 @@ export const systemSpeechErrorCodes = [
   'unsupported_locale',
   'asset_required',
   'asset_installation_failed',
+  'locale_limit_reached',
   'voice_unavailable',
   'transcription_failed',
   'synthesis_failed',

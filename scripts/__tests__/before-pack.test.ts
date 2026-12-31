@@ -71,12 +71,12 @@ describe('assertPrebuiltPackages', () => {
   it('keeps the target DataChannel binding and rejects a missing target package', () => {
     const targetName =
       hostPlatform === 'linux'
-        ? '@node-datachannel/linux-x64-gnu'
+        ? '@webrtc-node/webrtc-linux-x64-glibc'
         : hostPlatform === 'win32'
-          ? '@node-datachannel/win32-x64-msvc'
-          : '@node-datachannel/darwin-x64'
+          ? '@webrtc-node/webrtc-win32-x64'
+          : '@webrtc-node/webrtc-darwin-x64'
     const foreignName =
-      foreignPlatform === 'darwin' ? '@node-datachannel/darwin-x64' : '@node-datachannel/win32-x64-msvc'
+      foreignPlatform === 'darwin' ? '@webrtc-node/webrtc-darwin-x64' : '@webrtc-node/webrtc-win32-x64'
     const filters = getNativeModuleFilters(hostPlatform, 'x64')
 
     expect(filters).not.toContain(`!**/node_modules/${targetName}/**`)

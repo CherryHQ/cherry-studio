@@ -401,6 +401,7 @@
   "pr.state.closed": "Đã đóng",
   "pr.state.draft": "NHÁP",
   "pr.state.merged": "Đã gộp",
+  "pr.state.queued": "Đang xếp hàng",
   "pr.tabs.artifacts": "Hiện vật",
   "pr.tabs.checks": "Kiểm tra",
   "pr.tabs.overview": "Tổng quan",

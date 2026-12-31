@@ -13,7 +13,7 @@ import { type LocalAgentConfiguration, resolveLocalAgentBrowserControl } from '@
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
-import { expandCustomLocalSkillPrompt } from './localAgentSkillMount'
+import { buildLocalAgentSkillPromptAppendix, expandCustomLocalSkillPrompt } from './localAgentSkillMount'
 
 function normalizeKnowledgeBaseIds(ids?: readonly string[]): readonly string[] {
   if (!ids?.length) return []
@@ -76,6 +76,9 @@ export class LocalSessionCapabilityHost {
   private deliveredIdentityHash?: string
   private hadDeliveredIdentity = false
   private onCommitIdentityHash?: (hash: string) => void
+  private deliveredSkillsHash?: string
+  private hadDeliveredSkills = false
+  private onCommitSkillsHash?: (hash: string) => void
   readonly fallbackPrompt = new FallbackSystemPromptTracker()
 
   get lease(): SessionMcpGatewayLease | undefined {
@@ -98,9 +101,51 @@ export class LocalSessionCapabilityHost {
     return this.deliveredIdentityHash
   }
 
-  configureSkills(skills: readonly AttachedLocalSkillDescriptor[] | undefined, useSkillBridge: boolean): void {
+  get currentDeliveredSkillsHash(): string | undefined {
+    return this.deliveredSkillsHash
+  }
+
+  configureSkills(
+    skills: readonly AttachedLocalSkillDescriptor[] | undefined,
+    useSkillBridge: boolean,
+    options?: { previousHash?: string; onCommitHash?: (hash: string) => void }
+  ): void {
     this.attachedSkills = skills
     this.useSkillBridge = useSkillBridge
+    if (options) {
+      this.syncSkillsState(options.previousHash)
+      this.onCommitSkillsHash = options.onCommitHash
+    }
+  }
+
+  syncSkillsState(previousHash: string | undefined): void {
+    this.deliveredSkillsHash = previousHash
+    this.hadDeliveredSkills = Boolean(previousHash)
+  }
+
+  /**
+   * Build a deduplicated `<attached_skills>` turn update decoupled from `systemPrompt` so hot
+   * skill changes preserve the system prompt prefix cache and never force a CLI restart.
+   */
+  prepareTurnSkillsUpdate(): TurnIdentityUpdate | undefined {
+    if (!this.useSkillBridge) return undefined
+    const skills = this.attachedSkills ?? []
+    const hasSkills = skills.length > 0
+    if (!hasSkills && !this.hadDeliveredSkills) return undefined
+    const block = hasSkills
+      ? buildLocalAgentSkillPromptAppendix(skills)
+      : '<attached_skills>\nNo Cherry Studio skills are currently attached to this agent.\n</attached_skills>'
+    const hash = createHash('sha256').update(block).digest('base64url')
+    if (hash === this.deliveredSkillsHash) return undefined
+    return {
+      block,
+      hash,
+      commit: () => {
+        this.deliveredSkillsHash = hash
+        this.hadDeliveredSkills = true
+        this.onCommitSkillsHash?.(hash)
+      }
+    }
   }
 
   refreshSkills(skills: readonly AttachedLocalSkillDescriptor[]): void {
@@ -227,6 +272,9 @@ export class LocalSessionCapabilityHost {
     this.deliveredIdentityHash = undefined
     this.hadDeliveredIdentity = false
     this.onCommitIdentityHash = undefined
+    this.deliveredSkillsHash = undefined
+    this.hadDeliveredSkills = false
+    this.onCommitSkillsHash = undefined
     this.fallbackPrompt.clear()
     await lease?.dispose()
   }

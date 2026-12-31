@@ -1,5 +1,5 @@
 /**
- * Canonical plugin domain event envelope metadata shared between Main IPC schemas
+ * Canonical plugin event envelope metadata shared between Main IPC schemas
  * (`src/shared/ipc/schemas/plugin.ts`) and `@cherrystudio/plugin-sdk`.
  *
  * Zero-runtime single source of truth so wire metadata cannot drift across packages.

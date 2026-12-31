@@ -8,5 +8,5 @@
     "rootDir": "..",
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts", "../protocol/src/domain/**/*.ts"]
+  "include": ["src/**/*.ts", "../protocol/src/domain/**/*.ts", "../protocol/src/plugin/**/*.ts"]
 }

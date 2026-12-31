@@ -11,7 +11,8 @@ import {
   decodeMarkdownNote,
   isMarkdownNote,
   MarkdownNoteEncodingError,
-  type MarkdownNoteFallbackEncodingMap
+  type MarkdownNoteFallbackEncodingMap,
+  visibleNoteImportName
 } from '@shared/utils/markdownNotes'
 
 const logger = loggerService.withContext('NotesService')
@@ -471,20 +472,16 @@ function normalizeDirectoryPath(value: string): string {
   return normalized.replace(/\/+$/, '')
 }
 
+function importFolderParts(file: File): string[] {
+  return (file.webkitRelativePath || '').split('/').slice(0, -1).map(visibleNoteImportName)
+}
+
 function collectFolders(files: File[], basePath: string): Set<string> {
   const folders = new Set<string>()
 
   files.forEach((file) => {
-    const relativePath = file.webkitRelativePath || ''
-    if (!relativePath.includes('/')) {
-      return
-    }
-
-    const parts = relativePath.split('/')
-    parts.pop()
-
     let current = basePath
-    for (const part of parts) {
+    for (const part of importFolderParts(file)) {
       current = `${current}/${part}`
       folders.add(current)
     }
@@ -507,8 +504,6 @@ async function createFolders(folders: Set<string>): Promise<void> {
 }
 
 function resolveFileTarget(file: File, basePath: string): { dir: string; name: string } {
-  const relativePath = file.webkitRelativePath || ''
-  const slash = relativePath.lastIndexOf('/')
-  const dir = slash < 0 ? basePath : `${basePath}/${relativePath.slice(0, slash)}`
-  return { dir, name: file.name.slice(0, file.name.lastIndexOf('.')) }
+  const dir = [basePath, ...importFolderParts(file)].join('/')
+  return { dir, name: visibleNoteImportName(file.name.slice(0, file.name.lastIndexOf('.'))) }
 }
