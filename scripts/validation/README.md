@@ -54,7 +54,21 @@ cancelled, missing, or unexpectedly skipped jobs selected by the plan.
 ## CI
 
 PRs compare the checked-out merge commit with its first parent, so earlier commits
-remain covered. When the plan selects lint, affected Vitest tests run alongside the
+remain covered. Static checks and the three required gates remain in CI.
+For PRs from the same repository targeting branches outside `release/*`, run
+`pnpm check --pr-tests --base origin/main` before submitting or updating the PR.
+Fetch the actual target first and replace `origin/main` with the stack parent when applicable.
+Use a clean checkout. Add `--plan` to preview the selection without running tests.
+
+When at least one TS, TSX or CSS file under `src/renderer/{pages,components,hooks}/`
+changes and all other paths are renderer locale catalogs or documentation (including
+changesets), CI skips the affected matrix. The local command runs Vitest with
+`--changed` against the merge base, including consumers outside these directories.
+Report the printed revisions and test results in Verification. Resolve failures before
+submission and document a manual check if no tests match. Reviewers check this
+evidence because a skipped matrix cannot prove local execution.
+
+For all other PRs selecting lint, affected Vitest tests run alongside the
 static checks. Each selected PR test job uses three workers on the four-core Linux
 runner, leaving one core for timer and subprocess tests. The PR diff's inserted and
 deleted lines determine the matrix size.
@@ -65,8 +79,16 @@ for the diff from the latest successful `main` push CI under the cumulative poli
 to the checked-out commit. The baseline must be an ancestor with the cumulative
 marker and successful required jobs from the same attempt. First use, unavailable
 history, and unverifiable baselines fall back to full static validation.
-Release pushes, Nightly CI (02:17 Beijing time), and manual
-dispatch run the complete Linux plan. The release gate checks the exact branch
+Manual CI on a development branch defaults to `scope=affected`. Set `base` to
+the parent branch name for a stack (default `main`, without `origin/`). The
+planner and shards use the same merge base. Missing branches and empty ranges
+fail planning. Manual affected runs include hosted tests even for local PR
+candidates. For example, run
+`gh workflow run ci.yml --ref feature -f scope=affected -f base=parent`.
+Select `scope=full` for all projects. Dispatches on `main`, tags or `release/*`,
+release pushes and Nightly CI (02:17 Beijing time) always run the complete plan.
+Affected jobs have a 45-minute timeout and print available cgroup memory counters on exit.
+The release gate checks the exact branch
 and commit. The CI plan uses Linux runners for every event.
 
 To preview eligibility for the renderer translation fast path, run
@@ -138,7 +160,9 @@ initializes or falls back to Tier 3. This leg remains part of the required
 See the [Windows CI decision](../../.agents/notes/implemented/testing/2026-10-19-sandbox-windows-ci.md).
 
 The required `basic-checks`, `general-test`, and `render-test` names remain stable.
-On PRs and `main` pushes, the full-suite jobs are skipped and both test gates still verify planning.
+On PRs and incremental dispatches, `general-test` verifies renderer results too.
+The separate `render-test` job reports skipped without requesting a runner.
+Main pushes and full runs keep both summaries for release and baseline consumers.
 Their verifier requires classification to succeed, checks every planned job, and
 accepts a skipped dependency only when the plan explicitly excludes it. The basic
 gate also checks all four group outcomes in the same job, rejecting missing or

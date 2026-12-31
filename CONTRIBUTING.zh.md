@@ -42,7 +42,7 @@
 
 ### Pull Request 自动测试
 
-Cherry Studio 组织成员创建的非 Draft pull request（PR）会自动触发测试。新贡献者创建的 PR 最初会带有 `needs-ok-to-test` 标签，不会自动运行测试。Cherry Studio 组织成员添加 `/ok-to-test` 后，测试流水线才会创建。
+同仓库且目标分支不属于 `release/*` 的 PR，在创建前和每次更新时，先拉取目标分支的最新引用，提交改动并确保工作区干净，再运行 `pnpm check --pr-tests --base origin/main`。堆栈 PR 将基线替换为实际父分支。该命令会为[符合条件的渲染层改动](scripts/validation/README.md#ci)在本地运行受影响测试。其他改动沿用常规验证计划。在 Verification 中记录头提交、合并基点、命令、结果和覆盖缺口。测试失败须先修复，没有匹配测试时记录针对性的手动检查。
 
 ### 考虑使用 Draft Pull Request
 

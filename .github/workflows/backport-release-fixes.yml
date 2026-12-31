@@ -22,7 +22,10 @@ jobs:
       github.repository == 'CherryHQ/cherry-studio' &&
       github.event.pull_request.base.ref == 'main' &&
       github.event.pull_request.state == 'open' &&
-      github.event.action != 'closed'
+      github.event.action != 'closed' &&
+      (startsWith(github.event.pull_request.title, 'hotfix') ||
+       startsWith(github.event.changes.title.from, 'hotfix') ||
+       contains(github.event.pull_request.labels.*.name, 'hotfix'))
     runs-on: ubuntu-latest
     concurrency:
       group: hotfix-classify-${{ github.event.pull_request.number }}

@@ -10,13 +10,15 @@ Status: implemented
 
 ## Decision
 
+同仓库开发 PR 仅改动渲染层页面、组件或钩子及配套翻译和文档时，作者在创建或更新 PR 前按[贡献指南](../../../../CONTRIBUTING.md)对实际父分支运行本地测试。评审者核查最新提交的证据。这样可以减少排队，但本地结果无法证明合并后的集成行为。fork、发布目标和跨范围变更仍按原计划测试。开发分支手动 CI 默认按合并基点做增量验证，可选择全量。独立的渲染层汇总任务在 PR 和手动增量运行中跳过，通用门禁仍检查渲染层结果。
+
 使用七个 Linux job：基础检查、两个 main/preload 分片、package 测试，以及三个 renderer 分片。完整 CI 计划还包括三个轻量的分类与汇总 job，以及 Linux、Windows Server 和 Windows 11 上的[必需 Sandbox 矩阵](../../implemented/testing/2026-10-19-sandbox-windows-ci.md)。packages 不分片；main/preload 和 renderer 使用 Vitest 内置分片，并关闭 fail-fast。
 
 独立运行选中的 main/preload 和 package 测试组，彼此无需等待，也不会因另一组失败而被跳过。依赖安装成功后，标记该 job 的 workspace 导出已准备完成，验证流程据此跳过重复的 postinstall 构建。本地未准备环境的验证和原生 SQLite 准备保留现有行为。
 
 在分配重任务 runner 前，先在分类 job 中检查工作流语法和格式。从仓库 manifest 获取精确的格式化工具版本，不安装 workspace 依赖。计划生成或预检失败仍会让必需门禁失败。保留只读耗时采集脚本供按需分析；CI Performance 的自动执行通过仓库 Actions 设置停用。
 
-PR 和 `main` 推送执行计划选中的静态检查和仓库校验。PR 选中 lint 时，增量 Vitest 测试与静态检查并行。[验证流程](../../../../scripts/validation/README.md#ci)根据合并提交与其第一父提交之间的 diff 决定分片数。各分片自行准备 workspace，`general-test` 要求整个矩阵通过。北京时间 02:17 的 Nightly CI、手动触发和每次 `release/v*` 推送都运行所有 Linux 测试项目。通用原生契约按需在本地 macOS 或 Windows 上运行 `pnpm check --all --group platform`。发布门禁要求对应发布分支及提交的推送 CI 通过。保留测试清单、worker 限制，以及 `basic-checks`、`general-test`、`render-test` 门禁。跳过全量测试任务时，后两个门禁仍验证计划。
+PR 和 `main` 推送执行计划选中的静态检查和仓库校验。需云端测试的 PR 选中 lint 时，增量 Vitest 测试与静态检查并行。[验证流程](../../../../scripts/validation/README.md#ci)根据合并提交与其第一父提交之间的 diff 决定分片数。各分片自行准备 workspace，`general-test` 要求整个矩阵通过。北京时间 02:17 的 Nightly CI、手动全量运行和每次 `release/v*` 推送都运行所有 Linux 测试项目。通用原生契约按需在本地 macOS 或 Windows 上运行 `pnpm check --all --group platform`。发布门禁要求对应发布分支及提交的推送 CI 通过。保留测试清单、worker 限制，以及 `basic-checks`、`general-test`、`render-test` 门禁。跳过全量测试任务时，后两个门禁仍验证计划。
 
 GitHub 可以替换 `main` 推送并发组中的待运行任务。[累计静态检查计划](../../../../scripts/validation/README.md#ci)以已验证通过的祖先提交为基准，后续仅修改文档的推送仍会检查被替换推送中保留的源码改动。首次运行以及无法确认可信基准的运行会执行全量静态检查。
 
@@ -42,8 +44,8 @@ GitHub 可以替换 `main` 推送并发组中的待运行任务。[累计静态�
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 约束七台通用 Linux runner 并保留 Sandbox 矩阵，确保 package 测试组完整运行、两个 main/preload 分片和三个 renderer 分片均被覆盖、汇总门禁正确处理失败、预检失败被正确处理，并且仅在依赖安装成功后写入准备标记。
 - Regression — `scripts/__tests__/validationPlan.test.ts` 确保已准备和未准备的 workspace 都完整执行选中的测试组，并保留原生 ABI 准备。
 - Regression — `scripts/__tests__/validationPlan.test.ts` 和 `scripts/__tests__/validationWorkflow.test.ts` 复现文档索引回退问题，并验证可移植改动保留 Linux 消费者覆盖，本地计划仍能识别原生范围，缺失 Linux job 会导致必需门禁失败。
-- Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证 PR 中较早提交的源码改动仍会触发静态检查，main 推送缺少比较基准时回退到全量静态检查，以及每次发布分支推送、Nightly 和手动运行均覆盖所有 Linux 测试项目。
+- Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证 PR 中较早提交的源码改动仍会触发静态检查，main 推送缺少比较基准时回退到全量静态检查，以及每次发布分支推送、Nightly 和手动全量运行均覆盖所有 Linux 测试项目。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 在浅克隆中回放三次主干推送。最后一次只修改文档的推送仍会选中之前的源码改动，被取消、来自旧策略、不完整或不属于当前历史的基准会回退到全量静态检查。
-- Regression — `scripts/__tests__/validationWorkflow.test.ts` 用真实的 Git diff 验证两处分片阈值，并确认选中 lint 的 PR 会因增量测试未通过或缺失而被拦截。
+- Regression — `scripts/__tests__/validationWorkflow.test.ts` 用真实的 Git diff 验证两处分片阈值，并确认需要云端测试的 PR 会因增量测试未通过或缺失而被拦截。
 - Regression — `scripts/__tests__/release-workflow.test.ts` 验证即使提交 SHA 相同，`main` 上的成功运行也无法满足发布门禁。
 - Regression — `scripts/__tests__/validationWorkflow.test.ts` 验证修复流程的触发条件，并在临时 Git 仓库中应用补丁，确保发布任务会阻止基准过期或修改 GitHub 工作流的补丁。

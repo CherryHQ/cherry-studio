@@ -6,7 +6,12 @@ const plan = JSON.parse(jobs.changes.outputs.plan)
 const gate = process.argv[2]
 const mapping = {
   basic: { repository: 'repository-result', lint: 'lint-checks', types: 'type-checks', i18n: 'i18n-checks' },
-  general: { main: 'main-test-shard', packages: 'package-test', platform: 'platform-test' },
+  general: {
+    renderer: 'renderer-test-shard',
+    main: 'main-test-shard',
+    packages: 'package-test',
+    platform: 'platform-test'
+  },
   renderer: { renderer: 'renderer-test-shard' }
 }[gate]
 if (!mapping) throw new Error('Unknown validation gate')
@@ -20,7 +25,11 @@ verifyResults(
 )
 if (gate === 'general') {
   const expected =
-    process.env.GITHUB_EVENT_NAME === 'pull_request' && plan.tasks.includes('lint') ? 'success' : 'skipped'
+    ((process.env.GITHUB_EVENT_NAME === 'pull_request' && plan.localTests !== true) ||
+      (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && jobs.changes.outputs.test_base)) &&
+    plan.tasks.includes('lint')
+      ? 'success'
+      : 'skipped'
   const result = jobs['affected-test-shard']?.result
   if (result !== expected) throw new Error(`affected-test-shard: expected ${expected}, received ${result ?? 'missing'}`)
 }

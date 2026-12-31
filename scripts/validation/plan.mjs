@@ -224,6 +224,19 @@ function scopeFor(file) {
   return pkg && consumers[pkg] ? pkg : 'all'
 }
 
+export function isLocalPrTestScope(files) {
+  const code = /^src\/renderer\/(?:pages|components|hooks)\/.*\.(?:tsx?|css)$/
+  return (
+    files.some((file) => code.test(file)) &&
+    files.every(
+      (file) =>
+        code.test(file) ||
+        /^src\/renderer\/i18n\/locales\/[\w-]+\.json$/.test(file) ||
+        (scopeFor(file) === 'docs' && /\.(?:md|i18n\.yaml)$/.test(file))
+    )
+  )
+}
+
 export function createPlan(files, fullReason) {
   const reasons = {}
   const projects = new Set()

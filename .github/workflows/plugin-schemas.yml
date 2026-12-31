@@ -10,6 +10,7 @@ on:
         required: true
         description: Check locally, initialize an empty distribution repository, or publish an immutable schema tag
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - .github/workflows/plugin-schemas.yml
       - .github/workflows/plugin-release.yml
@@ -41,23 +42,40 @@ concurrency:
 
 jobs:
   generate:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Identify UI-only changes
+        id: scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)packages/ui/src/**'; then
+            echo "ui_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui_only=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
+        if: steps.scope.outputs.ui_only != 'true'
         run: |
           pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive,officialTrust,officialDownload}.test.ts scripts/official-plugins/{schemas,package,release,community,registry}.test.ts
       - name: Check the plugin CLI and Vite adapter
+        if: steps.scope.outputs.ui_only != 'true'
         run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
       - name: Build an independent project with the packaged plugin tools
+        if: steps.scope.outputs.ui_only != 'true'
         run: pnpm --filter @cherrystudio/plugin-cli test:package
       - name: Check release selection and bilingual Changesets
+        if: steps.scope.outputs.ui_only != 'true'
         run: bash scripts/official-plugins/changesets.test.sh
       - name: Check plugin selection and reject changed outputs
+        if: steps.scope.outputs.ui_only != 'true'
         run: bash scripts/official-plugins/reproduce.test.sh
       - name: Reproduce each official plugin and test publication locally
         run: |
@@ -67,6 +85,7 @@ jobs:
             PLUGIN_ID="$id" bash scripts/official-plugins/publish.test.sh "$RUNNER_TEMP/unsigned-$id/package.tgz"
           done
       - name: Compare independent builds and validate both examples
+        if: steps.scope.outputs.ui_only != 'true'
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
           pnpm plugin:schemas "$RUNNER_TEMP/rebuilt"
@@ -74,6 +93,7 @@ jobs:
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
           pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
       - name: Round-trip an unsigned fixture across time zones and umasks
+        if: steps.scope.outputs.ui_only != 'true'
         run: |
           build="$RUNNER_TEMP/fixture"
           mkdir -p "$build/com.cherryai.studio/server"
@@ -86,6 +106,7 @@ jobs:
           digest="sha512-$(openssl dgst -sha512 -binary "$RUNNER_TEMP/first/$archive" | openssl base64 -A)"
           pnpm plugin:verify "$RUNNER_TEMP/second/$archive" "$digest"
       - uses: actions/upload-artifact@v7
+        if: steps.scope.outputs.ui_only != 'true'
         with:
           name: official-plugin-schemas
           overwrite: true
