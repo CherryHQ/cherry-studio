@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "图标名称",
   "selection.settings.user_modal.icon.random": "随机图标",
   "selection.settings.user_modal.icon.tooltip": "Lucide 图标名称为小写，如 arrow-right",
+  "selection.settings.user_modal.icon.view_all": "浏览全部图标",
   "selection.settings.user_modal.model.agent": "使用智能体",
   "selection.settings.user_modal.model.assistant": "使用助手",
   "selection.settings.user_modal.model.default": "默认模型",

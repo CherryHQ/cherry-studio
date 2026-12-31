@@ -5202,6 +5202,7 @@
   "selection.settings.user_modal.icon.placeholder": "Nazwa ikony",
   "selection.settings.user_modal.icon.random": "Losowa ikona",
   "selection.settings.user_modal.icon.tooltip": "Nazwy ikon Lucide są pisane małymi literami, np. arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Przeglądaj wszystkie ikony",
   "selection.settings.user_modal.model.agent": "Użyj agenta",
   "selection.settings.user_modal.model.assistant": "Użyj asystenta",
   "selection.settings.user_modal.model.default": "Domyślny model",

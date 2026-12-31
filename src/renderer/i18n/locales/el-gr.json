@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "Όνομα εικονιδίου",
   "selection.settings.user_modal.icon.random": "Τυχαίο εικονίδιο",
   "selection.settings.user_modal.icon.tooltip": "Το όνομα εικονιδίου Lucide είναι με πεζά, π.χ. arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Περιήγηση σε όλα τα εικονίδια",
   "selection.settings.user_modal.model.agent": "Χρήση πράκτορα",
   "selection.settings.user_modal.model.assistant": "Χρήση βοηθού",
   "selection.settings.user_modal.model.default": "Προεπιλεγμένο μοντέλο",

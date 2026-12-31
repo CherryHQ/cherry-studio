@@ -5131,6 +5131,7 @@
   "selection.settings.user_modal.icon.placeholder": "Numele pictogramei",
   "selection.settings.user_modal.icon.random": "Pictogramă aleatorie",
   "selection.settings.user_modal.icon.tooltip": "Numele pictogramelor Lucide sunt cu litere mici, de ex. arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Răsfoiește toate pictogramele",
   "selection.settings.user_modal.model.agent": "Folosește agent",
   "selection.settings.user_modal.model.assistant": "Folosește asistent",
   "selection.settings.user_modal.model.default": "Model implicit",

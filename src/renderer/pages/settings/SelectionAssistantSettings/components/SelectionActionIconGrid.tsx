@@ -3,7 +3,7 @@ import { DynamicIcon } from 'lucide-react/dynamic'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Input } from '@cherrystudio/ui'
+import { Input, ScrollArea } from '@cherrystudio/ui'
 
 import { searchSelectionIcons } from './selectionIconSearch'
 
@@ -36,9 +36,9 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
           virtualizer.scrollToOffset(0)
         }}
       />
-      <div
-        ref={setScrollElement}
-        className="mt-2 h-64 overflow-y-auto"
+      <ScrollArea
+        viewportProps={{ ref: setScrollElement, 'data-ui': 'part:selection-icon-grid' }}
+        className="mt-2 h-64"
         style={{ maxHeight: 'calc(var(--radix-popover-content-available-height) - 104px)' }}>
         {filteredIcons.length === 0 ? (
           <div className="py-6 text-center text-sm text-muted-foreground">{t('common.no_results')}</div>
@@ -72,7 +72,7 @@ const SelectionActionIconGrid = ({ value, onSelect }: { value: string; onSelect:
             })}
           </div>
         )}
-      </div>
+      </ScrollArea>
     </>
   )
 }

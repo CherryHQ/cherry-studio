@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "Tên biểu tượng",
   "selection.settings.user_modal.icon.random": "Biểu tượng Ngẫu nhiên",
   "selection.settings.user_modal.icon.tooltip": "Tên biểu tượng Lucide viết thường, ví dụ: arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Xem tất cả biểu tượng",
   "selection.settings.user_modal.model.agent": "Sử dụng Agent",
   "selection.settings.user_modal.model.assistant": "Sử dụng Trợ lý",
   "selection.settings.user_modal.model.default": "Mô hình Mặc định",

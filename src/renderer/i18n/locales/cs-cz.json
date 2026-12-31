@@ -5131,6 +5131,7 @@
   "selection.settings.user_modal.icon.placeholder": "Název ikony",
   "selection.settings.user_modal.icon.random": "Náhodná ikona",
   "selection.settings.user_modal.icon.tooltip": "Názvy ikon Lucide jsou malá písmena, např. arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Procházet všechny ikony",
   "selection.settings.user_modal.model.agent": "Použít agenta",
   "selection.settings.user_modal.model.assistant": "Použít asistenta",
   "selection.settings.user_modal.model.default": "Výchozí model",

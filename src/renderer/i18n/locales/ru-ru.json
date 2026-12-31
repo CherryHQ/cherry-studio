@@ -5202,6 +5202,7 @@
   "selection.settings.user_modal.icon.placeholder": "Название иконки",
   "selection.settings.user_modal.icon.random": "Случайная",
   "selection.settings.user_modal.icon.tooltip": "Названия в lowercase, например arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Все значки",
   "selection.settings.user_modal.model.agent": "Агент",
   "selection.settings.user_modal.model.assistant": "Ассистент",
   "selection.settings.user_modal.model.default": "По умолчанию",

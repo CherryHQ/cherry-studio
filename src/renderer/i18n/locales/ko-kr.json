@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "아이콘 이름",
   "selection.settings.user_modal.icon.random": "무작위 아이콘",
   "selection.settings.user_modal.icon.tooltip": "Lucide 아이콘 이름은 소문자입니다. 예: arrow-right",
+  "selection.settings.user_modal.icon.view_all": "모든 아이콘 보기",
   "selection.settings.user_modal.model.agent": "에이전트 사용",
   "selection.settings.user_modal.model.assistant": "어시스턴트 사용",
   "selection.settings.user_modal.model.default": "기본 모델",

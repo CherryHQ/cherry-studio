@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "Symbolname",
   "selection.settings.user_modal.icon.random": "Zufälliges Symbol",
   "selection.settings.user_modal.icon.tooltip": "Lucide-Symbolnamen sind kleingeschrieben, z. B. arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Alle Symbole durchsuchen",
   "selection.settings.user_modal.model.agent": "Agent verwenden",
   "selection.settings.user_modal.model.assistant": "Assistent verwenden",
   "selection.settings.user_modal.model.default": "Standardmodell",

@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "ชื่อไอคอน",
   "selection.settings.user_modal.icon.random": "สุ่มไอคอน",
   "selection.settings.user_modal.icon.tooltip": "ชื่อไอคอน Lucide เป็นตัวพิมพ์เล็ก เช่น arrow-right",
+  "selection.settings.user_modal.icon.view_all": "เรียกดูไอคอนทั้งหมด",
   "selection.settings.user_modal.model.agent": "ใช้เอเจนต์",
   "selection.settings.user_modal.model.assistant": "ใช้ผู้ช่วย",
   "selection.settings.user_modal.model.default": "โมเดลเริ่มต้น",

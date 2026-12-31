@@ -5126,6 +5126,7 @@
   "selection.settings.user_modal.icon.placeholder": "Nombre del icono",
   "selection.settings.user_modal.icon.random": "Icono aleatorio",
   "selection.settings.user_modal.icon.tooltip": "El nombre del icono Lucide debe estar en minúsculas, por ejemplo arrow-right",
+  "selection.settings.user_modal.icon.view_all": "Ver todos los iconos",
   "selection.settings.user_modal.model.agent": "Usar agente",
   "selection.settings.user_modal.model.assistant": "Usar asistente",
   "selection.settings.user_modal.model.default": "Modelo predeterminado",
