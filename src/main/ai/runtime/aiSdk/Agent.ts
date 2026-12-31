@@ -106,9 +106,12 @@ async function aggregateStreamResult(
         if (part.type === 'abort') sawAbort = true
       }
     } catch (error) {
+      // An abort is the caller's own signal, not a provider failure: let the abort path surface
+      // the original reason instead of reclassifying it as a provider error.
+      if (signal?.aborted) sawAbort = true
       // The reader itself can reject (the response body failing mid-stream); capture it so
       // the failure still settles generation below.
-      streamReadError = error
+      else streamReadError = error
     }
   })()
   // Settle-typed wrappers keep both sides observed from the start.
@@ -131,6 +134,8 @@ async function aggregateStreamResult(
     // now — the promises may never settle — otherwise the closed stream settles them next.
     if (terminalStreamError !== undefined) throw asProviderError(terminalStreamError)
     if (streamReadError !== undefined) throw asProviderError(streamReadError)
+    // The stream stopped because the caller aborted; the metadata promises may never settle.
+    if (sawAbort) throw signal?.reason ?? new Error('Model check aborted')
     meta = await metadata
   } else {
     meta = first
