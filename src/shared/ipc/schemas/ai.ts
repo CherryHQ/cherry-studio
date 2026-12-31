@@ -608,7 +608,7 @@ export const aiRequestSchemas = {
       z.discriminatedUnion('purpose', [
         z.object({ purpose: z.literal('preview') }),
         z.object({ purpose: z.literal('text-range'), cursor: z.number().int().nonnegative().optional() }),
-        z.object({ purpose: z.literal('full') })
+        z.object({ purpose: z.literal('full'), allowExcerpt: z.boolean().optional() })
       ])
     ) satisfies z.ZodType<AiToolResultRequest>,
     output: z.custom<AiToolResultResponse>()

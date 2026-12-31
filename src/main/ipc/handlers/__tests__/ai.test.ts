@@ -838,6 +838,14 @@ describe('aiHandlers — streaming', () => {
 
     expect(fileManager.read).toHaveBeenCalledWith('entry-1', { encoding: 'text' })
     expect(result).toEqual({ status: 'ready', purpose: 'full', output: 'the full persisted text' })
+
+    fileManager.read.mockRejectedValueOnce(new Error('missing blob'))
+    await expect(
+      aiHandlers['ai.tool.get_result'](
+        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full', allowExcerpt: false },
+        { senderId: null }
+      )
+    ).rejects.toThrow('missing blob')
   })
 
   it('reads a bounded legacy blob range without hydrating the full output', async () => {

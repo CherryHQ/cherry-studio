@@ -28,6 +28,21 @@ it('starts automatic signing from main because the catalog environment rejects p
   expect(on).not.toHaveProperty('pull_request')
 })
 
+it('reconciles schema bumps and plugin releases on the same protected main workflow', () => {
+  const { on, jobs } = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
+  expect(on.push.paths).toEqual(
+    expect.arrayContaining([
+      'packages/agent-plugin-format/src/distribution.json',
+      '.github/workflows/plugin-release.yml',
+      'plugins/*/plugin.json'
+    ])
+  )
+  expect(jobs.npm.needs).toContain('schemas')
+  expect(jobs.schemas.environment).toBe('official-plugin-catalog')
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  expect(schemas.on.workflow_dispatch.inputs.operation.options).toEqual(['verify', 'bootstrap'])
+})
+
 it('queues schema publication alongside releases without replacing pending catalog revocations', () => {
   const release = parse(readFileSync('.github/workflows/plugin-release.yml', 'utf8'))
   const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))

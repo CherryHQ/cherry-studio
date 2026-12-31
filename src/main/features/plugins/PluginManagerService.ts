@@ -13,6 +13,7 @@ import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
+import { pluginService } from '@data/services/PluginService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
@@ -59,7 +60,13 @@ import {
   type PackageDigest
 } from './package/containment'
 import { deniedAccess } from './package/official/access'
+import type { Release } from './package/official/contracts'
 import { readOfficialDisplay } from './package/official/installed'
+import {
+  latestOfficialRelease,
+  retiredBuiltinOfficialSuccessors,
+  type RetiredBuiltinSuccessor
+} from './package/official/legacyBuiltins'
 import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
 import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
 import type { DownloadOptions, OfficialPluginClient } from './package/official/OfficialPluginClient'
@@ -435,6 +442,7 @@ export class PluginManagerService extends BaseService {
   >()
 
   private pruneTask?: Promise<void>
+  private retiredBuiltinMigrationTask?: Promise<void>
   private startupPrunes: Set<string> | undefined = new Set()
 
   private async mountBuiltin(mod: ServerPluginModule): Promise<void> {
@@ -511,14 +519,124 @@ export class PluginManagerService extends BaseService {
     }, PREVIEW_SWEEP_INTERVAL_MS)
   }
 
-  protected override onAllReady(): void {
+  protected override onAllReady(): Promise<void> | void {
     const pending = this.startupPrunes
     this.startupPrunes = undefined
-    if (!pending?.size) return
-    const timer = setTimeout(() => {
-      if (this.isReady) this.pruneTask = this.resumePrunes(pending)
-    }, 1000)
-    this.registerDisposable(() => clearTimeout(timer))
+    if (pending?.size) {
+      const timer = setTimeout(() => {
+        if (this.isReady) this.pruneTask = this.resumePrunes(pending)
+      }, 1000)
+      this.registerDisposable(() => clearTimeout(timer))
+    }
+    if (!this.isReady) return
+    const task = this.migrateRetiredBuiltinOfficialPlugins()
+    this.retiredBuiltinMigrationTask = task
+    return task
+  }
+
+  private pendingRetiredBuiltinSuccessors(): RetiredBuiltinSuccessor[] {
+    const states = pluginService.readBuiltinStates(retiredBuiltinOfficialSuccessors.map((entry) => entry.builtinId))
+    const pending: RetiredBuiltinSuccessor[] = []
+    for (const entry of retiredBuiltinOfficialSuccessors) {
+      if (!states.get(entry.builtinId)?.enabled) continue
+      if (findBuiltin(entry.officialId)) continue
+      const existing = pluginInstallationService.getById(entry.officialId)
+      if (existing) {
+        if (existing.source === 'official') {
+          application.get('DbService').withWriteTx((tx) => {
+            pluginService.disableExistingBuiltinTx(tx, entry.builtinId)
+          })
+        }
+        continue
+      }
+      if (pluginService.exists(entry.officialId)) continue
+      pending.push(entry)
+    }
+    return pending
+  }
+
+  private async migrateRetiredBuiltinOfficialPlugins(): Promise<void> {
+    if (!this.isReady || !this.official || !this.installer || !this.activation) return
+    const pending = this.pendingRetiredBuiltinSuccessors()
+    if (pending.length === 0) return
+
+    let releases: Release[]
+    try {
+      releases = await this.refreshOfficialCatalog()
+    } catch (error) {
+      if (this.isReady && !this.official.signal.aborted) {
+        logger.warn('Deferred official migration for retired built-in plugins because catalog refresh failed', {
+          error
+        })
+      }
+      return
+    }
+
+    for (const { builtinId, officialId } of pending) {
+      if (!this.isReady || this.official.signal.aborted) return
+      const release = latestOfficialRelease(releases, officialId)
+      if (!release) {
+        logger.warn('No compatible official release available for retired built-in plugin migration', {
+          builtinId,
+          officialId
+        })
+        continue
+      }
+      try {
+        await this.migrateRetiredBuiltinOfficialPlugin(builtinId, release)
+      } catch (error) {
+        if (this.isReady && !this.official.signal.aborted) {
+          logger.warn('Failed to migrate retired built-in plugin to official package', {
+            builtinId,
+            officialId,
+            version: release.version,
+            error
+          })
+        }
+      }
+    }
+  }
+
+  private async migrateRetiredBuiltinOfficialPlugin(builtinId: string, release: Release): Promise<void> {
+    const { pluginId, version } = release
+    const client = this.official
+    const installer = this.installer
+    const activation = this.activation
+    if (!client || !installer || !activation || !this.isReady || client.signal.aborted) return
+
+    const pkg = await client.download(pluginId, version)
+    if (!this.isReady || client.signal.aborted) return
+
+    await this.getPluginLock(pluginId).runExclusive(async () => {
+      if (!this.isReady || client.signal.aborted) return
+      await this.recoverUninstall(pluginId)
+      if (findBuiltin(pluginId)) return
+      const existing = pluginInstallationService.getById(pluginId)
+      if (existing) {
+        if (existing.source === 'official') {
+          application.get('DbService').withWriteTx((tx) => {
+            pluginService.disableExistingBuiltinTx(tx, builtinId)
+          })
+        }
+        return
+      }
+      if (pluginService.exists(pluginId)) return
+      if (
+        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
+        !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId))
+      ) {
+        throw new Error('Plugin identity already occupied')
+      }
+      const saved = await installer.installMigrated(pkg, builtinId, client.signal)
+      if (!saved) return
+      try {
+        const enabled = await activation.enable(saved)
+        this.broadcastStateChanged(this.installedSummary(enabled))
+      } catch (error) {
+        this.broadcastOfficial(pluginId)
+        throw error
+      }
+    })
   }
 
   private async resumePrunes(pending: Set<string>): Promise<void> {
@@ -536,6 +654,8 @@ export class PluginManagerService extends BaseService {
     this.official?.close()
     this.installer?.discard(() => true)
     await this.pruneTask
+    await this.retiredBuiltinMigrationTask
+    this.retiredBuiltinMigrationTask = undefined
     await this.localSkillInstallLock.waitForUnlock()
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()
@@ -1991,7 +2111,7 @@ export class PluginManagerService extends BaseService {
                   version: pending.version,
                   timing: (await this.official?.needsCatalogRefresh().catch(() => true))
                     ? 'expired'
-                    : (this.activation?.timing(row, pending.version, pending.candidate) ?? 'restart')
+                    : (this.activation?.timing(row) ?? 'restart')
                 }
               : undefined
         }
