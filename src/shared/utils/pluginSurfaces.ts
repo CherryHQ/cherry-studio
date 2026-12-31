@@ -14,6 +14,7 @@ import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
 import { SerializableSchema } from './serializable'
+import { isKindAllowedInPlacement, isWorkerAllowedInPlacement } from './surfacePlacements'
 
 const field = pluginSettings.shape.schema.element.extend({
   key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
@@ -46,6 +47,23 @@ const location = {
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
+const reservedLegacyChannels = new Set(['badge', 'summary', 'header'])
+const maxNamedContributions = 32
+const maxSurfaceDemand = maxNamedContributions + reservedLegacyChannels.size
+const surfacePlacement = z.enum(['agent.session.badge', 'agent.overview', 'agent.header', 'settings.section'])
+const surfaceContributionKind = z.enum(['badge', 'row', 'section', 'action', 'canvas'])
+const placementContribution = contribution
+  .extend({
+    placement: surfacePlacement,
+    kind: surfaceContributionKind,
+    viewId: id.optional(),
+    route: id.optional(),
+    replaces: z.literal('changes').optional()
+  })
+  .refine((entry) => !reservedLegacyChannels.has(entry.id), 'Reserved contribution id')
+  .refine((entry) => isKindAllowedInPlacement(entry.placement, entry.kind), 'Disallowed contribution kind')
+  .refine((entry) => !entry.replaces || entry.placement === 'agent.overview', 'Invalid replaces placement')
+  .refine((entry) => !entry.route || entry.placement === 'agent.header', 'Invalid route placement')
 const control = z.strictObject({ id, order })
 const labeledControl = z.strictObject({ ...location, labelKey: label })
 const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
@@ -94,7 +112,7 @@ export const surfaceDeclaration = z
       })
       .optional(),
     badge: contribution.optional(),
-    summary: contribution.optional(),
+    summary: contribution.extend({ viewId: id.optional() }).optional(),
     workspace: z
       .strictObject({
         ...location,
@@ -105,7 +123,15 @@ export const surfaceDeclaration = z
         more: label
       })
       .optional(),
-    header: contribution.extend({ route: id.optional() }).optional()
+    header: contribution.extend({ route: id.optional(), viewId: id.optional() }).optional(),
+    contributions: z
+      .array(placementContribution)
+      .max(maxNamedContributions)
+      .refine(
+        (entries) => new Set(entries.map((entry) => entry.id)).size === entries.length,
+        'Duplicate contribution id'
+      )
+      .optional()
   })
   .refine(
     ({ versionControl: vcs, workspace, settings, setup }) =>
@@ -113,10 +139,11 @@ export const surfaceDeclaration = z
     'Conflicting controls or missing settings'
   )
   .refine(
-    ({ header, panel, summary, launchpad }) =>
+    ({ header, panel, summary, launchpad, contributions }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
       (!header?.route || !!panel) &&
-      (!panel || !!(summary || header)),
+      (!contributions?.some((entry) => entry.route) || !!panel) &&
+      (!panel || !!(summary || header || contributions?.length)),
     'Duplicate launcher or missing panel contribution'
   )
 
@@ -200,12 +227,11 @@ export const surfaceStatus = z.strictObject({
   content: statusContent(false).optional().catch(undefined)
 })
 
-const workerSlot = z.enum(workerSlots)
-const surfaceSlot = z.enum(['badge', ...workerSlots])
+const surfaceChannel = id
 export const surfaceDemand = z
-  .array(surfaceSlot)
+  .array(surfaceChannel)
   .min(1)
-  .max(3)
+  .max(maxSurfaceDemand)
   .refine((items) => new Set(items).size === items.length)
 const formId = z.string().min(1).max(256)
 const fieldName = z
@@ -252,13 +278,13 @@ const hostRequest = z.discriminatedUnion('type', [
   })
 ])
 const binding = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceSlot }),
-  host.extend({ slot: workerSlot }),
-  command.extend({ slot: workerSlot })
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceChannel }),
+  host.extend({ slot: surfaceChannel }),
+  command.extend({ slot: surfaceChannel })
 ])
 export type SurfaceBindingInfo = z.infer<typeof binding>
 export const surfaceInvocation = z.strictObject({
-  slot: surfaceSlot,
+  slot: surfaceChannel,
   revision: z.int().positive(),
   ref: actionRef,
   form: z.strictObject({ id: formId, values: surfaceValues }).optional()
@@ -306,18 +332,26 @@ const surfaceRow = z.strictObject({
   menu: surfaceRowMenu.optional()
 })
 
+const surfaceBadge = z.strictObject({
+  label,
+  icon: surfaceIcon.optional(),
+  content: statusContent(true).optional().catch(undefined),
+  actionRef: actionRef.optional(),
+  tone: z.enum(['success', 'warning', 'error', 'neutral'])
+})
+
+const surfaceContributionReading = z.strictObject({
+  content: genUiInputSchema.optional(),
+  count: z.int().nonnegative().optional(),
+  row: surfaceRow.optional(),
+  badge: surfaceBadge.optional(),
+  viewProps: displayProps.optional()
+})
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
-  badge: z
-    .strictObject({
-      label,
-      icon: surfaceIcon.optional(),
-      content: statusContent(true).optional().catch(undefined),
-      actionRef: actionRef.optional(),
-      tone: z.enum(['success', 'warning', 'error', 'neutral'])
-    })
-    .optional(),
+  badge: surfaceBadge.optional(),
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
   summaryCount: z.int().nonnegative().optional(),
@@ -330,6 +364,7 @@ export const surfaceReading = z.strictObject({
     })
     .optional(),
   summaryRow: surfaceRow.optional(),
+  contributions: z.record(id, surfaceContributionReading).optional(),
   bindings: z.array(binding).max(1024),
   selectedTab: z.strictObject({ token: z.uuid(), tab: surfacePageTab.nullable() }).optional()
 })
@@ -362,27 +397,73 @@ const surfaceWorkers = z.discriminatedUnion('protocol', [surfaceWorkersV1, surfa
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 export type SurfaceWorkerView = z.infer<typeof workerEntry>
 
+export function resolveWorkerView(
+  workers: SurfaceWorkers | undefined,
+  viewId: string | undefined
+): SurfaceWorkerView | undefined {
+  if (!workers || !viewId) return undefined
+  if (workers.protocol === workerProtocolV2) {
+    return workers.views.find((view) => view.id === viewId)
+  }
+  for (const slot of workerSlots) {
+    if (workers[slot]?.id === viewId) return workers[slot]
+  }
+  return undefined
+}
+
 export function resolveSlotWorker(
   workers: SurfaceWorkers | undefined,
   slot: WorkerSlot,
-  contributionId?: string
+  viewId?: string
 ): SurfaceWorkerView | undefined {
   if (!workers) return undefined
   if (workers.protocol === workerProtocolV2) {
-    return contributionId ? workers.views.find((view) => view.id === contributionId) : undefined
+    return resolveWorkerView(workers, viewId)
   }
   return workers[slot]
 }
 
-export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
+export function matchesWorkerSlots(declaration: PublishedDeclaration, workers?: SurfaceWorkers) {
+  if (declaration.header?.route && declaration.header.viewId) return false
+  if (declaration.contributions?.some((entry) => entry.route && entry.viewId)) return false
+  const declaredViewRefs: string[] = []
+  if (declaration.summary?.viewId) declaredViewRefs.push(declaration.summary.viewId)
+  if (declaration.header && !declaration.header.route && declaration.header.viewId) {
+    declaredViewRefs.push(declaration.header.viewId)
+  }
+  for (const entry of declaration.contributions ?? []) {
+    if (isWorkerAllowedInPlacement(entry.placement) && !entry.route && entry.viewId) {
+      declaredViewRefs.push(entry.viewId)
+    }
+  }
+  if (!workers) return declaredViewRefs.length === 0
   if (workers.protocol === workerProtocolV2) {
+    const viewIds = new Set(workers.views.map((view) => view.id))
+    if (declaredViewRefs.length > 0) {
+      return declaredViewRefs.every((viewId) => viewIds.has(viewId))
+    }
+    // Compatibility for v2 declarations that omit explicit viewId and match by contribution id.
     const allowedIds = new Set<string>()
     if (declaration.summary) allowedIds.add(declaration.summary.id)
     if (declaration.header && !declaration.header.route) allowedIds.add(declaration.header.id)
+    for (const entry of declaration.contributions ?? []) {
+      if (isWorkerAllowedInPlacement(entry.placement) && !entry.route) allowedIds.add(entry.id)
+    }
     return workers.views.every((view) => allowedIds.has(view.id))
   }
   if (workers.header && declaration.header?.route) return false
-  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
+  if (declaration.summary?.viewId && workers.summary?.id !== declaration.summary.viewId) return false
+  if (
+    declaration.header &&
+    !declaration.header.route &&
+    declaration.header.viewId &&
+    workers.header?.id !== declaration.header.viewId
+  )
+    return false
+  if (declaredViewRefs.some((viewId) => !resolveWorkerView(workers, viewId))) return false
+  return workerSlots.every(
+    (slot) => !workers[slot] || workers[slot].id === (declaration[slot]?.viewId ?? declaration[slot]?.id)
+  )
 }
 
 export const publishedSurfaces = z
@@ -402,10 +483,7 @@ export const publishedSurfaces = z
       .optional(),
     workers: surfaceWorkers.optional()
   })
-  .refine(
-    ({ declaration, workers }) => !workers || matchesWorkerSlots(declaration, workers),
-    'Wrong Worker contribution'
-  )
+  .refine(({ declaration, workers }) => matchesWorkerSlots(declaration, workers), 'Wrong Worker contribution')
 
 export const surfacePageAction = z.strictObject({
   ref: actionRef,
@@ -418,7 +496,7 @@ export const surfaceCommand = command.extend({ permission: controlEvent.optional
 
 export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('selection'), token: z.uuid(), scope: surfaceScope }),
-  z.strictObject({ kind: z.literal('header'), scope: surfaceScope }),
+  z.strictObject({ kind: z.literal('header'), scope: surfaceScope, contributionId: id.optional() }),
   z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
 ])
 export type WorkspaceLabels = NonNullable<PublishedDeclaration['workspace']>
@@ -472,15 +550,39 @@ type WithJsonDefault<T> = Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
 type HostSurfaceIcon = Omit<SurfaceProtocol.SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
 type HostSurfacePageTab = Omit<SurfaceProtocol.SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
 type HostSurfaceAction = Omit<SurfaceProtocol.SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
-type HostSurfaceSnapshotData = Omit<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>, 'badge'> & {
-  badge?: Omit<NonNullable<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>['badge']>, 'icon'> & {
-    icon?: HostSurfaceIcon
-  }
+type HostSurfaceBadge = Omit<NonNullable<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>['badge']>, 'icon'> & {
+  icon?: HostSurfaceIcon
+}
+type HostSurfaceRow = Omit<NonNullable<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>['summaryRow']>, 'icon'> & {
+  icon?: HostSurfaceIcon
+}
+type HostSurfaceContributionSnapshot = Omit<
+  SurfaceProtocol.SurfaceContributionSnapshotData<GenUiInput>,
+  'badge' | 'row'
+> & {
+  badge?: HostSurfaceBadge
+  row?: HostSurfaceRow
+}
+type HostSurfaceSnapshotData = Omit<
+  SurfaceProtocol.SurfaceSnapshotData<GenUiInput>,
+  'badge' | 'summaryRow' | 'contributions'
+> & {
+  badge?: HostSurfaceBadge
+  summaryRow?: HostSurfaceRow
+  contributions?: Readonly<Record<string, HostSurfaceContributionSnapshot>>
 }
 type HostSurfaceDeclarationInput = DeepMutable<
   Omit<
     SurfaceProtocol.SurfaceDeclaration,
-    'versionControl' | 'launchpad' | 'panel' | 'settings' | 'badge' | 'summary' | 'workspace' | 'header'
+    | 'versionControl'
+    | 'launchpad'
+    | 'panel'
+    | 'settings'
+    | 'badge'
+    | 'summary'
+    | 'workspace'
+    | 'header'
+    | 'contributions'
   > & {
     versionControl?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>, 'clone'> & {
       clone?: WithHostIcon<NonNullable<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>['clone']>>
@@ -494,6 +596,7 @@ type HostSurfaceDeclarationInput = DeepMutable<
     summary?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['summary']>>
     workspace?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['workspace']>>
     header?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['header']>>
+    contributions?: readonly WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['contributions']>[number]>[]
   }
 >
 
@@ -509,7 +612,7 @@ export type SurfaceContractChecks = [
   AssertTrue<
     IsExact<DeepMutable<z.output<typeof surfaceStatus>>, DeepMutable<SurfaceProtocol.SurfaceStatusData<GenUiInput>>>
   >,
-  AssertTrue<IsExact<z.output<typeof surfaceDemand>[number], SurfaceProtocol.SurfaceSlot>>,
+  AssertTrue<IsExact<z.output<typeof surfaceDemand>[number], SurfaceProtocol.SurfaceChannel>>,
   AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceValues>>, DeepMutable<SurfaceProtocol.SurfaceValues>>>,
   AssertTrue<IsExact<DeepMutable<z.output<typeof commandResult>>, DeepMutable<SurfaceProtocol.SurfaceCommandResult>>>,
   AssertTrue<IsExact<DeepMutable<z.input<typeof surfacePageAction>>, DeepMutable<HostSurfaceAction>>>,

@@ -12,8 +12,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { SurfacePlacement } from '@cherrystudio/protocol/plugin/surfaces'
 import {
   Badge,
   Button,
@@ -31,13 +31,14 @@ import { formKey, type SurfaceReading, type SurfaceViews, type SurfaceGesture } 
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
-import { resolveSlotWorker } from '@shared/utils/pluginSurfaces'
+import { resolveSlotWorker, resolveWorkerView } from '@shared/utils/pluginSurfaces'
 import type {
   PublishedDeclaration,
   SurfaceBindingInfo,
   SurfaceCommandResult,
   SurfaceInvocation
 } from '@shared/utils/pluginSurfaces'
+import { isWorkerAllowedInPlacement } from '@shared/utils/surfacePlacements'
 
 import { PluginStatusIcon } from './PluginIcon'
 import { SurfaceDocument, SurfaceGenUi } from './SurfaceDocument'
@@ -66,7 +67,7 @@ export function useSurfaceScope(scope: AgentSessionScope, pluginId: string) {
     [sessionId, workspaceId, workspacePath, environmentId, locale, provisionerId, name]
   )
 }
-function useReading({ views, scope }: Props, slot: WorkerSlot | 'badge') {
+function useReading({ views, scope }: Props, slot: string) {
   const source = useSurfaceScope(scope, views.pluginId)
   const subscribe = useCallback((notify: () => void) => views.subscribe(source, slot, notify), [views, source, slot])
   const current = () => views.current(source)
@@ -123,16 +124,17 @@ export function useSurfaceSetup(
 
 export function SurfaceBadge({
   onActivate,
+  slot = 'badge',
   ...props
-}: Props & { onActivate?: (gesture: SurfaceGesture) => Promise<void> }) {
-  const { reading, current, source } = useReading(props, 'badge')
-  const badge = reading?.badge
-  if (!badge) return null
+}: Props & { slot?: string; onActivate?: (gesture: SurfaceGesture) => Promise<void> }) {
+  const { reading, current, source } = useReading(props, slot)
+  const badge = slot === 'badge' ? reading?.badge : reading?.contributions?.[slot]?.badge
+  if (!reading || !badge) return null
   const ref = badge.actionRef
   const activate =
     !reading.failed && ref && onActivate
       ? () => {
-          void onActivate({ ...reading.owner, revision: reading.revision, slot: 'badge', ref }).catch(() =>
+          void onActivate({ ...reading.owner, revision: reading.revision, slot, ref }).catch(() =>
             props.views.retry(source, reading)
           )
         }
@@ -191,21 +193,24 @@ type RowCommand = Extract<SurfaceBindingInfo, { kind: 'command' }>
 function SurfaceRow({
   views,
   reading,
+  slot,
+  row,
   current,
   select,
   submit
 }: {
   views: SurfaceViews
   reading: SurfaceReading
+  slot: string
+  row: NonNullable<SurfaceReading['summaryRow']>
   current: () => SurfaceReading | undefined
   select: (ref: string) => void
   submit: (ref: string, form: NonNullable<SurfaceInvocation['form']>) => Promise<SurfaceCommandResult>
 }) {
   const { t } = useTranslation()
-  const row = reading.summaryRow!
   const [submitting, setPending] = useState(false)
   const [openForRow, setOpenForRow] = useState<typeof row | null>(null)
-  const locked = useSyncExternalStore(views.onWrite, () => views.busy(reading, 'summary'))
+  const locked = useSyncExternalStore(views.onWrite, () => views.busy(reading, slot))
   const pending = locked || submitting
   const [feedback, setFeedback] = useState<SurfaceCommandResult>()
   const busy = useRef(false)
@@ -218,8 +223,8 @@ function SurfaceRow({
   }, [reading])
 
   const bindings = useMemo(
-    () => new Map(reading.bindings.filter((b) => b.slot === 'summary').map((b) => [b.ref, b])),
-    [reading.bindings]
+    () => new Map(reading.bindings.filter((b) => b.slot === slot).map((b) => [b.ref, b])),
+    [reading.bindings, slot]
   )
   const active = () => !pending && !busy.current && !reading.failed && current() === reading && mounted.current
 
@@ -347,12 +352,14 @@ export function SurfaceContent({
   scope,
   open,
   slot = 'summary',
+  placement,
   viewId,
   renderSection,
   fallback
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
-  slot?: WorkerSlot
+  slot?: string
+  placement?: SurfacePlacement
   viewId?: string
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
   fallback?: ReactNode
@@ -367,8 +374,12 @@ export function SurfaceContent({
       active.current = undefined
     }
   }, [source])
-  const hasRow = slot === 'summary' && Boolean(reading?.summaryRow)
-  if (!reading || (!hasRow && !reading[slot])) return fallback ?? null
+  const isLegacySlot = slot === 'summary' || slot === 'header'
+  const entry = isLegacySlot ? undefined : reading?.contributions?.[slot]
+  const row = slot === 'summary' ? reading?.summaryRow : entry?.row
+  const doc = isLegacySlot ? reading?.[slot] : entry?.content
+  const count = slot === 'summary' ? reading?.summaryCount : entry?.count
+  if (!reading || (!row && !doc)) return fallback ?? null
   const submit = async (ref: string, form: NonNullable<SurfaceInvocation['form']>) => {
     const input = { ...reading.owner, revision: reading.revision, slot, ref, form }
     const response = await views.invoke(source, input).catch(() => undefined)
@@ -377,12 +388,13 @@ export function SurfaceContent({
         ? response.result
         : { status: 'unknown' as const, message: t('plugins.surface.unknown') }
     const latest = current()
+    const latestDoc = isLegacySlot ? latest?.[slot] : latest?.contributions?.[slot]?.content
+    const latestRow = slot === 'summary' ? latest?.summaryRow : latest?.contributions?.[slot]?.row
     if (
       active.current === source &&
       latest?.owner.instance === reading.owner.instance &&
       !latest.failed &&
-      ((slot === 'summary' && !latest.summary && !latest.summaryRow) ||
-        (slot !== 'summary' && !latest[slot]) ||
+      ((!latestDoc && !latestRow) ||
         ((result.status === 'success' || result.status === 'partial') &&
           latest.bindings.some((item) => item.slot === slot && item.kind === 'command' && item.form === form.id)))
     ) {
@@ -397,18 +409,26 @@ export function SurfaceContent({
   const select = (ref: string) => {
     void open({ ...reading.owner, revision: reading.revision, slot, ref }).catch(() => views.retry(source, reading))
   }
-  if (hasRow) {
+  if (row) {
     return (
       <SurfaceRow
         key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
         views={views}
         reading={reading}
+        slot={slot}
+        row={row}
         current={current}
         submit={submit}
         select={select}
       />
     )
   }
+  const allowWorker = placement ? isWorkerAllowedInPlacement(placement) : true
+  const workerCode = allowWorker
+    ? isLegacySlot
+      ? resolveSlotWorker(views.workers, slot, viewId)?.source
+      : resolveWorkerView(views.workers, viewId ?? slot)?.source
+    : undefined
   const body = (
     <SurfaceDocument
       key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
@@ -416,12 +436,12 @@ export function SurfaceContent({
       source={source}
       reading={reading}
       slot={slot}
-      code={resolveSlotWorker(views.workers, slot, viewId)?.source}
+      code={workerCode}
       current={current}
       submit={submit}
       select={select}
     />
   )
   if (slot === 'summary' && reading.summaryInline) return <div className="min-w-0 px-2 py-1">{body}</div>
-  return renderSection ? renderSection(body, reading.summaryCount) : body
+  return renderSection ? renderSection(body, count) : body
 }

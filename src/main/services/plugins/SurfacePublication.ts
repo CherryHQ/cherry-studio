@@ -7,16 +7,17 @@ import type {
   PageWindowAction,
   PluginEventToken,
   SurfaceAction,
+  SurfaceChannel,
   SurfaceEventTarget,
   SurfaceProvider,
   SurfaceReader,
   SurfaceScope,
-  SurfaceSlot,
   SurfacePageRequest
 } from '@cherrystudio/plugin-sdk/server'
 import { loggerService } from '@logger'
 import type { EventPayload, WindowId } from '@shared/ipc/types'
 import {
+  type PublishedDeclaration,
   type SurfaceInvocation,
   type SurfaceResult,
   commandResult,
@@ -24,11 +25,13 @@ import {
   type SurfaceWorkers,
   matchesWorkerSlots,
   resolveSlotWorker,
+  resolveWorkerView,
   surfaceStatus,
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
 import { validateSubmission } from '@shared/utils/surfaceForm'
+import { isWorkerAllowedInPlacement } from '@shared/utils/surfacePlacements'
 
 import { type Binding, bindingKey, bindSurface } from './surfaceBindings'
 import { WorkspaceChoices } from './WorkspaceChoices'
@@ -77,7 +80,7 @@ export class SurfacePublication {
     private readonly onChange?: (owner: Owner) => void
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
-    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+    if (!matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
@@ -129,7 +132,11 @@ export class SurfacePublication {
     owner: Owner,
     scope: SurfaceScope,
     signal: AbortSignal,
-    demand: readonly SurfaceSlot[] = ['badge', ...workerSlots]
+    demand: readonly SurfaceChannel[] = [
+      'badge',
+      ...workerSlots,
+      ...(this.declaration.contributions?.map((c) => c.id) ?? [])
+    ]
   ) {
     this.lifetime.signal.throwIfAborted()
     const { instance, windowId } = owner
@@ -171,14 +178,26 @@ export class SurfacePublication {
         this.accountLifetime.signal
       ])
       let queued = false
+      const badgeDemanded =
+        demand.includes('badge') ||
+        (this.declaration.contributions?.some(
+          (entry) => entry.placement === 'agent.session.badge' && demand.includes(entry.id)
+        ) ??
+          false)
+      const summaryRowDemanded =
+        demand.includes('summary') ||
+        (this.declaration.contributions?.some(
+          (entry) => entry.placement === 'agent.overview' && entry.kind === 'row' && demand.includes(entry.id)
+        ) ??
+          false)
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
         supportsBadgeAction:
-          demand.includes('badge') &&
+          badgeDemanded &&
           !!this.declaration.panel &&
           (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
-        supportsSummaryRow: demand.includes('summary'),
+        supportsSummaryRow: summaryRowDemanded,
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -190,16 +209,38 @@ export class SurfacePublication {
       })
       await this.identify(signal)
       signal.throwIfAborted()
-      const { bound, pageActions, viewProps, reading } = bindSurface(this.declaration, result, demand)
+      const { bound, pageActions, viewProps, contributionViewProps, reading } = bindSurface(
+        this.declaration,
+        result,
+        demand
+      )
       const workers = this.workers
       const props =
         viewProps &&
         workers &&
         mapWorkerSlots((slot) =>
           demand.includes(slot)
-            ? resolveSlotWorker(workers, slot, this.declaration[slot]?.id) && viewProps[slot]
+            ? resolveSlotWorker(workers, slot, this.declaration[slot]?.viewId ?? this.declaration[slot]?.id) &&
+              viewProps[slot]
             : undefined
         )
+      if (reading.contributions && workers) {
+        const declaredById = new Map<string, NonNullable<PublishedDeclaration['contributions']>[number]>()
+        for (const item of this.declaration.contributions ?? []) declaredById.set(item.id, item)
+        for (const [contributionId, entry] of Object.entries(reading.contributions)) {
+          const declared = declaredById.get(contributionId)
+          const rawProps = contributionViewProps[contributionId]
+          if (
+            declared &&
+            rawProps &&
+            !declared.route &&
+            isWorkerAllowedInPlacement(declared.placement) &&
+            resolveWorkerView(workers, declared.viewId ?? declared.id)
+          ) {
+            entry.viewProps = rawProps as typeof entry.viewProps
+          }
+        }
+      }
       const selection = this.selections.get(surfaceSelectionKey(view.scope, owner.windowId))
       const matched =
         selection?.windowId === owner.windowId
@@ -360,9 +401,13 @@ export class SurfacePublication {
       const { route, target } = selection.action
       request = { route, target, scope, locale: scope.locale }
     } else if (source.kind === 'header') {
-      const header = this.declaration.header
-      if (!header?.route) throw new Error('Missing header')
-      request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
+      const headerTarget = source.contributionId
+        ? this.declaration.contributions?.find(
+            (entry) => entry.id === source.contributionId && entry.placement === 'agent.header' && entry.route
+          )
+        : this.declaration.header
+      if (!headerTarget?.route) throw new Error('Missing header')
+      request = { route: headerTarget.route, scope: source.scope, locale: source.scope.locale, target: {} }
     } else {
       if (!this.declaration.launchpad.some((item) => item.route === source.route))
         throw new Error('Unknown launchpad route')
