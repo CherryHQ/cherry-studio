@@ -167,6 +167,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
+## Using Flatkey as a Custom AI Service Provider
+
+[Flatkey](https://flatkey.ai/) is an independent, paid service, not affiliated with the model makers. One API key gives access to image, video, and text models through OpenAI-compatible and Anthropic-compatible endpoints. See the [privacy policy](https://flatkey.ai/privacy) for how data is handled.
+
+1.  **Get an API Key:** Sign in to the [Flatkey console](https://console.flatkey.ai/keys), add credit, and create a key.
+2.  **Add Flatkey in Cherry Studio:**
+    *   **Provider Name:** `Flatkey`
+    *   **API Key:** Paste your Flatkey API key.
+    *   **Endpoint settings → OpenAI:** `https://router.flatkey.ai/v1`
+    *   **Endpoint settings → Anthropic:** `https://router.flatkey.ai/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `gemini-4-neon`, `MiniMax-M4`, or `glm-5.4`. The list also includes image, video, and audio models, so add text models for chat. For more, see the [Flatkey docs](https://docs.flatkey.ai).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
