@@ -2347,6 +2347,7 @@
   "extensions.install.official.update.pending": "Oczekująca aktualizacja · {{version}}",
   "extensions.install.official.update.removed": "Usunięto",
   "extensions.install.official.update.restart": "Uruchom ponownie Cherry Studio, aby zastosować aktualizację.",
+  "extensions.install.official.update.restartNow": "Uruchom ponownie teraz",
   "extensions.install.official.update.success": "Zaktualizowano wtyczkę {{name}} do wersji {{version}}",
   "extensions.install.official.warning": "Wtyczka uruchamia kod na komputerze. Pozostanie wyłączona, aż włączysz ją w sekcji Wtyczki.",
   "extensions.install.repreview": "Ponów podgląd",

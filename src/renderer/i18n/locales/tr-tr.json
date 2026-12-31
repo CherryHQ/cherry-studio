@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "Güncelleme bekliyor · {{version}}",
   "extensions.install.official.update.removed": "Kaldırıldı",
   "extensions.install.official.update.restart": "Güncellemeyi uygulamak için Cherry Studio’yu yeniden başlatın.",
+  "extensions.install.official.update.restartNow": "Şimdi yeniden başlat",
   "extensions.install.official.update.success": "{{name}}, {{version}} sürümüne güncellendi",
   "extensions.install.official.warning": "Bu eklenti bilgisayarınızda kod çalıştırır. Eklentiler bölümünden etkinleştirene kadar kapalı kalır.",
   "extensions.install.repreview": "Tekrar önizle",

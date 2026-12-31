@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "Đang chờ cập nhật · {{version}}",
   "extensions.install.official.update.removed": "Đã xóa",
   "extensions.install.official.update.restart": "Khởi động lại Cherry Studio để áp dụng bản cập nhật.",
+  "extensions.install.official.update.restartNow": "Khởi động lại ngay",
   "extensions.install.official.update.success": "Đã cập nhật {{name}} lên phiên bản {{version}}",
   "extensions.install.official.warning": "Plugin này chạy mã trên máy tính của bạn. Sau khi cài đặt, plugin vẫn tắt cho tới khi bạn bật trong mục Plugin.",
   "extensions.install.repreview": "Xem trước lại",

@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "รอใช้การอัปเดต · {{version}}",
   "extensions.install.official.update.removed": "นำออกแล้ว",
   "extensions.install.official.update.restart": "เริ่ม Cherry Studio ใหม่เพื่อใช้การอัปเดต",
+  "extensions.install.official.update.restartNow": "รีสตาร์ทตอนนี้",
   "extensions.install.official.update.success": "อัปเดต {{name}} เป็นเวอร์ชัน {{version}} แล้ว",
   "extensions.install.official.warning": "ปลั๊กอินนี้เรียกใช้โค้ดบนคอมพิวเตอร์ของคุณ หลังติดตั้งจะยังปิดอยู่จนกว่าคุณจะเปิดใช้งานในเมนูปลั๊กอิน",
   "extensions.install.repreview": "ดูตัวอย่างอีกครั้ง",

@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "更新待生效 · {{version}}",
   "extensions.install.official.update.removed": "已移除",
   "extensions.install.official.update.restart": "重启 Cherry Studio 后更新生效。",
+  "extensions.install.official.update.restartNow": "立即重启",
   "extensions.install.official.update.success": "已将 {{name}} 更新至 {{version}}",
   "extensions.install.official.warning": "启用后，插件会在你的电脑上运行代码。安装后默认停用，需要在「插件」中手动启用。",
   "extensions.install.repreview": "重新预览",

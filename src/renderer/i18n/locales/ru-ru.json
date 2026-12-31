@@ -2347,6 +2347,7 @@
   "extensions.install.official.update.pending": "Ожидает обновления · {{version}}",
   "extensions.install.official.update.removed": "Удалено",
   "extensions.install.official.update.restart": "Перезапустите Cherry Studio, чтобы применить обновление.",
+  "extensions.install.official.update.restartNow": "Перезапустить сейчас",
   "extensions.install.official.update.success": "Плагин {{name}} обновлён до версии {{version}}",
   "extensions.install.official.warning": "Этот плагин выполняет код на вашем компьютере. Он останется выключенным, пока вы не включите его в разделе «Плагины».",
   "extensions.install.repreview": "Повторить просмотр",

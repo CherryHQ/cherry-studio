@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "Mise à jour en attente · {{version}}",
   "extensions.install.official.update.removed": "Supprimé",
   "extensions.install.official.update.restart": "Redémarrez Cherry Studio pour appliquer la mise à jour.",
+  "extensions.install.official.update.restartNow": "Redémarrer maintenant",
   "extensions.install.official.update.success": "{{name}} a été mis à jour vers la version {{version}}",
   "extensions.install.official.warning": "Ce plugin exécute du code sur votre ordinateur. Il reste désactivé tant que vous ne l’activez pas dans Plugins.",
   "extensions.install.repreview": "Revoir l’aperçu",

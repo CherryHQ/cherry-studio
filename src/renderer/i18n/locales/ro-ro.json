@@ -2310,6 +2310,7 @@
   "extensions.install.official.update.pending": "Actualizare în așteptare · {{version}}",
   "extensions.install.official.update.removed": "Eliminată",
   "extensions.install.official.update.restart": "Repornește Cherry Studio pentru a aplica actualizarea.",
+  "extensions.install.official.update.restartNow": "Repornește acum",
   "extensions.install.official.update.success": "{{name}} a fost actualizat la versiunea {{version}}",
   "extensions.install.official.warning": "Acest plugin rulează cod pe computer. Rămâne dezactivat până când îl activezi în secțiunea Pluginuri.",
   "extensions.install.repreview": "Reia previzualizarea",

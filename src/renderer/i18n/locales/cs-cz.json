@@ -2310,6 +2310,7 @@
   "extensions.install.official.update.pending": "Čekající aktualizace · {{version}}",
   "extensions.install.official.update.removed": "Odebráno",
   "extensions.install.official.update.restart": "Aktualizaci použijete restartováním Cherry Studio.",
+  "extensions.install.official.update.restartNow": "Restartovat nyní",
   "extensions.install.official.update.success": "Plugin {{name}} byl aktualizován na verzi {{version}}",
   "extensions.install.official.warning": "Tento plugin spouští kód v počítači. Zůstane vypnutý, dokud ho nezapnete v sekci Pluginy.",
   "extensions.install.repreview": "Nový náhled",

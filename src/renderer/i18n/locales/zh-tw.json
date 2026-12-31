@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "更新待生效 · {{version}}",
   "extensions.install.official.update.removed": "已移除",
   "extensions.install.official.update.restart": "重新啟動 Cherry Studio 後更新即會生效。",
+  "extensions.install.official.update.restartNow": "立即重新啟動",
   "extensions.install.official.update.success": "已將 {{name}} 更新至 {{version}}",
   "extensions.install.official.warning": "啟用後，外掛會在你的電腦上執行程式碼。安裝後預設停用，需在「外掛」中手動啟用。",
   "extensions.install.repreview": "重新預覽",

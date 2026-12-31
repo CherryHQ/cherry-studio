@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "更新の適用待ち · {{version}}",
   "extensions.install.official.update.removed": "削除",
   "extensions.install.official.update.restart": "更新を適用するには Cherry Studio を再起動してください。",
+  "extensions.install.official.update.restartNow": "今すぐ再起動",
   "extensions.install.official.update.success": "{{name}} を {{version}} に更新しました",
   "extensions.install.official.warning": "このプラグインはコンピューター上でコードを実行します。「プラグイン」で有効にするまでは、インストール後も無効です。",
   "extensions.install.repreview": "再プレビュー",

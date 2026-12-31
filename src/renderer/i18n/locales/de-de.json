@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "Update ausstehend · {{version}}",
   "extensions.install.official.update.removed": "Entfernt",
   "extensions.install.official.update.restart": "Starte Cherry Studio neu, um das Update anzuwenden.",
+  "extensions.install.official.update.restartNow": "Jetzt neu starten",
   "extensions.install.official.update.success": "{{name}} wurde auf {{version}} aktualisiert",
   "extensions.install.official.warning": "Dieses Plugin führt Code auf deinem Computer aus. Es bleibt deaktiviert, bis du es unter „Plugins“ aktivierst.",
   "extensions.install.repreview": "Neu prüfen",

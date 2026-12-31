@@ -333,6 +333,9 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await act(async () => stale.resolve(current))
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Restart now' }))
+    expect(ipcApi.request).toHaveBeenCalledWith('app.relaunch')
   })
 
   it('shows a disabled official plugin without loading its UI or resuming a bundled setup card', async () => {

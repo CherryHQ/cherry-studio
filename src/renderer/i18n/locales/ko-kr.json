@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "업데이트 적용 대기 중 · {{version}}",
   "extensions.install.official.update.removed": "삭제됨",
   "extensions.install.official.update.restart": "업데이트를 적용하려면 Cherry Studio를 다시 시작하세요.",
+  "extensions.install.official.update.restartNow": "지금 다시 시작",
   "extensions.install.official.update.success": "{{name}} 플러그인을 {{version}} 버전으로 업데이트했습니다",
   "extensions.install.official.warning": "이 플러그인은 컴퓨터에서 코드를 실행합니다. 설치 후 플러그인 메뉴에서 직접 켤 때까지 비활성화된 상태로 유지됩니다.",
   "extensions.install.repreview": "다시 미리보기",

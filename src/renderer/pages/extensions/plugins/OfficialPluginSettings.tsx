@@ -117,6 +117,17 @@ export function OfficialPluginUpdateNotice({
     }
   }
 
+  async function relaunchApp() {
+    if (busy) return
+    setBusy(true)
+    try {
+      await ipcApi.request('app.relaunch')
+    } catch {
+      toast.error({ title: t('extensions.install.official.update.failed') })
+      setBusy(false)
+    }
+  }
+
   return (
     <div className={cn('mt-4 space-y-3 px-4', className)}>
       {faulted && (
@@ -134,11 +145,15 @@ export function OfficialPluginUpdateNotice({
           message={t('extensions.install.official.update.pending', { version: pending.version })}
           description={t(updateTimingLabel[pending.timing])}
           action={
-            pending.timing !== 'disabled' && !faulted ? (
+            pending.timing === 'disabled' || faulted ? undefined : pending.timing === 'restart' ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void relaunchApp()}>
+                {t('extensions.install.official.update.restartNow')}
+              </Button>
+            ) : (
               <Button size="sm" variant="outline" disabled={busy} onClick={() => void retryUpdate()}>
                 {t('common.retry')}
               </Button>
-            ) : undefined
+            )
           }
         />
       )}

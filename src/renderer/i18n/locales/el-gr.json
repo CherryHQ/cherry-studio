@@ -2307,6 +2307,7 @@
   "extensions.install.official.update.pending": "Ενημέρωση σε αναμονή · {{version}}",
   "extensions.install.official.update.removed": "Καταργήθηκε",
   "extensions.install.official.update.restart": "Επανεκκινήστε το Cherry Studio για να εφαρμοστεί η ενημέρωση.",
+  "extensions.install.official.update.restartNow": "Επανεκκίνηση τώρα",
   "extensions.install.official.update.success": "Η προσθήκη {{name}} ενημερώθηκε στην έκδοση {{version}}",
   "extensions.install.official.warning": "Η προσθήκη εκτελεί κώδικα στον υπολογιστή σας. Παραμένει ανενεργή μέχρι να την ενεργοποιήσετε στις Προσθήκες.",
   "extensions.install.repreview": "Νέα προεπισκόπηση",
