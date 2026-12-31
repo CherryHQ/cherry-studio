@@ -397,6 +397,16 @@ export const PRESET_MCP_SERVERS = freezePresets([
     provider: 'SupaBird',
     installSource: 'builtin',
     isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.mintLibrary,
+    reference: 'https://mint.gg/free-3d-models',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.mint.gg/mcp/library',
+    isActive: false,
+    provider: 'Mint',
+    installSource: 'builtin',
+    isTrusted: true
   }
 ])
 
