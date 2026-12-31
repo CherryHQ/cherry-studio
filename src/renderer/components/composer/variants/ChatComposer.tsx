@@ -45,6 +45,7 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
+import { ipcApi } from '@renderer/ipc'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -83,7 +84,8 @@ import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import { aiStreamAdmissionReason } from '@shared/ipc/errors/ai'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { imageExts, videoExts } from '@shared/utils/file'
+import { FILE_TYPE, type FileType } from '@shared/types/file'
+import { createFilePathHandle, getFileTypeByExt, imageExts, videoExts } from '@shared/utils/file'
 import { getEffectiveMcpMode } from '@shared/utils/mcp'
 import { isNonChatModel, isVisionModel } from '@shared/utils/model'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
@@ -163,6 +165,47 @@ const CHAT_MANAGED_TOKEN_KINDS_BEFORE_KNOWLEDGE_RESTORE = [
 const CHAT_NEW_CONVERSATION_TOOL_ID = 'composer:new-conversation'
 const CHAT_CLEAR_CONTEXT_TOOL_ID = 'composer:clear-context'
 const EMPTY_MODELS: Model[] = []
+const NON_EMPTY_ATTACHMENT_TYPES = new Set<FileType>([
+  FILE_TYPE.DOCUMENT,
+  FILE_TYPE.IMAGE,
+  FILE_TYPE.AUDIO,
+  FILE_TYPE.VIDEO
+])
+
+type ValidatableAttachment = Pick<ComposerAttachment, 'ext' | 'size'> &
+  Partial<Pick<ComposerAttachment, 'type' | 'name' | 'origin_name' | 'path' | 'blob' | 'prePublishedPart'>>
+
+function requiresNonEmptyAttachment(file: { ext?: string; type?: FileType }): boolean {
+  return NON_EMPTY_ATTACHMENT_TYPES.has(file.type ?? getFileTypeByExt(file.ext ?? ''))
+}
+
+async function validateLiveAttachments(
+  attachments: readonly ComposerAttachment[],
+  t: (key: string, options?: Record<string, unknown>) => string
+): Promise<boolean> {
+  for (const attachment of attachments) {
+    if (attachment.prePublishedPart || !requiresNonEmptyAttachment(attachment)) continue
+    const filename = attachment.origin_name || attachment.name
+    if (attachment.blob) {
+      if (attachment.blob.size <= 0) {
+        toast.error(t('chat.input.empty_file_not_supported', { filename }))
+        return false
+      }
+      continue
+    }
+    if (!attachment.path) continue
+    const metadata = await ipcApi.request('file.get_metadata', createFilePathHandle(attachment.path))
+    if (metadata === null) {
+      toast.error(t('chat.input.file_unavailable', { filename }))
+      return false
+    }
+    if (metadata.kind === 'file' && metadata.size <= 0) {
+      toast.error(t('chat.input.empty_file_not_supported', { filename }))
+      return false
+    }
+  }
+  return true
+}
 const isChatModel = (model: Model) => !isNonChatModel(model)
 const resolveCurrentModelRecord = (candidate: Model, currentModels: readonly Model[]) =>
   currentModels.find((current) => current.id === candidate.id) ?? candidate
@@ -1828,11 +1871,23 @@ const ChatComposerInner = ({
   })
 
   const validateAttachments = useCallback(
-    (attachments?: readonly { ext: string; size: number }[]) => {
+    (attachments?: readonly ValidatableAttachment[]) => {
       const rejected = attachments?.find((file) => !acceptsFile(file))
-      if (!rejected) return true
-      const video = videoExts.includes(rejected.ext.toLowerCase())
-      toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      if (rejected) {
+        const video = videoExts.includes(rejected.ext.toLowerCase())
+        toast.error(t(video || openAIChatAudio ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+        return false
+      }
+      // Skip retained historical edit attachments (no path/blob) whose missing size falls back to 0.
+      const empty = attachments?.find(
+        (file) =>
+          !file.prePublishedPart &&
+          (file.path !== undefined || file.blob !== undefined) &&
+          requiresNonEmptyAttachment(file) &&
+          (file.blob ? file.blob.size : file.size) <= 0
+      )
+      if (!empty) return true
+      toast.error(t('chat.input.empty_file_not_supported', { filename: empty.origin_name || empty.name || '' }))
       return false
     },
     [acceptsFile, openAIChatAudio, t]
@@ -1904,6 +1959,7 @@ const ChatComposerInner = ({
 
       try {
         const attachments = payload.attachments ?? []
+        if (!(await validateLiveAttachments(attachments, t))) return false
         const fileParts = await buildFilePartsForAttachments(attachments)
         const sent = await onSend(payload.text, {
           mentionedModels: payload.mentionedModels,
@@ -2039,6 +2095,7 @@ const ChatComposerInner = ({
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
       if (!validateAttachments(validateRetained ? payloadFiles : newFiles)) return null
+      if (!(await validateLiveAttachments(newFiles, t))) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -2064,7 +2121,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope, validateAttachments]
+    [files, selectedKnowledgeBasesInScope, t, validateAttachments]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */

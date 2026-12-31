@@ -639,3 +639,101 @@ describe('compressImagePayload — CherryIN image compression', () => {
     }
   })
 })
+
+describe('materializeNativeFilePart — empty data URL and 0-byte file guard', () => {
+  const TINY_PDF_BYTES = Buffer.from('%PDF-1.4 tiny test 31425')
+  const TINY_PDF_BASE64 = TINY_PDF_BYTES.toString('base64')
+  let tmpDir: string
+  let emptyPdfPath: string
+  let tinyPdfPath: string
+
+  beforeAll(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-fp-empty-'))
+    emptyPdfPath = path.join(tmpDir, 'empty-31425.pdf')
+    tinyPdfPath = path.join(tmpDir, 'tiny-31425.pdf')
+    await fs.writeFile(emptyPdfPath, Buffer.alloc(0))
+    await fs.writeFile(tinyPdfPath, TINY_PDF_BYTES)
+  })
+
+  afterAll(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+  })
+
+  it('rejects a 0-byte PDF from fileEntryId without falling through to file:// rescue', async () => {
+    readMock.mockReset()
+    readMock.mockResolvedValueOnce({ content: '', mime: 'application/pdf' })
+    const out = await materializeNativeFilePart(
+      filePart({
+        url: pathToFileURL(tinyPdfPath).href,
+        mediaType: 'application/pdf',
+        filename: 'empty-31425.pdf',
+        providerMetadata: { cherry: { fileEntryId: 'empty-pdf-entry' } }
+      })
+    )
+    expect(out).toBeNull()
+    expect(readMock).toHaveBeenCalledWith('empty-pdf-entry', { encoding: 'base64' })
+  })
+
+  it('rejects a 0-byte PDF from a file:// URL', async () => {
+    const out = await materializeNativeFilePart(
+      filePart({
+        url: pathToFileURL(emptyPdfPath).href,
+        mediaType: 'application/pdf',
+        filename: 'empty-31425.pdf'
+      })
+    )
+    expect(out).toBeNull()
+  })
+
+  it.each([
+    'data:application/pdf;base64,',
+    'DATA:application/pdf;base64,',
+    'data:application/pdf;base64,====',
+    'data:application/pdf,',
+    'data:application/pdf;base64'
+  ])('rejects empty or malformed passthrough PDF data URL: %s', async (url) => {
+    const out = await materializeNativeFilePart(
+      filePart({ url, mediaType: 'application/pdf', filename: 'empty-31425.pdf' })
+    )
+    expect(out).toBeNull()
+  })
+
+  it.each([
+    ['audio/mpeg', 'empty.mp3'],
+    ['video/mp4', 'empty.mp4'],
+    ['image/bmp', 'empty.bmp'],
+    ['image/avif', 'empty.avif']
+  ])('rejects empty base64 payload for %s (%s)', async (mediaType, filename) => {
+    const out = await materializeNativeFilePart(filePart({ url: `data:${mediaType};base64,`, mediaType, filename }))
+    expect(out).toBeNull()
+  })
+
+  it('preserves a non-empty 24-byte PDF via both fileEntryId and file://', async () => {
+    readMock.mockReset()
+    readMock.mockResolvedValueOnce({ content: TINY_PDF_BASE64, mime: 'application/pdf' })
+    const fromEntry = await materializeNativeFilePart(
+      filePart({
+        url: pathToFileURL(tinyPdfPath).href,
+        mediaType: 'application/pdf',
+        filename: 'tiny-31425.pdf',
+        providerMetadata: { cherry: { fileEntryId: 'tiny-pdf-entry' } }
+      })
+    )
+    expect(fromEntry).toMatchObject({
+      mediaType: 'application/pdf',
+      url: `data:application/pdf;base64,${TINY_PDF_BASE64}`
+    })
+
+    const fromFileUrl = await materializeNativeFilePart(
+      filePart({
+        url: pathToFileURL(tinyPdfPath).href,
+        mediaType: 'application/pdf',
+        filename: 'tiny-31425.pdf'
+      })
+    )
+    expect(fromFileUrl).toMatchObject({
+      mediaType: 'application/pdf',
+      url: `data:application/pdf;base64,${TINY_PDF_BASE64}`
+    })
+  })
+})

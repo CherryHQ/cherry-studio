@@ -805,6 +805,8 @@ vi.mock('react-i18next', async (importOriginal) => {
         )
           return en[key].replace('{{provider}}', String(options?.provider))
         if (key === 'code.open_provider_settings') return en[key]
+        if (key === 'chat.input.empty_file_not_supported' || key === 'chat.input.file_unavailable')
+          return en[key].replace('{{filename}}', String(options?.filename))
         return String(options?.defaultValue ?? key)
       },
       i18n: { resolvedLanguage: 'en-US' }
@@ -9883,5 +9885,353 @@ describe('ChatComposer', () => {
     expect(screen.getByTestId('model-selector')).toHaveAttribute('data-value-count', '1')
     expect(mocks.surfaceProps?.sendDisabled).toBe(false)
     reopened.unmount()
+  })
+
+  describe('empty and unavailable attachment validation (#31425)', () => {
+    it('blocks a 0-byte PDF, preserves the draft, and allows sending after removing or replacing it', async () => {
+      const onSend = vi.fn().mockResolvedValue(true)
+      const view = render(<ChatComposer topic={topic} onSend={onSend} />)
+      const emptyPdf = {
+        fileTokenSourceId: 'empty-pdf',
+        name: 'empty-31425.pdf',
+        origin_name: 'empty-31425.pdf',
+        path: '/tmp/empty-31425.pdf',
+        ext: '.pdf',
+        size: 0,
+        type: 'document'
+      } as any
+      act(() => {
+        mocks.files = [emptyPdf]
+        mocks.surfaceProps?.onTextChange('summarize this')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'summarize this',
+          tokens: [
+            { id: 'file:empty-pdf', kind: 'file', label: emptyPdf.name, payload: emptyPdf, index: 0, textOffset: 0 }
+          ]
+        })
+      })
+
+      expect(onSend).not.toHaveBeenCalled()
+      expect(fileMocks.createInternalEntry).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith(
+        'Cannot send empty file "empty-31425.pdf". Remove or replace it and try again.'
+      )
+      expect(mocks.surfaceProps?.text).toBe('summarize this')
+
+      const tinyPdf = {
+        fileTokenSourceId: 'tiny-pdf',
+        name: 'tiny-31425.pdf',
+        origin_name: 'tiny-31425.pdf',
+        path: '/tmp/tiny-31425.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document'
+      } as any
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 24, mtime: 0 } : {}
+      })
+      const tinyToken = {
+        id: 'file:tiny-pdf',
+        kind: 'file' as const,
+        label: tinyPdf.name,
+        payload: tinyPdf,
+        index: 0,
+        textOffset: 0
+      }
+      act(() => {
+        mocks.files = [tinyPdf]
+        view.rerender(<ChatComposer topic={topic} onSend={onSend} />)
+      })
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'summarize this',
+          tokens: [tinyToken]
+        })
+      })
+
+      expect(fileMocks.createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      {
+        label: '0-byte image blob',
+        file: {
+          fileTokenSourceId: 'empty-img',
+          name: 'empty.png',
+          origin_name: 'empty.png',
+          blob: new Blob([], { type: 'image/png' }),
+          ext: '.png',
+          size: 0,
+          type: 'image'
+        }
+      },
+      {
+        label: '0-byte audio file',
+        file: {
+          fileTokenSourceId: 'empty-audio',
+          name: 'empty.mp3',
+          origin_name: 'empty.mp3',
+          path: '/tmp/empty.mp3',
+          ext: '.mp3',
+          size: 0,
+          type: 'audio'
+        }
+      },
+      {
+        label: '0-byte video file',
+        file: {
+          fileTokenSourceId: 'empty-video',
+          name: 'empty.mp4',
+          origin_name: 'empty.mp4',
+          path: '/tmp/empty.mp4',
+          ext: '.mp4',
+          size: 0,
+          type: 'video'
+        }
+      }
+    ])('blocks $label before creating internal entries or sending', async ({ file }) => {
+      const onSend = vi.fn()
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+      act(() => {
+        mocks.files = [file as any]
+        mocks.surfaceProps?.onTextChange('check this')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'check this',
+          tokens: [
+            {
+              id: `file:${file.fileTokenSourceId}`,
+              kind: 'file',
+              label: file.name,
+              payload: file,
+              index: 0,
+              textOffset: 0
+            }
+          ]
+        })
+      })
+
+      expect(onSend).not.toHaveBeenCalled()
+      expect(fileMocks.createInternalEntry).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith(
+        `Cannot send empty file "${file.origin_name}". Remove or replace it and try again.`
+      )
+    })
+
+    it.each([
+      {
+        label: 'truncated to 0 bytes before send',
+        metadata: { kind: 'file', mime: 'application/pdf', size: 0, mtime: 0 },
+        expectedToast: 'Cannot send empty file "changed-31425.pdf". Remove or replace it and try again.'
+      },
+      {
+        label: 'removed or unreadable before send',
+        metadata: null,
+        expectedToast: 'Cannot read file "changed-31425.pdf". Remove or replace it and try again.'
+      }
+    ])('re-checks live file.get_metadata before createInternalEntry ($label)', async ({ metadata, expectedToast }) => {
+      const onSend = vi.fn()
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? metadata : {}
+      })
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+      const file = {
+        fileTokenSourceId: 'changed-pdf',
+        name: 'changed-31425.pdf',
+        origin_name: 'changed-31425.pdf',
+        path: '/tmp/changed-31425.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document'
+      } as any
+      act(() => {
+        mocks.files = [file]
+        mocks.surfaceProps?.onTextChange('read pdf')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'read pdf',
+          tokens: [{ id: 'file:changed-pdf', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+        })
+      })
+
+      expect(fileMocks.createInternalEntry).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith(expectedToast)
+      expect(mocks.surfaceProps?.text).toBe('read pdf')
+    })
+
+    it('blocks a newly added PDF truncated to 0 bytes during message editing', async () => {
+      const editMessage = vi.fn().mockResolvedValue(undefined)
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      mocks.chatWrite = { pause: vi.fn(), editMessage, resend: vi.fn(), forkAndResend }
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 0, mtime: 0 } : {}
+      })
+      const message = {
+        id: 'edit-pdf-msg',
+        role: 'user',
+        topicId: topic.id,
+        status: 'success',
+        createdAt: '2026-01-01'
+      } as const
+      render(
+        <MessageEditingProvider>
+          <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }] as any} />
+          <ChatComposer topic={topic} onSend={vi.fn()} />
+        </MessageEditingProvider>
+      )
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('edit-pdf-msg'))
+
+      const file = {
+        fileTokenSourceId: 'edit-new-pdf',
+        name: 'edit-empty.pdf',
+        origin_name: 'edit-empty.pdf',
+        path: '/tmp/edit-empty.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document'
+      } as any
+      act(() => {
+        mocks.files = [file]
+        mocks.surfaceProps?.onTextChange('updated')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'updated',
+          tokens: [{ id: 'file:edit-new-pdf', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+        })
+      })
+
+      expect(fileMocks.createInternalEntry).not.toHaveBeenCalled()
+      expect(editMessage).not.toHaveBeenCalled()
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(toast.error).toHaveBeenCalledWith(
+        'Cannot send empty file "edit-empty.pdf". Remove or replace it and try again.'
+      )
+    })
+
+    it('allows a 0-byte .txt file to send normally', async () => {
+      const onSend = vi.fn().mockResolvedValue(true)
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'text/plain', size: 0, mtime: 0 } : {}
+      })
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+      const emptyTxt = {
+        fileTokenSourceId: 'empty-txt',
+        name: 'empty.txt',
+        origin_name: 'empty.txt',
+        path: '/tmp/empty.txt',
+        ext: '.txt',
+        size: 0,
+        type: 'text'
+      } as any
+      act(() => {
+        mocks.files = [emptyTxt]
+        mocks.surfaceProps?.onTextChange('read txt')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'read txt',
+          tokens: [
+            { id: 'file:empty-txt', kind: 'file', label: emptyTxt.name, payload: emptyTxt, index: 0, textOffset: 0 }
+          ]
+        })
+      })
+
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(fileMocks.createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not falsely block a retained historical PDF with fallback size 0 during edit resend', async () => {
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), resend: vi.fn(), forkAndResend }
+      const retainedPart = {
+        type: 'file' as const,
+        filename: 'history.pdf',
+        mediaType: 'application/pdf',
+        url: 'file:///tmp/history.pdf',
+        providerMetadata: { cherry: { fileEntryId: 'history-entry' } }
+      }
+      const message = {
+        id: 'edit-retained-pdf',
+        role: 'user',
+        topicId: topic.id,
+        status: 'success',
+        createdAt: '2026-01-01'
+      } as const
+      render(
+        <MessageEditingProvider>
+          <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }, retainedPart] as any} />
+          <ChatComposer topic={topic} onSend={vi.fn()} />
+        </MessageEditingProvider>
+      )
+      await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('edit-retained-pdf'))
+
+      const retainedToken = mocks.surfaceProps!.tokens.find((token) => token.kind === 'file')!
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'old updated',
+          tokens: [serializeComposerToken(retainedToken)]
+        })
+      })
+
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(forkAndResend).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends a non-empty 24-byte PDF normally', async () => {
+      const onSend = vi.fn().mockResolvedValue(true)
+      ipcRequestMock.mockImplementation(async (route: string, input: unknown) => {
+        const followup = await followupQueue.handle(route, input)
+        if (followup.handled) return followup.result
+        return route === 'file.get_metadata' ? { kind: 'file', mime: 'application/pdf', size: 24, mtime: 0 } : {}
+      })
+      render(<ChatComposer topic={topic} onSend={onSend} />)
+      const tinyPdf = {
+        fileTokenSourceId: 'tiny-pdf-ok',
+        name: 'tiny-31425.pdf',
+        origin_name: 'tiny-31425.pdf',
+        path: '/tmp/tiny-31425.pdf',
+        ext: '.pdf',
+        size: 24,
+        type: 'document'
+      } as any
+      act(() => {
+        mocks.files = [tinyPdf]
+        mocks.surfaceProps?.onTextChange('read pdf')
+      })
+
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({
+          text: 'read pdf',
+          tokens: [
+            { id: 'file:tiny-pdf-ok', kind: 'file', label: tinyPdf.name, payload: tinyPdf, index: 0, textOffset: 0 }
+          ]
+        })
+      })
+
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(fileMocks.createInternalEntry).toHaveBeenCalledTimes(1)
+      expect(onSend).toHaveBeenCalledTimes(1)
+    })
   })
 })

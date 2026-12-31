@@ -25,6 +25,7 @@ import { read as fsRead } from '@main/utils/file'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 const logger = loggerService.withContext('ai:fileProcessor')
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
@@ -232,6 +233,20 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   const materialized = await materializeInner(part)
   if (materialized === null) return null
   const normalized = sanitizeFilePartMediaType(materialized)
+  // Reject empty data URL payloads (including 0-byte PDFs/media and padding-only base64)
+  // before format-specific validation so providers never receive empty file_data.
+  if (/^data:/i.test(normalized.url)) {
+    const parsed = parseDataUrl(normalized.url)
+    const isEmpty =
+      !parsed || (parsed.isBase64 ? Buffer.from(parsed.data, 'base64').byteLength === 0 : parsed.data.length === 0)
+    if (isEmpty) {
+      logger.warn('Empty data URL attachment; degrading to file failure note', {
+        filename: normalized.filename,
+        mediaType: normalized.mediaType
+      })
+      return null
+    }
+  }
   // Validate only locally available formats in this contract. Do not fetch
   // remote URLs or reject other formats merely because this decoder lacks them.
   if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !/^data:/i.test(normalized.url))
