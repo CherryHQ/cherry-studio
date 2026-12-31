@@ -170,13 +170,15 @@ export class SurfacePublication {
         this.accountLifetime.signal
       ])
       let queued = false
+      const supportsBadgeAction =
+        demand.includes('badge') &&
+        !!this.declaration.panel &&
+        (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath)
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
-        supportsBadgeAction:
-          demand.includes('badge') &&
-          !!this.declaration.panel &&
-          (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
+        supportsBadgeAction,
+        supportsBadgeSummary: supportsBadgeAction && !!this.declaration.summary,
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -274,6 +276,10 @@ export class SurfacePublication {
     try {
       await this.identify(signal, undefined, true)
       verify()
+      if (binding.kind === 'summary') {
+        this.selections.delete(key)
+        return { kind: 'summary' }
+      }
       const { action } = binding
       if (this.provider.rememberSelection) {
         await this.provider.rememberSelection(view.scope.sessionId, action, signal)

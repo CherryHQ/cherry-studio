@@ -54,6 +54,10 @@ export function boxClasses(props: GenUiNodeProps<'Stack' | 'Grid'>) {
   )
 }
 
+const BADGE_INTERACTIVE_TEXT =
+  'group-hover/badge:underline group-hover/badge:underline-offset-2 group-focus-visible/badge:underline group-focus-visible/badge:underline-offset-2'
+const BADGE_INTERACTIVE_FOREGROUND = 'group-hover/badge:text-foreground group-focus-visible/badge:text-foreground'
+
 function layoutFor(mode: 'flow' | 'inline' | 'badge') {
   const badge = mode === 'badge'
   const inline = mode === 'inline'
@@ -63,7 +67,7 @@ function layoutFor(mode: 'flow' | 'inline' | 'badge') {
     tabIndex: badge ? undefined : -1,
     textTag: badge ? ('span' as const) : ('p' as const),
     badgeClass: badge ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
-    badgeLabel: badge ? 'min-w-0 truncate' : undefined,
+    badgeLabel: badge ? cn('min-w-0 truncate', BADGE_INTERACTIVE_TEXT) : undefined,
 
     stack(props: GenUiNodeProps<'Stack'>) {
       const row = props.direction === 'horizontal'
@@ -88,6 +92,8 @@ function layoutFor(mode: 'flow' | 'inline' | 'badge') {
           props.variant === 'label' && !truncate && 'max-w-full shrink-0',
           !truncate && props.lineClamp && CLAMP[props.lineClamp],
           !badge && itemClasses(props),
+          badge && BADGE_INTERACTIVE_TEXT,
+          badge && (!props.tone || props.tone === 'default' || props.tone === 'muted') && BADGE_INTERACTIVE_FOREGROUND,
           inline && props.shrink === false && 'max-w-full',
           inline && truncate && props.shrink !== false && 'grow basis-0'
         )
