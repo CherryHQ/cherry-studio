@@ -1001,4 +1001,194 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       await gateway.dispose()
     }
   })
+
+  it('aggregates provider instructions deterministically within per-section and total budgets', async () => {
+    const longText = 'A'.repeat(400)
+    const providerA = {
+      ...makeProvider('zeta', []),
+      provider: {
+        ...makeProvider('zeta', []).provider,
+        getInstructions: () => [{ label: 'zeta', text: longText }]
+      }
+    }
+    const providerB = {
+      ...makeProvider('alpha', []),
+      provider: {
+        ...makeProvider('alpha', []).provider,
+        getInstructions: () => [
+          { label: 'alpha', text: 'Use alpha first.' },
+          ...Array.from({ length: 12 }, (_, idx) => ({
+            label: `s-${String(idx).padStart(2, '0')}`,
+            text: 'B'.repeat(240)
+          }))
+        ]
+      }
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-inst',
+      sessionId: 's-inst',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [providerA.provider, providerB.provider]
+    })
+    try {
+      const res = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-inst', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+          })
+        })
+      )
+      const body = await res.text()
+      const dataLine = body.split('\n').find((line) => line.startsWith('data:'))
+      const parsed = JSON.parse(dataLine ? dataLine.slice(5).trim() : body) as {
+        result: { instructions?: string }
+      }
+      const instructions = parsed.result.instructions ?? ''
+      expect(instructions.startsWith('[alpha] Use alpha first.')).toBe(true)
+      expect(instructions.length).toBeLessThanOrEqual(2000)
+      expect(instructions).not.toContain('A'.repeat(260))
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('passes resolved external display info into presentApproval for truncated wire tool names', async () => {
+    const toolName = 'create_pull_request_with_very_long_descriptive_suffix'
+    const externalProvider = makeProvider('external-mcps', [
+      {
+        canonicalKey: `ext:srv-1/${toolName}`,
+        wirePrefix: 'ext_github_prod',
+        rawToolName: toolName,
+        serverDisplayName: 'GitHub Prod',
+        displayName: 'GitHub Prod: Create PR',
+        target: {
+          kind: 'external',
+          serverId: 'srv-1',
+          serverName: 'GitHub Prod',
+          wireServerName: 'ext_github_prod',
+          resolvePolicyTool: () => ({ id: 't-1', name: toolName })
+        },
+        tool: { name: toolName, description: 'Create PR', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'external-mcps'
+      }
+    ])
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-display',
+      sessionId: 's-display',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [externalProvider.provider]
+    })
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockClear()
+    try {
+      const wireNames = await gateway.listApprovedToolNames()
+      const wireName = wireNames[0]
+      expect(wireName.length).toBeLessThanOrEqual(44)
+      const sessionId = await initSession(gateway)
+      await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: wireName, arguments: {} }
+      })
+      expect(mcpApprovalMocks.approveLocalLeasedMcpTool).toHaveBeenCalledTimes(1)
+      const callOptions = mcpApprovalMocks.approveLocalLeasedMcpTool.mock.calls[0]?.[5] as {
+        displayInfo?: { serverName?: string; toolName?: string; displayName?: string }
+      }
+      expect(callOptions?.displayInfo).toMatchObject({
+        serverName: 'GitHub Prod',
+        toolName,
+        displayName: 'GitHub Prod: Create PR'
+      })
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('releases pendingAdmissions on mid-admission failure and returns 410 if disposed during initialize', async () => {
+    let unblockDispose!: () => void
+    let disposeGate: Promise<void> | undefined
+    const provider: SessionMcpCapabilityProvider = {
+      id: 'flaky-inst',
+      listTools: async () => [],
+      getInstructions: async () => {
+        if (disposeGate) {
+          await disposeGate
+        }
+        return [
+          { label: 'zeta', text: 'Second section.' },
+          { label: 'alpha', text: 'First section.' },
+          { label: 'alpha', text: 'First section.' }
+        ]
+      },
+      callTool: async () => ({ content: [] })
+    }
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-admit',
+      sessionId: 's-admit',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider]
+    })
+    const initRequest = () =>
+      new Request('http://127.0.0.1/v1/internal/mcp/lease-admit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } }
+        })
+      })
+
+    try {
+      // Force createProtocolServer to throw directly to prove pendingAdmissions never leaks.
+      const createSpy = vi
+        .spyOn(gateway as unknown as { createProtocolServer: () => Promise<never> }, 'createProtocolServer')
+        .mockRejectedValueOnce(new Error('protocol server boom'))
+      await expect(gateway.handleRequest(initRequest())).rejects.toThrow('protocol server boom')
+      createSpy.mockRestore()
+
+      // Subsequent admission succeeds and deduplicates identical instruction sections deterministically.
+      const okRes = await gateway.handleRequest(initRequest())
+      expect(okRes.status).toBe(200)
+      const body = await okRes.text()
+      const dataLine = body.split('\n').find((line) => line.startsWith('data:'))
+      const parsed = JSON.parse(dataLine ? dataLine.slice(5).trim() : body) as {
+        result: { instructions?: string }
+      }
+      expect(parsed.result.instructions).toBe('[alpha] First section.\n\n[zeta] Second section.')
+
+      // Mid-admission dispose returns 410 instead of registering a dead session.
+      disposeGate = new Promise<void>((resolve) => {
+        unblockDispose = resolve
+      })
+      const pendingInit = gateway.handleRequest(initRequest())
+      await Promise.resolve()
+      const disposeTask = gateway.dispose()
+      unblockDispose()
+      const lateRes = await pendingInit
+      expect(lateRes.status).toBe(410)
+      await disposeTask
+    } finally {
+      await gateway.dispose()
+    }
+  })
 })

@@ -566,8 +566,19 @@ export abstract class ClaudeSdkConnection<
     }
   }
 
+  protected resolveGatewayToolDisplayInfo(
+    _wireName: string
+  ): { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string } | undefined {
+    return undefined
+  }
+
   private async observeRoot(handle: ClaudeThreadHandle): Promise<void> {
-    const metadata = new ClaudeMessageMetadata(this.mcpToolMetadata, this.localAgentProtocol, this.refusalAttribution)
+    const metadata = new ClaudeMessageMetadata(
+      this.mcpToolMetadata,
+      this.localAgentProtocol,
+      this.refusalAttribution,
+      (wireName) => this.resolveGatewayToolDisplayInfo(wireName)
+    )
     const contextId = this.context!.id
     this.rootContexts.set(handle.thread.id, this.context!)
     let legacy: ClaudeObservation['legacy']
@@ -1005,7 +1016,8 @@ export abstract class ClaudeSdkConnection<
         const metadata = new ClaudeMessageMetadata(
           this.mcpToolMetadata,
           this.localAgentProtocol,
-          this.refusalAttribution
+          this.refusalAttribution,
+          (wireName) => this.resolveGatewayToolDisplayInfo(wireName)
         )
         const responseOwners = new Set<string>()
         this.observationEnds.push(

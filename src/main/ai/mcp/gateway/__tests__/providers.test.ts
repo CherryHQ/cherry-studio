@@ -561,4 +561,308 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       await fs.rm(agentsRoot, { recursive: true, force: true })
     }
   })
+
+  it('forwards onProgress through callInProcessTool and aborts on idle timeout', async () => {
+    const { McpServer } = await import('@modelcontextprotocol/server')
+    const { callInProcessTool, connectInProcessMcpServer } = await import('../providers/inProcessMcpProvider')
+
+    const connection = await connectInProcessMcpServer('progress-test', () => {
+      const server = new McpServer({ name: 'progress-test', version: '1.0.0' })
+      server.registerTool('report_progress', { inputSchema: {} }, async (_args, ctx) => {
+        const token = ctx.mcpReq._meta?.progressToken
+        if (token !== undefined) {
+          await ctx.mcpReq.notify({
+            method: 'notifications/progress',
+            params: { progressToken: token, progress: 1, total: 2 }
+          })
+        }
+        return { content: [{ type: 'text', text: 'done' }] }
+      })
+      server.registerTool('hang', { inputSchema: {} }, async (_args, ctx) => {
+        await new Promise<void>((_, reject) => {
+          ctx.mcpReq.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        return { content: [{ type: 'text', text: 'never' }] }
+      })
+      return server
+    })
+    try {
+      const updates: Array<{ progress: number; total?: number }> = []
+      const res = await callInProcessTool(connection.client, 'report_progress', {}, new AbortController().signal, {
+        onProgress: (p) => {
+          updates.push(p)
+        }
+      })
+      expect(res.content).toEqual([{ type: 'text', text: 'done' }])
+      expect(updates).toEqual([{ progress: 1, total: 2 }])
+
+      await expect(
+        callInProcessTool(connection.client, 'hang', {}, new AbortController().signal, {
+          idleTimeoutMs: 60,
+          maxTotalTimeoutMs: 500
+        })
+      ).rejects.toThrow()
+    } finally {
+      await connection.dispose()
+    }
+  })
+
+  it('exposes only the 3 remote MCP skill tools when attached servers publish skills and skips caching probe failures', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    const baseAgent = makeAgent({ id: 'agent-blank', mcps: [] })
+    const extAgent = makeAgent({ id: 'agent-ext', mcps: ['ext-1'] })
+    const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockImplementation((id) => {
+      if (id === 'agent-blank') return baseAgent
+      if (id === 'agent-ext') return extAgent
+      return null
+    })
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'ext-1') {
+        return {
+          id: 'ext-1',
+          name: 'Docs Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9999/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    const listSkills = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('transient startup error'))
+      .mockResolvedValueOnce([{ serverId: 'ext-1', uri: 'skill://demo/SKILL.md' }])
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+
+    const blankProvider = new RemoteMcpSkillsProvider({ sessionId: 's-blank', agentId: 'agent-blank' })
+    expect(blankProvider.hasPotentialTools()).toBe(false)
+
+    const extProvider = new RemoteMcpSkillsProvider({ sessionId: 's-ext', agentId: 'agent-ext' })
+    try {
+      expect(extProvider.hasPotentialTools()).toBe(true)
+      const evalCtx = { sessionId: 's-ext', agentId: 'agent-ext', headless: false, disabledTools: [] }
+      // First call fails transiently -> returns [] without permanently caching false.
+      expect(await extProvider.listTools(evalCtx)).toEqual([])
+      // Second call retries and exposes ONLY the 3 remote MCP skill tools under `extensions`.
+      const tools = await extProvider.listTools(evalCtx)
+      expect(tools.map((t) => t.rawToolName).sort()).toEqual([
+        'list_mcp_skills',
+        'load_mcp_skill',
+        'read_mcp_skill_file'
+      ])
+      expect(tools.every((t) => t.wirePrefix === 'extensions')).toBe(true)
+      expect(listSkills).toHaveBeenCalledTimes(2)
+    } finally {
+      await blankProvider.dispose()
+      await extProvider.dispose()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
+  it('emits resolved serverName and displayName on real manual external approval requests', async () => {
+    const mcpAccess = await import('@main/ai/toolApproval/mcpAccess')
+    const accessSpy = vi.spyOn(mcpAccess, 'liveExternalToolAccess').mockReturnValue({
+      enabled: true,
+      approval: 'prompt',
+      readOnly: false
+    })
+    const emitted: Array<{ toolName: string; providerMetadata?: Record<string, unknown> }> = []
+    const { toolApprovalRegistry } = await import('@main/ai/toolApproval/ToolApprovalRegistry')
+    try {
+      await expect(
+        approveLocalLeasedMcpTool(
+          's-disp',
+          {
+            kind: 'external',
+            serverId: 'srv-1',
+            serverName: 'GitHub Prod',
+            wireServerName: 'ext_github_prod',
+            resolvePolicyTool: () => ({ id: 't-1', name: 'create_pull_request_long' })
+          },
+          'create_pull_request_long',
+          { title: 'PR' },
+          new AbortController().signal,
+          {
+            headless: false,
+            mode: () => 'default',
+            interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+            disabled: () => [],
+            displayInfo: {
+              serverName: 'GitHub Prod',
+              toolName: 'create_pull_request_long',
+              displayName: 'GitHub Prod: Create PR'
+            },
+            emit: (req) => {
+              emitted.push({ toolName: req.toolName, providerMetadata: req.providerMetadata })
+              toolApprovalRegistry.dispatch(req.approvalId, { approved: false, reason: 'declined' })
+            }
+          }
+        )
+      ).rejects.toThrow('declined')
+
+      expect(emitted).toHaveLength(1)
+      expect(emitted[0].toolName).toBe('mcp__GitHub Prod__create_pull_request_long')
+      expect(emitted[0].providerMetadata).toMatchObject({
+        cherry: { transport: 'local-mcp-approval', displayName: 'GitHub Prod: Create PR' }
+      })
+    } finally {
+      accessSpy.mockRestore()
+    }
+  })
+
+  it('ignores stale RemoteMcpSkillsProvider probe writes after resource change or dispose and avoids bindHosted in hasPotentialTools', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+    const hostedMountModule = await import('@main/ai/mcp/hostedMount')
+    const bindSpy = vi.spyOn(hostedMountModule, 'bindHostedMount')
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(
+        makeAgent({ id: 'agent-stale', mcps: ['ext-hosted', 'ext-plain'], configuration: { local_profile: true } })
+      )
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'ext-hosted') {
+        return {
+          id: 'ext-hosted',
+          name: 'Hosted Server',
+          isActive: true,
+          type: 'streamableHttp',
+          hostId: 'host-1',
+          baseUrl: 'http://127.0.0.1:9998/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      if (entry === 'ext-plain') {
+        return {
+          id: 'ext-plain',
+          name: 'Plain Server',
+          isActive: true,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9999/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    let resolveFirstProbe!: (skills: Array<{ serverId: string; uri: string }>) => void
+    const firstProbePromise = new Promise<Array<{ serverId: string; uri: string }>>((resolve) => {
+      resolveFirstProbe = resolve
+    })
+    let resourceChangedListener: ((event: { serverId: string; kind: string }) => void) | undefined
+    let plainProbeCount = 0
+    const listSkills = vi.fn().mockImplementation((serverId: string) => {
+      if (serverId === 'ext-plain') {
+        plainProbeCount += 1
+        return plainProbeCount === 1 ? firstProbePromise : Promise.resolve([])
+      }
+      return Promise.resolve([])
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      onCatalogChanged: (listener: (event: { serverId: string; kind: string }) => void) => {
+        resourceChangedListener = listener
+        return { dispose: () => {} }
+      }
+    })
+
+    const provider = new RemoteMcpSkillsProvider({ sessionId: 's-stale', agentId: 'agent-stale' })
+    const unsubscribe = provider.subscribeChanges(() => {})
+    try {
+      expect(provider.hasPotentialTools()).toBe(true)
+      expect(bindSpy).not.toHaveBeenCalled()
+
+      const evalCtx = { sessionId: 's-stale', agentId: 'agent-stale', headless: false, disabledTools: [] }
+      const firstList = provider.listTools(evalCtx)
+      // Invalidate while probe is still in flight.
+      resourceChangedListener?.({ serverId: 'ext-plain', kind: 'resources' })
+      resolveFirstProbe([{ serverId: 'ext-plain', uri: 'skill://stale/SKILL.md' }])
+      expect(await firstList).toEqual([])
+      // Subsequent listTools must NOT reuse the stale true result from before invalidation.
+      expect(await provider.listTools(evalCtx)).toEqual([])
+      expect(plainProbeCount).toBe(2)
+    } finally {
+      unsubscribe()
+      await provider.dispose()
+      bindSpy.mockRestore()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
+  it('passes timeoutOverride to McpRuntimeService.callTool so GatewayCallWaitTimer owns idle timeout', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { ExternalMcpProvider } = await import('../providers/ExternalMcpProvider')
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(makeAgent({ id: 'agent-timeout', mcps: ['srv-to'], configuration: { local_profile: true } }))
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockReturnValue({
+      id: 'srv-to',
+      name: 'Slow Server',
+      isActive: true,
+      timeout: 5,
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1:9997/mcp'
+    })
+    const callToolMock = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      callTool: callToolMock
+    })
+
+    const provider = new ExternalMcpProvider({ sessionId: 's-to', agentId: 'agent-timeout' })
+    try {
+      await provider.callTool(
+        {
+          canonicalKey: 'ext:srv-to/slow',
+          wirePrefix: 'ext_slow_server',
+          rawToolName: 'slow',
+          target: {
+            kind: 'external',
+            serverId: 'srv-to',
+            serverName: 'Slow Server',
+            wireServerName: 'ext_slow_server',
+            resolvePolicyTool: (name) => ({ name })
+          },
+          tool: { name: 'slow', inputSchema: { type: 'object', properties: {} } },
+          providerId: 'external-mcps'
+        },
+        {},
+        {
+          sessionId: 's-to',
+          agentId: 'agent-timeout',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default'
+        }
+      )
+      expect(callToolMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          serverId: 'srv-to',
+          name: 'slow',
+          timeoutOverride: {
+            timeoutMs: 600_000,
+            resetTimeoutOnProgress: true,
+            maxTotalTimeoutMs: 600_000
+          }
+        })
+      )
+    } finally {
+      provider.dispose()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
 })

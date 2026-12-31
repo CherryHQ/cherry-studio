@@ -20,11 +20,11 @@
 - **Base 本地单例（Base Local Singleton）**：按预设或自定义 ACP 后端自动创建的本地智能体（`type === 'local'`、`configuration?.local_profile !== true`），预设运行时使用确定性 UUIDv5 ID，自定义 ACP 运行时使用独立 UUIDv4 智能体 ID 并通过 `agent_provider_binding` 关联其 `agent_provider`，保留 `LocalAgentIcon` 图标身份与所属 `agent_provider` 生命周期。
 - **自定义本地配置（Custom Local Profile）**：用户创建的本地智能体（`type === 'local'`、不可变的 `configuration.local_profile: true`），拥有独立 UUIDv4 ID、数据目录（`Data/Agents/<agentId>/memory`）、自定义头像，以及指向 Base 运行时 `agent_provider` 的 N:1 `agent_provider_binding`。
 - **内置会话 MCP 网关（Internal Session MCP Gateway）**：托管在 `ApiGatewayService (surface: 'internal')` 上的单一有状态 Streamable HTTP MCP 端点（`/v1/internal/mcp/:leaseId`），使用内存态 `mcp-session` 作用域令牌鉴权，每个会话最多暴露一个名为 `cherry_studio`（ACP `unique-session-mcp` 共享模式下带 `cherry_studio_<shortHex>` 后缀）的 MCP 服务器。
-- **能力提供方（`SessionMcpCapabilityProvider`）**：`SessionMcpGateway` 内部的可组合能力模块，包含 5 个标准实现：`BuiltinDomainProvider`、`AutomationProvider`、`RedactionProvider`、`ExternalMcpProvider`、`SkillsProvider`。
+- **能力提供方（`SessionMcpCapabilityProvider`）**：`SessionMcpGateway` 内部的可组合能力模块，包含 6 个标准实现：`BuiltinDomainProvider`、`AutomationProvider`、`RedactionProvider`、`ExternalMcpProvider`、`RemoteMcpSkillsProvider`、`SkillsProvider`。
 - **拆分签名**：
   - `launchProfileSignature`：需要重启 CLI 进程的字段（`env_vars`、`instructions`、`language`、`memoryOverride`）。
   - `gatewayCapabilitySignature`：支持在线 MCP 刷新的持久化知识库/MCP 字段（`agent.knowledgeBaseIds`、活跃 `mcps`）。
-  - `skillSignature`：已启用 Skill ID（`mcp-gateway` 运行时仅在已挂载技能桥接（`hasSkillBridge`）且存在活跃网关 SSE 订阅者时通过动态 `SkillsProvider` 与 `notifications/tools/list_changed` 热刷新；首次挂载技能（`0 -> >=1`）、无 SSE 订阅者或 `native-plugin` 运行时如 Claude Code `--plugin-dir` 均返回 `'rebuild'`）。`SOUL.md`、`USER.md`、`memory/FACT.md`、`disabledTools` 与临时回合级 KB 选择均不进入三类重启签名，但当临时回合级 KB 选择需要为无网关连接获取网关，或在无活跃 SSE 时首次暴露尚未声明的 `kb_*` 工具时，仍会返回 `'rebuild'`。
+  - `skillSignature`：已启用 Skill ID（`mcp-gateway` 运行时在 `hasSkillBridge` 启用且存在活跃网关 SSE 订阅者时通过动态 `SkillsProvider` 与 `notifications/tools/list_changed` 热刷新，并通过持久化的 `injectedSkillsHash` 按回合注入 `<attached_skills>` 而非写入 `systemPrompt`；无 SSE 订阅者或 `native-plugin` 运行时如 Claude Code `--plugin-dir` 返回 `'rebuild'`）。`SOUL.md`、`USER.md`、`memory/FACT.md`、`disabledTools` 与临时回合级 KB 选择均不进入三类重启签名，但当临时回合级 KB 选择需要为无网关连接获取网关，或在无活跃 SSE 时首次暴露尚未声明的 `kb_*` 工具时，仍会返回 `'rebuild'`。
 
 ## 归属与边界
 
@@ -42,7 +42,7 @@
 - **独占网关命名空间**：每个会话最多注入一个 Cherry MCP 服务器（`cherry_studio` 或 `cherry_studio_<shortHex>`），无活跃能力时不注入任何 MCP 服务器。
 - **严格作用域隔离**：`/v1/internal/mcp/:leaseId` 不会出现在 `surface === 'public'` 或 OpenAPI 文档中；模型令牌与无作用域内部密钥返回 `403`；`mcp-session` 令牌仅能访问其精确匹配的 `leaseId` 路径上的 `POST`/`GET`/`DELETE`。
 - **零裸前缀审批绕过**：ACP 自动委派（`isCherryGatewayWireTool`）仅在 `capabilityHost.hasGateway` 为真、工具类型为 `other`，且归一化工具名严格匹配当前会话 `gatewayWireServerName` 的 `mcp__<wire>__`、`mcp_<wire>.` 或 `<wire>:` 前缀时生效。
-- **单门禁审批**：Codex 从活跃网关租约读取 `approvedTools`，使每次工具调用仅经过 Cherry 的 `approveLocalLeasedMcpTool` 门禁一次。
+- **单门禁审批**：Codex 从活跃网关租约读取 `approvedTools`，使每次工具调用仅经过 Cherry 的 `approveLocalLeasedMcpTool` 门禁一次，并在平铺模式下 SSE 热刷新引入启动时未放行的新工具时触发 `'rebuild'`。
 - **线路工具名预算**：网关暴露的 `wireName` 默认不超过 44 字符（`mcp__cherry_studio__` + 44 ≤ 64），在 ACP `unique-session-mcp` 后缀更长时自动收紧预算（确保 `mcp__<wireServerName>__<wireName>` ≤ 64），通过确定性无冲突 SHA-256 截断与 O(1) 反向查询保留原始显示元数据。
 - **Base 单例克制（D1）**：空白 Base 本地单例默认获得 0 个内置域（仅在绑定/选中时挂载 `knowledge`）与 0 个默认全局技能；自定义本地配置默认仅获得不与原生 CLI 重叠的 Cherry 域（`workspace` 记忆/Cherry 子集、`schedules`、非 headless 的 `gen-ui`）及显式启用的能力。
 - **不可变配置标记**：`configuration.local_profile: true` 创建后不可切换，且自定义配置写入不能修改共享的 `agent_provider` 启动配置或凭据。

@@ -1068,7 +1068,7 @@ export class AcpConnection extends LocalConnection {
       !preset?.acquireGateway &&
       !this.launchBypass
     const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
-    this.capabilityHost.configureSkills(options?.attachedSkills, Boolean(options?.useSkillBridge))
+    this.configureSkillsWithPersistence(options?.attachedSkills, Boolean(options?.useSkillBridge))
     const plannedWireServerName =
       canShare && !resumeNeedsFreshProcess && sharing === 'unique-session-mcp'
         ? `${CHERRY_GATEWAY_SERVER_NAME}_${randomUUID().replaceAll('-', '').slice(0, 8)}`
@@ -3250,7 +3250,11 @@ export class AcpConnection extends LocalConnection {
     const wireName = normalizeGatewayWireToolName(resolveAcpToolName(tool), this.gatewayWireServerName)
     const specialized =
       this.harness?.projectToolCall?.(tool, output) ??
-      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+      (wireName
+        ? projectBuiltinToolCall(wireName, tool.rawInput, output, {
+            resolveGatewayToolDisplayInfo: (w) => this.capabilityHost.lease?.resolveToolDisplayInfo(w)
+          })
+        : undefined)
     const rawProjected = projectAcpToolCall(tool, output, specialized)
     const projected: CanonicalToolCall = {
       ...rawProjected,
@@ -3431,14 +3435,18 @@ export class AcpConnection extends LocalConnection {
       this.userPrompt(input),
       this.capabilityHost.prepareTurnIdentityUpdate()
     ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
     const fallbackBlock = this.capabilityHost.fallbackPrompt.peekBlock()
-    const prefixBlocks = [fallbackBlock, identityUpdate?.block]
+    const prefixBlocks = [fallbackBlock, identityUpdate?.block, skillsUpdate?.block]
       .filter((text): text is string => Boolean(text))
       .map((text) => ({ type: 'text' as const, text }))
     const content = prefixBlocks.length > 0 ? [...prefixBlocks, ...prompt] : prompt
     await this.runPrompt({ inputId: runtimeId(input.message.id), content }, input, {
       carriedFallbackPrompt: Boolean(fallbackBlock),
-      commitIdentity: identityUpdate?.commit
+      commitIdentity: () => {
+        identityUpdate?.commit()
+        skillsUpdate?.commit()
+      }
     })
   }
 

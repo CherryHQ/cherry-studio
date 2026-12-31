@@ -9,6 +9,7 @@ import { isAgentMcpToolDisabled, buildRawMcpToolName } from '@shared/ai/tools/ch
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayInstructionSection,
   GatewayToolDescriptor,
   SessionMcpCapabilityProvider
 } from '../types'
@@ -102,6 +103,18 @@ export class SkillsProvider implements SessionMcpCapabilityProvider {
       }))
   }
 
+  getInstructions(): readonly GatewayInstructionSection[] | undefined {
+    if (!this.hasPotentialTools()) return undefined
+    const skills = this.input.getSkills()
+    if (skills.length === 0) return undefined
+    return [
+      {
+        label: 'skills',
+        text: `Attached Cherry Studio skills (${skills.map((s) => s.folderName).join(', ')}). Use skills__list_skills, skills__read_skill, and skills__read_skill_file to inspect them on demand.`
+      }
+    ]
+  }
+
   async callTool(
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
@@ -111,7 +124,9 @@ export class SkillsProvider implements SessionMcpCapabilityProvider {
     if (!this.connection) {
       return { isError: true, content: [{ type: 'text', text: 'Skills bridge is unavailable' }] }
     }
-    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal)
+    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal, {
+      onProgress: ctx.onProgress
+    })
   }
 
   async dispose(): Promise<void> {

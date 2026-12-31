@@ -1516,4 +1516,133 @@ describe('CodexSessionHost loopback proxy protection', () => {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('rebuilds in flat mode only when SSE hot-reload introduces a tool outside approvedTools', async () => {
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentService } = await import('@data/services/AgentService')
+    const { agentProviderService } = await import('@data/services/AgentProviderService')
+    const { agentSessionService } = await import('@data/services/AgentSessionService')
+
+    let liveApproved = ['knowledge__kb_search']
+    const mockLease = {
+      serverName: 'cherry_studio' as const,
+      leaseId: 'lease-drift',
+      url: 'http://127.0.0.1:43123/v1/internal/mcp/lease-drift',
+      token: 'tok-drift',
+      headers: { Authorization: 'Bearer tok-drift' },
+      listApprovedToolNames: async () => liveApproved,
+      resolveToolDisplayInfo: () => undefined,
+      hasActiveSseSubscriber: () => true,
+      notifyToolsChanged: async () => {},
+      updateSelectedKnowledgeBaseIds: async () => {},
+      dispose: async () => {}
+    }
+    MockApplicationUtils.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async () => mockLease)
+    })
+    const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
+      id: 'a1',
+      type: 'local',
+      mcps: [],
+      knowledgeBaseIds: ['kb-1'],
+      disabledTools: [],
+      configuration: {}
+    } as unknown as ReturnType<typeof agentService.getAgent>)
+    const getBindingSpy = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      enabled: true,
+      providerId: 'local-backend',
+      browserControl: 'disabled',
+      env: {},
+      encryptedEnv: null
+    } as ReturnType<typeof agentProviderService.getBinding>)
+    const getLocalModelSpy = vi.spyOn(agentSessionService, 'getLocalModel').mockReturnValue(undefined)
+
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: {},
+      hasExplicitOpenAiEnvOverride: false
+    })
+    vi.spyOn(CodexSession, 'launch').mockResolvedValue({
+      id: 'thread-drift',
+      info: {
+        mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+        models: [],
+        commands: [],
+        supportsImages: false,
+        images: false,
+        supportsEffort: false
+      },
+      send: async () => {},
+      interrupt: async () => {},
+      close: async () => {}
+    } as unknown as CodexSession)
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const host = new CodexSessionHost('s-drift', 'a1', launch.config, launch.target, false, {
+      knowledgeBaseIds: ['kb-1']
+    })
+    try {
+      await host.start('/repo')
+
+      // Removing a tool keeps the session current (no rebuild).
+      liveApproved = []
+      expect(await host.reconcile({ headless: false, knowledgeBaseIds: [] })).toBe('current')
+
+      // Introducing a tool not present in the startup approvedTools snapshot forces rebuild in flat mode.
+      liveApproved = ['knowledge__kb_search', 'ext_github__list_issues']
+      expect(await host.reconcile({ headless: false, knowledgeBaseIds: ['kb-2'] })).toBe('rebuild')
+    } finally {
+      await host.close()
+      getAgentSpy.mockRestore()
+      getBindingSpy.mockRestore()
+      getLocalModelSpy.mockRestore()
+    }
+  })
+
+  it('resets startedFreshThread and injectedSkillsHash when thread reverts with an unknown turnId and no identity hash', async () => {
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const host = new CodexSessionHost('s-skills-revert', 'a1', launch.config, launch.target, false)
+    const internal = host as unknown as {
+      startedFreshThread: boolean
+      context?: { id: string; runtimeMeta?: { injectedIdentityHash?: string; injectedSkillsHash?: string } }
+      capabilityHost: {
+        syncSkillsState(hash: string | undefined): void
+        readonly currentDeliveredSkillsHash: string | undefined
+      }
+      skillsTurns: Array<{ turnId: string; hash: string }>
+      handleThreadReverted(beforeTurnId?: string): void
+    }
+    try {
+      internal.startedFreshThread = true
+      internal.context = { id: 'ctx-1', runtimeMeta: { injectedSkillsHash: 'hash-2' } }
+      internal.capabilityHost.syncSkillsState('hash-2')
+      internal.skillsTurns.push({ turnId: 't1', hash: 'hash-1' }, { turnId: 't2', hash: 'hash-2' })
+
+      // Known turnId reverts back to the surviving turn's hash and preserves startedFreshThread.
+      internal.handleThreadReverted('t2')
+      expect(internal.capabilityHost.currentDeliveredSkillsHash).toBe('hash-1')
+      expect(internal.startedFreshThread).toBe(true)
+
+      // Unknown turnId clears history, sets resync sentinel, and clears startedFreshThread.
+      internal.handleThreadReverted('missing-turn')
+      expect(internal.skillsTurns).toEqual([])
+      expect(internal.startedFreshThread).toBe(false)
+      expect(internal.capabilityHost.currentDeliveredSkillsHash).toBe('__resync__')
+    } finally {
+      await host.close()
+    }
+  })
 })
