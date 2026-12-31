@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-plugin-market-redesign.md
-2026-12-31-plugin-market-redesign.md: 17f7ed41cdc52712f131a023ef557c043ceb214d
-2026-12-31-plugin-market-redesign.zh.md: 832db302798d2206ea0faf813c2f5e84e5fda764
+2026-12-31-plugin-market-redesign.md: ab0e6c833db72367781d592a01a91e42d3389a35
+2026-12-31-plugin-market-redesign.zh.md: 72a251abfa25a60dc4c2287259055fcee8bf6689
