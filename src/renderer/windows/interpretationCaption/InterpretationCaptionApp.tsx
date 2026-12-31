@@ -7,10 +7,12 @@ import { useCustomCss } from '@renderer/hooks/useCustomCss'
 import { useLanguageSync } from '@renderer/hooks/useLanguageSync'
 
 import CaptionWindow from './CaptionWindow'
+import { useInterpretationCapture } from './microphone/useInterpretationCapture'
 
 function InterpretationCaptionRuntime(): null {
   useLanguageSync()
   useCustomCss()
+  useInterpretationCapture()
   return null
 }
 

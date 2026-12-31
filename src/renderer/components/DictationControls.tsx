@@ -19,6 +19,7 @@ const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'microphone_unreadable'
 ])
 const ERROR_KEYS: Partial<Record<DictationErrorCategory, string>> = {
+  busy: 'settings.voice.status.busy',
   no_speech: 'settings.voice.status.no_speech',
   microphone_unavailable: 'settings.voice.status.microphone_unavailable',
   microphone_unreadable: 'settings.voice.status.microphone_unreadable',

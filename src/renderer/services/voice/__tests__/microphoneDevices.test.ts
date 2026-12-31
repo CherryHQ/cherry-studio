@@ -1,10 +1,38 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { enumerateMicrophones, microphoneErrorReason, subscribeMicrophoneChanges } from '../microphoneDevices'
+import {
+  enumerateMicrophones,
+  getSystemDefaultMicrophone,
+  microphoneErrorReason,
+  subscribeMicrophoneChanges
+} from '../microphoneDevices'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('microphone device discovery', () => {
+  it('resolves the system default microphone from its groupId, fallback label, or first input', async () => {
+    const enumerateDevices = vi.fn(async () => [
+      { kind: 'audioinput', deviceId: 'default', groupId: 'g-usb', label: 'Default - USB Mic' },
+      { kind: 'audioinput', deviceId: 'communications', groupId: 'g-usb', label: 'Comms - USB Mic' },
+      { kind: 'audioinput', deviceId: 'usb', groupId: 'g-usb', label: 'USB Mic' },
+      { kind: 'audiooutput', deviceId: 'speaker', groupId: 'g-spk', label: 'Speaker' }
+    ])
+    vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices } })
+    expect(await getSystemDefaultMicrophone()).toEqual({ deviceId: 'usb', label: 'USB Mic' })
+
+    enumerateDevices.mockResolvedValueOnce([
+      { kind: 'audioinput', deviceId: 'default', groupId: '', label: 'System Default' }
+    ])
+    expect(await getSystemDefaultMicrophone()).toEqual({ deviceId: 'default', label: 'System Default' })
+
+    enumerateDevices.mockResolvedValueOnce([
+      { kind: 'audioinput', deviceId: 'builtin', groupId: 'g1', label: 'Built-in Mic' }
+    ])
+    expect(await getSystemDefaultMicrophone()).toEqual({ deviceId: 'builtin', label: 'Built-in Mic' })
+
+    enumerateDevices.mockResolvedValueOnce([])
+    expect(await getSystemDefaultMicrophone()).toBeNull()
+  })
   it('enumerates audio inputs without opening a stream or duplicating system default', async () => {
     const devices = Object.assign(new EventTarget(), {
       enumerateDevices: async () => [

@@ -14,14 +14,22 @@ interface CaptionEndCardProps {
   /** Why the session failed, or why another one could not start. */
   readonly problem?: InterpretationErrorReason
   readonly onRestart: () => void
+  readonly onOpenMicrophoneSettings?: () => void
   readonly onClose: () => void
 }
 
 /** Takes the place of the captions once the session has ended. */
-export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRestart, onClose }) => {
+export const CaptionEndCard: FC<CaptionEndCardProps> = ({
+  session,
+  problem,
+  onRestart,
+  onOpenMicrophoneSettings,
+  onClose
+}) => {
   const { t } = useTranslation()
   const Icon = problem ? TriangleAlert : CircleCheck
   const failed = session.state.phase === 'failed'
+  const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border bg-popover p-3 text-foreground">
@@ -39,7 +47,12 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRe
               })}
         </p>
       </div>
-      <Button size="sm" onClick={onRestart}>
+      {needsPermission && (
+        <Button size="sm" onClick={onOpenMicrophoneSettings}>
+          {t('interpretation.caption.action.open_microphone_settings')}
+        </Button>
+      )}
+      <Button size="sm" variant={needsPermission ? 'outline' : 'default'} onClick={onRestart}>
         {t('interpretation.caption.action.restart')}
       </Button>
       <Button size="sm" variant="outline" onClick={onClose}>
