@@ -772,7 +772,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             // With an API-key pool the resumed request is pinned to the key that produced the visible text:
             // it never goes back through the pool, so a 401/429 on the continuation surfaces the interruption
             // instead of handing that key's output to the next key, which may belong to another project.
-            const activeModel = () => (budget.credential ?? activeCredential)?.fallback.model ?? base
+            // Only this operation's own credential may serve its continuation: the wrapper-wide
+            // `activeCredential` moves under concurrent calls, so consulting it would carry one
+            // operation's partial answer onto another operation's key.
+            const activeModel = () => budget.credential?.fallback.model ?? base
             const resumeModel: LanguageModelV3 | undefined =
               apiKeyFallbacks.length > 0
                 ? {
