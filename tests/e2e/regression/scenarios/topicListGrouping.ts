@@ -2,9 +2,9 @@ import { writeFile } from 'node:fs/promises'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 
-import { AssistantSchema } from '@shared/data/types/assistant'
+import { AgentEntitySchema } from '@shared/data/api/schemas/agents'
+import { AgentSessionEntitySchema } from '@shared/data/api/schemas/agentSessions'
 import { createUniqueModelId } from '@shared/data/types/model'
-import { TopicSchema } from '@shared/data/types/topic'
 import type { IpcResult } from '@shared/ipc/errors/IpcError'
 
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
@@ -127,7 +127,7 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
   let failure: unknown
   const cleanupErrors: unknown[] = []
 
-  const chat = () => page.locator('[data-ui~="chat.view"]:visible').first()
+  const chat = () => page.locator('[data-ui~="agent.view"]:visible').first()
   const scroller = () => chat().locator('[data-ui~="chat.topic-list"]:visible [role="listbox"]').first()
   const groupHeader = (label: string) =>
     chat()
@@ -229,40 +229,40 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     )
     expect(models.status).toBe(201)
     const assistant = await page.evaluate(
-      ({ name, modelId }) =>
+      ({ name, model }) =>
         window.api.dataApi.request({
           id: 'mp45-assistant',
           method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
+          path: '/agents',
+          body: { name, model }
         }),
-      { name: assistantName, modelId: createUniqueModelId(providerId, server.modelId) }
+      { name: assistantName, model: createUniqueModelId(providerId, server.modelId) }
     )
     expect(assistant.status).toBe(201)
-    assistantId = AssistantSchema.parse(assistant.data).id
+    assistantId = AgentEntitySchema.parse(assistant.data).id
 
-    // Seed history outside today's chats, plus an unlinked topic for assistant grouping.
+    // Seed history outside today's chats, plus an unlinked session for agent grouping.
     const seeds = [
-      { name: unlinkedName, assistantId: undefined, at: new Date() },
-      { name: yesterdayName, assistantId, at: daysAgoAtNoon(1) },
-      { name: earlierName, assistantId, at: daysAgoAtNoon(30) }
+      { name: unlinkedName, agentId: undefined, at: new Date() },
+      { name: yesterdayName, agentId: assistantId, at: daysAgoAtNoon(1) },
+      { name: earlierName, agentId: assistantId, at: daysAgoAtNoon(30) }
     ]
     for (const seed of seeds) {
       const response = await page.evaluate(
-        ({ name, assistantId, at }) =>
+        ({ name, agentId, at }) =>
           window.api.dataApi.request({
             id: 'mp45-seed',
             method: 'POST',
-            path: '/topics',
-            body: { name, assistantId, createdAt: at, lastActivityAt: at }
+            path: '/agent-sessions',
+            body: { name, agentId, createdAt: at, lastActivityAt: at }
           }),
-        { name: seed.name, assistantId: seed.assistantId, at: seed.at.toISOString() }
+        { name: seed.name, agentId: seed.agentId, at: seed.at.toISOString() }
       )
       expect(response.status, `${seed.name} must be created`).toBe(201)
-      const topic = TopicSchema.parse(response.data)
-      expect(topic.assistantId, `${seed.name} keeps its assistant link`).toBe(seed.assistantId)
-      expect(topic.lastActivityAt, `${seed.name} keeps its activity date`).toBe(seed.at.toISOString())
-      if (seed.name === unlinkedName) unlinkedTopicId = topic.id
+      const session = AgentSessionEntitySchema.parse(response.data)
+      expect(session.agentId, `${seed.name} keeps its agent link`).toBe(seed.agentId ?? null)
+      expect(session.lastActivityAt, `${seed.name} keeps its activity date`).toBe(seed.at.toISOString())
+      if (seed.name === unlinkedName) unlinkedTopicId = session.id
     }
 
     await page.reload()
@@ -272,18 +272,18 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
     await expandGroup(assistantName)
     const latestTopic = async () => {
       const response = await page.evaluate(
-        (assistantId) =>
+        (agentId) =>
           window.api.dataApi.request({
             id: 'mp45-latest',
             method: 'GET',
-            path: '/topics/latest',
-            params: { assistantId }
+            path: '/agent-sessions/latest',
+            params: { agentId }
           }),
         assistantId
       )
       expect(response.status).toBe(200)
-      const topic = (response.data as { topic?: unknown } | undefined)?.topic
-      return topic ? TopicSchema.parse(topic) : undefined
+      const session = (response.data as { session?: unknown } | undefined)?.session
+      return session ? AgentSessionEntitySchema.parse(session) : undefined
     }
     for (const turn of turns) {
       const previous = await latestTopic()
@@ -322,13 +322,14 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
       await expect(row).toBeVisible()
     }
     const sent = await page.evaluate(
-      (query) => window.api.dataApi.request({ id: 'mp45-sent', method: 'GET', path: '/topics', params: { q: query } }),
+      (query) =>
+        window.api.dataApi.request({ id: 'mp45-sent', method: 'GET', path: '/agent-sessions', params: { q: query } }),
       app.caseId
     )
     expect(sent.status).toBe(200)
-    const storedByChat = (sent.data as { items: unknown[] }).items.map((item) => TopicSchema.parse(item))
+    const storedByChat = (sent.data as { items: unknown[] }).items.map((item) => AgentSessionEntitySchema.parse(item))
     for (const turn of turns) {
-      expect(storedByChat.find(({ name }) => name === turn.prompt)?.assistantId, turn.prompt).toBe(assistantId)
+      expect(storedByChat.find(({ name }) => name === turn.prompt)?.agentId, turn.prompt).toBe(assistantId)
     }
     const caseTopics = ownedNames.map((name) => {
       const topic = storedByChat.find((topic) => topic.name === name)
@@ -483,25 +484,25 @@ export async function topicListGrouping(app: RegressionApp, page: Page, testInfo
             'chat.topics.sort': preferences.topicSort
           })
           if (unlinkedTopicId) {
-            const deleted = (await window.api.ipcApi.request('trash.topic.delete_permanently', {
-              topicIds: [unlinkedTopicId]
+            const deleted = (await window.api.ipcApi.request('trash.agent_session.delete_permanently', {
+              sessionIds: [unlinkedTopicId]
             })) as IpcResult<{ deletedCount: number }>
             if (!deleted.ok) {
               const purge = await window.api.dataApi.request({
                 id: 'mp45-unlinked-purge',
                 method: 'DELETE',
-                path: `/topics/${unlinkedTopicId}`,
+                path: `/agent-sessions/${unlinkedTopicId}`,
                 params: { permanent: true }
               })
-              if (purge.status !== 204 && purge.status !== 404) throw new Error('cleanup left the unlinked topic')
+              if (purge.status !== 204 && purge.status !== 404) throw new Error('cleanup left the unlinked session')
             }
           }
           if (assistantId) {
-            const removed = (await window.api.ipcApi.request('trash.assistant.delete_permanently', {
-              assistantId,
-              deleteTopics: true
+            const removed = (await window.api.ipcApi.request('trash.agent.delete_permanently', {
+              agentId: assistantId,
+              deleteSessions: true
             })) as IpcResult<{ deleted: boolean }>
-            if (!removed.ok || !removed.data.deleted) throw new Error('cleanup left the case assistant in the trash')
+            if (!removed.ok || !removed.data.deleted) throw new Error('cleanup left the case agent in the trash')
           }
           await window.api.dataApi.request({
             id: `${providerId}-delete`,

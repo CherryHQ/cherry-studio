@@ -217,7 +217,7 @@ test('shows the provider fallback notice after a real search dispatch', async ({
     if ((await completedTrigger.getAttribute('aria-expanded')) !== 'true') {
       await completedTrigger.click()
     }
-    const toolHistory = chatView.getByTestId('tool-history-content')
+    const toolHistory = workView.getByTestId('tool-history-content')
     const searchTrigger = toolHistory.getByRole('button', { name: `${query} 1 search result(s)`, exact: true })
     await expect(searchTrigger).toBeVisible({ timeout: 60_000 })
     if ((await searchTrigger.getAttribute('aria-expanded')) !== 'true') {

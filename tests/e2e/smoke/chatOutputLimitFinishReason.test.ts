@@ -3,8 +3,8 @@ import { createServer } from 'node:http'
 import path from 'node:path'
 
 import enUS from '../../../src/renderer/i18n/locales/en-us.json'
+import type { AgentSessionMessageEntity } from '../../../src/shared/data/api/schemas/agentSessionMessages'
 import type { UnifiedPreferenceType } from '../../../src/shared/data/preference/preferenceTypes'
-import type { Message } from '../../../src/shared/data/types/message'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
@@ -133,7 +133,7 @@ test('chat retains partial output and reports a length limit while stop succeeds
       .filter({ visible: true })
       .first()
     const privacy = page.getByRole('button', { name: /accept and continue|同意并继续/i })
-    const chatView = page.locator('[data-ui~="chat.view"]:visible')
+    const chatView = page.locator('[data-ui~="agent.view"]:visible')
     let lastOnboardingControl = 'none observed'
     for (let step = 0; step < 6; step++) {
       if (await chatView.isVisible()) break
@@ -158,7 +158,7 @@ test('chat retains partial output and reports a length limit while stop succeeds
       )
     }
     const ensureChatView = async () => {
-      const view = page.locator('[data-ui~="chat.view"]:visible')
+      const view = page.locator('[data-ui~="agent.view"]:visible')
       const chat = page.getByRole('button', { name: 'Chat', exact: true }).first()
       await expect(chat.or(privacy).filter({ visible: true }).first()).toBeVisible()
       if (await privacy.isVisible()) {
@@ -205,14 +205,14 @@ test('chat retains partial output and reports a length limit while stop succeeds
     )
     expect.soft(statuses).toEqual([201, 200, 201])
     const created = await page.evaluate(
-      ({ name, modelId }) =>
+      ({ name, model }) =>
         window.api.dataApi.request({
           id: name,
           method: 'POST',
-          path: '/assistants',
-          body: { name, modelId }
+          path: '/agents',
+          body: { name, model }
         }),
-      { name, modelId: createUniqueModelId(providerId, 'mock-chat') }
+      { name, model: createUniqueModelId(providerId, 'mock-chat') }
     )
     expect.soft(created.status).toBe(201)
     await page.reload()
@@ -250,9 +250,9 @@ test('chat retains partial output and reports a length limit while stop succeeds
           const response = await window.api.dataApi.request({
             id: `read-${id}`,
             method: 'GET',
-            path: `/messages/${id}`
+            path: `/agent-session-messages/${id}`
           })
-          return response.data as Message | undefined
+          return response.data as AgentSessionMessageEntity | undefined
         }, messageId)
       // Capture even a missing or still-pending row before checking the outcome.
       const deadline = Date.now() + 10_000
