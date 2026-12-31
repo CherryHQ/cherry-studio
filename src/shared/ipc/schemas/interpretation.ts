@@ -65,7 +65,12 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.caption_window.move_by': defineRoute({
     input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
     output: z.void()
-  })
+  }),
+  /**
+   * Whether clicks go to the application behind the window. The page still hears where the pointer is, except on
+   * Linux: there the window could not be used any more.
+   */
+  'ai.interpretation.caption_window.pass_clicks': defineRoute({ input: z.boolean(), output: z.void() })
 }
 
 export type InterpretationEventSchemas = {

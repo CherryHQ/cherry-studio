@@ -26,5 +26,7 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.caption_window.drag': async (step, { senderId }) =>
     application.get('InterpretationCaptionWindowService').drag(senderId, step),
   'ai.interpretation.caption_window.move_by': async (offset, { senderId }) =>
-    application.get('InterpretationCaptionWindowService').moveBy(senderId, offset)
+    application.get('InterpretationCaptionWindowService').moveBy(senderId, offset),
+  'ai.interpretation.caption_window.pass_clicks': async (pass, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').passClicks(senderId, pass)
 }

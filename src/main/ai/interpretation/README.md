@@ -47,6 +47,12 @@ beside them (`caption_window.set_layout`). The answer, and the `caption_window.p
 which side that room is. Captions keep their place on the screen when the room grows, so ask for more before
 opening something in it. `captionWindowBounds.ts` holds the arithmetic.
 
+That room is mostly empty, so clicks go to the application behind wherever nothing is visible
+(`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
+element that only arranges others the `SEE_THROUGH` attribute, or it will swallow clicks without being seen. Linux
+does not report the pointer to a window that lets clicks through, so nothing passes there, and the window is only as
+wide as the transcript while that is open.
+
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
 `captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
 long, and `captionNotice.ts` what is said about the state.
