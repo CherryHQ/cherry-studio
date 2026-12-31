@@ -91,7 +91,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
       notifyOAuthSessionChanged(providerId)
       if (mountedRef.current) toast.success(t(keys.sign_in_success))
     },
-    [keys, refreshProviderData, t]
+    [keys, providerId, refreshProviderData, t]
   )
 
   const startSignIn = useCallback((): Promise<void> => {
