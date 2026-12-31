@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { getIconTileTone, IconTile } from '@renderer/components/extensions/ExtensionIcon'
 import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
 import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
@@ -64,10 +65,5 @@ export function MarketplaceSkillIcon({
       </Avatar>
     )
   }
-  return (
-    <div
-      className={`flex shrink-0 items-center justify-center border border-border-subtle bg-background text-muted-foreground ${boxClass}`}>
-      <Icon className={iconClass} strokeWidth={1.5} aria-hidden="true" />
-    </div>
-  )
+  return <IconTile icon={Icon} tone={getIconTileTone(skill.icon ?? skill.sourceUrl ?? '')} size={resolvedSize} />
 }

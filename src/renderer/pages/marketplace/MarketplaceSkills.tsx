@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2, Plus, Trash2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -89,6 +89,19 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
       name={name}
       description={description}
       icon={<MarketplaceSkillIcon skill={skill} />}
+      meta={
+        count > 0 && !complete ? (
+          t('marketplace.partial_install', {
+            installed: count,
+            total: skill.membersKnown ? skill.members.length : '—'
+          })
+        ) : skill.downloads ? (
+          <span className="inline-flex items-center gap-1" title={t('marketplace.downloads')}>
+            <Download className="size-3" aria-hidden />
+            {skill.downloads.toLocaleString(language)}
+          </span>
+        ) : undefined
+      }
       onOpen={(event) => onOpen(skill, event)}
       action={
         <>
@@ -122,16 +135,8 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
             </MarketplaceCardAction>
           ) : null}
         </>
-      }>
-      {count > 0 && !complete ? (
-        <span className="text-xs text-foreground-tertiary">
-          {t('marketplace.partial_install', {
-            installed: count,
-            total: skill.membersKnown ? skill.members.length : '—'
-          })}
-        </span>
-      ) : null}
-    </MarketplaceCard>
+      }
+    />
   )
 })
 
@@ -466,15 +471,13 @@ export function MarketplaceSkills({
           .map((pkg) => localizeMarketplaceText(pkg.name, i18n.language))
           .join(' · ')}
         icon={<MarketplaceSkillIcon skill={{ ...entry.packages[0], icon: null }} />}
-        action={<ChevronRight aria-hidden className="mr-1 size-4 text-muted-foreground" />}
+        meta={t('marketplace.included_skills', { total: entry.packages.length })}
+        action={<ChevronRight aria-hidden className="mr-2 size-4 text-muted-foreground" />}
         onOpen={(event) => {
           groupTrigger.current = event.currentTarget
           setGroupId(entry.id)
-        }}>
-        <span className="text-xs font-normal text-foreground-tertiary">
-          {t('marketplace.included_skills', { total: entry.packages.length })}
-        </span>
-      </MarketplaceCard>
+        }}
+      />
     )
   }
   const headerContent = (
@@ -540,7 +543,7 @@ export function MarketplaceSkills({
               </span>
             </MarketplaceDetailHeader>
             <MarketplaceDetailBody>
-              <div className="space-y-2">
+              <div>
                 {group.packages.map((pkg) => (
                   <div key={pkg.id}>{renderSkillItem(pkg)}</div>
                 ))}

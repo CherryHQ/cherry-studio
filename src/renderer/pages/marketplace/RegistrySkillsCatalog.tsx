@@ -63,6 +63,12 @@ const RegistrySkillCard = memo(function RegistrySkillCard({
       name={item.name}
       description={item.description || item.slug.slice(0, item.slug.lastIndexOf('/'))}
       icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.sourceUrl }} />}
+      meta={
+        <span className="inline-flex items-center gap-1">
+          <Download className="size-3" aria-hidden />
+          {item.downloads.toLocaleString(language)}
+        </span>
+      }
       onOpen={(event) => onOpen(item, event)}
       action={
         <MarketplaceCardAction
@@ -79,12 +85,8 @@ const RegistrySkillCard = memo(function RegistrySkillCard({
             <Plus className="size-4" />
           )}
         </MarketplaceCardAction>
-      }>
-      <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">
-        <Download className="size-3" />
-        {item.downloads.toLocaleString(language)}
-      </span>
-    </MarketplaceCard>
+      }
+    />
   )
 })
 
@@ -253,25 +255,24 @@ export function RegistrySkillsCatalog({
       'members' in item ? (
         <MarketplaceCard
           name={item.repository}
-          description={
-            <span className="block truncate">
-              {item.members
-                .slice(0, 3)
-                .map((m) => m.name)
-                .join(' · ')}
+          description={item.members
+            .slice(0, 3)
+            .map((m) => m.name)
+            .join(' · ')}
+          meta={
+            <span className="inline-flex items-center gap-1">
+              {t('marketplace.included_skills', { total: item.members.length })} ·{' '}
+              <Download className="size-3" aria-hidden />
+              {item.members.reduce((total, m) => total + m.downloads, 0).toLocaleString(i18n.language)}
             </span>
           }
           icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.members[0].sourceUrl }} />}
-          action={<ChevronRight aria-hidden className="mr-1 size-4 text-muted-foreground" />}
+          action={<ChevronRight aria-hidden className="mr-2 size-4 text-muted-foreground" />}
           onOpen={(event) => {
             trigger.current = event.currentTarget
             setOpened(item)
-          }}>
-          <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">
-            {t('marketplace.included_skills', { total: item.members.length })} · <Download className="size-3" />
-            {item.members.reduce((total, m) => total + m.downloads, 0).toLocaleString(i18n.language)}
-          </span>
-        </MarketplaceCard>
+          }}
+        />
       ) : (
         <RegistrySkillCard
           item={item}
@@ -303,10 +304,9 @@ export function RegistrySkillsCatalog({
   const rows = useVirtualizer({
     count: isVirtualized ? Math.ceil(displayItems.length / columns) : 0,
     getScrollElement: () => viewport,
-    estimateSize: () => 88,
+    estimateSize: () => 64,
     getItemKey: (index) => displayItems[index * columns].id,
     overscan: 5,
-    gap: 8,
     enabled: isVirtualized
   })
 
@@ -383,7 +383,7 @@ export function RegistrySkillsCatalog({
               key={row.key}
               ref={rows.measureElement}
               data-index={row.index}
-              className="absolute top-0 left-0 grid w-full gap-4"
+              className="absolute top-0 left-0 grid w-full gap-x-9"
               style={{
                 transform: 'translateY(' + row.start + 'px)',
                 gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))'

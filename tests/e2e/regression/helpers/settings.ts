@@ -9,22 +9,22 @@ export async function openUsage(page: Page): Promise<void> {
   else await openSettingsSection(page, 'Usage')
 }
 
-async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
+async function openExtensionSection(page: Page, section: 'Plugins' | 'Skills'): Promise<Locator> {
   await openMarketplace(page)
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
   const navigation = extensions.getByRole('complementary', { name: 'Extensions', exact: true })
   const myExtensionsItems = navigation.locator(
     ':text-is("My Extensions") ~ [data-slot="menu-item"]:not(:text-is("My Extensions") ~ [data-slot="menu-divider"] ~ *)'
   )
-  const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
-  await myExtensionsItems.and(navigation.getByRole('button', { name: buttonName })).click()
+  await myExtensionsItems.and(navigation.getByRole('button', { name: new RegExp(`^${section}\\s+\\d+$`) })).click()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
-  await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+  await expect(extensions.getByRole('button', { name: 'Custom', exact: true })).toBeVisible()
   return extensions
 }
 
+/** MCP servers are listed together with the installed plugins. */
 export async function openMcpServers(page: Page): Promise<Locator> {
-  return openExtensionSection(page, 'MCP')
+  return openExtensionSection(page, 'Plugins')
 }
 
 export async function openSkillsLibrary(page: Page): Promise<Locator> {

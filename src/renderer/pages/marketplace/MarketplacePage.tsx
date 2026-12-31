@@ -1,23 +1,23 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { Bot, Plug, RefreshCw, Settings2, ToolCase } from 'lucide-react'
+import { ChevronLeft, Compass } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, ScrollArea } from '@cherrystudio/ui'
+import { Button, DropdownMenuItem, DropdownMenuSeparator, ScrollArea, SegmentedControl } from '@cherrystudio/ui'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
+import { ExtensionsPageHeader } from '@renderer/components/extensions/ExtensionsPageHeader'
 import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
 import { SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useAgentCatalogPresets } from '@renderer/hooks/useAgentCatalogPresets'
 import { buildAssistantCatalogTabs, useAssistantCatalogPresets } from '@renderer/hooks/useAssistantCatalogPresets'
-import { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import type { MarketplaceResourceType, MarketplaceView } from '@renderer/types/marketplace'
 
+import { CreateAgentButton } from './CreateAgentButton'
 import { MarketplaceCategoryFilter, MarketplaceFilterBar } from './MarketplaceComponents'
 import { MARKETPLACE_CATEGORY_KEYS, MIN_SKILL_CATEGORY_SIZE, rankMarketplaceCategories } from './marketplaceLabels'
-import { MarketplaceMcp } from './MarketplaceMcp'
-import { MarketplacePlugins, useMarketplacePlugins } from './MarketplacePlugins'
+import { MarketplaceMcpSources } from './MarketplaceMcpSources'
+import { MarketplacePlugins } from './MarketplacePlugins'
 import { MarketplaceSkills } from './MarketplaceSkills'
 import { buildMarketplaceTemplates } from './marketplaceTemplateCatalog'
 import { MarketplaceTemplates } from './MarketplaceTemplates'
@@ -26,12 +26,28 @@ import { RegistrySkillsCatalog } from './RegistrySkillsCatalog'
 import { SkillSourceMenu } from './SkillSourceMenu'
 import { useMarketplace } from './useMarketplace'
 
-const RESOURCE_TYPES = [
-  { id: 'skill', label: 'marketplace.type.skill', icon: ToolCase },
-  { id: 'agent', label: 'marketplace.type.agent', icon: Bot },
-  { id: 'mcp', label: 'marketplace.type.mcp', icon: McpLogo },
-  { id: 'plugin', label: 'settings.plugins.title', icon: Plug }
-] as const
+type MarketplaceTab = Exclude<MarketplaceResourceType, 'mcp'>
+
+const TABS = [
+  {
+    id: 'plugin',
+    title: 'settings.plugins.title',
+    description: 'marketplace.tab_description.plugin',
+    search: 'marketplace.search.plugin'
+  },
+  {
+    id: 'skill',
+    title: 'settings.skills.title',
+    description: 'marketplace.tab_description.skill',
+    search: 'marketplace.search.skill'
+  },
+  {
+    id: 'agent',
+    title: 'agent.sidebar_title',
+    description: 'marketplace.tab_description.agent',
+    search: 'marketplace.search.agent'
+  }
+] as const satisfies ReadonlyArray<{ id: MarketplaceTab; title: string; description: string; search: string }>
 
 type MarketplaceSearchParams = {
   mcpView?: 'curated' | 'sources'
@@ -46,33 +62,29 @@ export default function MarketplacePage() {
   const extensionsCtx = useOptionalExtensionsContext()
   const searchParams: MarketplaceSearchParams = useSearch({ strict: false })
   const { mcpView, mcpProvider, source: searchSource, type: searchType } = searchParams
-  const normalizedSearchType = searchType && searchType !== 'all' ? searchType : undefined
-  const resourceType: MarketplaceResourceType = mcpView || mcpProvider ? 'mcp' : (normalizedSearchType ?? 'skill')
+  const moreMcpSources = mcpView === 'sources' || Boolean(mcpProvider)
+  // Links from before MCP servers and plugins shared one tab still carry `mcp`; a bare source is a skill source.
+  const resourceType: MarketplaceTab =
+    searchType === 'skill' || searchType === 'agent' ? searchType : searchSource && !searchType ? 'skill' : 'plugin'
   const normalizedSearchSource =
     searchSource === undefined ? undefined : searchSource === 'curated' ? null : searchSource
   const [localSourceId, setLocalSourceId] = useState<string | null>(normalizedSearchSource ?? null)
   const sourceId = normalizedSearchSource !== undefined ? normalizedSearchSource : localSourceId
-  const [queries, setQueries] = useState<Record<MarketplaceResourceType, string>>({
+  const [queries, setQueries] = useState<Record<MarketplaceTab, string>>({
     skill: '',
     agent: '',
-    mcp: '',
     plugin: ''
   })
   const [templateCategory, setTemplateCategory] = useState('')
   const [skillCategory, setSkillCategory] = useState('')
-  const moreMcpSources = mcpView === 'sources' || Boolean(mcpProvider)
-  const selectResourceType = (type: MarketplaceResourceType) => {
-    void navigate({
-      to: '/app/marketplace',
-      search: type === 'mcp' ? { mcpView: moreMcpSources ? 'sources' : 'curated' } : type === 'skill' ? {} : { type },
-      replace: true
-    })
+  const selectResourceType = (type: MarketplaceTab) => {
+    void navigate({ to: '/app/marketplace', search: type === 'plugin' ? {} : { type }, replace: true })
   }
   const selectSkillSource = (next: string | null) => {
     setLocalSourceId(next)
     void navigate({
       to: '/app/marketplace',
-      search: next ? { type: 'skill', source: next } : {},
+      search: next ? { type: 'skill', source: next } : { type: 'skill' },
       replace: true
     })
   }
@@ -95,8 +107,6 @@ export default function MarketplacePage() {
   const assistants = useAssistantCatalogPresets({
     enabled: resourceType === 'agent'
   })
-  const mcp = useBuiltinMcpCatalog()
-  const plugins = useMarketplacePlugins(resourceType === 'plugin')
   const templates = useMemo(
     () => buildMarketplaceTemplates(agents.items, assistants.presets, i18n.language),
     [agents.items, assistants.presets, i18n.language]
@@ -112,8 +122,7 @@ export default function MarketplacePage() {
         .map((tab) => tab.id),
     [templates]
   )
-  const renderCatalog = (type: MarketplaceResourceType) => {
-    if (type === 'plugin') return <MarketplacePlugins catalog={plugins} query={deferredQuery} />
+  const renderCatalog = (type: Exclude<MarketplaceTab, 'plugin'>) => {
     if (type === 'skill' && registrySource)
       return <RegistrySkillsCatalog source={registrySource} query={deferredQuery} active />
     if (type === 'skill')
@@ -124,23 +133,6 @@ export default function MarketplacePage() {
           category={curatedSkillCategory}
           categoryOf={skillCategories.resolve}
           categoryOrder={skillCategories.order}
-          active
-        />
-      )
-    if (type === 'mcp')
-      return (
-        <MarketplaceMcp
-          catalog={mcp}
-          query={deferredQuery}
-          moreSources={moreMcpSources}
-          providerKey={mcpProvider}
-          onProviderChange={(providerKey) =>
-            void navigate({
-              to: '/app/marketplace',
-              search: { mcpView: 'sources', mcpProvider: providerKey },
-              replace: true
-            })
-          }
           active
         />
       )
@@ -170,113 +162,127 @@ export default function MarketplacePage() {
       onRefresh={() => void skills.catalog.mutate().catch(() => {})}
     />
   )
+  const tab = TABS.find(({ id }) => id === resourceType)!
   return (
     <SettingsContentBody
       width="wide"
       className="min-h-0 flex-1 overflow-hidden"
-      innerClassName="flex min-h-0 flex-1 flex-col gap-3 px-4"
+      innerClassName="flex min-h-0 max-w-3xl flex-1 flex-col"
       data-testid="marketplace-page">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <nav className="flex flex-wrap items-center gap-x-6 gap-y-1" aria-label={t('marketplace.resource_types')}>
-          {RESOURCE_TYPES.map(({ id, label, icon: Icon }) => (
-            <Button
-              key={id}
-              variant="ghost"
-              size="sm"
-              aria-pressed={id === resourceType}
-              onClick={() => selectResourceType(id)}
-              data-testid={'marketplace-type-' + id}
-              className="h-8 px-0 text-base font-semibold text-muted-foreground hover:bg-transparent hover:text-foreground aria-pressed:text-foreground">
-              <Icon className="size-4.5" strokeWidth={1.8} />
-              <span>{t(label)}</span>
-            </Button>
-          ))}
-        </nav>
-
-        <div className="ml-auto flex max-w-80 min-w-0 flex-1 basis-56 items-center justify-end gap-2">
+      <SegmentedControl
+        aria-label={t('marketplace.resource_types')}
+        className="shrink-0 self-center rounded-full [&_[data-slot=segmented-control-indicator]]:rounded-full"
+        value={resourceType}
+        onValueChange={selectResourceType}
+        options={TABS.map(({ id, title }) => ({
+          value: id,
+          label: (
+            <span className="px-1.5" data-testid={'marketplace-type-' + id}>
+              {t(title)}
+            </span>
+          )
+        }))}
+      />
+      <div className="mt-6 mb-5 shrink-0">
+        <ExtensionsPageHeader title={t(tab.title)} description={t(tab.description)}>
           <ResourceCatalogSearchInput
             value={query}
             onValueChange={(value) => setQueries((current) => ({ ...current, [resourceType]: value }))}
-            placeholder={t('marketplace.search_placeholder')}
-            aria-label={t('marketplace.search_placeholder')}
-            className="min-w-0 flex-1"
+            placeholder={t(tab.search)}
+            aria-label={t(tab.search)}
+            className="w-50 min-w-0 [&_input]:h-8.5 [&_input]:rounded-full"
           />
-          {resourceType === 'plugin' && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t('common.refresh')}
-              disabled={plugins.isValidating}
-              onClick={() => void plugins.mutate().catch(() => {})}>
-              <RefreshCw className={plugins.isValidating ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
-            </Button>
-          )}
-          {extensionsCtx && (resourceType === 'skill' || resourceType === 'mcp') ? (
-            <ExtensionsAddMenu context={resourceType === 'mcp' ? 'mcp' : 'skills'} />
+          {resourceType === 'agent' ? (
+            <CreateAgentButton />
+          ) : extensionsCtx ? (
+            <ExtensionsAddMenu context={resourceType === 'plugin' ? 'plugins' : 'skills'}>
+              {resourceType === 'plugin' ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    data-testid="extensions-add-more-sources"
+                    onSelect={() =>
+                      void navigate({ to: '/app/marketplace', search: { mcpView: 'sources' }, replace: true })
+                    }>
+                    <Compass className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    {t('marketplace.more_sources')}
+                  </DropdownMenuItem>
+                </>
+              ) : null}
+            </ExtensionsAddMenu>
           ) : null}
-        </div>
+        </ExtensionsPageHeader>
       </div>
 
       <main className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-        {resourceType === 'skill' ? (
-          <MarketplaceFilterBar>
-            {skillSourceId ? (
-              <div className="-ms-2.5 flex min-w-0 items-center">{skillSourceMenu}</div>
-            ) : (
-              <MarketplaceCategoryFilter
-                className="-ms-2.5"
-                leading={skillSourceMenu}
-                categories={skillCategories.order}
-                category={curatedSkillCategory}
-                onCategoryChange={setSkillCategory}
-                categoryLabel={(domain) =>
-                  MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain
-                }
-              />
-            )}
-          </MarketplaceFilterBar>
-        ) : resourceType === 'mcp' ? (
-          <MarketplaceFilterBar>
-            <div className="flex min-w-0 flex-1 items-center gap-1">
-              {(['curated', 'sources'] as const).map((mcpView) => (
-                <Button
-                  key={mcpView}
-                  size="sm"
-                  variant="ghost"
-                  className="shrink-0 rounded-full aria-pressed:bg-accent"
-                  aria-pressed={mcpView === (moreMcpSources ? 'sources' : 'curated')}
-                  onClick={() => void navigate({ to: '/app/marketplace', search: { mcpView }, replace: true })}>
-                  {mcpView === 'curated' ? t('marketplace.curated') : t('marketplace.more_sources')}
-                </Button>
-              ))}
-              {!extensionsCtx && (
+        {resourceType === 'plugin' ? (
+          moreMcpSources ? (
+            <>
+              <MarketplaceFilterBar>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="ml-auto"
-                  onClick={() => void navigate({ to: '/app/marketplace/mcp' })}>
-                  <Settings2 className="size-4" />
-                  {t('marketplace.manage_mcp')}
+                  className="-ml-2 gap-1 px-2 font-normal text-muted-foreground"
+                  onClick={() => selectResourceType('plugin')}>
+                  <ChevronLeft className="size-4" aria-hidden />
+                  {t('settings.plugins.back')}
                 </Button>
+              </MarketplaceFilterBar>
+              <ScrollArea
+                className="@container -mt-[3px] -mr-4 -ml-3 min-h-0 flex-1"
+                contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}>
+                <MarketplaceMcpSources
+                  query={deferredQuery}
+                  providerKey={mcpProvider}
+                  onProviderChange={(providerKey) =>
+                    void navigate({
+                      to: '/app/marketplace',
+                      search: { mcpView: 'sources', mcpProvider: providerKey },
+                      replace: true
+                    })
+                  }
+                />
+              </ScrollArea>
+            </>
+          ) : (
+            <MarketplacePlugins query={deferredQuery} />
+          )
+        ) : (
+          <>
+            {resourceType === 'skill' ? (
+              <MarketplaceFilterBar>
+                {skillSourceId ? (
+                  <div className="flex-1" />
+                ) : (
+                  <MarketplaceCategoryFilter
+                    categories={skillCategories.order}
+                    category={curatedSkillCategory}
+                    onCategoryChange={setSkillCategory}
+                    categoryLabel={(domain) =>
+                      MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain
+                    }
+                  />
+                )}
+                {skillSourceMenu}
+              </MarketplaceFilterBar>
+            ) : null}
+            {/* Negative margins with matching padding leave hover grounds and focus halos room inside the clip. */}
+            <div
+              key={resourceType + ':' + (skillSourceId ?? '')}
+              className="-mt-[3px] -mr-4 -ml-3 flex min-h-0 flex-1 flex-col overflow-hidden pt-[3px] pl-3">
+              {registrySource ? (
+                <ScrollArea
+                  className="@container -mt-[3px] -ml-3 min-h-0 flex-1"
+                  contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}>
+                  <h2 className="mb-1 text-sm font-medium">{t('settings.skills.title')}</h2>
+                  {renderCatalog(resourceType)}
+                </ScrollArea>
+              ) : (
+                renderCatalog(resourceType)
               )}
             </div>
-          </MarketplaceFilterBar>
-        ) : null}
-        {/* Negative margins with matching padding leave focus halos 3px of room inside the clip. */}
-        <div
-          key={resourceType + ':' + (skillSourceId ?? '') + ':' + moreMcpSources}
-          className="-mt-[3px] -mr-4 -ml-[3px] flex min-h-0 flex-1 flex-col overflow-hidden pt-[3px] pl-[3px]">
-          {resourceType === 'agent' || (resourceType === 'skill' && !registrySource) ? (
-            renderCatalog(resourceType)
-          ) : (
-            <ScrollArea
-              className="@container -mt-[3px] -ml-[3px] min-h-0 flex-1"
-              contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}>
-              {registrySource && <h2 className="mb-3 text-sm font-medium">{t('settings.skills.title')}</h2>}
-              {renderCatalog(resourceType)}
-            </ScrollArea>
-          )}
-        </div>
+          </>
+        )}
       </main>
     </SettingsContentBody>
   )

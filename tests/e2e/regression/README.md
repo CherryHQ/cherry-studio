@@ -82,7 +82,7 @@ with no matches show different prompts.
 native activation and disabled-category suppression. `native-settings` selects the same case.
 
 `marketplace-smoke` selects MARKET-01: open Marketplace from Launchpad, switch resource
-categories, search the built-in MCP catalog, and open server management. `scheduled-tasks`
+categories, search the plugin catalog, and open server management. `scheduled-tasks`
 selects MP-58 through the standalone Scheduled Tasks app, including task creation,
 execution conversations, pause and resume. MCP server creation and persistence continue
 to run in `everything-mcp`, reached through Marketplace's Manage MCP action.

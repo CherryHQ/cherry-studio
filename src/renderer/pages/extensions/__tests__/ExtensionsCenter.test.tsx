@@ -147,7 +147,7 @@ import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcp
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
-import { MarketplacePlugins, useMarketplacePlugins } from '@renderer/pages/marketplace/MarketplacePlugins'
+import { MarketplacePlugins } from '@renderer/pages/marketplace/MarketplacePlugins'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 
 import { ExtensionsLayout } from '../ExtensionsLayout'
@@ -254,9 +254,11 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     const nav = screen.getByRole('complementary', { name: 'Extensions' })
     expect(within(nav).getByText('Get Extensions')).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Extensions settings' })).toBeVisible()
-    expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
+    // Two plugins and two MCP servers share one entry; the browser server is never listed.
+    const plugins = await within(nav).findByRole('button', { name: /^Plugins\s+4$/ })
+    expect(plugins).toHaveAttribute('data-active', 'true')
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
-    expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
+    expect(within(nav).queryByRole('button', { name: /MCP\s+\d+$/ })).not.toBeInTheDocument()
 
     await user.click(within(nav).getByRole('button', { name: /^Agents\s+0$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/agents' })
@@ -268,8 +270,8 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     expect(within(nav).queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('button', { name: 'Builtin MCP' })).not.toBeInTheDocument()
 
-    await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
+    await user.click(plugins)
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
 
     await user.click(within(nav).getByRole('button', { name: 'Subscription Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
@@ -471,10 +473,13 @@ describe('ExtensionsAddMenu', () => {
         <ExtensionsAddMenu context="plugins" />
       </ExtensionsProvider>
     )
-    const pluginTrigger = screen.getByTestId('extensions-add-menu-trigger')
-    expect(pluginTrigger).toHaveTextContent('Install Plugin')
-    await user.click(pluginTrigger)
-    expect(await screen.findByTestId('install-extension-dialog')).toBeVisible()
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp-json')).toBeVisible()
+    expect(screen.queryByTestId('extensions-add-create-skill')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('extensions-add-package'))
+    const pluginInstallDialog = await screen.findByTestId('install-extension-dialog')
+    expect(within(pluginInstallDialog).getByRole('tab', { name: 'Archive / JSON' })).toBeVisible()
 
     cleanup()
     render(
@@ -504,18 +509,6 @@ describe('ExtensionsAddMenu', () => {
     cleanup()
     render(
       <ExtensionsProvider>
-        <ExtensionsAddMenu context="mcp" />
-      </ExtensionsProvider>
-    )
-    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
-    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
-    expect(screen.getByTestId('extensions-add-mcp-json')).toBeVisible()
-    expect(screen.getByTestId('extensions-add-mcp-package')).toBeVisible()
-    expect(screen.queryByTestId('extensions-add-create-skill')).not.toBeInTheDocument()
-
-    cleanup()
-    render(
-      <ExtensionsProvider>
         <ExtensionsAddMenu context="sources" />
       </ExtensionsProvider>
     )
@@ -534,17 +527,38 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
 })
 
 describe('Official plugin discovery', () => {
-  function Catalog() {
-    const catalog = useMarketplacePlugins(true)
-    return <MarketplacePlugins catalog={catalog} query="" />
-  }
-
   function renderPlugins() {
     return render(
       <SWRConfig value={{ provider: () => new Map() }}>
-        <Catalog />
+        <MarketplacePlugins query="" />
       </SWRConfig>
     )
+  }
+
+  /** Renders with the package installed, which is the only state that offers an update. */
+  async function openUpdate(
+    user: ReturnType<typeof userEvent.setup>,
+    release: { pluginId: string; version: string; base: { version: string; digest: string } },
+    preview: unknown,
+    result: unknown
+  ) {
+    const installed = { ...mocks.pluginsCatalog[0], id: release.pluginId, version: release.base.version, display: {} }
+    const replies: Record<string, unknown> = {
+      'plugin.catalog': [installed],
+      'plugin.official.list': [release],
+      'plugin.official.preview_update': preview,
+      'plugin.official.confirm_update': result
+    }
+    mocks.ipcRequest.mockImplementation(async (route: string) => replies[route] ?? [])
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ExtensionsProvider>
+          <MarketplacePlugins query="" />
+        </ExtensionsProvider>
+      </SWRConfig>
+    )
+    await user.click(await screen.findByRole('button', { name: 'More: GitHub' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Update' }))
   }
 
   it('binds the exact installed release to a separate update review and requires opt-in for added access', async () => {
@@ -552,18 +566,20 @@ describe('Official plugin discovery', () => {
     const base = { version: '1.0.0', digest: 'f'.repeat(128) }
     const target = { pluginId: 'cherry.github', version: '1.1.0', base }
     const consent = { previewId: 'second', capabilityDigest: 'c'.repeat(64) }
-    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 4096 }])
-    renderPlugins()
-    expect(await screen.findByText(/1\.0\.0.*1\.1\.0/)).toHaveTextContent(/4.*KB/)
-    mocks.ipcRequest.mockResolvedValueOnce({
-      ...target,
-      ...consent,
-      hostAccess: ['agent.sessions.create', 'agent.context.provide'],
-      denied: ['agent.context.provide'],
-      update: { base, added: ['agent.sessions.create'], removed: ['workspace.list'], timing: 'restart' }
-    })
-    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await openUpdate(
+      user,
+      target,
+      {
+        ...target,
+        ...consent,
+        hostAccess: ['agent.sessions.create', 'agent.context.provide'],
+        denied: ['agent.context.provide'],
+        update: { base, added: ['agent.sessions.create'], removed: ['workspace.list'], timing: 'restart' }
+      },
+      { version: base.version, installState: 'installed-enabled', runtimeState: 'active' }
+    )
     const submit = await screen.findByRole('button', { name: 'Update' })
+    expect(screen.getByRole('dialog')).toHaveTextContent(/1\.0\.0.*1\.1\.0/)
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
     expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
     expect(screen.getByText('workspace.list').closest('li')).toHaveTextContent('Removed')
@@ -571,13 +587,8 @@ describe('Official plugin discovery', () => {
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(submit).toBeDisabled()
     await user.click(screen.getByRole('checkbox', { name: /Allow/ }))
-    mocks.ipcRequest.mockResolvedValueOnce({
-      version: base.version,
-      installState: 'installed-enabled',
-      runtimeState: 'active'
-    })
     await user.click(submit)
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.confirm_update', {
       ...consent,
       acceptAdditionalAccess: true
@@ -589,38 +600,28 @@ describe('Official plugin discovery', () => {
     ).toBe(false)
   })
 
-  it.each([
-    { title: 'GitHub', expected: 'GitHub' },
-    { title: undefined, expected: 'cherry.github' }
-  ])('uses $expected for an update without a package display name', async ({ title, expected }) => {
+  it('names the entry in an update of a package without a display name', async () => {
     const user = userEvent.setup()
     const base = { version: '1.0.0', digest: 'f'.repeat(128) }
     const target = { pluginId: 'cherry.github', version: '1.1.0', base }
-    const introduction = title && {
-      title,
-      summary: 'Review pull requests',
-      readme: 'https://example.org/readme',
-      changelog: 'https://example.org/changes'
-    }
-    mocks.ipcRequest.mockResolvedValueOnce([{ ...target, introduction, tarballLength: 4096 }])
-    renderPlugins()
-    const download = await screen.findByRole('button', { name: 'Download' })
-    mocks.ipcRequest.mockResolvedValueOnce({
-      ...target,
-      previewId: 'upgrade',
-      capabilityDigest: 'd'.repeat(64),
-      hostAccess: [],
-      denied: [],
-      update: { base, added: [], removed: [], timing: 'live' }
-    })
-    await user.click(download)
-    expect(await screen.findByRole('dialog')).toHaveTextContent(expected)
-    mocks.ipcRequest.mockResolvedValueOnce({ version: target.version, runtimeState: 'active' })
+    await openUpdate(
+      user,
+      target,
+      {
+        ...target,
+        previewId: 'upgrade',
+        capabilityDigest: 'd'.repeat(64),
+        hostAccess: [],
+        denied: [],
+        update: { base, added: [], removed: [], timing: 'live' }
+      },
+      { version: target.version, runtimeState: 'active' }
+    )
     await user.click(await screen.findByRole('button', { name: 'Update' }))
-    expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: `Updated ${expected} to 1.1.0` })
+    expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: 'Updated GitHub to 1.1.0' })
   })
 
-  it('loads the official catalog on request, waits for download and permission review, then leaves enablement to the user', async () => {
+  it('recovers the official catalog, waits for the permission review, then leaves enablement to the user', async () => {
     const user = userEvent.setup()
     const target = { pluginId: 'cherry.github', version: '1.2.3' }
     const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
@@ -631,12 +632,12 @@ describe('Official plugin discovery', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
     mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 2048 }])
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText(target.pluginId)).toBeVisible()
-    expect(screen.getByText(/1\.2\.3/)).toHaveTextContent(/2.*KB/)
+    const add = await screen.findByRole('button', { name: 'Install: GitHub' })
+    expect(add).toBeEnabled()
     expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
     const preview = { ...target, ...consent, displayName: 'GitHub', hostAccess: ['agent.context.provide'] }
     mocks.ipcRequest.mockResolvedValueOnce(preview)
-    await user.click(screen.getByRole('button', { name: 'Download' }))
+    await user.click(add)
     expect(await screen.findByText('agent.context.provide')).toBeVisible()
     expect(screen.getByRole('dialog')).toHaveTextContent('GitHub')
     expect(screen.getByRole('dialog')).not.toHaveTextContent(target.pluginId)
@@ -646,9 +647,8 @@ describe('Official plugin discovery', () => {
     expect(mocks.navigate).not.toHaveBeenCalled()
     mocks.ipcRequest.mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
     await user.click(screen.getByRole('button', { name: 'Install' }))
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    expect(calls().at(-1)).toEqual(['plugin.official.confirm', consent])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls()).toContainEqual(['plugin.official.confirm', consent])
     expect(mocks.toastSuccess).toHaveBeenCalledWith({ title: 'Installed GitHub' })
     expect(mocks.ipcRequest.mock.calls.some(([route]) => route === 'plugin.set_enabled')).toBe(false)
   })
@@ -662,7 +662,9 @@ describe('Official plugin discovery', () => {
       const preview = { ...target, previewId: 'dropped', capabilityDigest: 'a'.repeat(64), hostAccess: [] }
       mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 128 }]).mockReturnValueOnce(pending.promise)
       renderPlugins()
-      await user.click(await screen.findByRole('button', { name: 'Download' }))
+      const add = await screen.findByRole('button', { name: 'Install: GitHub' })
+      await waitFor(() => expect(add).toBeEnabled())
+      await user.click(add)
       if (!late) {
         pending.resolve(preview)
         await screen.findByRole('button', { name: 'Install' })
@@ -1330,7 +1332,7 @@ describe('Manual skill and plugin installs', () => {
     mocks.patch.mockResolvedValue(undefined)
     render(
       <ExtensionsProvider>
-        <ExtensionsAddMenu context="mcp" />
+        <ExtensionsAddMenu context="plugins" />
       </ExtensionsProvider>
     )
     await user.click(screen.getByTestId('extensions-add-menu-trigger'))
@@ -1369,7 +1371,7 @@ describe('Manual skill and plugin installs', () => {
     const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
     render(
       <ExtensionsProvider>
-        <ExtensionsAddMenu context="mcp" />
+        <ExtensionsAddMenu context="plugins" />
       </ExtensionsProvider>
     )
     await user.click(screen.getByTestId('extensions-add-menu-trigger'))
@@ -1410,7 +1412,7 @@ describe('Manual skill and plugin installs', () => {
 
     render(
       <ExtensionsProvider>
-        <ExtensionsAddMenu context="mcp" />
+        <ExtensionsAddMenu context="plugins" />
       </ExtensionsProvider>
     )
     await user.click(screen.getByTestId('extensions-add-menu-trigger'))
@@ -1458,7 +1460,7 @@ describe('Manual skill and plugin installs', () => {
 
     render(
       <ExtensionsProvider>
-        <ExtensionsAddMenu context="mcp" />
+        <ExtensionsAddMenu context="plugins" />
       </ExtensionsProvider>
     )
     await user.click(screen.getByTestId('extensions-add-menu-trigger'))

@@ -9,7 +9,6 @@ import {
   type RecentExtensionItem,
   useExtensionsContext
 } from '@renderer/components/extensions/ExtensionsContext'
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import {
   settingsSubmenuDividerClassName,
   settingsSubmenuListClassName,
@@ -33,9 +32,8 @@ function ExtensionsShell() {
 
   const { agents } = useAgents({ includeDisabledLocal: true })
   const isDiscoverActive = pathname === '/app/marketplace' || pathname === '/app/marketplace/'
-  const isPluginsActive = pathname.startsWith('/app/marketplace/plugins')
+  const isPluginsActive = pathname.startsWith('/app/marketplace/plugins') || pathname.startsWith('/app/marketplace/mcp')
   const isSkillsActive = pathname.startsWith('/app/marketplace/skills')
-  const isMcpActive = pathname.startsWith('/app/marketplace/mcp')
   const isSourcesActive = pathname.startsWith('/app/marketplace/sources')
   const isScanActive = pathname.startsWith('/app/marketplace/scan')
 
@@ -133,13 +131,6 @@ function ExtensionsShell() {
               suffix={countBadge(counts.skills)}
               active={isSkillsActive}
               onClick={() => void navigate({ to: '/app/marketplace/skills' })}
-            />
-            <SettingsSubmenuItem
-              icon={<McpLogo width={16} height={16} className="text-muted-foreground" aria-hidden />}
-              label={t('settings.mcp.shortTitle')}
-              suffix={countBadge(counts.mcp)}
-              active={isMcpActive}
-              onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
             />
             <SettingsSubmenuItem
               icon={<Plug />}

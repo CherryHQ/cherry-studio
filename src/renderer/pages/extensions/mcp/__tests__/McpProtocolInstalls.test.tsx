@@ -2,42 +2,20 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { toast } from '@renderer/services/toast'
-import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { ProtocolMcpInstallRequest, ProtocolMcpServerInstall } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-import McpServersList from '../McpServersList'
+import { McpProtocolInstalls } from '../McpProtocolInstalls'
 
 const mocks = vi.hoisted(() => ({
-  addMcpServer: vi.fn(),
-  importMcpServers: vi.fn(),
-  importError: vi.fn(),
   ipcRequest: vi.fn(),
   navigate: vi.fn(),
   pendingProtocolInstalls: [] as ProtocolMcpInstallRequest[],
   protocolInstallRequestId: 'request-1',
-  refetch: vi.fn(),
-  servers: [] as McpServer[]
+  refetch: vi.fn()
 }))
 
-vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    useDndReorder: () => ({ onSortEnd: vi.fn() })
-  }
-})
-
-vi.mock('@renderer/hooks/useMcpServer', () => ({
-  useMcpServers: () => ({
-    mcpServers: mocks.servers,
-    addMcpServer: mocks.addMcpServer,
-    importMcpServers: mocks.importMcpServers,
-    reorderMcpServers: vi.fn(),
-    refetch: mocks.refetch
-  })
-}))
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest }
@@ -48,31 +26,12 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => ({ protocolInstallRequestId: mocks.protocolInstallRequestId })
 }))
 
-vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({ default: () => null }))
-vi.mock('@renderer/components/mcp/AddMcpServerModal', () => ({
-  default: ({ visible, onSuccess }: { visible: boolean; onSuccess: (dtos: object[]) => Promise<unknown> }) =>
-    visible ? (
-      <button type="button" onClick={() => void onSuccess([{ name: 'A' }, { name: 'B' }]).catch(mocks.importError)}>
-        Import two
-      </button>
-    ) : null
-}))
-vi.mock('@renderer/components/mcp/QuickCreateMcpServerDialog', () => ({ default: () => null }))
-vi.mock('../McpServerCard', () => ({ default: () => null }))
-
 vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string) =>
-        ({
-          'settings.mcp.exportAsJson': 'Export as JSON',
-          'settings.mcp.exportFailed': 'Failed to export MCP servers',
-          'common.add': 'Add',
-          'settings.mcp.search.tooltip': 'Search MCP servers',
-          'common.no_results': 'No results'
-        })[key] ?? key
+      t: (key: string) => key
     })
   }
 })
@@ -98,10 +57,9 @@ const protocolServers: ProtocolMcpServerInstall[] = [
   }
 ]
 
-describe('McpServersList protocol install', () => {
+describe('McpProtocolInstalls', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.servers = []
     mocks.protocolInstallRequestId = 'request-1'
     mocks.pendingProtocolInstalls = [{ requestId: 'request-1', servers: protocolServers }]
     mocks.ipcRequest.mockImplementation(async (route: string, input?: { requestId: string }) => {
@@ -132,7 +90,7 @@ describe('McpServersList protocol install', () => {
 
   it('waits for install confirmation, creates in order, and requests run confirmation for the last server', async () => {
     const user = userEvent.setup()
-    render(<McpServersList />)
+    render(<McpProtocolInstalls onInstalled={mocks.refetch} />)
 
     expect(await screen.findByText('first-server')).toBeInTheDocument()
     expect(screen.getByText('second-server')).toBeInTheDocument()
@@ -155,11 +113,11 @@ describe('McpServersList protocol install', () => {
 
   it('restores a pending request after remount and removes it only after cancellation', async () => {
     const user = userEvent.setup()
-    const view = render(<McpServersList />)
+    const view = render(<McpProtocolInstalls onInstalled={mocks.refetch} />)
 
     expect(await screen.findByText('first-server')).toBeInTheDocument()
     view.unmount()
-    render(<McpServersList />)
+    render(<McpProtocolInstalls onInstalled={mocks.refetch} />)
     expect(await screen.findByText('first-server')).toBeInTheDocument()
     expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'mcp.protocol_install.list_pending')).toHaveLength(
       2
@@ -191,7 +149,7 @@ describe('McpServersList protocol install', () => {
     })
     const user = userEvent.setup()
     try {
-      render(<McpServersList />)
+      render(<McpProtocolInstalls onInstalled={mocks.refetch} />)
       await screen.findByText('first-server')
       const closingDialog = screen.getByRole('dialog')
 
@@ -219,7 +177,7 @@ describe('McpServersList protocol install', () => {
       route === 'mcp.protocol_install.install' ? installRequest : request(route, input)
     )
 
-    const view = render(<McpServersList />)
+    const view = render(<McpProtocolInstalls onInstalled={mocks.refetch} />)
     expect(await screen.findByText('first-server')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'settings.mcp.install' }))
@@ -242,7 +200,7 @@ describe('McpServersList protocol install', () => {
       }
     ]
     mocks.protocolInstallRequestId = 'request-2'
-    view.rerender(<McpServersList />)
+    view.rerender(<McpProtocolInstalls onInstalled={mocks.refetch} />)
 
     await waitFor(() =>
       expect(
@@ -265,100 +223,5 @@ describe('McpServersList protocol install', () => {
         search: { autoEnable: 'true' }
       })
     )
-  })
-})
-
-describe('MCP JSON transfer', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mocks.servers = []
-    mocks.ipcRequest.mockResolvedValue([])
-    Object.assign(window.api.file, { save: vi.fn() })
-  })
-
-  it('keeps the batch open after a conflict and closes it after a successful import', async () => {
-    const user = userEvent.setup()
-    const conflict = DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Duplicate server')
-    mocks.importMcpServers.mockRejectedValueOnce(conflict).mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }])
-    render(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(screen.getByRole('menuitem', { name: 'settings.mcp.addServer.importFrom.json' }))
-    await user.click(screen.getByRole('button', { name: 'Import two' }))
-    expect(mocks.importMcpServers).toHaveBeenCalledExactlyOnceWith([{ name: 'A' }, { name: 'B' }])
-    expect(mocks.importError).toHaveBeenCalledWith(conflict)
-    expect(toast.success).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Import two' }))
-    expect(screen.queryByRole('button', { name: 'Import two' })).not.toBeInTheDocument()
-    expect(toast.success).toHaveBeenCalledOnce()
-  })
-
-  it('disables export for builtins only and exports the complete list when search hides every row', async () => {
-    const user = userEvent.setup()
-    const save = vi.spyOn(window.api.file, 'save').mockResolvedValue(null)
-    mocks.servers = [{ id: 'builtin', name: '@cherry/filesystem', type: 'stdio', isActive: true }]
-    const view = render(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).toHaveAttribute('aria-disabled', 'true')
-    await user.keyboard('{Escape}')
-    mocks.servers = [{ id: 'user', name: 'User server', type: 'stdio', command: 'node', isActive: false }]
-    view.rerender(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Search MCP servers' }))
-    await user.type(screen.getByRole('searchbox', { name: 'Search MCP servers' }), 'no matching server')
-    expect(await screen.findByText('No results')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).not.toHaveAttribute('aria-disabled', 'true')
-    await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    await waitFor(() => expect(save).toHaveBeenCalledOnce())
-    expect(save.mock.calls[0][0]).toBe('mcp-servers.json')
-    expect(ArrayBuffer.isView(save.mock.calls[0][1])).toBe(true)
-    expect(Object.prototype.toString.call(save.mock.calls[0][1])).toBe('[object Uint8Array]')
-    expect(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array))).toEqual({
-      mcpServers: { 'User server': { name: 'User server', type: 'stdio', command: 'node' } }
-    })
-    expect(toast.success).not.toHaveBeenCalled()
-    expect(toast.error).not.toHaveBeenCalled()
-  })
-
-  it('exports servers that share a name and disables a second export while Save is pending', async () => {
-    const user = userEvent.setup()
-    let resolve!: (path: string | null) => void
-    const save = vi.spyOn(window.api.file, 'save').mockReturnValue(
-      new Promise((done) => {
-        resolve = done
-      })
-    )
-    mocks.servers = [
-      { id: 'a', name: 'same', isActive: false },
-      { id: 'b', name: 'same', isActive: true }
-    ]
-    render(<McpServersList />)
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(screen.getByRole('menuitem', { name: 'Export as JSON' }))
-    expect(save).toHaveBeenCalledOnce()
-    expect(Object.keys(JSON.parse(new TextDecoder().decode(save.mock.calls[0][1] as Uint8Array)).mcpServers)).toEqual([
-      'same',
-      'same-2'
-    ])
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).toHaveAttribute('aria-disabled', 'true')
-    await act(async () => resolve(null))
-    expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).not.toHaveAttribute('aria-disabled', 'true')
-  })
-
-  it('renders plugin-managed MCP servers under a dedicated From Plugins section', async () => {
-    mocks.servers = [
-      { id: 'user-mcp', name: 'My MCP', type: 'stdio', command: 'npx', isActive: true },
-      {
-        id: 'plugin-mcp',
-        name: 'Bundled MCP',
-        type: 'stdio',
-        command: 'npx',
-        isActive: true,
-        sourcePluginId: 'acme-tools'
-      }
-    ]
-    render(<McpServersList />)
-    expect(await screen.findByText('extensions.from_plugins_section')).toBeInTheDocument()
   })
 })

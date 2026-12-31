@@ -58,9 +58,9 @@ export interface ExtensionsContextValue {
   localStandaloneSkillWrapperIds: ReadonlySet<string>
   refreshPluginsCatalog: () => Promise<void>
   counts: {
+    /** Plugins plus the MCP servers that no plugin manages. */
     plugins: number
     skills: number
-    mcp: number
   }
   recentInstalls: readonly RecentExtensionItem[]
   openInstallPackage: (opts?: ExtensionsInstallPackageOptions) => void
@@ -162,11 +162,10 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
 
   const counts = useMemo(
     () => ({
-      plugins: truePlugins.length,
-      skills: skills.length,
-      mcp: nonBrowserMcpServers.length
+      plugins: truePlugins.length + nonBrowserMcpServers.filter((server) => !server.sourcePluginId).length,
+      skills: skills.length
     }),
-    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, nonBrowserMcpServers]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {

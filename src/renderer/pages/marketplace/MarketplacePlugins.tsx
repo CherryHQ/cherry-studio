@@ -1,30 +1,65 @@
 import { useNavigate } from '@tanstack/react-router'
-import { BadgeCheck, Download, ExternalLink, Plug } from 'lucide-react'
-import { useState } from 'react'
+import { ArrowDownWideNarrow, ChevronDown, Ellipsis, ExternalLink, Loader2, Plus } from 'lucide-react'
+import { type MouseEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import {
-  Badge,
   Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  Skeleton
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+  ScrollArea,
+  Tooltip
 } from '@cherrystudio/ui'
+import { ExtensionIcon } from '@renderer/components/extensions/ExtensionIcon'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { OfficialPluginInstaller } from '@renderer/components/extensions/OfficialPluginInstaller'
+import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import { useMcpServers } from '@renderer/hooks/useMcpServer'
+import { useMcpServerActions } from '@renderer/hooks/useMcpServerActions'
 import { ipcApi } from '@renderer/ipc'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
+import { setPluginEnabled } from '@renderer/services/plugins/setPluginEnabled'
+import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
-import { formatFileSize } from '@renderer/utils/file'
-import type { OfficialPluginRelease } from '@shared/ipc/schemas/plugin'
+import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
+import type { McpServer } from '@shared/data/types/mcpServer'
+import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
+import { PLUGIN_MARKETPLACE_CATEGORIES, type PluginMarketplaceCategory } from '@shared/types/pluginMarketplace'
 
-import { MarketplaceEmpty, MarketplaceError, MarketplaceGrid, MarketplaceSkeleton } from './MarketplaceComponents'
+import {
+  MarketplaceCard,
+  MarketplaceCardAction,
+  MarketplaceCategoryFilter,
+  MarketplaceEmpty,
+  MarketplaceError,
+  MarketplaceFilterBar,
+  MarketplaceGrid
+} from './MarketplaceComponents'
+import { PLUGIN_CATEGORY_KEYS } from './marketplaceLabels'
 import { MarketplacePluginDetails } from './MarketplacePluginDetails'
+import {
+  buildPluginMarketEntries,
+  isPluginEntryEnabled,
+  type PluginMarketEntry,
+  type PluginSort,
+  selectPluginEntries
+} from './pluginCatalog'
+import { PluginEntryDialog } from './PluginEntryDialog'
+import { type PluginInstallChoice, usePluginInstaller } from './usePluginInstaller'
 
-export function useMarketplacePlugins(enabled: boolean) {
+const OFFICIAL_CATALOG_DEDUPE_MS = 5 * 60_000
+
+function useOfficialReleases() {
   const { i18n } = useTranslation()
   const language = i18n.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
   const extensions = useOptionalExtensionsContext()
@@ -33,229 +68,328 @@ export function useMarketplacePlugins(enabled: boolean) {
     .filter((plugin) => !plugin.builtin)
     .map(({ id, version, official }) => [id, version, official?.digest, official?.pending?.version])
   return useSWR(
-    enabled && extensions?.pluginsCatalogStatus !== 'loading' ? ['plugin.official.list', language, installed] : null,
+    extensions?.pluginsCatalogStatus !== 'loading' ? ['plugin.official.list', language, installed] : null,
     () => ipcApi.request('plugin.official.list', { language }),
-    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false, revalidateIfStale: false }
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      dedupingInterval: OFFICIAL_CATALOG_DEDUPE_MS
+    }
   )
 }
 
-function getReleaseName({ manifest, introduction, pluginId }: OfficialPluginRelease) {
-  return manifest?.display.displayName?.trim() || introduction?.title.trim() || pluginId
-}
-
-function PluginCard({ release, onDownload }: { release: OfficialPluginRelease; onDownload: () => void }) {
-  const { t, i18n } = useTranslation()
-  const navigate = useNavigate()
-  const [failedLogo, setFailedLogo] = useState<string>()
-  const [open, setOpen] = useState(false)
-  const { pluginId, introduction, manifest, version, base, tarballLength, managed, logoDataUrl } = release
-  const title = getReleaseName(release)
-  const description = introduction?.summary ?? manifest?.display.shortDescription
-  const source = t('extensions.install.official.title')
-  const localizedDescription = i18n.language.toLowerCase().startsWith('zh')
-    ? description
-    : manifest?.display.shortDescription || description
-  const icon =
-    logoDataUrl && failedLogo !== logoDataUrl ? (
-      <img
-        src={logoDataUrl}
-        alt={title}
-        decoding="async"
-        onError={() => setFailedLogo(logoDataUrl)}
-        className="size-10 shrink-0 rounded-lg object-contain [color-scheme:light] dark:[color-scheme:dark]"
-      />
-    ) : (
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-background-subtle text-muted-foreground">
-        <Plug className="size-5" />
-      </div>
-    )
-  const action = managed ? (
-    <Button
-      size="sm"
-      variant="outline"
-      onClick={() => void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId } })}>
-      {t('marketplace.plugin.manage')}
-    </Button>
-  ) : (
-    <Button
-      size="sm"
-      variant="outline"
-      onClick={() => {
-        setOpen(false)
-        onDownload()
-      }}>
-      <Download className="size-3.5" />
-      {t('common.download')}
-    </Button>
-  )
-  const guides = introduction && (
-    <div className="-mx-1.5 flex flex-wrap">
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 gap-1 px-1.5 text-xs"
-        onClick={() => void openExternalWebsite(introduction.readme)}>
-        {t('marketplace.plugin.readme')}
-        <ExternalLink className="size-3" />
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-7 gap-1 px-1.5 text-xs"
-        onClick={() => void openExternalWebsite(introduction.changelog)}>
-        {t('marketplace.plugin.changelog')}
-        <ExternalLink className="size-3" />
-      </Button>
-    </div>
-  )
-
-  return (
-    <article
-      aria-label={title}
-      className="relative isolate flex h-full min-w-0 flex-col gap-3 rounded-xl border border-border-subtle p-4 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          {icon}
-          <div className="flex min-w-0 flex-col items-start gap-1">
-            <h3 className="text-sm font-medium wrap-anywhere">
-              {manifest ? (
-                <Button
-                  variant="ghost"
-                  aria-haspopup="dialog"
-                  className="h-auto min-h-0 p-0 text-left whitespace-normal after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:bg-transparent"
-                  onClick={() => setOpen(true)}>
-                  {title}
-                </Button>
-              ) : (
-                title
-              )}
-            </h3>
-            <Badge variant="info" className="gap-1 px-1.5 py-0 text-xs">
-              <BadgeCheck />
-              {source}
-            </Badge>
-          </div>
-        </div>
-        <div className="relative z-10">{action}</div>
-      </div>
-      {description && <p className="line-clamp-3 text-sm wrap-anywhere">{description}</p>}
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="wrap-anywhere">
-          {base && base.version + ' → '}
-          {version} · {formatFileSize(tarballLength)}
-        </span>
-        {guides && <div className="relative z-10">{guides}</div>}
-      </div>
-      {manifest && (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <MarketplacePluginDetails manifest={manifest} icon={icon} source={source} summary={localizedDescription}>
-            {guides}
-            {action}
-          </MarketplacePluginDetails>
-        </Dialog>
-      )}
-    </article>
-  )
-}
-
-export function MarketplacePlugins({
-  query,
-  catalog
-}: {
-  query: string
-  catalog: ReturnType<typeof useMarketplacePlugins>
-}) {
+function McpMenuItems({ server }: { server: McpServer }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const extensions = useOptionalExtensionsContext()
-  const [target, setTarget] = useState<OfficialPluginRelease>()
-  const [installing, setInstalling] = useState(false)
-  const { data, error, mutate } = catalog
-  const filter = query.trim().toLowerCase()
-  const items = (data ?? [])
-    .filter(({ pluginId, introduction, manifest }) => {
-      const display = manifest?.display
-      return [
-        pluginId,
-        introduction?.title,
-        introduction?.summary,
-        display?.displayName,
-        display?.shortDescription,
-        display?.developerName,
-        ...(display?.keywords ?? [])
-      ].some((text) => text?.toLowerCase().includes(filter))
-    })
-    .map((release) => ({ id: release.pluginId, release }))
+  const { setActive, remove, busy } = useMcpServerActions(server)
+  return (
+    <>
+      {server.isActive ? (
+        <DropdownMenuItem onSelect={() => openRoute('/app/chat')}>
+          {t('marketplace.plugin.use_in_chat')}
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuItem disabled={busy} onSelect={() => void setActive(!server.isActive)}>
+        {t(server.isActive ? 'marketplace.plugin.disable' : 'marketplace.plugin.enable')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onSelect={() => void navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}>
+        {t('marketplace.configure')}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => void remove()}>{t('settings.plugins.uninstall')}</DropdownMenuItem>
+    </>
+  )
+}
 
-  function installed() {
-    setTarget(undefined)
-    setInstalling(false)
-    void mutate(undefined, { revalidate: false })
-    void extensions?.refreshPluginsCatalog()
-    void navigate({ to: '/app/marketplace/plugins' })
+function PluginMenuItems({ plugin, name }: { plugin: PluginCatalogItem; name: string }) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const enabled = plugin.installState === 'installed-enabled'
+  const toggle = () =>
+    setPluginEnabled(plugin.id, !enabled).catch(() =>
+      toast.error({ title: t('settings.plugins.toggleFailed', { name }) })
+    )
+  return (
+    <>
+      <DropdownMenuItem onSelect={() => void toggle()}>
+        {t(enabled ? 'marketplace.plugin.disable' : 'marketplace.plugin.enable')}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        onSelect={() => void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId: plugin.id } })}>
+        {t('marketplace.plugin.manage')}
+      </DropdownMenuItem>
+    </>
+  )
+}
+
+function CallCount({ count }: { count: number }) {
+  const { t, i18n } = useTranslation()
+  return (
+    <Tooltip content={t('marketplace.plugin.calls_hint')}>
+      <span>{t('marketplace.plugin.calls', { count, formatted: count.toLocaleString(i18n.language) })}</span>
+    </Tooltip>
+  )
+}
+
+export function MarketplacePlugins({ query }: { query: string }) {
+  const { t, i18n } = useTranslation()
+  const extensions = useOptionalExtensionsContext()
+  const servers = useMcpServers()
+  const official = useOfficialReleases()
+  const { install, installing } = usePluginInstaller()
+  const [category, setCategory] = useState('')
+  const [sort, setSort] = useState<PluginSort>('popular')
+  const [opened, setOpened] = useState<{ readonly id: string } | null>(null)
+  // Reopens the editions of an entry that is already installed.
+  const [choosing, setChoosing] = useState(false)
+  const [officialId, setOfficialId] = useState<string | null>(null)
+  const [installingOfficial, setInstallingOfficial] = useState(false)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+
+  const entries = useMemo(
+    () =>
+      buildPluginMarketEntries({
+        items: PRESET_PLUGIN_MARKETPLACE_ITEMS,
+        releases: official.data ?? [],
+        releasesSettled: Boolean(official.data || official.error),
+        servers: servers.mcpServers,
+        plugins: extensions?.pluginsCatalog ?? [],
+        language: i18n.language,
+        t
+      }),
+    [extensions?.pluginsCatalog, i18n.language, official.data, official.error, servers.mcpServers, t]
+  )
+  const visible = useMemo(
+    () => selectPluginEntries(entries, { category, query, sort, language: i18n.language }),
+    [category, entries, i18n.language, query, sort]
+  )
+  const hasCounts = entries.some(({ item }) => item.calls7d !== null)
+  const sortLabels: Record<PluginSort, string> = {
+    popular: t(hasCounts ? 'marketplace.sort.calls' : 'marketplace.sort.recommended'),
+    name: t('common.name')
   }
+  const current = (opened && entries.find(({ id }) => id === opened.id)) ?? null
+  const detailPresence = useExitPresence(current)
+  const officialTarget = officialId ? entries.find(({ id }) => id === officialId) : undefined
+
+  const open = (entry: PluginMarketEntry, event: MouseEvent<HTMLButtonElement>) => {
+    trigger.current = event.currentTarget
+    setChoosing(false)
+    setOpened({ id: entry.id })
+  }
+  const add = (entry: PluginMarketEntry, event: MouseEvent<HTMLButtonElement>) => {
+    trigger.current = event.currentTarget
+    const target = entry.item.install
+    if (target.kind === 'official') setOfficialId(entry.id)
+    else if (target.auth === 'oauth' || target.params.length > 0) open(entry, event)
+    else void install(entry)
+  }
+  const confirmInstall = async (entry: PluginMarketEntry, choice: PluginInstallChoice) => {
+    if (await install(entry, choice)) setOpened(null)
+  }
+  const refreshOfficial = () => {
+    setOfficialId(null)
+    setInstallingOfficial(false)
+    void extensions?.refreshPluginsCatalog()
+    void official.mutate().catch(() => {})
+  }
+  const categoryLabel = (id: string) => t(PLUGIN_CATEGORY_KEYS[id as PluginMarketplaceCategory])
+  const subtitle = ({ item }: PluginMarketEntry) =>
+    [
+      item.category && categoryLabel(item.category),
+      item.calls7d !== null &&
+        `${t('marketplace.sort.calls')} ${t('marketplace.plugin.calls', {
+          count: item.calls7d,
+          formatted: item.calls7d.toLocaleString(i18n.language)
+        })}`
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+  const renderAction = (entry: PluginMarketEntry) => {
+    const { id, name, server, plugin, release, item } = entry
+    if (server || plugin) {
+      const variants = item.install.kind === 'builtin' ? (item.install.variants ?? []) : []
+      return (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <MarketplaceCardAction aria-label={`${t('common.more')}: ${name}`}>
+              <Ellipsis className="size-4" />
+            </MarketplaceCardAction>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-36">
+            {plugin && release?.base ? (
+              <DropdownMenuItem onSelect={() => setOfficialId(id)}>
+                {t('settings.plugins.confirmUpdate')}
+              </DropdownMenuItem>
+            ) : null}
+            {variants.length > 1 ? (
+              <DropdownMenuItem
+                onSelect={() => {
+                  setChoosing(true)
+                  setOpened({ id })
+                }}>
+                {t('marketplace.plugin.variant.switch')}
+              </DropdownMenuItem>
+            ) : null}
+            {server ? (
+              <McpMenuItems server={server} />
+            ) : plugin ? (
+              <PluginMenuItems plugin={plugin} name={name} />
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )
+    }
+    const busy = installing.has(id)
+    const label = t('settings.mcp.install')
+    return (
+      <MarketplaceCardAction
+        aria-label={`${label}: ${name}`}
+        title={label}
+        aria-busy={busy}
+        disabled={busy || (item.install.kind === 'official' ? !release : servers.isLoading || Boolean(servers.error))}
+        onClick={(event) => add(entry, event)}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+      </MarketplaceCardAction>
+    )
+  }
+  const renderEntry = (entry: PluginMarketEntry) => {
+    const { id, name, summary, item, release, server, plugin } = entry
+    const disabled = Boolean(server || plugin) && !isPluginEntryEnabled(entry)
+    return (
+      <MarketplaceCard
+        name={name}
+        description={summary}
+        muted={disabled}
+        meta={disabled ? t('common.disabled') : item.calls7d !== null ? <CallCount count={item.calls7d} /> : undefined}
+        icon={<ExtensionIcon id={id} logoUrl={release?.logoDataUrl ?? plugin?.display.logoDataUrl} dimmed={disabled} />}
+        onOpen={(event) => open(entry, event)}
+        action={renderAction(entry)}
+      />
+    )
+  }
+
+  const detail = detailPresence.value
+  const introduction = detail?.release?.introduction
+  const manifest = detail?.release?.manifest
+  const guides = introduction && [
+    { label: t('marketplace.plugin.readme'), url: introduction.readme },
+    { label: t('marketplace.plugin.changelog'), url: introduction.changelog }
+  ]
 
   return (
     <>
-      {error ? (
-        <MarketplaceError
-          message={t('extensions.install.official.unavailable')}
-          retry={() => mutate().catch(() => {})}
+      <MarketplaceFilterBar>
+        <MarketplaceCategoryFilter
+          categories={[...PLUGIN_MARKETPLACE_CATEGORIES]}
+          category={category}
+          onCategoryChange={setCategory}
+          categoryLabel={categoryLabel}
         />
-      ) : !data ? (
-        <MarketplaceSkeleton count={4}>
-          <div className="space-y-4 rounded-xl border border-border-subtle p-4">
-            <div className="flex items-center gap-3">
-              <Skeleton className="size-10 rounded-lg" />
-              <div className="flex-1 space-y-2">
-                <Skeleton className="h-3 w-1/3" />
-                <Skeleton className="h-3 w-14" />
-              </div>
-              <Skeleton className="h-7 w-16" />
-            </div>
-            <div className="space-y-2">
-              <Skeleton className="h-3 w-full" />
-              <Skeleton className="h-3 w-2/3" />
-            </div>
-            <div className="flex h-7 items-center justify-between">
-              <Skeleton className="h-2.5 w-20" />
-              <Skeleton className="h-2.5 w-1/3" />
-            </div>
-          </div>
-        </MarketplaceSkeleton>
-      ) : data.length === 0 ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {t('extensions.install.official.empty')}
-        </p>
-      ) : items.length === 0 ? (
-        <MarketplaceEmpty />
-      ) : (
-        <MarketplaceGrid
-          items={items}
-          renderItem={({ release }) => <PluginCard release={release} onDownload={() => setTarget(release)} />}
-        />
-      )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`${t('selector.common.sort_label')}: ${sortLabels[sort]}`}
+              className="shrink-0 gap-1.5 px-0 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground">
+              <ArrowDownWideNarrow className="size-3.5 sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">{sortLabels[sort]}</span>
+              <ChevronDown className="size-3.5" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuRadioGroup value={sort} onValueChange={(value) => setSort(value as PluginSort)}>
+              {(['popular', 'name'] as const).map((value) => (
+                <DropdownMenuRadioItem key={value} value={value}>
+                  {sortLabels[value]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </MarketplaceFilterBar>
+      <ScrollArea
+        className="@container -mt-[3px] -mr-4 -ml-3 min-h-0 flex-1"
+        contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-3' }}>
+        {servers.error ? <MarketplaceError retry={() => servers.refetch().catch(() => {})} /> : null}
+        {visible.length > 0 ? <MarketplaceGrid items={visible} renderItem={renderEntry} /> : <MarketplaceEmpty />}
+        {official.error ? (
+          <MarketplaceError
+            message={t('extensions.install.official.unavailable')}
+            retry={() => official.mutate().catch(() => {})}
+          />
+        ) : null}
+      </ScrollArea>
       <Dialog
-        open={!!target}
-        onOpenChange={(open) => {
-          if (!open && !installing) setTarget(undefined)
+        open={Boolean(current)}
+        onOpenChange={(next) => {
+          if (!next && !(current && installing.has(current.id))) {
+            setOpened(null)
+            trigger.current?.focus()
+          }
         }}>
-        {target && (
-          <DialogContent className="max-h-[80vh] overflow-y-auto" closeOnOverlayClick={!installing}>
+        {detail && manifest ? (
+          <MarketplacePluginDetails
+            manifest={manifest}
+            icon={<ExtensionIcon id={detail.id} logoUrl={detail.release?.logoDataUrl} size="lg" />}
+            source={t('extensions.install.official.title')}
+            summary={detail.description}>
+            <div className="-mx-2 flex flex-wrap">
+              {guides?.map(({ label, url }) => (
+                <Button key={label} size="sm" variant="ghost" onClick={() => void openExternalWebsite(url)}>
+                  {label}
+                  <ExternalLink className="size-3" />
+                </Button>
+              ))}
+            </div>
+            {!detail.plugin || detail.release?.base ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setOpened(null)
+                  setOfficialId(detail.id)
+                }}>
+                {t(detail.plugin ? 'settings.plugins.confirmUpdate' : 'settings.mcp.install')}
+              </Button>
+            ) : null}
+          </MarketplacePluginDetails>
+        ) : detail ? (
+          <PluginEntryDialog
+            key={detail.id}
+            entry={detail}
+            subtitle={subtitle(detail)}
+            installing={installing.has(detail.id)}
+            choosing={choosing}
+            onInstall={(choice) => void confirmInstall(detail, choice)}
+            onUse={() => openRoute('/app/chat')}
+            onClose={() => setOpened(null)}
+          />
+        ) : null}
+      </Dialog>
+      <Dialog
+        open={Boolean(officialTarget?.release)}
+        onOpenChange={(next) => {
+          if (!next && !installingOfficial) setOfficialId(null)
+        }}>
+        {officialTarget?.release ? (
+          <DialogContent className="max-h-[80vh] overflow-y-auto" closeOnOverlayClick={!installingOfficial}>
             <DialogHeader>
               <DialogTitle>{t('extensions.install.official.title')}</DialogTitle>
               <DialogDescription>{t('extensions.install.official.hint')}</DialogDescription>
             </DialogHeader>
             <OfficialPluginInstaller
-              release={target}
-              displayName={getReleaseName(target)}
-              installing={installing}
-              setInstalling={setInstalling}
-              onCancel={() => setTarget(undefined)}
-              onInstalled={installed}
+              release={officialTarget.release}
+              displayName={officialTarget.name}
+              installing={installingOfficial}
+              setInstalling={setInstallingOfficial}
+              onCancel={() => setOfficialId(null)}
+              onInstalled={refreshOfficial}
             />
           </DialogContent>
-        )}
+        ) : null}
       </Dialog>
     </>
   )

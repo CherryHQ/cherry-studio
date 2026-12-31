@@ -1,3 +1,12 @@
+import type { PluginMarketplaceCategory } from '@shared/types/pluginMarketplace'
+
+export const PLUGIN_CATEGORY_KEYS: Readonly<Record<PluginMarketplaceCategory, string>> = {
+  'dev-data': 'marketplace.plugin_category.dev_data',
+  'notes-files': 'marketplace.plugin_category.notes_files',
+  'creative-marketing': 'marketplace.plugin_category.creative_marketing',
+  'search-research': 'marketplace.plugin_category.search_research'
+}
+
 export const MARKETPLACE_CATEGORY_KEYS: Record<string, string> = {
   'AI & Agents': 'marketplace.category.ai_agents',
   Productivity: 'marketplace.category.productivity',

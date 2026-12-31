@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import McpServersList from '@renderer/pages/extensions/mcp/McpServersList'
+import { PluginsSettings } from '@renderer/pages/extensions/plugins/PluginsSettings'
 
 const mcpServersSearchSchema = z.object({
   protocolInstallRequestId: z.uuid().optional()
@@ -9,5 +9,5 @@ const mcpServersSearchSchema = z.object({
 
 export const Route = createFileRoute('/app/marketplace/mcp/')({
   validateSearch: (search) => mcpServersSearchSchema.parse(search),
-  component: McpServersList
+  component: () => <PluginsSettings initialFilter="mcp" />
 })

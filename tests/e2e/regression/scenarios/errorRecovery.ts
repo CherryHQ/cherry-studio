@@ -340,7 +340,7 @@ export async function errorRecovery(app: RegressionApp, page: Page, testInfo: Te
     expect(createdMcp.status).toBe(201)
     mcpId = (createdMcp.data as { id: string }).id
     const extensions = await openMcpServers(page)
-    await extensions.locator('[data-slot="mcp-server-row"]').getByText('MP17 offline MCP', { exact: true }).click()
+    await extensions.getByTestId('mcp-server-row').getByText('MP17 offline MCP', { exact: true }).click()
     await expect(page.locator('#mcp-settings-form').getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
       'MP17 offline MCP'
     )
