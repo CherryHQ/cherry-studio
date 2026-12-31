@@ -132,7 +132,7 @@ function Search({ className, icon, wrapperClassName, ref, ...props }: SearchProp
     <div className={cn(presentationClassNames.searchWrapper, wrapperClassName)}>
       <div className="relative">
         {searchIcon && (
-          <span className="-translate-y-1/2 pointer-events-none absolute top-1/2 left-2 flex text-foreground-tertiary">
+          <span className="pointer-events-none absolute top-1/2 left-2 flex -translate-y-1/2 text-foreground-tertiary">
             {searchIcon}
           </span>
         )}
@@ -176,9 +176,9 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
             <span className="flex size-3.5 shrink-0 items-center justify-center text-foreground-tertiary">{icon}</span>
           )}
           <div className="flex min-w-0 flex-1 items-baseline gap-1">
-            {title && <span className="truncate font-medium text-[12px] text-muted-foreground leading-4">{title}</span>}
+            {title && <span className="truncate text-[12px] leading-4 font-medium text-muted-foreground">{title}</span>}
             {count !== undefined && (
-              <span className="shrink-0 font-medium text-[12px] text-foreground-tertiary tabular-nums leading-4">
+              <span className="shrink-0 text-[12px] leading-4 font-medium text-foreground-tertiary tabular-nums">
                 {count}
               </span>
             )}
@@ -223,7 +223,7 @@ function HeaderItem({ actions, className, command, icon, label, ref, variant = '
         <span className={cn('min-w-0 flex-1 truncate text-left text-foreground', RESOURCE_LIST_LABEL_CLASS)}>
           {label}
         </span>
-        {command && <CommandHint command={command} className="font-normal text-muted-foreground text-xs" />}
+        {command && <CommandHint command={command} className="text-xs font-normal text-muted-foreground" />}
       </Button>
       {actions && <div className="flex shrink-0 items-center gap-1 text-muted-foreground empty:hidden">{actions}</div>}
     </div>
@@ -243,7 +243,7 @@ function HeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'text-muted-foreground! leading-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
+        'leading-none text-muted-foreground! hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&>svg]:size-4!',
         className
       )}
       {...props}
@@ -264,7 +264,7 @@ function GroupHeaderActionButton({
       size={size}
       variant={variant}
       className={cn(
-        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 text-muted-foreground! leading-none shadow-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
+        'inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center gap-0 rounded-md p-0 leading-none text-muted-foreground! shadow-none hover:bg-muted hover:text-foreground! focus-visible:bg-muted focus-visible:text-foreground! data-[state=open]:bg-muted data-[state=open]:text-foreground! [&_.lucide:not(.lucide-custom)]:text-current! [&_svg]:block [&_svg]:size-3.5! [&_svg]:shrink-0',
         className
       )}
       {...props}
@@ -665,7 +665,7 @@ function ItemAction({ className, ref, type = 'button', ...props }: ItemActionPro
         'hover:bg-accent hover:text-accent-foreground!',
         'focus-visible:pointer-events-auto focus-visible:bg-accent focus-visible:text-accent-foreground! focus-visible:opacity-100',
         RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS,
-        'group-hover:pointer-events-auto group-hover:opacity-100 data-[deleting=true]:pointer-events-auto data-[deleting=true]:opacity-100 aria-pressed:pointer-events-auto aria-pressed:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100',
+        'group-hover:pointer-events-auto group-hover:opacity-100 aria-pressed:pointer-events-auto aria-pressed:opacity-100 data-[deleting=true]:pointer-events-auto data-[deleting=true]:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100',
         className
       )}
       {...props}
@@ -687,10 +687,10 @@ function ItemActions({ active, children, className, pinned, ref, ...props }: Ite
       data-pinned={pinned || undefined}
       data-resource-list-item-actions="true"
       className={cn(
-        '-ml-1.5 -mr-1 pointer-events-none grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 group-has-[[data-resource-list-leading-slot=true]]:mr-0 motion-reduce:transition-none',
+        'pointer-events-none -mr-1 -ml-1.5 grid shrink-0 grid-cols-[0fr] opacity-0 transition-[grid-template-columns,opacity] duration-150 group-has-[[data-resource-list-leading-slot=true]]:mr-0 motion-reduce:transition-none',
         // Keep the title anchor stable when the pointer enters its portaled preview.
         'group-has-[[data-slot=hover-card-trigger][data-state=open]]:grid-cols-[1fr]',
-        'focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100',
+        'group-hover:pointer-events-auto group-hover:grid-cols-[1fr] group-hover:opacity-100 focus-within:pointer-events-auto focus-within:grid-cols-[1fr] focus-within:opacity-100 data-[active=true]:pointer-events-auto data-[active=true]:grid-cols-[1fr] data-[active=true]:opacity-100 data-[pinned=true]:pointer-events-auto data-[pinned=true]:grid-cols-[1fr] data-[pinned=true]:opacity-100 no-hover:pointer-events-auto no-hover:grid-cols-[1fr] no-hover:opacity-100',
         className
       )}
       {...props}>
@@ -763,7 +763,7 @@ function ItemTrailingSlot({
           ? 'gap-1'
           : keepBaseOnHover
             ? '-mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0'
-            : 'size-5 -mr-1 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
+            : '-mr-1 size-5 group-has-[[data-resource-list-leading-slot=true]]:mr-0',
         !keepBaseOnHover && 'no-hover:h-auto no-hover:w-auto no-hover:gap-1',
         className
       )}
@@ -939,7 +939,7 @@ function ErrorState({ className, message, ref, children, ...props }: ErrorStateP
       ref={ref}
       role="alert"
       className={cn(
-        'm-2 rounded-md border border-error-border bg-error-subtle p-3 text-error-subtle-foreground text-sm',
+        'm-2 rounded-md border border-error-border bg-error-subtle p-3 text-sm text-error-subtle-foreground',
         className
       )}
       {...props}>

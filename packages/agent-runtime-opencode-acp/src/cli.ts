@@ -12,6 +12,7 @@ export const openCodeCli = {
     endpoints: ['anthropic-messages', 'google-generate-content', 'openai-chat-completions', 'openai-responses']
   },
   launchBinding: { kind: 'config-content', variable: 'OPENCODE_CONFIG_CONTENT' },
+  isolateProjectConfigEnv: { OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
   legacyCliId: 'opencode',
   id: 'opencode',
   permissionMode: { values: { build: 'default', plan: 'plan' } },

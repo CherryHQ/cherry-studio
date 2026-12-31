@@ -26,12 +26,13 @@ import {
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
+import { getPluginDisplayName, getPluginSettingsIcon } from '@renderer/utils/pluginDisplay'
 import { getPluginI18nNamespace, type PluginIconDescriptor } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isTruePlugin } from '@shared/utils/pluginClassification'
 
-import { getPluginDisplayName, getPluginSettingsIcon, usePluginCatalog } from './usePluginCatalog'
+import { usePluginCatalog } from './usePluginCatalog'
 
 interface PluginsSettingsProps {
   readonly registry?: UiPluginRegistry
