@@ -99,6 +99,7 @@ interface PluginRecord {
   access?: RegistrationAccess
   staged: boolean
   pageHtml?: string
+  workers?: SurfaceWorkers
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -242,6 +243,7 @@ export class PluginRegistryService extends BaseService {
     record.staged = true
     record.access = access
     record.pageHtml = pageHtml
+    record.workers = workers
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -271,6 +273,7 @@ export class PluginRegistryService extends BaseService {
         // Setup can catch a registration error. Do not publish the rest of an incomplete activation.
         if (session.registrationError) throw session.registrationError
         if ([...session.mcp.values()].some((entry) => entry.signal.aborted)) throw new Error('Invalid MCP registration')
+        if (workers && !session.surfaces) throw new Error('Missing Worker contribution')
         if (session.surfaces?.declaration.versionControl && !session.rpc)
           throw new Error('Missing version control RPC router')
         return session
@@ -286,12 +289,6 @@ export class PluginRegistryService extends BaseService {
           for (const bucket of this.providers.values())
             for (const entry of bucket.values()) if (entry.pluginId === id) return 'restart'
           return session.inFlightOperations.size || session.surfaces?.hasPages ? 'busy' : 'live'
-        },
-        setWorkerApproval: (expiresAt: number) => {
-          const publication = record.activeSession?.surfaces
-          return (
-            !!workers && !!publication && publication.setWorkers(workers, access?.allows('ui.worker') ? expiresAt : 0)
-          )
         },
         publish: (ids: ReadonlyMap<string, string>) => {
           signal.throwIfAborted()
@@ -1031,11 +1028,10 @@ export class PluginRegistryService extends BaseService {
           surfaces = new SurfacePublication(
             provider,
             record.pageHtml,
-            (documentsOnly?: boolean) => {
+            record.workers,
+            () => {
               if (!record.staged)
-                application
-                  .get('IpcApiService')
-                  .broadcast('plugin.surface.reset', { pluginId, generation, ...(documentsOnly && { documentsOnly }) })
+                application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
             },
             record.access?.allows.bind(record.access),
             ({ windowId, instance }) => {

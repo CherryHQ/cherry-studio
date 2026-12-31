@@ -560,13 +560,13 @@ describe('Official plugin discovery', () => {
       ...consent,
       hostAccess: ['agent.sessions.create', 'agent.context.provide'],
       denied: ['agent.context.provide'],
-      update: { base, added: ['agent.sessions.create'], removed: ['ui.worker'], timing: 'restart' }
+      update: { base, added: ['agent.sessions.create'], removed: ['workspace.list'], timing: 'restart' }
     })
     await user.click(screen.getByRole('button', { name: 'Download' }))
     const submit = await screen.findByRole('button', { name: 'Update' })
     expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.official.preview_update', target)
     expect(screen.getByText('agent.sessions.create').closest('li')).toHaveTextContent('New')
-    expect(screen.getByText('ui.worker').closest('li')).toHaveTextContent('Removed')
+    expect(screen.getByText('workspace.list').closest('li')).toHaveTextContent('Removed')
     expect(screen.getByText('agent.context.provide').closest('li')).toHaveTextContent('Disabled')
     expect(screen.getByText(/Restart Cherry Studio/)).toBeVisible()
     expect(submit).toBeDisabled()

@@ -65,7 +65,7 @@ project -> build -> validate + pack -> verify archive
 
 CLI、注册表和桌面端使用[同一套解析器](../../../../packages/agent-plugin-format/src/manifest.ts)。[编辑器 Schema](../../../../packages/agent-plugin-format/src/schema.ts) 复用入口规则，分别校验各渠道的名称。桌面端直接使用解析器。文件暂存和签名留在 SDK 之外。宿主在激活时核对实际链接的导出和授权。
 
-沿用 Server 入口 `native.server`、`engines` 和权限请求 `hostAccess`。可选的[插槽 Worker](2026-12-27-plugin-slot-web-worker.md) 需要相互匹配的 `workers` 声明和 `ui.worker` 权限请求。可选的 [WebView](../simplification/2026-12-30-official-plugin-page-entry.md) 使用一个资源内联的 `com.cherryai.studio/apps/index.html`。Server 在 `setup(ctx)` 中注册扩展能力，其中 [MCP 服务](2026-12-30-official-plugin-mcp-server.md) 通过 `ctx.registerMcpServer` 注册。新包移除 `native.ui` 和 `contributes.mcpServers`。
+沿用 Server 入口 `native.server`、`engines` 和权限请求 `hostAccess`。可选的[插槽 Worker](2026-12-27-plugin-slot-web-worker.md) 需要相互匹配的 `workers` 声明和 v1 签名标记 `ui.worker`。官方包只为实际宿主操作请求用户授权。可选的 [WebView](../simplification/2026-12-30-official-plugin-page-entry.md) 使用一个资源内联的 `com.cherryai.studio/apps/index.html`。Server 在 `setup(ctx)` 中注册扩展能力，其中 [MCP 服务](2026-12-30-official-plugin-mcp-server.md) 通过 `ctx.registerMcpServer` 注册。新包移除 `native.ui` 和 `contributes.mcpServers`。
 
 ### 在独立仓库里开发
 

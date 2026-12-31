@@ -18,6 +18,7 @@ import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { previewPluginManifest } from '../parser'
+import { officialHostAccess } from './access'
 import type { Release, ExecutionApprovals } from './contracts'
 import {
   approvalsUrl,
@@ -149,12 +150,12 @@ export class OfficialPluginClient {
     return this.session.stop.signal
   }
 
-  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
+  approvesLive(id: string, version: string | null, digest: string) {
     const { approvals } = this.session
     if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
     const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
     return approvals.entries.some(
-      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
+      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a.live
     )
   }
 
@@ -244,7 +245,10 @@ export class OfficialPluginClient {
             .catch(() => undefined)
         ])
         return {
-          ...(manifest?.name === release.pluginId && manifest.version === release.version && { manifest }),
+          ...(manifest?.name === release.pluginId &&
+            manifest.version === release.version && {
+              manifest: { ...manifest, hostAccess: manifest.hostAccess && officialHostAccess(manifest.hostAccess) }
+            }),
           ...(introduction && {
             introduction: { ...introduction, readme: base + readme, changelog: base + changelog }
           }),

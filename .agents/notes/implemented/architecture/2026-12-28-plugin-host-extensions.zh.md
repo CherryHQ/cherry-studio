@@ -106,7 +106,7 @@ ctx.registerSurfaces({
 })
 ```
 
-服务端提供仓库选项。徽标、顶部操作和摘要共享同一次限定范围的读取，其中包括[单独获准的 Worker](2026-12-27-plugin-slot-web-worker.md) 所需的降级视图。刷新只更新内容。宿主根据 `scope.workspacePath` 判断面板及其概览快捷入口是否可用。没有有效选择时，概览快捷入口打开摘要。只有已绑定的选择才能打开 PR 详情页。
+服务端提供仓库选项。徽标、顶部操作和摘要共享同一次限定范围的读取，其中包括[已声明的 Worker](2026-12-27-plugin-slot-web-worker.md) 所需的降级视图。刷新只更新内容。宿主根据 `scope.workspacePath` 判断面板及其概览快捷入口是否可用。没有有效选择时，概览快捷入口打开摘要。只有已绑定的选择才能打开 PR 详情页。
 
 ### 插槽默认值与包内资源
 
@@ -126,7 +126,7 @@ ctx.registerSurfaces({
 
 打开[官方目录](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
 
-下载前展示「官方」标签、版本和下载大小。安装确认和成功通知优先显示已校验包中的名称，缺失时使用目录名称，最后才回退到插件 ID。无论显示哪个名称，宿主始终将授权绑定到已核验的插件身份。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
+下载前展示「官方」标签、版本和下载大小。安装确认和成功通知优先显示已校验包中的名称，缺失时使用目录名称，最后才回退到插件 ID。无论显示哪个名称，宿主始终将授权绑定到已核验的插件身份。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。启用已验签的插件后，宿主即可运行它声明的 Worker。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 后果
 
@@ -137,10 +137,10 @@ ctx.registerSurfaces({
 [桌面回放](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1)使用临时签名密钥、本地目录、模拟 CLI 和全新用户目录。验证范围是安装和激活流程，公共目录的可用性另行确认。
 
 - AC1 — `SurfacePublication.test.ts` 分别发布不带 HTML 的徽标、摘要、设置区和工作区来源，拒绝页面跳转。缺少必需文档时整组发布失败。
-- AC2 — `build.test.ts` 和 `PluginSurfaceSlots.test.tsx` 验证包内图标与各入口的回退行为。[桌面对照](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)中 Git 排在前，GitHub 显示自己的图标，停用后仍能辨认。服务端版和已授权 Worker 版使用同一组插槽 ID。
+- AC2 — `build.test.ts` 和 `PluginSurfaceSlots.test.tsx` 验证包内图标与各入口的回退行为。[桌面对照](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1)中 Git 排在前，GitHub 显示自己的图标，停用后仍能辨认。服务端版和Worker 版使用同一组插槽 ID。
 - AC3 — `PluginSurfaceSlots.test.tsx` 验证徽标的默认值、面板标题、工作区条件和独立的概览排序。补充测试中未选中目标时面板显示摘要，页面打开次数为零。用户打开徽标后，同一次读取显示 PR 42 和两项失败的检查。
 - AC4 — 试跑构建阻止桌面端导入 GitHub。`PluginRegistryService.test.ts` 验证注册的服务端、仓库和工作树的独立目录。新用户目录只有 Git，没有 GitHub。偏好仍归原所有者。
 - AC5 — GitHub 的 `surfaces.test.ts` 区分缺少 CLI、未登录和暂时失败。登录后重新检查可见私有仓库和头像。`WorkspaceSelector.test.tsx` 验证手选图标不会被覆盖，`PluginSurfaceSlots.test.tsx` 验证账号重置后清除选择。
-- AC6 — 宿主只通过显式入口打开页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和独立的 Worker 授权。GitHub 包在两种授权状态下使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
+- AC6 — 宿主只通过显式入口打开页面，拒绝隐式展示声明。`officialManifest.test.ts`、`officialDownload.test.ts` 和 `PluginManagerService.test.ts` 覆盖引擎范围、可用版本和Worker 激活。GitHub 包的 Worker 和静态降级视图使用同一组[插槽 ID](../../../../plugins/github/src/slots.ts)。
 - AC7 — `PluginManagerService.test.ts` 拒绝已取消、过期和来自其他窗口的预览。[安装记录](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1)显示，点击下载前只有目录请求。确认安装后开关保持关闭，直到用户主动启用。
 - AC8 — 下载前过滤不兼容版本。目录缺失或无效时没有可下载的包。恢复已签名的测试目录后重试成功。停用后重启没有恢复 GitHub。

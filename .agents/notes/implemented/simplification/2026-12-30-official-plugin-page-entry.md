@@ -60,7 +60,7 @@ For a React entry the CLI mounts the default export inside the [SDK error bounda
 
 ## Compatibility and migration
 
-Rebuild pre-release official packages with one document and remove `SurfaceDeclaration.routes`. The host rejects per-route HTML and old route tables. Community archive inspection, slot IDs, Worker grants and approvals keep their existing rules.
+Rebuild pre-release official packages with one document and remove `SurfaceDeclaration.routes`. The host rejects per-route HTML and old route tables. Community archive inspection and slot IDs stay unchanged. The host validates Workers under the [Worker contract](../architecture/2026-12-27-plugin-slot-web-worker.md).
 
 ## Consequences
 

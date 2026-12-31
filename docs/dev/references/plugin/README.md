@@ -117,13 +117,13 @@ Pair the fallback with `viewProps.summary` or `viewProps.header`. [Bundle](../..
 
 [Forms](../../../../packages/plugin-sdk/README.md#bind-a-slot-form-to-an-operation) work without Workers. Cherry submits declared fields with defaults and explicit clears. The Server rechecks write targets. For an inline row, bind `summaryInline.hint` to the primary `actionRef`. Hovering or focusing a sibling menu leaves that preview closed. Git opens the native comparison and uses a separate confirmation dialog for all local changes. A suggestion uses `ctx.model` only after the user chooses a commit action.
 
-`pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
+`pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, include the v1 marker `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
-Validation checks the [protocol](../../../../packages/agent-plugin-format/src/workerSlots.ts), paths and code without execution. Activation matches approved entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
+Validation checks the [protocol](../../../../packages/agent-plugin-format/src/workerSlots.ts), paths and code without execution. Activation matches verified entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
 
-The host requires both the user’s `ui.worker` grant and a [signed approval](publishing.md) matching the catalog sequence, plugin ID, version and archive integrity. Withdrawing either stops the Worker and restores the static document. Refreshing the catalog can restore an approved Worker in an open window. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
+Enabling a verified official package also enables its declared Workers. Cherry keeps the marker in the signed digest and excludes it from permission prompts. Each host action still requires its own grant. [Live update approval](publishing.md#approve-live-updates) only governs replacement of a running package. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 
-Allow 512 KiB per entry, 65,536 UTF-16 units per props payload and 262,144 units plus 1,024 elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) supports eight mounts at 60 fps each. Badges and fixed shortcuts skip Workers. Missing approval, crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
+Allow 512 KiB per entry, 65,536 UTF-16 units per props payload and 262,144 units plus 1,024 elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) supports eight mounts at 60 fps each. Badges and fixed shortcuts skip Workers. Crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
 
 ### Run the packaged GitHub trial
 

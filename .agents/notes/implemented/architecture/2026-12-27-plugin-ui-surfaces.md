@@ -95,7 +95,7 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
-An approved plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
+An enabled, verified official plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. The host loads only the Worker entries declared in the signed package.
 
 ```mermaid
 flowchart TD

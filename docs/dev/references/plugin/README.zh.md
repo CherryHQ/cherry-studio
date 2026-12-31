@@ -117,13 +117,13 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 [表单](../../../../packages/plugin-sdk/README.md#bind-a-slot-form-to-an-operation)无需 Worker 即可使用。宿主只提交声明的字段，包括默认值和明确清空的值。服务端再次核验写入目标。行内摘要通过 `summaryInline.hint` 指定主按钮的 `actionRef`。悬浮或聚焦旁边的菜单时，预览保持关闭。Git 打开原生差异视图，全部本地改动通过独立对话框确认。只有用户选择提交操作后才调用 `ctx.model` 生成建议。
 
-`pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中请求 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
+`pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中保留 v1 标记 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
-校验包时只检查[协议](../../../../packages/agent-plugin-format/src/workerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
+校验包时只检查[协议](../../../../packages/agent-plugin-format/src/workerSlots.ts)、路径和代码，不执行插件。激活时，宿主将已校验的入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
 
-运行 Worker 需要用户授予 `ui.worker` 权限，还要有与目录序号、插件 ID、版本和归档完整性值匹配的[签名审批](publishing.md)。撤销其中任一项，宿主都会停止 Worker 并恢复静态文档。刷新目录后，已打开的窗口可以恢复获批的 Worker。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
+启用已验签的官方包时，宿主也会启用包内声明的 Worker。签名摘要保留该标记，用户授权列表会省略它。各项宿主操作仍按原有权限校验。[热更新审批](publishing.md#approve-live-updates)只决定能否在运行时替换插件包。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 
-每个入口最多 512 KiB，每个插槽的属性序列化后最多 65,536 个 UTF-16 码元，每帧最多 262,144 个码元和 1,024 个投影元素。每个[渲染进程](../../../../src/renderer/services/SurfaceWorker.ts)最多同时挂载八个实例，每个实例每秒最多 60 帧。徽标和固定入口不启动 Worker。未获批准、崩溃、帧无效或等待超出三秒时，服务端文档仍可用。读取失败会禁用动作，折叠区块会终止对应的 Worker。
+每个入口最多 512 KiB，每个插槽的属性序列化后最多 65,536 个 UTF-16 码元，每帧最多 262,144 个码元和 1,024 个投影元素。每个[渲染进程](../../../../src/renderer/services/SurfaceWorker.ts)最多同时挂载八个实例，每个实例每秒最多 60 帧。徽标和固定入口不启动 Worker。Worker 崩溃、帧无效或等待超出三秒时，服务端文档仍可用。读取失败会禁用动作，折叠区块会终止对应的 Worker。
 
 ### 试跑打包后的 GitHub 插件
 

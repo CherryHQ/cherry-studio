@@ -49,7 +49,7 @@ flowchart TD
   Compact -->|Unsupported| Text[Text only, no actions]
   Host --> Fallback[Current fallback document]
   Fallback --> Reader
-  Host -->|Display props| Worker[Approved React Worker]
+  Host -->|Display props| Worker[Verified package Worker]
   Worker -->|Frame and local event IDs| Check[Host checks against fallback]
   Check -->|Accepted nodes| Reader
   Check -->|Failure| Fallback
@@ -91,7 +91,7 @@ Reuse the same display nodes in chat, Agent and plugin slots. For a sidebar badg
 
 Keep `Icon.name` as the portable fallback and read existing `pull-request` and `create-pull-request` symbols. An optional `symbol` names a local icon in kebab case, such as `git-branch`. Readers look up the glyph in their local library and fall back to `name` when unavailable. Adding a glyph needs no protocol entry. Resolve entry artwork through the host contribution. The [content icon catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) no longer determines which plugins can display a logo. Keep the current chat image rules separate from package artwork.
 
-The following buttons can coexist in an approved Worker. The first changes the visible rows. The second requests the exact action already displayed in the server fallback.
+The following buttons can coexist in one Worker. The first changes the visible rows. The second requests the exact action already displayed in the server fallback.
 
 ```tsx
 <ui.Stack id="actions" gap="xs">
@@ -106,7 +106,7 @@ The local callback stays in the Worker. The host can return its transient event 
 
 The [slot adapter](2026-12-31-plugin-slot-interactions.md) resolves defaults and explicit clears for the fields named by each command. `plugin.surface.invoke` carries the exact reference and those values. The content schema carries no target or executable behavior.
 
-The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker approval and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
+The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker validation and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
 
 ## Consequences
 

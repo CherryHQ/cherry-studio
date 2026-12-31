@@ -58,8 +58,6 @@ export class SurfacePublication {
   private readonly selecting = new Map<string, AbortController>()
   private readonly selections = new Map<string, { token: string; windowId: WindowId; action: SurfaceAction }>()
   private readonly openPages = new Map<AbortSignal, { request: SurfacePageRequest; notify: () => void }>()
-  private approvedWorkers?: SurfaceWorkers
-  private workerExpiry?: ReturnType<typeof setTimeout>
   private account?: string
   private sequence = 0
   private observed = 0
@@ -67,11 +65,13 @@ export class SurfacePublication {
   constructor(
     private readonly provider: SurfaceProvider,
     private readonly pageHtml?: string,
-    private readonly onReset: (documentsOnly?: boolean) => void = () => {},
+    readonly workers?: SurfaceWorkers,
+    private readonly onReset: () => void = () => {},
     private readonly allows?: (operation: string) => boolean,
     private readonly onChange?: (owner: Owner) => void
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
+    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
@@ -81,26 +81,6 @@ export class SurfacePublication {
       this.workspace = new WorkspaceChoices(provider.workspace, (signal) =>
         this.identify(AbortSignal.any([signal, this.lifetime.signal]), undefined, true)
       )
-  }
-
-  get workers() {
-    return this.approvedWorkers
-  }
-
-  setWorkers(workers: SurfaceWorkers, expiresAt: number) {
-    clearTimeout(this.workerExpiry)
-    if (this.lifetime.signal.aborted) return false
-    const remaining = expiresAt - Date.now()
-    const next = remaining > 0 ? workers : undefined
-    if (next) {
-      if (!matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
-      this.workerExpiry = setTimeout(() => this.setWorkers(workers, expiresAt), Math.min(remaining, 2_147_483_647))
-      this.workerExpiry.unref()
-    }
-    if (next === this.workers) return false
-    this.approvedWorkers = next
-    this.onReset(true)
-    return true
   }
 
   private async identify(signal: AbortSignal, starting?: View, refresh = false) {
@@ -420,7 +400,6 @@ export class SurfacePublication {
   }
 
   dispose() {
-    clearTimeout(this.workerExpiry)
     this.lifetime.abort()
     this.workspace?.clear()
     this.selections.clear()
