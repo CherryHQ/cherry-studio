@@ -1,7 +1,7 @@
-import { open } from 'node:fs/promises'
+import { open, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
-import { ensureDir, isPathInside, lstat, mkdir, realpath, removeDir } from '@main/utils/file'
+import { ensureDir, isPathInside, lstat, mkdir, realpath, remove, removeDir } from '@main/utils/file'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 
 const AGENT_DATA_FILES = ['SOUL.md', 'USER.md'] as const
@@ -199,6 +199,20 @@ export async function assertAgentDataDirectory(agentsDataRoot: string, agentId: 
   return agentDataPath
 }
 
+async function unlinkNestedSymlinks(dirPath: string): Promise<void> {
+  const entries = await readdir(dirPath).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  })
+  for (const name of entries) {
+    const entryPath = path.join(dirPath, name)
+    const stat = await lstatIfExists(entryPath)
+    if (!stat) continue
+    if (stat.isSymbolicLink) await remove(asAbsolutePath(entryPath))
+    else if (stat.isDirectory) await unlinkNestedSymlinks(entryPath)
+  }
+}
+
 export async function removeAgentStorageSubdirectory(agentsDataRoot: string, targetPath: string): Promise<void> {
   const root = asAbsolutePath(path.resolve(agentsDataRoot))
   const target = asAbsolutePath(path.resolve(targetPath))
@@ -212,6 +226,7 @@ export async function removeAgentStorageSubdirectory(agentsDataRoot: string, tar
   if (!targetStat.isDirectory || targetStat.isSymbolicLink) {
     throw new Error(`Refusing to recursively remove unsafe agent storage path: ${target}`)
   }
+  await unlinkNestedSymlinks(target)
   await removeDir(target)
 }
 
