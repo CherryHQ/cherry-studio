@@ -112,6 +112,8 @@ The server produces both fallback and display props from one set of facts. Only 
 
 ## Compatibility and migration
 
+[Plugin slot interactions](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) proposes a separate delivery rule for edits while a frame is pending and a distinction between commands and navigation. Until verified, only local clicks and page selections are supported. Worker approval, mount isolation, frame checks and fallback remain in force.
+
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 
 The [GitHub build](../../../../plugins/github/vite.config.ts) always includes the summary Worker declared in [plugin.json](../../../../plugins/github/plugin.json). The [isolated trial](../../../../scripts/official-plugins/trial.sh) signs approvals with a temporary key. `--static` withholds Worker approval for the same archive. Production reads `approvals.json` next to the signed catalog. Expiry or withdrawal stops active Workers. A later matching approval can restore interaction without restarting the plugin.

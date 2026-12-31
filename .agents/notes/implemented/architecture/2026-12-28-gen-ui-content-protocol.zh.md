@@ -104,6 +104,8 @@ flowchart TD
 
 ## 兼容性与迁移
 
+[插槽交互提案](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md)计划扩展适配层目前通过 `plugin.surface.select` 发起的操作。交付前该入口仍只负责选择页面。内容协议继续只携带动作引用，目标和可执行逻辑保留在文档之外。
+
 保留[协议核心](2026-12-14-gen-ui-protocol-core-module.md)、现有 TSX 转换、Worker 授权和[恢复规则](2026-12-27-plugin-slot-web-worker.md)。插槽适配器兼容旧图标名称。读取器保留已发布的图标名称、旧版标量行和原始 `render_ui` 参数。无需改写文档、增加求值器、RPC 分发器或后端服务。
 
 ## 后果

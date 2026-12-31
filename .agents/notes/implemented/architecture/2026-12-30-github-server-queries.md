@@ -148,6 +148,8 @@ Queries default to 30 seconds of freshness, five minutes of idle retention, no a
 
 ## Compatibility and migration
 
+The [slot interaction proposal](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) would replace the Git summary's native event subscription with a live Server reader. Until that migration, native controls keep subscribing as described above. Query ownership, checkout isolation, durable data and independent native consumers stay unchanged.
+
 The [Server context](2026-12-02-plugin-module-boundaries.md), desktop and Git and GitHub packages change together. The unreleased interface has one implementation without compatibility aliases. Published packages must declare their supported host range under the [SDK compatibility rules](2026-12-29-official-plugin-online-updates.md).
 
 The [cache consistency decision](2026-12-26-plugin-cache-consistency-model.md) still governs the host epoch, typed events and per-key UI state. The [Git and GitHub contract](../feature/2026-12-03-git-github-plugins.md) still governs worktrees and review progress.

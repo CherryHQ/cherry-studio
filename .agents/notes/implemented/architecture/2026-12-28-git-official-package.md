@@ -72,6 +72,8 @@ The [package](../../../../plugins/vcs/src/server/surfaces.ts) declares controls,
 
 ## Compatibility and migration
 
+The [slot interaction proposal](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) would combine the changes summary and its quick actions in a single Git-owned row. Native controls still render both blocks today. Installation, worktree ownership, the diff viewer and the remaining version control placements keep their contracts.
+
 This decision retires the built-in Git exception and the proposed `builtin.vcs.git` rename. [Migration 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) reassigns only `builtin.vcs` environments with the `worktree` provisioner to `cherry.git`. Conflicting ownership at either ID blocks reassignment. Environment IDs, paths, state, session links, storage roots and private data stay intact. [Pending fork journals](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts) use the same ownership checks for recovery. Activation retries a deferred rollback against the current provider after validating the stored state and directory identity. Users install and enable Git explicitly. No old toggle or shortcut authorizes a new package.
 
 ## Consequences

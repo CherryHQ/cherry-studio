@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-31-plugin-slot-interactions.md
+2026-12-31-plugin-slot-interactions.md: 4804bbe9a1f9fd286f42f39745482576a7197aff
+2026-12-31-plugin-slot-interactions.zh.md: 6eaae5357e22864c8bd26d6a238fb38ffefa495b

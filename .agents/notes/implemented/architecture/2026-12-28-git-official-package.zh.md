@@ -72,6 +72,8 @@ flowchart TD
 
 ## 兼容性与迁移
 
+[插槽交互提案](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md)计划把变更摘要与快捷操作合并为 Git 包编排的一行内容。当前两个区块仍由原生控件渲染。安装、工作树归属、差异查看器与其他版本控制入口保留现有契约。
+
 这项决策取代 Git 内置例外和改名为 `builtin.vcs.git` 的计划。[迁移 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) 只将 `builtin.vcs` 且供应器为 `worktree` 的环境转给 `cherry.git`。任一 ID 的归属有冲突时都跳过迁移。环境 ID、路径、状态、会话关联、存储根目录和私有数据保持不变。恢复[分叉日志](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)时也会做相同的归属检查。插件激活后，宿主验证保存的状态和目录身份，再用当前供应器重试待处理的回滚。用户需主动安装并启用 Git。旧开关或快捷入口不会为新包授权。
 
 ## 后果

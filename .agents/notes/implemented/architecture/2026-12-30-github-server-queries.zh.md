@@ -148,6 +148,8 @@ if (turns.set(turnKey, snapshot)) notifySaved(turnKey)
 
 ## 兼容性与迁移
 
+[插槽交互提案](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md)计划以服务端实时订阅替换 Git 摘要的原生事件订阅。迁移前原生控件仍按上文订阅。查询归属、工作树隔离、持久数据和其他独立原生消费者保持不变。
+
 [服务端上下文](2026-12-02-plugin-module-boundaries.md)、桌面端和 Git、GitHub 包同步调整。尚未发布的接口只保留当前实现，无兼容别名。发布插件时须按 [SDK 兼容规则](2026-12-29-official-plugin-online-updates.md)声明支持的宿主版本范围。
 
 [缓存一致性决策](2026-12-26-plugin-cache-consistency-model.md)继续约定宿主清理代次、类型安全事件与按键保存的 UI 状态。[Git 与 GitHub 契约](../feature/2026-12-03-git-github-plugins.md)继续约定工作树和评审进度。
