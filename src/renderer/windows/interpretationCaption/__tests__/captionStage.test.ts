@@ -80,17 +80,20 @@ describe('caption stage', () => {
   })
 
   it.each([
-    ['a short translation', 'y'.repeat(15), 1_000],
-    ['a longer translation', 'y'.repeat(40), 2_400],
-    ['as many Chinese characters, which take twice as long', '字'.repeat(20), 2_400],
-    ['a very long translation', 'y'.repeat(200), 3_000]
-  ])('leaves %s as long as it takes to read, up to three seconds', (_name, translation, stay) => {
+    ['a short one for a second', 'y'.repeat(15), 400, 1_000],
+    ['a longer one as long as it takes to read', 'y'.repeat(40), 2_000, 2_400],
+    ['Chinese characters twice as long as letters', '字'.repeat(20), 2_000, 2_400],
+    ['a very long one for three seconds at most', 'y'.repeat(200), 2_500, 3_000],
+    ['any of them until the next group has waited for 0.7 seconds', 'y'.repeat(40), 1_000, 1_700],
+    ['but none for less than half the time it takes to read', 'y'.repeat(40), 100, 1_200],
+    ['nor a very long one for more than three seconds', 'y'.repeat(200), 100, 3_000]
+  ])('leaves translations on the screen: %s', (_name, translation, nextAt, leavesAt) => {
     const long = done('long', 'x'.repeat(15), translation)
     const next = say('next', 'next')
-    const stage = at(at(EMPTY, 0, long), 400, long, next)
+    const stage = at(at(EMPTY, 0, long), nextAt, long, next)
     expect(ids(stage)).toEqual(['long'])
-    expect(stage.wakeAt).toBe(stay)
-    expect(ids(at(stage, stay, long, next))).toEqual(['next'])
+    expect(stage.wakeAt).toBe(leavesAt)
+    expect(ids(at(stage, leavesAt, long, next))).toEqual(['next'])
   })
 
   it('goes by the length of the original when only that is shown', () => {
@@ -98,7 +101,7 @@ describe('caption stage', () => {
     const long = done('long', 'x'.repeat(40), 'y')
     const next = say('next', 'next')
     let stage = advanceStage(openStage([], layout, 0), [long], layout, 0)
-    stage = advanceStage(stage, [long, next], layout, 100)
+    stage = advanceStage(stage, [long, next], layout, 2_000)
     expect(stage.wakeAt).toBe(2_400)
   })
 
@@ -117,9 +120,22 @@ describe('caption stage', () => {
     const translated = say('b', 'b b', 'z')
     stage = at(stage, 300, a, translated)
     expect(ids(stage)).toEqual(['a', 'b'])
-    expect(stage.wakeAt).toBe(1_200)
-    stage = at(stage, 1_200, a, translated)
+    expect(stage.wakeAt).toBe(600)
+    stage = at(stage, 600, a, translated)
     expect(stage.groups).toMatchObject([{ segment: { id: 'b' }, y: 35, lines: { source: 1, translation: 1 } }])
+  })
+
+  it('does not let that empty line push anyone out early either, however long the group has waited', () => {
+    const layout = { ...LAYOUT, height: 100 }
+    const a = done('a', 'a', 'y'.repeat(40))
+    let stage = advanceStage(openStage([], layout, 0), [a], layout, 0)
+    stage = advanceStage(stage, [a, say('b', 'b')], layout, 100)
+    stage = advanceStage(stage, [a, say('b', 'b'), say('c', 'c')], layout, 200)
+    expect(ids(stage)).toEqual(['a', 'b'])
+
+    stage = advanceStage(stage, [a, done('b'), say('c', 'c')], layout, 1_500)
+    expect(ids(stage)).toEqual(['a', 'b', 'c'])
+    expect(group(stage, 'c').lines).toEqual({ source: 1, translation: 0 })
   })
 
   it('reserves the line of a translation once nobody has to read the previous group any more', () => {
@@ -128,7 +144,7 @@ describe('caption stage', () => {
     expect(stage.groups).toMatchObject([{ segment: { id: 'b' }, lines: { source: 1, translation: 1 } }])
   })
 
-  it('holds back a new line that would push out a group nobody had time to read', () => {
+  it('holds back a new line until people had half the time to read the group it pushes out', () => {
     const a = done('a')
     let stage = at(at(EMPTY, 0, a), 100, a, say('b', 'short'))
     const grown = say('b', 'short, but now longer')
@@ -137,7 +153,8 @@ describe('caption stage', () => {
     expect(ids(stage)).toEqual(['a', 'b'])
     expect(group(stage, 'b').segment.source.settled).toBe('short')
 
-    stage = at(stage, stage.wakeAt!, a, grown)
+    expect(stage.wakeAt).toBe(500)
+    stage = at(stage, 500, a, grown)
     expect(ids(stage)).toEqual(['b'])
     expect(group(stage, 'b')).toMatchObject({ segment: { revision: grown.revision }, lines: { source: 2 } })
   })

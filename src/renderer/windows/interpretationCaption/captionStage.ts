@@ -9,6 +9,9 @@ const MAX_STAY_MS = 3_000
 const READ_LETTER_MS = 60
 /** Characters that take as long to read as two letters. */
 const WIDE_CHARACTERS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
+/** This share of the reading time is enough once newer words have waited for `PATIENCE_MS`. */
+const SHORT_STAY = 0.5
+const PATIENCE_MS = 700
 /** The next group waits this long for a translation that does not come. */
 const HOLD_MS = 3_000
 export const LEAVE_MS = 220
@@ -101,19 +104,20 @@ function split(groups: readonly StageGroup[], layout: StageLayout) {
   return { pushedOut: placed.slice(0, last + 1), fitting: placed.slice(last + 1) }
 }
 
-/** The translation is what people read. Without one, or while it is hidden, it is the original. */
+/** For the translation, which is what people read. Without one, or while it is hidden, for the original. */
 function readingTime({ source, translation }: CaptionSegment, { lineHeight }: StageLayout): number {
   const text = (lineHeight.translation > 0 && textOf(translation)) || textOf(source)
-  const letters = text.length + (text.match(WIDE_CHARACTERS)?.length ?? 0)
-  return clamp(letters * READ_LETTER_MS, MIN_STAY_MS, MAX_STAY_MS)
+  return (text.length + (text.match(WIDE_CHARACTERS)?.length ?? 0)) * READ_LETTER_MS
 }
 
 /** When all of them have stayed long enough. An unfinished one has nothing complete to read and holds nobody up. */
-const stayedAt = (groups: readonly StageGroup[], layout: StageLayout) =>
+const stayedAt = (groups: readonly StageGroup[], layout: StageLayout, share = 1) =>
   Math.max(
     -Infinity,
     ...groups.map(({ segment, completeAt }) =>
-      completeAt === undefined ? -Infinity : completeAt + readingTime(segment, layout)
+      completeAt === undefined
+        ? -Infinity
+        : completeAt + clamp(share * readingTime(segment, layout), share * MIN_STAY_MS, MAX_STAY_MS)
     )
   )
 
@@ -158,14 +162,15 @@ export function advanceStage(
     const written = write(segment, layout, now, group)
     const next = groups.with(index, written)
     const { pushedOut } = split(next, layout)
+    const readyAt = stayedAt(pushedOut, layout, SHORT_STAY)
     if (!pushedOut.length) groups = next
     else if (index < groups.length - 1) {
       // People already read on below: keep the height and show the end of the text in it.
       groups = groups.with(index, { ...written, lines: group.lines })
-    } else if (stayedAt(pushedOut, layout) <= now) accept(next)
+    } else if (readyAt <= now) accept(next)
     else {
       held = true
-      wakeAt = stayedAt(pushedOut, layout)
+      wakeAt = readyAt
     }
   }
 
@@ -177,14 +182,22 @@ export function advanceStage(
       break
     }
     if (waiting?.id !== segment.id) waiting = { id: segment.id, since: now }
-    const pushedOutAt = (candidate: readonly StageGroup[]) => stayedAt(split(candidate, layout).pushedOut, layout)
     let next = [...groups, write(segment, layout, now)]
     // The empty line of a translation that is still to come is no reason to push out what people read.
-    if (pushedOutAt(next) > now) next = [...groups, write(segment, layout, now, undefined, false)]
+    if (stayedAt(split(next, layout).pushedOut, layout) > now) {
+      next = [...groups, write(segment, layout, now, undefined, false)]
+    }
     const previous = groups.at(-1)
     if (previous) {
       if (held) break
-      const readyAt = previous.completeAt === undefined ? waiting.since + HOLD_MS : pushedOutAt(next)
+      const { pushedOut } = split(next, layout)
+      const readyAt =
+        previous.completeAt === undefined
+          ? waiting.since + HOLD_MS
+          : Math.min(
+              stayedAt(pushedOut, layout),
+              Math.max(waiting.since + PATIENCE_MS, stayedAt(pushedOut, layout, SHORT_STAY))
+            )
       if (readyAt > now) {
         wakeAt = Math.min(wakeAt, readyAt)
         break

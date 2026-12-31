@@ -28,7 +28,7 @@ Building that window showed three things the session contract cannot express. Th
 - **Group** — one utterance on the screen: speaker, original and translation. It appears, moves and leaves as one unit.
 - **Complete** — a group whose final text is on the screen.
 
-For example, Lin speaks while the previous group is still being translated. Lin's words collect unseen. The translation completes; if showing Lin's group would push the previous one out, it stays until there was time to read it, at most three seconds. Then Lin's group appears at the bottom with everything collected so far, and the previous one moves up or leaves whole.
+For example, Lin speaks while the previous group is still being translated. Lin's words collect unseen. The translation completes; if showing Lin's group would push the previous one out, it stays until there was time to read it, at most three seconds, or for half that time if Lin's words have already waited for 0.7 seconds. Then Lin's group appears at the bottom with everything collected so far, and the previous one moves up or leaves whole.
 
 ## Ownership and boundaries
 
@@ -86,7 +86,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - **Always restart the engine.** One path less, but an engine that can switch in place would lose audio for no reason.
 - **Send a start time and the paused time.** The window would subtract wall-clock times, which jump when the computer's clock is corrected. A duration measured in the main process needs no shared clock.
 - **Let whoever starts a session open the window.** Each entry point could forget, and the session would then listen unseen.
-- **Only let finished captions stay longer.** In fast speech every tenth sentence then appears at least 1.6 seconds late. The empty line of a translation that is still to come takes the room instead, so leaving it out lets both sentences be seen.
+- **Always leave captions until they have been read.** In fast speech one sentence in twenty then appears at least 1.6 seconds late and some more than three, and the captions seem to be stuck. The empty line of a translation that is still to come would take even more room, so it is left out.
 - **Add a row while people speak fast.** Nothing would have to wait, but the box would grow and shrink about five times a minute.
 - **Scroll the original and the translation separately.** Each uses the space better, but at a change of speaker the screen shows one person's words above another person's translation.
 - **Use a system drag region.** Dragging would be free, but the toolbar could not appear on hover.
@@ -120,7 +120,7 @@ The session types change shape before anything outside their own layer uses them
 - AC8 — The caption box opens where it was left, stays inside a connected display when displays change, and keeps its nearest screen edge in place when its height changes. (verification: unit)
 - AC9 — In the running application the window is transparent, stays above full-screen applications, opens without taking focus, and moves with the pointer and the arrow keys. (verification: Electron)
 - AC10 — A window that reads the snapshot in the middle of a session shows the captions, state and gaps that later events lead to, and ignores events the snapshot already contains. (verification: renderer)
-- AC11 — Speaker, original and translation appear, move and leave as one group; the next group waits for the previous translation, but no longer than three seconds if it does not come, and pushes out a complete group only after the time it takes to read it, at least one and at most three seconds. The empty line of a translation that is still to come pushes out nobody who has not stayed that long. (verification: renderer)
+- AC11 — Speaker, original and translation appear, move and leave as one group; the next group waits for the previous translation, but no longer than three seconds if it does not come, and pushes out a complete group only after the time it takes to read it, at least one and at most three seconds, or after half that reading time once it has waited for 0.7 seconds. A new line of the current group only waits for that half. The empty line of a translation that is still to come pushes out nobody who has not stayed that long. (verification: renderer)
 - AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink, and tentative text looks different from settled text. (verification: renderer)
 - AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap of one second or longer, failure and stopped are each shown with their next step; a gap's length is rounded to the nearest second, and a shorter gap is not mentioned. (verification: renderer)
 - AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
