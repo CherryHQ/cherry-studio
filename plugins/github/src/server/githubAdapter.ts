@@ -14,7 +14,8 @@ import {
   sanitizeCloneLogLine,
   type VcsProvider,
   type VcsPushTarget,
-  type VcsRemoteInfo
+  type VcsRemoteInfo,
+  type VcsTargetBranch
 } from '@cherrystudio/plugin-vcs/contract'
 
 import { githubEvents } from '../events'
@@ -2518,6 +2519,7 @@ interface DetectedRepoContext {
   readonly isLinkedWorktree: boolean
   readonly vcs: VcsProvider
   readonly root: string
+  readonly sessionId?: string
   readonly remotes: readonly VcsRemoteInfo[]
   readonly githubRemotes: readonly DetectedGitHubRemote[]
   readonly remote: GitHubRemoteInfo | null
@@ -2529,6 +2531,7 @@ interface DetectedRepoContext {
   readonly headOwner: string | null
   readonly headBranch: string | null
   readonly targetBranch: string | null
+  readonly hasManualTargetBranch: boolean
   readonly defaultBranch: string | null
   readonly isDefaultBranch: boolean
   readonly hasUpstream: boolean
@@ -3031,17 +3034,24 @@ export function createGhCliGitHubAdapter(
             info.repo.toLowerCase() === preferredRepo.repo.trim().toLowerCase()
         )
       : undefined
-    const resolveTargetBranchName = async (targetSessionId?: string): Promise<string | null> => {
+    const resolveTargetBranchInfo = async (targetSessionId?: string): Promise<VcsTargetBranch | null> => {
       const targetOpts = targetSessionId ? { ...callOpts, sessionId: targetSessionId } : callOpts
-      const target = await vcs.resolveTargetBranch(repository.root, targetOpts)
-      return target?.branchName ?? null
+      return vcs.resolveTargetBranch(repository.root, targetOpts)
     }
 
-    const [status, defaultBranch, targetBranch] = await Promise.all([
+    const [status, defaultTarget, sessionTarget] = await Promise.all([
       vcs.getStatus(repository.root, callOpts),
-      resolveTargetBranchName(),
-      sessionId ? resolveTargetBranchName(sessionId) : Promise.resolve<string | null>(null)
+      resolveTargetBranchInfo(),
+      sessionId ? resolveTargetBranchInfo(sessionId) : Promise.resolve<VcsTargetBranch | null>(null)
     ])
+    const defaultBranch = defaultTarget?.branchName ?? null
+    const targetBranch = sessionId ? (sessionTarget?.branchName ?? defaultBranch) : defaultBranch
+    const hasManualTargetBranch = Boolean(
+      sessionTarget &&
+      (sessionTarget.source !== undefined
+        ? sessionTarget.source === 'manual'
+        : Boolean(sessionId && sessionTarget.branchName !== defaultBranch))
+    )
     const source = repository.isLinkedWorktree ? status.fetchSource : null
     const reviewNumber = source && /^refs\/pull\/([1-9]\d*)\/head$/.exec(source.ref)?.[1]
     const provisionedPr = reviewNumber && Number.isSafeInteger(Number(reviewNumber)) ? Number(reviewNumber) : null
@@ -3081,6 +3091,7 @@ export function createGhCliGitHubAdapter(
     return {
       vcs,
       root: repository.root,
+      ...(sessionId ? { sessionId } : {}),
       isLinkedWorktree: repository.isLinkedWorktree,
       provisionedPr,
       remotes: repository.remotes,
@@ -3094,7 +3105,8 @@ export function createGhCliGitHubAdapter(
       headOwner,
       headBranch,
       defaultBranch,
-      targetBranch: sessionId ? (targetBranch ?? defaultBranch) : defaultBranch,
+      targetBranch,
+      hasManualTargetBranch,
       isDefaultBranch: Boolean(branch && (branch === defaultBranch || branch === 'main' || branch === 'master')),
       hasUpstream: status.upstream !== null,
       ahead: status.ahead,
@@ -3197,17 +3209,22 @@ export function createGhCliGitHubAdapter(
     readonly headOwner: string | null
     readonly headBranch: string
     readonly baseBranch?: string
+    readonly allowAnyOpenBase?: boolean
     readonly openOnly: boolean
     readonly signal?: AbortSignal
   }): Promise<ResolvedHeadPullRequest | null> {
     const host = normalizeGitHubHost(opts.remote.host)
     const expectedOwner = opts.headOwner?.trim().toLowerCase()
-    const matchesCandidate = (node: RawGraphqlPrNode): boolean => {
+    const matchesHeadAndOwner = (node: RawGraphqlPrNode): boolean => {
       if (!node.number || !node.url || node.headRefName !== opts.headBranch) return false
       if (expectedOwner) {
         const ownerLogin = node.headRepositoryOwner?.login?.trim().toLowerCase()
         if (ownerLogin !== expectedOwner) return false
       }
+      return true
+    }
+    const matchesCandidate = (node: RawGraphqlPrNode): boolean => {
+      if (!matchesHeadAndOwner(node)) return false
       if (opts.baseBranch && node.baseRefName !== opts.baseBranch) {
         return false
       }
@@ -3216,6 +3233,7 @@ export function createGhCliGitHubAdapter(
 
     const searchByQuery = async (query: string, requiredState?: 'OPEN'): Promise<RawGraphqlPrNode | null> => {
       let afterCursor: string | null = null
+      let fallbackOpen: RawGraphqlPrNode | null = null
       for (let page = 0; page < MAX_PR_LOOKUP_PAGES; page += 1) {
         const gqlArgs = [
           'api',
@@ -3252,12 +3270,15 @@ export function createGhCliGitHubAdapter(
         }
         const hit = nodes.find((node) => matchesCandidate(node) && (!requiredState || node.state === requiredState))
         if (hit) return hit
+        if (requiredState === 'OPEN' && opts.allowAnyOpenBase && !fallbackOpen) {
+          fallbackOpen = nodes.find((node) => matchesHeadAndOwner(node) && node.state === 'OPEN') ?? null
+        }
         if (!prConn.pageInfo?.hasNextPage || !prConn.pageInfo.endCursor) {
-          return null
+          return fallbackOpen
         }
         afterCursor = prConn.pageInfo.endCursor
       }
-      return null
+      return fallbackOpen
     }
 
     // Query OPEN PRs before closed/merged history so >20 historical PRs cannot mask an active PR.
@@ -3404,6 +3425,7 @@ export function createGhCliGitHubAdapter(
     const remote = repo.remote
     const host = remote.host
     let effectiveRemote = remote
+    let effectiveRemoteName = repo.remoteName
     const auth = await authenticate(host)
     let effectiveAuth = auth
 
@@ -3420,6 +3442,7 @@ export function createGhCliGitHubAdapter(
               headOwner: repo.headOwner,
               headBranch: lookupHeadBranch,
               baseBranch: repo.targetBranch ?? undefined,
+              allowAnyOpenBase: !repo.hasManualTargetBranch,
               openOnly: false,
               signal
             })
@@ -3432,12 +3455,13 @@ export function createGhCliGitHubAdapter(
             : await repo.vcs.listCommits(repo.root, { limit: 50 }, { signal }).catch(() => [])
           const localCommitShas = new Set(localCommits.map((c) => c.sha.toLowerCase()))
           const candidates: Array<{
+            readonly remoteName: string | null
             readonly remote: GitHubRemoteInfo
             readonly auth: GhAuthStatus
             readonly raw: RawGraphqlPrNode
           }> = []
 
-          const sources = repo.provisionedPr ? [{ info: remote }] : repo.githubRemotes
+          const sources = repo.provisionedPr ? [{ remoteName: repo.remoteName, info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
             const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
@@ -3458,7 +3482,7 @@ export function createGhCliGitHubAdapter(
               const raw = JSON.parse(res.stdout) as RawGraphqlPrNode
               if (raw.number === fallback && raw.url && raw.headRefName && raw.baseRefName) {
                 if (repo.provisionedPr || (raw.headRefOid && localCommitShas.has(raw.headRefOid.toLowerCase()))) {
-                  candidates.push({ remote: entry.info, auth: candidateAuth, raw })
+                  candidates.push({ remoteName: entry.remoteName, remote: entry.info, auth: candidateAuth, raw })
                 }
               }
             } catch (candidateErr) {
@@ -3468,6 +3492,7 @@ export function createGhCliGitHubAdapter(
 
           const verified = candidates.length === 1 ? candidates[0] : null
           if (verified) {
+            effectiveRemoteName = verified.remoteName
             effectiveRemote = verified.remote
             effectiveAuth = verified.auth
             const raw = verified.raw
@@ -3491,6 +3516,34 @@ export function createGhCliGitHubAdapter(
       }
     }
 
+    let effectiveTargetBranch = repo.targetBranch
+    if (
+      repo.sessionId &&
+      repo.branch &&
+      effectiveAuth.installed &&
+      effectiveAuth.authenticated &&
+      !prError &&
+      repo.vcs.setSessionTargetBranchHint
+    ) {
+      const baseRefName = pr?.state === 'OPEN' ? pr.baseRefName.trim() : ''
+      const hint = baseRefName
+        ? {
+            branch: repo.branch,
+            candidates: [
+              ...(effectiveRemoteName ? [`refs/remotes/${effectiveRemoteName}/${baseRefName}`] : []),
+              ...(effectiveRemoteName !== 'origin' ? [`refs/remotes/origin/${baseRefName}`] : []),
+              `refs/heads/${baseRefName}`
+            ]
+          }
+        : null
+      const synced = await repo.vcs
+        .setSessionTargetBranchHint(repo.root, repo.sessionId, hint, { signal })
+        .catch(() => null)
+      if (synced?.branchName) {
+        effectiveTargetBranch = synced.branchName
+      }
+    }
+
     return {
       isGitRepo: true,
       isGitHubRepo: true,
@@ -3500,7 +3553,7 @@ export function createGhCliGitHubAdapter(
       branch: repo.branch,
       publishedBranch: hasPublishedBranch(repo, effectiveRemote),
       defaultBranch: repo.defaultBranch,
-      targetBranch: repo.targetBranch,
+      targetBranch: effectiveTargetBranch,
       isDefaultBranch: repo.isDefaultBranch,
       hasUpstream: repo.hasUpstream,
       ahead: repo.ahead,
