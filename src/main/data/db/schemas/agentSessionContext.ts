@@ -17,6 +17,8 @@ export interface AgentSessionContextRuntimeMeta {
   injectedPromptHash?: string
   /** SHA-256 digest of the last `<agent_identity>` snapshot delivered into this native thread. */
   injectedIdentityHash?: string
+  /** SHA-256 digest of the last `<attached_skills>` snapshot delivered into this native thread. */
+  injectedSkillsHash?: string
 }
 
 export interface ClaudeCodeReplayState {

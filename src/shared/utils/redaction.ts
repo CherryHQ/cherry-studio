@@ -188,6 +188,12 @@ function redactJsonUrls(text: string, pattern: RegExp): string | undefined {
   })
 }
 
+/** URL userinfo and `Bearer`/`Basic` credentials — the part of redactSecretText that needs no key name. */
+export function redactCredentialSchemes(text: string): string {
+  const masked = redactJsonUrls(text, URL_USERINFO_PATTERN) ?? text.replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`)
+  return masked.replace(BEARER_SCHEME_PATTERN, `$1 ${REDACTED}`)
+}
+
 /**
  * Redact likely-secret fragments embedded in free text: `key = value`,
  * `"key": value`, URL userinfo, and `Bearer <token>` schemes. `extraKeys` extends the key
@@ -200,8 +206,7 @@ export function redactSecretText(text: string, extraKeys: readonly string[] = []
     escaped.length === 0
       ? SECRET_KEY_VALUE_PATTERN
       : new RegExp(SECRET_KEY_VALUE_PATTERN.source.replace('|apikey', `|apikey|${escaped.join('|')}`), 'gi')
-  const masked = redactJsonUrls(text, URL_USERINFO_PATTERN) ?? text.replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`)
-  return masked.replace(BEARER_SCHEME_PATTERN, `$1 ${REDACTED}`).replace(withExtras, `$1"${REDACTED}"`)
+  return redactCredentialSchemes(text).replace(withExtras, `$1"${REDACTED}"`)
 }
 
 // Require a whole header name so serialized policy fields keep their descriptions.
@@ -299,6 +304,24 @@ export function maskSecretTokens(text: string): string {
   const masked = redactJsonUrls(text, URL_BASIC_AUTH_PATTERN)
   if (masked !== undefined) return redactSecretTokens(masked, maskRecognizedToken)
   return redactSecretTokens(text, maskRecognizedToken).replace(URL_BASIC_AUTH_PATTERN, `$1${REDACTED}@`)
+}
+
+// Skips URL paths like example.com/home/x; only the Windows branch ignores case, and separators may be JSON-escaped.
+// Later username words stay masked unless prose follows: `5/6/2026`, all-lowercase `read/write.`, or `read/write ` after `\`.
+const HOME_DIRECTORY_PATTERN =
+  /(?<![\w.-])(?:\/(?:Users|home)\/[^/\\\s'"`]+|[A-Za-z]:[\\/]+[Uu][Ss][Ee][Rr][Ss][\\/]+[^\\/:;|=,+*?<>"'`[\]\s]+(?:(?: [^\\/:;|=,+*?<>"'`[\]\s]+)+(?=[\\/])(?!(?<= \d+)(?:[\\/]\d+)+(?![\w\\/]|\.\w))(?!(?<= [a-z]+)\/[a-z]+[.,;:?!]+(?![\w\\/]))(?!(?<=[Ss]\\+[^\\/]* [a-z]+)\/[a-z]+[.,;:?!]*\s))?)/g
+
+/** Local home directories (`/Users/x`, `/home/x`, `C:\Users\x`) replaced by `~`. */
+export function redactHomeDirectories(text: string): string {
+  return text.replace(HOME_DIRECTORY_PATTERN, '~')
+}
+
+/**
+ * Secrets and local home directories (replaced by `~`) removed from free text.
+ * The projection used for error context, AI diagnosis, and error text sent to a model.
+ */
+export function redactDiagnosticText(text: string): string {
+  return redactHomeDirectories(redactSecretTokens(redactSecretText(text)))
 }
 
 /** Redact an exact runtime-known secret literal wherever it occurs. */

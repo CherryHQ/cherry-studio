@@ -95,6 +95,12 @@ import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
 import { forgetStdioLegacyHint } from './stdioLegacyHint'
 
+export interface McpTimeoutOverride {
+  readonly timeoutMs: number
+  readonly resetTimeoutOnProgress?: boolean
+  readonly maxTotalTimeoutMs?: number
+}
+
 type CallToolArgs = {
   mount?: HostedMount
   serverId: string
@@ -108,6 +114,7 @@ type CallToolArgs = {
   signal?: AbortSignal
   onProgress?: (progress: Progress) => void
   interactionContext?: McpInteractionContext
+  timeoutOverride?: McpTimeoutOverride
 }
 type RuntimeToolOutcome = McpCallToolOrTaskResult & { issuingServerKey?: string }
 type RuntimeCallToolArgs = Omit<CallToolArgs, 'serverId'> & { server: McpServer }
@@ -1248,7 +1255,8 @@ export class McpRuntimeService extends BaseService {
       scope,
       signal,
       onProgress,
-      interactionContext
+      interactionContext,
+      timeoutOverride
     }: RuntimeCallToolArgs,
     mode: 'complete' | 'task'
   ): Promise<RuntimeToolOutcome> {
@@ -1327,9 +1335,9 @@ export class McpRuntimeService extends BaseService {
         const policy = resolveMcpRequestOptions(server)
         const callOptions: McpCallToolOptions = {
           signal: effectiveSignal,
-          timeoutMs: policy.timeout,
-          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-          maxTotalTimeoutMs: policy.maxTotalTimeout,
+          timeoutMs: timeoutOverride?.timeoutMs ?? policy.timeout,
+          resetTimeoutOnProgress: timeoutOverride?.resetTimeoutOnProgress ?? policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: timeoutOverride?.maxTotalTimeoutMs ?? policy.maxTotalTimeout,
           interactionContext: host,
           onProgress: (progress, total) => {
             const update: Progress = { progress, ...(total === undefined ? {} : { total }) }
@@ -1597,12 +1605,15 @@ export class McpRuntimeService extends BaseService {
     serverId: string,
     method: McpForwardMethod,
     params: Record<string, unknown>,
-    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'>
+    options: Pick<McpForwardOptions, 'signal' | 'capabilities' | 'onProgress' | 'callerKey'> & {
+      timeoutOverride?: McpTimeoutOverride
+    }
   ): Promise<McpForwardResult> {
     const server = this.getServerById(serverId)
     if (isHostedMcpServer(server)) throw new McpConfigurationError('Hosted MCP requires an Agent mount')
     const checkDispatch = method === 'tools/call' ? this.bindDispatch(server, String(params.name)) : undefined
     const policy = resolveMcpRequestOptions(server)
+    const { timeoutOverride, ...forwardOptions } = options
     const result = await this.runRequest(
       server,
       'mcp.forward',
@@ -1611,10 +1622,10 @@ export class McpRuntimeService extends BaseService {
         checkDispatch?.()
         options.signal.throwIfAborted()
         return connection.forwardRequest(method, params, {
-          ...options,
-          timeoutMs: policy.timeout,
-          resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
-          maxTotalTimeoutMs: policy.maxTotalTimeout
+          ...forwardOptions,
+          timeoutMs: timeoutOverride?.timeoutMs ?? policy.timeout,
+          resetTimeoutOnProgress: timeoutOverride?.resetTimeoutOnProgress ?? policy.resetTimeoutOnProgress,
+          maxTotalTimeoutMs: timeoutOverride?.maxTotalTimeoutMs ?? policy.maxTotalTimeout
         })
       },
       options.signal

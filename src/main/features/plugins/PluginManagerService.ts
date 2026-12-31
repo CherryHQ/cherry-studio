@@ -2111,7 +2111,7 @@ export class PluginManagerService extends BaseService {
                   version: pending.version,
                   timing: (await this.official?.needsCatalogRefresh().catch(() => true))
                     ? 'expired'
-                    : (this.activation?.timing(row, pending.version, pending.candidate) ?? 'restart')
+                    : (this.activation?.timing(row) ?? 'restart')
                 }
               : undefined
         }

@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 import {
   type CallToolResult,
   createMcpHandler,
+  isInitializeRequest,
   isLegacyRequest,
   type McpHttpHandler,
   Server,
@@ -13,14 +14,17 @@ import {
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { stableStringify } from '@main/ai/mcp/tasks/taskFormatting'
 import { approveLocalLeasedMcpTool } from '@main/ai/toolApproval/mcpApproval'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { computeGatewayWireToolNameBudget, GatewayToolNameMapper } from './toolNameMapper'
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayInstructionSection,
   GatewayToolDescriptor,
   GatewayToolDisplayInfo,
   SessionMcpCapabilityProvider
@@ -30,12 +34,77 @@ import { CHERRY_GATEWAY_SERVER_NAME } from './types'
 const logger = loggerService.withContext('SessionMcpGateway')
 const LIST_CHANGED_DEBOUNCE_MS = 120
 const MAX_HTTP_SESSIONS_PER_LEASE = 16
+const SESSION_IDLE_TIMEOUT_MS = 30 * 60_000
+const SESSION_SWEEP_INTERVAL_MS = 60_000
+const MAX_SECTION_INSTRUCTIONS_CHARS = 250
+const MAX_TOTAL_INSTRUCTIONS_CHARS = 2000
+
+function truncateInstructionText(raw: string, maxChars: number): string {
+  const collapsed = raw.replace(/\s+/g, ' ').trim()
+  if (collapsed.length <= maxChars) return collapsed
+  return `${collapsed.slice(0, clampSurrogateBoundary(collapsed, Math.max(0, maxChars - 1))).trimEnd()}…`
+}
+
+function aggregateInstructionSections(sections: readonly GatewayInstructionSection[]): string | undefined {
+  if (sections.length === 0) return undefined
+  const sorted = [...sections].sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0))
+  const seen = new Set<string>()
+  const lines: string[] = []
+  let total = 0
+  for (const section of sorted) {
+    const body = truncateInstructionText(section.text, MAX_SECTION_INSTRUCTIONS_CHARS)
+    if (!body) continue
+    const dedupeKey = `${section.label}\0${body}`
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    const line = `[${section.label}] ${body}`
+    const separator = lines.length > 0 ? 2 : 0
+    if (total + separator + line.length > MAX_TOTAL_INSTRUCTIONS_CHARS) {
+      const remaining = MAX_TOTAL_INSTRUCTIONS_CHARS - total - separator
+      if (remaining > section.label.length + 12) {
+        lines.push(truncateInstructionText(line, remaining))
+      }
+      break
+    }
+    lines.push(line)
+    total += separator + line.length
+  }
+  return lines.length > 0 ? lines.join('\n\n') : undefined
+}
 
 interface LiveHttpSession {
   readonly id: string
   readonly server: Server
   readonly transport: WebStandardStreamableHTTPServerTransport
   lastActivityAt: number
+  activeSseCount: number
+  activeRequestCount: number
+}
+
+function computeToolsDigest(tools: readonly Tool[]): string {
+  return createHash('sha256').update(stableStringify(tools)).digest('hex')
+}
+
+function isInitializeBody(body: unknown): boolean {
+  return Array.isArray(body) ? body.some(isInitializeRequest) : isInitializeRequest(body)
+}
+
+function isSubscriptionsListenBody(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false
+  const msg = body as { method?: unknown; params?: { notifications?: { toolsListChanged?: unknown } } }
+  if (msg.method !== 'subscriptions/listen') return false
+  return msg.params?.notifications?.toolsListChanged === true
+}
+
+async function isModernSubscriptionRequest(request: Request, parsedBody?: unknown): Promise<boolean> {
+  if (request.method !== 'POST') return false
+  if (parsedBody !== undefined) return isSubscriptionsListenBody(parsedBody)
+  if (request.headers.get('mcp-method') !== 'subscriptions/listen') return false
+  const cloned = await request
+    .clone()
+    .json()
+    .catch(() => undefined)
+  return isSubscriptionsListenBody(cloned)
 }
 
 export interface SessionMcpGatewayConfig {
@@ -53,13 +122,15 @@ export interface SessionMcpGatewayConfig {
     request: Parameters<ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['presentLocalToolApproval']>[1]
   ) => void
   readonly wireServerName?: string
+  readonly sessionIdleTimeoutMs?: number
+  readonly sessionSweepIntervalMs?: number
 }
 
 /**
  * Stateful, single-entry Streamable HTTP MCP gateway for one local Agent session.
  * Aggregates multiple composable capability providers under `cherry_studio`, enforces one
- * unified `tools/call` approval gate, tracks active GET SSE subscribers, and pushes
- * `notifications/tools/list_changed` when underlying catalogs change.
+ * unified `tools/call` approval gate, tracks active GET SSE and modern `subscriptions/listen`
+ * subscribers, and pushes `notifications/tools/list_changed` when underlying catalogs change.
  */
 export class SessionMcpGateway {
   private readonly mapper: GatewayToolNameMapper
@@ -70,10 +141,13 @@ export class SessionMcpGateway {
   private readonly lastDescriptorsByProvider = new Map<string, readonly GatewayToolDescriptor[]>()
   private readonly modernHandler: McpHttpHandler
   private turnAbort = new AbortController()
-  private evalSeq = 0
+  private evalInFlight?: Promise<Tool[]>
+  private evalDirty = false
   private pendingAdmissions = 0
   private activeSseSubscribers = 0
   private changeTimer?: NodeJS.Timeout
+  private sweepTimer?: NodeJS.Timeout
+  private lastPublishedToolsDigest?: string
   private disposed = false
   private disposeTask?: Promise<void>
   private lastMappedTools: Array<{ wireName: string; descriptor: GatewayToolDescriptor }> = []
@@ -149,51 +223,70 @@ export class SessionMcpGateway {
     runtime.presentLocalToolApproval(this.config.sessionId, request)
   }
 
-  private async evaluateTools(): Promise<Tool[]> {
-    const seq = ++this.evalSeq
-    const ctx = this.evalContext()
-    const results = await Promise.all(
-      this.providers.map(async (provider) => {
-        try {
-          const descriptors = await provider.listTools(ctx)
-          return { providerId: provider.id, descriptors, failed: false as const }
-        } catch (error) {
-          logger.warn('Session MCP provider listTools failed', {
-            leaseId: this.config.leaseId,
-            providerId: provider.id,
-            error
-          })
-          return {
-            providerId: provider.id,
-            descriptors: this.lastDescriptorsByProvider.get(provider.id) ?? [],
-            failed: true as const
+  private evaluateTools(): Promise<Tool[]> {
+    if (this.evalInFlight) {
+      this.evalDirty = true
+      return this.evalInFlight
+    }
+    const taskRef: { current?: Promise<Tool[]> } = {}
+    const run = async (): Promise<Tool[]> => {
+      try {
+        let latest: Tool[] = this.lastMappedTools.map(({ wireName, descriptor }) => ({
+          ...descriptor.tool,
+          name: wireName
+        }))
+        do {
+          this.evalDirty = false
+          const ctx = this.evalContext()
+          const results = await Promise.all(
+            this.providers.map(async (provider) => {
+              try {
+                const descriptors = await provider.listTools(ctx)
+                return { providerId: provider.id, descriptors, failed: false as const }
+              } catch (error) {
+                logger.warn('Session MCP provider listTools failed', {
+                  leaseId: this.config.leaseId,
+                  providerId: provider.id,
+                  error
+                })
+                return {
+                  providerId: provider.id,
+                  descriptors: this.lastDescriptorsByProvider.get(provider.id) ?? [],
+                  failed: true as const
+                }
+              }
+            })
+          )
+          const flattened: GatewayToolDescriptor[] = []
+          for (const result of results) {
+            if (!result.failed) {
+              this.lastDescriptorsByProvider.set(result.providerId, result.descriptors)
+            }
+            flattened.push(...result.descriptors)
           }
-        }
-      })
-    )
-    if (seq !== this.evalSeq) {
-      return this.lastMappedTools.map(({ wireName, descriptor }) => ({
-        ...descriptor.tool,
-        name: wireName
-      }))
-    }
-    const flattened: GatewayToolDescriptor[] = []
-    for (const result of results) {
-      if (!result.failed) {
-        this.lastDescriptorsByProvider.set(result.providerId, result.descriptors)
+          const mapped = this.mapper.rebuild(flattened)
+          this.lastMappedTools = mapped
+          latest = mapped.map(({ wireName, descriptor }) => ({
+            ...descriptor.tool,
+            name: wireName
+          }))
+        } while (this.evalDirty && !this.disposed)
+        return latest
+      } finally {
+        if (this.evalInFlight === taskRef.current) this.evalInFlight = undefined
       }
-      flattened.push(...result.descriptors)
     }
-    const mapped = this.mapper.rebuild(flattened)
-    this.lastMappedTools = mapped
-    return mapped.map(({ wireName, descriptor }) => ({
-      ...descriptor.tool,
-      name: wireName
-    }))
+    const task = run()
+    taskRef.current = task
+    this.evalInFlight = task
+    return task
   }
 
   async listApprovedToolNames(): Promise<readonly string[]> {
-    await this.evaluateTools()
+    const tools = await this.evaluateTools()
+    if (this.lastPublishedToolsDigest === undefined) {
+      this.lastPublishedToolsDigest = computeToolsDigest(tools)
+    }
     return this.mapper.listWireNames()
   }
 
@@ -228,7 +321,12 @@ export class SessionMcpGateway {
 
   async notifyToolsChanged(): Promise<void> {
     if (this.disposed) return
-    await this.evaluateTools()
+    const tools = await this.evaluateTools()
+    const nextDigest = computeToolsDigest(tools)
+    if (this.lastPublishedToolsDigest !== undefined && nextDigest === this.lastPublishedToolsDigest) {
+      return
+    }
+    this.lastPublishedToolsDigest = nextDigest
     try {
       this.modernHandler.notify.toolsChanged()
     } catch (error) {
@@ -253,15 +351,45 @@ export class SessionMcpGateway {
     )
   }
 
-  private createProtocolServer(): Server {
+  private async collectInstructions(): Promise<string | undefined> {
+    const ctx = this.evalContext()
+    const collected: GatewayInstructionSection[] = []
+    await Promise.all(
+      this.providers.map(async (provider) => {
+        if (!provider.getInstructions) return
+        try {
+          const sections = await provider.getInstructions(ctx)
+          if (sections?.length) collected.push(...sections)
+        } catch (error) {
+          logger.debug('Session MCP provider getInstructions failed', {
+            leaseId: this.config.leaseId,
+            providerId: provider.id,
+            error
+          })
+        }
+      })
+    )
+    return aggregateInstructionSections(collected)
+  }
+
+  private async createProtocolServer(): Promise<Server> {
+    const instructions = await this.collectInstructions()
     const server = new Server(
       { name: CHERRY_GATEWAY_SERVER_NAME, version: '1.0.0' },
-      { capabilities: { tools: { listChanged: true } } }
+      {
+        capabilities: { tools: { listChanged: true } },
+        ...(instructions ? { instructions } : {})
+      }
     )
 
-    server.setRequestHandler('tools/list', async () => ({
-      tools: await this.evaluateTools()
-    }))
+    server.setRequestHandler('tools/list', async () => {
+      const tools = await this.evaluateTools()
+      // Only seed digest on first read; never clobber an active change awaiting notifyToolsChanged().
+      if (this.lastPublishedToolsDigest === undefined) {
+        this.lastPublishedToolsDigest = computeToolsDigest(tools)
+      }
+      return { tools }
+    })
 
     server.setRequestHandler('tools/call', async (request, ctx): Promise<CallToolResult> => {
       const wireName = typeof request.params?.name === 'string' ? request.params.name : ''
@@ -321,7 +449,8 @@ export class SessionMcpGateway {
                 ? this.config.disabledTools()
                 : agentService.getAgent(this.config.agentId)?.disabledTools,
             emit: (approvalRequest) => this.emitApproval(approvalRequest),
-            verifyBinding: prepared?.verifyBinding
+            verifyBinding: prepared?.verifyBinding,
+            displayInfo: this.resolveToolDisplayInfo(wireName)
           }
         )
         signal.throwIfAborted()
@@ -363,17 +492,127 @@ export class SessionMcpGateway {
     return server
   }
 
-  private trackSseResponse(request: Request, response: Response): Response {
-    if (request.method !== 'GET' || !response.body) return response
+  private ensureSweeping(): void {
+    if (this.disposed || this.sweepTimer) return
+    const intervalMs = this.config.sessionSweepIntervalMs ?? SESSION_SWEEP_INTERVAL_MS
+    this.sweepTimer = setInterval(() => void this.sweepIdleSessions(), intervalMs)
+    this.sweepTimer.unref?.()
+  }
+
+  private async sweepIdleSessions(): Promise<void> {
+    const deadline = Date.now() - (this.config.sessionIdleTimeoutMs ?? SESSION_IDLE_TIMEOUT_MS)
+    const expired = [...this.sessions.values()].filter(
+      (session) => session.activeSseCount === 0 && session.activeRequestCount === 0 && session.lastActivityAt < deadline
+    )
+    for (const session of expired) this.sessions.delete(session.id)
+    await Promise.allSettled(expired.map((session) => session.server.close()))
+    if (this.sessions.size === 0 && this.sweepTimer) {
+      clearInterval(this.sweepTimer)
+      this.sweepTimer = undefined
+    }
+  }
+
+  private evictIdleSessionsForAdmission(): void {
+    const deadline = Date.now() - (this.config.sessionIdleTimeoutMs ?? SESSION_IDLE_TIMEOUT_MS)
+    for (const [id, session] of this.sessions) {
+      if (session.activeSseCount === 0 && session.activeRequestCount === 0 && session.lastActivityAt < deadline) {
+        this.sessions.delete(id)
+        void session.server.close().catch(() => {})
+      }
+    }
+    while (this.sessions.size + this.pendingAdmissions >= MAX_HTTP_SESSIONS_PER_LEASE) {
+      let oldestIdle: LiveHttpSession | undefined
+      for (const session of this.sessions.values()) {
+        if (session.activeSseCount !== 0 || session.activeRequestCount !== 0) continue
+        if (!oldestIdle || session.lastActivityAt < oldestIdle.lastActivityAt) {
+          oldestIdle = session
+        }
+      }
+      if (!oldestIdle) break
+      this.sessions.delete(oldestIdle.id)
+      void oldestIdle.server.close().catch(() => {})
+    }
+  }
+
+  private trackInFlightRequestResponse(session: LiveHttpSession, response: Response): Response {
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!response.body || !contentType.includes('text/event-stream')) {
+      session.activeRequestCount = Math.max(0, session.activeRequestCount - 1)
+      session.lastActivityAt = Date.now()
+      return response
+    }
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      session.activeRequestCount = Math.max(0, session.activeRequestCount - 1)
+      session.lastActivityAt = Date.now()
+    }
+    const reader = response.body.getReader()
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const pump = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              controller.enqueue(value)
+            }
+            try {
+              controller.close()
+            } catch {
+              // Already closed.
+            }
+          } catch (error) {
+            try {
+              controller.error(error)
+            } catch {
+              // Already closed.
+            }
+          } finally {
+            release()
+          }
+        }
+        void pump()
+      },
+      cancel: async (reason) => {
+        release()
+        await reader.cancel(reason).catch(() => {})
+      }
+    })
+    return new Response(stream, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers
+    })
+  }
+
+  private trackSseResponse(
+    request: Request,
+    response: Response,
+    options: { allowPostSubscription?: boolean; session?: LiveHttpSession } = {}
+  ): Response {
+    if (!response.body) return response
+    if (request.method !== 'GET' && !options.allowPostSubscription) return response
     const contentType = response.headers.get('content-type') ?? ''
     if (!contentType.includes('text/event-stream')) return response
 
+    if (request.signal.aborted) {
+      void response.body.cancel().catch(() => {})
+      return new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers })
+    }
+
     this.activeSseSubscribers += 1
+    if (options.session) options.session.activeSseCount += 1
     let decremented = false
     const release = () => {
       if (decremented) return
       decremented = true
       this.activeSseSubscribers = Math.max(0, this.activeSseSubscribers - 1)
+      if (options.session) {
+        options.session.activeSseCount = Math.max(0, options.session.activeSseCount - 1)
+        options.session.lastActivityAt = Date.now()
+      }
     }
 
     const reader = response.body.getReader()
@@ -387,6 +626,10 @@ export class SessionMcpGateway {
           } catch {
             // Stream already closed.
           }
+        }
+        if (request.signal.aborted) {
+          onAbort()
+          return
         }
         request.signal.addEventListener('abort', onAbort, { once: true })
         const pump = async () => {
@@ -434,18 +677,12 @@ export class SessionMcpGateway {
 
     const mcpSessionId = request.headers.get('mcp-session-id')
     if (!mcpSessionId && !(await isLegacyRequest(request, parsedBody))) {
-      let forwardRequest = request
-      if (parsedBody !== undefined && (request.method === 'POST' || request.bodyUsed)) {
-        const headers = new Headers(request.headers)
-        headers.delete('content-length')
-        forwardRequest = new Request(request.url, {
-          method: request.method,
-          headers,
-          body: typeof parsedBody === 'string' ? parsedBody : JSON.stringify(parsedBody),
-          signal: request.signal
-        })
+      const isModernSubscription = await isModernSubscriptionRequest(request, parsedBody)
+      if (this.disposed) {
+        return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
       }
-      return this.modernHandler.fetch(forwardRequest)
+      const response = await this.modernHandler.fetch(request, parsedBody !== undefined ? { parsedBody } : undefined)
+      return isModernSubscription ? this.trackSseResponse(request, response, { allowPostSubscription: true }) : response
     }
     if (mcpSessionId) {
       const existing = this.sessions.get(mcpSessionId)
@@ -453,54 +690,124 @@ export class SessionMcpGateway {
         return Response.json({ error: 'MCP session not found' }, { status: 404 })
       }
       existing.lastActivityAt = Date.now()
-      const response = await existing.transport.handleRequest(request, {
-        ...(parsedBody !== undefined ? { parsedBody } : {})
-      })
-      return this.trackSseResponse(request, response)
+      if (request.method === 'GET') {
+        const response = await existing.transport.handleRequest(request, {
+          ...(parsedBody !== undefined ? { parsedBody } : {})
+        })
+        return this.trackSseResponse(request, response, { session: existing })
+      }
+      existing.activeRequestCount += 1
+      try {
+        const response = await existing.transport.handleRequest(request, {
+          ...(parsedBody !== undefined ? { parsedBody } : {})
+        })
+        return this.trackInFlightRequestResponse(existing, response)
+      } catch (error) {
+        existing.activeRequestCount = Math.max(0, existing.activeRequestCount - 1)
+        existing.lastActivityAt = Date.now()
+        throw error
+      }
     }
 
     if (request.method !== 'POST') {
       return Response.json({ error: 'Missing Mcp-Session-Id header' }, { status: 400 })
     }
 
+    let effectiveBody = parsedBody
+    if (effectiveBody === undefined) {
+      let rawText: string
+      try {
+        rawText = await request.clone().text()
+      } catch {
+        return Response.json(
+          { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null },
+          { status: 400 }
+        )
+      }
+      if (!rawText.trim()) {
+        return Response.json(
+          { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null },
+          { status: 400 }
+        )
+      }
+      try {
+        effectiveBody = JSON.parse(rawText)
+      } catch {
+        return Response.json(
+          { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null },
+          { status: 400 }
+        )
+      }
+    }
+    if (this.disposed) {
+      return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
+    }
+    if (!isInitializeBody(effectiveBody)) {
+      return Response.json(
+        { jsonrpc: '2.0', error: { code: -32000, message: 'Bad Request: Server not initialized' }, id: null },
+        { status: 400 }
+      )
+    }
+
+    this.evictIdleSessionsForAdmission()
     if (this.sessions.size + this.pendingAdmissions >= MAX_HTTP_SESSIONS_PER_LEASE) {
       return Response.json({ error: 'Too many HTTP sessions for this gateway lease' }, { status: 429 })
     }
     this.pendingAdmissions += 1
 
     let registeredId: string | undefined
-    const server = this.createProtocolServer()
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      enableJsonResponse: false,
-      onsessioninitialized: (id) => {
-        registeredId = id
-        const session: LiveHttpSession = { id, server, transport, lastActivityAt: Date.now() }
-        const send = transport.send.bind(transport)
-        transport.send = async (message, options) => {
-          session.lastActivityAt = Date.now()
-          return send(message, options)
-        }
-        this.sessions.set(id, session)
-      },
-      onsessionclosed: (id) => {
-        this.sessions.delete(id)
-      }
-    })
-
+    let server: Server | undefined
     try {
-      await server.connect(transport)
-      const response = await transport.handleRequest(request, { parsedBody })
-      if (!registeredId) {
+      server = await this.createProtocolServer()
+      if (this.disposed) {
         await server.close().catch(() => {})
+        return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
+      }
+      const createdServer = server
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+        enableJsonResponse: false,
+        onsessioninitialized: (id) => {
+          registeredId = id
+          const session: LiveHttpSession = {
+            id,
+            server: createdServer,
+            transport,
+            lastActivityAt: Date.now(),
+            activeSseCount: 0,
+            activeRequestCount: 0
+          }
+          const send = transport.send.bind(transport)
+          transport.send = async (message, options) => {
+            session.lastActivityAt = Date.now()
+            return send(message, options)
+          }
+          this.sessions.set(id, session)
+          this.ensureSweeping()
+        },
+        onsessionclosed: (id) => {
+          this.sessions.delete(id)
+        }
+      })
+
+      await createdServer.connect(transport)
+      const response = await transport.handleRequest(request, { parsedBody: effectiveBody })
+      if (!registeredId) {
+        await createdServer.close().catch(() => {})
       } else if (this.disposed) {
         const created = this.sessions.get(registeredId)
         this.sessions.delete(registeredId)
         await created?.server.close().catch(() => {})
       }
-      return this.trackSseResponse(request, response)
+      return response
     } catch (error) {
-      if (!registeredId) await server.close().catch(() => {})
+      if (!registeredId) {
+        await server?.close().catch(() => {})
+      } else if (this.disposed) {
+        const created = this.sessions.get(registeredId)
+        this.sessions.delete(registeredId)
+        await created?.server.close().catch(() => {})
+      }
       throw error
     } finally {
       this.pendingAdmissions -= 1
@@ -518,6 +825,10 @@ export class SessionMcpGateway {
     if (this.changeTimer) {
       clearTimeout(this.changeTimer)
       this.changeTimer = undefined
+    }
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer)
+      this.sweepTimer = undefined
     }
     for (const unsub of this.subscriptions.splice(0)) {
       try {

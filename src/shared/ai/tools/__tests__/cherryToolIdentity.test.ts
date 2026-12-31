@@ -4,6 +4,7 @@ import {
   buildRawMcpToolName,
   canonicalizeCherryMcpToolName,
   CHERRY_MCP_SERVER,
+  extractCherryGatewayWireToolName,
   getAutomationReplToolKind,
   isAgentMcpToolDisabled,
   isCherryMcpServer,
@@ -131,5 +132,15 @@ describe('cherryToolIdentity', () => {
     expect(isAgentMcpToolDisabled('mcp__cherry_studio__skills__read_skill', ['mcp__skills__read_skill'])).toBe(true)
     expect(isAgentMcpToolDisabled('Agent', new Set(['Agent']))).toBe(false)
     expect(isAgentMcpToolDisabled('Bash', ['Bash'])).toBe(false)
+
+    expect(extractCherryGatewayWireToolName('mcp__cherry_studio__ext_gh_a1b2c3')).toBe('ext_gh_a1b2c3')
+    expect(extractCherryGatewayWireToolName('mcp__cherry_studio_deadbeef__knowledge__kb_search')).toBe(
+      'knowledge__kb_search'
+    )
+    expect(extractCherryGatewayWireToolName('mcp_cherry_studio.ext_srv__long_tool_123456')).toBe(
+      'ext_srv__long_tool_123456'
+    )
+    expect(extractCherryGatewayWireToolName('cherry_studio:automation__js')).toBe('automation__js')
+    expect(extractCherryGatewayWireToolName('mcp__other__tool')).toBeUndefined()
   })
 })
