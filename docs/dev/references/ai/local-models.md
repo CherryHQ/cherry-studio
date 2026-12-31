@@ -823,8 +823,9 @@ analyser and do not wait for recognition. The existing five-minute recording lim
 `x-asr-zh-en-960ms-int8` recognises Chinese and English while people speak. It runs on the CPU
 through the shared Sherpa runtime, on every platform that has one. The official export is a
 `.tar.bz2` archive, which the installer cannot unpack. The catalog therefore pins single-file
-copies with the same digests and records the archive as provenance. The bundle has its own copy
-of the Silero voice detection model.
+copies with the same digests and records the archive as provenance. The copies are in personal
+repositories, whose owners can remove them; the digests only rule out changed files. The bundle has
+its own copy of the Silero voice detection model.
 
 `AsrInferenceService.recognize(modelId, signal)` resolves once the model is loaded. The caller
 writes mono 16 kHz audio and reads **segments**, each one stretch of speech between two pauses:
