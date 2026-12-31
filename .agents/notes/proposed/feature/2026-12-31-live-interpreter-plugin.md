@@ -31,10 +31,11 @@ The session service and the caption window of live interpretation exist, but not
 
 | Owner | Decides |
 | --- | --- |
-| Plugin state in the main process | Whether the plugin is on. The database row of the built-in plugin is the only record. |
+| Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services and the shortcuts read this one value. |
 | `InterpretationSessionService` | Whether a session may start, and the end of a session when the plugin is switched off |
 | `InterpretationCaptionWindowService` | The window, including closing it when the plugin is switched off |
-| Preferences | Chosen engine, language pair, caption look and the choice to pause on a locked screen |
+| Preferences | Chosen engine, language pair, caption look and caption width |
+| Persistent cache in the main process | The place of the captions on the screen |
 | Panels in the renderer | Layout and editing. They keep no state that another window needs. |
 
 The settings pages stay a consumer. The session does not know them, and every way to start a session passes the same check.
@@ -56,6 +57,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | Start while the plugin is off | The main process refuses with its own reason. |
 | Plugin is switched off while an engine starts | The engine's signal aborts, no caption appears and the window closes. |
 | Plugin is switched off during a session | The session ends at once with the captions it has. The window closes instead of showing the end of the session. |
+| A shortcut cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
 | Engine cannot interpret the language pair | The languages show it, and Start is not available. |
@@ -74,34 +76,37 @@ The settings pages stay a consumer. The session does not know them, and every wa
 - **An application in Launchpad with a page of its own.** The caption window already is the product. A page would add a step before every start.
 - **Check the switch in the settings page only.** A shortcut, a tray entry or another window could then start a session while the plugin is off.
 - **Stop the session from the plugin's own `setup` and dispose.** The host also disposes a plugin when it restarts it. The switch itself is the more precise signal.
+- **Keep the switch in the plugin table.** The row would need a new default, and the shortcuts would need their own way to learn about the switch. A preference already reaches all of them.
+- **Offer to keep a session running on a locked screen.** A locked screen always releases the microphone, so the choice could not keep its promise.
 - **Hide the plugin in released builds until an engine exists.** People could not see that it is coming, and the state "no engine" needs an honest page anyway, for example after a model was deleted.
 
 ## Proposal
 
 ### Plugin and switch
 
-`cherry.live-interpreter` joins the built-in catalog without skills or MCP servers. A catalog entry can declare `defaultEnabled: false`. It applies when the plugin's row is created, and the row decides from then on.
+`cherry.live-interpreter` joins the built-in catalog without skills or MCP servers. Its switch is the preference `feature.interpretation.enabled`, the same mechanism that browser use and computer use have. It is off by default. While it is off, the plugin's page says so and offers to turn it on.
 
-`InterpretationSessionService.start` refuses with the new reason `plugin_disabled`. It checks again after each wait before the session begins. Both services follow the plugin's state: the session service ends the session and the window service closes the window.
+`InterpretationSessionService.start` refuses with the new reason `plugin_disabled`. It checks again after each wait before the session begins. Both services follow the preference: the session service ends the session and the window service closes the window.
 
 ### Panels for built-in plugins
 
-The settings contribution of a built-in module gains two optional parts:
+The settings contribution of a built-in module gains three optional parts:
 
 | Field | Meaning |
 | --- | --- |
 | `topics[].component` | Fills the topic's page below its title. Rows declared in `schema` for the same topic follow it. |
 | `topicValues` | A component that computes the values of the topic rows in the renderer and passes them to its child. Without it the host reads them from the package as before. |
+| `permissionsPage` | `false` leaves out the Permissions page and its row. |
 
-The loader for packages builds a contribution field by field from validated data, so neither part can come from a package. The Permissions row appears for a built-in plugin only when it has something to show there.
+The loader for packages builds a contribution field by field from validated data, so none of the parts can come from a package. Live interpretation has no Permissions page until it uses the microphone.
 
 ### Pages
 
 - **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. The topic rows follow with their current values.
-- **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. The list of models arrives with the local engine.
-- **Captions.** A small screen on which the captions can be dragged and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines and the two opacities. A changed value can return to its default.
-- **Transcript.** The text of the last session, with copying. It stays in memory as today and ends with the application.
-- **General.** Pausing when the screen locks, and the shortcut for starting and stopping. Sleep always pauses, so it is not a choice.
+- **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. The list of models arrives with the local engine.
+- **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
+- **Transcript.** The text of the last session with its speakers and pauses, and a button to copy it. It stays in memory as today and ends with the application.
+- **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
 - **Sound.** It appears together with the microphone from [#31394](https://github.com/CherryHQ/cherry-studio/issues/31394).
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
@@ -110,19 +115,23 @@ Explanations sit behind an info icon beside the name. Only the current state, er
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `feature.interpretation.enabled` | `false` | The switch of the plugin |
 | `feature.interpretation.engine` | `null` | ID of the chosen engine |
 | `feature.interpretation.languages` | Chinese and English, both ways | The language pair |
-| `feature.interpretation.pause_on_lock` | `true` | Pause when the screen locks |
+| `feature.interpretation.caption.width` | `null` | Width in percent of the display. Without one, the captions are as wide as is easy to read |
+| `shortcut.interpretation.toggle`, `shortcut.interpretation.pause` | unset | The two shortcuts |
+
+The place of the captions belongs to the displays of one computer. It is in the persistent cache as `interpretation.caption_box`, not in a preference.
 
 An engine that is a demonstration reports `demo: true`.
 
 ## Compatibility and migration
 
-A new row is added to the plugin table at the next start. No table, column or existing row changes. The interpretation contract gains one error reason and one optional field. Other built-in plugins keep their default. An older version ignores the unknown row and the new preferences.
+No table or column changes, and other built-in plugins keep their state. The interpretation contract gains one error reason and one optional field. An older version ignores the new preferences.
 
 ## Acceptance criteria
 
-- AC1 — On a new and on an existing database the plugin is listed as off, other built-in plugins keep their state, and a choice survives a restart. (verification: unit)
+- AC1 — On a new and on an existing database the plugin is listed as off, other built-in plugins keep their state, and a choice survives a restart. (verification: unit and Electron)
 - AC2 — While the plugin is off, starting a session is refused. Switching it off during admission, start, a session or a pause ends the session and closes the window. (verification: unit)
 - AC3 — A built-in module can fill a topic page and supply topic values, and a package that declares either is refused or ignored. (verification: unit and renderer)
 - AC4 — The first page shows the current look, languages and engine, starts a session with them, stops it, and explains each reason why it cannot start. (verification: renderer)
@@ -130,10 +139,11 @@ A new row is added to the plugin table at the next start. No table, column or ex
 - AC6 — Changing the languages during a session switches its direction and keeps the old pair when the engine refuses. (verification: renderer)
 - AC7 — Each topic changes and restores its values by pointer and by keyboard, and its row shows the current value. (verification: renderer)
 - AC8 — No explanation is visible outside an info icon, and every info icon opens by hover, focus and click. (verification: renderer)
-- AC9 — In the running application, Start opens the caption window and switching the plugin off closes it. (verification: Electron)
+- AC9 — In the running application, Start opens the caption window, width and place agree between the page and the window, and switching the plugin off closes the window. (verification: Electron)
+- AC10 — The shortcuts start, stop and pause a session, and do nothing while the plugin is off. (verification: unit)
 
 ## Risks
 
 - Panels are not available to packages, so a second plugin that needs one has to wait for a host control.
 - A released build shows a feature that cannot start until an engine is ready. The page has to say so without looking broken.
-- The interpretation stack is still in review. This work moves the caption look into a shared directory, which conflicts with later edits to those files.
+- The interpretation stack is still in review. This work moves the caption components into a shared directory, which conflicts with later edits to those files.
