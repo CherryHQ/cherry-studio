@@ -14,6 +14,7 @@ import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveAgentNotificationContext } from '@main/ai/runtime/agentMcpServers'
 import { isLocalHeadlessBuiltinToolExposed, type LocalLeasedMcpTarget } from '@main/ai/toolApproval/mcpApproval'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { isCustomLocalAgent } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -75,7 +76,7 @@ export function resolveLocalBuiltinDomainScope(
 ): Map<string, Set<string>> {
   const effectiveKnowledgeIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
   const builtin = builtinMcpContext(agent, effectiveKnowledgeIds, notificationContext)
-  const isCustom = (agent.configuration as { local_profile?: unknown } | undefined)?.local_profile === true
+  const isCustom = isCustomLocalAgent(agent)
   const selected = new Map<string, Set<string>>()
   const sourceToolsByServer = options?.structural ? builtin.serverScopeByServer : builtin.toolsByServer
 

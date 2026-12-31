@@ -18,9 +18,9 @@ import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { previewPluginManifest } from '../parser'
-import type { Release, ExecutionApprovals } from './contracts'
+import { officialHostAccess } from './access'
+import type { Release } from './contracts'
 import {
-  approvalsUrl,
   catalogUrl,
   isCatalogExpired,
   readCatalogCheckpoint,
@@ -29,7 +29,6 @@ import {
   type ReleaseUse,
   releaseAvailable,
   selectRelease,
-  verifyApprovals,
   verifyCatalog,
   verifyOfficialRelease
 } from './trust'
@@ -123,7 +122,6 @@ async function download(
 
 export interface VerifiedPackage extends OfficialPayload {
   release: Release
-  approval?: ExecutionApprovals['entries'][number]
   archive: Awaited<ReturnType<typeof verifyOfficialRelease>>
 }
 
@@ -135,7 +133,6 @@ export class OfficialPluginClient {
   private session: {
     stop: AbortController
     refreshing?: Promise<Release[]>
-    approvals?: ExecutionApprovals & { expiresAt: number }
   } = {
     stop: new AbortController()
   }
@@ -147,15 +144,6 @@ export class OfficialPluginClient {
 
   get signal() {
     return this.session.stop.signal
-  }
-
-  approves(id: string, version: string | null, digest: string, option: 'worker' | 'live') {
-    const { approvals } = this.session
-    if (!approvals || approvals.expiresAt <= Date.now() / 1000 || this.signal.aborted) return false
-    const integrity = 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
-    return approvals.entries.some(
-      (a) => a.pluginId === id && a.version === version && a.integrity === integrity && a[option]
-    )
   }
 
   close() {
@@ -189,15 +177,6 @@ export class OfficialPluginClient {
     if (!raw) throw new Error('Missing catalog')
     const catalog = await verifyCatalog(raw, this.key, result ? previous?.raw : undefined)
     signal.throwIfAborted()
-    // A missing or lagging sidecar must never hold back a revocation or authorize execution.
-    const approvals = await download(
-      this.request,
-      approvalsUrl,
-      maxCatalogBytes,
-      AbortSignal.any([signal, AbortSignal.timeout(3000)])
-    )
-      .then((file) => file && verifyApprovals(file.raw, this.key, catalog))
-      .catch(() => undefined)
     return this.policy.runExclusive(async () => {
       lifetime.throwIfAborted()
       if (isCatalogExpired(catalog)) throw new Error('Expired catalog')
@@ -207,7 +186,6 @@ export class OfficialPluginClient {
         await atomicWriteFile(checkpoint(), JSON.stringify(data), { mode: 0o600 })
       }
       lifetime.throwIfAborted()
-      this.session.approvals = approvals ? { ...approvals, expiresAt: catalog.expiresAt } : undefined
       return catalog.releases.filter(
         (release) => releaseAvailable(catalog, release, this.host) && compatible(this.host, release)
       )
@@ -244,7 +222,10 @@ export class OfficialPluginClient {
             .catch(() => undefined)
         ])
         return {
-          ...(manifest?.name === release.pluginId && manifest.version === release.version && { manifest }),
+          ...(manifest?.name === release.pluginId &&
+            manifest.version === release.version && {
+              manifest: { ...manifest, hostAccess: manifest.hostAccess && officialHostAccess(manifest.hostAccess) }
+            }),
           ...(introduction && {
             introduction: { ...introduction, readme: base + readme, changelog: base + changelog }
           }),
@@ -299,14 +280,7 @@ export class OfficialPluginClient {
       const request = { ...this.host, pluginId, version }
       const archive = await verifyOfficialRelease({ ...payload, key: this.key, catalog: cached.raw, request }, use)
       signal.throwIfAborted()
-      const { approvals } = this.session
-      const approval =
-        approvals?.sequence === archive.sequence && archive.expiresAt > Date.now() / 1000
-          ? approvals.entries.find(
-              (a) => a.pluginId === pluginId && a.version === version && a.integrity === archive.integrity
-            )
-          : undefined
-      return commit({ ...payload, archive, release: archive.release, approval })
+      return commit({ ...payload, archive, release: archive.release })
     })
   }
 }

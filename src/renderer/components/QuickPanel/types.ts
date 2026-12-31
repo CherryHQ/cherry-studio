@@ -31,6 +31,8 @@ export interface QuickPanelInputAdapter {
   captureReplaceRange?: () => { from: number; to: number } | null
   /** Replaces a range from this adapter's `captureReplaceRange`; coordinates are not portable between adapters. */
   replaceRange?: (range: { from: number; to: number }, text: string) => boolean
+  /** Shows an unfinished dictation transcript at the caret without changing the text; `null` clears it. */
+  setDictationPreview?: (preview: { text: string; provisionalStart: number } | null) => boolean
   /**
    * Inserts at the cursor unless `position` is `start`. By default `${name}` markers become editable
    * prompt-variable chips (quick phrases rely on it). Pass `tokenizeVariables: false` for text from a source that

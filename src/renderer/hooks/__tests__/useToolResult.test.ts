@@ -52,6 +52,24 @@ it('exposes pending and unavailable separately and retries pending when the proj
   expect(result.current.error).toBeUndefined()
 })
 
+it('does not reuse a cached excerpt when a full read becomes strict', async () => {
+  const ref = { topicId: 'topic', messageId: 'reply', toolCallId: 'strict' }
+  vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (_, input) => {
+    const request = aiRequestSchemas['ai.tool.get_result'].input.parse(input)
+    if (request.purpose === 'full' && request.allowExcerpt === false) throw new Error('Missing text blob')
+    return { ok: true, data: { status: 'ready', purpose: 'full', output: 'excerpt' } }
+  })
+  const { result, rerender } = renderHook(
+    (allowExcerpt: boolean) => useToolResult(ref, { purpose: 'full', allowExcerpt }),
+    { initialProps: true }
+  )
+  await waitFor(() => expect(result.current.output).toBe('excerpt'))
+  expect(toolResultService.getSnapshot(ref, { purpose: 'full' })).toBe(result.current.state)
+  rerender(false)
+  expect(result.current.output).toBeUndefined()
+  await waitFor(() => expect(result.current.error?.message).toContain('Missing text blob'))
+})
+
 // A deliberately requested large full value must reach the open reader without entering the shared cache.
 it('delivers an explicit full read larger than the shared cache and releases it on close', async () => {
   const output = 'full'.repeat(5 * 1024 * 1024)

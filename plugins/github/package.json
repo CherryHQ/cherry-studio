@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/plugin-github",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "description": "GitHub CLI (gh) integration plugin for Cherry Studio agents (stacked Git actions & Pull Request workflow)",
   "type": "module",
