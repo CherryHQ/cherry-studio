@@ -207,7 +207,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
         <ScrollArea
           className="max-h-64 rounded-md border border-border-subtle bg-background-subtle"
           contentProps={{ className: 'p-2.5' }}>
-          <pre className="selectable whitespace-pre-wrap break-words font-sans text-xs leading-5 text-foreground">
+          <pre className="selectable font-sans text-xs leading-5 break-words whitespace-pre-wrap text-foreground">
             <ToolText text={normalized} />
           </pre>
         </ScrollArea>
@@ -234,7 +234,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
       <ScrollArea
         className="max-h-64 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
         contentProps={{ className: 'p-2.5' }}>
-        <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+        <pre className="selectable break-words whitespace-pre-wrap text-foreground">
           <ToolText text={formatPrettyJson(normalized)} />
         </pre>
       </ScrollArea>
@@ -301,7 +301,7 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
           <ScrollArea
             className="max-h-48 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2.5' }}>
-            <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+            <pre className="selectable break-words whitespace-pre-wrap text-foreground">
               <ToolText text={typeof value === 'string' ? value : formatPrettyJson(value)} />
             </pre>
           </ScrollArea>
@@ -357,7 +357,7 @@ function ToolMediaBlock({ content }: { content: unknown }) {
         )}
         {'text' in resource && typeof resource.text === 'string' && (
           <ScrollArea className="max-h-64 rounded-md bg-muted" contentProps={{ className: 'p-2' }}>
-            <pre className="whitespace-pre-wrap break-all text-xs">{resource.text}</pre>
+            <pre className="text-xs break-all whitespace-pre-wrap">{resource.text}</pre>
           </ScrollArea>
         )}
         {'blob' in resource && typeof resource.blob === 'string' && (
@@ -479,7 +479,7 @@ function GenericToolBlockView({
         <ScrollArea
           className="max-h-60 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
           contentProps={{ className: 'p-2.5' }}>
-          <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
+          <pre className="selectable break-words whitespace-pre-wrap text-foreground">{block.code}</pre>
         </ScrollArea>
       )
     case 'diff': {

@@ -9,7 +9,7 @@ export function LaunchpadAppIcon({ src, size = 56, className }: { src: string; s
       )}
       style={{ width: size, height: size }}>
       <span
-        className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[inherit] [color-scheme:light] dark:[color-scheme:dark] select-none"
+        className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[inherit] [color-scheme:light] select-none dark:[color-scheme:dark]"
         style={{ width: size, height: size }}>
         <img src={src} alt="" className="size-full object-contain" draggable={false} />
       </span>

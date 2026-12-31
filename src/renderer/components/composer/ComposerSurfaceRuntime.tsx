@@ -424,6 +424,8 @@ export interface ComposerSurfaceProps {
   ) => React.ReactNode
   /** Custom content pinned above the editor, inside the input frame (e.g. a reference-image strip). */
   topContent?: React.ReactNode
+  /** Feedback within the editor bounds that must not affect text measurement. */
+  editorOverlay?: React.ReactNode
   /** Drops the card frame, side gutters, and height controls, for a host whose own surface is the composer. */
   embedded?: boolean
   compactWhenSingleLine?: boolean
@@ -757,6 +759,7 @@ export default function ComposerSurfaceRuntime({
   renderAboveControls,
   renderBelowControls,
   topContent,
+  editorOverlay,
   embedded = false,
   compactWhenSingleLine = false,
   markdownLivePreview = false,
@@ -1403,6 +1406,7 @@ export default function ComposerSurfaceRuntime({
             pendingRootSuggestionExit.generation === lastActiveGenForThisPluginKey - 1
           if (isRestartingExitedRootSource) {
             pendingRootSuggestionExitRef.current = null
+            rootPanelOpenRefreshRequestedRef.current = false
           }
 
           lastActiveRootSuggestionSessionGenByPluginKeyRef.current[pluginKey] = lastActiveGenForThisPluginKey
@@ -1417,11 +1421,6 @@ export default function ComposerSurfaceRuntime({
             position: queryAnchor,
             originalText: triggerText
           } as const
-
-          if (!rootPanelOpenRefreshRequestedRef.current || isRestartingExitedRootSource) {
-            rootPanelOpenRefreshRequestedRef.current = true
-            if (onRootPanelOpen) startTransition(onRootPanelOpen)
-          }
 
           const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
           if (isCommandQuery) {
@@ -1447,8 +1446,7 @@ export default function ComposerSurfaceRuntime({
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
           // QuickPanel rejects root queries inside a word. Close any stale completion without reopening the root.
-          const invalidRootQuery =
-            isCommandQuery && !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
+          const invalidRootQuery = !completion && /\S/.test(getComposerInputText(editor).charAt(cursorOffset))
           if (completion || /\s/.test(query) || query.includes(char) || invalidRootQuery) {
             if (!completion?.items.length) {
               if (
@@ -1500,6 +1498,11 @@ export default function ComposerSurfaceRuntime({
               onClose
             })
             return
+          }
+
+          if (!rootPanelOpenRefreshRequestedRef.current) {
+            rootPanelOpenRefreshRequestedRef.current = true
+            if (onRootPanelOpen) startTransition(onRootPanelOpen)
           }
 
           // The open root already refreshes its list in place. Reopening the same query resets keyboard selection.
@@ -2657,7 +2660,7 @@ export default function ComposerSurfaceRuntime({
       className={cn(
         // Let route visibility take effect before tab activation tries to focus the editor.
         'transition-[background-color,border-color,border-radius,border-width,box-shadow,margin,padding] duration-200 ease-in-out',
-        minimalHome && isCompact && !embedded && 'rounded-full',
+        minimalHome && isCompact && !embedded && !aboveControls && 'rounded-full',
         minimalHome && '[&_.composer-tiptap_.placeholder]:before:text-muted-foreground!',
         minimalHome && !embedded && !isEditingBorderHighlighted && !isDragging && 'focus-within:border-border-strong',
         isCompact || editingState || embedded ? 'pt-0' : 'pt-2',
@@ -2760,6 +2763,7 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           )}
+          {editorOverlay}
         </div>
         <ComposerFocusShortcut
           focus={focusEditor}
@@ -2843,7 +2847,11 @@ export default function ComposerSurfaceRuntime({
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+            <div
+              className={cn(
+                'relative z-0 min-w-0 bg-muted/65 px-2.5 pt-1 dark:bg-muted/35',
+                minimalHome ? '-mb-5 rounded-t-[20px] pb-6' : '-mb-4 rounded-t-2xl pb-5'
+              )}>
               {aboveControls}
             </div>
           ) : null}

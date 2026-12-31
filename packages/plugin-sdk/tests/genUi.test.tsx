@@ -68,5 +68,60 @@ it('rejects duplicate ids and executable props before publishing a new document'
     )
   ).toThrow(/duplicate/i)
   const extra = { onClick: () => {} }
+  // @ts-expect-error Server actions must also reject callbacks from untyped callers at runtime.
   expect(() => genUi(<ui.Button id="b" actionRef="open" label="Open" {...extra} />)).toThrow(/onClick/)
+})
+
+it('keeps explicit action and fact ids when an earlier wrapper needs an automatic id', () => {
+  const label = 'Report due Friday'
+  const renderRow = (id: string) =>
+    genUi(
+      <ui.Box>
+        <ui.Button id="report" actionRef="inspect" label={label}>
+          <ui.Row gap="xs">
+            <ui.Text id={id} lineClamp={2}>
+              Report
+            </ui.Text>
+            <ui.Spacer />
+            <ui.Badge id="due">Friday</ui.Badge>
+          </ui.Row>
+        </ui.Button>
+      </ui.Box>
+    )
+  const first = renderRow('title').elements[0].id
+  const doc = renderRow(first)
+  expect(doc.elements[0].id).not.toBe(first)
+  expect(doc.elements).toMatchObject([
+    { type: 'Stack', props: { gap: 'none' }, children: ['report'] },
+    { type: 'Button', id: 'report', props: { label, actionRef: 'inspect' } },
+    { type: 'Stack', props: { direction: 'horizontal', gap: 'xs' } },
+    { type: 'Text', id: first, props: { text: 'Report', lineClamp: 2 } },
+    { type: 'Stack', props: { gap: 'none', grow: true } },
+    { type: 'Badge', id: 'due', props: { label: 'Friday' } }
+  ])
+  expect(new Set(doc.elements.map((node) => node.id)).size).toBe(6)
+})
+
+it('rejects conflicting aliases and invalid leaves even when a consumer bypasses TSX types', () => {
+  const invalid = [
+    // @ts-expect-error Actions need a stable id of their own.
+    () => <ui.Button key="row" label="Open" actionRef="go" />,
+    // @ts-expect-error Row fixes the direction.
+    () => <ui.Row direction="vertical" />,
+    // @ts-expect-error Only one source of text.
+    () => ui.Text({ id: 'x', text: 'Title', children: 'Label' }),
+    // @ts-expect-error Single-line truncation and multiline clamping conflict.
+    () => <ui.Text id="x" text="Title" truncate lineClamp={2} />,
+    // @ts-expect-error A button cannot send a message and request a host action.
+    () => <ui.Button id="go" label="Go" message="Go now" actionRef="go" />,
+    // @ts-expect-error Badges take plain text.
+    () => ui.Badge({ id: 'x', children: <ui.Text id="y" text="Y" /> }),
+    // @ts-expect-error Only portable tokens are allowed.
+    () => <ui.Box className="hidden" />,
+    // @ts-expect-error Inline styles cannot control layout.
+    () => <ui.Grid columns={1} style={{ width: 0 }} />,
+    // @ts-expect-error Spacers cannot hide children.
+    () => ui.Spacer({ children: <ui.Text id="x">Label</ui.Text> })
+  ]
+  for (const make of invalid) expect(() => genUi(make())).toThrow()
 })

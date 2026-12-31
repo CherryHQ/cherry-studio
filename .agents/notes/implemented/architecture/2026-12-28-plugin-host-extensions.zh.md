@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
+[插件发现决策](../feature/2026-12-30-official-plugin-discovery.md)将浏览入口移到「发现」，在下载前提供版本资料。本文继续规定确认和激活边界。
+
 [首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除闲置的 GitHub UI 入口，统一 Worker ID 的来源。[单入口决策](../simplification/2026-12-30-official-plugin-page-entry.md)将视图选择交给插件。显式展示位置、已验证的图标和用户偏好仍须保留。
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。
@@ -18,7 +20,7 @@ Status: implemented
 
 ## 现状与证据
 
-以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../src/main/features/plugins/package/official/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../src/main/features/plugins/package/official/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
+以下记录对应变更前的 `bf2119fcb98f`。[内置注册入口](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts)和[打包版提供方](../../../../plugins/github/src/server/surfaces.tsx)最终进入同一注册表。开关摘要 Worker 得到的注册声明完全相同。内置 UI 导入了三份 SVG，打包时移除了这条导入路径，却没迁移图标。[归档读取器](../../../../packages/agent-plugin-format/src/archive.ts)已经接受 `assets/*.svg`，但[清单解析结果](../../../../packages/agent-plugin-format/src/manifest.ts)只保留 ID、版本和扩展字段。`v2.2.10` 至 `v2.2.12` 标签都包含静态注册。当时仅[试跑入口](../../../../scripts/official-plugins/trialMain.ts)接入了签名包安装流程。
 
 | 验证方式 | 结果 |
 | --- | --- |
@@ -122,9 +124,9 @@ ctx.registerSurfaces({
 
 ### 用户主动安装
 
-打开[官方目录](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
+打开[官方目录](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
 
-用户确认下载前展示 ID、版本和下载大小。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
+下载前展示「官方」标签、版本和下载大小。安装前的权限确认展示已核验的插件 ID。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 后果
 

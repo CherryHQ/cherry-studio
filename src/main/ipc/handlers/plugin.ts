@@ -137,8 +137,10 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.clear_cache': async ({ pluginId }) => application.get('PluginManagerService').clearCache(pluginId),
   'plugin.clear_data': async ({ pluginId, includeSecrets }) =>
     application.get('PluginManagerService').clearData(pluginId, { includeSecrets }),
-  'plugin.official.list': async (_, ctx) =>
-    withSendingWindow(ctx.senderId, () => application.get('PluginManagerService').listOfficialPlugins()),
+  'plugin.official.list': async (browse, ctx) =>
+    withSendingWindow(ctx.senderId, (_, signal) =>
+      application.get('PluginManagerService').listOfficialPlugins(browse, signal)
+    ),
   'plugin.official.preview': async ({ pluginId, version }, ctx) =>
     withSendingWindow(ctx.senderId, async (sender, signal) => {
       const { previewId, capabilityDigest, hostAccess, denied } = await application

@@ -1,25 +1,22 @@
-import { Ajv2020, type ErrorObject, type ValidateFunction } from 'ajv/dist/2020'
+import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
 import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
 import {
-  type CommunityExtension,
-  communityExtensionSchema,
   communityFieldsSchema,
   extensionSchema,
   namespace,
-  type OfficialExtension,
-  type OfficialFields,
+  type PluginExtension,
+  type ManifestFields,
   officialFieldsSchema,
   rootSchema
-} from './contracts'
+} from './extension'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile<{ displayName?: string; description?: string }>(rootSchema)
-const validateCommunity = ajv.compile<OfficialFields>(communityFieldsSchema)
-const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
-const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
-const validateCommunityExtension = ajv.compile<CommunityExtension>(communityExtensionSchema)
+const validateCommunity = ajv.compile<ManifestFields>(communityFieldsSchema)
+const validateFields = ajv.compile<ManifestFields>(officialFieldsSchema)
+const validateExtension = ajv.compile<PluginExtension>(extensionSchema)
 const extensionPath = `/extensions/${namespace}`
 
 // semver compares numeric prerelease identifiers as Numbers, even when parsed as strings.
@@ -99,26 +96,14 @@ export interface PluginTarget {
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
 export function parseOfficialManifest(text: string | Uint8Array, target?: PluginTarget) {
-  return parseManifest(text, validateFields, validateExtension, isEngineRange, target)
+  return parseManifest(text, validateFields, target)
 }
 
 export function parseCommunityManifest(text: string | Uint8Array, target?: PluginTarget) {
-  return parseManifest(
-    text,
-    validateCommunity,
-    validateCommunityExtension,
-    (range) => !!semver.validRange(range),
-    target
-  )
+  return parseManifest(text, validateCommunity, target)
 }
 
-function parseManifest<E extends { engines: PluginTarget }>(
-  text: string | Uint8Array,
-  validateIdentity: typeof validateFields,
-  validate: ValidateFunction<E>,
-  validRange: (range: string) => boolean,
-  target?: PluginTarget
-) {
+function parseManifest(text: string | Uint8Array, validateIdentity: typeof validateFields, target?: PluginTarget) {
   const root = readOfficialJson(text, 256 * 1024)
   if (!validateRoot(root)) throw schemaError('root', validateRoot.errors![0])
   if (!validateIdentity(root)) throw schemaError('root', validateIdentity.errors![0])
@@ -126,12 +111,12 @@ function parseManifest<E extends { engines: PluginTarget }>(
   if (!isReleaseVersion(version))
     throw new ManifestError('root', '/version', 'Expected a canonical version with safe numeric identifiers')
   const extension = extensions[namespace]
-  if (!validate(extension)) throw schemaError('extension', validate.errors![0])
+  if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])
 
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]
     const pointer = extensionPath + '/engines/' + engine
-    if (!validRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
+    if (!isEngineRange(range)) throw new ManifestError('extension', pointer, 'Invalid version range')
   }
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]

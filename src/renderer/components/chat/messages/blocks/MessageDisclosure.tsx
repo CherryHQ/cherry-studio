@@ -140,7 +140,7 @@ function Trigger({
       data-testid={testId}
       onClick={expandable ? toggle : undefined}
       className={cn(
-        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
+        'group/disclosure-trigger flex min-h-7 max-w-full min-w-0 flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
         expandable && 'cursor-pointer hover:text-foreground',
         className
       )}>

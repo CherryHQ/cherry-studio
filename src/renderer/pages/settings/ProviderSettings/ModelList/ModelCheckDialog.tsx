@@ -95,7 +95,7 @@ function renderModelOptionContent(model: Model, description?: string) {
         <OverflowTitle title={model.name}>
           <div className="truncate">{model.name}</div>
         </OverflowTitle>
-        {description ? <div className="truncate text-muted-foreground text-xs">{description}</div> : null}
+        {description ? <div className="truncate text-xs text-muted-foreground">{description}</div> : null}
       </div>
     </div>
   )
@@ -192,7 +192,7 @@ function ApiKeyScopeField({
     return (
       <div className="space-y-2">
         <Label id={labelId}>{t('settings.models.check.key_scope')}</Label>
-        <p className="text-muted-foreground text-sm">{t('message.error.enter.api.label')}</p>
+        <p className="text-sm text-muted-foreground">{t('message.error.enter.api.label')}</p>
       </div>
     )
   }
@@ -414,7 +414,7 @@ export default function ModelCheckDialog() {
               <button
                 type="button"
                 aria-label={`${t('message.api.connection.failed')}: ${singleErrorText}. ${t('common.detail')}`}
-                className="group w-full cursor-pointer rounded-lg border border-border border-l-[3px] border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-colors duration-200 focus-visible:border-ring focus-visible:bg-accent/30"
+                className="group w-full cursor-pointer rounded-lg border border-l-[3px] border-border border-l-error-border bg-transparent px-3.5 py-3 text-left text-[13px] transition-colors duration-200 focus-visible:border-ring focus-visible:bg-accent/30"
                 onClick={handleShowConnectionErrorDetail}>
                 <div className="mb-1.5 flex items-center gap-2">
                   <div className="flex shrink-0 items-center justify-center text-error">
@@ -469,7 +469,7 @@ export default function ModelCheckDialog() {
                     className="w-24"
                     onBlur={(value) => setTimeoutSeconds(value ?? 5)}
                   />
-                  <span className="text-muted-foreground text-sm">{t('settings.models.check.timeout_unit')}</span>
+                  <span className="text-sm text-muted-foreground">{t('settings.models.check.timeout_unit')}</span>
                 </div>
               </div>
             </div>

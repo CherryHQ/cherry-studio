@@ -52,6 +52,7 @@ function RedactionSettingsContent() {
   return (
     <SettingsContentColumn key={configOpen ? 'config' : 'overview'} width="wide" innerClassName="@container/redaction">
       <SettingsPageHeader
+        inset={configOpen}
         description={enabled ? t('settings.redaction.description') : t('settings.redaction.overview.inactive_desc')}
         title={
           configOpen ? (

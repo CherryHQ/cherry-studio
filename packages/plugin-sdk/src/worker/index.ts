@@ -1,30 +1,10 @@
 import { type ComponentType, createElement, type ReactElement, type ReactNode } from 'react'
 
-import {
-  type GenUiCatalog,
-  genUiCatalog,
-  type GenUiComponentName,
-  type GenUiInputProps
-} from '@cherrystudio/gen-ui-protocol'
-
+import { createUi, layoutIds } from '../shared/genUi'
 import { createRoot, type Widget } from './renderer'
 
-type Props<T extends GenUiComponentName> = { id: string } & (GenUiCatalog[T]['container'] extends true
-  ? { children?: ReactNode }
-  : unknown) &
-  (T extends 'Button'
-    ? Omit<GenUiInputProps<'Button'>, 'message' | 'actionRef'> & { message?: never } & (
-          | { onClick: () => void; actionRef?: never }
-          | { actionRef: string; onClick?: never; children?: never }
-        )
-    : GenUiInputProps<T>)
-
-const components = {} as Record<GenUiComponentName, (props: object) => ReactElement>
-for (const type of Object.keys(genUiCatalog) as GenUiComponentName[])
-  components[type] = (props: object) => createElement(type, props)
-
 /** Catalog primitives for React's normal JSX transform in a dedicated Worker. */
-export const ui: { readonly [T in GenUiComponentName]: ComponentType<Props<T>> } = Object.freeze(components)
+export const ui = createUi<ReactNode, ReactElement, 'worker'>((type, props) => createElement(type, props))
 
 export type ViewRequest = { mountId: string; revision: number } & (
   | { kind: 'render'; props: Record<string, unknown> }
@@ -44,18 +24,22 @@ export function mountView<P extends object>(View: ComponentType<P>) {
     handlers.clear()
     const events: { id: string; eventId: number }[] = []
     const elements: { type: string; id: string; props: object; children?: string[] }[] = []
-    const pending = [...roots].reverse()
-    while (pending.length) {
-      const { type, props, nodes } = pending.pop()!
-      const { id, children: _children, onClick, ...data } = props
+    const ids = layoutIds(
+      roots,
+      '$view',
+      (node) => node.props.id,
+      (node) => node.nodes
+    )
+    for (const [{ type, props, nodes }, id] of ids) {
+      const { id: _id, children: _children, onClick, ...data } = props
       if (onClick !== undefined) {
-        if (type !== 'Button' || typeof onClick !== 'function') throw new Error('Invalid local event')
+        if (type !== 'Button' || typeof onClick !== 'function' || 'actionRef' in data || 'message' in data)
+          throw new Error('Invalid local event')
         const eventId = handlers.size + 1
         handlers.set(eventId, onClick)
         events.push({ id, eventId })
       }
-      elements.push({ id, type, props: data, children: nodes.length ? nodes.map((n) => n.props.id) : undefined })
-      for (let i = nodes.length - 1; i >= 0; i--) pending.push(nodes[i])
+      elements.push({ id, type, props: data, children: nodes.length ? nodes.map((n) => ids.get(n)!) : undefined })
     }
     globalThis.postMessage(JSON.stringify({ mountId, revision, frame: ++frame, elements, events }))
   }

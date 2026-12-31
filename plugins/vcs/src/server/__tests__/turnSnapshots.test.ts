@@ -152,32 +152,21 @@ describe('createTurnSnapshotManager', () => {
     expect(sh(repo, 'status', '--short')).toContain('tracked.txt')
   })
 
-  it('does not notify panel when persisting snapshot fails', async () => {
+  it('keeps saved turns across a failed write, restart and recovery without announcing the failed turn', async () => {
+    const disk = new Map<string, unknown>()
     const onSnapshotSaved = vi.fn()
-    const failingCache = {
-      namespace: () => ({
-        get: () => undefined,
-        set: () => false,
-        delete: () => {},
-        clear: () => {}
-      })
+    for (const assistantMessageId of ['first', 'failed', 'next']) {
+      const { cache } = pluginServerFixture(disk, () => assistantMessageId !== 'failed')
+      const manager = createTurnSnapshotManager({ provider, cache, onSnapshotSaved })
+      const turn = { sessionId: 'sess-1', workspacePath: repo, assistantMessageId }
+      await manager.onTurnBefore({ ...turn, timing: 'already-running' })
+      await manager.onTurnAfter({ ...turn, status: 'completed' })
+
+      const saved = (await manager.listTurns(repo)).map((entry) => entry.assistantMessageId)
+      expect(saved).toEqual(assistantMessageId === 'next' ? ['next', 'first'] : ['first'])
+      expect(disk.size).toBe(1)
     }
-    const manager = createTurnSnapshotManager({ provider, cache: failingCache, onSnapshotSaved })
-
-    await manager.onTurnBefore({
-      timing: 'before-send',
-      sessionId: 'sess-1',
-      workspacePath: repo,
-      assistantMessageId: 'msg-1'
-    })
-    await manager.onTurnAfter({
-      sessionId: 'sess-1',
-      workspacePath: repo,
-      assistantMessageId: 'msg-1',
-      status: 'completed'
-    })
-
-    expect(onSnapshotSaved).not.toHaveBeenCalled()
+    expect(onSnapshotSaved.mock.calls.map(([event]) => event.assistantMessageId)).toEqual(['first', 'next'])
   })
 
   it('tracks multiple turns in newest-first order, isolates sequential sessions, and handles no-op turns', async () => {

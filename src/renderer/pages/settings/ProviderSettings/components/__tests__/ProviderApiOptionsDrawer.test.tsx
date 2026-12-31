@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as ProviderUtils from '@shared/utils/provider'
 
+import { hasVisibleProviderApiOptions } from '../../utils/providerApiOptions'
 import ProviderApiOptionsDrawer from '../ProviderApiOptionsDrawer'
 
 const updateProviderMock = vi.fn()
@@ -291,5 +292,125 @@ describe('ProviderApiOptionsDrawer', () => {
     expect(
       screen.queryByLabelText('settings.provider.api.options.anthropic_cache.token_threshold')
     ).not.toBeInTheDocument()
+  })
+
+  it('shows and persists reasoningSummary on a multi-endpoint custom provider defaulting to chat-completions', () => {
+    const multiEndpointProvider = {
+      ...provider,
+      id: 'custom-multi',
+      presetProviderId: null,
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+        'openai-responses': { baseUrl: 'https://relay.example.com/v1' }
+      }
+    }
+    isAnthropicSupportedProviderMock.mockReturnValue(false)
+    useProviderMock.mockReturnValue({
+      provider: multiEndpointProvider,
+      updateProvider: updateProviderMock
+    })
+
+    expect(hasVisibleProviderApiOptions(multiEndpointProvider as any)).toBe(true)
+    render(<ProviderApiOptionsDrawer providerId="custom-multi" open onClose={vi.fn()} />)
+
+    expect(screen.getByLabelText('settings.provider.api.options.developer_role.label')).toBeInTheDocument()
+    expect(screen.getByLabelText('settings.provider.api.options.stream_options.label')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('settings.provider.api.options.reasoning_summary.label'))
+
+    expect(updateProviderMock).toHaveBeenCalledWith({
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://relay.example.com/v1' },
+        'openai-responses': {
+          baseUrl: 'https://relay.example.com/v1',
+          dialect: { reasoningSummary: true }
+        }
+      }
+    })
+  })
+
+  it('shows and persists reasoningSummary when custom provider defaults to anthropic-messages but has openai-responses', () => {
+    const multiEndpointProvider = {
+      ...provider,
+      id: 'custom-anthropic-default',
+      presetProviderId: null,
+      defaultChatEndpoint: 'anthropic-messages',
+      endpointConfigs: {
+        'anthropic-messages': { baseUrl: 'https://relay.example.com/anthropic' },
+        'openai-responses': { baseUrl: 'https://relay.example.com/v1' }
+      }
+    }
+    isOpenAICompatibleProviderMock.mockReturnValue(false)
+    isAnthropicSupportedProviderMock.mockReturnValue(false)
+    useProviderMock.mockReturnValue({
+      provider: multiEndpointProvider,
+      updateProvider: updateProviderMock
+    })
+
+    expect(hasVisibleProviderApiOptions(multiEndpointProvider as any)).toBe(true)
+    render(<ProviderApiOptionsDrawer providerId="custom-anthropic-default" open onClose={vi.fn()} />)
+
+    expect(screen.queryByLabelText('settings.provider.api.options.developer_role.label')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('settings.provider.api.options.reasoning_summary.label'))
+
+    expect(updateProviderMock).toHaveBeenCalledWith({
+      endpointConfigs: {
+        'anthropic-messages': { baseUrl: 'https://relay.example.com/anthropic' },
+        'openai-responses': {
+          baseUrl: 'https://relay.example.com/v1',
+          dialect: { reasoningSummary: true }
+        }
+      }
+    })
+  })
+
+  it.each([
+    {
+      label: 'canonical non-relay system preset',
+      preset: {
+        id: 'doubao',
+        presetProviderId: 'doubao',
+        defaultChatEndpoint: 'openai-chat-completions',
+        endpointConfigs: {
+          'openai-chat-completions': { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' },
+          'openai-responses': { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' }
+        }
+      }
+    },
+    {
+      label: 'relay system preset (new-api)',
+      preset: {
+        id: 'new-api',
+        presetProviderId: 'new-api',
+        defaultChatEndpoint: undefined,
+        endpointConfigs: {
+          'openai-responses': { adapterFamily: 'newapi' }
+        }
+      }
+    },
+    {
+      label: 'copied system preset',
+      preset: {
+        id: 'openai-copy-1',
+        presetProviderId: 'openai',
+        defaultChatEndpoint: 'openai-responses',
+        endpointConfigs: {
+          'openai-responses': { baseUrl: 'https://relay.example.com/v1' }
+        }
+      }
+    }
+  ])('hides reasoningSummary for a $label', ({ preset }) => {
+    const systemPreset = { ...provider, ...preset }
+    isSystemProviderMock.mockReturnValue(true)
+    isAnthropicSupportedProviderMock.mockReturnValue(false)
+    useProviderMock.mockReturnValue({
+      provider: systemPreset,
+      updateProvider: updateProviderMock
+    })
+
+    expect(hasVisibleProviderApiOptions(systemPreset as any)).toBe(false)
+    render(<ProviderApiOptionsDrawer providerId={preset.id} open onClose={vi.fn()} />)
+
+    expect(screen.queryByLabelText('settings.provider.api.options.reasoning_summary.label')).not.toBeInTheDocument()
   })
 })

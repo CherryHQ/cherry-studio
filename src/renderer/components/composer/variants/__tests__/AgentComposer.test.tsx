@@ -7344,8 +7344,16 @@ describe('AgentComposer', () => {
   })
 
   // Durable withdrew this message at Stop: resending must deliver it as it was, editing must not erase a draft.
-  it('resends or restores a message that Stop withdrew before sending', async () => {
-    const parts = [{ type: 'text' as const, text: 'Queued question' }]
+  it('keeps attachments when resending or editing a message that Stop withdrew before sending', async () => {
+    mocks.useRealToolState = true
+    const file: FileUIPart = {
+      type: 'file',
+      filename: 'report.pdf',
+      mediaType: 'application/pdf',
+      url: 'file:///managed/entry.pdf',
+      providerMetadata: { cherry: { fileEntryId: 'entry', fileTokenSourceId: 'report' } }
+    }
+    const parts = [{ type: 'text' as const, text: 'Queued question' }, file]
     render(
       <AgentComposer
         agentId="agent-1"
@@ -7379,6 +7387,17 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Queued question')
     expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+
+    act(() => mocks.surfaceProps?.onTextChange('Updated question'))
+    const { text, tokens, onSendDraft } = mocks.surfaceProps!
+    await act(async () => {
+      await onSendDraft({ text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) })
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mocks.sendMessage.mock.calls[1][1].body.userMessageParts).toEqual([
+      expect.objectContaining({ text: 'Updated question' }),
+      file
+    ])
   })
 
   it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
