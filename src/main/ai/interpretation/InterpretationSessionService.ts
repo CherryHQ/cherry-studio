@@ -35,6 +35,7 @@ import type { InputFor } from '@shared/ipc/types'
 import { CaptionTranscript } from './CaptionTranscript'
 import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
 import { interpretationErrorReason, InterpretationRuntimeError } from './InterpretationRuntimeError'
+import { localEngine } from './localEngine/localEngine'
 import { SessionClock } from './SessionClock'
 
 const logger = loggerService.withContext('InterpretationSessionService')
@@ -87,7 +88,13 @@ const newRun = (index: number): Run => ({ index, controller: new AbortController
  */
 @Injectable('InterpretationSessionService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['VoiceSessionService', 'PowerService'])
+@DependsOn([
+  'VoiceSessionService',
+  'PowerService',
+  'LocalModelService',
+  'AsrInferenceService',
+  'TranslationInferenceService'
+])
 export class InterpretationSessionService extends BaseService {
   private readonly engines = new Map<string, InterpretationEngine>()
   private accepting = false
@@ -110,6 +117,7 @@ export class InterpretationSessionService extends BaseService {
     const power = application.get('PowerService')
     this.registerDisposable(power.onSuspend(() => this.handlePowerInterruption('system-sleep')))
     this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption('screen-locked')))
+    this.registerDisposable(this.registerEngine(localEngine))
     if (import.meta.env.DEV) {
       const { scriptedEngines } = await import('./scriptedEngine/scriptedEngines')
       for (const engine of scriptedEngines) this.registerDisposable(this.registerEngine(engine))
