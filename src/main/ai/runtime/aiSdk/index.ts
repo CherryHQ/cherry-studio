@@ -8,6 +8,7 @@ export { markTrustedLocalToolTerminalFailure } from './loop/localToolTerminalOut
 export type { AgentLoopHooks } from './loop/types'
 export { mergeUsage, ZERO_USAGE } from './observers/usage'
 export { buildAgentParams } from './params/buildAgentParams'
+export { createCustomParamsFetch } from './params/customParamsFetch'
 export type { RequestFeature } from './params/feature'
 export { maybeCreatePrivacyRedactionPlugin } from './params/features/privacyRedaction'
 export type { NativeFileSupport, RequiredNativeFileSupport } from './params/nativeFileSupport'

@@ -176,6 +176,20 @@ import {
   readOpenAIImageTokenUsage
 } from './utils/cherryinModalityPricing'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
+import {
+  createImageCustomParamsFetch,
+  extractImageCustomParameters,
+  isEffectiveGifOutput,
+  mergeImageCustomCanonicalParams,
+  mergeImageCustomProviderOptions,
+  mergePassthroughImageCustomParams,
+  selectImageCustomBodyParams,
+  stripDisallowedGifBodyParams,
+  stripDisallowedGifCanonicalParams,
+  stripDisallowedGifProviderOptions,
+  stripSeedreamBlockedBodyParams,
+  stripSeedreamBlockedProviderOptions
+} from './utils/imageCustomParameters'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
@@ -201,6 +215,7 @@ const PROBE_INPUT_IMAGE_BASE64 = PROBE_INPUT_IMAGE_DATA_URL.slice('data:image/pn
 
 /** Edit-only probes pick the first mode the model declares, in painting-tab preference order. */
 const EDIT_ONLY_PROBE_FALLBACK_MODES: readonly ImageGenerationMode[] = ['edit', 'remix', 'upscale', 'merge']
+const OPENAI_EDIT_ADAPTER_IDS = new Set(['openai', 'openai-chat', 'azure', 'azure-responses'])
 type MutableNativeFileSupport = { -readonly [K in keyof RequiredNativeFileSupport]: RequiredNativeFileSupport[K] }
 
 function audioDataUrlBytes(mediaType: string, data: unknown): number {
@@ -1773,8 +1788,40 @@ export class AiService extends BaseService {
     // fields the AI SDK call consumes (n/size/seed/aspectRatio → imageParams
     // below) vs the leftover vendor bag (cfg, the diffusion/openai knobs, …) the
     // WireProfile engine forwards.
-    const params = this.#applySeedream5xGate(request.paramValues, model, provider)
-    const { structured, vendorBag } = splitParamValues(params)
+    // Merge model-level customParameters as defaults before the Seedream gate and transport split
+    // so both sync SDK and async job paths see them while explicit request values still win.
+    const customParams = extractImageCustomParameters(model)
+    const hasCustomParams = Object.keys(customParams).length > 0
+    const effectiveMode: ImageGenerationMode = request.mode ?? (request.inputImages?.length ? 'edit' : 'generate')
+    let imageSupport: ReturnType<typeof providerRegistryService.getImageGenerationSupport> | undefined
+    try {
+      imageSupport = providerRegistryService.getImageGenerationSupport(provider.id, model.apiModelId ?? model.id)
+    } catch {
+      imageSupport = undefined
+    }
+    const modeSupport = imageSupport?.modes?.[effectiveMode]
+    const isSeedream5x = isSeedream5xTargetModel(model.presetModelId ?? parseUniqueModelId(model.id).modelId)
+    const supportsFrameCount = Boolean(modeSupport?.supports?.frameCount)
+    const registryDisallowsGif =
+      effectiveMode === 'edit' &&
+      modeSupport?.supports?.outputFormat?.type === 'enum' &&
+      !modeSupport.supports.outputFormat.options.includes('gif')
+    const explicitGifAutoSize =
+      request.paramValues.outputFormat?.toLowerCase() === 'gif' && request.paramValues.size === 'auto'
+    const initialLockAutoSize =
+      !registryDisallowsGif &&
+      (explicitGifAutoSize || (supportsFrameCount && isEffectiveGifOutput(request.paramValues, customParams)))
+    const initialCanonical = hasCustomParams
+      ? mergeImageCustomCanonicalParams(request.paramValues, customParams, { lockAutoSize: initialLockAutoSize })
+      : { params: request.paramValues, handledKeys: new Set<string>() }
+    let initialEffectiveParams = registryDisallowsGif
+      ? stripDisallowedGifCanonicalParams(initialCanonical.params, customParams, initialCanonical.handledKeys)
+      : initialCanonical.params
+    if (initialLockAutoSize && supportsFrameCount && initialEffectiveParams.size !== 'auto') {
+      initialEffectiveParams = { ...initialEffectiveParams, size: 'auto' }
+    }
+    const initialParams = this.#applySeedream5xGate(initialEffectiveParams, model, provider)
+    const initialSplit = splitParamValues(initialParams)
 
     // Async custom-provider transports (ppio / dashscope / modelscope /
     // dmxapi-bespoke) run the submit/poll loop on the job system so it survives
@@ -1803,10 +1850,11 @@ export class AiService extends BaseService {
     if (useJobTransport && effectiveUniqueModelId) {
       return await this.generateImageViaJob(
         { ...request, uniqueModelId: effectiveUniqueModelId, inputImages: normalizedInputImages },
-        structured,
-        vendorBag,
+        initialSplit.structured,
+        initialSplit.vendorBag,
         signal,
-        source
+        source,
+        imageSupport
       )
     }
 
@@ -1828,7 +1876,68 @@ export class AiService extends BaseService {
     const registration = WIRE_REGISTRY[wireProviderId] ?? DEFAULT_DIFFUSION_REGISTRATION
     // OpenAI-compatible models read providerOptions[actualProviderId], not the adapter id.
     const deliveryKey = sdkConfig.providerId === 'openai-compatible' ? sdkConfig.providerOptionsKey : wireProviderId
-    const imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    const primaryOptionsKey = registration.key ?? deliveryKey
+    const disallowGifOutput =
+      registryDisallowsGif ||
+      (Boolean(request.inputImages?.length) &&
+        (OPENAI_EDIT_ADAPTER_IDS.has(sdkConfig.providerId) || Boolean(registration.dualOpenAI)))
+    const lockAutoSize =
+      !disallowGifOutput &&
+      (explicitGifAutoSize ||
+        (supportsFrameCount &&
+          isEffectiveGifOutput(request.paramValues, customParams, {
+            providerId: provider.id,
+            deliveryKey,
+            registration
+          })))
+    const canonical = hasCustomParams
+      ? mergeImageCustomCanonicalParams(request.paramValues, customParams, { registration, lockAutoSize })
+      : { params: request.paramValues, handledKeys: new Set<string>() }
+    let effectiveParams = disallowGifOutput
+      ? stripDisallowedGifCanonicalParams(canonical.params, customParams, canonical.handledKeys)
+      : canonical.params
+    if (lockAutoSize && supportsFrameCount && effectiveParams.size !== 'auto') {
+      effectiveParams = { ...effectiveParams, size: 'auto' }
+    }
+    const params =
+      hasCustomParams || disallowGifOutput || lockAutoSize
+        ? this.#applySeedream5xGate(effectiveParams, model, provider)
+        : initialParams
+    const { structured, vendorBag } =
+      hasCustomParams || disallowGifOutput || lockAutoSize ? splitParamValues(params) : initialSplit
+    let imageProviderOptions = buildVendorProviderOptions(deliveryKey, params, registration, vendorBag)
+    let customBodyParams: Record<string, unknown> = {}
+    if (hasCustomParams) {
+      const mergedOptions = mergeImageCustomProviderOptions(imageProviderOptions, customParams, {
+        providerId: provider.id,
+        deliveryKey,
+        registration,
+        params,
+        structured,
+        lockAutoSize
+      })
+      imageProviderOptions = mergedOptions.providerOptions
+      customBodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, mergedOptions.namespaceKeys)
+      if (disallowGifOutput) {
+        imageProviderOptions = stripDisallowedGifProviderOptions(imageProviderOptions)
+        customBodyParams = stripDisallowedGifBodyParams(customBodyParams)
+      }
+      if (isSeedream5x) {
+        customBodyParams = stripSeedreamBlockedBodyParams(customBodyParams)
+      }
+      if (registration.passthrough && Object.keys(customBodyParams).length > 0) {
+        imageProviderOptions = mergePassthroughImageCustomParams(
+          imageProviderOptions,
+          customBodyParams,
+          primaryOptionsKey
+        )
+      }
+      if (isSeedream5x) {
+        imageProviderOptions = stripSeedreamBlockedProviderOptions(imageProviderOptions)
+      }
+    } else if (disallowGifOutput) {
+      imageProviderOptions = stripDisallowedGifProviderOptions(imageProviderOptions)
+    }
     const isNanoBanana3 = isNanoBanana3ModelId(sdkConfig.modelId)
     if (
       isNanoBanana3 &&
@@ -1852,7 +1961,6 @@ export class AiService extends BaseService {
     const callProviderOptions = isNanoBanana3Upscale
       ? withNanoBanana3UpscaleTask(imageProviderOptions, registration.key === 'vertex' ? ['vertex'] : [])
       : imageProviderOptions
-    const primaryOptionsKey = registration.key ?? deliveryKey
     if (isNanoBanana3Upscale && isEffectiveNanoBanana3Upscale8k(callProviderOptions, primaryOptionsKey)) {
       await assertNanoBanana3Upscale8kInputSizes(request.inputImages, signal)
     }
@@ -1872,6 +1980,12 @@ export class AiService extends BaseService {
     if (isNanoBanana3 && !isNanoBanana3Upscale && Boolean(request.mask) && Boolean(inputImages?.length)) {
       sdkConfig.providerSettings.fetch = withMaskedGoogleInlineLimit(
         sdkConfig.providerSettings.fetch ?? globalThis.fetch
+      )
+    }
+    if (Object.keys(customBodyParams).length > 0) {
+      sdkConfig.providerSettings.fetch = createImageCustomParamsFetch(
+        sdkConfig.providerSettings.fetch ?? globalThis.fetch,
+        customBodyParams
       )
     }
 
@@ -2028,7 +2142,8 @@ export class AiService extends BaseService {
     structured: SplitImageParams['structured'],
     providerParams: Record<string, unknown>,
     signal: AbortSignal | undefined,
-    source: SourceSnapshot | undefined
+    source: SourceSnapshot | undefined,
+    prefetchedSupport?: ReturnType<typeof providerRegistryService.getImageGenerationSupport>
   ): Promise<AiImageResult> {
     const uniqueModelId = request.uniqueModelId
     if (!uniqueModelId) throw new Error('generateImageViaJob requires a uniqueModelId')
@@ -2057,10 +2172,9 @@ export class AiService extends BaseService {
       // Per-model transport routing, derived from the registry (main hosts it) —
       // NOT laundered through paramValues. Carried in the payload so the handler
       // reaches the right endpoint / response family without re-resolving it.
-      const { providerId, modelId } = parseUniqueModelId(uniqueModelId)
+      const { modelId } = parseUniqueModelId(uniqueModelId)
       const mode = request.mode ?? 'generate'
-      const support = providerRegistryService.getImageGenerationSupport(providerId, modelId)
-      const vendorTransport = support?.modes?.[mode]?.vendorTransport
+      const vendorTransport = prefetchedSupport?.modes?.[mode]?.vendorTransport
       const modelDescriptor = vendorTransport?.endpoint
         ? { id: modelId, endpoint: vendorTransport.endpoint, isSync: vendorTransport.isSync, mode }
         : undefined

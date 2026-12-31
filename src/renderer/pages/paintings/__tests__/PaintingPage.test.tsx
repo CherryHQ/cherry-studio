@@ -4,13 +4,17 @@ import type { ImgHTMLAttributes } from 'react'
 import { useEffect, useRef } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import { TabIdContext } from '@renderer/hooks/tab'
 import type { EndpointType } from '@shared/data/types/model'
 
 import type * as ArtboardModule from '../components/Artboard'
 import type { ArtboardProps } from '../components/Artboard'
 import { usePaintingGenerationSubmit } from '../hooks/usePaintingGenerationSubmit'
+import { usePaintingInitialDraft } from '../hooks/usePaintingInitialDraft'
+import { usePaintingModelSwitch } from '../hooks/usePaintingModelSwitch'
 import type { PaintingData } from '../model/types/paintingData'
+import { PAINTING_MODEL_PARAMS_CACHE_KEY, writePersistedPaintingParams } from '../model/utils/persistedPaintingParams'
 
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
@@ -117,12 +121,14 @@ vi.mock('../components/PaintingComposer', () => ({
     submitting,
     onGenerate,
     onModelSelect,
+    onConfigChange,
     onFocusTargetChange
   }: {
-    painting: { model?: string; prompt?: string; providerId: string }
+    painting: { model?: string; prompt?: string; providerId: string; params?: Record<string, unknown> }
     submitting: boolean
     onGenerate: () => void
     onModelSelect: (selection: { providerId: string; modelId: string }) => void
+    onConfigChange: (updates: Partial<PaintingData>) => void
     onFocusTargetChange?: (focus: (() => boolean) | undefined) => void
   }) {
     const promptRef = useRef<HTMLTextAreaElement>(null)
@@ -141,6 +147,7 @@ vi.mock('../components/PaintingComposer', () => ({
         data-testid="painting-composer"
         data-model-id={painting.model}
         data-provider-id={painting.providerId}
+        data-params={JSON.stringify(painting.params ?? {})}
         style={{ height: painting.prompt ? 180 : 64 }}>
         <textarea ref={promptRef} aria-label="painting prompt" value={painting.prompt ?? ''} readOnly />
         <button type="button" disabled={submitting} onClick={onGenerate}>
@@ -148,6 +155,14 @@ vi.mock('../components/PaintingComposer', () => ({
         </button>
         <button type="button" onClick={() => onModelSelect({ providerId: 'provider-1', modelId: 'model-b' })}>
           select model B
+        </button>
+        <button
+          type="button"
+          onClick={() => onConfigChange({ params: { ...painting.params, quality: 'low', size: '1536x1024' } })}>
+          set quality low
+        </button>
+        <button type="button" onClick={() => onConfigChange({ params: { ...painting.params, quality: 'auto' } })}>
+          set quality auto
         </button>
       </div>
     )
@@ -205,10 +220,11 @@ vi.mock('../hooks/usePaintingModelCatalog', () => ({
 }))
 
 vi.mock('../hooks/usePaintingModelSwitch', () => ({
-  usePaintingModelSwitch:
+  usePaintingModelSwitch: vi.fn(
     ({ onPaintingChange }: { onPaintingChange: (patch: Partial<PaintingData>) => void }) =>
-    ({ providerId, modelId }: { providerId: string; modelId: string }) =>
-      onPaintingChange({ providerId, model: modelId })
+      ({ providerId, modelId }: { providerId: string; modelId: string }) =>
+        onPaintingChange({ providerId, model: modelId })
+  )
 }))
 
 vi.mock('../hooks/usePaintingProviderOptions', () => ({
@@ -220,13 +236,21 @@ vi.mock('../hooks/usePaintingResultSync', () => ({
 }))
 
 vi.mock('../model/paintingPipeline', () => ({
-  createDefaultPainting: ({ providerId, modelId }: { providerId: string; modelId?: string }) => ({
+  createDefaultPainting: ({
+    providerId,
+    modelId,
+    params
+  }: {
+    providerId: string
+    modelId?: string
+    params?: Record<string, unknown>
+  }) => ({
     id: 'painting-1',
     providerId,
     mode: 'generate',
     prompt: '',
     files: mocks.files,
-    params: {},
+    params: params ? { ...params } : {},
     model: modelId,
     persistedAt: mocks.persistedAt
   })
@@ -266,6 +290,7 @@ describe('PaintingPage showcase', () => {
       element?.textContent === expected && Array.from(element.children).every((child) => child.textContent !== expected)
 
   beforeEach(() => {
+    cacheService.setPersist(PAINTING_MODEL_PARAMS_CACHE_KEY, {})
     mocks.activeTab = false
     mocks.cancel.mockReset()
     mocks.files = []
@@ -439,5 +464,62 @@ describe('PaintingPage showcase', () => {
     expect(templateButton).toHaveAttribute('aria-pressed', 'true')
 
     expect(mocks.generate).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { label: 'configured default model', draftModelId: 'gpt-image-2.6-flare', expectedModel: 'gpt-image-2.6-flare' },
+    { label: 'fallback enabled model', draftModelId: undefined, expectedModel: 'model-1' }
+  ])('persists selected quality and size across remount for $label', async ({ draftModelId, expectedModel }) => {
+    const user = userEvent.setup()
+    mocks.draftProviderId = 'provider-1'
+    mocks.draftModelId = draftModelId
+    mocks.modelOptions = [{ value: 'model-1', isEnabled: true }]
+
+    const first = render(<PaintingPage />)
+    await user.click(screen.getByRole('button', { name: 'set quality low' }))
+    expect(vi.mocked(usePaintingGenerationSubmit).mock.lastCall?.[0].painting.params).toEqual({
+      quality: 'low',
+      size: '1536x1024'
+    })
+
+    first.unmount()
+
+    const second = render(<PaintingPage />)
+    expect(screen.getByTestId('painting-composer')).toHaveAttribute('data-model-id', expectedModel)
+    expect(screen.getByTestId('painting-composer')).toHaveAttribute(
+      'data-params',
+      JSON.stringify({ quality: 'low', size: '1536x1024' })
+    )
+    expect(vi.mocked(usePaintingGenerationSubmit).mock.lastCall?.[0].painting.params).toEqual({
+      quality: 'low',
+      size: '1536x1024'
+    })
+
+    await user.click(screen.getByRole('button', { name: 'set quality auto' }))
+    second.unmount()
+
+    render(<PaintingPage />)
+    expect(screen.getByTestId('painting-composer')).toHaveAttribute(
+      'data-params',
+      JSON.stringify({ quality: 'auto', size: '1536x1024' })
+    )
+  })
+
+  it('passes fallback sourceModelId to usePaintingModelSwitch while keeping draft model undefined', () => {
+    mocks.draftProviderId = 'openai'
+    mocks.draftModelId = undefined
+    mocks.modelOptions = [{ value: 'gpt-image-2.6-flare', isEnabled: true }]
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', { numImages: 4, quality: 'low' })
+
+    render(<PaintingPage />)
+
+    const switchInput = vi.mocked(usePaintingModelSwitch).mock.lastCall?.[0]
+    expect(switchInput?.sourceModelId).toBe('gpt-image-2.6-flare')
+    expect(switchInput?.painting.model).toBeUndefined()
+    expect(switchInput?.painting.params).toEqual({ numImages: 4, quality: 'low' })
+
+    const initialDraftInput = vi.mocked(usePaintingInitialDraft).mock.lastCall?.[0]
+    expect(initialDraftInput?.currentPainting.model).toBeUndefined()
+    expect(initialDraftInput?.isParamsAutoHydrated).toBe(true)
   })
 })

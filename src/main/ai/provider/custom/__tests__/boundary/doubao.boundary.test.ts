@@ -7,6 +7,16 @@ import * as z from 'zod'
 
 import { sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 
+import {
+  createImageCustomParamsFetch,
+  extractImageCustomParameters,
+  mergeImageCustomCanonicalParams,
+  mergeImageCustomProviderOptions,
+  mergePassthroughImageCustomParams,
+  selectImageCustomBodyParams,
+  stripSeedreamBlockedBodyParams,
+  stripSeedreamBlockedProviderOptions
+} from '../../../../utils/imageCustomParameters'
 import { splitParamValues } from '../../../../utils/imageOptions'
 import { buildVendorProviderOptions } from '../../wire/buildImageRequest'
 import { WIRE_REGISTRY } from '../../wire/wireProfile'
@@ -183,5 +193,74 @@ describe('Doubao (Ark) image boundary', () => {
     )
     expect(result.images).toEqual(['AQID'])
     expect(result.warnings.map((w) => w.type === 'unsupported' && w.feature)).toEqual(['aspectRatio', 'seed', 'mask'])
+  })
+
+  it('strips blocked Seedream 5.5 customParameters from the ByteDance JSON body', async () => {
+    const customParams = extractImageCustomParameters({
+      customParameters: [
+        { name: 'stream', type: 'boolean', value: true },
+        { name: 'tools', type: 'json', value: JSON.stringify([{ type: 'web_search' }]) },
+        { name: 'sequential_image_generation', type: 'string', value: 'auto' },
+        { name: 'max_images', type: 'number', value: 4 },
+        { name: 'web_search', type: 'boolean', value: true },
+        {
+          name: 'bytedance',
+          type: 'json',
+          value: JSON.stringify({
+            stream: true,
+            tools: [{ type: 'web_search' }],
+            sequentialImageGeneration: 'auto',
+            maxImages: 4,
+            webSearch: true,
+            n: 4,
+            size: '2K'
+          })
+        }
+      ]
+    })
+    const canonical = mergeImageCustomCanonicalParams({ size: '1024x1024' }, customParams, {
+      registration: WIRE_REGISTRY.doubao
+    })
+    const sanitized = sanitizeSeedreamImageParams(canonical.params)
+    const { structured, vendorBag } = splitParamValues(sanitized)
+    const baseOptions = buildVendorProviderOptions('doubao', sanitized, WIRE_REGISTRY.doubao, vendorBag)
+    const mergedOptions = mergeImageCustomProviderOptions(baseOptions, customParams, {
+      providerId: 'doubao',
+      deliveryKey: 'doubao',
+      registration: WIRE_REGISTRY.doubao,
+      params: sanitized,
+      structured
+    })
+    const bodyParams = stripSeedreamBlockedBodyParams(
+      selectImageCustomBodyParams(customParams, canonical.handledKeys, mergedOptions.namespaceKeys)
+    )
+    const providerOptions = stripSeedreamBlockedProviderOptions(
+      mergePassthroughImageCustomParams(mergedOptions.providerOptions, bodyParams, 'bytedance')
+    )
+    const requests: Request[] = []
+    const fetch = createImageCustomParamsFetch(async (input, init) => {
+      requests.push(new Request(input, init))
+      return Response.json({ data: [{ b64_json: 'aW1hZ2U=' }] })
+    }, bodyParams)
+    await generateImage({
+      model: imageModel('doubao-seedream-5-5', fetch),
+      prompt: 'a fox',
+      n: structured.n ?? 1,
+      size: structured.size as `${number}x${number}` | undefined,
+      providerOptions
+    })
+    const body = await requests[0].json()
+    expect(body).toMatchObject({ size: '1024x1024' })
+    for (const forbidden of [
+      'stream',
+      'tools',
+      'sequential_image_generation',
+      'sequential_image_generation_options',
+      'max_images',
+      'web_search',
+      'n'
+    ]) {
+      expect(body).not.toHaveProperty(forbidden)
+    }
   })
 })

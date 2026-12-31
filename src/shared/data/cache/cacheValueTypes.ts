@@ -346,3 +346,10 @@ export interface DiffSessionReviewRecord {
 }
 
 export type DiffSessionReviewStateMap = Record<string, DiffSessionReviewRecord>
+
+/** Per-model sticky Paintings page parameters (excludes ephemeral fields like `seed`). */
+export type PaintingModelParamsEntry = {
+  params: Record<string, unknown>
+  updatedAt: number
+}
+export type PaintingModelParamsCache = Record<string, PaintingModelParamsEntry>

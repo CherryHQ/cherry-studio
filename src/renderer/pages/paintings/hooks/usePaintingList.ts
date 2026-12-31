@@ -13,6 +13,13 @@ import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { paintingDataToUpdateDto } from '../model/mappers/paintingDataToUpdateDto'
 import { createDefaultPainting, type PaintingDraftDefaults } from '../model/paintingPipeline'
 import type { PaintingData } from '../model/types/paintingData'
+import { readPersistedPaintingParams } from '../model/utils/persistedPaintingParams'
+
+function hydratePaintingParams(target: PaintingData): PaintingData {
+  if (Object.keys(target.params ?? {}).length > 0) return target
+  const persisted = readPersistedPaintingParams(target.providerId, target.model)
+  return persisted ? { ...target, params: persisted } : target
+}
 
 const logger = loggerService.withContext('paintings/usePaintingList')
 
@@ -78,13 +85,14 @@ export function usePaintingList({
       const current = paintingRef.current
       if (target.id === current.id) return
       if (!(await saveCurrent())) return
-      setCurrentPainting(target)
+      setCurrentPainting(hydratePaintingParams(target))
     },
     [saveCurrent, setCurrentPainting]
   )
 
   const resetDraft = useCallback(() => {
-    setCurrentPainting(createDefaultPainting(draftDefaults))
+    const params = readPersistedPaintingParams(draftDefaults.providerId, draftDefaults.modelId)
+    setCurrentPainting(createDefaultPainting({ ...draftDefaults, ...(params && { params }) }))
   }, [draftDefaults, setCurrentPainting])
 
   const add = useCallback(async () => {
@@ -109,7 +117,7 @@ export function usePaintingList({
           : currentItems.find((item) => item.id !== deletedId)
 
       if (nextPainting) {
-        setCurrentPainting(nextPainting)
+        setCurrentPainting(hydratePaintingParams(nextPainting))
         return
       }
       resetDraft()

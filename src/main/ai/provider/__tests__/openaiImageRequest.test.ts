@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { describe, expect, it } from 'vitest'
 
 import { RegistryLoader } from '@cherrystudio/provider-registry/node'
@@ -9,6 +10,17 @@ import { formatApiHost } from '@shared/utils/api'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import {
+  createImageCustomParamsFetch,
+  extractImageCustomParameters,
+  mergeImageCustomCanonicalParams,
+  mergeImageCustomProviderOptions,
+  mergePassthroughImageCustomParams,
+  selectImageCustomBodyParams,
+  stripDisallowedGifBodyParams,
+  stripDisallowedGifCanonicalParams,
+  stripDisallowedGifProviderOptions
+} from '../../utils/imageCustomParameters'
 import { splitParamValues } from '../../utils/imageOptions'
 import { buildVendorProviderOptions } from '../custom/wire/buildImageRequest'
 import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../custom/wire/wireProfile'
@@ -195,3 +207,342 @@ it.each(['public-esm', 'public-cjs', 'internal-esm', 'internal-cjs'])(
     expect(result.images).toEqual(['QUJD'])
   }
 )
+
+describe('model customParameters wire payloads', () => {
+  it('merges customParameters into openai-compatible /v1/images/generations JSON body and respects explicit overrides', async () => {
+    const customProviderId = 'custom-openai'
+    const customParams = extractImageCustomParameters({
+      customParameters: [
+        { name: 'quality', type: 'string', value: 'low' },
+        { name: 'size', type: 'string', value: '1024x1024' },
+        { name: 'output_format', type: 'string', value: 'webp' }
+      ]
+    })
+
+    const run = async (paramValues: Record<string, unknown>) => {
+      const canonical = mergeImageCustomCanonicalParams(paramValues, customParams, {
+        registration: DEFAULT_DIFFUSION_REGISTRATION
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const baseOptions = buildVendorProviderOptions(
+        customProviderId,
+        canonical.params,
+        DEFAULT_DIFFUSION_REGISTRATION,
+        vendorBag
+      )
+      const bodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, new Set())
+      const providerOptions = mergePassthroughImageCustomParams(baseOptions, bodyParams, customProviderId)
+      const requests: Request[] = []
+      const fetch = createImageCustomParamsFetch(async (input, init) => {
+        requests.push(new Request(input, init))
+        return Response.json({ data: [{ b64_json: 'QUJD' }] })
+      }, bodyParams)
+      const provider = createOpenAICompatible({
+        name: customProviderId,
+        apiKey: 'local-test-key',
+        baseURL: 'https://relay.example.test/v1',
+        fetch
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'a cat',
+        n: structured.n ?? 1,
+        size: structured.size === 'auto' ? undefined : (structured.size as `${number}x${number}` | undefined),
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions
+      })
+      return await requests[0].json()
+    }
+
+    expect(await run({ size: 'auto' })).toMatchObject({
+      model: 'gpt-image-2.6-flare',
+      prompt: 'a cat',
+      n: 1,
+      size: '1024x1024',
+      quality: 'low',
+      output_format: 'webp'
+    })
+    expect(await run({ quality: 'high', size: '1536x1024' })).toMatchObject({
+      model: 'gpt-image-2.6-flare',
+      prompt: 'a cat',
+      n: 1,
+      size: '1536x1024',
+      quality: 'high',
+      output_format: 'webp'
+    })
+  })
+
+  it.each(['generate', 'edit'] as const)(
+    'forwards quality and non-allowlisted flat customParameters on official openai %s requests',
+    async (mode) => {
+      const customParams = extractImageCustomParameters({
+        customParameters: [
+          { name: 'quality', type: 'string', value: 'low' },
+          { name: 'user', type: 'string', value: 'ppt-team' },
+          { name: 'custom_flag', type: 'string', value: 'enabled' }
+        ]
+      })
+      const canonical = mergeImageCustomCanonicalParams({ size: 'auto' }, customParams, {
+        registration: WIRE_REGISTRY.openai
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const providerOptions = buildVendorProviderOptions('openai', canonical.params, WIRE_REGISTRY.openai, vendorBag)
+      const bodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, new Set())
+      const requests: Request[] = []
+      const fetch = createImageCustomParamsFetch(async (input, init) => {
+        requests.push(new Request(input, init))
+        return Response.json({ data: [{ b64_json: 'QUJD' }] })
+      }, bodyParams)
+      const provider = createOpenAI({
+        apiKey: 'local-test-key',
+        baseURL: 'https://api.openai.com/v1',
+        fetch
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'a tiny orange sun',
+        n: structured.n ?? 1,
+        size: structured.size === 'auto' ? undefined : (structured.size as `${number}x${number}` | undefined),
+        aspectRatio: undefined,
+        seed: undefined,
+        files: mode === 'edit' ? [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }] : undefined,
+        mask: undefined,
+        providerOptions
+      })
+      expect(requests).toHaveLength(1)
+      if (mode === 'generate') {
+        expect(await requests[0].json()).toEqual({
+          model: 'gpt-image-2.6-flare',
+          prompt: 'a tiny orange sun',
+          n: 1,
+          quality: 'low',
+          user: 'ppt-team',
+          custom_flag: 'enabled'
+        })
+      } else {
+        const form = await requests[0].formData()
+        expect(form.get('model')).toBe('gpt-image-2.6-flare')
+        expect(form.get('prompt')).toBe('a tiny orange sun')
+        expect(form.get('quality')).toBe('low')
+        expect(form.get('user')).toBe('ppt-team')
+        expect(form.get('custom_flag')).toBe('enabled')
+        expect(form.get('image')).toBeInstanceOf(File)
+      }
+    }
+  )
+
+  it.each(['generate', 'edit'] as const)(
+    'protects native and skeleton fields inside provider-scoped JSON on openai-compatible %s',
+    async (mode) => {
+      const customProviderId = 'custom-openai'
+      const customParams = extractImageCustomParameters({
+        customParameters: [
+          {
+            name: customProviderId,
+            type: 'json',
+            value: JSON.stringify({
+              n: 4,
+              size: '1024x1024',
+              model: 'hijack',
+              prompt: 'hijack',
+              image: 'hijack',
+              mask: 'hijack',
+              quality: 'low'
+            })
+          }
+        ]
+      })
+      const canonical = mergeImageCustomCanonicalParams({ numImages: 1, size: '1536x1024' }, customParams, {
+        registration: DEFAULT_DIFFUSION_REGISTRATION
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const baseOptions = buildVendorProviderOptions(
+        customProviderId,
+        canonical.params,
+        DEFAULT_DIFFUSION_REGISTRATION,
+        vendorBag
+      )
+      const mergedOptions = mergeImageCustomProviderOptions(baseOptions, customParams, {
+        providerId: customProviderId,
+        deliveryKey: customProviderId,
+        registration: DEFAULT_DIFFUSION_REGISTRATION,
+        params: canonical.params,
+        structured
+      })
+      const bodyParams = selectImageCustomBodyParams(customParams, canonical.handledKeys, mergedOptions.namespaceKeys)
+      const requests: Request[] = []
+      const fetch = createImageCustomParamsFetch(async (input, init) => {
+        requests.push(new Request(input, init))
+        return Response.json({ data: [{ b64_json: 'QUJD' }] })
+      }, bodyParams)
+      const provider = createOpenAICompatible({
+        name: customProviderId,
+        apiKey: 'local-test-key',
+        baseURL: 'https://relay.example.test/v1',
+        fetch
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'real prompt',
+        n: structured.n ?? 1,
+        size: structured.size as `${number}x${number}`,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: mode === 'edit' ? [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }] : undefined,
+        mask: undefined,
+        providerOptions: mergedOptions.providerOptions
+      })
+      expect(requests).toHaveLength(1)
+      if (mode === 'generate') {
+        expect(await requests[0].json()).toMatchObject({
+          model: 'gpt-image-2.6-flare',
+          prompt: 'real prompt',
+          n: 1,
+          size: '1536x1024',
+          quality: 'low'
+        })
+      } else {
+        const form = await requests[0].formData()
+        expect(form.get('model')).toBe('gpt-image-2.6-flare')
+        expect(form.get('prompt')).toBe('real prompt')
+        expect(form.get('n')).toBe('1')
+        expect(form.get('size')).toBe('1536x1024')
+        expect(form.get('quality')).toBe('low')
+        expect(form.get('image')).toBeInstanceOf(File)
+      }
+    }
+  )
+
+  it('sends one request for dall-e-3 and n=1 for gpt-image-2.5-flare after clearing fallback numImages', async () => {
+    const run = async (modelId: string) => {
+      const { structured } = splitParamValues({ numImages: undefined, quality: 'low' })
+      const requests: Request[] = []
+      const provider = createOpenAI({
+        apiKey: 'local-test-key',
+        baseURL: 'https://api.openai.com/v1',
+        fetch: async (input, init) => {
+          requests.push(new Request(input, init))
+          return Response.json({ data: [{ b64_json: 'QUJD' }] })
+        }
+      })
+      await provider.imageModel(modelId).doGenerate({
+        prompt: 'a tree',
+        n: structured.n ?? 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {}
+      })
+      return requests
+    }
+
+    const dalleRequests = await run('dall-e-3')
+    expect(dalleRequests).toHaveLength(1)
+
+    const flareRequests = await run('gpt-image-2.5-flare')
+    expect(flareRequests).toHaveLength(1)
+    expect(await flareRequests[0].json()).toMatchObject({ model: 'gpt-image-2.5-flare', n: 1 })
+  })
+
+  it('strips GIF defaults on official OpenAI edit requests without throwing AI_InvalidArgumentError', async () => {
+    const customParams = extractImageCustomParameters({
+      customParameters: [
+        { name: 'output_format', type: 'string', value: 'gif' },
+        {
+          name: 'openai',
+          type: 'json',
+          value: JSON.stringify({ outputFormat: 'gif', frameCount: 9, quality: 'low' })
+        }
+      ]
+    })
+    const canonical = mergeImageCustomCanonicalParams({}, customParams, { registration: WIRE_REGISTRY.openai })
+    const effectiveParams = stripDisallowedGifCanonicalParams(canonical.params, customParams, canonical.handledKeys)
+    const { structured, vendorBag } = splitParamValues(effectiveParams)
+    const baseOptions = buildVendorProviderOptions('openai', effectiveParams, WIRE_REGISTRY.openai, vendorBag)
+    const mergedOptions = mergeImageCustomProviderOptions(baseOptions, customParams, {
+      providerId: 'openai',
+      deliveryKey: 'openai',
+      registration: WIRE_REGISTRY.openai,
+      params: effectiveParams,
+      structured
+    })
+    const providerOptions = stripDisallowedGifProviderOptions(mergedOptions.providerOptions)
+    const bodyParams = stripDisallowedGifBodyParams(
+      selectImageCustomBodyParams(customParams, canonical.handledKeys, mergedOptions.namespaceKeys)
+    )
+    const requests: Request[] = []
+    const fetch = createImageCustomParamsFetch(async (input, init) => {
+      requests.push(new Request(input, init))
+      return Response.json({ data: [{ b64_json: 'QUJD' }] })
+    }, bodyParams)
+    const provider = createOpenAI({ apiKey: 'local-test-key', baseURL: 'https://api.openai.com/v1', fetch })
+    await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+      prompt: 'edit sun',
+      n: structured.n ?? 1,
+      size: undefined,
+      aspectRatio: undefined,
+      seed: undefined,
+      files: [{ type: 'file', mediaType: 'image/png', data: 'QUJD' }],
+      mask: undefined,
+      providerOptions
+    })
+    const form = await requests[0].formData()
+    expect(form.get('quality')).toBe('low')
+    expect(form.has('output_format')).toBe(false)
+    expect(form.has('frame_count')).toBe(false)
+    expect(form.has('frame_duration_ms')).toBe(false)
+  })
+
+  it('keeps forced GIF auto size while letting static auto size accept model defaults', async () => {
+    const customParams = extractImageCustomParameters({
+      customParameters: [
+        { name: 'size', type: 'string', value: '1024x1024' },
+        { name: 'openai', type: 'json', value: JSON.stringify({ size: '1024x1024' }) }
+      ]
+    })
+    const run = async (paramValues: Record<string, unknown>, lockAutoSize: boolean) => {
+      const canonical = mergeImageCustomCanonicalParams(paramValues, customParams, {
+        registration: WIRE_REGISTRY.openai,
+        lockAutoSize
+      })
+      const { structured, vendorBag } = splitParamValues(canonical.params)
+      const baseOptions = buildVendorProviderOptions('openai', canonical.params, WIRE_REGISTRY.openai, vendorBag)
+      const mergedOptions = mergeImageCustomProviderOptions(baseOptions, customParams, {
+        providerId: 'openai',
+        deliveryKey: 'openai',
+        registration: WIRE_REGISTRY.openai,
+        params: canonical.params,
+        structured,
+        lockAutoSize
+      })
+      const requests: Request[] = []
+      const provider = createOpenAI({
+        apiKey: 'local-test-key',
+        baseURL: 'https://api.openai.com/v1',
+        fetch: async (input, init) => {
+          requests.push(new Request(input, init))
+          return Response.json({ data: [{ b64_json: 'QUJD' }] })
+        }
+      })
+      await provider.imageModel('gpt-image-2.6-flare').doGenerate({
+        prompt: 'a bouncing sun',
+        n: structured.n ?? 1,
+        size: structured.size === 'auto' ? undefined : (structured.size as `${number}x${number}` | undefined),
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: mergedOptions.providerOptions
+      })
+      return await requests[0].json()
+    }
+
+    const gifBody = await run({ outputFormat: 'gif', frameCount: 4, frameDurationMs: 200, size: 'auto' }, true)
+    expect(gifBody).not.toHaveProperty('size')
+
+    const staticBody = await run({ size: 'auto' }, false)
+    expect(staticBody).toMatchObject({ size: '1024x1024' })
+  })
+})

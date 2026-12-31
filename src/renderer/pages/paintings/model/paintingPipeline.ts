@@ -15,6 +15,7 @@ const logger = loggerService.withContext('paintings/paintingPipeline')
 export interface PaintingDraftDefaults {
   providerId: string
   modelId?: string
+  params?: Record<string, unknown>
 }
 
 /**
@@ -23,14 +24,14 @@ export interface PaintingDraftDefaults {
  * `params: Record<string, unknown>` and gets populated by the form when the
  * user picks a model + edits controls.
  */
-export function createDefaultPainting({ providerId, modelId }: PaintingDraftDefaults): PaintingData {
+export function createDefaultPainting({ providerId, modelId, params }: PaintingDraftDefaults): PaintingData {
   return {
     id: uuid(),
     providerId,
     mode: 'generate',
     prompt: '',
     files: [],
-    params: {},
+    params: params ? { ...params } : {},
     ...(modelId && { model: modelId })
   }
 }

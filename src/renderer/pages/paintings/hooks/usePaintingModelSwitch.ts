@@ -9,6 +9,7 @@ import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { createDefaultPainting } from '../model/paintingPipeline'
 import type { PaintingData } from '../model/types/paintingData'
 import type { ModelOption } from '../model/types/paintingModel'
+import { readPersistedPaintingParams } from '../model/utils/persistedPaintingParams'
 import { computeModelFieldReset, resolvePaintingModeForModel } from '../utils/computeModelFieldReset'
 import { tabToImageGenerationMode } from '../utils/paintingProviderMode'
 
@@ -16,6 +17,7 @@ const logger = loggerService.withContext('paintings/usePaintingModelSwitch')
 
 interface UsePaintingModelSwitchInput {
   painting: PaintingData
+  sourceModelId?: string
   onPaintingChange: (updates: Partial<PaintingData>) => void
   ensureProviderCatalog: (providerId: string) => Promise<ModelOption[]>
 }
@@ -37,10 +39,12 @@ function resolveTargetModel(
 
 export function usePaintingModelSwitch({
   painting,
+  sourceModelId,
   onPaintingChange,
   ensureProviderCatalog
 }: UsePaintingModelSwitchInput) {
   const currentProviderId = painting.providerId
+  const effectiveModelId = sourceModelId ?? painting.model
   const { models } = useModels()
 
   return useCallback(
@@ -50,6 +54,8 @@ export function usePaintingModelSwitch({
 
       if (providerId === currentProviderId) {
         const mode = await resolvePaintingModeForModel({ providerId, modelId, mode: painting.mode })
+        const persistedParams = readPersistedPaintingParams(providerId, modelId)
+        const baseParams = persistedParams ?? painting.params ?? {}
         // Reset stale fields the old model wrote but the new one doesn't
         // accept — the form writes into `painting.params`, so the reset
         // patch lives there too. Form-hiding is driven by the new model's
@@ -57,13 +63,13 @@ export function usePaintingModelSwitch({
         // Returns `{}` when either model is unknown to the registry, so
         // custom-id paintings stay untouched.
         const resetPatch = await computeModelFieldReset({
-          oldProviderId: currentProviderId,
+          oldProviderId: persistedParams ? undefined : currentProviderId,
           newProviderId: currentProviderId,
-          oldModelId: painting.model,
+          oldModelId: persistedParams ? undefined : effectiveModelId,
           newModelId: modelId,
           mode: tabToImageGenerationMode(mode),
-          oldMode: tabToImageGenerationMode(painting.mode),
-          currentValues: painting.params ?? {}
+          oldMode: persistedParams ? undefined : tabToImageGenerationMode(painting.mode),
+          currentValues: baseParams
         })
         // Drop attached input images when the target model can't accept them:
         // the prompt-bar upload UI is gated on `isEditImageModel`, so a hidden
@@ -73,7 +79,7 @@ export function usePaintingModelSwitch({
         const nextModel = models.find((model) => model.providerId === currentProviderId && model.apiModelId === modelId)
         const keepInputFiles = nextModel ? isEditImageModel(nextModel) : false
         onPaintingChange({
-          params: { ...painting.params, ...resetPatch },
+          params: { ...baseParams, ...resetPatch },
           model: modelId,
           ...(mode !== painting.mode && { mode }),
           ...clearMask,
@@ -98,16 +104,18 @@ export function usePaintingModelSwitch({
       // params (diffed across both providers' registry blocks), keep the
       // current mode, and keep input files unless the target model
       // positively can't accept them.
-      if (painting.model !== undefined && painting.model === modelId) {
+      if (effectiveModelId !== undefined && effectiveModelId === modelId) {
         const mode = await resolvePaintingModeForModel({ providerId, modelId, mode: painting.mode })
+        const persistedParams = readPersistedPaintingParams(providerId, modelId)
+        const baseParams = persistedParams ?? painting.params ?? {}
         const resetPatch = await computeModelFieldReset({
-          oldProviderId: currentProviderId,
+          oldProviderId: persistedParams ? undefined : currentProviderId,
           newProviderId: providerId,
-          oldModelId: painting.model,
+          oldModelId: persistedParams ? undefined : effectiveModelId,
           newModelId: modelId,
           mode: tabToImageGenerationMode(mode),
-          oldMode: tabToImageGenerationMode(painting.mode),
-          currentValues: painting.params ?? {}
+          oldMode: persistedParams ? undefined : tabToImageGenerationMode(painting.mode),
+          currentValues: baseParams
         })
         const targetModel = resolveTargetModel(targetCatalog, models, providerId, modelId)
         // Unknown target model: preserve attachments rather than wipe them —
@@ -115,7 +123,7 @@ export function usePaintingModelSwitch({
         // source accepted. Only clear on positive non-edit evidence.
         const keepInputFiles = targetModel ? isEditImageModel(targetModel) : true
         onPaintingChange({
-          params: { ...painting.params, ...resetPatch },
+          params: { ...baseParams, ...resetPatch },
           providerId,
           model: modelId,
           ...(mode !== painting.mode && { mode }),
@@ -125,7 +133,21 @@ export function usePaintingModelSwitch({
         return
       }
 
-      const targetPainting = createDefaultPainting({ providerId })
+      const persistedParams = readPersistedPaintingParams(providerId, modelId)
+      const restoredParams = persistedParams
+        ? {
+            ...persistedParams,
+            ...(await computeModelFieldReset({
+              oldProviderId: undefined,
+              newProviderId: providerId,
+              oldModelId: undefined,
+              newModelId: modelId,
+              mode: 'generate',
+              currentValues: persistedParams
+            }))
+          }
+        : undefined
+      const targetPainting = createDefaultPainting({ providerId, ...(restoredParams && { params: restoredParams }) })
 
       onPaintingChange({
         ...targetPainting,
@@ -141,6 +163,6 @@ export function usePaintingModelSwitch({
         inputFiles: []
       })
     },
-    [currentProviderId, ensureProviderCatalog, models, onPaintingChange, painting]
+    [currentProviderId, effectiveModelId, ensureProviderCatalog, models, onPaintingChange, painting]
   )
 }

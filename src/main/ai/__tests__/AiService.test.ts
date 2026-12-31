@@ -3195,6 +3195,453 @@ describe('AiService', () => {
     expect(callOptions.providerOptions).not.toHaveProperty('openai-compatible')
   })
 
+  it('merges model customParameters as defaults into openai-compatible image requests while letting explicit params win', async () => {
+    const customProviderId = 'custom-openai-compat'
+    const service = createService()
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: customProviderId }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: `${customProviderId}::gpt-image-2.6-flare`,
+        providerId: customProviderId,
+        apiModelId: 'gpt-image-2.6-flare',
+        customParameters: [
+          { name: 'quality', type: 'string', value: 'low' },
+          { name: 'size', type: 'string', value: '1024x1024' },
+          { name: 'n', type: 'number', value: 2 },
+          { name: 'output_format', type: 'string', value: 'webp' },
+          { name: '__proto__', type: 'string', value: 'bad' },
+          { name: 'model', type: 'string', value: 'hijack' },
+          { name: 'prompt', type: 'string', value: 'hijack' }
+        ]
+      })
+    )
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'openai-compatible',
+        providerOptionsKey: customProviderId,
+        providerSettings: {},
+        modelId: 'gpt-image-2.6-flare'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: `${customProviderId}::gpt-image-2.6-flare`,
+      cleanupPolicy: 'manual',
+      prompt: 'a low cost preview',
+      paramValues: { size: 'auto' }
+    })
+
+    const defaultCall = mockGenerateImage.mock.calls[0]?.[2] as {
+      model: string
+      prompt: string
+      n: number
+      size?: string
+      providerOptions?: Record<string, Record<string, unknown>>
+    }
+    expect(defaultCall.model).toBe('gpt-image-2.6-flare')
+    expect(defaultCall.prompt).toBe('a low cost preview')
+    expect(defaultCall.n).toBe(2)
+    expect(defaultCall.size).toBe('1024x1024')
+    expect(defaultCall.providerOptions?.[customProviderId]).toEqual({
+      quality: 'low',
+      output_format: 'webp'
+    })
+
+    await service.generateImage({
+      uniqueModelId: `${customProviderId}::gpt-image-2.6-flare`,
+      cleanupPolicy: 'manual',
+      prompt: 'a final render',
+      paramValues: { quality: 'high', size: '1536x1024', numImages: 1 }
+    })
+
+    const explicitCall = mockGenerateImage.mock.calls[1]?.[2] as {
+      n: number
+      size?: string
+      providerOptions?: Record<string, Record<string, unknown>>
+    }
+    expect(explicitCall.n).toBe(1)
+    expect(explicitCall.size).toBe('1536x1024')
+    expect(explicitCall.providerOptions?.[customProviderId]).toEqual({
+      quality: 'high',
+      output_format: 'webp'
+    })
+  })
+
+  it('merges model customParameters into async job image transports', async () => {
+    const service = createService()
+    const uniqueModelId: `${string}::${string}` = 'ppio::doubao-seedream-5-5'
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'ppio', presetProviderId: 'ppio' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: uniqueModelId,
+        providerId: 'ppio',
+        apiModelId: 'doubao-seedream-5-5',
+        customParameters: [
+          { name: 'imageResolution', type: 'string', value: '2K' },
+          { name: 'outputFormat', type: 'string', value: 'png' }
+        ]
+      })
+    )
+    const enqueueTx = vi.fn().mockReturnValue({
+      id: 'custom-params-job',
+      finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+    })
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'JobManager') return { enqueueTx }
+      if (name === 'FileManager') return { createInternalEntry: vi.fn() }
+      if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+      return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+    })
+
+    await service.generateImage({
+      uniqueModelId,
+      cleanupPolicy: 'manual',
+      prompt: 'a fox',
+      paramValues: {}
+    })
+
+    expect(enqueueTx).toHaveBeenCalledTimes(1)
+    expect(enqueueTx.mock.calls[0]?.[2]).toMatchObject({
+      n: 1,
+      providerParams: expect.objectContaining({
+        imageResolution: '2K',
+        outputFormat: 'png'
+      })
+    })
+  })
+
+  it('protects native and skeleton fields in provider-scoped JSON for openai-compatible generate and edit', async () => {
+    const customProviderId = 'custom-openai-compat'
+    const service = createService()
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: customProviderId }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: `${customProviderId}::gpt-image-2.6-flare`,
+        providerId: customProviderId,
+        apiModelId: 'gpt-image-2.6-flare',
+        customParameters: [
+          {
+            name: customProviderId,
+            type: 'json',
+            value: JSON.stringify({
+              n: 4,
+              size: '1024x1024',
+              model: 'hijack',
+              prompt: 'hijack',
+              image: 'hijack',
+              mask: 'hijack',
+              quality: 'low'
+            })
+          }
+        ]
+      })
+    )
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'openai-compatible',
+        providerOptionsKey: customProviderId,
+        providerSettings: {},
+        modelId: 'gpt-image-2.6-flare'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    for (const inputImages of [undefined, ['data:image/png;base64,QUJD']]) {
+      await service.generateImage({
+        uniqueModelId: `${customProviderId}::gpt-image-2.6-flare`,
+        cleanupPolicy: 'manual',
+        prompt: 'real prompt',
+        inputImages,
+        paramValues: { numImages: 1, size: '1536x1024' }
+      })
+    }
+
+    for (const call of mockGenerateImage.mock.calls) {
+      const options = call[2] as {
+        model: string
+        n: number
+        size?: string
+        providerOptions?: Record<string, Record<string, unknown>>
+      }
+      expect(options.model).toBe('gpt-image-2.6-flare')
+      expect(options.n).toBe(1)
+      expect(options.size).toBe('1536x1024')
+      expect(options.providerOptions?.[customProviderId]).toEqual({ quality: 'low' })
+    }
+  })
+
+  it.each([
+    {
+      label: 'explicit size over default imageResolution',
+      customParameters: [{ name: 'imageResolution', type: 'string' as const, value: '2K' }],
+      paramValues: { size: '1024x1024' },
+      expectedSdk: { size: '1024x1024' },
+      expectedJobSize: '1024x1024',
+      unexpectedJobParam: 'imageResolution'
+    },
+    {
+      label: 'explicit imageResolution over default size',
+      customParameters: [{ name: 'size', type: 'string' as const, value: '1024x1024' }],
+      paramValues: { imageResolution: '2K' },
+      expectedSdk: { size: undefined },
+      expectedJobSize: undefined,
+      unexpectedJobParam: undefined
+    }
+  ])(
+    'resolves Seedream 5.5 logical size sources without conflict ($label)',
+    async ({ customParameters, paramValues, expectedSdk, expectedJobSize, unexpectedJobParam }) => {
+      for (const providerId of ['doubao', 'ppio']) {
+        mockGenerateImage.mockClear()
+        const service = createService()
+        const uniqueModelId: `${string}::${string}` = `${providerId}::doubao-seedream-5-5`
+        mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: providerId, presetProviderId: providerId }))
+        mockModelGetByKey.mockReturnValue(
+          makeModel({
+            id: uniqueModelId,
+            providerId,
+            apiModelId: 'doubao-seedream-5-5',
+            customParameters
+          })
+        )
+        vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+          sdkConfig: { providerId, providerSettings: {}, modelId: 'doubao-seedream-5-5' }
+        })
+        const enqueueTx = vi.fn().mockReturnValue({
+          id: 'seedream-size-job',
+          finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+        })
+        mockApplicationGet.mockImplementation((name: string) => {
+          if (name === 'JobManager') return { enqueueTx }
+          if (name === 'FileManager') return { createInternalEntry: vi.fn() }
+          if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+          return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+        })
+        mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+
+        await service.generateImage({
+          uniqueModelId,
+          cleanupPolicy: 'manual',
+          prompt: 'a fox',
+          paramValues
+        })
+
+        if (providerId === 'doubao') {
+          const call = mockGenerateImage.mock.calls[0]?.[2] as {
+            size?: string
+            providerOptions?: { bytedance?: Record<string, unknown> }
+          }
+          expect(call.size).toBe(expectedSdk.size)
+          if (paramValues.imageResolution) {
+            expect(call.providerOptions?.bytedance?.size).toBe('2K')
+          } else {
+            expect(call.providerOptions?.bytedance).not.toHaveProperty('size')
+          }
+        } else {
+          const payload = enqueueTx.mock.calls[0]?.[2] as { size?: string; providerParams: Record<string, unknown> }
+          expect(payload.size).toBe(expectedJobSize)
+          if (unexpectedJobParam) {
+            expect(payload.providerParams).not.toHaveProperty(unexpectedJobParam)
+          } else {
+            expect(payload.providerParams.imageResolution).toBe('2K')
+          }
+        }
+      }
+    }
+  )
+
+  it('keeps explicit DashScope qwen-image size over model-level imageResolution default', async () => {
+    const service = createService()
+    const uniqueModelId: `${string}::${string}` = 'dashscope::qwen-image'
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'dashscope', presetProviderId: 'dashscope' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: uniqueModelId,
+        providerId: 'dashscope',
+        apiModelId: 'qwen-image',
+        customParameters: [{ name: 'imageResolution', type: 'string', value: '2K' }]
+      })
+    )
+    const enqueueTx = vi.fn().mockReturnValue({
+      id: 'dashscope-size-job',
+      finished: Promise.resolve({ status: 'completed', output: { files: [] } })
+    })
+    mockApplicationGet.mockImplementation((name: string) => {
+      if (name === 'JobManager') return { enqueueTx }
+      if (name === 'FileManager') return { createInternalEntry: vi.fn() }
+      if (name === 'DbService') return { withWriteTx: (fn: (tx: unknown) => unknown) => fn({}) }
+      return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
+    })
+
+    await service.generateImage({
+      uniqueModelId,
+      cleanupPolicy: 'manual',
+      prompt: 'a fox',
+      paramValues: { size: '1664x928' }
+    })
+
+    const payload = enqueueTx.mock.calls[0]?.[2] as { size?: string; providerParams: Record<string, unknown> }
+    expect(payload.size).toBe('1664x928')
+    expect(payload.providerParams).not.toHaveProperty('imageResolution')
+  })
+
+  it('strips GIF customParameters on OpenAI edit requests and does not inject them via fetch', async () => {
+    const service = createService()
+    const innerFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data: [{ b64_json: 'QUJD' }] }))
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'openai', presetProviderId: 'openai' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: 'openai::gpt-image-2.6-flare',
+        providerId: 'openai',
+        apiModelId: 'gpt-image-2.6-flare',
+        customParameters: [
+          { name: 'output_format', type: 'string', value: 'gif' },
+          {
+            name: 'openai',
+            type: 'json',
+            value: JSON.stringify({ outputFormat: 'gif', frameCount: 9, quality: 'low' })
+          }
+        ]
+      })
+    )
+    const sdkSettings: { fetch?: typeof globalThis.fetch } = { fetch: innerFetch }
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'openai',
+        providerSettings: sdkSettings,
+        modelId: 'gpt-image-2.6-flare'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: 'openai::gpt-image-2.6-flare',
+      cleanupPolicy: 'manual',
+      prompt: 'edit sun',
+      inputImages: ['data:image/png;base64,QUJD'],
+      paramValues: {}
+    })
+
+    const call = mockGenerateImage.mock.calls[0]?.[2] as { providerOptions?: { openai?: Record<string, unknown> } }
+    expect(call.providerOptions?.openai).toEqual({ quality: 'low' })
+    const form = new FormData()
+    form.append('model', 'gpt-image-2.6-flare')
+    form.append('prompt', 'edit sun')
+    await sdkSettings.fetch?.('https://api.openai.com/v1/images/edits', { method: 'POST', body: form })
+    const sent = innerFetch.mock.calls[0]?.[1]?.body as FormData
+    expect(sent.has('output_format')).toBe(false)
+    expect(sent.has('frame_count')).toBe(false)
+  })
+
+  it('locks forced GIF auto size against model size defaults while keeping static auto size overridable', async () => {
+    const service = createService()
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'openai', presetProviderId: 'openai' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: 'openai::gpt-image-2.6-flare',
+        providerId: 'openai',
+        apiModelId: 'gpt-image-2.6-flare',
+        customParameters: [
+          { name: 'size', type: 'string', value: '1024x1024' },
+          { name: 'openai', type: 'json', value: JSON.stringify({ size: '1024x1024' }) }
+        ]
+      })
+    )
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai', providerSettings: {}, modelId: 'gpt-image-2.6-flare' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: 'openai::gpt-image-2.6-flare',
+      cleanupPolicy: 'manual',
+      prompt: 'animated sun',
+      paramValues: { outputFormat: 'gif', frameCount: 4, frameDurationMs: 200, size: 'auto' }
+    })
+    const gifCall = mockGenerateImage.mock.calls[0]?.[2] as {
+      size?: string
+      providerOptions?: { openai?: Record<string, unknown> }
+    }
+    expect(gifCall.size).toBeUndefined()
+    expect(gifCall.providerOptions?.openai).not.toHaveProperty('size')
+
+    await service.generateImage({
+      uniqueModelId: 'openai::gpt-image-2.6-flare',
+      cleanupPolicy: 'manual',
+      prompt: 'static sun',
+      paramValues: { size: 'auto' }
+    })
+    const staticCall = mockGenerateImage.mock.calls[1]?.[2] as { size?: string }
+    expect(staticCall.size).toBe('1024x1024')
+  })
+
+  it('strips Seedream 5.5 blocked customParameters from providerOptions and wrapped fetch', async () => {
+    const service = createService()
+    const innerFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ data: [{ b64_json: 'QUJD' }] }))
+    mockProviderGetByProviderId.mockReturnValue(makeProvider({ id: 'doubao', presetProviderId: 'doubao' }))
+    mockModelGetByKey.mockReturnValue(
+      makeModel({
+        id: 'doubao::doubao-seedream-5-5',
+        providerId: 'doubao',
+        apiModelId: 'doubao-seedream-5-5',
+        customParameters: [
+          { name: 'stream', type: 'boolean', value: true },
+          { name: 'tools', type: 'json', value: JSON.stringify([{ type: 'web_search' }]) },
+          { name: 'sequential_image_generation', type: 'string', value: 'auto' },
+          {
+            name: 'bytedance',
+            type: 'json',
+            value: JSON.stringify({ stream: true, tools: [{ type: 'web_search' }], maxImages: 4, n: 4 })
+          }
+        ]
+      })
+    )
+    const sdkSettings: { fetch?: typeof globalThis.fetch } = { fetch: innerFetch }
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: { providerId: 'doubao', providerSettings: sdkSettings, modelId: 'doubao-seedream-5-5' }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [{ base64: 'abc123', mediaType: 'image/png' }] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    await service.generateImage({
+      uniqueModelId: 'doubao::doubao-seedream-5-5',
+      cleanupPolicy: 'manual',
+      prompt: 'a fox',
+      paramValues: {}
+    })
+
+    const call = mockGenerateImage.mock.calls[0]?.[2] as {
+      providerOptions?: { bytedance?: Record<string, unknown> }
+    }
+    for (const forbidden of ['stream', 'tools', 'sequential_image_generation', 'maxImages', 'n']) {
+      expect(call.providerOptions?.bytedance).not.toHaveProperty(forbidden)
+    }
+    await sdkSettings.fetch?.('https://ark.cn-beijing.volces.com/api/v3/images/generations', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'doubao-seedream-5-5', prompt: 'a fox' })
+    })
+    if (innerFetch.mock.calls.length > 0) {
+      const sent = JSON.parse(String(innerFetch.mock.calls[0]?.[1]?.body))
+      expect(sent).not.toHaveProperty('stream')
+      expect(sent).not.toHaveProperty('tools')
+      expect(sent).not.toHaveProperty('sequential_image_generation')
+    }
+  })
+
   describe('Seedream 5.5 request gate', () => {
     const target = 'doubao-seedream-5-5'
     const polluted = {

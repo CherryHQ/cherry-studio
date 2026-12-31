@@ -1,5 +1,14 @@
 export const SEEDREAM_5X_TARGET_IDS: ReadonlySet<string> = new Set(['doubao-seedream-5-5'])
 
+export const SEEDREAM_5X_FORBIDDEN_KEYS: readonly string[] = [
+  'numImages',
+  'sequentialImageGeneration',
+  'maxImages',
+  'webSearch',
+  'stream',
+  'tools'
+]
+
 export function isSeedream5xTargetModel(modelId: string): boolean {
   return SEEDREAM_5X_TARGET_IDS.has(modelId)
 }
@@ -46,8 +55,7 @@ export function validateSeedreamImageParams(params: Readonly<Record<string, unkn
 
 export function sanitizeSeedreamImageParams(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const result = { ...params }
-  for (const key of ['numImages', 'sequentialImageGeneration', 'maxImages', 'webSearch', 'stream', 'tools'])
-    delete result[key]
+  for (const key of SEEDREAM_5X_FORBIDDEN_KEYS) delete result[key]
   if (validateSeedreamImageParams(result) === 'size') return result
   const { customSize_width: width, customSize_height: height } = result
   if (dimensions(width, height)) {
