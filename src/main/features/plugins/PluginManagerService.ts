@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { nativeEntries } from '@cherrystudio/agent-plugin-format/extension'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
@@ -58,7 +59,6 @@ import {
   type PackageDigest
 } from './package/containment'
 import { deniedAccess } from './package/official/access'
-import { nativeEntries } from './package/official/contracts'
 import { readOfficialDisplay } from './package/official/installed'
 import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
 import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
@@ -732,11 +732,7 @@ export class PluginManagerService extends BaseService {
       else delete grants[pluginId]
       await preferences.set('plugin.official.denied_access', grants)
       this.installer?.discard((p) => p.release.pluginId === pluginId)
-      try {
-        if (key === 'ui.worker') await this.activation?.revalidate(row)
-      } finally {
-        this.broadcastOfficial(pluginId)
-      }
+      this.broadcastOfficial(pluginId)
     })
   }
 

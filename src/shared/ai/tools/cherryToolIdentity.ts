@@ -185,10 +185,40 @@ export function buildRawMcpToolName(serverName: string, toolName: string): strin
   return `mcp__${serverName}__${toolName}`
 }
 
-/** Map a legacy built-in MCP wire name (raw, Pi underscore, or camelCase) to its canonical domain wire name. */
+const GATEWAY_TOOL_PATTERN = /^mcp__cherry_studio(?:_[a-f0-9]+)?__([a-z0-9_-]+)__(.+)$/i
+const GATEWAY_DOT_TOOL_PATTERN = /^mcp_cherry_studio(?:_[a-f0-9]+)?\.([a-z0-9_-]+)__(.+)$/i
+const GATEWAY_COLON_TOOL_PATTERN = /^cherry_studio(?:_[a-f0-9]+)?:([a-z0-9_-]+)__(.+)$/i
+const GATEWAY_DOMAIN_OVERRIDES = new Map<string, string>([
+  ['skills', 'skills'],
+  ['redaction', CHERRY_MCP_SERVER.APP]
+])
+
+/**
+ * Unwrap a single-entry Session MCP Gateway wire name (`mcp__cherry_studio__<domain>__<tool>`,
+ * including ACP unique-session suffixes `cherry_studio_<hex>`, dot, and colon variants) back to
+ * its canonical built-in MCP name (`mcp__<canonical-domain>__<tool>`).
+ */
+export function unwrapCherryGatewayToolName(rawName: string): string {
+  const match =
+    GATEWAY_TOOL_PATTERN.exec(rawName) ??
+    GATEWAY_DOT_TOOL_PATTERN.exec(rawName) ??
+    GATEWAY_COLON_TOOL_PATTERN.exec(rawName)
+  if (!match) return rawName
+  const [, rawDomain, tool] = match
+  if (!rawDomain || !tool) return rawName
+  const lowerDomain = rawDomain.toLowerCase()
+  const activeDomain = ACTIVE_CHERRY_SERVER_ID_ALIASES.get(lowerDomain)
+  if (activeDomain) return buildRawMcpToolName(activeDomain, tool)
+  const overrideDomain = GATEWAY_DOMAIN_OVERRIDES.get(lowerDomain)
+  if (overrideDomain) return buildRawMcpToolName(overrideDomain, tool)
+  return rawName
+}
+
+/** Map a legacy built-in MCP wire name (raw, Pi underscore, gateway, or camelCase) to its canonical domain wire name. */
 export function canonicalizeCherryMcpToolName(rawName: string): string {
-  const parts = parseFunctionCallToolName(rawName)
-  if (!parts) return rawName
+  const unwrapped = unwrapCherryGatewayToolName(rawName)
+  const parts = parseFunctionCallToolName(unwrapped)
+  if (!parts) return unwrapped
   const knownServer = KNOWN_CHERRY_SERVER_ID_ALIASES.get(parts.serverPart)
   const target = knownServer
     ? CANONICAL_TARGET_BY_LEGACY_KEY.get(`${knownServer}/${parts.toolPart}`)
@@ -200,7 +230,7 @@ export function canonicalizeCherryMcpToolName(rawName: string): string {
   if (activeServer && parts.serverPart === activeServer.replaceAll('-', '_')) {
     return buildRawMcpToolName(activeServer, parts.toolPart)
   }
-  return rawName
+  return unwrapped
 }
 
 // Only the Agent switch groups knowledge reads. Plugin tool switches remain independent.
@@ -211,13 +241,16 @@ export function isAgentMcpToolDisabled(
   disabled: ReadonlySet<string> | readonly string[],
   serverKey?: string
 ) {
-  if (!rawName.startsWith('mcp__') || !('has' in disabled ? disabled.size : disabled.length)) return false
+  if (!('has' in disabled ? disabled.size : disabled.length)) return false
   const has = (name: string) => ('has' in disabled ? disabled.has(name) : disabled.includes(name))
+  const unwrapped = serverKey ? rawName : unwrapCherryGatewayToolName(rawName)
+  if (!unwrapped.startsWith('mcp__')) return false
   if (has(rawName) || has('mcp__*')) return true
+  if (unwrapped !== rawName && has(unwrapped)) return true
   // External tool names may themselves contain '__'. Prefer the server bound by the adapter.
   const parts = serverKey
-    ? { serverPart: serverKey, toolPart: rawName.slice(buildRawMcpToolName(serverKey, '').length) }
-    : parseFunctionCallToolName(rawName)
+    ? { serverPart: serverKey, toolPart: unwrapped.slice(buildRawMcpToolName(serverKey, '').length) }
+    : parseFunctionCallToolName(unwrapped)
   if (!parts) return false
   const { serverPart: server, toolPart: tool } = parts
   const blocked = (id: string) => has('mcp__' + id) || has('mcp__' + id + '__*')
@@ -256,9 +289,11 @@ export function isAgentMcpToolDisabled(
   )
 }
 
-/** Strip Cherry built-in MCP (active or legacy) / `builtin_` prefixes so built-in tools match across runtimes. */
+/** Strip Cherry built-in MCP (active, legacy, or gateway) / `builtin_` prefixes so built-in tools match across runtimes. */
 export function stripCherryBuiltinPrefixes(toolName: string): string {
-  return toolName.replace(KNOWN_PREFIX_PATTERN, '').replace(/^builtin_/, '')
+  return unwrapCherryGatewayToolName(toolName)
+    .replace(KNOWN_PREFIX_PATTERN, '')
+    .replace(/^builtin_/, '')
 }
 
 /** Canonical `customType` discriminators emitted by `projectBuiltinToolCall` for Cherry-specific tools. */
@@ -293,8 +328,9 @@ export function getAutomationReplToolKind(
   serverId?: string,
   mcpToolName?: string
 ): 'execute' | 'reset' | undefined {
-  if (AUTOMATION_EXECUTE_NAMES.has(wireName)) return 'execute'
-  if (AUTOMATION_RESET_NAMES.has(wireName)) return 'reset'
+  const unwrapped = unwrapCherryGatewayToolName(wireName)
+  if (AUTOMATION_EXECUTE_NAMES.has(unwrapped)) return 'execute'
+  if (AUTOMATION_RESET_NAMES.has(unwrapped)) return 'reset'
   if (mcpToolName) {
     if (AUTOMATION_EXECUTE_NAMES.has(mcpToolName)) return 'execute'
     if (AUTOMATION_RESET_NAMES.has(mcpToolName)) return 'reset'

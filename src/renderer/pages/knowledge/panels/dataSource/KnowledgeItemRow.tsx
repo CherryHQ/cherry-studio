@@ -164,7 +164,7 @@ const KnowledgeItemStatusBadge = ({
       <NormalTooltip
         content={
           <ScrollArea
-            className="max-h-(--radix-tooltip-content-available-height) [--scrollbar-thumb:var(--scrollbar-thumb-dark)] [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)]"
+            className="max-h-(--radix-tooltip-content-available-height) [--scrollbar-thumb-hover:var(--scrollbar-thumb-dark-hover)] [--scrollbar-thumb:var(--scrollbar-thumb-dark)] dark:[--scrollbar-thumb-hover:var(--scrollbar-thumb-light-hover)] dark:[--scrollbar-thumb:var(--scrollbar-thumb-light)]"
             type="auto"
             viewportProps={{ className: 'overscroll-contain' }}
             contentProps={{ className: 'rounded-md px-3 py-1.5' }}

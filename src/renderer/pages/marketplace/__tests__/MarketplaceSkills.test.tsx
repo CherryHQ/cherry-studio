@@ -341,7 +341,8 @@ it('shows plugin-specific uninstall confirmation mentioning MCP servers and priv
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('Uninstall Corp MCP Suite?')).toBeVisible()
   expect(within(dialog).getByText(/bundled skills, MCP servers, and private plugin data/i)).toBeVisible()
-  expect(within(dialog).getByText('corp-mcp-pkg')).toBeVisible()
+  expect(within(dialog).getByText('Corp MCP Suite')).toBeVisible()
+  expect(dialog).not.toHaveTextContent('corp-mcp-pkg')
   expect(within(dialog).getByText('corp-db')).toBeVisible()
 
   await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
@@ -450,9 +451,10 @@ it.each([false, true])('uninstalls shared packages with cleanup failure=%s', asy
 
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('Uninstall Plugin Alpha, Plugin Beta?')).toBeVisible()
-  expect(within(dialog).getByText('plugin-alpha')).toBeVisible()
+  expect(within(dialog).getByText('Plugin Alpha')).toBeVisible()
   expect(within(dialog).getByText('alpha-mcp')).toBeVisible()
-  expect(within(dialog).getByText('plugin-beta')).toBeVisible()
+  expect(within(dialog).getByText('Plugin Beta')).toBeVisible()
+  expect(dialog).not.toHaveTextContent(/plugin-alpha|plugin-beta/)
   expect(within(dialog).getByText('beta-mcp')).toBeVisible()
 
   await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }))

@@ -11,11 +11,12 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import type { MouseEvent, ReactNode } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, AvatarImage, Button, Tooltip } from '@cherrystudio/ui'
 
 import type { PullRequestCheck } from '../server/rpcContract'
+import { useGitHubPage } from './pageApi'
 
 /** GitHub's merged / completed purple: a status color the design system has no semantic role for. */
 export const MERGED_TEXT_CLASS = 'text-violet-600 dark:text-violet-400'
@@ -214,9 +215,21 @@ export function GitHubLabelBadge({
   )
 }
 
-/**
- * GitHub user avatar with deterministic semantic color initial fallback.
- */
+function GitHubAvatarImage({ login, url }: { login: string; url: string }) {
+  const { avatar } = useGitHubPage()
+  const [image, setImage] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    void avatar(url).then((value) => {
+      if (current) setImage(value)
+    })
+    return () => {
+      current = false
+    }
+  }, [avatar, url])
+  return image ? <AvatarImage src={image} alt={login} className="object-cover" /> : null
+}
+
 export function SmallAvatar({
   login,
   avatarUrl,
@@ -226,19 +239,6 @@ export function SmallAvatar({
   readonly avatarUrl: string | null
   readonly size?: number
 }) {
-  if (avatarUrl) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={login}
-        width={size}
-        height={size}
-        className="shrink-0 rounded-full object-cover ring-1 ring-border-subtle"
-        style={{ width: size, height: size }}
-      />
-    )
-  }
-
   let hash = 0
   for (let i = 0; i < login.length; i += 1) {
     hash = (hash + login.charCodeAt(i)) % AVATAR_TONES.length
@@ -246,12 +246,12 @@ export function SmallAvatar({
   const toneCls = AVATAR_TONES[hash] ?? AVATAR_TONES[0]
 
   return (
-    <span
-      aria-label={login}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border text-[9px] font-semibold uppercase ${toneCls}`}
-      style={{ width: size, height: size }}>
-      {login.slice(0, 1)}
-    </span>
+    <Avatar className="ring-1 ring-border-subtle" style={{ width: size, height: size }}>
+      {avatarUrl && <GitHubAvatarImage key={avatarUrl} login={login} url={avatarUrl} />}
+      <AvatarFallback aria-label={login} className={`border text-[9px] font-semibold uppercase ${toneCls}`}>
+        {login.slice(0, 1)}
+      </AvatarFallback>
+    </Avatar>
   )
 }
 

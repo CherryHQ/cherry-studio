@@ -108,7 +108,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   onTextChangeRef.current = props.onTextChange
 
   const fallbackVoiceAdapterRef = useRef<
-    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange'> | undefined
+    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange' | 'setDictationPreview'> | undefined
   >(undefined)
   if (!fallbackVoiceAdapterRef.current) {
     fallbackVoiceAdapterRef.current = {
@@ -158,7 +158,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       owner: window,
       captureReplaceRange: () => voiceInputAdapterRef.current.captureReplaceRange?.() ?? null,
       replaceRange: (range, text) =>
-        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
+        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false),
+      setPreview: (preview) =>
+        // Empty text is a revoked transcript: like null, it only removes what is already shown.
+        (!preview?.text || editableRef.current !== false) &&
+        (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])
 

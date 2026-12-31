@@ -326,7 +326,7 @@ describe('SlackAdapter', () => {
     })
   })
 
-  it('strips bot mentions from incoming text', async () => {
+  it.each(['Hello agent', '<@U02OWNER1>', '<@U02OWNER1> /new'])('keeps %s after the bot mention', async (text) => {
     const adapter = await connectAdapter()
     const messageSpy = vi.fn()
     adapter.on('message', messageSpy)
@@ -334,11 +334,11 @@ describe('SlackAdapter', () => {
     simulateMessageEvent({
       channel: 'C0ALLOWED',
       user: USER1_ID,
-      text: `<@${BOT_USER_ID}> Hello agent`
+      text: `<@${BOT_USER_ID}> ${text}`
     })
 
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
-    expect(messageSpy).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hello agent' }))
+    expect(messageSpy).toHaveBeenCalledWith(expect.objectContaining({ text }))
   })
 
   it('ignores messages with subtypes (edits, deletes, etc.)', async () => {

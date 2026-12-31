@@ -5,6 +5,7 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 import type { PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -15,7 +16,6 @@ import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { applyPluginMcpProjectionTx } from '../../projection/mcpProjector'
 import { officialRoot, packagePath, readPayload } from './installed'
-import { readOfficialJson } from './manifest'
 import type { OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
 
 const logger = loggerService.withContext('OfficialActivation')
@@ -35,7 +35,6 @@ export interface PreparedOfficialPlugin {
   readonly mcpKeys: readonly string[]
   /** An unknown resource owner cannot participate in a live replacement. */
   switchState?(): 'live' | 'busy' | 'restart'
-  setWorkerApproval?(expiresAt: number): boolean
   /** Revoke calls before awaiting the drain. Disposal must be retryable. */
   dispose(): Promise<void>
 }
@@ -143,8 +142,8 @@ export class OfficialActivation {
     if (
       previous.digest !== row.digest ||
       !previous.tracked ||
-      !this.client.approves(id, row.version, row.digest, 'live') ||
-      !this.client.approves(id, version, digest, 'live')
+      !this.client.approvesLive(id, row.version, row.digest) ||
+      !this.client.approvesLive(id, version, digest)
     )
       return 'restart'
     const running = this.live.get(id)
@@ -152,14 +151,10 @@ export class OfficialActivation {
   }
 
   async revalidate(row: InstalledPlugin) {
-    const running = this.live.get(row.id)
-    if (!running) return false
+    if (!this.live.has(row.id)) return false
     try {
-      return await this.inspect(
-        row,
-        undefined,
-        (pkg) => running.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0) ?? false
-      )
+      await this.inspect(row, undefined, () => {})
+      return false
     } catch {
       await this.disable(row.id)
       this.faulted.add(row.id)
@@ -241,9 +236,8 @@ export class OfficialActivation {
       const serverIds = new Map<string, string>()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) => {
-        if (change && previous && (!pkg.approval?.live || !this.client.approves(id, row.version, row.digest, 'live')))
+        if (change && previous && (!pkg.approval?.live || !this.client.approvesLive(id, row.version, row.digest)))
           throw new Error('Live replacement approval changed')
-        prepared?.setWorkerApproval?.(pkg.approval?.worker ? pkg.archive.expiresAt * 1000 : 0)
         return application.get('DbService').withWriteTx((tx) => {
           this.client.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)

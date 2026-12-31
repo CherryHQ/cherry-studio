@@ -50,7 +50,9 @@ function describeDefinition(
   const voiceCapabilities =
     'speechOperations' in definition
       ? { speech: definition.speechOperations.map(({ input, output }) => ({ input, output })) }
-      : { transcription: definition.transcriptionOperations.map(({ input, output }) => ({ input, output })) }
+      : {
+          transcription: definition.transcriptionOperations(environment).map(({ input, output }) => ({ input, output }))
+        }
   return { ...definition.describe(environment), voiceCapabilities }
 }
 
@@ -139,7 +141,7 @@ export function getSpeechOperations(modelId: LocalSpeechModelId) {
 export function getTranscriptionOperations(modelId: LocalTranscriptionModelId) {
   const definition = transcriptionDefinition(modelId)
   requireSupport(definition)
-  return definition.transcriptionOperations
+  return definition.transcriptionOperations(getVoiceEnvironment())
 }
 
 export async function getLocalVoiceStatus(
@@ -221,10 +223,12 @@ export async function resolveTranscriptionConfiguration(
       const status = await transcriptionDefinition(modelId).status(plan.options, signal)
       const selection = {
         capabilities: {
-          transcription: transcriptionDefinition(modelId).transcriptionOperations.map(({ input, output }) => ({
-            input,
-            output
-          }))
+          transcription: transcriptionDefinition(modelId)
+            .transcriptionOperations(environment)
+            .map(({ input, output }) => ({
+              input,
+              output
+            }))
         },
         modelId,
         language: plan.options.language

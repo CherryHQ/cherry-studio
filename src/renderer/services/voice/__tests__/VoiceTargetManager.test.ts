@@ -165,4 +165,75 @@ describe('VoiceTargetManager exact binding', () => {
     expect(manager.insertIntoCurrent('text', 'user_recovery')).toBe('unavailable')
     expect(replaceRange).not.toHaveBeenCalled()
   })
+
+  it('shows a transcript preview only on the binding that started dictation', () => {
+    const manager = new VoiceTargetManager()
+    const targetOwner = owner()
+    const setPreview = vi.fn(() => true)
+    const registration = {
+      targetId: 'composer',
+      owner: targetOwner,
+      sourceEntityId: 'topic-a',
+      captureReplaceRange: () => ({ from: 0, to: 0 }),
+      replaceRange: () => true,
+      setPreview
+    }
+    manager.bind(registration)
+    manager.markCurrent('composer')
+    const binding = manager.captureCurrent()!
+
+    expect(manager.preview(binding, { text: '你好', provisionalStart: 1 })).toBe('shown')
+    expect(setPreview).toHaveBeenLastCalledWith({ text: '你好', provisionalStart: 1 })
+
+    const reboundPreview = vi.fn(() => true)
+    manager.bind({ ...registration, sourceEntityId: 'topic-b', setPreview: reboundPreview })
+    expect(setPreview).toHaveBeenLastCalledWith(null)
+
+    expect(manager.preview(binding, { text: '你好世界', provisionalStart: 2 })).toBe('unavailable')
+    expect(reboundPreview).not.toHaveBeenCalled()
+  })
+
+  it('clears a shown preview when its target unmounts', () => {
+    const manager = new VoiceTargetManager()
+    const setPreview = vi.fn(() => true)
+    const cleanup = manager.bind({
+      targetId: 'composer',
+      owner: owner(),
+      sourceEntityId: 'topic-a',
+      captureReplaceRange: () => ({ from: 0, to: 0 }),
+      replaceRange: () => true,
+      setPreview
+    })
+
+    cleanup()
+
+    expect(setPreview).toHaveBeenCalledExactlyOnceWith(null)
+  })
+
+  it('reports a preview as unavailable when the target cannot or will not display it', () => {
+    const manager = new VoiceTargetManager()
+    const plain = {
+      targetId: 'textarea',
+      owner: owner(),
+      sourceEntityId: 'translate',
+      captureReplaceRange: () => ({ from: 0, to: 0 }),
+      replaceRange: () => true
+    }
+    manager.bind(plain)
+    manager.markCurrent('textarea')
+    expect(manager.preview(manager.captureCurrent()!, { text: 'hi', provisionalStart: 0 })).toBe('unavailable')
+
+    manager.bind({ ...plain, setPreview: () => false })
+    manager.markCurrent('textarea')
+    expect(manager.preview(manager.captureCurrent()!, { text: 'hi', provisionalStart: 0 })).toBe('unavailable')
+
+    manager.bind({
+      ...plain,
+      setPreview: () => {
+        throw new Error('editor destroyed')
+      }
+    })
+    manager.markCurrent('textarea')
+    expect(manager.preview(manager.captureCurrent()!, { text: 'hi', provisionalStart: 0 })).toBe('unavailable')
+  })
 })

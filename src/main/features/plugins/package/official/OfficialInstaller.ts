@@ -15,7 +15,7 @@ import type {
 } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
-import { deniedAccess } from './access'
+import { deniedAccess, officialHostAccess } from './access'
 import type { Release } from './contracts'
 import { readOfficialDisplay, readPayload, writePayload } from './installed'
 import { type OfficialActivation, readPending, writePending } from './OfficialActivation'
@@ -124,7 +124,7 @@ export class OfficialInstaller {
     if (this.previews.size >= 4) throw new Error('Too many outstanding official previews')
     const previewId = randomUUID()
     const { archive, release, bytes } = pkg
-    const hostAccess = [...archive.manifest.extension.hostAccess]
+    const hostAccess = officialHostAccess(archive.manifest.extension.hostAccess)
     const update: OfficialPluginPreview['update'] = base && {
       base,
       added: hostAccess.filter((key) => !previous.includes(key)),
@@ -144,6 +144,7 @@ export class OfficialInstaller {
     return {
       previewId,
       pluginId,
+      displayName: archive.manifest.displayName,
       version,
       digest: archive.digest,
       capabilityDigest: release.capabilityDigest,
