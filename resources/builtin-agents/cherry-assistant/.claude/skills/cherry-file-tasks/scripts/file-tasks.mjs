@@ -68,6 +68,7 @@ const TEXT = {
         `中途停下了：完成了 ${done} 个文件，还有 ${left} 个没有动。没有删除或覆盖任何文件。原因：${why}。`,
       status: (files, moved, restored, waiting) =>
         `这份计划一共 ${files} 个文件：已完成 ${moved} 个，已放回 ${restored} 个，还没处理 ${waiting} 个。`,
+      unclear: (count) => `有 ${count} 个文件没法核对，因为子文件夹打不开。`,
       moved: '已经完成的文件',
       movedHeader: ['原来的名字', '现在的位置'],
       left: (count) => `没有动的文件（${count} 个）`,
@@ -87,6 +88,7 @@ const TEXT = {
         read_only_volume: '这个磁盘不能写入',
         path_too_long: '路径太长',
         folder_name_taken: '子文件夹的名字已被占用',
+        folder_replaced: '原来的子文件夹被换掉了',
         unsupported_volume: '这个磁盘不支持安全地移动文件',
         unexpected: '出现了意外的问题'
       }
@@ -136,6 +138,7 @@ const TEXT = {
         `This stopped halfway. Files done: ${done}. Files left alone: ${left}. Nothing was deleted or overwritten. Reason: ${why}.`,
       status: (files, moved, restored, waiting) =>
         `Files in this plan: ${files}. Done: ${moved}. Put back: ${restored}. Not done yet: ${waiting}.`,
+      unclear: (count) => `Files that could not be checked, because their subfolder does not open: ${count}.`,
       moved: 'Files done so far',
       movedHeader: ['Old name', 'Current place'],
       left: (count) => `Files left alone (${count})`,
@@ -155,6 +158,7 @@ const TEXT = {
         read_only_volume: 'this disk cannot be written to',
         path_too_long: 'the path is too long',
         folder_name_taken: 'the name of a subfolder is taken',
+        folder_replaced: 'the subfolder was replaced',
         unsupported_volume: 'this disk does not support moving files safely',
         unexpected: 'something unexpected went wrong'
       }
@@ -201,7 +205,15 @@ const ERROR_CODES = {
   ENOSYS: 'unsupported_volume'
 }
 /** These concern one file, so the run goes on without it. Any other failure stops the run. */
-const SKIPPABLE = new Set(['no_permission', 'in_use', 'name_taken', 'missing', 'changed', 'still_downloading'])
+const SKIPPABLE = new Set([
+  'no_permission',
+  'in_use',
+  'name_taken',
+  'missing',
+  'changed',
+  'still_downloading',
+  'folder_replaced'
+])
 
 const codeOf = (error) => (error instanceof Stop ? error.code : (ERROR_CODES[error?.code] ?? 'unexpected'))
 
@@ -350,6 +362,18 @@ const identity = (stat) => `${stat.size}:${stat.mtimeNs}:${stat.ino}`
 /** A file that takes up no disk space is stored in the cloud. Opening it could download it. */
 const isCloudOnly = (stat) => stat.size > 4096n && stat.blocks === 0n
 const isFileWith = (stat, id) => stat !== null && stat.isFile() && identity(stat) === id
+/** Tells a folder from another one that has its name later. Contents do not matter. */
+const folderIdentity = (stat) => `${stat.ino}:${stat.birthtimeNs}`
+
+/** Whether `matches` holds for what is at `file`, or `null` when that cannot be looked at. */
+function lookAt(file, matches) {
+  try {
+    const stat = lstatOrNull(file)
+    return stat !== null && matches(stat)
+  } catch {
+    return null
+  }
+}
 
 /** File systems may treat names as equal that differ only in case or Unicode form. */
 const foldName = (name) => name.normalize('NFC').toUpperCase().toLowerCase()
@@ -524,7 +548,8 @@ class Journal {
   constructor(planId) {
     this.file = storePath('records', `${planId}.jsonl`)
     this.last = new Map()
-    this.folders = new Set()
+    /** The identity of each subfolder that `apply` created, by name. */
+    this.folders = new Map()
     this.exists = fs.existsSync(this.file)
     if (!this.exists) return
     for (const line of fs.readFileSync(this.file, 'utf8').split('\n')) {
@@ -536,7 +561,7 @@ class Journal {
         continue
       }
       if (Number.isInteger(entry?.file)) this.last.set(entry.file, entry)
-      if (typeof entry?.folder === 'string') this.folders.add(entry.folder)
+      if (typeof entry?.folder === 'string') this.folders.set(entry.folder, entry.id)
     }
   }
 
@@ -544,33 +569,35 @@ class Journal {
     // The leading line break separates this entry from one that a crash cut short.
     fs.appendFileSync(this.file, `\n${JSON.stringify(entry)}`)
     if (Number.isInteger(entry.file)) this.last.set(entry.file, entry)
-    if (typeof entry.folder === 'string') this.folders.add(entry.folder)
+    if (typeof entry.folder === 'string') this.folders.set(entry.folder, entry.id)
   }
 }
 
-/** The planned file in its new place, or `null`. A link that took the place of the subfolder is not followed. */
-function movedFile(plan, file) {
-  if (file.to !== null && !lstatOrNull(path.join(plan.folder, file.to))?.isDirectory()) return null
-  const stat = lstatOrNull(targetOf(plan, file))
-  return isFileWith(stat, file.id) ? stat : null
+/** Whether the file is in its new place, or `null` when its subfolder does not open. A link there is not followed. */
+function isInNewPlace(plan, file) {
+  const isFolder = file.to === null || lookAt(path.join(plan.folder, file.to), (stat) => stat.isDirectory())
+  return isFolder && lookAt(targetOf(plan, file), (stat) => isFileWith(stat, file.id))
 }
 
 /**
- * Where each planned file is now: `waiting` or `restored` at its old place, or `moved` to its new one.
+ * Where each planned file is now: `waiting` or `restored` at its old place, `moved` to its new one, or `unclear`.
  * Main lists the same files on the approval card, so `isAffected` in `fileTasks.ts` has to follow the same rules.
  */
 function fileStates(plan, journal) {
   return plan.files.map((file, index) => {
     const entry = journal.last.get(index)
     if (!entry) return { state: 'waiting' }
-    const isAtOldPlace = isFileWith(lstatOrNull(sourceOf(plan, file)), file.id)
-    const isAtNewPlace = movedFile(plan, file) !== null
-    // A run that ended between its two lines leaves the answer to the file system.
-    const isMoved = entry.step === 'start' ? isAtNewPlace : entry.command === (entry.step === 'done' ? 'apply' : 'undo')
-    // The user may have moved the file back by hand since then.
-    if (!isMoved || (isAtOldPlace && !isAtNewPlace))
-      return { state: entry.command === 'apply' ? 'waiting' : 'restored' }
-    return { state: 'moved', unfinished: entry.step === 'start' && isAtOldPlace }
+    const isUndo = entry.command === 'undo'
+    const notMoved = { state: isUndo ? 'restored' : 'waiting' }
+    const isAtOldPlace = lookAt(sourceOf(plan, file), (stat) => isFileWith(stat, file.id))
+    const isAtNewPlace = isInNewPlace(plan, file)
+    // The user may have moved the file back by hand. A place that cannot be looked at leaves the record as it is.
+    const isBack = isAtOldPlace && isAtNewPlace === false
+    if (entry.step === 'done') return isUndo || isBack ? notMoved : { state: 'moved' }
+    // A run that ended between its two lines, or could not finish a file, leaves the answer to the file system.
+    if (isAtNewPlace) return { state: 'moved', unfinished: isAtOldPlace }
+    if (isAtNewPlace === null && entry.step === 'start') return { state: 'unclear' }
+    return isUndo && !isBack ? { state: 'moved' } : notMoved
   })
 }
 
@@ -594,10 +621,10 @@ function assertNotLocked(file, stat) {
  * the claim are one file system operation. The old name goes only after both names are known to be the same file.
  */
 function moveFile(from, to, id) {
+  const existing = lstatOrNull(to)
   const stat = lstatOrNull(from)
   if (!isFileWith(stat, id)) throw new Stop(stat ? 'changed' : 'missing')
   assertNotLocked(from, stat)
-  const existing = lstatOrNull(to)
   // A run that ended halfway leaves the file under both names.
   if (!isFileWith(existing, id)) {
     if (existing) throw new Stop('name_taken')
@@ -1034,7 +1061,7 @@ function ensureSubfolder(folder, name, journal) {
     return
   }
   fs.mkdirSync(target)
-  journal.write({ folder: name })
+  journal.write({ folder: name, id: folderIdentity(lstat(target)) })
 }
 
 function apply({ plan: id }) {
@@ -1127,27 +1154,31 @@ function undo({ plan: id }) {
   if (!id) throw new Stop('bad_command')
   const current = readPlan(id)
   const journal = new Journal(id)
-  const moved = fileStates(current, journal).flatMap(({ state }, index) => (state === 'moved' ? [index] : []))
+  const isAway = ({ state }) => state === 'moved' || state === 'unclear'
+  const moved = fileStates(current, journal).flatMap((entry, index) => (isAway(entry) ? [index] : []))
   if (!moved.length) throw new Stop('nothing_to_undo')
   const { skipped, stopped } = moveAll('undo', journal, moved.toReversed(), (index) => {
     const file = current.files[index]
     // Without this, a link that took the place of the subfolder would lead to files somewhere else.
-    if (!movedFile(current, file)) throw new Stop(lstatOrNull(targetOf(current, file)) ? 'changed' : 'missing')
+    if (file.to !== null && lstatOrNull(path.join(current.folder, file.to))?.isDirectory() === false)
+      throw new Stop('folder_replaced')
     moveFile(targetOf(current, file), sourceOf(current, file), file.id)
   })
-  // Only folders this plan created go, and only when they are empty.
+  // Only folders this plan created go, and only when they are empty. Another one of the same name is the user's.
   let foldersLeft = 0
   if (!stopped)
-    for (const name of journal.folders) {
-      if (!isPlainName(name)) continue
+    for (const [name, folderId] of journal.folders) {
+      const target = path.join(current.folder, name)
+      const isOwn = (stat) => stat.isDirectory() && folderIdentity(stat) === folderId
+      if (!isPlainName(name) || !lookAt(target, isOwn)) continue
       try {
-        fs.rmdirSync(path.join(current.folder, name))
+        fs.rmdirSync(target)
       } catch (error) {
         if (codeOf(error) !== 'missing') foldersLeft++
       }
     }
   const states = fileStates(current, journal)
-  const left = states.filter(({ state }) => state === 'moved').length
+  const left = states.filter(isAway).length
   print({
     ok: !stopped,
     command: 'undo',
@@ -1208,10 +1239,12 @@ function status({ plan: id }) {
       files: states.length,
       moved: count('moved'),
       put_back: count('restored'),
-      waiting: count('waiting')
+      waiting: count('waiting'),
+      ...(count('unclear') ? { unclear: count('unclear') } : {})
     })
     const reply = new Reply(current.lang)
     reply.add(reply.text.result.status(states.length, count('moved'), count('restored'), count('waiting')))
+    if (count('unclear')) reply.add(reply.text.result.unclear(count('unclear')))
     addMoved(reply, current, states)
     reply.print()
     return print({ next: { now: COPY } })

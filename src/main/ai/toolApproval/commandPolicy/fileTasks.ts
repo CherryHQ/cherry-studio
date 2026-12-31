@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { type BigIntStats, existsSync } from 'node:fs'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -268,10 +268,13 @@ async function readRecords(id: string, agentDataPath: string): Promise<Map<numbe
   return last
 }
 
-/** The script identifies a file the same way, so that an edited or replaced file is not taken for the planned one. */
-async function isPlannedFile(file: string, id: string): Promise<boolean> {
-  const stat = await lstat(file, { bigint: true }).catch(() => undefined)
-  return !!stat?.isFile() && `${stat.size}:${stat.mtimeNs}:${stat.ino}` === id
+/** Whether `matches` holds for what is at `file`, or `undefined` when that cannot be looked at. */
+async function lookAt(file: string, matches: (stat: BigIntStats) => boolean): Promise<boolean | undefined> {
+  try {
+    return matches(await lstat(file, { bigint: true }))
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '') ? false : undefined
+  }
 }
 
 /** Whether the next run of `command` handles a file. This follows `fileStates` in the script, rule by rule. */
@@ -282,14 +285,15 @@ async function isAffected(
   last: RecordEntry | undefined
 ): Promise<boolean> {
   if (!last) return command === 'apply'
-  const place = to === null ? folder : path.join(folder, to)
-  const isRealFolder = !!(await lstat(place).catch(() => undefined))?.isDirectory()
-  const isAtNewPlace = isRealFolder && (await isPlannedFile(path.join(place, name), id))
-  const isAtOldPlace = await isPlannedFile(path.join(folder, from), id)
-  // A run that ended between its two lines leaves the answer to the file system.
-  const isRecorded = last.step === 'start' ? isAtNewPlace : last.command === (last.step === 'done' ? 'apply' : 'undo')
-  const isMoved = isRecorded && (isAtNewPlace || !isAtOldPlace)
-  return command === 'undo' ? isMoved : !isMoved || (last.step === 'start' && isAtOldPlace)
+  const isPlannedFile = (stat: BigIntStats) => stat.isFile() && `${stat.size}:${stat.mtimeNs}:${stat.ino}` === id
+  const isFolder = to === null || (await lookAt(path.join(folder, to), (stat) => stat.isDirectory()))
+  const isAtNewPlace = isFolder && (await lookAt(path.join(folder, to ?? '', name), isPlannedFile))
+  const isAtOldPlace = await lookAt(path.join(folder, from), isPlannedFile)
+  const isBack = isAtOldPlace && isAtNewPlace === false
+  if (last.step === 'done') return (last.command === 'apply' && !isBack) === (command === 'undo')
+  if (isAtNewPlace) return command === 'undo' || !!isAtOldPlace
+  if (isAtNewPlace === undefined && last.step === 'start') return true
+  return (last.command === 'undo' && !isBack) === (command === 'undo')
 }
 
 async function summarize(
