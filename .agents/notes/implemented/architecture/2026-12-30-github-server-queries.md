@@ -17,7 +17,7 @@ Two Git controls can also ask for the same local branch with the network disconn
 The [two-window baseline](https://github.com/CherryHQ/cherry-studio/pull/31144/artifacts/1) at `637913849407` and the packaged replay both recorded one detail load on open, no extra #42 load after commenting on #43 and one load on manual refresh. These measurements count detail calls only.
 
 - The [GitHub adapter](../../../../plugins/github/src/server/githubAdapter.ts) narrows invalidation using the verified host, repository, resource kind and affected filters. [Observers](../../../../plugins/github/src/server/githubQueries.ts) notify only consumers of affected results. [Agent context](../../../../plugins/github/src/server/agentContext.ts) uses the same authorized workspace read.
-- The [Git Server](../../../../plugins/vcs/src/server/index.ts) shares concurrent status and working-file reads. [Native controls](../../../../src/renderer/components/plugins/versionControl/vcsChangesEvents.ts) subscribe before calling RPC and discard late replies. [Branch lists](../../../../plugins/vcs/src/server/gitRefReader.ts) can stay fresh between reads.
+- The [Git Server](../../../../plugins/vcs/src/server/index.ts) shares concurrent status and working-file reads. The [summary reader](../../../../plugins/vcs/src/server/changesReader.ts) subscribes before reading and shares in-flight loads with native controls. [Branch lists](../../../../plugins/vcs/src/server/gitRefReader.ts) can stay fresh between reads.
 - The [host](../../../../src/main/services/plugins/pluginCache.ts) gives each activation an isolated query client and disposable storage. [Turn snapshots](../../../../plugins/vcs/src/server/turnSnapshots.ts) can be cleared. [Review session links](../../../../plugins/github/src/server/pageAgent.ts) authorize opening and deleting sessions, so they survive Clear Cache.
 
 ## Bounded context and domain model
@@ -35,7 +35,7 @@ For GitHub, partition queries within each activation by verified host and login 
 | Workspace status | Resolved worktree, session when relevant, effective remote, head and target refs | A local change in that scope or a change to the remote PR or branch it follows. A branch with no PR still depends on PR creation. |
 | PR artifacts | Repository, PR number and head SHA under the verified credential | New reports can appear for the same SHA. Preserve the [artifact rules](../feature/2026-12-26-github-pr-artifacts.md). |
 | Local Git branch and refs | Resolved checkout and the requested ref listing, including page size, search, offset and pinned ref when applicable | Checkout changes, linked worktree changes and external edits to refs. A picker may reuse an observation. A write must inspect live Git state. |
-| Local Git status and working files | Resolved checkout and projection (`changes.status` or `changes.working`) | A local operation can change both even if a later step fails. Remount and focus must pick up external edits. |
+| Local Git status, comparison base and files | Normalized checkout and projection (status, session base or diff scope) | A write can affect several projections. Remount and focus check for external edits. |
 
 ## Ownership and boundaries
 
@@ -58,6 +58,8 @@ flowchart LR
   Write["GitHub write"] -->|changed item| Server
   Git["Git branch event"] -->|workspace and session| Server
   Server -->|read, observe, invalidate| Client["SDK ctx.query per activation"]
+  Summary["Mounted Git summary"] -->|observe before reading| GitServer["Git Server"]
+  GitServer -->|status, base and files by checkout| Client
   Lifecycle["Host activation and cache epoch"] -->|create, clear, dispose| Client
   Client -->|run plugin loader once| Remote["Local Git or GitHub"]
   Server -->|explicit get, set, delete, clear| KV["ctx.cache namespace"]
@@ -142,11 +144,13 @@ Queries default to 30 seconds of freshness, five minutes of idle retention, no a
 
 **Writes.** Select affected queries once in the Server with `invalidateQueries`. Match the verified item, related workspaces and lists whose results may change. Closing an Issue affects both open and closed lists. Invalidate all affected pages of the same search. Exclude provably unrelated hosts, repositories and resource kinds. If the target is incomplete, widen only within the known scope. Keep typed events for independent consumers such as Git's session target change. GitHub's own views do not also refetch on a mutation event.
 
-**Native version control.** Git shares `changes.status` and `changes.working` through the same activation client. Controls subscribe to workspace changes before reading through typed RPC. Each mounted control owns its presentation and request lifetime. On activation, workspace change or unmount, drop the old subscription and reject its late replies. On return, read current Git state. Keep commit text and selected paths across refreshes. Invalidate both projections for the affected checkout before publishing a change, including a commit followed by a failed push. Leave other checkouts warm.
+**Git checkout.** The [changes reader](../../../../plugins/vcs/src/server/changesReader.ts) shares concurrent queries across windows by normalized checkout and projection. Status, a session’s comparison base and each diff scope have distinct keys. A mounted summary subscribes before reading. Even when a push fails after a commit, the Server removes queries for that checkout before notifying native controls. Each reader coalesces the removals. Other checkouts stay idle.
 
 **Refresh.** Keep the existing buttons and [gesture check](../../../../src/main/services/plugins/PluginPageService.ts). Refresh the current validated query and optional focused item once. The page cannot request `force`. Recheck stale data on focus or reconnect. Keep the [one-minute slot refresh](../../../../src/renderer/services/SurfaceViews.ts) and coalesce it with visible page checks. The host supplies visibility and scheduling because [server environments](https://github.com/TanStack/query/blob/main/packages/query-core/src/queryObserver.ts) do not run browser refetch timers. Preserve existing capacity limits and stop background work for inactive views.
 
 ## Compatibility and migration
+
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) keeps each draft in its window and releases the reader with its scope. The badge alone requests no change data. Remount and focus check for external edits. Clearing queries preserves durable review associations in `ctx.storage`.
 
 The [Server context](2026-12-02-plugin-module-boundaries.md), desktop and Git and GitHub packages change together. The unreleased interface has one implementation without compatibility aliases. Published packages must declare their supported host range under the [SDK compatibility rules](2026-12-29-official-plugin-online-updates.md).
 
@@ -178,4 +182,4 @@ The SDK owns compatibility with the native client API. Upgrade it with a package
 - AC11 — `CacheService.test.ts` covers zero TTL and expiry at the deadline alongside legacy host behavior. `pluginPersistCache.test.ts` and `PluginRegistryService.test.ts` cover restart, quota, failed writes, isolation and data retained across a clear. `turnSnapshots.test.ts` rejects a late capture and accepts the next one.
 - AC12 — `gitRefReader.test.ts` and `refs.test.ts` exercise offline shared reads and checkout with local Git. `turnSnapshots.test.ts` and the Electron trial cover saving, failed writes, restart and unchanged worktrees.
 - AC13 — `githubAdapter.test.ts` and `PluginPageService.test.ts` keep account-scoped stale previews out of clone authorization. `surfaces.test.ts` verifies that Clear Cache removes list preferences, preserves review links and rejects another viewer or repository.
-- AC14 — `refs.test.ts` counts real Git commands for concurrent calls and a partial write. `PluginCacheBridges.test.tsx` and `VcsChangesSection.test.tsx` exercise workspace changes, clears, disable, draft and selection retention. `useDataApi.test.ts` still exercises host SWR.
+- AC14 — `refs.test.ts` counts real Git commands for concurrent calls and a partial write. `PluginCacheBridges.test.tsx` and `PluginSurfaceWorker.test.tsx` exercise workspace changes, clears, disable, draft and selection retention. `useDataApi.test.ts` still exercises host SWR.

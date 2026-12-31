@@ -1,13 +1,23 @@
+import { createHash } from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { mcpServerService } from '@data/services/McpServerService'
+import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
+import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
+import { skillService } from '@main/ai/skills/SkillService'
+import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalAgentModelSelection,
   localAgentModelConfig,
@@ -15,6 +25,9 @@ import {
   type LocalAgentConfiguration,
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
+import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { CodeCli } from '@shared/types/codeCli'
 
 import {
   inspectTurnBranchTx,
@@ -72,12 +85,21 @@ export function resolveLocalLaunch(
   const provider = agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
   const db = application.get('DbService').getDb()
+  const agent = agentService.getAgent(agentId)
+  const resolvedCredentials = resolveLocalAgentCredentials(provider)
+  const effectiveEnv = mergeEnvironment(resolvedCredentials.env, agent?.configuration?.env_vars)
   const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
-  const model = sessionModel ?? getLocalAgentModelSelection(binding)
+  const rawModel = sessionModel ?? getLocalAgentModelSelection(binding)
+  const model =
+    rawModel.kind === 'cherry' &&
+    resolvedCredentials.presetId === CodeCli.DEEPSEEK_HARNESS &&
+    !supportsManagedDeepSeekHarnessGateway({ ...resolvedCredentials, env: effectiveEnv })
+      ? ({ kind: 'native-default' } as const)
+      : rawModel
   const identity = {
     providerId,
     model,
-    sessionModelOverride: Boolean(sessionModel),
+    sessionModelOverride: Boolean(sessionModel) && model === rawModel,
     env: provider.env,
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
@@ -111,7 +133,8 @@ export function resolveLocalLaunch(
     hasVisibleHistory: transition?.hasVisibleHistory ?? false,
     latestContext: transition?.latestContext,
     config: {
-      ...resolveLocalAgentCredentials(provider),
+      ...resolvedCredentials,
+      env: effectiveEnv,
       ...localAgentModelConfig(model),
       enabled: binding.enabled,
       browserControl: binding.browserControl,
@@ -122,6 +145,115 @@ export function resolveLocalLaunch(
 
 export function resolveLocalSessionBinding(sessionId: string, agentId: string, head?: string) {
   return resolveLocalLaunch(sessionId, agentId, head)?.config
+}
+
+const LOCAL_PROFILE_PERSONA_FILES = ['SOUL.md', 'USER.md'] as const
+
+async function readPersonaRevisionsAsync(agentId: string): Promise<Record<string, string>> {
+  const revisions: Record<string, string> = {}
+  let dataRoot: string
+  try {
+    dataRoot = application.getPath('feature.agents.data')
+  } catch {
+    return revisions
+  }
+  const agentDir = agentDataDirectoryPath(dataRoot, agentId)
+  const entries = await Promise.all(
+    LOCAL_PROFILE_PERSONA_FILES.map(async (relativePath) => {
+      try {
+        const stat = await fs.stat(path.join(agentDir, relativePath))
+        if (stat.isFile()) return [relativePath, `${stat.size}:${stat.mtimeMs}`] as const
+      } catch {
+        // Missing or unreadable persona file contributes no revision.
+      }
+      return undefined
+    })
+  )
+  // Insert in fixed declaration order so JSON.stringify hashing never depends on fs.stat completion order.
+  for (const entry of entries) {
+    if (entry) revisions[entry[0]] = entry[1]
+  }
+  return revisions
+}
+
+export interface LocalAgentProfileSignatures {
+  /** Changes here require restarting the CLI process (`env_vars`, `instructions`, persona files, `language`). */
+  readonly launchProfileSignature: string
+  /** Persistent KB/MCP changes eligible for live `notifications/tools/list_changed` refresh when SSE is active (D2). */
+  readonly gatewayCapabilitySignature: string
+  /** Enabled Skill IDs: hot-refreshed on `mcp-gateway` runtimes with SSE; rebuilt on `native-plugin` runtimes (F2). */
+  readonly skillSignature: string
+}
+
+function resolveEnabledSkillIds(agent: AgentEntity, override?: readonly string[]): string[] {
+  if (override) return [...override].sort()
+  return skillService
+    .listSync({ agentId: agent.id }, agent)
+    .filter((skill) => skill.isEnabled)
+    .map((skill) => skill.id)
+    .sort()
+}
+
+function computeGatewayCapabilityFromAgent(
+  agent: AgentEntity,
+  options: { enabledSkillIds?: readonly string[] } = {}
+): { gatewayCapabilitySignature: string; skillSignature: string } {
+  const skills = resolveEnabledSkillIds(agent, options.enabledSkillIds)
+  const mcps = [...(agent.mcps ?? [])].sort().map((id) => {
+    const server = mcpServerService.findByIdOrName(id)
+    if (!server?.isActive) return { id, active: false }
+    return { id: server.id, name: server.name, mount: hostedRegistration(server)?.mountKey(agent.id) }
+  })
+  // Only persistent agent-bound KBs enter the signature so turn-scoped selections never trigger idle rebuilds (F14).
+  const knowledgeBaseIds = [...new Set(agent.knowledgeBaseIds ?? [])].sort()
+  const gatewayCapabilitySignature = createHash('sha256')
+    .update(JSON.stringify({ mcps, knowledgeBaseIds }))
+    .digest('base64url')
+  const skillSignature = createHash('sha256').update(JSON.stringify({ skills })).digest('base64url')
+  return { gatewayCapabilitySignature, skillSignature }
+}
+
+/**
+ * Compute split launch, gateway-capability, and skill signatures asynchronously (D2).
+ * Excludes `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections so they never restart the CLI.
+ */
+export async function computeLocalAgentSignaturesAsync(
+  agent: AgentEntity | null | undefined,
+  options: {
+    enabledSkillIds?: readonly string[]
+  } = {}
+): Promise<LocalAgentProfileSignatures> {
+  if (agent?.type !== 'local') {
+    return { launchProfileSignature: '', gatewayCapabilitySignature: '', skillSignature: '' }
+  }
+  const { gatewayCapabilitySignature, skillSignature } = computeGatewayCapabilityFromAgent(agent, options)
+  const envVars = Object.entries(agent.configuration?.env_vars ?? {}).sort(([a], [b]) => a.localeCompare(b))
+  const memoryOverride = agent.configuration?.prompt_overrides?.memories ?? null
+  const language = application.getExisting('PreferenceService')
+    ? getEffectiveAgentLanguage(agent)
+    : (agent.configuration?.language ?? null)
+  const personaRevisions = await readPersonaRevisionsAsync(agent.id)
+  const launchProfileSignature = createHash('sha256')
+    .update(
+      JSON.stringify({
+        instructions: agent.instructions ?? '',
+        memoryOverride,
+        envVars,
+        language,
+        personaRevisions
+      })
+    )
+    .digest('base64url')
+  return { launchProfileSignature, gatewayCapabilitySignature, skillSignature }
+}
+
+export function computeLocalAgentSignaturesForAgentId(
+  agentId: string,
+  options: {
+    enabledSkillIds?: readonly string[]
+  } = {}
+): Promise<LocalAgentProfileSignatures> {
+  return computeLocalAgentSignaturesAsync(agentService.getAgent(agentId), options)
 }
 
 export function localBindingMatches(

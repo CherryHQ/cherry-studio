@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { expect, it } from 'vitest'
 
-import { npmPackage } from '../package/official/archive'
+import { npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+
 import type { Catalog, Release } from '../package/official/contracts'
 import {
   assetUrl,

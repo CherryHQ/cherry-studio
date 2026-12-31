@@ -6,7 +6,10 @@ import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
   pageActionPreviewLimit,
   pageRoute,
+  surfaceDemand,
+  surfaceInvocation,
   surfaceOwner,
+  surfaceResult,
   surfaceReading,
   surfaceScope,
   surfaceStatus,
@@ -184,6 +187,7 @@ export type OfficialUpdateBase = z.infer<typeof officialBase>
 const officialConsent = z.strictObject({ previewId: z.uuid(), capabilityDigest: z.string().regex(/^[a-f0-9]{64}$/) })
 const officialPreview = officialConsent.extend({
   ...officialTarget.shape,
+  displayName: pluginDisplayMetadataSchema.shape.displayName.optional(),
   hostAccess: z.array(z.string()),
   denied: z.array(z.string()).optional(),
   update: z
@@ -287,12 +291,15 @@ export const pluginRequestSchemas = {
     output: surfaceStatus
   }),
   'plugin.surface.read': defineRoute({
-    input: surfaceOwner.extend({ scope: surfaceScope }),
+    input: surfaceOwner.extend({
+      scope: surfaceScope,
+      demand: surfaceDemand
+    }),
     output: surfaceReading
   }),
-  'plugin.surface.select': defineRoute({
-    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
-    output: z.uuid()
+  'plugin.surface.invoke': defineRoute({
+    input: surfaceOwner.extend(surfaceInvocation.shape),
+    output: surfaceResult
   }),
   'plugin.workspace.list': defineRoute({
     input: publicationOwner.extend({ cursor: z.string().max(2048).optional() }),
@@ -493,7 +500,7 @@ export type PluginEventSchemas = {
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
-  'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent

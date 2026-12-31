@@ -46,7 +46,7 @@ function isSharedGpu(controller: Parameters<typeof isIntegratedAmdGpu>[0]): bool
     !!controller.vramDynamic ||
     isIntegratedAmdGpu(controller) ||
     (gpuVendor(controller.vendor, controller.model) === 'intel' &&
-      /\b(?:UHD|Iris|HD Graphics|Arc\(TM\) Graphics)\b/i.test(controller.model ?? ''))
+      /\b(?:UHD|Iris|HD Graphics|Arc(?:\(TM\)|™)? Graphics)\b/i.test(controller.model ?? ''))
   )
 }
 

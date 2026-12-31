@@ -1,16 +1,21 @@
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, inArray, isNotNull, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
-import { preferenceTable } from '@data/db/schemas/preference'
 import type { DbType } from '@data/db/types'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
-const COMPRESS_MODEL_PREFERENCE_KEY = 'chat.context_settings.compress.model_id' as const
+const CLEARABLE_MODEL_PREFERENCE_KEYS = [
+  'chat.context_settings.compress.model_id',
+  'feature.paintings.default_model_id'
+] as const
+
+export type ClearableModelPreferenceKey = (typeof CLEARABLE_MODEL_PREFERENCE_KEYS)[number]
 
 /** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
 export function getUserDefaultModelIds(): Set<string> {
@@ -43,16 +48,17 @@ export function selectSessionsUsingModelsTx(tx: Pick<DbType, 'select'>, uniqueMo
 }
 
 /**
- * Clear per-session Local Agent Cherry Gateway overrides pointing at deleted models.
- * `local_model` is a JSON column without a foreign key, so deletion would otherwise strand sessions.
+ * Local Agent defaults and session overrides both store gateway model IDs in JSON without foreign keys.
+ * Clear both in the deletion transaction and return the sessions whose overrides changed.
  */
-export function clearSessionsUsingLocalModelsTx(
+export function clearDeletedLocalAgentModelsTx(
   tx: Pick<DbType, 'update'>,
   uniqueModelIds: readonly string[]
 ): string[] {
   const sessionIds: string[] = []
   for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
     const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    agentProviderService.clearGatewayModelsTx(tx, chunk)
     for (const row of tx
       .update(agentSessionTable)
       .set({ localModel: null })
@@ -72,52 +78,53 @@ export function clearSessionsUsingLocalModelsTx(
   return sessionIds
 }
 
-export interface CompressionModelChanges {
+export interface ModelDeletionReferenceChanges {
   assistantIds: string[]
-  clearedCompressModelPreference?: boolean
+  clearedPreferenceKeys: Set<ClearableModelPreferenceKey>
+}
+
+export function createModelDeletionReferenceChanges(): ModelDeletionReferenceChanges {
+  return {
+    assistantIds: [],
+    clearedPreferenceKeys: new Set()
+  }
 }
 
 /** Collect changes across deletion batches and publish them only after the transaction commits. */
-export function clearDeletedCompressionModelsTx(
+export function clearDeletedModelReferencesTx(
   tx: Pick<DbType, 'select' | 'update'>,
   uniqueModelIds: readonly string[],
-  changes: CompressionModelChanges
+  changes: ModelDeletionReferenceChanges
 ): void {
   if (uniqueModelIds.length === 0) return
   changes.assistantIds.push(...getDataService('AssistantService').clearCompressionModelOverridesTx(tx, uniqueModelIds))
 
-  const row = tx
-    .select({ value: preferenceTable.value })
-    .from(preferenceTable)
-    .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, COMPRESS_MODEL_PREFERENCE_KEY)))
-    .get()
+  const clearedKeys = application
+    .get('PreferenceService')
+    .clearMatchingDefaultValuesTx(tx, CLEARABLE_MODEL_PREFERENCE_KEYS, uniqueModelIds)
 
-  if (typeof row?.value !== 'string' || !uniqueModelIds.includes(row.value)) {
-    return
+  for (const key of clearedKeys) {
+    changes.clearedPreferenceKeys.add(key)
   }
-
-  tx.update(preferenceTable)
-    .set({ value: null })
-    .where(and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, COMPRESS_MODEL_PREFERENCE_KEY)))
-    .run()
-
-  changes.clearedCompressModelPreference = true
 }
 
 /** Publish model-deletion effects so model caches and affected session overrides refresh in every window. */
 export function notifyModelsDeleted(
   uniqueModelIds: readonly string[],
   sessionIds: readonly string[],
-  compressionChanges: CompressionModelChanges
+  referenceChanges: ModelDeletionReferenceChanges
 ): void {
   if (uniqueModelIds.length === 0) return
-  if (compressionChanges.clearedCompressModelPreference) {
+  if (referenceChanges.clearedPreferenceKeys.size > 0) {
     const preferenceService = application.get('PreferenceService')
-    void Promise.resolve(preferenceService.syncCommittedValue?.(COMPRESS_MODEL_PREFERENCE_KEY, null)).catch((error) => {
-      logger.warn('Failed to sync cleared compression model preference after model deletion', {
-        error: error instanceof Error ? error.message : String(error)
+    for (const key of referenceChanges.clearedPreferenceKeys) {
+      void Promise.resolve(preferenceService.syncCommittedValue?.(key, null)).catch((error) => {
+        logger.warn('Failed to sync cleared model preference after model deletion', {
+          key,
+          error: error instanceof Error ? error.message : String(error)
+        })
       })
-    })
+    }
   }
   const uniqueSessionIds = [...new Set(sessionIds)]
   notifyDataApiDataChange([
@@ -127,5 +134,5 @@ export function notifyModelsDeleted(
       : [])
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
-  getDataService('AssistantService').notifyReadModelChange(compressionChanges.assistantIds, 'projection')
+  getDataService('AssistantService').notifyReadModelChange(referenceChanges.assistantIds, 'projection')
 }

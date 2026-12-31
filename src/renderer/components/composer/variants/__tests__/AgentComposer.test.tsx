@@ -2171,7 +2171,7 @@ describe('AgentComposer', () => {
     ).toBeNull()
   })
 
-  it('displays runtime permission choices while hiding pinned Cherry resource controls', async () => {
+  it('displays runtime permission choices alongside pinned Cherry resource controls', async () => {
     mocks.pinnedToolIds = ['permission-mode', 'knowledge-base', 'skills', 'mcp-status']
     mocks.toolLaunchers = [
       { id: 'permission-mode', kind: 'group', sources: ['popover'], label: 'Permission Mode', icon: null, submenu: [] }
@@ -2200,9 +2200,9 @@ describe('AgentComposer', () => {
     )
     expect(mocks.runtimeHostProps?.session?.localPermission?.disabled).toBe(false)
     expect(await screen.findByRole('button', { name: /agent\.settings\.permissionMode\.title/ })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: 'chat.input.knowledge_base' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'plugins.skills' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'MCP' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'chat.input.knowledge_base' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'plugins.skills' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'MCP' })).toBeInTheDocument()
   })
 
   it('renders Pi effort without treating it as a permission mode', async () => {
@@ -7296,8 +7296,16 @@ describe('AgentComposer', () => {
   })
 
   // Durable withdrew this message at Stop: resending must deliver it as it was, editing must not erase a draft.
-  it('resends or restores a message that Stop withdrew before sending', async () => {
-    const parts = [{ type: 'text' as const, text: 'Queued question' }]
+  it('keeps attachments when resending or editing a message that Stop withdrew before sending', async () => {
+    mocks.useRealToolState = true
+    const file: FileUIPart = {
+      type: 'file',
+      filename: 'report.pdf',
+      mediaType: 'application/pdf',
+      url: 'file:///managed/entry.pdf',
+      providerMetadata: { cherry: { fileEntryId: 'entry', fileTokenSourceId: 'report' } }
+    }
+    const parts = [{ type: 'text' as const, text: 'Queued question' }, file]
     render(
       <AgentComposer
         agentId="agent-1"
@@ -7331,6 +7339,17 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Queued question')
     expect(cacheService.get('agent.composer_draft.session_session-1')?.text).toBe('Queued question')
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+
+    act(() => mocks.surfaceProps?.onTextChange('Updated question'))
+    const { text, tokens, onSendDraft } = mocks.surfaceProps!
+    await act(async () => {
+      await onSendDraft({ text, tokens: tokens.map((token, index) => ({ ...token, index, textOffset: text.length })) })
+    })
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mocks.sendMessage.mock.calls[1][1].body.userMessageParts).toEqual([
+      expect.objectContaining({ text: 'Updated question' }),
+      file
+    ])
   })
 
   it('captures generated text once into an immutable draft attachment and refuses another conversation', async () => {
@@ -7654,7 +7673,7 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.text).toBe('Use the issue-reporter skill. Settings is unresponsive.')
   })
 
-  it('preserves text and files while stripping unsupported tokens when switching to a local agent that resolves after mount', async () => {
+  it('preserves text, files, and supported Cherry resource tokens when switching to a local agent that resolves after mount', async () => {
     const knowledgePrompt =
       'The user attached knowledge base "Knowledge One" (id: kb-1). Include "kb-1" in kb_search baseIds before answering questions that may depend on this knowledge base, and cite relevant kb_search or kb_read results. Use kb_list only to browse its structure; kb_list output is not retrieved evidence.'
     const cachedSkillToken = { ...pdfSkillToken, index: 0, textOffset: 0 }
@@ -7721,15 +7740,18 @@ describe('AgentComposer', () => {
     )
 
     await waitFor(() => {
-      expect(mocks.surfaceProps?.text).toBe('keep local text')
+      expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
+        text: cachedText,
+        knowledgeBaseIds: [knowledgeBaseOne.id]
+      })
     })
+    expect(mocks.surfaceProps?.text).toBe(cachedText)
     expect(mocks.files).toEqual([file])
-    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([`file:${file.fileTokenSourceId}`])
-    expect(drafts.get('agent.composer_draft.session_session-1')).toMatchObject({
-      text: 'keep local text',
-      knowledgeBaseIds: [],
-      agentId: 'agent-2'
-    })
+    expect(mocks.surfaceProps?.draftTokens?.map((token) => token.id)).toEqual([
+      'skill:pdf',
+      'knowledge:kb-1',
+      `file:${file.fileTokenSourceId}`
+    ])
   })
 
   it('restores composer focus after closing the active session agent edit dialog', async () => {

@@ -49,7 +49,7 @@ function ToMarkdownTrailing({ chars }: { chars: number }) {
   const { t } = useTranslation()
 
   return (
-    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+    <span className="shrink-0 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
       {t('message.tools.units.char', { count: chars })}
     </span>
   )

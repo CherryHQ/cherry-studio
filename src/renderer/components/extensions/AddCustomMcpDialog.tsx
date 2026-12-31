@@ -274,7 +274,7 @@ export function AddCustomMcpDialog({
           </TabsList>
 
           <TabsContent value="form" className="mt-4 flex min-h-0 flex-auto flex-col">
-            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[55vh]">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 max-h-[55vh] min-h-0">
               <Form {...form}>
                 <form className="flex flex-col gap-7" id="extensions-custom-mcp-form">
                   <McpIdentityFields {...fieldsProps} />
@@ -329,7 +329,7 @@ export function AddCustomMcpDialog({
                             }}
                           />
                         </FormControl>
-                        <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                        <FormMessage className="wrap-anywhere whitespace-pre-line" />
                       </FormItem>
                     )}
                   />

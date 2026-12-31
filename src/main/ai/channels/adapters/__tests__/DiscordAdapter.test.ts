@@ -25,12 +25,12 @@ vi.mock('ws', () => {
 import { createDiscordAdapter } from '../discord/DiscordAdapter'
 import { connectWithRuntime } from './connectWithRuntime'
 
-function createAdapter() {
+function createAdapter(allowedChannelIds: string[] = []) {
   return createDiscordAdapter({
     channelId: 'ch-discord-1',
     channelType: 'discord',
     agentId: 'agent-1',
-    channelConfig: { bot_token: 'token', allowed_channel_ids: [] }
+    channelConfig: { bot_token: 'token', allowed_channel_ids: allowedChannelIds }
   })
 }
 
@@ -110,7 +110,7 @@ function ready(socket: FakeWebSocket, seq = 42): void {
     d: {
       session_id: 'session',
       resume_gateway_url: 'wss://gateway.example',
-      user: { id: 'bot', username: 'test-bot' },
+      user: { id: '123', username: 'test-bot' },
       application: { id: 'application' }
     }
   })
@@ -185,6 +185,25 @@ describe('DiscordAdapter gateway handshake', () => {
     } finally {
       await adapter.disconnect()
       vi.useRealTimers()
+    }
+  })
+
+  it('strips both bot mention forms and keeps other users in messages', async () => {
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const socket = sockets[0]
+      socket.open()
+      ready(socket)
+      const messages: string[] = []
+      adapter.on('message', ({ text }) => messages.push(text))
+      for (const content of ['<@123> <@456>', '<@!123> Assign <@!456>', '<@456> /new']) {
+        socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: { channel_id: 'a', author: { id: '789' }, content } })
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(messages).toEqual(['<@456>', 'Assign <@!456>', '<@456> /new'])
+    } finally {
+      await adapter.disconnect()
     }
   })
 
@@ -915,6 +934,28 @@ describe('DiscordAdapter gateway reconnect lifecycle', () => {
     }
   })
 })
+
+it.each(['123456789012345678', 'channel:123456789012345678', 'dm:123456789012345678'])(
+  'delivers Discord notifications and streamed replies to configured recipient %s',
+  async (recipient) => {
+    const adapter = createAdapter([recipient])
+    const [chatId] = adapter.notifyChatIds
+    mockNetFetch.mockReset().mockImplementation(async () => Response.json({ id: 'draft' }))
+
+    await adapter.sendMessage(chatId, 'Notification')
+    await adapter.sendTypingIndicator(chatId)
+    await adapter.onTextUpdate(chatId, 'Working')
+    expect(await adapter.onStreamComplete(chatId, 'Done')).toBe(true)
+
+    const channel = 'https://discord.com/api/v10/channels/123456789012345678'
+    expect(mockNetFetch.mock.calls.map(([url]) => url)).toEqual([
+      `${channel}/messages`,
+      `${channel}/typing`,
+      `${channel}/messages`,
+      `${channel}/messages/draft`
+    ])
+  }
+)
 
 it('delivers the full final reply through the Discord draft and follow-up messages', async ({ onTestFinished }) => {
   vi.useFakeTimers()

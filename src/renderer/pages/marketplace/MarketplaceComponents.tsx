@@ -14,7 +14,6 @@ import {
   DialogTitle,
   EmptyState,
   HorizontalScrollContainer,
-  Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
@@ -100,14 +99,14 @@ export const MarketplaceCard = memo(function MarketplaceCard({
     return (
       <div
         data-testid="marketplace-card"
-        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
         {icon}
         <div className="min-w-0 flex-1">
           <Button
             variant="ghost"
             data-marketplace-card-trigger
             aria-labelledby={`${nameId} ${descId}`}
-            className="flex h-auto min-h-0 max-w-full justify-start p-0 text-left font-medium hover:bg-transparent focus-visible:bg-transparent focus-visible:outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']"
+            className="flex h-auto min-h-0 max-w-full justify-start p-0 text-left font-medium after:absolute after:inset-0 after:rounded-xl after:content-[''] hover:bg-transparent focus-visible:bg-transparent focus-visible:outline-none"
             onClick={onOpen}>
             <OverflowTitle title={name}>
               <span id={nameId} className="truncate text-sm">
@@ -117,7 +116,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
           </Button>
           <p
             id={descId}
-            className="relative z-10 mt-0.5 line-clamp-2 cursor-text select-text break-words text-xs font-normal whitespace-normal text-muted-foreground">
+            className="relative z-10 mt-0.5 line-clamp-2 cursor-text text-xs font-normal break-words whitespace-normal text-muted-foreground select-text">
             {description}
           </p>
           {children}
@@ -130,7 +129,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   return (
     <div
       data-testid="marketplace-card"
-      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50">
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
       <Button
         variant="ghost"
         className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
@@ -140,7 +139,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
           <OverflowTitle title={name}>
             <div className="truncate text-sm font-medium">{name}</div>
           </OverflowTitle>
-          <p className="text-muted-foreground mt-0.5 line-clamp-2 text-xs font-normal whitespace-normal break-words">
+          <p className="mt-0.5 line-clamp-2 text-xs font-normal break-words whitespace-normal text-muted-foreground">
             {description}
           </p>
           {children}
@@ -201,9 +200,9 @@ export function SkillMemberRow({
           aria-expanded={expanded}
           onClick={onExpand}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md py-2 text-left focus-visible:ring-2 focus-visible:ring-ring">
-          <span className="min-w-0 flex-1 break-words text-sm">
+          <span className="min-w-0 flex-1 text-sm break-words">
             {name}
-            {directory && <span className="block break-all text-xs text-muted-foreground">{directory}</span>}
+            {directory && <span className="block text-xs break-all text-muted-foreground">{directory}</span>}
             {failure && (
               <span role="alert" className="block text-xs text-error">
                 {failure}
@@ -227,7 +226,7 @@ export function SkillMemberRow({
       </div>
       {expanded &&
         (description ? (
-          <p className="pr-6 pb-3 pl-9 text-[13px] leading-5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+          <p className="pr-6 pb-3 pl-9 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground">
             {description}
           </p>
         ) : loading ? (
@@ -249,7 +248,7 @@ export function MarketplaceCardAction({ className, ...props }: ComponentProps<ty
     <Button
       variant="ghost"
       size="icon-sm"
-      className={cn('text-muted-foreground size-7 shrink-0 rounded-full bg-background-subtle', className)}
+      className={cn('size-7 shrink-0 rounded-full bg-background-subtle text-muted-foreground', className)}
       {...props}
     />
   )
@@ -476,57 +475,47 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
   )
 }
 
-export function MarketplaceSkeleton({ count }: { count: number }) {
+export function MarketplaceSkeleton({ count, children }: { count: number; children?: ReactNode }) {
   const { t } = useTranslation()
+  const card = children ?? (
+    <div className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
+      <Skeleton className="size-10 rounded-xl" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-3 w-2/5" />
+        <Skeleton className="h-2.5 w-3/5" />
+        <Skeleton className="h-2.5 w-1/4" />
+      </div>
+    </div>
+  )
   return (
     <div
       role="status"
       aria-label={t('common.loading')}
       className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
-          <Skeleton className="size-10 rounded-xl" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-2/5" />
-            <Skeleton className="h-2.5 w-3/5" />
-            <Skeleton className="h-2.5 w-1/4" />
-          </div>
+        <div key={i} aria-hidden>
+          {card}
         </div>
       ))}
     </div>
   )
 }
 
-export function MarketplaceLoadState({
-  loading,
-  error,
-  empty,
-  retry
-}: {
-  loading?: boolean
-  error?: unknown
-  empty: boolean
-  retry?: () => unknown
-}) {
+export function MarketplaceError({ message, retry }: { message?: string; retry: () => unknown }) {
   const { t } = useTranslation()
-  if (error)
-    return (
-      <div role="alert" className="text-error my-3 flex items-center justify-between gap-3 text-sm">
-        {t('marketplace.catalog_load_failed')}
-        <Button variant="outline" size="sm" onClick={() => void retry?.()}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  if (loading)
-    return (
-      <div className="flex h-24 items-center justify-center">
-        <Spinner text={t('common.loading')} />
-      </div>
-    )
-  if (empty)
-    return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
-  return null
+  return (
+    <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-destructive">
+      {message ?? t('marketplace.catalog_load_failed')}
+      <Button variant="outline" size="sm" onClick={() => void retry()}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  )
+}
+
+export function MarketplaceEmpty() {
+  const { t } = useTranslation()
+  return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
 }
 
 export function MarketplaceDetailContent({ className, ...props }: ComponentProps<typeof DialogContent>) {
@@ -604,7 +593,7 @@ export function MarketplaceDetailProperties({ items }: { items: { label: string;
         .filter(({ value }) => value)
         .map(({ label, value }) => (
           <div key={label} className="min-w-0 rounded-lg bg-background-subtle px-3 py-2">
-            <div className="text-muted-foreground text-xs">{label}</div>
+            <div className="text-xs text-muted-foreground">{label}</div>
             <OverflowTitle title={value}>
               <div className="mt-1 truncate text-sm font-medium">{value}</div>
             </OverflowTitle>
