@@ -161,7 +161,7 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
 
 ## 使用 OakLM 作为自定义 AI 服务商
 
-[OakLM](https://oaklm.com/) 提供预付费的纯文本推理 API，支持 DeepSeek、GLM、Kimi 和 Qwen 模型，兼容 OpenAI 与 Anthropic 接口。
+[OakLM](https://oaklm.com/) 提供预付费的推理 API，支持 DeepSeek、GLM、Kimi、Gemini 等模型，其中大多数除文本外还能读取图片，兼容 OpenAI 与 Anthropic 接口。
 
 1. **获取 API 密钥：** 在 [oaklm.com](https://oaklm.com/#signup) 注册账户，在 **Billing** 页面充值或选择套餐，然后在 **API keys** 页面创建密钥。密钥只显示一次。
 2. **添加自定义服务商：**
