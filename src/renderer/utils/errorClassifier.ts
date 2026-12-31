@@ -303,9 +303,19 @@ function isPiGatewayRelay(error: SerializedError, category: 'auth' | 'rate_limit
   return downstream !== -1 && classifyErrorCategory({ text: suffix.slice(downstream) }) === category
 }
 
+/**
+ * The fixed text of a gateway 403, matched as text because agent runtimes relay nothing else.
+ * A retry wrapper keeps the raw provider text, so its final attempt is read instead.
+ */
+function getUpstreamGatewayRejection(error?: SerializedError): string | undefined {
+  if (!error) return undefined
+  const terminal = isSerializedAiSdkRetryError(error) ? unwrapNestedErrors(error)[0] : undefined
+  return [error.message, terminal?.message].find((message) => message?.includes(PROXY_403_ERROR_MESSAGE)) ?? undefined
+}
+
 /** A gateway in front of the provider refused the request; the API key was never judged. */
 export function isUpstreamGatewayRejection(error?: SerializedError): boolean {
-  return !!error?.message?.includes(PROXY_403_ERROR_MESSAGE)
+  return getUpstreamGatewayRejection(error) !== undefined
 }
 
 export function classifyError(error?: SerializedError, providerId?: string): ErrorClassification {
@@ -343,9 +353,9 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
       navTarget: null
     }
   }
-  // Agent runtimes and retry wrappers relay only the message text, so it is the one signal every path keeps.
-  if (isUpstreamGatewayRejection(error)) {
-    return error.message?.includes(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE)
+  const gatewayRejection = getUpstreamGatewayRejection(error)
+  if (gatewayRejection) {
+    return gatewayRejection.includes(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE)
       ? { category: 'payload', i18nKey: 'error.diagnosis.gateway_rejected_too_large', navTarget: null }
       : { category: 'permission', i18nKey: 'error.diagnosis.gateway_rejected', navTarget: null }
   }

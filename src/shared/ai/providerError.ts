@@ -45,7 +45,7 @@ export const PROXY_403_ERROR_MESSAGE =
 export const PROXY_403_LARGE_REQUEST_ERROR_MESSAGE = `${PROXY_403_ERROR_MESSAGE} The request body was large, which is a likely cause.`
 
 // The smallest body limit reverse proxies commonly ship with (nginx `client_max_body_size`).
-const LARGE_REQUEST_BODY_LENGTH = 1024 * 1024
+const LARGE_REQUEST_BODY_BYTES = 1024 * 1024
 
 function isNonJsonContentType(headers: Record<string, string> | undefined): boolean {
   const header = Object.entries(headers ?? {}).find(([name]) => name.toLowerCase() === 'content-type')
@@ -68,7 +68,7 @@ export function isNonJsonProxyRejection(error: unknown, status: 403 | 413): erro
 
 function hasLargeRequestBody(error: APICallError): boolean {
   try {
-    return (JSON.stringify(error.requestBodyValues)?.length ?? 0) >= LARGE_REQUEST_BODY_LENGTH
+    return new TextEncoder().encode(JSON.stringify(error.requestBodyValues)).byteLength >= LARGE_REQUEST_BODY_BYTES
   } catch {
     return false
   }

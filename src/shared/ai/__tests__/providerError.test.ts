@@ -1296,6 +1296,13 @@ describe('serializeNestedProviderError for HTTP 403', () => {
     })
   })
 
+  it('measures the request in bytes, so 400,000 Chinese characters count as large', () => {
+    expect(serialize(html, { text: '中'.repeat(400_000) })).toMatchObject({
+      message: PROXY_403_LARGE_REQUEST_ERROR_MESSAGE
+    })
+    expect(serialize(html, { text: 'a'.repeat(400_000) })).toMatchObject({ message: PROXY_403_ERROR_MESSAGE })
+  })
+
   it('names the gateway when the request size cannot be measured', () => {
     const circular: Record<string, unknown> = {}
     circular.self = circular

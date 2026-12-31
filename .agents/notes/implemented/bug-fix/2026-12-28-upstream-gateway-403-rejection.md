@@ -10,7 +10,7 @@ A gateway or firewall in front of a provider can answer with its own HTML `403 F
 
 ## Decision
 
-- Replace a 403 HTML page, or an empty 403 body with a non-JSON content type, with one fixed message that names the gateway. The renderer recognizes that message because agent runtimes and retry wrappers relay text, not structured fields.
+- Replace a 403 HTML page, or an empty 403 body with a non-JSON content type, with one fixed message that names the gateway. The renderer recognizes that message because agent runtimes relay text, not structured fields. For a retry error it reads the final attempt, because the wrapper keeps the raw provider text.
 - Name the request size as a likely cause only when the serialized request body is at least 1 MiB, the default nginx body limit.
 - Keep HTTP 403 and send Anthropic clients `permission_error`. Only `authentication_error` makes Claude Code blame the credentials.
 - Keep the provider's text and error type for a JSON 403. A plain-text 403 keeps its text and is sent as `permission_error`.

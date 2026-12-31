@@ -24,17 +24,24 @@ import type { OutputFormat } from './adapters'
 const logger = loggerService.withContext('ApiGatewayErrors')
 
 const providerDetails = Symbol('internal provider details')
+const gatewayRejected = Symbol('non-JSON upstream 403')
 type ProviderDetails = {
   body: Record<string, unknown>
   error: Record<string, unknown>
   headers: Record<string, string>
-  nonJsonProxy403?: boolean
   nonJsonProxy413?: boolean
 }
 type InternalError = SerializedError & { [providerDetails]: ProviderDetails }
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+/** Keep who refused a request, but no upstream content, for clients that never receive provider details. */
+export function publicGatewayError(error: unknown, fallback: SerializedError): SerializedError {
+  return isNonJsonProxyRejection(getTerminalModelError(error), 403)
+    ? { ...fallback, [gatewayRejected]: true }
+    : fallback
 }
 
 /** Retain provider response details only for authenticated in-process runtime requests. */
@@ -59,7 +66,6 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   }
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
-  const nonJsonProxy403 = isNonJsonProxyRejection(api, 403)
   const nonJsonProxy413 = isNonJsonProxyRejection(api, 413)
   const proxyMessage = nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : getProxy403ErrorMessage(api)
   let body: Record<string, unknown>
@@ -87,14 +93,13 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
     })
   }
   return {
-    ...fallback,
+    ...publicGatewayError(api, fallback),
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
     message: proxyMessage ?? error.message,
     [providerDetails]: {
       body,
       error: detail,
       headers,
-      ...(nonJsonProxy403 && { nonJsonProxy403 }),
       ...(nonJsonProxy413 && { nonJsonProxy413 })
     }
   }
@@ -354,7 +359,10 @@ function transformAnthropicError(
   const { statusCode, message, type, category } = normalizeProviderError(error)
   const details = detailsOf(error)
   // Claude Code prefixes `authentication_error` with "Failed to authenticate", which a gateway block is not.
-  const isProxy403 = statusCode === 403 && (details?.nonJsonProxy403 || message.startsWith(PROXY_403_ERROR_MESSAGE))
+  const isProxy403 =
+    statusCode === 403 &&
+    ((error as { [gatewayRejected]?: boolean } | null)?.[gatewayRejected] ||
+      message.startsWith(PROXY_403_ERROR_MESSAGE))
   const errorType = type ?? (isProxy403 ? 'permission_error' : anthropicTypeForStatus(statusCode))
   const clientMessage =
     details &&
