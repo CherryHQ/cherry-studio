@@ -19,6 +19,7 @@ import {
   useComposerToolLauncherVersion,
   useComposerToolState
 } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerDraftToken } from '@renderer/components/composer/tokens'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import {
@@ -260,6 +261,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const [presetsOpen, setPresetsOpen] = useState(false)
   const presetInputAdapter = useRef<QuickPanelInputAdapter | undefined>(undefined)
   const surfaceActions = useRef<ComposerSurfaceActions | null>(null)
+  const voiceTargetId = `composer:painting:${painting.id}`
   const restorePresetFocus = useRef(false)
   useEffect(() => {
     if (presetsOpen || !restorePresetFocus.current) return
@@ -422,7 +424,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         onActionsChange={(actions) => {
           surfaceActions.current = actions
         }}
-        voiceTarget={{ targetId: `composer:painting:${painting.id}`, sourceEntityId: painting.id }}
+        voiceTarget={{ targetId: voiceTargetId, sourceEntityId: painting.id }}
         text={text}
         onTextChange={handleTextChange}
         tokens={tokens}
@@ -437,6 +439,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
               onClearMask={() => onConfigChange({ maskDataUrl: undefined })}
             />
           ) : undefined
+        }
+        queueContent={
+          <DictationFailureNotice targetId={voiceTargetId} focusInput={() => surfaceActions.current?.focus()} />
         }
         placeholder={placeholder}
         sendDisabled={
