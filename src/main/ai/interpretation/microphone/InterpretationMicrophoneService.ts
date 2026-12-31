@@ -67,6 +67,7 @@ type ActiveCapture = {
   'VoiceSessionService',
   'WindowManager',
   'PreferenceService',
+  'PowerService',
   'IpcApiService'
 ])
 export class InterpretationMicrophoneService extends BaseService {
@@ -98,6 +99,10 @@ export class InterpretationMicrophoneService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.registerAudioSource((sessionId, signal) => this.prepareAudio(sessionId, signal)))
     this.registerDisposable(sessions.onStateChanged((state) => this.followSession(state)))
+    // While it changes direction, an interrupted session stops its clock without a new state.
+    const power = application.get('PowerService')
+    this.registerDisposable(power.onSuspend(() => this.followInterruption()))
+    this.registerDisposable(power.onLockScreen(() => this.followInterruption()))
     this.registerDisposable(
       application
         .get('WindowManager')
@@ -262,7 +267,7 @@ export class InterpretationMicrophoneService extends BaseService {
       return
     }
 
-    if (LISTENING_PHASES.includes(state.phase) && state.phase !== 'idle') {
+    if (state.phase !== 'idle' && this.takesAudio(state)) {
       if (this.pendingUnavailableSessionId === state.sessionId && state.phase !== 'switching') {
         this.pendingUnavailableSessionId = undefined
         application.get('InterpretationSessionService').pause(state.sessionId, 'microphone-unavailable')
@@ -287,6 +292,16 @@ export class InterpretationMicrophoneService extends BaseService {
       if (gap) application.get('InterpretationSessionService').reportGap(endedSessionId, gap)
     }
     this.stopCapture(true)
+  }
+
+  /** The phase alone does not tell: a paused session also goes through `switching`. */
+  private takesAudio(state: Exclude<InterpretationSessionState, { phase: 'idle' }>): boolean {
+    const clock = application.get('InterpretationSessionService').getClock(state.sessionId)
+    return LISTENING_PHASES.includes(state.phase) && clock?.running === true
+  }
+
+  private followInterruption(): void {
+    if (this.listeningSessionId || this.pendingUnavailableSessionId) this.followSession(this.sessionState)
   }
 
   private openCapture(sessionId: string): void {
@@ -453,7 +468,7 @@ export class InterpretationMicrophoneService extends BaseService {
   }
 
   private elapsedOf(sessionId: string): number {
-    return application.get('InterpretationSessionService').getElapsedMs(sessionId) ?? 0
+    return application.get('InterpretationSessionService').getClock(sessionId)?.elapsedMs ?? 0
   }
 
   private updatePermission(next: MicrophonePermission): void {

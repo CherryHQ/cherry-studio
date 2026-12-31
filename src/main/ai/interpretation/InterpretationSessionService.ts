@@ -16,6 +16,7 @@ import {
   toDisposable
 } from '@main/core/lifecycle'
 import type {
+  InterpretationClock,
   InterpretationDirection,
   InterpretationEngineIdentity,
   InterpretationEngineInfo,
@@ -288,8 +289,9 @@ export class InterpretationSessionService extends BaseService {
     return true
   }
 
-  getElapsedMs(sessionId: string): number | undefined {
-    return this.session?.id === sessionId ? this.clock.read().elapsedMs : undefined
+  /** Runs exactly while this session takes audio, also in phase `switching`. */
+  getClock(sessionId: string): InterpretationClock | undefined {
+    return this.session?.id === sessionId ? this.clock.read() : undefined
   }
 
   failSession(sessionId: string, reason: InterpretationErrorReason): boolean {

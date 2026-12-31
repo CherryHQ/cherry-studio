@@ -6,7 +6,7 @@ import { BaseService } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
 import { CAPTURE_CHUNK_FRAMES } from '@shared/ipc/schemas/interpretation'
 
-import { EN_ZH, installRuntime, ManualEngine } from '../../__tests__/interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, ZH_EN } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
 import { InterpretationMicrophoneService } from '../InterpretationMicrophoneService'
 import type { SpeechDetectorFactory } from '../speechDetector'
@@ -359,6 +359,41 @@ describe('InterpretationMicrophoneService', () => {
       destroyedListener?.({ id: CAPTION_WINDOW_ID })
       expect(grants.every((grant) => grant.disposed)).toBe(true)
       await sessions.stop(sessionId)
+    })
+
+    it('keeps the microphone closed while a paused session changes direction', async () => {
+      const { sessionId } = await startRunning()
+      sessions.pause(sessionId)
+      const requestsWhilePaused = requested.length
+      const grantsWhilePaused = grants.length
+      const ready = Promise.withResolvers<void>()
+      engine.run.setDirections = vi.fn(() => ready.promise)
+
+      await sessions.setDirections(sessionId, [ZH_EN])
+      expect(state().phase).toBe('switching')
+      expect(requested.slice(requestsWhilePaused).filter(([, request]) => request !== null)).toEqual([])
+      expect(grants).toHaveLength(grantsWhilePaused)
+      expect(microphone.getState().capture).toBe('off')
+
+      ready.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state()).toMatchObject({ phase: 'paused', reason: 'user' })
+      sessions.resume(sessionId)
+      expect(lastRequest()).not.toBeNull()
+    })
+
+    it.each(['lock', 'suspend'])('releases the microphone at once on %s while the direction changes', async (event) => {
+      const { sessionId, captureId } = await startRunning()
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
+      engine.run.setDirections = vi.fn(() => new Promise<void>(() => {}))
+      await sessions.setDirections(sessionId, [ZH_EN])
+      expect(grants.at(-1)?.disposed).toBe(false)
+
+      runtime.power.emit(event)
+      expect(state().phase).toBe('switching')
+      expect(lastRequest()).toBeNull()
+      expect(grants.every((grant) => grant.disposed)).toBe(true)
+      expect(microphone.getState().capture).toBe('off')
     })
 
     it('pauses after a direction switch finishes if the microphone became unavailable mid-switch', async () => {
