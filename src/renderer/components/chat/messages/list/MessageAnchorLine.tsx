@@ -19,6 +19,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageParts } from '../blocks/MessagePartsContext'
 import type { AnchorMessage } from '../types'
+import { scheduledRunReportTaskName } from '../utils/scheduledRunReport'
 
 interface MessageLineProps {
   /** Topology only — see `AnchorMessage`. MessageList projects onto it so this
@@ -49,6 +50,7 @@ interface AnchorTurn {
   /** Turn start message — the scroll target. */
   anchorId: string
   userMessageId?: string
+  reportRun?: AnchorMessage['reportRun']
   assistantMessageId?: string
   memberIds: string[]
 }
@@ -97,14 +99,24 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   /** Scroll anchoring state: first-turn identity and count spot prepends and
    * appends; `pinned` says the user left the strip on the newest ticks, so
    * inset/viewport changes re-pin it (a manual scroll clears the pin). */
-  const scrollAnchorRef = useRef<{ firstId: string | null; count: number; entered: boolean; pinned: boolean }>({
+  const scrollAnchorRef = useRef<{
+    firstId: string | null
+    count: number
+    entered: boolean
+    pinned: boolean
+    scrollTop: number
+  }>({
     firstId: null,
     count: 0,
     entered: false,
-    pinned: true
+    pinned: true,
+    scrollTop: 0
   })
   const latestClientYRef = useRef<number | null>(null)
   const animationFrameRef = useRef<number | null>(null)
+  const lastAnchorSyncKeyRef = useRef<string | null>(null)
+  const hasMeasuredRailHeightRef = useRef(false)
+  const lastBottomInsetRef = useRef(bottomInset)
 
   /** Rail height in px; drives every tick position so they never depend on DOM
    * reads. Null until the first layout measurement, so a rail genuinely
@@ -138,7 +150,12 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
     for (const message of messages) {
       if (message.isContextBoundary) continue
       if (message.role === 'user') {
-        current = { anchorId: message.id, userMessageId: message.id, memberIds: [message.id] }
+        current = {
+          anchorId: message.id,
+          userMessageId: message.id,
+          reportRun: message.reportRun,
+          memberIds: [message.id]
+        }
         assistantOnActiveBranch = false
         result.push(current)
         continue
@@ -265,10 +282,12 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
 
   const handleScroll = (event: ReactUIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
+    if (el.scrollHeight === 0 && el.clientHeight === 0) return
     // Recompute the pin on every scroll: a resize re-pin below only fires while
     // the strip is on the newest ticks, so deliberate positions survive.
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
     scrollAnchorRef.current.pinned = maxScroll - el.scrollTop <= 1
+    scrollAnchorRef.current.scrollTop = el.scrollTop
     setScrollTop(el.scrollTop)
   }
 
@@ -284,7 +303,37 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
     []
   )
 
-  const hasRail = turns.length > 0
+  const turnCount = turns.length
+  const firstTurnId = turns[0]?.anchorId ?? null
+  const hasRail = turnCount > 0
+
+  // Track the rail height so tick geometry stays exact across window/composer
+  // resizes, and hide the rail once it is too short to be usable. Layout effect
+  // keyed on hasRail: messages load asynchronously, so on first run the rail is
+  // often not rendered yet (wrapper null) — the effect must re-run once it
+  // mounts, and measure before paint or the ticks flash top-aligned.
+  useLayoutEffect(() => {
+    if (!hasRail) {
+      hasMeasuredRailHeightRef.current = false
+      return
+    }
+    const wrapper = wrapperRef.current
+    if (!wrapper || typeof ResizeObserver === 'undefined') return
+    const update = (entries?: ResizeObserverEntry[]) => {
+      hasMeasuredRailHeightRef.current = true
+      const entry = entries?.[0]
+      const nextHeight =
+        // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Initial pre-paint rail height prevents ticks from flashing top-aligned.
+        entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect?.height ?? wrapper.getBoundingClientRect().height
+      setRailHeight(nextHeight)
+    }
+    if (!hasMeasuredRailHeightRef.current) {
+      update()
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(wrapper)
+    return () => observer.disconnect()
+  }, [hasRail])
 
   // Keep the strip's reading anchor stable across async page loads and
   // viewport changes:
@@ -302,46 +351,67 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
   // has already shrunk, that stale event would otherwise read as a user scroll
   // away from the bottom and clear the pin.
   useLayoutEffect(() => {
-    const el = railScrollRef.current
-    const anchor = scrollAnchorRef.current
-    const firstId = turns[0]?.anchorId ?? null
-    if (el) {
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
-      const added = turns.length - anchor.count
-      if (!anchor.entered) {
-        el.scrollTop = maxScroll
-        anchor.entered = true
-        anchor.pinned = true
-      } else if (added > 0 && firstId !== anchor.firstId) {
-        el.scrollTop += added * RAIL_TICK_PITCH_PX
-      } else if (added > 0 && maxScroll - el.scrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
-        el.scrollTop = maxScroll
-        anchor.pinned = true
-      }
-      if (anchor.pinned) {
-        el.scrollTop = maxScroll
-      }
-      setScrollTop(el.scrollTop)
-    }
-    anchor.firstId = firstId
-    anchor.count = turns.length
-  }, [turns, railHeight, bottomInset])
+    // Wait for the initial railHeight commit so mount does not force scrollHeight reads twice.
+    if (hasRail && railHeight === null && typeof ResizeObserver !== 'undefined') return undefined
 
-  // Track the rail height so tick geometry stays exact across window/composer
-  // resizes, and hide the rail once it is too short to be usable. Layout effect
-  // keyed on hasRail: messages load asynchronously, so on first run the rail is
-  // often not rendered yet (wrapper null) — the effect must re-run once it
-  // mounts, and measure before paint or the ticks flash top-aligned.
-  useLayoutEffect(() => {
-    if (!hasRail) return
-    const wrapper = wrapperRef.current
-    if (!wrapper || typeof ResizeObserver === 'undefined') return
-    const update = () => setRailHeight(wrapper.getBoundingClientRect().height)
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(wrapper)
-    return () => observer.disconnect()
-  }, [hasRail])
+    const syncKey = `${firstTurnId ?? ''}:${turnCount}:${railHeight ?? ''}:${bottomInset}`
+    const bottomInsetChanged = lastBottomInsetRef.current !== bottomInset
+    lastBottomInsetRef.current = bottomInset
+    const viewport = Math.max(0, (railHeight ?? 0) - RAIL_MIN_EDGE_MARGIN_PX * 2)
+    const overflows = railHeight === null ? true : turnCount * RAIL_TICK_PITCH_PX > viewport
+
+    const syncAnchorScroll = () => {
+      const el = railScrollRef.current
+      const anchor = scrollAnchorRef.current
+      if (el) {
+        // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint anchor sync must re-pin before stale async scroll events clear the pin.
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+        const currentScrollTop = el.scrollTop
+        const baseScrollTop = anchor.entered ? anchor.scrollTop : currentScrollTop
+        let target = Math.min(maxScroll, baseScrollTop)
+        const added = turnCount - anchor.count
+        if (!anchor.entered) {
+          anchor.entered = true
+          anchor.pinned = true
+        } else if (added > 0 && firstTurnId !== anchor.firstId) {
+          target = Math.min(maxScroll, baseScrollTop + added * RAIL_TICK_PITCH_PX)
+        } else if (added > 0 && maxScroll - baseScrollTop <= added * RAIL_TICK_PITCH_PX + 1) {
+          anchor.pinned = true
+        }
+        if (anchor.pinned) target = maxScroll
+        target = Math.max(0, Math.min(maxScroll, target))
+        if (target !== currentScrollTop) {
+          el.scrollTop = target
+        }
+        anchor.scrollTop = target
+        setScrollTop(target)
+      }
+      anchor.firstId = firstTurnId
+      anchor.count = turnCount
+    }
+
+    if (lastAnchorSyncKeyRef.current === syncKey && scrollAnchorRef.current.entered) {
+      if (!overflows) return undefined
+      const restoreRafId = requestAnimationFrame(syncAnchorScroll)
+      return () => cancelAnimationFrame(restoreRafId)
+    }
+
+    lastAnchorSyncKeyRef.current = syncKey
+    // Non-overflowing strips already have maxScroll === 0; skip synchronous scrollHeight reads.
+    if (hasRail && !overflows && !bottomInsetChanged && scrollAnchorRef.current.scrollTop === 0) {
+      const anchor = scrollAnchorRef.current
+      anchor.entered = true
+      anchor.pinned = true
+      anchor.scrollTop = 0
+      anchor.firstId = firstTurnId
+      anchor.count = turnCount
+      setScrollTop(0)
+      return undefined
+    }
+
+    syncAnchorScroll()
+    return undefined
+  }, [hasRail, firstTurnId, turnCount, railHeight, bottomInset])
 
   if (!hasRail) return null
 
@@ -432,7 +502,7 @@ const MessageAnchorLine = memo(function MessageAnchorLine({
                 aria-current={isActive ? 'true' : undefined}
                 // Preflight already zeroes button padding/background/border, so
                 // the layout classes alone keep the visuals unchanged.
-                className="flex w-full shrink-0 cursor-pointer items-center justify-end rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex w-full shrink-0 cursor-pointer items-center justify-end rounded-sm focus-visible:outline-hidden"
                 style={{ height: RAIL_TICK_PITCH_PX }}
                 onFocus={() => setKeyboardAnchorId(turn.anchorId)}
                 onBlur={() => setKeyboardAnchorId((current) => (current === turn.anchorId ? null : current))}
@@ -473,22 +543,29 @@ interface MessageAnchorPreviewCardProps extends AnchorPreviewProps {
   top: number
 }
 
-const MessageAnchorPreviewCard: FC<MessageAnchorPreviewCardProps> = ({ turn, top, ...preview }) => (
-  <div
-    className="pointer-events-none absolute right-full z-30 flex w-max max-w-80 -translate-y-1/2 flex-col gap-1 rounded-xl border-[0.5px] border-border bg-popover p-3 text-popover-foreground shadow-lg transition-[top] duration-150 ease-[cubic-bezier(0.25,1,0.5,1)] empty:hidden"
-    style={{ top }}>
-    <AnchorPreviewLine
-      {...preview}
-      messageId={turn.userMessageId}
-      className="line-clamp-1 text-sm font-medium break-all text-foreground"
-    />
-    <AnchorPreviewLine
-      {...preview}
-      messageId={turn.assistantMessageId}
-      className="line-clamp-2 text-sm leading-5 break-all text-muted-foreground"
-    />
-  </div>
-)
+const USER_PREVIEW_CLASS = 'line-clamp-1 text-sm font-medium break-all text-foreground'
+
+const MessageAnchorPreviewCard: FC<MessageAnchorPreviewCardProps> = ({ turn, top, ...preview }) => {
+  const { t } = useTranslation()
+  return (
+    <div
+      className="pointer-events-none absolute right-full z-30 flex w-max max-w-80 -translate-y-1/2 flex-col gap-1 rounded-xl border-[0.5px] border-border bg-popover p-3 text-popover-foreground shadow-lg transition-[top] duration-150 ease-[cubic-bezier(0.25,1,0.5,1)] empty:hidden"
+      style={{ top }}>
+      {turn.reportRun ? (
+        <div className={USER_PREVIEW_CLASS}>
+          {t('agent.session_delivery.scheduled_run.label')} {scheduledRunReportTaskName(turn.reportRun)}
+        </div>
+      ) : (
+        <AnchorPreviewLine {...preview} messageId={turn.userMessageId} className={USER_PREVIEW_CLASS} />
+      )}
+      <AnchorPreviewLine
+        {...preview}
+        messageId={turn.assistantMessageId}
+        className="line-clamp-2 text-sm leading-5 break-all text-muted-foreground"
+      />
+    </div>
+  )
+}
 
 interface AnchorPreviewLineProps extends AnchorPreviewProps {
   messageId?: string

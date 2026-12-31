@@ -116,7 +116,7 @@ test(...caseDefinition('M-03'), async ({ app, mainWindow: page }) => {
     await page.reload()
 
     await openSettingsSection(page, 'Model Provider')
-    await page.getByPlaceholder('Search Providers...', { exact: true }).fill(providerName)
+    await page.getByLabel('Search Providers...', { exact: true }).fill(providerName)
     await page.getByTestId(`provider-list-item-${providerId}`).click()
     const detail = page.getByTestId('provider-detail-shell')
     const list = detail.getByTestId('provider-model-list').getByRole('list')
@@ -156,7 +156,7 @@ test(...caseDefinition('M-03'), async ({ app, mainWindow: page }) => {
       providerId
     )
     expect(removed.status).toBe(204)
-    const providerSearch = page.getByPlaceholder('Search Providers...', { exact: true })
+    const providerSearch = page.getByLabel('Search Providers...', { exact: true })
     if (await providerSearch.isVisible()) await providerSearch.fill('')
     await page.setViewportSize(viewport)
   }
@@ -370,11 +370,13 @@ async function verifyStreamFailure(
     } else {
       disconnect = fixture.server.disconnect
     }
+    // Word pacing buffers "colors." until the stream ends. Seeing "into" confirms the final delta arrived.
+    const visiblePartialText = partialText.slice(0, partialText.lastIndexOf(' '))
     const response = page
       .locator('[data-ui~="chat.message"][data-message-id]:visible')
-      .filter({ hasText: partialText })
+      .filter({ hasText: visiblePartialText })
       .last()
-    await expect(response.getByText(partialText, { exact: true })).toBeVisible()
+    await expect(response.getByText(visiblePartialText, { exact: true })).toBeVisible()
     await expect(page.locator('[data-ui~="chat.composer.action.pause"]')).toBeVisible()
     const messageId = await response.getAttribute('data-message-id')
     if (!messageId) throw new Error('Streaming response has no message ID')

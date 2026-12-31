@@ -309,7 +309,7 @@ committed. Per-chunk delivery is unaffected.
 ```typescript
 interface ActiveStream {
   topicId: string
-  executions: Map<UniqueModelId, StreamExecution>   // 1 entry single-model, N multi-model
+  executions: Map<ExecutionId, StreamExecution>   // 1 entry single-model, N multi-model
   listeners: Map<string, StreamListener>            // shared across executions
   // 'pending' on creation; flips to 'streaming' on first chunk; derived
   // from executions on terminal (done / aborted / error /
@@ -322,7 +322,7 @@ interface ActiveStream {
 }
 
 interface StreamExecution {
-  modelId: UniqueModelId
+  modelId: ExecutionId
   anchorMessageId?: string  // placeholder id for submit/regen, anchor id for continue
   abortController: AbortController
   status: 'streaming' | 'done' | 'error' | 'aborted'
@@ -383,8 +383,18 @@ pauses while an execution's `pendingApprovalToolCallIds` set is non-empty:
 evicted chunks are pure history, but a pending approval's `tool-input-*`
 chunks are still-operable state a reconnect must replay for the user to
 decide. Growth stays bounded because the approval blocks the round (almost no
-chunks stream during the wait) and `approvalIdleTimeoutMs` caps the window.
-Eviction resumes with the same chunk that resolves the approval.
+chunks stream during the wait) and `chat.stream.approval_idle_timeout_minutes`
+(default 120 min, fallback `approvalIdleTimeoutMs`) caps the window. That
+approval-wait override applies only to `messages` (Agent Session) streams, which
+block in-stream waiting for the human; ordinary Chat (`chunks`) streams finish
+before continuation approval can be answered and always keep their finite stream
+idle timeout while live. Setting the preference to `0` disables the approval
+wait timer on `messages` streams so an unattended approval is not aborted
+automatically — removing that safeguard until the user responds or the app quits
+(while keeping sleep prevention active if enabled). When the last pending
+approval clears via `resolveToolApproval`, `retireToolApproval`, or a tool
+outcome part, `exec.rearmIdle` immediately restores the finite stream idle
+timeout. Eviction resumes with the same chunk that resolves the approval.
 
 A host-recorded refusal remains `output-denied` in the message projection and final persistence input even if the runtime later reports the rejected tool as an error. Allowed tools retain their actual execution results; an allowed call can still fail.
 
@@ -505,7 +515,7 @@ class AiStreamManager {
 interface SendInput {
   topicId: string
   models: ReadonlyArray<{
-    modelId: UniqueModelId
+    modelId: ExecutionId
     request: AiStreamRequest
     runtimeTimingSeed?: MessageRuntimeTiming
     seedFromEmpty?: boolean
@@ -572,11 +582,19 @@ For `messages`, `pipeMessageStream` relays accepted part operations, reads
 execution metadata and materializes a message for terminal persistence. Native
 errors travel on the control stream. The publisher reads the Agent owner for
 attach baselines. Idle timeout, approval tracking and terminal dispatch remain
-owned by the manager. The following chunk steps apply to `chunks`.
+owned by the manager. While a tool approval is pending on `messages`, the idle
+timer switches to `chat.stream.approval_idle_timeout_minutes` (default 120 min;
+`0` pauses the timer until `resolveToolApproval`, `retireToolApproval`, or a
+tool outcome part clears the last pending approval and rearms the finite stream
+idle timeout). The following chunk steps apply to `chunks`.
 
-**Step 2 — wrap with `withIdleTimeout`.** Resets per chunk; on idle
-timeout it aborts `exec.abortController`, which the upstream request is
-already wired to.
+**Step 2 — wrap with `withIdleTimeout`.** Resets per chunk using
+`request.requestOptions.timeout` when provided, otherwise the normalized
+`chat.stream.idle_timeout_minutes` preference (default 120 min, finite only,
+fallback `CHAT_STREAM_IDLE_TIMEOUT_MS`). Because ordinary Chat (`chunks`) tool
+approvals are answered after the stream ends via continuation, `chunks` always
+keeps this finite stream idle timeout while live. On timeout it aborts
+`exec.abortController`, which the upstream request is already wired to.
 
 **Step 3 — `pipeStreamLoop` isolates source errors before teeing the stream.**
 
@@ -765,7 +783,7 @@ the inject branch. If the continuation itself fails to launch, the topic is driv
 to a terminal `error` rather than sticking at `streaming`.
 
 Agent-session topics use a parallel, queue-based mechanism — never an interrupt.
-A live follow-up is steered into the running turn via `connection.redirect()`
+A live follow-up is steered into the running turn via `connection.threadInput.steer.submit()`
 (no abort). Native admission owns already dispatched inputs, including Claude
 inputs that cross a turn's end; the host does not resend them. Inputs that the
 host has not dispatched remain in `runtimeState.queue`. `send()` only upserts the new
@@ -781,7 +799,7 @@ duplicated; the rest are stream-manager-specific.
 |---|---|---|---|
 | Submit (standard) | `ai.stream.open` | `dispatchStreamRequest` → `prepareDispatch` (persist user msg, reserve placeholders, build listeners + models) → `manager.send` → N × `runExecutionLoop` | `PersistenceListener.persistAssistant` → terminal projection; raw listeners receive `onDone`; chat lifecycle `scheduleCleanup(30 s)` |
 | Steering — chat resubmit | `ai.stream.open` on a live chat topic | provider persists the steer user row + `enqueuePendingSteer` → `pendingSteers`; `steerYield` stops the running turn cleanly; `onExecutionDone` chains a `steer-continuation` | prior turn persisted as **`success`**; the continuation answers the steer — see [Steering](#steering) |
-| Agent-session follow-up | `ai.stream.open` on a live `agent-session:*` topic | provider persists the user row, `enqueueUserMessage` steers via `connection.redirect()` (no abort) or queues on `runtimeState.queue`; `manager.send` upserts the subscriber → `{ mode: 'injected' }` | steer folds into the current turn (rolled at a `steer-boundary`), else the next turn starts from `runtimeState.queue` — see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up) |
+| Agent-session follow-up | `ai.stream.open` on a live `agent-session:*` topic | provider persists the user row, `enqueueUserMessage` steers via `connection.threadInput.steer.submit()` (no abort) or queues on `runtimeState.queue`; `manager.send` upserts the subscriber → `{ mode: 'injected' }` | steer folds into the current turn (rolled at a `steer-boundary`), else the next turn starts from `runtimeState.queue` — see [Agent Session Runtime](./agent-session-runtime.md#live-follow-up) |
 | Tool-approval pause+resume | approval-request chunk → `awaiting-approval` | decision via `ai.tool.respond_approval`; a live agent runtime resolves its registry entry, while MCP dispatches `continue-conversation` | card clears when the resumed stream broadcasts `pending` — see [Tool Approval](./tool-approval.md) |
 | Desktop reconnect | `ai.projection.attach` on mount | Register a window-scoped subscription and return the current message baseline; subsequent revisions arrive through `ai.projection.changed` | live messages resume; a committed reply yields to its history row; attach never changes runtime state |
 | Raw-stream reconnect | `ai.stream.attach` | `manager.attach`: `not-found` / streaming (register listener + compact replay) / done-paused (`finalMessage(s)`) / error | bounded raw replay or terminal result for consumers that still require chunks |
@@ -923,7 +941,7 @@ interface ChatContextProvider {
 
 interface PreparedDispatch {
   topicId: string
-  models: ReadonlyArray<{ modelId: UniqueModelId; request: AiStreamRequest; rootSpan?: Span }>
+  models: ReadonlyArray<{ modelId: ExecutionId; request: AiStreamRequest; rootSpan?: Span }>
   listeners: StreamListener[]   // subscriber + per-execution PersistenceListener(s)
   pendingSteerUserMessageId?: string   // persistent steer branch only; marks the dispatch enqueue-only
   reservedMessages?: CherryUIMessage[] // user/assistant skeletons created for this dispatch

@@ -2,12 +2,14 @@ import fs from 'fs/promises'
 import path from 'path'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
+import iconv from 'iconv-lite'
 import * as z from 'zod'
 
-import { isTextByContent } from '@main/utils/file'
+import { getTextFileEncoding } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { DEFAULT_READ_LIMIT, MAX_LINE_LENGTH, validatePath } from '../types'
+import { DEFAULT_READ_LIMIT, MAX_LINE_LENGTH, MAX_READ_FILE_BYTES, validatePath } from '../types'
 
 // Schema definition
 export const ReadToolSchema = z.object({
@@ -18,6 +20,7 @@ export const ReadToolSchema = z.object({
 
 // Tool definition with detailed description
 export const readToolDefinition = {
+  title: 'Read file',
   description: `Read a workspace file with line numbers, up to 2000 lines. Use offset and limit for long files.`,
   inputSchema: ReadToolSchema
 }
@@ -33,6 +36,9 @@ export async function handleReadTool(args: z.infer<typeof ReadToolSchema>, baseD
     if (!stats.isFile()) {
       throw new Error(`Path is not a file: ${filePath}`)
     }
+    if (stats.size > MAX_READ_FILE_BYTES) {
+      throw new Error(`File is ${stats.size} bytes, above the ${MAX_READ_FILE_BYTES}-byte read limit: ${filePath}`)
+    }
   } catch (error: any) {
     if (error.code === 'ENOENT') {
       throw new Error(`File not found: ${filePath}`)
@@ -40,13 +46,13 @@ export async function handleReadTool(args: z.infer<typeof ReadToolSchema>, baseD
     throw error
   }
 
-  // Check if file is binary
-  if (!(await isTextByContent(AbsoluteFilePathSchema.parse(validPath)))) {
+  const encoding = await getTextFileEncoding(AbsoluteFilePathSchema.parse(validPath))
+  if (encoding === null) {
     throw new Error(`Cannot read binary file: ${filePath}`)
   }
 
-  // Read file content
-  const content = await fs.readFile(validPath, 'utf-8')
+  const content =
+    encoding === 'UTF-8' ? await fs.readFile(validPath, 'utf-8') : iconv.decode(await fs.readFile(validPath), encoding)
   const lines = content.split('\n')
 
   // Apply offset and limit
@@ -71,7 +77,8 @@ export async function handleReadTool(args: z.infer<typeof ReadToolSchema>, baseD
 
   selectedLines.forEach((line, index) => {
     const lineNumber = offset + index + 1
-    const truncatedLine = line.length > MAX_LINE_LENGTH ? line.substring(0, MAX_LINE_LENGTH) + '...' : line
+    const truncatedLine =
+      line.length > MAX_LINE_LENGTH ? line.substring(0, clampSurrogateBoundary(line, MAX_LINE_LENGTH)) + '...' : line
     output.push(`${lineNumber.toString().padStart(6)}\t${truncatedLine}`)
   })
 

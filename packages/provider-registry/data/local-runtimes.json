@@ -1,0 +1,373 @@
+{
+  "engineRuntimes": [
+    {
+      "engine": "ryzen-hybrid-bridge",
+      "sha256": "5dec97eb676226f5d2a73c30bc7287c6dba383eaa013f7d0fd1a945b913d72b0",
+      "sizeBytes": 110174099,
+      "target": "linux-x64",
+      "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-linux-x64.tgz",
+      "version": "0.1.2"
+    },
+    {
+      "engine": "ryzen-hybrid-bridge",
+      "sha256": "0f1774a275e612239d773f599efe11ada75ce3214e69e69ffe9a8d46b5696a17",
+      "sizeBytes": 70387649,
+      "target": "win32-x64",
+      "url": "https://github.com/lianshuang-photo/ryzen-hybrid-bridge/releases/download/v0.1.2/ryzen-hybrid-bridge-win32-x64.tgz",
+      "version": "0.1.2"
+    }
+  ],
+  "runtimes": {
+    "ffmpeg": {
+      "minimumMacOS": "12.0",
+      "platforms": {
+        "darwin-arm64": {
+          "downloadBytes": 52076526,
+          "entryFile": "ffmpeg",
+          "installSubdir": "8.1.3-2/darwin-arm64",
+          "installedBytes": 114356080,
+          "packageName": "@cherrystudio/ffmpeg-darwin-arm64",
+          "supportFiles": ["ffprobe"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "bbcb8b760a5b57cbf14206bab86a309e8233f00d42e61133a9ac5631bcfdfe23"
+        },
+        "linux-x64": {
+          "downloadBytes": 85543364,
+          "entryFile": "ffmpeg",
+          "installSubdir": "8.1.3-2/linux-x64",
+          "installedBytes": 219615920,
+          "packageName": "@cherrystudio/ffmpeg-linux-x64",
+          "supportFiles": ["ffprobe"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "94f295dd3e858373053e6a0a8b4c611deb72b445545c2f81f52e8c9e69d488f7"
+        },
+        "win32-x64": {
+          "downloadBytes": 69880891,
+          "entryFile": "ffmpeg.exe",
+          "installSubdir": "8.1.3-2/win32-x64",
+          "installedBytes": 185777664,
+          "packageName": "@cherrystudio/ffmpeg-win32-x64",
+          "supportFiles": ["ffprobe.exe"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "6b623c804fb0c43b701dee53bc69c457b5763d839b5156b10c61f3d52981903e"
+        }
+      },
+      "provenance": {
+        "license": {
+          "spdx": "GPL-3.0-or-later",
+          "url": "https://github.com/jellyfin/jellyfin-ffmpeg/blob/v8.1.3-2/COPYING.GPLv3"
+        },
+        "upstream": {
+          "revision": "7250de8375a4959ac1c25c139ce9789fdac199fb",
+          "url": "https://github.com/jellyfin/jellyfin-ffmpeg"
+        }
+      },
+      "version": "8.1.3-2"
+    },
+    "llama-server": {
+      "minimumMacOS": "13.3",
+      "platforms": {
+        "darwin-arm64": {
+          "downloadBytes": 12814739,
+          "entryFile": "llama-server",
+          "installSubdir": "b12892/darwin-arm64",
+          "installedBytes": 32915246,
+          "packageName": "@cherrystudio/llama-server-darwin-arm64",
+          "supportFiles": [
+            "LICENSE",
+            "libggml-base.1.dylib",
+            "libggml-blas.1.dylib",
+            "libggml-cpu.1.dylib",
+            "libggml-metal.1.dylib",
+            "libggml-rpc.1.dylib",
+            "libggml.1.dylib",
+            "libllama-common.1.dylib",
+            "libllama-server-impl.dylib",
+            "libllama.1.dylib",
+            "libmtmd.1.dylib"
+          ],
+          "tarballPrefix": "package/",
+          "tarballSha256": "feeb8c54f5b2c426af8f5331cab6f8aea164e61e39b8746fe8cf8db2afd15a11"
+        },
+        "linux-x64": {
+          "accelerators": {
+            "cuda": [
+              {
+                "downloadBytes": 594379412,
+                "entryFile": "libcudart.so.12",
+                "installSubdir": "b12892/linux-x64/cuda/runtime",
+                "installedBytes": 868893264,
+                "packageName": "cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64",
+                "supportFiles": ["libcublas.so.12", "libcublasLt.so.12"],
+                "tarballPrefix": "cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64/",
+                "tarballSha256": "d9bb3e5e8d922bea40b9782305cef373d2122f90f96e596b354b2eb60ed1ddd9",
+                "tarballUrls": [
+                  "https://github.com/ggml-org/llama.cpp/releases/download/b12892/cudart-llama-b12892-bin-ubuntu-cuda-12.8-x64.tar.gz"
+                ]
+              },
+              {
+                "downloadBytes": 229214299,
+                "entryFile": "libggml-cuda.so",
+                "installSubdir": "b12892/linux-x64/cuda/backend",
+                "installedBytes": 232038080,
+                "packageName": "llama-b12892-bin-ubuntu-cuda-12.8-x64",
+                "supportFiles": [],
+                "tarballPrefix": "llama-b12892/",
+                "tarballSha256": "25ed4cfcd924b452050aaf5d8bff315e4a51f3a9ffb435df71164b51bb53f913",
+                "tarballUrls": [
+                  "https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-ubuntu-cuda-12.8-x64.tar.gz"
+                ]
+              }
+            ]
+          },
+          "downloadBytes": 32686708,
+          "entryFile": "llama-server",
+          "installSubdir": "b12892/linux-x64",
+          "installedBytes": 93679918,
+          "packageName": "@cherrystudio/llama-server-linux-x64",
+          "supportFiles": [
+            "LICENSE",
+            "libggml-base.so.1",
+            "libggml-cpu-alderlake.so",
+            "libggml-cpu-cannonlake.so",
+            "libggml-cpu-cascadelake.so",
+            "libggml-cpu-cooperlake.so",
+            "libggml-cpu-haswell.so",
+            "libggml-cpu-icelake.so",
+            "libggml-cpu-ivybridge.so",
+            "libggml-cpu-piledriver.so",
+            "libggml-cpu-sandybridge.so",
+            "libggml-cpu-sapphirerapids.so",
+            "libggml-cpu-skylakex.so",
+            "libggml-cpu-sse42.so",
+            "libggml-cpu-x64.so",
+            "libggml-cpu-zen4.so",
+            "libggml-vulkan.so",
+            "libggml.so.1",
+            "libllama-common.so.1",
+            "libllama-server-impl.so",
+            "libllama.so.1",
+            "libmtmd.so.1"
+          ],
+          "tarballPrefix": "package/",
+          "tarballSha256": "2466bb0f81b477828fbed22eb609f49d524b2c4db49e44e350a345b3983935d7"
+        },
+        "win32-x64": {
+          "accelerators": {
+            "cuda": [
+              {
+                "downloadBytes": 391443627,
+                "entryFile": "cudart64_12.dll",
+                "installSubdir": "b12892/win32-x64/cuda/runtime",
+                "installedBytes": 574138880,
+                "packageName": "cudart-llama-bin-win-cuda-12.4-x64",
+                "supportFiles": ["cublas64_12.dll", "cublasLt64_12.dll"],
+                "tarballPrefix": "",
+                "tarballSha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+                "tarballUrls": [
+                  "https://github.com/ggml-org/llama.cpp/releases/download/b12892/cudart-llama-bin-win-cuda-12.4-x64.zip"
+                ]
+              },
+              {
+                "downloadBytes": 375047463,
+                "entryFile": "ggml-cuda.dll",
+                "installSubdir": "b12892/win32-x64/cuda/backend",
+                "installedBytes": 807860736,
+                "packageName": "llama-b12892-bin-win-cuda-12.4-x64",
+                "supportFiles": [],
+                "tarballPrefix": "",
+                "tarballSha256": "b749f7ee8904295e23a5e7df6de80b86c4e3d34c47557201232d0625942c6636",
+                "tarballUrls": [
+                  "https://github.com/ggml-org/llama.cpp/releases/download/b12892/llama-b12892-bin-win-cuda-12.4-x64.zip"
+                ]
+              }
+            ]
+          },
+          "downloadBytes": 34542497,
+          "entryFile": "llama-server.exe",
+          "installSubdir": "b12892/win32-x64",
+          "installedBytes": 97163549,
+          "packageName": "@cherrystudio/llama-server-win32-x64",
+          "supportFiles": [
+            "LICENSE-LLVM-OpenMP",
+            "ggml-base.dll",
+            "ggml-cpu-alderlake.dll",
+            "ggml-cpu-cannonlake.dll",
+            "ggml-cpu-cascadelake.dll",
+            "ggml-cpu-cooperlake.dll",
+            "ggml-cpu-haswell.dll",
+            "ggml-cpu-icelake.dll",
+            "ggml-cpu-ivybridge.dll",
+            "ggml-cpu-piledriver.dll",
+            "ggml-cpu-sandybridge.dll",
+            "ggml-cpu-sapphirerapids.dll",
+            "ggml-cpu-skylakex.dll",
+            "ggml-cpu-sse42.dll",
+            "ggml-cpu-x64.dll",
+            "ggml-cpu-zen4.dll",
+            "ggml-vulkan.dll",
+            "ggml.dll",
+            "libomp.dll",
+            "llama-common.dll",
+            "llama-server-impl.dll",
+            "llama.dll",
+            "mtmd.dll"
+          ],
+          "tarballPrefix": "package/",
+          "tarballSha256": "69e7a68a7753cea336dc7de599930804332fcdf6386d0dacac5cc79911e2138f"
+        }
+      },
+      "provenance": {
+        "license": {
+          "spdx": "MIT",
+          "url": "https://github.com/ggml-org/llama.cpp/blob/b12892/LICENSE"
+        },
+        "upstream": {
+          "revision": "7dca4a8daa01d1c040332dddd2cd236eab494e86",
+          "url": "https://github.com/ggml-org/llama.cpp"
+        }
+      },
+      "version": "0.0.12892"
+    },
+    "mlx-node": {
+      "minimumMacOS": "26.2",
+      "platforms": {
+        "darwin-arm64": {
+          "entryFile": "mlx-core.darwin-arm64.node",
+          "installSubdir": "mlx-node-0.0.38/darwin/arm64",
+          "packageName": "@mlx-node/core-darwin-arm64",
+          "supportFiles": ["mlx.metallib", "paged_attn.metallib"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "40df2c0054cc01c39bb6fa8bb1c0699fdb72f92b8b886435ba65e94903fa3666"
+        }
+      },
+      "provenance": {
+        "license": {
+          "spdx": "MIT",
+          "url": "https://github.com/mlx-node/mlx-node/blob/5166e5b765f1c5b01cfe70188f35fffd1d2950ea/LICENSE"
+        },
+        "upstream": {
+          "revision": "5166e5b765f1c5b01cfe70188f35fffd1d2950ea",
+          "url": "https://github.com/mlx-node/mlx-node"
+        }
+      },
+      "version": "0.0.38"
+    },
+    "onnxruntime-node": {
+      "platforms": {
+        "darwin-arm64": {
+          "entryFile": "onnxruntime_binding.node",
+          "installSubdir": "napi-v6/darwin/arm64",
+          "packageName": "onnxruntime-node",
+          "supportFiles": ["libonnxruntime.1.25.1.dylib"],
+          "tarballPrefix": "package/bin/napi-v6/darwin/arm64/",
+          "tarballSha256": "582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9"
+        },
+        "linux-arm64": {
+          "entryFile": "onnxruntime_binding.node",
+          "installSubdir": "napi-v6/linux/arm64",
+          "packageName": "onnxruntime-node",
+          "supportFiles": ["libonnxruntime.so.1"],
+          "tarballPrefix": "package/bin/napi-v6/linux/arm64/",
+          "tarballSha256": "582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9"
+        },
+        "linux-x64": {
+          "entryFile": "onnxruntime_binding.node",
+          "installSubdir": "napi-v6/linux/x64",
+          "packageName": "onnxruntime-node",
+          "supportFiles": ["libonnxruntime.so.1"],
+          "tarballPrefix": "package/bin/napi-v6/linux/x64/",
+          "tarballSha256": "582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9"
+        },
+        "win32-arm64": {
+          "entryFile": "onnxruntime_binding.node",
+          "installSubdir": "napi-v6/win32/arm64",
+          "packageName": "onnxruntime-node",
+          "supportFiles": ["onnxruntime.dll", "DirectML.dll", "dxil.dll", "dxcompiler.dll"],
+          "tarballPrefix": "package/bin/napi-v6/win32/arm64/",
+          "tarballSha256": "582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9"
+        },
+        "win32-x64": {
+          "entryFile": "onnxruntime_binding.node",
+          "installSubdir": "napi-v6/win32/x64",
+          "packageName": "onnxruntime-node",
+          "supportFiles": ["onnxruntime.dll", "DirectML.dll", "dxil.dll", "dxcompiler.dll"],
+          "tarballPrefix": "package/bin/napi-v6/win32/x64/",
+          "tarballSha256": "582c44aac00414a5580fe9dcbebcb12c8bf1cc703ab3507203455db842e168f9"
+        }
+      },
+      "version": "1.25.1"
+    },
+    "sherpa-onnx": {
+      "platforms": {
+        "darwin-arm64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/darwin/arm64",
+          "packageName": "sherpa-onnx-darwin-arm64",
+          "supportFiles": ["libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "7e48259845d72528d344a0a4ca4c2837af7a6ea111bf5604096707dc3d3e2ff8"
+        },
+        "darwin-x64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/darwin/x64",
+          "packageName": "sherpa-onnx-darwin-x64",
+          "supportFiles": ["libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "0818d29eaff62b9f9f4e8c4042b8f73920562c31879ad33f9862c91dbda10571"
+        },
+        "linux-arm64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/linux/arm64",
+          "packageName": "sherpa-onnx-linux-arm64",
+          "supportFiles": ["libsherpa-onnx-c-api.so", "libonnxruntime.so"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "0d41c3b83cefc468990c718a276079a2d7a3c4eb8d3bf087cff0fbd71524d3c6"
+        },
+        "linux-x64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/linux/x64",
+          "packageName": "sherpa-onnx-linux-x64",
+          "supportFiles": ["libsherpa-onnx-c-api.so", "libonnxruntime.so"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "7db826dabf368aacc5bb63a918948d5aff206d01730c1153e5918ba67d705880"
+        },
+        "win32-arm64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/win32/arm64",
+          "packageName": "@cherrystudio/sherpa-onnx-win32-arm64",
+          "supportFiles": [
+            "onnxruntime_providers_shared.dll",
+            "onnxruntime.dll",
+            "sherpa-onnx-c-api.dll",
+            "sherpa-onnx-cxx-api.dll",
+            "LICENSE",
+            "build-info.json"
+          ],
+          "tarballPrefix": "package/",
+          "tarballSha256": "1c412d52c35fd2454118c9f87d968656e1cc7890bc53f66ef724c42a41e5a2bb"
+        },
+        "win32-x64": {
+          "entryFile": "sherpa-onnx.node",
+          "installSubdir": "2.0.3/win32/x64",
+          "packageName": "sherpa-onnx-win-x64",
+          "supportFiles": ["onnxruntime_providers_shared.dll", "onnxruntime.dll", "sherpa-onnx-c-api.dll"],
+          "tarballPrefix": "package/",
+          "tarballSha256": "a965ef89c99381d99e0ae45e94021df6e2bd4db47f5cf97914dbde2507f32191"
+        }
+      },
+      "provenance": {
+        "license": {
+          "spdx": "Apache-2.0",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/blob/38016c6e0622e90bf417c35e8b47e0eb805af417/LICENSE"
+        },
+        "upstream": {
+          "revision": "38016c6e0622e90bf417c35e8b47e0eb805af417",
+          "url": "https://github.com/k2-fsa/sherpa-onnx"
+        }
+      },
+      "version": "2.0.3"
+    }
+  },
+  "version": "5c6b6a5bc49a77cd"
+}

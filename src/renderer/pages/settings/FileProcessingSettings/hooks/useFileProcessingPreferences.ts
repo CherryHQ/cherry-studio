@@ -1,9 +1,23 @@
+import { isEqual } from 'es-toolkit/compat'
 import { useCallback, useMemo } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
-import type { FileProcessorFeature, FileProcessorId } from '@shared/data/preference/preferenceTypes'
-import { type FileProcessorMerged, PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
+import type {
+  FileProcessorFeature,
+  FileProcessorId,
+  FileProcessorOverride
+} from '@shared/data/preference/preferenceTypes'
+import {
+  type FileProcessorMerged,
+  FILE_PROCESSOR_PRESET_MAP,
+  PRESETS_FILE_PROCESSORS
+} from '@shared/data/presets/fileProcessing'
+import { Sequencer } from '@shared/utils/async'
+
+const OVERRIDES_KEY = 'feature.file_processing.overrides'
+// All processors share one preference. Serialize the read/merge/write across settings panels.
+const overrideWrites = new Sequencer()
 
 const FILE_PROCESSING_KEYS = {
   defaultDocumentProcessor: 'feature.file_processing.default_document_to_markdown',
@@ -17,7 +31,7 @@ const DEFAULT_KEY_BY_FEATURE = {
 
 export function useFileProcessingPreferences() {
   const [preferences, setPreferences] = useMultiplePreferences(FILE_PROCESSING_KEYS)
-  const [overrides] = usePreference('feature.file_processing.overrides')
+  const [overrides, setOverrides] = usePreference(OVERRIDES_KEY)
 
   const processors = useMemo<FileProcessorMerged[]>(() => {
     return PRESETS_FILE_PROCESSORS.map((preset) => {
@@ -43,11 +57,26 @@ export function useFileProcessingPreferences() {
     [setPreferences]
   )
 
-  // Single-field edits are applied in the main process against its current value, so a save
-  // never writes back a stale whole-map snapshot (for example after a reset).
-  const setApiKeys = useCallback(async (processorId: FileProcessorId, apiKeys: string[]) => {
-    await preferenceService.editFileProcessorOption(processorId, { type: 'apiKeys', apiKeys })
-  }, [])
+  const updateProcessor = useCallback(
+    (processorId: FileProcessorId, update: (current: FileProcessorOverride) => FileProcessorOverride) =>
+      overrideWrites.queue(async () => {
+        const latest = preferenceService.getCachedValue(OVERRIDES_KEY) ?? overrides
+        const current = latest[processorId] ?? {}
+        const next = update(current)
+        if (next === current) return
+        await setOverrides({ ...latest, [processorId]: next })
+      }),
+    [overrides, setOverrides]
+  )
+
+  const setApiKeys = useCallback(
+    async (processorId: FileProcessorId, apiKeys: string[]) => {
+      await updateProcessor(processorId, (current) =>
+        isEqual(current.apiKeys ?? [], apiKeys) ? current : { ...current, apiKeys }
+      )
+    },
+    [updateProcessor]
+  )
 
   const setCapabilityField = useCallback(
     async (
@@ -56,16 +85,28 @@ export function useFileProcessingPreferences() {
       field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
       value: string | number | boolean
     ) => {
-      await preferenceService.editFileProcessorOption(processorId, { type: 'capability', feature, field, value })
+      await updateProcessor(processorId, (current) => {
+        const previous = current.capabilities?.[feature]
+        const capability = { ...previous, [field]: value }
+        if (processorId === 'minicpm' && (field === 'modelId' || field === 'apiHost')) {
+          const preset = FILE_PROCESSOR_PRESET_MAP.minicpm.capabilities[0]
+          if (value === preset[field]) delete capability[field]
+        }
+        if (previous?.[field] === capability[field]) return current
+        return { ...current, capabilities: { ...current.capabilities, [feature]: capability } }
+      })
     },
-    []
+    [updateProcessor]
   )
 
   const setLanguageOptions = useCallback(
     async (processorId: Extract<FileProcessorId, 'system' | 'tesseract'>, langs: string[]) => {
-      await preferenceService.editFileProcessorOption(processorId, { type: 'langs', langs })
+      await updateProcessor(processorId, (current) => ({
+        ...current,
+        options: { ...current.options, langs }
+      }))
     },
-    []
+    [updateProcessor]
   )
 
   /** Whether the processor carries user-set recognition options (capability fields or language options). */

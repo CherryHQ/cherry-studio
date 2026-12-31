@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
+import { exportViewToUIMessage } from '@renderer/utils/message/exportView'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 vi.mock('@data/DataApiService', () => ({
   dataApiService: {
@@ -44,7 +46,6 @@ function createSessionMessage(
     role,
     data: { parts: [{ type: 'text', text: id }] },
     searchableText: id,
-    runtimeResumeToken: null,
     status: 'success',
     modelId: null,
     messageSnapshot: null,
@@ -58,6 +59,25 @@ function createSessionMessage(
 describe('agentSessionExport', () => {
   beforeEach(() => {
     vi.mocked(dataApiService.get).mockReset()
+  })
+
+  it('keeps import provenance through image-capture conversion without replacing stored author identity', async () => {
+    const row = createSessionMessage({
+      id: 'imported-answer',
+      role: 'assistant',
+      provenance: { source: 'codex', sourceOrder: 3 },
+      messageSnapshot: {
+        id: 'source-session',
+        name: 'Source title',
+        model: { id: 'gpt', name: 'GPT', provider: 'openai' }
+      }
+    })
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({ items: [row] })
+    const messages = await getAgentSessionMessagesForExport({ id: 'session-a', agentId: 'agent-a', name: 'Session A' })
+    const captured = exportViewToUIMessage(messages[0])
+    expect(captured.metadata?.provenance).toEqual(row.provenance)
+    expect(captured.metadata?.messageSnapshot).toEqual(row.messageSnapshot)
+    expect(captured.parts).toEqual(row.data.parts)
   })
 
   it('resolves the export model from snapshot → row modelId → live agent fallback, in that order', async () => {
@@ -160,5 +180,53 @@ describe('agentSessionExport', () => {
 
     expect(dataApiService.get).toHaveBeenCalledTimes(1)
     expect(messages.map((message) => message.id)).toEqual(['newest'])
+  })
+
+  it('excludes scheduled run report messages (live deliveries and forked copies) from export views', async () => {
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const reportPart = createScheduledRunReportPart({ ...scheduledRun, report: 'Private raw report.' })
+    vi.mocked(dataApiService.get).mockResolvedValueOnce({
+      items: [
+        createSessionMessage({
+          id: 'relay-reply',
+          role: 'assistant',
+          data: { parts: [{ type: 'text', text: 'Here is your digest.' }] }
+        }),
+        createSessionMessage({
+          id: 'clear-boundary',
+          role: 'user',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        }),
+        createSessionMessage({
+          id: 'report-copy',
+          role: 'user',
+          data: { parts: [reportPart] }
+        }),
+        createSessionMessage({
+          id: 'report-live',
+          role: 'user',
+          data: { parts: [reportPart] },
+          delivery: {
+            version: 1,
+            scheduledRun,
+            sender: { agentId: 'agent-a', sessionId: 'run-session' },
+            receiver: { agentId: 'agent-a', sessionId: 'session-a' },
+            replyPolicy: 'none',
+            sourceMessageId: null,
+            outcome: 'success',
+            error: null,
+            statusAt: '2026-12-14T08:00:01.000Z',
+            status: 'consumed',
+            inReplyTo: null,
+            turnRef: null
+          }
+        })
+      ],
+      nextCursor: undefined
+    })
+
+    const messages = await getAgentSessionMessagesForExport({ id: 'session-a', agentId: 'agent-a', name: 'Session A' })
+
+    expect(messages.map((message) => message.id)).toEqual(['relay-reply'])
   })
 })

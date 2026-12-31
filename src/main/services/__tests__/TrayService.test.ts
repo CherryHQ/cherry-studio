@@ -3,20 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   appGetPath: vi.fn(() => 'C:\\Program Files\\Cherry Studio\\Cherry Studio.exe'),
   applicationId: vi.fn(() => 'com.kangfenmao.CherryStudio'),
+  createFromPath: vi.fn(),
   normalizedExecutablePath: vi.fn(() => 'C:\\Program Files\\Cherry Studio\\Cherry Studio.exe'),
   platform: { isLinux: false, isMac: false, isPortable: false, isWin: true },
   preferenceGet: vi.fn(() => false),
+  resizeImage: vi.fn(),
   runningExecutableSigned: vi.fn(() => true),
-  trayConstructor: vi.fn()
+  setTemplateImage: vi.fn(),
+  trayConstructor: vi.fn(),
+  traySetImage: vi.fn()
 }))
 
 vi.mock('electron', () => ({
   app: { getPath: mocks.appGetPath },
   Menu: { buildFromTemplate: vi.fn(() => ({})) },
   nativeImage: {
-    createFromPath: vi.fn(() => ({
-      resize: vi.fn(() => ({ setTemplateImage: vi.fn() }))
-    }))
+    createFromPath: mocks.createFromPath
   },
   nativeTheme: { shouldUseDarkColors: false },
   Tray: class {
@@ -26,7 +28,7 @@ vi.mock('electron', () => ({
 
     on = vi.fn()
     setContextMenu = vi.fn()
-    setImage = vi.fn()
+    setImage = mocks.traySetImage
     setToolTip = vi.fn()
   }
 }))
@@ -71,6 +73,9 @@ function activateTray() {
 describe('TrayService', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    const resized = { setTemplateImage: mocks.setTemplateImage }
+    mocks.resizeImage.mockReturnValue(resized)
+    mocks.createFromPath.mockReturnValue({ resize: mocks.resizeImage })
     mocks.appGetPath.mockReturnValue('C:\\Program Files\\Cherry Studio\\Cherry Studio.exe')
     mocks.normalizedExecutablePath.mockReturnValue('C:\\Program Files\\Cherry Studio\\Cherry Studio.exe')
     mocks.applicationId.mockReturnValue('com.kangfenmao.CherryStudio')
@@ -173,5 +178,25 @@ describe('TrayService', () => {
     activateTray()
 
     expect(mocks.trayConstructor.mock.calls[1][1]).not.toBe(globalGuid)
+  })
+
+  it('decodes and marks the macOS template tray icon once before constructing Tray', () => {
+    mocks.platform.isWin = false
+    mocks.platform.isMac = true
+
+    activateTray()
+
+    expect(mocks.createFromPath).toHaveBeenCalledOnce()
+    expect(mocks.resizeImage).toHaveBeenCalledWith({ width: 16, height: 16 })
+    expect(mocks.setTemplateImage).toHaveBeenCalledWith(true)
+    expect(mocks.trayConstructor.mock.calls[0][0]).toEqual({ setTemplateImage: mocks.setTemplateImage })
+    expect(mocks.traySetImage).not.toHaveBeenCalled()
+  })
+
+  it('constructs the Windows tray from the icon path without redundant decoding or setImage', () => {
+    activateTray()
+
+    expect(mocks.createFromPath).not.toHaveBeenCalled()
+    expect(mocks.traySetImage).not.toHaveBeenCalled()
   })
 })

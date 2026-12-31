@@ -9,7 +9,7 @@ function navigateToProviderSettings(providerId: string) {
   openSettingsTab(`/settings/provider?id=${encodeURIComponent(providerId)}`)
 }
 
-export async function checkProviderEnabled(provider: PaintingProviderRuntime): Promise<string> {
+export async function checkProviderEnabled(provider: PaintingProviderRuntime): Promise<void> {
   if (!provider.isEnabled) {
     if (
       await popup.warning({
@@ -23,8 +23,4 @@ export async function checkProviderEnabled(provider: PaintingProviderRuntime): P
     }
     throw 'Provider disabled'
   }
-
-  // Keyless-permissive: return whatever key exists (possibly empty) and let the
-  // request fail naturally if the provider requires one — consistent with chat/agent.
-  return provider.getApiKey()
 }

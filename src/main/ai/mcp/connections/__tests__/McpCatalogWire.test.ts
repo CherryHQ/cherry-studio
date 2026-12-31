@@ -1,10 +1,12 @@
 import {
+  InMemoryTransport,
   ProtocolError,
   ProtocolErrorCode,
   SdkErrorCode,
   StreamableHTTPClientTransport
 } from '@modelcontextprotocol/client'
 import { createMcpHandler, McpServer, Server } from '@modelcontextprotocol/server'
+import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ClientMcpConnection } from '../ClientMcpConnection'
@@ -113,6 +115,71 @@ describe('legacy MCP health over handler.fetch', () => {
   })
 })
 
+it('cancels both legacy directory requests by id and retries without an empty cache', async () => {
+  const [client, peer] = InMemoryTransport.createLinkedPair()
+  const resource = { uri: 'docs://guide', name: 'Guide' }
+  const template = { uriTemplate: 'docs://{id}', name: 'Document' }
+  const signals: AbortSignal[] = []
+  const release = Promise.withResolvers<void>()
+  const handle = serveStdio(
+    () => {
+      const server = new Server({ name: 'directory', version: '1' }, { capabilities: { resources: {} } })
+      server.setRequestHandler('resources/list', async (_, ctx) => {
+        signals.push(ctx.mcpReq.signal)
+        await release.promise
+        return { resources: [resource] }
+      })
+      server.setRequestHandler('resources/templates/list', async (_, ctx) => {
+        signals.push(ctx.mcpReq.signal)
+        await release.promise
+        return { resourceTemplates: [template] }
+      })
+      return server
+    },
+    { transport: peer, legacy: 'serve' }
+  )
+  const connection = new ClientMcpConnection(
+    { name: 'test', version: '1' },
+    {
+      capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, roots: {} },
+      versionNegotiation: { mode: 'legacy' }
+    },
+    events
+  )
+  try {
+    await connection.connect(client)
+    const received = vi.spyOn(peer, 'onmessage')
+    const controller = new AbortController()
+    const results = Promise.allSettled([
+      connection.listResources('use', controller.signal),
+      connection.listResourceTemplates('use', controller.signal)
+    ])
+    await vi.waitFor(() => expect(signals).toHaveLength(2))
+    controller.abort(new Error('Chat paused'))
+    await vi.waitFor(() => expect(signals.map((signal) => signal.aborted)).toEqual([true, true]))
+    for (const method of ['resources/list', 'resources/templates/list']) {
+      const request = received.mock.calls
+        .map(([message]) => message)
+        .find((message) => 'method' in message && message.method === method)
+      if (!request || !('id' in request)) throw new Error('Missing request id')
+      expect(received.mock.calls.map(([message]) => message)).toContainEqual(
+        expect.objectContaining({
+          method: 'notifications/cancelled',
+          params: expect.objectContaining({ requestId: request.id })
+        })
+      )
+    }
+    expect(await results).toMatchObject([{ status: 'rejected' }, { status: 'rejected' }])
+    release.resolve()
+    expect(await connection.listResources()).toEqual([resource])
+    expect(await connection.listResourceTemplates()).toEqual([template])
+  } finally {
+    release.resolve()
+    await connection.close()
+    await handle.close()
+  }
+}, 3000)
+
 describe('legacy MCP resource templates over handler.fetch', () => {
   it.each([false, true])(
     'isolates template discovery from supported catalogs (internal error: %s)',
@@ -212,7 +279,7 @@ describe('MCP catalog over modern handler.fetch', () => {
     }
   })
 
-  it.each(['listTools', 'listPrompts', 'listResources'] as const)(
+  it.each(['listTools', 'listPrompts', 'listResources', 'listResourceTemplates'] as const)(
     'cancels an in-flight %s refresh without closing the connection',
     async (method) => {
       const handler = createMcpHandler(

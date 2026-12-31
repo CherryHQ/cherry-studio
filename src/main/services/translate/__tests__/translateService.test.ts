@@ -1,6 +1,7 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import { MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 
@@ -60,7 +61,7 @@ const fakeSender = { id: 1 } as unknown as Electron.WebContents
 beforeEach(() => {
   MockMainPreferenceServiceUtils.resetMocks()
   getByKeyMock.mockReset()
-  getByProviderIdMock.mockReset().mockImplementation((providerId: string) => ({ id: providerId }))
+  getByProviderIdMock.mockReset().mockImplementation((providerId: string) => ({ id: providerId, isEnabled: true }))
   getByLangCodeMock.mockReset()
   streamPromptMock.mockReset()
   streamPromptMock.mockReturnValue({ mode: 'started' as const, activeExecutions: [] })
@@ -73,7 +74,7 @@ describe('translateService.resolveTranslatePayload', () => {
       'feature.translate.model_prompt',
       'Translate to {{target_language}}: {{text}}'
     )
-    getByKeyMock.mockReturnValue({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', name: 'GPT-4o' })
+    getByKeyMock.mockReturnValue(makeModel({ id: 'openai::gpt-4o', name: 'GPT-4o' }))
 
     const payload = translateService.resolveTranslatePayload('hello', TARGET)
 
@@ -88,7 +89,7 @@ describe('translateService.resolveTranslatePayload', () => {
       'feature.translate.model_prompt',
       'A {{target_language}} B {{text}} C {{target_language}} D {{text}}'
     )
-    getByKeyMock.mockReturnValue({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', name: 'GPT-4o' })
+    getByKeyMock.mockReturnValue(makeModel({ id: 'openai::gpt-4o', name: 'GPT-4o' }))
     const sourceText = "$$E=mc^2$$ | $& | $` | $' | {{target_language}}"
     const targetLanguage = {
       ...TARGET,
@@ -106,12 +107,14 @@ describe('translateService.resolveTranslatePayload', () => {
       'feature.translate.model_prompt',
       'Translate to {{target_language}}: {{text}}'
     )
-    getByKeyMock.mockReturnValue({
-      id: 'dashscope::qwen-mt-turbo',
-      providerId: 'dashscope',
-      apiModelId: 'qwen-mt-turbo',
-      name: 'Qwen MT Turbo'
-    })
+    getByKeyMock.mockReturnValue(
+      makeModel({
+        id: 'dashscope::qwen-mt-turbo',
+        providerId: 'dashscope',
+        apiModelId: 'qwen-mt-turbo',
+        name: 'Qwen MT Turbo'
+      })
+    )
 
     const payload = translateService.resolveTranslatePayload('原文', TARGET)
 
@@ -152,13 +155,87 @@ describe('translateService.open', () => {
       'feature.translate.model_prompt',
       'Translate to {{target_language}}: {{text}}'
     )
-    getByKeyMock.mockReturnValue({ id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', name: 'GPT-4o' })
+    getByKeyMock.mockReturnValue(makeModel({ id: 'openai::gpt-4o', name: 'GPT-4o' }))
     getByLangCodeMock.mockReturnValue(TARGET)
     MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
       'feature.translate.enable_temperature': true,
       'feature.translate.temperature': 0.3
     })
   })
+
+  it.each([
+    [
+      'disabled Decisions default',
+      makeModel({
+        id: 'openrouter::typesafe/jev-1.13',
+        providerId: 'openrouter',
+        isEnabled: false,
+        supportsChat: false
+      }),
+      {}
+    ],
+    ['disabled chat model', makeModel({ isEnabled: false }), {}],
+    ['non-chat model', makeModel({ supportsChat: false }), {}],
+    ['embedding model', makeModel({ capabilities: [MODEL_CAPABILITY.EMBEDDING] }), {}],
+    ['disabled provider', makeModel(), { isEnabled: false }],
+    ['agent-only provider', makeModel(), { authMethods: ['external-cli'] }]
+  ] as const)('rejects %s before streaming', (_, model, provider) => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', model.id)
+    getByKeyMock.mockReturnValue(model)
+    getByProviderIdMock.mockReturnValue({ id: model.providerId, isEnabled: true, ...provider })
+
+    expect(() => translateService.resolveTranslatePayload('Hello', TARGET)).toThrow('translate.error.not_configured')
+    expect(() =>
+      translateService.open(fakeSender, {
+        streamId: 'translate:unavailable',
+        text: 'Hello',
+        targetLangCode: 'en-us'
+      })
+    ).toThrow('translate.error.not_configured')
+    expect(streamPromptMock).not.toHaveBeenCalled()
+  })
+
+  it('streams the built-in CherryAI default as a utility task', () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', CHERRYAI_DEFAULT_UNIQUE_MODEL_ID)
+    getByKeyMock.mockReturnValue(makeModel({ id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID }))
+
+    translateService.open(fakeSender, { streamId: 'translate:default', text: 'Hello', targetLangCode: 'en-us' })
+
+    expect(streamPromptMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uniqueModelId: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID,
+        utilityTask: true
+      })
+    )
+  })
+
+  it.each(['none', 'default'] as const)(
+    'sends the displayed application default for stored %s without rewriting it',
+    (stored) => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.reasoning_effort', stored)
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', 'openai::gpt-5-mini')
+      getByKeyMock.mockReturnValue(
+        makeModel({
+          id: 'openai::gpt-5-mini',
+          apiModelId: 'gpt-5-mini',
+          capabilities: [MODEL_CAPABILITY.REASONING],
+          reasoning: {
+            controls: [{ kind: 'effort', values: ['minimal', 'low', 'medium', 'high'] }],
+            selectableEfforts: ['minimal', 'low', 'medium', 'high']
+          }
+        })
+      )
+
+      translateService.open(fakeSender, {
+        streamId: 'translate:application-default',
+        text: 'Hello',
+        targetLangCode: 'en-us'
+      })
+
+      expect(streamPromptMock).toHaveBeenCalledWith(expect.objectContaining({ reasoningEffort: 'low' }))
+      expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.translate.reasoning_effort')).toBe(stored)
+    }
+  )
 
   it('uses the renderer-supplied streamId, resolves the DTO, and dispatches via streamManager.streamPrompt', async () => {
     const streamId = 'translate:caller-supplied-id'
@@ -180,6 +257,7 @@ describe('translateService.open', () => {
             prompt: string
             reasoningEffort?: string
             callOverrides?: Record<string, unknown>
+            utilityTask?: boolean
             listener: { id: string } | Array<{ id: string }>
           }
         ]
@@ -191,6 +269,8 @@ describe('translateService.open', () => {
     // The whole feature hangs off this one argument: drop it and every other
     // assertion in this file still passes while nothing reaches the model.
     expect(arg.callOverrides).toEqual({ temperature: 0.3 })
+    // Translation must keep working for a signed-out user on the built-in free model.
+    expect(arg.utilityTask).toBe(true)
   })
 
   it('rejects a streamId that does not carry the translate prefix', async () => {
@@ -295,10 +375,7 @@ describe('translateService.resolveRequestParameters', () => {
     expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBe(0.3)
   })
 
-  it('keeps temperature when a stored auto reaches a model whose vocabulary cannot offer it', () => {
-    // 'auto' is synthesized per model: a toggle model offers it, a budget model never does.
-    // Carried onto the latter, Main degrades it to 'default' and Anthropic declares no default
-    // mode, so nothing is sent — the temperature must not be spent on that.
+  it('gates sampling against the application default when a stored auto is unsupported', () => {
     enableAll()
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.reasoning_effort', 'auto')
     const model = makeModel({
@@ -308,7 +385,11 @@ describe('translateService.resolveRequestParameters', () => {
       reasoning: { controls: [{ kind: 'budget', min: 1024, max: 8192 }], selectableEfforts: ['low', 'medium', 'high'] }
     })
 
-    expect(translateService.resolveRequestParameters(model).callOverrides.temperature).toBe(0.3)
+    const params = translateService.resolveRequestParameters(model)
+
+    expect(params.reasoningEffort).toBe('medium')
+    expect(params.callOverrides.temperature).toBeUndefined()
+    expect(MockMainPreferenceServiceUtils.getPreferenceValue('feature.translate.reasoning_effort')).toBe('auto')
   })
 
   it('drops temperature when the stored effort resolves to a neighbour the model does declare', () => {

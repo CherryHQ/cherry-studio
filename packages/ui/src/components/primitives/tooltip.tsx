@@ -5,7 +5,7 @@ import {
   Provider as RadixProvider,
   Root as RadixRoot,
   Trigger as RadixTrigger
-} from '@radix-ui/react-tooltip'
+} from 'radix-ui/tooltip'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'
@@ -20,6 +20,7 @@ type Align = 'start' | 'center' | 'end'
  * that would close them and park at the viewport origin; an inactive surface drops them at once.
  */
 const TooltipSurfaceContext = React.createContext(true)
+const TooltipDelayContext = React.createContext(0)
 
 /** Marks a subtree as the anchoring surface for tooltips; inactive surfaces disable their tooltips. */
 export const TooltipSurface = ({ active = true, children }: { active?: boolean; children?: React.ReactNode }) => {
@@ -181,11 +182,12 @@ function setupTooltipOrphanSweeper(): void {
             maybeSweep(node) // 刚关闭，重新走 closed 窗口
             return
           }
-          // 内容里可能有多个 role=tooltip（用户内容自身可含）：任一 id 被 trigger 引用即活实例；
-          // 无候选（数组为空）时 every 恒真，必须保留 length 判断以免误删
-          const tooltipIds = Array.from(node.querySelectorAll<HTMLElement>('[role="tooltip"][id]'))
-            .map((el) => el.id)
-            .filter(Boolean)
+          // Radix Tooltip 1.5+ puts role=tooltip + id directly on tooltip-content (or on a
+          // VisuallyHidden descendant when aria-label is set); check node itself and descendants.
+          const tooltipIds = [
+            ...(node.matches('[role="tooltip"][id]') ? [node.id] : []),
+            ...Array.from(node.querySelectorAll<HTMLElement>('[role="tooltip"][id]'), (el) => el.id)
+          ].filter(Boolean)
           // 仍被定位即活实例；不能只看 aria 引用——trigger 自带 aria-describedby 会覆盖 Radix 的引用
           if (tooltipIds.length > 0 && isUnpositioned(node) && tooltipIds.every((id) => !hasActiveAriaReference(id))) {
             pending.delete(node)
@@ -263,6 +265,11 @@ function isNavigationKey(e: KeyboardEvent): boolean {
   return !(e.metaKey || e.ctrlKey || e.altKey || e.key === 'Shift')
 }
 
+/**
+ * @quirk tooltip-pointer-focus-restore: Suppress tooltip focus-open when last non-modifier input was pointer
+ * @why Chromium marks Radix Menu's script trigger.focus() on close as :focus-visible whenever nothing was focused prior to mouse open
+ * @revisit When Chromium stops applying :focus-visible to script focus restoration after pointer-initiated menu dismissal
+ */
 function trackInputModality(): void {
   const capture = { capture: true, passive: true }
   document.addEventListener('pointerdown', () => (lastInputWasPointer = true), capture)
@@ -291,12 +298,20 @@ export type TooltipContentProps = React.ComponentProps<typeof RadixContent> & {
   showArrow?: boolean
 }
 
-function TooltipProvider({ delayDuration = 0, ...props }: TooltipProviderProps) {
-  return <RadixProvider data-slot="tooltip-provider" delayDuration={delayDuration} {...props} />
+function TooltipProvider({ delayDuration, ...props }: TooltipProviderProps) {
+  const parentDelay = React.use(TooltipDelayContext)
+  const delay = delayDuration ?? parentDelay
+  return (
+    <TooltipDelayContext value={delay}>
+      <RadixProvider data-slot="tooltip-provider" delayDuration={delay} {...props} />
+    </TooltipDelayContext>
+  )
 }
 
-function TooltipRoot({ delayDuration = 0, open: openProp, defaultOpen, onOpenChange, ...props }: TooltipRootProps) {
+function TooltipRoot({ delayDuration, open: openProp, defaultOpen, onOpenChange, ...props }: TooltipRootProps) {
   const surfaceActive = React.use(TooltipSurfaceContext)
+  const defaultDelay = React.use(TooltipDelayContext)
+  const delay = delayDuration ?? defaultDelay
   const {
     contentVisible: controllerContentVisible,
     effectiveOpen: controllerEffectiveOpen,
@@ -308,15 +323,15 @@ function TooltipRoot({ delayDuration = 0, open: openProp, defaultOpen, onOpenCha
   const effectiveOpen = surfaceActive && controllerEffectiveOpen
   return (
     <TooltipOverlayContext value={contentVisible}>
-      <TooltipProvider delayDuration={delayDuration}>
+      <RadixProvider delayDuration={delay}>
         <RadixRoot
           data-slot="tooltip"
-          delayDuration={delayDuration}
+          delayDuration={delay}
           open={effectiveOpen}
           onOpenChange={handleOpenChange}
           {...props}
         />
-      </TooltipProvider>
+      </RadixProvider>
     </TooltipOverlayContext>
   )
 }
@@ -438,7 +453,7 @@ export const Tooltip = ({
   content,
   title,
   placement,
-  delay = 0,
+  delay,
   sideOffset = TOOLTIP_DEFAULT_SIDE_OFFSET,
   showArrow = true,
   fullWidthTrigger = false,
@@ -452,6 +467,8 @@ export const Tooltip = ({
   asChild = false
 }: TooltipProps) => {
   const tooltipContent = content ?? title
+  const defaultDelay = React.use(TooltipDelayContext)
+  const hoverDelay = delay ?? defaultDelay
   const defaultPortalContainer = useTooltipPortalContainer()
   const zIndex = useTooltipZIndex()
   // An inactive surface drops the tooltip exactly like a disabled one; the disabled pass also
@@ -483,8 +500,8 @@ export const Tooltip = ({
   const { side, align } = parsePlacement(placement)
 
   return (
-    <TooltipProvider delayDuration={delay}>
-      <RadixRoot delayDuration={delay} open={effectiveOpen} onOpenChange={handleOpenChange}>
+    <RadixProvider delayDuration={hoverDelay}>
+      <RadixRoot delayDuration={hoverDelay} open={effectiveOpen} onOpenChange={handleOpenChange}>
         <TooltipTrigger asChild>
           {asChild ? (
             children
@@ -511,7 +528,7 @@ export const Tooltip = ({
           </RadixPortal>
         )}
       </RadixRoot>
-    </TooltipProvider>
+    </RadixProvider>
   )
 }
 

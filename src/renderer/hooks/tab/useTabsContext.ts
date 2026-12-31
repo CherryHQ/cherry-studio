@@ -44,6 +44,8 @@ export interface TabsContextValue {
 
   // High-level Tab operations
   openTab: (url: string, options?: OpenTabOptions) => string
+  /** Replace the active route in sidebar mode, or return undefined so the caller can apply its normal fallback. */
+  replaceActiveRoute: (url: string, options?: Pick<OpenTabOptions, 'title' | 'icon' | 'metadata'>) => string | undefined
 
   // Pin operations
   pinTab: (id: string) => void

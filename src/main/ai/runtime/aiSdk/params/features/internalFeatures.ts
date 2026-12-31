@@ -16,16 +16,21 @@ import { anthropicCacheFeature } from './anthropicCache'
 import { anthropicHeadersFeature } from './anthropicHeaders'
 import { anthropicThinkingBindingFeature } from './anthropicThinkingBinding'
 import { bedrockAnthropicCacheFeature } from './bedrockAnthropicCache'
+import { cherryInImageCompressionFeature } from './cherryInImageCompression'
 import { contextBuildFeature } from './contextBuild'
+import { conversationStateReplayFeature } from './conversationStateReplay'
 import { deepseekDsmlParserFeature } from './deepseekDsmlParserPlugin'
 import { deepseekResponsesReasoningReplayFeature } from './deepseekResponsesReasoningReplay'
+import { deepseekResponsesToolOrderFeature } from './deepseekResponsesToolOrder'
 import { devtoolsFeature } from './devtools'
+import { flattenTextContentFeature } from './flattenTextContent'
 import { gatewayAnthropicCacheFeature, gatewayUsageNormalizeFeature } from './gatewayUsageNormalize'
-import { geminiHistorySignatureReplayFeature } from './geminiHistorySignatureReplay'
 import { grokReasoningReplayFeature } from './grokReasoningReplay'
 import { inLoopCompactionFeature } from './inLoopCompaction'
 import { noThinkFeature } from './noThink'
+import { openaiVideoFeature } from './openaiVideo'
 import { openrouterReasoningFeature } from './openrouterReasoning'
+import { privacyRedactionFeature } from './privacyRedaction'
 import { providerUrlContextFeature } from './providerUrlContext'
 import { providerWebSearchFeature } from './providerWebSearch'
 import { qwenAnthropicWebToolsFeature } from './qwenAnthropicWebTools'
@@ -33,7 +38,6 @@ import { qwenEnableThinkingFeature } from './qwenEnableThinking'
 import { qwenThinkingFeature } from './qwenThinking'
 import { reasoningExtractionFeature } from './reasoningExtraction'
 import { simulateStreamingFeature } from './simulateStreaming'
-import { skipGeminiThoughtSignatureFeature } from './skipGeminiThoughtSignature'
 import { steerYieldFeature } from './steerYield'
 import { stripReasoningReplayFeature } from './stripReasoningReplay'
 import { terminalToolFailureFeature } from './terminalToolFailure'
@@ -47,6 +51,7 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // DeepSeek-only: tag replayed reasoning so the Responses serializer passes it back (#18150).
   deepseekResponsesReasoningReplayFeature,
   grokReasoningReplayFeature,
+  conversationStateReplayFeature,
   reasoningExtractionFeature,
   simulateStreamingFeature,
   // Must precede anthropic-cache: middleware array order = transformParams
@@ -54,12 +59,18 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // are placed on trailing messages (part-level providerOptions survive
   // the context middleware's IR round-trip — pinned by contextBuild.test.ts).
   contextBuildFeature,
+  // Redact readable prompt content before cache markers or text flattening run.
+  privacyRedactionFeature,
+  cherryInImageCompressionFeature,
+  deepseekResponsesToolOrderFeature,
   anthropicCacheFeature,
   // Bedrock drops the `anthropic` markers above and reads message-level cache points instead.
   bedrockAnthropicCacheFeature,
   // Vercel AI Gateway drops the `anthropic` markers above and caches on its own option instead.
   gatewayAnthropicCacheFeature,
   anthropicHeadersFeature,
+  // Chat Completions gateways reject content-part arrays where a string is expected.
+  flattenTextContentFeature,
   anthropicThinkingBindingFeature,
   // Provider compatibility: strip unsupported schema keywords, then apply Gemini-specific tool filtering.
   toolSchemaCompatibilityFeature,
@@ -67,12 +78,11 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   noThinkFeature,
   qwenThinkingFeature,
   qwenEnableThinkingFeature,
-  geminiHistorySignatureReplayFeature,
-  skipGeminiThoughtSignatureFeature,
   // The HuggingFace router rejects reasoning input items — strip them on replay.
   stripReasoningReplayFeature,
   providerWebSearchFeature,
   providerUrlContextFeature,
+  openaiVideoFeature,
   qwenAnthropicWebToolsFeature,
   // Stop when a trusted local tool cannot succeed without an external change.
   terminalToolFailureFeature,

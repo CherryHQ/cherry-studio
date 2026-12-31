@@ -8,13 +8,35 @@ sources:
 
 # Testing Reference
 
+English | [中文](README.zh.md)
+
 Testing policy and harnesses for Cherry Studio: what makes a test worth writing and how to exercise each layer of the app, from renderer UI down to the SQLite data layer.
+
+## Ownership & ACL
+
+- **SQLite test harness (`tests/helpers/db`, `setupTestDatabase`, `replayMigration`, `insertAgentSessionMessages`)**: Owns isolated file-backed SQLite databases wired into `application.get('DbService').getDb()` via `MockMainDbServiceUtils.setDb()`, running production migrations, `PRAGMA foreign_keys = ON`, FTS5 triggers, and per-test truncation.
+- **Unified mocks & AI wire harness (`tests/__mocks__/`, `tests/main.setup.ts`, `tests/helpers/ai/`)**: Owns `mockApplicationFactory()`, `@test-mocks/main/DbService`, `@test-helpers/mocks/nodeFsMock`, and `setupAiPipeline` for real local HTTP wire tests while keeping `node:fs`/`node:os`/`node:path` real globally.
+- **Frontend & E2E testing rules (`docs/dev/references/testing/frontend-testing.md`)**: Single source of truth for `src/renderer/`, `packages/ui/`, and `tests/e2e/` test layer selection, accessible queries, mock boundaries, and review gates.
+- **Contract-value & fault-evidence policy (this README)**: Governs anti-pinning rules and the three-part fault-evidence requirement across all test projects.
+
+## Invariants
+
+- `INV-TESTING-01` — SQLite-backed main-process tests use `setupTestDatabase()` with production migrations, `PRAGMA foreign_keys = ON`, FTS5 virtual tables, and clean per-test table truncation rather than hand-rolled schemas. (Enforced by: `tests/helpers/db/__tests__/testDatabase.test.ts`)
+- `INV-TESTING-02` — Populated-database migration tests replay production migrations against realistic seeded databases to verify schema upgrades preserve existing data without corruption. (Enforced by: `src/main/data/db/__tests__/applyMigrations.populated.test.ts`)
+- `INV-TESTING-03` — AI pipeline integration tests exercise real local HTTP wire traffic through `setupAiPipeline` and isolate fixtures and recorded requests across tests rather than asserting against fixture-only mocks. (Enforced by: `tests/helpers/ai/__tests__/setupAiPipeline.test.ts`)
 
 | Document | Purpose |
 | --- | --- |
 | [Frontend Testing Guidelines](./frontend-testing.md) | Normative rules for renderer, packages/ui, and E2E tests — layer choice, mocking, and review gates |
 | [Database Testing Guide](./database-testing.md) | The setupTestDatabase harness for SQLite-backed main-process code, with migration recipes and anti-patterns |
 | [Remote Agent Testing Specification](../ai/remote-agent-testing.md) | Target local WebSocket client acceptance through the real Desktop execution and persistence chain |
+
+## Deprecated & Anti-patterns
+
+- **Behavior-pinning tests & fixture self-testing**: Reject tests that freeze changeable product defaults, copy implementation output, lock prose or log wording, inspect private structure, or assert against local mocks without exercising production code.
+- **Overriding `@application` for `DbService` or hand-writing `CREATE TABLE` SQL**: Never add local `@application` overrides or hand-rolled schemas; use `setupTestDatabase()` with production migrations.
+- **Nesting `setupTestDatabase()`, using `.concurrent` with the DB harness, or rewinding only `__drizzle_migrations`**: Keep one outer `setupTestDatabase()` per file, use `beforeMigration` / `replayMigration` for migration tests, and isolate table-dropping tests in dedicated files.
+- **Re-adding global `vi.mock('node:fs', importOriginal)` workarounds**: `tests/main.setup.ts` already keeps `node:fs` real; use `vi.spyOn` or `createNodeFsMock` from `@test-helpers/mocks/nodeFsMock` only when a test genuinely stubs filesystem calls.
 
 ## Do not write behavior-pinning tests
 
@@ -67,3 +89,49 @@ registries can be legitimate exact expectations. A mock call can prove an extern
 absence; a small reviewed snapshot can describe a wire contract. Neither is grounds for automatic
 deletion. Frontend-specific rules, including layout and snapshot exceptions, remain in the
 [Frontend Testing Guidelines](./frontend-testing.md).
+
+## Fault evidence for new or materially changed business tests
+
+A test that cannot fail for the reason its title claims is false coverage. For each new or
+materially changed business-logic test, the change must show all three of the following:
+
+1. An independent contract source: a data-integrity invariant, a public consumer's requirement, an
+   external protocol, an accessibility requirement, or a concrete observed regression. The
+   implementation's current output is not a contract source.
+2. A plausible faulty implementation: a realistic mistake a future change could make, named
+   concretely (for example, "pagination ignores `offset`" or "seeding overwrites customized rows").
+3. The assertion that distinguishes it: verified as correct implementation passes, deliberate fault
+   fails at the intended assertion, restored implementation passes. A compilation or import failure
+   does not count as the fault failing the test, and the temporary fault must never be committed.
+
+Record this evidence in the pull request (a short list per scenario is enough); do not add
+boilerplate comments to every test. When trimming assertions from an existing test, re-check that
+the remaining case still establishes the contract its title claims, and report the actual scope of
+the tests and lint or docs checks run.
+
+Persistence, permission, and race scenarios are high risk: their fault evidence needs independent
+verification. A second reviewer or agent responding "looks covered" without re-running the fault or
+inspecting the distinguishing assertion is not sufficient evidence.
+
+Decision record: [business-test fault evidence](../../../../.agents/notes/archived/testing/2026-11-29-business-test-fault-evidence.md).
+
+## Optional scroll-sync mutation pilot
+
+After installing the repository's pinned dependencies, run from the repository root:
+
+```sh
+npm exec --yes --package=@stryker-mutator/core@10.1.1 --package=@stryker-mutator/vitest-runner@10.1.1 -- stryker run stryker.conf.mjs --reporters clear-text,json
+```
+
+This supplies both pinned Stryker packages without adding them to the manifest or lockfile. The
+command and runner compatibility were verified on a disposable copy of the actual production,
+selected test and pilot configuration files. It does not validate the full application workspace.
+The JSON report is written to `reports/mutation/mutation.json`; inspect each surviving or uncovered
+mutant rather than treating the aggregate score as a verdict.
+
+The bounded pilot produced 42 mutants: 29 killed, zero survived, 13 uncovered, zero errors. The
+uncovered mutants are in `createInputScrollHandler`, which the selected suite does not call. The
+Vitest runner collects per-test coverage even when Stryker's `coverageAnalysis` is set to `off`,
+so that setting has been removed. Uncovered mutants are not executed against the suite. These
+results establish 100% of covered mutants killed, not complete coverage of `scrollSync.ts`.
+The pilot remains opt-in, with no CI job or repository-wide score target.

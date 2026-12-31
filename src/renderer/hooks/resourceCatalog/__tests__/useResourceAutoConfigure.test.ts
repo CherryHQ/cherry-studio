@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useResourceAutoConfigure } from '../useResourceAutoConfigure'
 
-const fetchGenerate = vi.hoisted(() => vi.fn<(input: { content: string }) => Promise<string>>())
+const fetchGenerate = vi.hoisted(() => vi.fn<(input: { content: string; utilityTask?: boolean }) => Promise<string>>())
 const installPreset = vi.hoisted(() => vi.fn())
 
 vi.mock('@renderer/utils/aiGeneration', () => ({ fetchGenerate }))
@@ -27,6 +27,7 @@ vi.mock('@renderer/hooks/useMcpServer', () => ({
     mcpServers: [
       { id: 'mcp-github', name: 'GitHub', type: 'stdio', isActive: true },
       { id: 'mcp-inactive', name: 'Inactive', type: 'stdio', isActive: false },
+      { id: 'mcp-hosted', name: 'Review', type: 'inMemory', sourcePluginId: 'cherry.github', isActive: true },
       { id: 'mcp-browser', name: '@cherry/browser', type: 'inMemory', isActive: true },
       {
         id: 'mcp-sequential',
@@ -52,7 +53,7 @@ describe('useResourceAutoConfigure', () => {
         name: 'Reviewer',
         prompt: 'You review.',
         skillIds: ['skill-review', 'skill-builtin', 'skill-off'],
-        mcpServerIds: ['mcp-github', 'mcp-inactive', 'mcp-browser'],
+        mcpServerIds: ['mcp-github', 'mcp-inactive', 'mcp-browser', 'mcp-hosted'],
         knowledgeBaseIds: ['kb-docs']
       })
     )
@@ -71,8 +72,9 @@ describe('useResourceAutoConfigure', () => {
       mcpServerIds: ['mcp-github'],
       knowledgeBaseIds: ['kb-docs']
     })
+    expect(fetchGenerate.mock.calls[0][0].utilityTask).toBe(true)
     const offered = fetchGenerate.mock.calls[0][0].content
-    for (const hidden of ['skill-builtin', 'skill-off', 'mcp-inactive', 'mcp-browser']) {
+    for (const hidden of ['skill-builtin', 'skill-off', 'mcp-inactive', 'mcp-browser', 'mcp-hosted']) {
       expect(offered).not.toContain(hidden)
     }
   })
@@ -95,6 +97,7 @@ describe('useResourceAutoConfigure', () => {
     })
 
     const offered = fetchGenerate.mock.calls.at(-1)![0].content
+    expect(offered).not.toContain('mcp-hosted')
     expect(offered).toContain('preset:@cherry/fetch')
     // Brave Search needs an API key; sequential thinking is already installed and listed by its own ID.
     expect(offered).not.toContain('preset:@cherry/brave-search')

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56">
+  <style>
+    @media (prefers-color-scheme: dark) { .icon-background { fill: #2f231e; } }
+  </style>
+  <defs>
+    <linearGradient id="vcs-branch" x1="16" y1="14" x2="40" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ff9d76"/>
+      <stop offset="1" stop-color="#e5533d"/>
+    </linearGradient>
+    <linearGradient id="vcs-node" x1="15" y1="13" x2="41" y2="43" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffb899"/>
+      <stop offset="1" stop-color="#f05a42"/>
+    </linearGradient>
+  </defs>
+  <path class="icon-background" fill="#fff1eb" d="M0 0h56v56H0z"/>
+  <g fill="none" stroke="url(#vcs-branch)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19 18v21"/>
+    <path d="M19 32c0-6.5 18-4 18-11"/>
+  </g>
+  <circle cx="19" cy="17.5" r="4.3" fill="url(#vcs-node)"/>
+  <circle cx="19" cy="39" r="4.3" fill="url(#vcs-node)"/>
+  <circle cx="37" cy="20" r="4.3" fill="url(#vcs-node)"/>
+  <circle cx="19" cy="17.5" r="1.7" fill="#ffffff" fill-opacity=".85"/>
+  <circle cx="19" cy="39" r="1.7" fill="#ffffff" fill-opacity=".85"/>
+  <circle cx="37" cy="20" r="1.7" fill="#ffffff" fill-opacity=".85"/>
+</svg>

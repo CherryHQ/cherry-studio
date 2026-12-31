@@ -3,6 +3,7 @@ import {
   createComposerFileTokenSourceId,
   getComposerFileTokenSourceId
 } from '@renderer/utils/message/composerFileTokenSource'
+import type { FileUIPart } from '@shared/data/types/message'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema, type FileType } from '@shared/types/file'
 
 /**
@@ -48,6 +49,8 @@ export interface ComposerAttachment {
   type: FileType
   /** Pasted-text marker (existing composer-only kind). */
   composerFileKind?: ComposerFileKind
+  /** Pre-published internal file part (e.g. from remote upload intake); reused verbatim at send. */
+  prePublishedPart?: FileUIPart
 }
 
 /**

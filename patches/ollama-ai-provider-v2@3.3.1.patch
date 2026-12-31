@@ -79,7 +79,7 @@ index d5d3afde4a7758973d29ca99e41540b878b8858a..4afa7c530fa43c60fe2238da81d66a43
 -export { type OllamaCompletionProviderOptions, type OllamaEmbeddingProviderOptions, type OllamaProvider, type OllamaProviderSettings, createOllama, ollama };
 +export { type OllamaCompletionProviderOptions, type OllamaEmbeddingProviderOptions, type OllamaProvider, type OllamaProviderOptions, type OllamaProviderSettings, createOllama, ollama };
 diff --git a/dist/index.js b/dist/index.js
-index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d33826828811e01d67 100644
+index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..fdf24477259eb4df4901e41055eb3949b809c9d2 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -21,7 +21,9 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
@@ -102,7 +102,47 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
    user: import_v42.z.string().optional(),
    suffix: import_v42.z.string().optional(),
    echo: import_v42.z.boolean().optional()
-@@ -729,7 +731,7 @@ function convertToOllamaChatMessages({
+@@ -586,10 +588,15 @@ var baseOllamaResponseSchema2 = import_v44.z.object({
+     tool_calls: import_v44.z.array(
+       import_v44.z.object({
+         function: import_v44.z.object({
+-          name: import_v44.z.string(),
+-          arguments: import_v44.z.record(import_v44.z.string(), import_v44.z.any())
+-        }),
+-        id: import_v44.z.string().optional()
++          name: import_v44.z.string().nullish(),
++          arguments: import_v44.z.union([
++            import_v44.z.string(),
++            import_v44.z.record(import_v44.z.string(), import_v44.z.any())
++          ]).nullish()
++        }).nullish(),
++        id: import_v44.z.string().nullish(),
++        index: import_v44.z.number().nullish(),
++        type: import_v44.z.string().nullish()
+       })
+     ).optional().nullable()
+   }),
+@@ -635,11 +642,17 @@ var OllamaResponseProcessor = class {
+       });
+     }
+     for (const toolCall of (_a = response.message.tool_calls) != null ? _a : []) {
++      const toolName = typeof (toolCall.function == null ? void 0 : toolCall.function.name) === "string" ? toolCall.function.name.trim() : "";
++      if (!toolName) {
++        continue;
++      }
++      const rawArgs = toolCall.function.arguments;
++      const serializedArgs = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs != null ? rawArgs : {});
+       content.push({
+         type: "tool-call",
+         toolCallId: (_e = toolCall.id) != null ? _e : (_d = (_c = (_b = this.config).generateId) == null ? void 0 : _c.call(_b)) != null ? _d : (0, import_provider_utils5.generateId)(),
+-        toolName: toolCall.function.name,
+-        input: JSON.stringify(toolCall.function.arguments)
++        toolName,
++        input: serializedArgs
+       });
+     }
+     return content;
+@@ -729,7 +742,7 @@ function convertToOllamaChatMessages({
          const images = content.filter((part) => part.type === "file" && part.mediaType.startsWith("image/")).map((part) => part.data);
          messages.push({
            role: "user",
@@ -111,9 +151,7 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
            images: images.length > 0 ? images : void 0
          });
          break;
-@@ -748,8 +750,8 @@ function convertToOllamaChatMessages({
-               toolCalls.push({
-                 id: part.toolCallId,
+@@ -750,7 +763,7 @@ function convertToOllamaChatMessages({
                  type: "function",
                  function: {
                    name: part.toolName,
@@ -121,7 +159,8 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
 +                  arguments: typeof part.input === "string" ? JSON.parse(part.input) : part.input
                  }
                });
-@@ -814,7 +816,7 @@ var ollamaProviderOptions = import_v45.z.object({
+               break;
+@@ -814,7 +827,7 @@ var ollamaProviderOptions = import_v45.z.object({
     *
     * Only supported by certain models like DeepSeek R1 and Qwen 3.
     */
@@ -130,7 +169,7 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
    options: import_v45.z.object({
      num_ctx: import_v45.z.number().optional(),
      repeat_last_n: import_v45.z.number().optional(),
-@@ -1137,14 +1139,16 @@ var OllamaRequestBuilder = class {
+@@ -1137,14 +1150,16 @@ var OllamaRequestBuilder = class {
          prompt,
          systemMessageMode: "system"
        }),
@@ -141,8 +180,8 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
          format: responseFormat.schema != null ? responseFormat.schema : "json"
        },
 -      think: (_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? _a : false,
-+      ...((_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? { think: _a } : {}),
 -      options: (_b = ollamaOptions == null ? void 0 : ollamaOptions.options) != null ? _b : void 0
++      ...((_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? { think: _a } : {}),
 +      options: {
 +        ...temperature !== void 0 && { temperature },
 +        ...topP !== void 0 && { top_p: topP },
@@ -151,7 +190,7 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
      };
    }
  };
-@@ -1260,9 +1264,9 @@ var OllamaStreamProcessor = class {
+@@ -1260,12 +1275,12 @@ var OllamaStreamProcessor = class {
      }
    }
    processDelta(delta, controller) {
@@ -163,8 +202,64 @@ index 17f75d626a15bdc7fab0c8b2f7f8cc1ea9dc4002..741dbf3e113b7775b0aed2d338268288
    processTextContent(delta, controller) {
 -    if ((delta == null ? void 0 : delta.content) != null) {
 +    if ((delta == null ? void 0 : delta.content)) {
+       if (!this.state.hasTextStarted) {
+         controller.enqueue({ type: "text-start", id: this.state.textId });
+         this.state.hasTextStarted = true;
+@@ -1293,20 +1308,27 @@ var OllamaStreamProcessor = class {
+   processToolCalls(delta, controller) {
+     var _a, _b, _c, _d;
+     for (const toolCall of (_a = delta.tool_calls) != null ? _a : []) {
+-      if (((_b = toolCall.function) == null ? void 0 : _b.name) == null) {
+-        throw new import_provider5.InvalidResponseDataError({
+-          data: toolCall,
+-          message: `Expected 'function.name' to be a string.`
+-        });
++      const rawName = (_b = toolCall.function) == null ? void 0 : _b.name;
++      const toolName = typeof rawName === "string" ? rawName.trim() : "";
++      if (!toolName) {
++        continue;
+       }
+-      if (((_c = toolCall.function) == null ? void 0 : _c.name) != null && ((_d = toolCall.function) == null ? void 0 : _d.arguments) != null) {
+-        this.emitToolCall(toolCall, controller);
++      if (((_c = toolCall.function) == null ? void 0 : _c.arguments) != null) {
++        this.emitToolCall({
++          ...toolCall,
++          function: {
++            ...toolCall.function,
++            name: toolName
++          }
++        }, controller);
+       }
+     }
+   }
+   emitToolCall(toolCall, controller) {
+     var _a, _b, _c, _d;
+     const id = (_d = toolCall.id) != null ? _d : (_c = (_b = (_a = this.config).generateId) == null ? void 0 : _b.call(_a)) != null ? _c : (0, import_provider_utils7.generateId)();
++    const rawArgs = toolCall.function.arguments;
++    const serializedArgs = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs != null ? rawArgs : {});
+     controller.enqueue({
+       type: "tool-input-start",
+       id,
+@@ -1315,7 +1337,7 @@ var OllamaStreamProcessor = class {
+     controller.enqueue({
+       type: "tool-input-delta",
+       id,
+-      delta: JSON.stringify(toolCall.function.arguments)
++      delta: serializedArgs
+     });
+     controller.enqueue({
+       type: "tool-input-end",
+@@ -1325,7 +1347,7 @@ var OllamaStreamProcessor = class {
+       type: "tool-call",
+       toolCallId: id,
+       toolName: toolCall.function.name,
+-      input: JSON.stringify(toolCall.function.arguments)
++      input: serializedArgs
+     });
+     this.state.hasToolCalls = true;
+   }
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42adfecfb2e 100644
+index 118d0642681c71c82e90d0cda2d9b79b694445e3..1f695bc5fdf457d5d8478e939f78249592af2842 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -213,7 +213,7 @@ var ollamaFailedResponseHandler = createJsonErrorResponseHandler({
@@ -176,7 +271,47 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
    user: z2.string().optional(),
    suffix: z2.string().optional(),
    echo: z2.boolean().optional()
-@@ -725,7 +725,7 @@ function convertToOllamaChatMessages({
+@@ -582,10 +582,15 @@ var baseOllamaResponseSchema2 = z4.object({
+     tool_calls: z4.array(
+       z4.object({
+         function: z4.object({
+-          name: z4.string(),
+-          arguments: z4.record(z4.string(), z4.any())
+-        }),
+-        id: z4.string().optional()
++          name: z4.string().nullish(),
++          arguments: z4.union([
++            z4.string(),
++            z4.record(z4.string(), z4.any())
++          ]).nullish()
++        }).nullish(),
++        id: z4.string().nullish(),
++        index: z4.number().nullish(),
++        type: z4.string().nullish()
+       })
+     ).optional().nullable()
+   }),
+@@ -631,11 +636,17 @@ var OllamaResponseProcessor = class {
+       });
+     }
+     for (const toolCall of (_a = response.message.tool_calls) != null ? _a : []) {
++      const toolName = typeof (toolCall.function == null ? void 0 : toolCall.function.name) === "string" ? toolCall.function.name.trim() : "";
++      if (!toolName) {
++        continue;
++      }
++      const rawArgs = toolCall.function.arguments;
++      const serializedArgs = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs != null ? rawArgs : {});
+       content.push({
+         type: "tool-call",
+         toolCallId: (_e = toolCall.id) != null ? _e : (_d = (_c = (_b = this.config).generateId) == null ? void 0 : _c.call(_b)) != null ? _d : generateId2(),
+-        toolName: toolCall.function.name,
+-        input: JSON.stringify(toolCall.function.arguments)
++        toolName,
++        input: serializedArgs
+       });
+     }
+     return content;
+@@ -725,7 +736,7 @@ function convertToOllamaChatMessages({
          const images = content.filter((part) => part.type === "file" && part.mediaType.startsWith("image/")).map((part) => part.data);
          messages.push({
            role: "user",
@@ -185,9 +320,7 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
            images: images.length > 0 ? images : void 0
          });
          break;
-@@ -744,8 +744,8 @@ function convertToOllamaChatMessages({
-               toolCalls.push({
-                 id: part.toolCallId,
+@@ -746,7 +757,7 @@ function convertToOllamaChatMessages({
                  type: "function",
                  function: {
                    name: part.toolName,
@@ -195,7 +328,8 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
 +                  arguments: typeof part.input === "string" ? JSON.parse(part.input) : part.input
                  }
                });
-@@ -810,7 +810,7 @@ var ollamaProviderOptions = z5.object({
+               break;
+@@ -810,7 +821,7 @@ var ollamaProviderOptions = z5.object({
     *
     * Only supported by certain models like DeepSeek R1 and Qwen 3.
     */
@@ -204,7 +338,7 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
    options: z5.object({
      num_ctx: z5.number().optional(),
      repeat_last_n: z5.number().optional(),
-@@ -1137,14 +1137,16 @@ var OllamaRequestBuilder = class {
+@@ -1137,14 +1148,16 @@ var OllamaRequestBuilder = class {
          prompt,
          systemMessageMode: "system"
        }),
@@ -215,8 +349,8 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
          format: responseFormat.schema != null ? responseFormat.schema : "json"
        },
 -      think: (_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? _a : false,
-+      ...((_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? { think: _a } : {}),
 -      options: (_b = ollamaOptions == null ? void 0 : ollamaOptions.options) != null ? _b : void 0
++      ...((_a = ollamaOptions == null ? void 0 : ollamaOptions.think) != null ? { think: _a } : {}),
 +      options: {
 +        ...temperature !== void 0 && { temperature },
 +        ...topP !== void 0 && { top_p: topP },
@@ -225,7 +359,7 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
      };
    }
  };
-@@ -1262,9 +1264,9 @@ var OllamaStreamProcessor = class {
+@@ -1262,12 +1275,12 @@ var OllamaStreamProcessor = class {
      }
    }
    processDelta(delta, controller) {
@@ -237,3 +371,59 @@ index 118d0642681c71c82e90d0cda2d9b79b694445e3..8820da0ffa741819988d4d33407cc42a
    processTextContent(delta, controller) {
 -    if ((delta == null ? void 0 : delta.content) != null) {
 +    if ((delta == null ? void 0 : delta.content)) {
+       if (!this.state.hasTextStarted) {
+         controller.enqueue({ type: "text-start", id: this.state.textId });
+         this.state.hasTextStarted = true;
+@@ -1295,20 +1308,27 @@ var OllamaStreamProcessor = class {
+   processToolCalls(delta, controller) {
+     var _a, _b, _c, _d;
+     for (const toolCall of (_a = delta.tool_calls) != null ? _a : []) {
+-      if (((_b = toolCall.function) == null ? void 0 : _b.name) == null) {
+-        throw new InvalidResponseDataError({
+-          data: toolCall,
+-          message: `Expected 'function.name' to be a string.`
+-        });
++      const rawName = (_b = toolCall.function) == null ? void 0 : _b.name;
++      const toolName = typeof rawName === "string" ? rawName.trim() : "";
++      if (!toolName) {
++        continue;
+       }
+-      if (((_c = toolCall.function) == null ? void 0 : _c.name) != null && ((_d = toolCall.function) == null ? void 0 : _d.arguments) != null) {
+-        this.emitToolCall(toolCall, controller);
++      if (((_c = toolCall.function) == null ? void 0 : _c.arguments) != null) {
++        this.emitToolCall({
++          ...toolCall,
++          function: {
++            ...toolCall.function,
++            name: toolName
++          }
++        }, controller);
+       }
+     }
+   }
+   emitToolCall(toolCall, controller) {
+     var _a, _b, _c, _d;
+     const id = (_d = toolCall.id) != null ? _d : (_c = (_b = (_a = this.config).generateId) == null ? void 0 : _b.call(_a)) != null ? _c : generateId3();
++    const rawArgs = toolCall.function.arguments;
++    const serializedArgs = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs != null ? rawArgs : {});
+     controller.enqueue({
+       type: "tool-input-start",
+       id,
+@@ -1317,7 +1337,7 @@ var OllamaStreamProcessor = class {
+     controller.enqueue({
+       type: "tool-input-delta",
+       id,
+-      delta: JSON.stringify(toolCall.function.arguments)
++      delta: serializedArgs
+     });
+     controller.enqueue({
+       type: "tool-input-end",
+@@ -1327,7 +1347,7 @@ var OllamaStreamProcessor = class {
+       type: "tool-call",
+       toolCallId: id,
+       toolName: toolCall.function.name,
+-      input: JSON.stringify(toolCall.function.arguments)
++      input: serializedArgs
+     });
+     this.state.hasToolCalls = true;
+   }

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeProvider } from '../../__tests__/fixtures'
-import { getBaseUrl, getExtraHeaders, routeToEndpoint } from '../provider'
+import { resolveProviderHeaders, getBaseUrl, getExtraHeaders, routeToEndpoint } from '../provider'
 
 function relayProvider() {
   return makeProvider({
@@ -17,7 +17,30 @@ function relayProvider() {
   })
 }
 
+it('does not interpret legacy non-string headers as credentials', () => {
+  const provider = relayProvider()
+  provider.settings.extraHeaders = JSON.parse('{"X-Count":1,"X-Null":null}')
+  expect(resolveProviderHeaders(provider)).toEqual({ 'X-Count': 1, 'X-Null': null })
+})
 describe('getBaseUrl', () => {
+  it('keeps ZhiPu images on the configured OpenAI host unless an image host is specified', () => {
+    const provider = makeProvider({
+      ...relayProvider(),
+      presetProviderId: 'zhipu',
+      defaultChatEndpoint: ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    })
+    expect(getBaseUrl(provider)).toBe('https://relay.example/anthropic')
+    expect(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)).toBe('https://relay.example/openai')
+    const imageOverride = {
+      ...provider,
+      endpointConfigs: {
+        ...provider.endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://images.example/v4' }
+      }
+    }
+    expect(getBaseUrl(imageOverride, ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION)).toBe('https://images.example/v4')
+  })
+
   it('prefers preferredEndpoint over defaultChatEndpoint when both have baseUrl', () => {
     expect(getBaseUrl(relayProvider(), ENDPOINT_TYPE.ANTHROPIC_MESSAGES)).toBe('https://relay.example/anthropic')
   })
@@ -136,6 +159,21 @@ describe('getExtraHeaders', () => {
     expect(getExtraHeaders(provider)).toEqual({ 'X-Source': 'cherry-studio' })
   })
 
+  it('adds the Cherry source to the AMD Token Lab preset', () => {
+    const provider = makeProvider({
+      id: 'amd-tokenlab',
+      settings: { extraHeaders: { 'X-Custom': 'keep' } }
+    })
+
+    expect(getExtraHeaders(provider)).toEqual({ 'X-Custom': 'keep', 'X-Source': 'cherry-studio' })
+  })
+
+  it('adds the Cherry source to providers copied from the AMD Token Lab preset', () => {
+    const provider = makeProvider({ id: 'custom-tokenlab', presetProviderId: 'amd-tokenlab' })
+
+    expect(getExtraHeaders(provider)).toEqual({ 'X-Source': 'cherry-studio' })
+  })
+
   it('replaces case-insensitive user X-Source overrides with the stable source', () => {
     const provider = makeProvider({
       id: 'radeon-cloud',
@@ -212,6 +250,44 @@ describe('routeToEndpoint', () => {
     expect(routeToEndpoint('https://open.cherryin.net/v1beta/models/imagen-4.0-generate-001:predict#')).toEqual({
       baseURL: 'https://open.cherryin.net/v1beta/models/imagen-4.0-generate-001',
       endpoint: 'predict'
+    })
+  })
+
+  it('handles trailing slash before # and requires a segment boundary before endpoint name (#30331)', () => {
+    expect(routeToEndpoint('https://api.deepseek.com/v1/chat/completions/#')).toEqual({
+      baseURL: 'https://api.deepseek.com/v1',
+      endpoint: 'chat/completions'
+    })
+    expect(routeToEndpoint('https://api.example.com/my-chat/completions#')).toEqual({
+      baseURL: 'https://api.example.com/my-chat/completions',
+      endpoint: ''
+    })
+  })
+
+  it('scopes suffix matching by endpointType, strips full Gemini model resource segments, and never matches hostnames (#30331)', () => {
+    // OpenAI-compatible chat base path ending in /messages# must not be stripped.
+    expect(routeToEndpoint('https://relay.example/tenant/messages#', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)).toEqual({
+      baseURL: 'https://relay.example/tenant/messages',
+      endpoint: ''
+    })
+    // Hostname alone must never be matched as an endpoint path.
+    expect(routeToEndpoint('http://responses#', ENDPOINT_TYPE.OPENAI_RESPONSES)).toEqual({
+      baseURL: 'http://responses',
+      endpoint: ''
+    })
+    expect(routeToEndpoint('http://responses#')).toEqual({
+      baseURL: 'http://responses',
+      endpoint: ''
+    })
+    // Native Gemini strips /models/<id>:generateContent so @ai-sdk/google does not duplicate /models/<id>.
+    expect(
+      routeToEndpoint(
+        'https://relay.example/v1beta/models/gemini-2.5-flash:generateContent#',
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      )
+    ).toEqual({
+      baseURL: 'https://relay.example/v1beta',
+      endpoint: 'generateContent'
     })
   })
 })

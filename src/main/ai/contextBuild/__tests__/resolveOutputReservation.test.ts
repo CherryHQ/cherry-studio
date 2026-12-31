@@ -14,7 +14,8 @@ vi.mock('@data/services/AssistantService', () => ({ assistantDataService: { getB
 vi.mock('@main/data/services/ProviderService', () => ({ providerService: { getByProviderId: mockGetProvider } }))
 vi.mock('../../provider/endpoint', () => ({ resolveEffectiveEndpoint: mockResolveEndpoint }))
 
-const { resolveOutputReservation, resolveRequestedMaxOutputTokens } = await import('../resolveOutputReservation')
+const { boundAnthropicDefaultMaxOutputTokens, resolveOutputReservation, resolveRequestedMaxOutputTokens } =
+  await import('../resolveOutputReservation')
 
 function makeModel(overrides: Partial<Model> = {}): Model {
   return { id: 'p::m', providerId: 'p', maxOutputTokens: 64_000, ...overrides } as Model
@@ -65,6 +66,31 @@ describe('resolveRequestedMaxOutputTokens', () => {
     expect(
       resolveRequestedMaxOutputTokens(undefined, undefined, undefined, model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     ).toBeUndefined()
+  })
+
+  it('bounds a window-sized Anthropic default so input keeps room (#25536)', () => {
+    const windowSized = makeModel({ contextWindow: 65_536, maxOutputTokens: 65_536 })
+    const assistant = makeAssistant({ enableMaxTokens: false, maxTokens: 4_096 })
+
+    expect(boundAnthropicDefaultMaxOutputTokens(windowSized)).toBe(52_428)
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    ).toBe(52_428)
+  })
+
+  it('leaves a non-window-sized Anthropic default untouched', () => {
+    const roomy = makeModel({ contextWindow: 200_000, maxOutputTokens: 65_536 })
+
+    expect(boundAnthropicDefaultMaxOutputTokens(roomy)).toBe(65_536)
+  })
+
+  it('lets an explicit assistant limit bypass the window bound', () => {
+    const windowSized = makeModel({ contextWindow: 8_000, maxOutputTokens: 8_000 })
+    const assistant = makeAssistant({ enableMaxTokens: true, maxTokens: 16_000 })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    ).toBe(16_000)
   })
 })
 

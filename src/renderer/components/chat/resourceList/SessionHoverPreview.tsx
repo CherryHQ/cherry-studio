@@ -5,7 +5,6 @@ import {
   use,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -134,7 +133,7 @@ export function SessionHoverPreview({
   const triggerRef = useRef<HTMLAnchorElement>(null)
   const [sideOffset, setSideOffset] = useState(12)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!open || !triggerRef.current) return
     const trigger = triggerRef.current
     const boundary = trigger.closest('[role="option"]')

@@ -1,3 +1,4 @@
+import { createOpenAI } from '@ai-sdk/openai'
 import { OpenAICompatibleImageModel } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { APICallError } from '@ai-sdk/provider'
@@ -30,6 +31,25 @@ describe('patched @ai-sdk/openai-compatible image model', () => {
     })
     return { image, bodies }
   }
+
+  it('allows an OpenAI-compatible image endpoint on a v1beta host', async () => {
+    let requestUrl = ''
+    let body: unknown
+    const image = new OpenAICompatibleImageModel('image-model', {
+      provider: 'relay',
+      url: ({ path }) => `https://relay.example.com/v1beta${path}`,
+      headers: () => ({}),
+      fetch: async (input, init) => {
+        requestUrl = String(input)
+        body = JSON.parse(String(init?.body))
+        return ok({ data: [{ b64_json: 'QUJD' }] })
+      }
+    })
+    const result = await image.doGenerate(options)
+    expect(requestUrl).toBe('https://relay.example.com/v1beta/images/generations')
+    expect(body).toEqual({ model: 'image-model', prompt: 'a fox', n: 1, response_format: 'b64_json' })
+    expect(result.images).toEqual(['QUJD'])
+  })
 
   it('asks for b64_json first', async () => {
     const { image, bodies } = model(() => ok({ data: [{ b64_json: 'QUJD' }] }))
@@ -103,4 +123,79 @@ describe('patched @ai-sdk/openai-compatible image model', () => {
 
     expect(bodies[0]).not.toHaveProperty('response_format')
   })
+
+  it('falls back to url when generation returns an empty b64_json string and drops blank entries', async () => {
+    const { image } = model(() =>
+      ok({
+        data: [
+          { b64_json: '', url: 'https://img.example.com/generated.png' },
+          { b64_json: '', url: '' }
+        ]
+      })
+    )
+
+    const result = await image.doGenerate(options)
+
+    expect(result.images).toEqual(['https://img.example.com/generated.png'])
+  })
+
+  it('falls back to url when edit returns an empty b64_json string', async () => {
+    let requestUrl = ''
+    const image = new OpenAICompatibleImageModel('qwen/qwen-image-2.0', {
+      provider: 'cherryin',
+      url: ({ path }) => `https://open.cherryin.net/v1${path}`,
+      headers: () => ({}),
+      fetch: async (input) => {
+        requestUrl = String(input)
+        return ok({
+          data: [{ b64_json: '', url: 'https://img.example.com/edited.png' }]
+        })
+      }
+    })
+
+    const result = await image.doGenerate({
+      ...options,
+      files: [{ type: 'file', data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }]
+    })
+
+    expect(requestUrl).toBe('https://open.cherryin.net/v1/images/edits')
+    expect(result.images).toEqual(['https://img.example.com/edited.png'])
+  })
+})
+
+describe('patched @ai-sdk/openai image model', () => {
+  const options = { prompt: 'a fox', n: 1, providerOptions: {} } as ImageModelV3CallOptions
+  const ok = (payload: unknown) =>
+    new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } })
+
+  it.each(['generate', 'edit'] as const)(
+    'falls back to url when %s returns an empty b64_json string and drops blank entries',
+    async (mode) => {
+      const requestUrls: string[] = []
+      const openai = createOpenAI({
+        apiKey: 'test',
+        fetch: async (input) => {
+          requestUrls.push(String(input))
+          return ok({
+            data: [
+              { b64_json: '', url: `https://img.example.com/${mode}.png` },
+              { b64_json: '', url: '' }
+            ]
+          })
+        }
+      })
+
+      const result = await openai.image('gpt-image-1').doGenerate({
+        ...options,
+        ...(mode === 'edit'
+          ? { files: [{ type: 'file', data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }] }
+          : {})
+      })
+
+      expect(requestUrls).toEqual([
+        mode === 'edit' ? 'https://api.openai.com/v1/images/edits' : 'https://api.openai.com/v1/images/generations'
+      ])
+      expect(result.images).toEqual([`https://img.example.com/${mode}.png`])
+    }
+  )
 })

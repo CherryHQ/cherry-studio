@@ -15,3 +15,10 @@ export const MarkdownBlockContext = createContext<MarkdownBlockContextValue | nu
 export function useMarkdownBlockContext(): MarkdownBlockContextValue | null {
   return use(MarkdownBlockContext)
 }
+
+/** True when a streaming code block has not closed its fence yet. */
+export const MarkdownCodeFenceContext = createContext<boolean | undefined>(undefined)
+
+export function useMarkdownCodeFenceIncomplete(): boolean | undefined {
+  return use(MarkdownCodeFenceContext)
+}

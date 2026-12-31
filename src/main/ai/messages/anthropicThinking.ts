@@ -1,7 +1,7 @@
 import type { LanguageModelV3Message, SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { ModelMessage } from 'ai'
 
-import { resolveAihubmixEndpointType } from '@shared/data/presets/gatewayChatRouting'
+import { resolveAihubmixEndpointType, resolveDmxapiEndpointType } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
@@ -12,9 +12,13 @@ export function usesAnthropicMessagesSdk(
   if (providerId === SystemProviderIds.aihubmix && route) {
     return resolveAihubmixEndpointType(route.sdkConfig.modelId) === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
   }
+  if (providerId === SystemProviderIds.dmxapi && route) {
+    return resolveDmxapiEndpointType(route.sdkConfig.modelId) === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+  }
   return (
     ['anthropic', 'azure-anthropic', 'google-vertex-anthropic'].includes(providerId) ||
-    (providerId === SystemProviderIds.cherryin && route?.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    ((providerId === SystemProviderIds.cherryin || providerId === 'newapi') &&
+      route?.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   )
 }
 

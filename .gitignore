@@ -72,6 +72,9 @@ AGENTS.override.md
 
 # Local Electron development
 .context/cherry-electron-dev/
+.context/capture-ui/
+.context/official-plugins/
+.context/verification/
 
 # Website documentation renderer
 .context/website-docs-renderer/

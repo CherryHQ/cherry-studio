@@ -1,7 +1,9 @@
 import type {
   AiUsageRecordCostTotal,
   AiUsageRecordDailyCost,
+  AiUsageRecordGroupFilter,
   AiUsageRecordGroupIdentity,
+  AiUsageRecordScope,
   AiUsageRecordStatsMetrics,
   AiUsageRecordStatsResponse,
   AiUsageRecordTimelineBucket
@@ -12,6 +14,7 @@ import { CURRENCY } from '@shared/data/types/model'
 import { DEFAULT_COST_CURRENCY, parseDateKey, startOfLocalDay, toDateKey } from './usageDisplay'
 
 export const WINDOW_KEYS = ['30d', '90d', '365d'] as const
+export const SCOPE_KEYS = ['provider', 'local-agent'] as const
 export const GROUP_BY_KEYS = ['provider', 'model', 'apiKey', 'source'] as const
 export const METRIC_KEYS = ['tokens', 'requests', 'cost'] as const
 export const CHART_TYPE_KEYS = ['bar', 'line', 'pie'] as const
@@ -19,6 +22,7 @@ export const ROLLUP_KEYS = ['total', 'daily', 'weekly', 'monthly'] as const
 export const TOP_COUNT_KEYS = [5, 10, 20] as const
 
 export type WindowKey = (typeof WINDOW_KEYS)[number]
+export type UsageScopeKey = (typeof SCOPE_KEYS)[number]
 export type GroupByKey = (typeof GROUP_BY_KEYS)[number]
 export type UsageMetricKey = (typeof METRIC_KEYS)[number]
 export type UsageChartType = (typeof CHART_TYPE_KEYS)[number]
@@ -37,6 +41,7 @@ export const EMPTY_STATS_METRICS: AiUsageRecordStatsMetrics = {
   totalCacheWriteTokens: 0,
   recordCount: 0,
   requestCount: 0,
+  turnCount: 0,
   estimatedRequestCount: 0,
   unpricedRequestCount: 0
 }
@@ -58,6 +63,11 @@ export const WINDOW_LABEL_KEYS: Record<WindowKey, string> = {
   '365d': 'settings.usage.window.365d'
 }
 
+export const SCOPE_LABEL_KEYS: Record<UsageScopeKey, string> = {
+  provider: 'settings.usage.scope.provider',
+  'local-agent': 'settings.usage.scope.localAgent'
+}
+
 export const GROUP_BY_LABEL_KEYS: Record<GroupByKey, string> = {
   provider: 'settings.usage.groupBy.provider',
   model: 'settings.usage.groupBy.model',
@@ -69,6 +79,10 @@ export const METRIC_LABEL_KEYS: Record<UsageMetricKey, string> = {
   tokens: 'settings.usage.metric.tokens',
   requests: 'settings.usage.metric.requests',
   cost: 'settings.usage.metric.cost'
+}
+
+export function getUsageMetricLabelKey(metric: UsageMetricKey, scope: AiUsageRecordScope): string {
+  return metric === 'requests' && scope === 'local-agent' ? 'settings.usage.metric.turns' : METRIC_LABEL_KEYS[metric]
 }
 
 export const CHART_TYPE_LABEL_KEYS: Record<UsageChartType, string> = {
@@ -102,30 +116,14 @@ function getWindowDays(windowKey: WindowKey): number {
   return windowKey === '30d' ? 30 : windowKey === '90d' ? 90 : 365
 }
 
-export function getWindowRange(windowKey: WindowKey): BoundedTimeRange {
+export function getWindowRange(windowKey: WindowKey, endingAt: number): BoundedTimeRange {
   const days = getWindowDays(windowKey)
-  const today = startOfLocalDay(new Date())
-  const from = new Date(today)
-  from.setDate(today.getDate() - days + 1)
+  const endDay = startOfLocalDay(new Date(endingAt))
+  const from = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate() - days + 1)
 
   return {
     from: from.getTime(),
-    to: endOfLocalDay(today).getTime()
-  }
-}
-
-export function getPreviousWindowRange(windowKey: WindowKey): BoundedTimeRange {
-  const days = getWindowDays(windowKey)
-  const currentRange = getWindowRange(windowKey)
-  const currentFrom = startOfLocalDay(new Date(currentRange.from))
-  const previousFrom = new Date(currentFrom)
-  previousFrom.setDate(currentFrom.getDate() - days)
-  const previousTo = new Date(currentFrom)
-  previousTo.setDate(currentFrom.getDate() - 1)
-
-  return {
-    from: startOfLocalDay(previousFrom).getTime(),
-    to: endOfLocalDay(previousTo).getTime()
+    to: endOfLocalDay(endDay).getTime()
   }
 }
 
@@ -173,29 +171,24 @@ export function getCacheUsageMetrics(
 
 export function getBucketKey(bucket: AiUsageRecordGroupIdentity & { isOther?: true }): string {
   if (bucket.isOther) return 'other'
-  const apiKeyIdentity = [bucket.apiKeyId ?? '', bucket.apiKeyAttribution ?? '', bucket.authMethod ?? ''].join(':')
-  return `${bucket.providerId ?? ''}-${bucket.sourceType ?? ''}-${bucket.sourceId ?? ''}-${apiKeyIdentity}-${bucket.modelId ?? ''}`
+  return JSON.stringify([
+    bucket.providerId,
+    bucket.sourceType,
+    bucket.sourceId,
+    bucket.apiKeyId,
+    bucket.apiKeyAttribution,
+    bucket.authMethod,
+    bucket.modelId
+  ])
 }
 
 export function getMetricValue(
-  bucket: { totalTokens: number; totalCost: number; requestCount: number },
+  bucket: { totalTokens: number; totalCost: number; requestCount: number; turnCount?: number },
   metric: UsageMetricKey
 ): number {
-  if (metric === 'requests') return bucket.requestCount
+  if (metric === 'requests') return bucket.requestCount + (bucket.turnCount ?? 0)
   if (metric === 'cost') return bucket.totalCost
   return bucket.totalTokens
-}
-
-export function getGenerationTokensPerSecond(entry: {
-  outputTokens: number | null
-  timeFirstTokenMs: number | null
-  timeCompletionMs: number | null
-}): number | undefined {
-  if (!entry.outputTokens || !entry.timeCompletionMs) return undefined
-  const ttftMs = entry.timeFirstTokenMs
-  const generationMs =
-    ttftMs !== null && ttftMs < entry.timeCompletionMs ? entry.timeCompletionMs - ttftMs : entry.timeCompletionMs
-  return generationMs > 0 ? entry.outputTokens / (generationMs / 1000) : undefined
 }
 
 export function getLongestStreak(dateKeys: string[]): number {
@@ -288,7 +281,8 @@ export function buildChartSeries(
       {
         totalTokens: bucket.totalTokens,
         totalCost: getScopedCost(bucket, options.currency),
-        requestCount: bucket.requestCount
+        requestCount: bucket.requestCount,
+        turnCount: bucket.turnCount
       },
       options.metric
     )
@@ -345,4 +339,45 @@ export function buildTotalChartSeries(
   })
   const otherTotal = getMetricValue(stats.other, metric)
   return [...series, { key: 'other', values: [otherTotal], total: otherTotal }].filter((item) => item.total > 0)
+}
+
+export function rangeFromPeriodKey(
+  periodKey: string,
+  rollup: UsageRollupKey,
+  bounds: BoundedTimeRange
+): BoundedTimeRange {
+  if (rollup === 'total') return bounds
+  const start = startOfLocalDay(parseDateKey(periodKey))
+  const end =
+    rollup === 'monthly'
+      ? new Date(start.getFullYear(), start.getMonth() + 1, 0)
+      : rollup === 'weekly'
+        ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)
+        : start
+
+  return {
+    from: Math.max(start.getTime(), bounds.from),
+    to: Math.min(endOfLocalDay(end).getTime(), bounds.to)
+  }
+}
+
+export function toUsageEntryGroupFilter(
+  groupBy: GroupByKey,
+  identity: AiUsageRecordGroupIdentity
+): AiUsageRecordGroupFilter {
+  switch (groupBy) {
+    case 'provider':
+      return { providerId: identity.providerId ?? null }
+    case 'model':
+      return { providerId: identity.providerId ?? null, modelId: identity.modelId ?? null }
+    case 'source':
+      return { sourceType: identity.sourceType ?? null, sourceId: identity.sourceId ?? null }
+    case 'apiKey':
+      return {
+        providerId: identity.providerId ?? null,
+        apiKeyId: identity.apiKeyId ?? null,
+        apiKeyAttribution: identity.apiKeyAttribution ?? 'unknown',
+        authMethod: identity.authMethod ?? null
+      }
+  }
 }

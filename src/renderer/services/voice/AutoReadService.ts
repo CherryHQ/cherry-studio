@@ -2,6 +2,7 @@ import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
 import type { ExecutionContentUpdate } from '@renderer/types/message'
 import { getTextFromParts, joinMessageText } from '@renderer/utils/message/partsHelpers'
+import { isCommentaryTextPart } from '@shared/ai/messagePhase'
 import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
@@ -165,7 +166,7 @@ export class AutoReadService {
     if (ids || input.message.parts.length === 0) {
       const parts: NonNullable<StreamingRead['parts']> = new Map()
       for (const [index, part] of input.message.parts.entries()) {
-        if (part.type === 'text') {
+        if (part.type === 'text' && !isCommentaryTextPart(part)) {
           const id = ids![index]
           if (record.lastTextPartId) parts.get(record.lastTextPartId)!.next = id
           else record.firstTextPartId = id

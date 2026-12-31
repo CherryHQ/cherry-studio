@@ -2,7 +2,7 @@ import type { FC } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SettingsContentColumn } from '@renderer/components/SettingsPrimitives'
+import { SettingsContentColumn, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
 import { useAvailableFileProcessors } from '@renderer/hooks/useAvailableFileProcessors'
 import { useTheme } from '@renderer/hooks/useTheme'
 
@@ -55,6 +55,10 @@ const OcrSettings: FC = () => {
 
   return (
     <SettingsContentColumn theme={themeMode}>
+      <SettingsPageHeader
+        title={t('settings.tool.file_processing.features.image_to_text.title')}
+        help={t('settings.tool.file_processing.features.image_to_text.tooltip')}
+      />
       {activeEntry ? (
         <ProcessorPanel
           entry={activeEntry}
@@ -69,11 +73,11 @@ const OcrSettings: FC = () => {
           onResetOptions={resetProcessorOptions}
         />
       ) : availableProcessors.status === 'error' ? (
-        <div className="flex h-full min-h-55 items-center justify-center text-foreground-tertiary text-sm">
+        <div className="flex h-full min-h-55 items-center justify-center text-sm text-foreground-tertiary">
           {t('settings.tool.file_processing.errors.load_processors_failed')}
         </div>
       ) : (
-        <div className="flex h-full min-h-55 items-center justify-center text-foreground-tertiary text-sm">
+        <div className="flex h-full min-h-55 items-center justify-center text-sm text-foreground-tertiary">
           {t('common.no_results')}
         </div>
       )}

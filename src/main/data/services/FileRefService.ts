@@ -9,7 +9,7 @@
  * DataApi and the file sweep need one.
  */
 
-import { asc, count, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray } from 'drizzle-orm'
 
 import { application } from '@application'
 import {
@@ -22,6 +22,7 @@ import {
   miniAppFileRefTable,
   type MiniAppLogoFileRefRow,
   miniAppLogoFileRefTable,
+  missingExternalRefProtection,
   paintingFileRefTable,
   type PersistentFileRefSourceType,
   persistentFileRefTablesBySourceType,
@@ -62,6 +63,9 @@ export interface FileRefService {
 
   /** Persistent-ref count for one entry, inside the caller's tx (cleanup pass §5.4). */
   countPersistentRefsByEntryIdTx(tx: DbOrTx, id: FileEntryId): number
+
+  /** Whether a persistent ref prevents explicit removal of a missing external entry. */
+  hasProtectedRefsForMissingExternalEntryTx(tx: DbOrTx, id: FileEntryId): boolean
 }
 
 const SQLITE_INARRAY_CHUNK = 500
@@ -131,7 +135,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(agentSessionMessageFileRefTable)
           .where(eq(agentSessionMessageFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(agentSessionMessageFileRefTable.createdAt), asc(agentSessionMessageFileRefTable.id))
           .all()
         return rows.map(agentSessionMessageRowToFileRef)
       },
@@ -140,7 +143,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(chatMessageFileRefTable)
           .where(eq(chatMessageFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(chatMessageFileRefTable.createdAt), asc(chatMessageFileRefTable.id))
           .all()
         return rows.map(chatMessageRowToFileRef)
       },
@@ -149,7 +151,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(paintingFileRefTable)
           .where(eq(paintingFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(paintingFileRefTable.createdAt), asc(paintingFileRefTable.id))
           .all()
         return rows.map(paintingRowToFileRef)
       },
@@ -158,7 +159,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(agentAvatarFileRefTable)
           .where(eq(agentAvatarFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(agentAvatarFileRefTable.createdAt), asc(agentAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, agentAvatarRef.sourceType))
       },
@@ -167,7 +167,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(assistantAvatarFileRefTable)
           .where(eq(assistantAvatarFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(assistantAvatarFileRefTable.createdAt), asc(assistantAvatarFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, assistantAvatarRef.sourceType))
       },
@@ -176,7 +175,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(providerLogoFileRefTable)
           .where(eq(providerLogoFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(providerLogoFileRefTable.createdAt), asc(providerLogoFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, providerLogoRef.sourceType))
       },
@@ -185,7 +183,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(miniAppLogoFileRefTable)
           .where(eq(miniAppLogoFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(miniAppLogoFileRefTable.createdAt), asc(miniAppLogoFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, miniAppLogoRef.sourceType))
       },
@@ -194,7 +191,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(miniAppFileRefTable)
           .where(eq(miniAppFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(miniAppFileRefTable.createdAt), asc(miniAppFileRefTable.id))
           .all()
         return rows.map((row) => singleFileRowToFileRef(row, miniAppFileRef.sourceType))
       },
@@ -203,7 +199,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(jobFileRefTable)
           .where(eq(jobFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(jobFileRefTable.createdAt), asc(jobFileRefTable.id))
           .all()
         return rows.map(jobRowToFileRef)
       },
@@ -212,7 +207,6 @@ class FileRefServiceImpl implements FileRefService {
           .select()
           .from(translateHistoryFileRefTable)
           .where(eq(translateHistoryFileRefTable.fileEntryId, fileEntryId))
-          .orderBy(asc(translateHistoryFileRefTable.createdAt), asc(translateHistoryFileRefTable.id))
           .all()
         return rows.map(translateHistoryRowToFileRef)
       }
@@ -408,6 +402,19 @@ class FileRefServiceImpl implements FileRefService {
     }
 
     return counts
+  }
+
+  hasProtectedRefsForMissingExternalEntryTx(tx: DbOrTx, id: FileEntryId): boolean {
+    return (Object.keys(persistentFileRefTablesBySourceType) as PersistentFileRefSourceType[]).some((sourceType) => {
+      const table = persistentFileRefTablesBySourceType[sourceType]
+      return Boolean(
+        tx
+          .select({ id: table.fileEntryId })
+          .from(table)
+          .where(and(eq(table.fileEntryId, id), missingExternalRefProtection[sourceType]))
+          .get()
+      )
+    })
   }
 
   countPersistentRefsByEntryIdTx(tx: DbOrTx, id: FileEntryId): number {
