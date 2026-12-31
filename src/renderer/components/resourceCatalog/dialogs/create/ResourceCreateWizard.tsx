@@ -17,6 +17,7 @@ import { useProviderById } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
+import { getPermissionModeCards } from '@renderer/utils/agent'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import type { AutoConfigDraft } from '@renderer/utils/resourceCatalog'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -296,6 +297,39 @@ export function ResourceCreateWizard({
     defaultValues: getDefaultValues(kind, defaultAvatar, initialName, initialValues)
   })
   const agentType = form.watch('agentType')
+  const permissionMode = useWatch({ control: form.control, name: 'permissionMode' })
+
+  // Switching runtime engines rewrites the permission select to a mode the new engine offers, which loses the mode the
+  // user had already chosen for the engine they came from: an OpenCode round trip turned Full Access into Smart
+  // Approval (#31211). Remember each engine's own choice and put it back when the user returns to that engine. One
+  // effect handles both sides of the switch so a rewrite that lands with the switch cannot be recorded as the choice of
+  // the engine the user just left.
+  const permissionModeByEngine = useRef(new Map<string, ResourceCreateWizardFormValues['permissionMode']>())
+  const previousAgentType = useRef(agentType)
+  const permissionModeBeforeSwitch = useRef(permissionMode)
+
+  useEffect(() => {
+    const previous = previousAgentType.current
+    if (previous === agentType) {
+      permissionModeBeforeSwitch.current = permissionMode
+      if (!permissionMode) return
+      if (!getPermissionModeCards(agentType).some((card) => card.mode === permissionMode)) return
+      permissionModeByEngine.current.set(agentType, permissionMode)
+      return
+    }
+
+    const leaving = permissionModeBeforeSwitch.current
+    if (leaving && getPermissionModeCards(previous).some((card) => card.mode === leaving))
+      permissionModeByEngine.current.set(previous, leaving)
+    previousAgentType.current = agentType
+    const remembered = permissionModeByEngine.current.get(agentType)
+    if (remembered && remembered !== form.getValues('permissionMode')) {
+      form.setValue('permissionMode', remembered, { shouldDirty: true })
+      permissionModeBeforeSwitch.current = remembered
+      return
+    }
+    permissionModeBeforeSwitch.current = permissionMode
+  }, [agentType, permissionMode, form])
   const agentModelFilter = useAgentModelFilter(kind === 'agent' ? agentType : undefined)
   const activeModelFilter = kind === 'agent' ? agentModelFilter : modelFilter
   const isModelSelectable = useIsCherryCloudModelSelectable({ includeAgentOnlyModels: kind === 'agent', enabled: open })
