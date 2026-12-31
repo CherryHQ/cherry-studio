@@ -4,6 +4,8 @@ export const interpretationErrorCodes = {
   invalid_request: 'INTERPRETATION_INVALID_REQUEST',
   engine_not_found: 'INTERPRETATION_ENGINE_NOT_FOUND',
   model_required: 'INTERPRETATION_MODEL_REQUIRED',
+  model_installing: 'INTERPRETATION_MODEL_INSTALLING',
+  insufficient_memory: 'INTERPRETATION_INSUFFICIENT_MEMORY',
   key_required: 'INTERPRETATION_KEY_REQUIRED',
   unsupported: 'INTERPRETATION_UNSUPPORTED',
   language_unsupported: 'INTERPRETATION_LANGUAGE_UNSUPPORTED',
