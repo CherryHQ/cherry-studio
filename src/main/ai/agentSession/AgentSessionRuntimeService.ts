@@ -4785,6 +4785,7 @@ export class AgentSessionRuntimeService extends BaseService {
           }
         }
       }
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
       const notice = await connection.executeCommand({ command, args: invocation.args, requestId, branchHead })
       return { accepted: notice?.severity !== 'error', ...discovered, ...(notice && { notice }) }
     } catch (error) {
@@ -5262,7 +5263,10 @@ export class AgentSessionRuntimeService extends BaseService {
           const result = await read.call(connection)
           if (!this.isCurrentEntry(entry) || this.currentConnection(entry) !== connection) return undefined
           if (epoch !== entry.contextUsageEpoch || refresh.pending) continue
-          if (result.status === 'unknown' && result.error.code === 'context-changed') return undefined
+          if (result.status === 'unknown' && result.error.code === 'context-changed') {
+            if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
+            return undefined
+          }
           this.persistContextUsage(entry, result)
           return result
         }
@@ -5304,11 +5308,16 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private persistContextUsage(entry: AgentSessionRuntimeEntry, result: AgentSessionContextUsage['result']): void {
     if (!this.isCurrentEntry(entry)) return
+    const connection = this.currentConnection(entry)
+    const contextId = connection?.contextId
+    if (result.status !== 'confirmed' || entry.contextUsageModel !== entry.modelId) {
+      if (contextId) this.confirmedContextUsageByContext.delete(contextId)
+    }
     if (entry.contextUsageModel !== entry.modelId) return
     if (result.status === 'confirmed') {
       this.recordObservedRuntimeOverhead(entry, result.value)
-      const contextId = this.currentConnection(entry)?.contextId
-      if (contextId) {
+      // Pull-capable runtimes read fresh revisions via `getContextUsage()`; cache only push-only connections.
+      if (contextId && !connection?.getContextUsage) {
         this.confirmedContextUsageByContext.set(contextId, {
           modelId: entry.modelId,
           epoch: entry.contextUsageEpoch ?? 0,
@@ -5387,17 +5396,23 @@ export class AgentSessionRuntimeService extends BaseService {
     connection: AgentRuntimeConnection,
     effectiveModelId?: string
   ): Promise<ThreadContextUsage | undefined> {
-    const liveUsage = await connection.getContextUsage?.().catch(() => undefined)
-    if (liveUsage?.status === 'confirmed') {
-      this.recordObservedRuntimeOverhead(entry, liveUsage.value)
-      if (connection.contextId) {
-        this.confirmedContextUsageByContext.set(connection.contextId, {
-          modelId: effectiveModelId,
-          epoch: entry.contextUsageEpoch ?? 0,
-          usage: liveUsage.value
-        })
+    if (connection.getContextUsage) {
+      const epochBeforeRead = entry.contextUsageEpoch ?? 0
+      const liveUsage = await connection.getContextUsage().catch(() => undefined)
+      if (
+        !this.isCurrentEntry(entry) ||
+        this.currentConnection(entry) !== connection ||
+        (entry.contextUsageEpoch ?? 0) !== epochBeforeRead
+      ) {
+        return undefined
       }
-      return liveUsage.value
+      if (liveUsage?.status === 'confirmed') {
+        this.recordObservedRuntimeOverhead(entry, liveUsage.value)
+        return liveUsage.value
+      }
+      // Fail closed when a pull-capable runtime cannot confirm the current native context revision.
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
+      return undefined
     }
     if (!connection.contextId) return undefined
     const cached = this.confirmedContextUsageByContext.get(connection.contextId)
@@ -6234,6 +6249,7 @@ export class AgentSessionRuntimeService extends BaseService {
       agentSessionMessageService.markHandoffSuppressed?.(entry.sessionId, [turn.userMessage.id, turn.runId])
     }
 
+    if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
     const receipt = await connection.send({
       message: outboundMessage,
       systemReminder: turn.systemReminder === true,
@@ -7644,6 +7660,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const connection = this.currentConnection(entry)
     if (connection && resetRuntimeState) this.resetConnectionRuntimeState(entry, connection)
     if (connection) {
+      if (connection.contextId) this.confirmedContextUsageByContext.delete(connection.contextId)
       this.applyRuntimeStateEvent(entry, { type: 'connection-disconnected', connection })
       this.publishRuntimeControls(entry)
       this.publishLocalSessionInfo(entry, null)

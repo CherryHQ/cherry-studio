@@ -2697,13 +2697,21 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
   expect(sentInputs[7].input.contextPlacement).toBe('prepend')
   expect(JSON.stringify(sentInputs[7].input.context)).toContain('Compare both workspace logs')
 
-  // 9. Context-usage cache fallback is strictly scoped by (contextId, modelId, epoch) and never borrows
-  // a session-wide reading from another retained or secondary-root context when live usage is unknown.
+  // 9. Context-usage budgeting fails closed across native context mutations, failed refreshes, and
+  // mid-read epoch changes; push-only connections stay strictly scoped by (contextId, modelId, epoch)
+  // and never borrow session-wide readings from another retained or secondary-root context.
   const foreignUsage = {
     model: 'small-64k',
     revision: 'rev-foreign',
     contextWindow: 64_000,
     used: { tokens: 5_000, precision: 'estimated' as const },
+    basis: 'current-context' as const
+  }
+  const lowUsage = {
+    model: 'small-64k',
+    revision: 'rev-low-1',
+    contextWindow: 64_000,
+    used: { tokens: 4_000, precision: 'estimated' as const },
     basis: 'current-context' as const
   }
   const ownUsage = {
@@ -2722,42 +2730,99 @@ it('rolls over near-full resume_with_delta once without detaching sibling contex
     setShared: () => {},
     deleteShared: () => {}
   })
-  const entryStub = {
-    sessionId: 'roll-session',
-    agentType: 'pi-durable',
-    modelId: 'test::small-64k',
-    contextUsageEpoch: 1
-  } as never
-  const unknownConn = {
-    contextId: 'ctx-foreground-isolated',
-    getContextUsage: async () => ({ status: 'unknown' as const, error: { code: 'unavailable', message: 'busy' } })
-  } as never
-  // Session-wide CacheService holds `foreignUsage`, but `ctx-foreground-isolated` has no reading of its own -> undefined!
-  await expect(service['readConfirmedContextUsage'](entryStub, unknownConn, 'test::small-64k')).resolves.toBeUndefined()
+  const entriesMap = (service as unknown as { entries: Map<string, unknown> }).entries
+  const previousEntry = entriesMap.get('roll-session')
+  try {
+    // 9a. Pull-capable connection (Pi Durable / Claude Code):
+    // confirmed low reading -> ordinary context mutation / unknown refresh -> pre-admission read fails closed.
+    let pullResult:
+      | { status: 'confirmed'; value: typeof lowUsage }
+      | { status: 'unknown'; error: { operation: 'contextUsage'; code: string; message: string } } = {
+      status: 'confirmed',
+      value: lowUsage
+    }
+    const pullConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: async () => pullResult
+    } as never
+    const pullEntry = {
+      sessionId: 'roll-session',
+      agentType: 'pi-durable',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pullConn } }
+    } as never
+    entriesMap.set('roll-session', pullEntry)
 
-  // Recording a live confirmed reading for `ctx-foreground-isolated` caches it for that exact context & epoch.
-  const liveConn = {
-    contextId: 'ctx-foreground-isolated',
-    getContextUsage: async () => ({ status: 'confirmed' as const, value: ownUsage })
-  } as never
-  await expect(service['readConfirmedContextUsage'](entryStub, liveConn, 'test::small-64k')).resolves.toEqual(ownUsage)
-  await expect(service['readConfirmedContextUsage'](entryStub, unknownConn, 'test::small-64k')).resolves.toEqual(
-    ownUsage
-  )
+    // Live confirmed low reading succeeds on unchanged epoch, and persistContextUsage also sees it.
+    service['persistContextUsage'](pullEntry, { status: 'confirmed', value: lowUsage })
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toEqual(
+      lowUsage
+    )
 
-  // A different contextId or bumped contextUsageEpoch never borrows `ctx-foreground-isolated`'s cached reading.
-  const otherConn = {
-    contextId: 'ctx-other-branch',
-    getContextUsage: async () => ({ status: 'unknown' as const, error: { code: 'unavailable', message: 'busy' } })
-  } as never
-  await expect(service['readConfirmedContextUsage'](entryStub, otherConn, 'test::small-64k')).resolves.toBeUndefined()
-  const bumpedEntry = {
-    sessionId: 'roll-session',
-    agentType: 'pi-durable',
-    modelId: 'test::small-64k',
-    contextUsageEpoch: 2
-  } as never
-  await expect(
-    service['readConfirmedContextUsage'](bumpedEntry, unknownConn, 'test::small-64k')
-  ).resolves.toBeUndefined()
+    // Ordinary native mutation emits context-changed / subsequent refresh returns unknown -> must NOT reuse lowUsage!
+    service['persistContextUsage'](pullEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'context head advanced' }
+    })
+    pullResult = {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'native-error', message: 'refresh failed' }
+    }
+    await expect(service['readConfirmedContextUsage'](pullEntry, pullConn, 'test::small-64k')).resolves.toBeUndefined()
+
+    // Even if a live confirmed read resolves, a mid-read contextUsageEpoch bump rejects the stale reading.
+    const inFlightRead = Promise.withResolvers<{ status: 'confirmed'; value: typeof ownUsage }>()
+    const racingConn = {
+      contextId: 'ctx-pull-isolated',
+      getContextUsage: () => inFlightRead.promise
+    } as never
+    ;(
+      pullEntry as unknown as { runtimeState: { connection: { kind: 'connected'; connection: unknown } } }
+    ).runtimeState = { connection: { kind: 'connected', connection: racingConn } }
+    const pendingRead = service['readConfirmedContextUsage'](pullEntry, racingConn, 'test::small-64k')
+    ;(pullEntry as unknown as { contextUsageEpoch: number }).contextUsageEpoch = 2
+    inFlightRead.resolve({ status: 'confirmed', value: ownUsage })
+    await expect(pendingRead).resolves.toBeUndefined()
+
+    // 9b. Push-only connection (ACP / Codex / Cursor without getContextUsage):
+    // never borrows session-wide CacheService, scopes by (contextId, modelId, epoch), clears on non-confirmed events.
+    const pushConn = { contextId: 'ctx-push-isolated' } as never
+    const pushEntry = {
+      sessionId: 'roll-session',
+      agentType: 'codex',
+      modelId: 'test::small-64k',
+      contextUsageModel: 'test::small-64k',
+      contextUsageEpoch: 1,
+      runtimeState: { connection: { kind: 'connected', connection: pushConn } }
+    } as never
+    entriesMap.set('roll-session', pushEntry)
+
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+    service['persistContextUsage'](pushEntry, { status: 'confirmed', value: ownUsage })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toEqual(
+      ownUsage
+    )
+
+    // Different contextId or bumped contextUsageEpoch never borrows `ctx-push-isolated`'s cached reading.
+    const otherPushConn = { contextId: 'ctx-other-branch' } as never
+    await expect(
+      service['readConfirmedContextUsage'](pushEntry, otherPushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+    const bumpedPushEntry = { ...pushEntry, contextUsageEpoch: 2 } as never
+    await expect(
+      service['readConfirmedContextUsage'](bumpedPushEntry, pushConn, 'test::small-64k')
+    ).resolves.toBeUndefined()
+
+    // A non-confirmed event on `ctx-push-isolated` clears its cached reading immediately.
+    service['persistContextUsage'](pushEntry, {
+      status: 'unknown',
+      error: { operation: 'contextUsage', code: 'context-changed', message: 'mutated' }
+    })
+    await expect(service['readConfirmedContextUsage'](pushEntry, pushConn, 'test::small-64k')).resolves.toBeUndefined()
+  } finally {
+    if (previousEntry !== undefined) entriesMap.set('roll-session', previousEntry)
+    else entriesMap.delete('roll-session')
+  }
 })
