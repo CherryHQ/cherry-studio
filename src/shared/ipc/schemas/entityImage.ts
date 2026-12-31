@@ -37,3 +37,8 @@ export type LogoImageIntent = z.infer<typeof LogoImageIntentSchema>
 /** Declarative IPC schemas for Cherry IP preset avatars. */
 export const CherryIpOutfitIdSchema = z.enum(CHERRY_IP_OUTFIT_IDS)
 export const CherryIpColorIdSchema = z.enum(CHERRY_IP_COLOR_IDS)
+/** A curated color ID or a user-picked lowercase `#rrggbb` body color. */
+export const CherryIpColorSchema = z.union([
+  CherryIpColorIdSchema,
+  z.custom<`#${string}`>((value) => typeof value === 'string' && /^#[0-9a-f]{6}$/.test(value))
+])

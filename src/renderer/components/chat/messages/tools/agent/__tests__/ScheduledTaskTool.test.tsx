@@ -35,6 +35,7 @@ function scheduledTask(overrides: Partial<ScheduledTaskDetail> = {}): ScheduledT
     workspace: { type: 'system' },
     reuseSession: false,
     reuseSessionId: null,
+    reuseRevision: 0,
     channelIds: [],
     nextRun: '2026-10-16T13:00:00.000Z',
     lastRun: null,

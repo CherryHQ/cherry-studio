@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { createSelectionReferenceToken } from '@renderer/components/composer/selectionReferenceToken'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
+import { DiffLane } from '@renderer/services/agentDiff'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import {
@@ -263,6 +264,22 @@ describe('StyledDiffView', () => {
     mocks.parseDiffFromFile.mockImplementation(mocks.defaultParseDiffFromFile)
     mocks.parsePatchFiles.mockClear()
     mocks.translation = undefined
+  })
+
+  it('reuses a completed worker parse only for the same recorded file version', async () => {
+    const source = { kind: 'patch' as const, filePath: 'a', patch: '@@' + 'x'.repeat(20000) }
+    const fileDiff = mocks.parsePatchFiles(source.patch)[0].files[0]
+    using run = vi
+      .spyOn(DiffLane.prototype, 'run')
+      .mockResolvedValue([{ fileDiff, hasDeletionFileLines: true, hasAdditionFileLines: true }])
+    const version = {}
+    const first = render(<StyledDiffView source={source} contentVersion={version} />)
+    await waitFor(() => expect(mocks.capturedDiffProps.length).toBeGreaterThan(0))
+    first.unmount()
+    const next = render(<StyledDiffView source={source} contentVersion={version} />)
+    expect(run).toHaveBeenCalledTimes(1)
+    next.rerender(<StyledDiffView source={{ ...source, patch: source.patch + 'y' }} contentVersion={{}} />)
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
   })
 
   it.each([

@@ -23,8 +23,9 @@ import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { WindowId } from '@shared/ipc/types'
 
+export type BeginHostCall = (operation: string) => () => void
 export type HostCallerIdentity =
-  | { readonly kind: 'plugin'; readonly pluginId: string; readonly generation: number }
+  | { readonly kind: 'plugin'; readonly pluginId: string; readonly generation: number; readonly begin?: BeginHostCall }
   | { readonly kind: 'host' }
 
 export type HostInteractionContext =
@@ -32,6 +33,7 @@ export type HostInteractionContext =
   | { readonly kind: 'window'; readonly windowId: WindowId }
 
 interface HostCallContext {
+  readonly operation: string
   readonly caller: HostCallerIdentity
   readonly interaction: HostInteractionContext
   readonly requestId: string
@@ -60,13 +62,18 @@ export function defineHostOperation<Op extends AnyHostOperation>(definition: Hos
   return os
     .$context<Context>()
     .input(definition.input)
-    .handler(({ input, context }) => {
+    .handler(async ({ input, context }) => {
       if (context.signal.aborted) {
         throw new PluginError(PluginErrorCode.CANCELLED, 'Host API call was cancelled before handler execution', {
           outcome: 'not-dispatched'
         })
       }
-      return definition.handler(input, context)
+      const end = context.caller.kind === 'plugin' ? context.caller.begin?.(context.operation) : undefined
+      try {
+        return await definition.handler(input, context)
+      } finally {
+        end?.()
+      }
     })
 }
 
@@ -191,6 +198,7 @@ export function createHostApiRuntime<TContract extends HostOperationTree>(
     }
 
     const context: HostCallContext & { onProgress: typeof onProgress } = {
+      operation: params.path.join('.'),
       caller: params.caller,
       interaction: params.interaction,
       requestId: params.requestId ?? randomUUID(),

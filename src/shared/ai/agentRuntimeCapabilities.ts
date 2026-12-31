@@ -1,8 +1,6 @@
 import type { RuntimeCommand } from '@cherrystudio/agent-runtime'
 import { claudeCommandCatalog } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { piBuiltinCommands } from '@cherrystudio/agent-runtime-pi-durable/commands'
-import { claudeUserFacingTools } from '@shared/ai/claudecode/toolRegistry'
-import { PI_BUILTIN_TOOLS, PI_TOOL_RECALL_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
@@ -24,6 +22,8 @@ export interface AgentRuntimeCapabilities {
   modelTiers: boolean
   knowledgeBases: boolean
   mcp: boolean
+  /** The model can follow resource references after the composer sends a message. */
+  mcpResourceRead: boolean
   skills: boolean
   /** Runtime's built-in tools are surfaced in the agent-tools access list (`useAgentTools`) through
    *  the Claude tool-registry pipeline. claude-only today — pi's built-ins come from `builtinTools`
@@ -36,15 +36,6 @@ export interface AgentRuntimeCapabilities {
   isModelCompatible: ((provider: Provider | undefined, model: Model) => boolean) | null
   /** providerMetadata.cherry.transport tag stamped by the runtime's stream adapter. */
   transport: string
-  /** Edit-dialog catalog rows. */
-  builtinTools: (platform?: string) => readonly {
-    id: string
-    labelKey: string
-    descriptionKey: string
-    labelFallback?: string
-    descriptionFallback?: string
-    category: string
-  }[]
 }
 
 const ALL_PERMISSION_MODES = [
@@ -78,13 +69,13 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     modelTiers: false,
     knowledgeBases: false,
     mcp: false,
+    mcpResourceRead: false,
     skills: false,
     claudeRegistryTools: false,
     slashCommands: [],
     createDefaults: { permissionMode: 'default' },
     isModelCompatible: () => false,
-    transport: 'local-agent',
-    builtinTools: () => []
+    transport: 'local-agent'
   },
   'claude-code': {
     labelKey: 'library.config.agent.field.runtime.option.claude_code',
@@ -93,6 +84,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     modelTiers: true,
     knowledgeBases: true,
     mcp: true,
+    mcpResourceRead: true,
     skills: true,
     claudeRegistryTools: true,
     slashCommands: toSlashCommands(claudeCommandCatalog.builtinCommands),
@@ -100,16 +92,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     // Claude Code reaches non-native providers through the local API Gateway, so its picker must use
     // the same routability rule as the gateway model catalog.
     isModelCompatible: (_provider, model) => isGatewayRoutableModel(model),
-    transport: 'claude-agent',
-    builtinTools: () =>
-      claudeUserFacingTools().map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.key}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.key}.description`,
-        labelFallback: tool.label,
-        descriptionFallback: tool.description,
-        category: tool.category
-      }))
+    transport: 'claude-agent'
   },
   'pi-durable': {
     labelKey: 'library.config.agent.field.runtime.option.pi_durable',
@@ -121,6 +104,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
     knowledgeBases: true,
     // Native Pi MCP tools retain Cherry's approval gate.
     mcp: true,
+    mcpResourceRead: false,
     skills: true,
     claudeRegistryTools: false,
     slashCommands: toSlashCommands(piBuiltinCommands),
@@ -132,18 +116,7 @@ export const AGENT_RUNTIME_CAPABILITIES = {
       !!provider &&
       isPiCompatibleModel(provider, model) &&
       !isManagedCherryAiDefaultModel(model.providerId, model.apiModelId ?? parseUniqueModelId(model.id).modelId),
-    transport: 'pi-agent',
-    builtinTools: (platform?: string) =>
-      PI_BUILTIN_TOOLS.filter(
-        (tool) =>
-          tool.name !== PI_TOOL_RECALL_TOOL_NAME &&
-          (platform === undefined || !('platform' in tool) || tool.platform === platform)
-      ).map((tool) => ({
-        id: tool.name,
-        labelKey: `agent.tools.builtin.${tool.name}.label`,
-        descriptionKey: `agent.tools.builtin.${tool.name}.description`,
-        category: tool.category
-      }))
+    transport: 'pi-agent'
   }
 } as const satisfies Record<AgentType, AgentRuntimeCapabilities>
 

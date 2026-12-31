@@ -61,9 +61,7 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     const process = reply.getByTestId('completed-process-trigger')
     await expect(process).toBeVisible({ timeout: 90_000 })
     if ((await process.getAttribute('aria-expanded')) !== 'true') await process.click()
-    const toolHistory = reply.getByTestId('tool-history-content')
-    await expect(toolHistory.getByText('qa-permission.txt', { exact: true }).first()).toBeVisible()
-    return toolHistory
+    return reply.getByTestId('tool-history-content')
   }
   try {
     await send()
@@ -71,10 +69,15 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     await view.getByRole('button', { name: /^Deny/ }).click()
     await expect(preview).toBeHidden()
     await expect(pause).toBeHidden({ timeout: 90_000 })
-    const deniedHistory = await expandProcess()
+    const deniedHistory = await expandProcess().catch(async (error) => {
+      await screenshot('MP-51 denied history after expand failure').catch(() => undefined)
+      throw error
+    })
+    const deniedCard = deniedHistory.getByTestId('tool-call-denied-row')
+    await expect(deniedCard.getByText('qa-permission.txt', { exact: true })).toBeVisible()
     await expect
       .soft(
-        deniedHistory.getByText('Denied', { exact: true }),
+        deniedCard.getByText('Denied', { exact: true }).and(deniedCard.locator('div')),
         'The denied tool card must preserve the rejection decision'
       )
       .toBeVisible({ timeout: 1_000 })
@@ -88,10 +91,10 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     await expect.poll(() => existsSync(output), { timeout: 90_000 }).toBe(true)
     expect(await readFile(output, 'utf8')).toBe(content)
     await expect(pause).toBeHidden({ timeout: 90_000 })
-    await expandProcess()
+    const allowedHistory = await expandProcess()
     const allowedReply = messages.last()
     await expect(allowedReply.getByText('Denied', { exact: true })).toHaveCount(0)
-    await expect(allowedReply.getByRole('link', { name: 'qa-permission.txt', exact: true }).first()).toBeVisible()
+    await expect(allowedHistory.getByRole('link', { name: output, exact: true })).toBeVisible()
     await screenshot('MP-51 allowed tool and verified file')
   } finally {
     if (await pause.isVisible().catch(() => false)) await pause.click()

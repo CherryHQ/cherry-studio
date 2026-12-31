@@ -3,6 +3,7 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { remoteLimits } from '@cherrystudio/remote-protocol'
 import { createDeviceIdentity } from '@cherrystudio/remote-transport'
 import type * as RemoteTransport from '@cherrystudio/remote-transport'
@@ -362,6 +363,19 @@ describe('remote access service', () => {
     expect(socket.close).not.toHaveBeenCalled()
     await advance(1000)
     expect(socket.close).toHaveBeenCalledExactlyOnceWith(4000, 'Remote peer idle timeout')
+  })
+
+  it('broadcasts each new invitation id so other pairing panels can drop the QR code it replaces', async () => {
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+
+    const first = await service.createInvitation()
+    const second = await service.createInvitation()
+
+    expect(broadcast.mock.calls.filter(([event]) => event === 'api_gateway.remote.invitation_created')).toEqual([
+      ['api_gateway.remote.invitation_created', { invitationId: first.invitationId }],
+      ['api_gateway.remote.invitation_created', { invitationId: second.invitationId }]
+    ])
   })
 
   it('starts a fresh idle window after an approved pairing.get', async () => {

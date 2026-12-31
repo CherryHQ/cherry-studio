@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
+import type { McpPrompt } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -8,10 +9,8 @@ import {
   ColFlex,
   EmptyState,
   Flex,
-  RequiredMark,
-  Tooltip
+  RequiredMark
 } from '@cherrystudio/ui'
-import type { McpPrompt } from '@shared/types/mcp'
 
 import { McpDetailItem, McpDetailList } from './McpDetailList'
 
@@ -37,9 +36,10 @@ const McpPromptsSection = ({ prompts }: McpPromptsSectionProps) => {
                 <Flex className="gap-1">
                   <span className="font-medium">{arg.name}</span>
                   {arg.required && (
-                    <Tooltip content={t('common.required_field')}>
+                    <>
                       <RequiredMark />
-                    </Tooltip>
+                      <span className="sr-only">{t('common.required_field')}</span>
+                    </>
                   )}
                 </Flex>
               }>

@@ -403,7 +403,8 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.topic',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: ['CommandOrControl', 'N']
+      defaultBinding: ['CommandOrControl', 'N'],
+      when: '!input.focused || composer.empty'
     }
   }),
   defineCommand({

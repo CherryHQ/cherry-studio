@@ -3,7 +3,7 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { streamText, jsonSchema, tool } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { buildGenUiGuidance } from '@main/ai/tools/genUi'
+import { buildGenUiGuidance } from '@main/services/plugins/builtin/genUi/plugin'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 
 import { createRetryableWrap } from '../createRetryableWrap'

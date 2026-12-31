@@ -143,7 +143,7 @@ describe('localMcpDiscovery', () => {
       type: 'stdio',
       command: 'uvx',
       args: ['mcp-shell'],
-      env: { LOG_LEVEL: 'info' }
+      env: { LOG_LEVEL: '••••••••' }
     })
 
     const sqlite = result.find((item) => item.name === 'sqlite')

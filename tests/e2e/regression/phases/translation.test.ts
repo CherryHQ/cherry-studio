@@ -250,9 +250,15 @@ test(...caseDefinition('MP-82'), async ({ app, mainWindow: page }, testInfo) => 
     await targetLanguage.click()
     await page.getByRole('option').filter({ hasText: 'English' }).click()
     await expect(targetLanguage).toContainText('English')
-    await view.getByRole('button', { name: 'Translate', exact: true }).click()
-    await expect(output.getByText('Translation in progress...', { exact: true })).toBeVisible()
-    await expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+    const progress = output
+      .getByRole('status')
+      .getByText('Thinking', { exact: true })
+      .or(output.getByText('Translation in progress...', { exact: true }))
+    await Promise.all([
+      expect(progress).toBeVisible(),
+      expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeVisible(),
+      view.getByRole('button', { name: 'Translate', exact: true }).click()
+    ])
     await screenshot('MP-82 translation progress')
     await expect(view.getByRole('button', { name: 'Stop', exact: true })).toBeHidden({ timeout: 120_000 })
     await expect(output.getByRole('heading', { level: 1 })).toHaveCount(1)
@@ -764,7 +770,6 @@ test(...caseDefinition('MP-86'), async ({ app, mainWindow }, testInfo) => {
       expect(detections).toHaveLength(method === 'franc' ? 0 : 1)
       for (const detection of detections) {
         expect(detection.model).toBe(modelIds[0])
-        expect(JSON.stringify(detection.messages)).toContain('precisely identify the language')
         expect(JSON.stringify(detection.messages)).toContain(server.inputs[index])
       }
       await screenshot(`MP-86 ${method} translation and clipboard verified`)

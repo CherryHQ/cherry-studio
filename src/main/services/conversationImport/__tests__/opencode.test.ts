@@ -275,6 +275,19 @@ describe('OpenCode read-only source snapshots', () => {
     expect(JSON.stringify(result.messages)).toContain('output.png')
     expect(result.downgradedParts).toBe(3)
   })
+  it('strips attachment bytes from mixed-case data URL schemes', async () => {
+    schema()
+    message('a', 0, 'user', {
+      files: [{ uri: 'DATA:image/png;base64,secret bytes', name: 'from-uri.png' }]
+    })
+    message('b', 1, 'assistant', {
+      content: [{ type: 'file', filename: 'from-block.png', url: 'DATA:image/png;base64,secret bytes' }]
+    })
+    const result = await read()
+    expect(JSON.stringify(result.messages)).not.toContain('secret bytes')
+    expect(JSON.stringify(result.messages)).toContain('from-block.png')
+    expect(result.downgradedParts).toBe(2)
+  })
   it('reports bad JSON by record and blocks compression it cannot reconstruct', async () => {
     schema()
     message('a', 0, 'user', { text: 'valid' })

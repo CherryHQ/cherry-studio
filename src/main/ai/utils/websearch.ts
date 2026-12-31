@@ -32,13 +32,6 @@ export interface CherryWebSearchConfig {
  * `config.ts` still routes it through the preset's transform (both use `matchesPreset`). Comparing
  * `model.providerId` there routed those copies to the server side and then injected nothing.
  */
-// DeepSeek-V4 / GLM-5.2 / Kimi-K3 on QwenCloud serve web search through the Responses `web_search`
-// tool only; the supported-models table marks these lines "Responses API only" as a CLOSED id list,
-// so the pattern anchors exactly — flash-vision-exp and glm-5.2-fast/-fast-preview stay out. Dots and
-// hyphens both appear depending on id origin (wire apiModelId vs catalog modelId).
-const qwencloudResponsesOnlySearch =
-  /^(?:deepseek-v4-(?:pro(?:-0813)?|flash(?:-0731)?)|deepseek-v4[.-]1-flash(?:-1017)?|glm-5[.-]2|kimi-k3)$/
-
 export function getWebSearchParams(model: Model, provider: Provider | undefined): Record<string, any> {
   if (provider && matchesPreset(provider, 'zai')) {
     // Z.AI global endpoint serves the same `web_search` tool shape as BigModel
@@ -80,14 +73,7 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
     // Qwen3.8 text models reject agent search on Chat; Omni Flash requires it.
     // https://docs.qwencloud.com/developer-guides/tool-calling/web-search
     const apiModelId = getRawModelId(model)
-    // DeepSeek-V4 / GLM-5.2 search through the Responses `web_search` tool only ("Responses API only"
-    // in the table) — Chat's enable_search is not served for them, so inject nothing on this path.
-    if (qwencloudResponsesOnlySearch.test(apiModelId)) {
-      return {}
-    }
-    // Unlike mainland Bailian, the international table is a closed list with no qwen-plus/flash/turbo
-    // rows, so chat injects enable_search only for lines the registry declared eligible.
-    if (!isBuiltinWebSearchAvailable(model, provider)) {
+    if (!isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)) {
       return {}
     }
     const searchStrategy =
@@ -188,10 +174,8 @@ export function buildProviderBuiltinWebSearchConfig(
         return servesResponsesWebSearch(model) ? { openai: {} } : undefined
       }
       if (model && provider && matchesPreset(provider, 'qwencloud')) {
-        // Only the DeepSeek-V4/GLM-5.2/Kimi-K3 lines take the Responses web_search tool
-        // (docs.qwencloud.com web-search); Qwen lines search via Chat's enable_search — `undefined`
-        // keeps the tool off.
-        return qwencloudResponsesOnlySearch.test(getRawModelId(model)) ? { openai: {} } : undefined
+        // Qwen Cloud and Token Plan share the wire format but declare different Responses models.
+        return isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_RESPONSES) ? { openai: {} } : undefined
       }
       const searchContextSize =
         model && isOpenAIDeepResearchModel(model)

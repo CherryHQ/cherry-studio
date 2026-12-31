@@ -67,7 +67,8 @@ export function toolResultPreview(output: unknown): Extract<AiToolResultResponse
       remaining -= Buffer.byteLength(String(key)) + 8
       const projected = visit(item, depth + 1)
       if (Array.isArray(value)) items.push(projected)
-      else result[key] = projected
+      else
+        Object.defineProperty(result, key, { value: projected, enumerable: true, configurable: true, writable: true })
     }
     return Array.isArray(value) ? items : result
   }

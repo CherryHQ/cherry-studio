@@ -43,7 +43,8 @@ export const ompAcpAdapter: AcpHarnessAdapter = {
           async submit({ inputId, content }) {
             try {
               const response = acpConfigRecord(await agent.request('_session/steering', { sessionId, prompt: content }))
-              if (response?.outcome === 'injected') return { status: 'acknowledged', inputId, facts: ['accepted'] }
+              if (response?.outcome === 'injected')
+                return { status: 'acknowledged', inputId, facts: ['accepted', 'placed'] }
               if (response?.outcome === 'promptRequired')
                 return {
                   status: 'rejected',

@@ -436,13 +436,26 @@ describe('buildPathRegistry', () => {
     expect(shouldAutoEnsure('feature.cli.antigravity.settings.file')).toBe(true)
   })
 
-  it('registers builtin plugin user asset roots under cherry.home without auto-creating them', () => {
+  it('keeps disposable workspace icons in the profile cache without creating it on lookup', () => {
+    expect(buildPathRegistry()['feature.agents.workspace_icon_cache']).toBe(
+      path.join('/mock/userData', 'Cache', 'WorkspaceIcons')
+    )
+    expect(shouldAutoEnsure('feature.agents.workspace_icon_cache')).toBe(false)
+  })
+
+  it('resolves current and legacy plugin roots without auto-creating them', () => {
     const registry = buildPathRegistry()
 
+    expect(registry['feature.plugins.legacy_worktrees']).toBe(
+      path.join(registry['feature.plugins.data'], 'builtin.vcs', 'worktrees')
+    )
+    expect(shouldAutoEnsure('feature.plugins.legacy_worktrees')).toBe(false)
     expect(registry['feature.plugins.user_assets.worktrees']).toBe(path.join(registry['cherry.home'], 'worktrees'))
     expect(registry['feature.plugins.user_assets.repos']).toBe(path.join(registry['cherry.home'], 'repos'))
+    expect(registry['feature.agents.projects']).toBe(path.join(registry['cherry.home'], 'projects'))
     expect(shouldAutoEnsure('feature.plugins.user_assets.worktrees')).toBe(false)
     expect(shouldAutoEnsure('feature.plugins.user_assets.repos')).toBe(false)
+    expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
   })
 })
 
@@ -570,8 +583,9 @@ describe('pathRegistry.shouldAutoEnsure', () => {
   })
 
   describe('NO_ENSURE exact keys — read-only build artifacts', () => {
-    it('returns false for the system-workspace root so DataApi can store paths without creating directories', () => {
+    it('returns false for the system-workspace and default-projects roots without creating directories', () => {
       expect(shouldAutoEnsure('feature.agents.system_workspaces')).toBe(false)
+      expect(shouldAutoEnsure('feature.agents.projects')).toBe(false)
     })
 
     it('returns false for app.exe_file', () => {

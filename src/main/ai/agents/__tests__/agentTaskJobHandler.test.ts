@@ -89,14 +89,17 @@ describe('AgentTaskJobHandler', () => {
   const updateTxSpy = vi.fn((tx, id, patch) => jobScheduleService.updateTx(tx, id, patch))
   const syncTimerSpy = vi.fn()
   const releaseRunSession = vi.fn()
+  let testLocale = 'en-US'
 
   beforeEach(() => {
+    testLocale = 'en-US'
     vi.mocked(application.get).mockImplementation((name: string) => {
       if (name === 'NotificationService') return mockNotificationService as never
       if (name === 'JobManager')
         return { updateJobScheduleTx: updateTxSpy, syncJobScheduleTimerById: syncTimerSpy } as never
       if (name === 'DbService') return MockMainDbServiceExport.dbService as never
       if (name === 'AgentJobsService') return { releaseRunSession } as never
+      if (name === 'PreferenceService') return { get: () => testLocale } as never
       throw new Error(`Unexpected application.get('${name}')`)
     })
     updateTxSpy.mockClear()
@@ -184,6 +187,67 @@ describe('AgentTaskJobHandler', () => {
           errorSummary: 'boom',
           durationMs: 1000,
           target: { kind: 'scheduled-task', taskId: 's1', runId: 'j1' }
+        })
+      )
+    })
+
+    it.each([
+      {
+        locale: 'en-US',
+        message: 'Task timed out after 1 minute(s)',
+        expectedSummary: 'Reached the 1-minute maximum execution time'
+      },
+      {
+        locale: 'zh-CN',
+        message: 'Task timed out after 1.5 minute(s)',
+        expectedSummary: '已达到最长执行时间（1.5 分钟）'
+      }
+    ])(
+      'publishes a localized maximum-execution-time summary for timed-out runs in $locale (#29901)',
+      async ({ locale, message, expectedSummary }) => {
+        testLocale = locale
+        agentTaskJobHandler.onEnqueued?.(pending('j-timeout'))
+        vi.mocked(jobService.getById).mockReturnValue({
+          ...makeTerminal('failed', 'j-timeout'),
+          input: { agentId: 'a1' },
+          metadata: { taskFailureReason: 'timeout' },
+          error: { code: 'HANDLER_THREW', message, retryable: false }
+        })
+        vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+        await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-timeout', status: 'failed' }))
+
+        expect(audit()).toMatchObject([{ jobId: 'j-timeout', status: 'failed', reasonCode: 'timeout' }])
+        expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+          expect.objectContaining({
+            resultId: 'j-timeout',
+            status: 'failed',
+            errorSummary: expectedSummary,
+            target: { kind: 'scheduled-task', taskId: 's1', runId: 'j-timeout' }
+          })
+        )
+      }
+    )
+
+    it('does not treat matching provider wording without timeout reasonCode as a local execution-limit timeout', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j-provider-text'))
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('failed', 'j-provider-text'),
+        input: { agentId: 'a1' },
+        metadata: {},
+        error: { code: 'HANDLER_THREW', message: 'Task timed out after 1 minute(s)', retryable: false }
+      })
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-provider-text', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j-provider-text', status: 'failed', reasonCode: 'HANDLER_THREW' }])
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultId: 'j-provider-text',
+          status: 'failed',
+          errorSummary: 'Task timed out after 1 minute(s)',
+          target: { kind: 'scheduled-task', taskId: 's1', runId: 'j-provider-text' }
         })
       )
     })

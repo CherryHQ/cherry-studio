@@ -742,3 +742,25 @@ it('restores name and namespace for flattened namespace tool calls in SSE and no
     namespace: 'mcp__automation'
   })
 })
+
+it('converts source-url chunks into deduplicated url_citation annotations in Responses SSE output', async () => {
+  const adapter = new AiSdkToOpenAiResponsesSse({ model: 'openai:gpt-5.6' })
+  const stream = createMockStream([
+    { type: 'text-delta', id: 'txt_1', delta: 'Answer with citation' },
+    { type: 'source-url', sourceId: 's1', url: 'https://docs.example.com', title: 'Docs' },
+    { type: 'source-url', sourceId: 's2', url: 'https://docs.example.com', title: 'Duplicate' },
+    createFinish('stop')
+  ])
+  const events = await collectEvents(adapter.transform(stream))
+
+  const annotations = events.filter((e) => e.type === 'response.output_text.annotation.added')
+  expect(annotations).toHaveLength(1)
+  expect(annotations[0]).toMatchObject({
+    type: 'response.output_text.annotation.added',
+    annotation: {
+      type: 'url_citation',
+      url: 'https://docs.example.com',
+      title: 'Docs'
+    }
+  })
+})

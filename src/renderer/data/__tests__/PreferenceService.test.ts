@@ -31,7 +31,7 @@ const getAll = vi.fn(async () => ({}))
 const subscribe = vi.fn(async () => {})
 const get = vi.fn(async (): Promise<unknown> => true)
 const getMultipleRaw = vi.fn(async (keys: string[]) => Object.fromEntries(keys.map((key) => [key, `${key}-value`])))
-const set = vi.fn(async () => {})
+const set = vi.fn(async (): Promise<unknown> => undefined)
 const setMultiple = vi.fn(async () => {})
 
 beforeEach(() => {
@@ -70,6 +70,19 @@ async function createService() {
   return new PreferenceService()
 }
 
+it('keeps a newer sensitive projection when a write fails', async () => {
+  const service = await createService()
+  const key = 'feature.api_gateway.api_key'
+  get.mockResolvedValueOnce('••••••••')
+  await service.get(key)
+  set.mockImplementationOnce(async () => {
+    emitChanged?.(key, '')
+    throw new Error('locked')
+  })
+  await expect(service.set(key, 'replacement')).rejects.toThrow()
+  expect(service.getCachedValue(key)).toBe('')
+  expect(service.getPendingOptimisticUpdates()).toEqual([])
+})
 describe('renderer PreferenceService preloadAll', () => {
   it('loads all preferences into cache and marks the full cache loaded', async () => {
     getAll.mockResolvedValue({ 'app.developer_mode.enabled': true })
@@ -438,4 +451,16 @@ describe('subscription alignment and admission truth', () => {
     second.unmount()
     service.cleanup()
   })
+})
+
+it('keeps the gateway secret out of the optimistic cache and uses the masked reply', async () => {
+  const service = await createService()
+  const key = 'feature.api_gateway.api_key'
+  get.mockResolvedValue('••••••••old1')
+  await service.get(key)
+  set.mockResolvedValueOnce('••••••••new1')
+  const update = service.set(key, 'synthetic-credential')
+  expect(service.getCachedValue(key)).toBe('••••••••old1')
+  await update
+  expect(service.getCachedValue(key)).toBe('••••••••new1')
 })

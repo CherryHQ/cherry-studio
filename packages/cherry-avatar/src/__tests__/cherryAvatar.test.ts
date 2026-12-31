@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   advanceCherryIpRig,
@@ -12,11 +12,14 @@ import {
   createCherryIpRig,
   DEFAULT_CHERRY_IP_COLOR,
   DEFAULT_CHERRY_IP_OUTFIT,
+  deriveCherryIpAvatar,
   isCherryIpAvatar,
+  isCherryIpCustomColor,
   isCherryIpRigSettled,
   parseCherryIpAvatar,
   parseCherryIpAvatarColor,
   parseCherryIpAvatarSpec,
+  pickRandomCherryIpAvatar,
   resolveCherryIpPalette,
   setCherryIpRigGaze,
   setCherryIpRigOutfit,
@@ -43,6 +46,77 @@ describe('@cherrystudio/cherry-avatar (platform-independent)', () => {
     })
     expect(isCherryIpAvatar('cherry-ip:INVALID')).toBe(false)
     expect(isCherryIpAvatar('cherry-ip:')).toBe(false)
+  })
+
+  it('picks every outfit and color pairing at random except the default sprout/cherry', () => {
+    const pairings = CHERRY_IP_OUTFIT_IDS.length * CHERRY_IP_COLOR_IDS.length
+    const random = vi.spyOn(Math, 'random')
+    const picks = new Set<string>()
+    for (let step = 0; step < pairings - 1; step += 1) {
+      random.mockReturnValueOnce((step + 0.5) / (pairings - 1))
+      picks.add(pickRandomCherryIpAvatar())
+    }
+    for (const edge of [0, 0.999999]) {
+      random.mockReturnValueOnce(edge)
+      picks.add(pickRandomCherryIpAvatar())
+    }
+    random.mockRestore()
+
+    expect(picks.size).toBe(pairings - 1)
+    expect(picks).not.toContain(tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT))
+    for (const tag of picks) {
+      const spec = parseCherryIpAvatarSpec(tag)
+      expect(spec && tagCherryIpAvatar(spec.outfit, spec.color)).toBe(tag)
+    }
+  })
+
+  it('derives a stable avatar per seed that spreads across outfits and colors', () => {
+    // Deterministic UUID-shaped seeds: a random batch plus a run created in quick succession.
+    let state = 42
+    const hex = (length: number) =>
+      Array.from({ length }, () => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0
+        return (state >>> 16).toString(16).slice(-1)
+      }).join('')
+    const randomIds = Array.from({ length: 300 }, () => `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`)
+    const sequentialIds = Array.from(
+      { length: 100 },
+      (_, i) => `0194f0c2-7a3b-7000-8000-${i.toString(16).padStart(12, '0')}`
+    )
+
+    for (const ids of [randomIds, sequentialIds]) {
+      const avatars = ids.map(deriveCherryIpAvatar)
+      expect(ids.map(deriveCherryIpAvatar)).toEqual(avatars)
+
+      const specs = avatars.map((avatar) => parseCherryIpAvatarSpec(avatar)!)
+      expect(new Set(specs.map((spec) => spec.outfit)).size).toBe(CHERRY_IP_OUTFIT_IDS.length)
+      expect(new Set(specs.map((spec) => spec.color)).size).toBe(CHERRY_IP_COLOR_IDS.length)
+
+      const counts = new Map<string, number>()
+      for (const avatar of avatars) counts.set(avatar, (counts.get(avatar) ?? 0) + 1)
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(ids.length * 0.05)
+    }
+  })
+
+  it('tags a custom body color as a slug that older clients read as the default color', () => {
+    expect(tagCherryIpAvatar('whale', '#FF8800')).toBe('cherry-ip:whale:hex-ff8800')
+    expect(parseCherryIpAvatarSpec('cherry-ip:whale:hex-ff8800')).toEqual({ outfit: 'whale', color: '#ff8800' })
+    expect(isCherryIpCustomColor('#ff8800')).toBe(true)
+    expect(isCherryIpCustomColor('#ff88')).toBe(false)
+    // A malformed hex segment is still a slug, so it degrades like any unknown color.
+    expect(parseCherryIpAvatarSpec('cherry-ip:whale:hex-zz')).toEqual({ outfit: 'whale', color: 'cherry' })
+  })
+
+  it('derives a readable palette from a custom body color', () => {
+    const orange = resolveCherryIpPalette('#ff8800', false)
+    expect(orange.body).toBe('#ff8800')
+    expect(orange.eye).toBe('#FFFFFF')
+    expect(orange.prop).toBe('#ffa640')
+    expect(orange.blush).toBe('#ffc480')
+    // A pale body gets dark eyes so they stay visible.
+    expect(resolveCherryIpPalette('#fff3c4', false).eye).toBe('#18181B')
+    // A near-black body flips to light in dark mode, like ink.
+    expect(resolveCherryIpPalette('#101010', true)).toMatchObject({ body: '#F3F4F6', eye: '#101010' })
   })
 
   it('adapts ink palette for dark mode', () => {

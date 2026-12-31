@@ -11,7 +11,7 @@ import { usePaintingGeneration } from '../usePaintingGeneration'
 
 vi.mock('../../model/generatePainting', () => ({ generatePainting: vi.fn() }))
 vi.mock('../usePaintingProviderRuntime', () => ({
-  usePaintingProviderRuntime: (id: string) => ({ provider: { id, isEnabled: true, getApiKey: async () => 'key' } })
+  usePaintingProviderRuntime: (id: string) => ({ provider: { id, isEnabled: true } })
 }))
 
 describe('usePaintingGeneration', () => {

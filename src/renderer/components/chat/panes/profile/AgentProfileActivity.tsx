@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Switch } from '@cherrystudio/ui'
 import { requestComposerPrefill } from '@renderer/components/composer/variants/shared/useComposerPrefill'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { SelectableTaskFormDialog } from '@renderer/components/ScheduledTask/SelectableTaskFormDialog'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -130,6 +131,7 @@ function ScheduledTasksSection({
   onFillComposer?: (text: string) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { updateTask } = useUpdateTask()
   const [editingTask, setEditingTask] = useState<ScheduledTaskEntity | null>(null)
@@ -161,7 +163,7 @@ function ScheduledTasksSection({
               <span className="min-w-0">
                 <span className="block truncate text-foreground text-sm">{task.name}</span>
                 <span className="block truncate text-muted-foreground text-xs">
-                  {task.enabled ? getTriggerSummary(task.trigger, t) : t('agent.tasks.status.paused')}
+                  {task.enabled ? format.triggerSummary(task.trigger) : t('agent.tasks.status.paused')}
                 </span>
               </span>
             </button>
@@ -308,9 +310,9 @@ function WorkspaceSection({ workspace, sessionId }: { workspace: AgentProfileWor
   const content = (
     <>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-foreground text-sm" title={workspace.path}>
-          {workspace.path}
-        </span>
+        <OverflowTitle title={workspace.path}>
+          <span className="block truncate text-foreground text-sm">{workspace.path}</span>
+        </OverflowTitle>
         <span className="block text-muted-foreground text-xs">
           {t(running ? 'chat.profile_pane.workspace.running' : 'chat.profile_pane.workspace.idle')}
         </span>

@@ -1,16 +1,13 @@
+import { DEFAULT_STREAM_SPEED } from '@renderer/hooks/useSmoothStream'
 import { streamFrameService } from '@renderer/services/StreamFrameService'
 import { graphemes } from '@renderer/utils/streamUnits'
 
-import { accent, ease, GlyphLayer } from './glyphs'
 import { sourceCode, type Settings } from './settings'
-import { clearWaitUnderText } from './StreamWait'
 
 interface Letter {
   range: Range
-  text: string
   index: number
   birth: number
-  count: number
   code: boolean
 }
 
@@ -40,15 +37,14 @@ function movingLetters(root: HTMLElement, text: string, births: Map<number, numb
         if (birth === undefined) continue
         // One range can span a complete word or phrase without affecting browser line breaking.
         const prior = letters.at(-1)
-        if (groupByTime && !code && prior?.birth === birth && prior.range.startContainer === node) {
+        if (groupByTime && prior?.birth === birth && prior.range.startContainer === node) {
           prior.range.setStart(node, start + index)
-          prior.count++
           continue
         }
         const range = new Range()
         range.setStart(node, start + index)
         range.setEnd(node, start + index + segment.length)
-        letters.push({ range, text: segment, index: offset, birth, code, count: 1 })
+        letters.push({ range, index: offset, birth, code })
       }
     }
     node = walker.previousNode()
@@ -56,28 +52,38 @@ function movingLetters(root: HTMLElement, text: string, births: Map<number, numb
   return letters
 }
 
-// A body-level canvas does not inherit the scrollports that clip the real text.
-function visibleBounds(parent: Element) {
-  let left = 0,
-    top = 0,
-    right = innerWidth,
-    bottom = innerHeight
-  for (let el: Element | null = parent; el; el = el.parentElement) {
-    const style = getComputedStyle(el)
-    const clipX = style.overflowX && style.overflowX !== 'visible'
-    const clipY = style.overflowY && style.overflowY !== 'visible'
-    if (style.display === 'contents' || (!clipX && !clipY)) continue
-    const bounds = el.getBoundingClientRect()
-    if (clipX) {
-      left = Math.max(left, bounds.left)
-      right = Math.min(right, bounds.right)
-    }
-    if (clipY) {
-      top = Math.max(top, bounds.top)
-      bottom = Math.min(bottom, bounds.bottom)
-    }
-  }
-  return { left, top, right, bottom }
+function ease(t: number) {
+  // Solve x = .6s² + .4s³ for cubic-bezier(0,0,.2,1).
+  let s = Math.sqrt(t)
+  for (let i = 0; i < 4 && s > 0; i++) s -= (s * s * (0.6 + 0.4 * s) - t) / (1.2 * s * (1 + s))
+  return s * s * (3 - 2 * s)
+}
+
+// Sample the timed effects at 120 Hz. Soft also advances by distance from the leading edge.
+const fadeSteps = 18
+const blurSteps = 48
+const edge = 18
+const softLength = 2.4 * edge
+
+function rulesFor(effect: Settings['effect'], color: string, dark: boolean) {
+  if (effect === 'fade')
+    return Array.from(
+      { length: fadeSteps },
+      (_, step) => `color:color-mix(in srgb,currentColor ${ease(step / fadeSteps) * 100}%,transparent)`
+    )
+  if (effect === 'soft')
+    return Array.from({ length: Math.ceil(softLength) }, (_, d) => {
+      const u = d / softLength
+      const tint = `oklch(${dark ? '0.8 0.15' : '0.62 0.21'} ${300 + 140 * (0.5 - u)})`
+      const mix = `color-mix(in oklab,${tint} ${85 * (1 - u * u)}%,${color})`
+      return `color:color-mix(in oklab,${mix} ${Math.min(100, (d / edge) * 100)}%,transparent)`
+    })
+  return Array.from({ length: blurSteps }, (_, step) => {
+    const t = step / blurSteps
+    const ink = `color-mix(in srgb,${color} ${ease(t) * 100}%, transparent)`
+    const blur = (1.5 / 16) * (1 - ease(Math.min(t / 0.6, 1)))
+    return blur > 0 ? `color: transparent;text-shadow:0 0 ${blur}em ${ink}` : `color:${ink}`
+  })
 }
 
 export class StreamPaint {
@@ -85,7 +91,7 @@ export class StreamPaint {
   private letters: Letter[] = []
   private style = document.createElement('style')
   private names: string[] = []
-  private layer?: GlyphLayer
+  private palettes = new Map<string, string[]>()
   private finished = false
   private observer: MutationObserver
   private dirty = true
@@ -102,7 +108,6 @@ export class StreamPaint {
       this.dirty = true
       this.draw(performance.now())
     })
-    this.observer.observe(root, { childList: true, subtree: true, characterData: true })
   }
 
   update(text: string, done: boolean) {
@@ -128,7 +133,6 @@ export class StreamPaint {
   private clear() {
     for (const name of this.names) CSS.highlights.delete(name)
     this.names = []
-    this.layer?.clear()
   }
 
   dispose() {
@@ -138,106 +142,65 @@ export class StreamPaint {
   private stop() {
     streamFrameService.cancel(this.draw)
     this.clear()
-    this.layer?.remove()
-    this.layer = undefined
     this.style.remove()
+    this.style.replaceChildren()
+    this.palettes.clear()
     this.births.clear()
     this.letters = []
     this.observer.disconnect()
-    window.removeEventListener('scroll', this.invalidate, true)
-    window.removeEventListener('resize', this.invalidate)
-    this.motion.removeEventListener('change', this.invalidate)
-  }
-
-  private invalidate = () => streamFrameService.request(this.draw)
-
-  clearWait() {
-    const first = this.letters.at(-1)
-    if (first) clearWaitUnderText(first.range)
   }
 
   willAdvance() {
     streamFrameService.cancel(this.draw)
   }
 
+  private palette(effect: Settings['effect'], color: string, dark: boolean) {
+    const key = `${effect}:${color}:${dark}`
+    const cached = this.palettes.get(key)
+    if (cached) return cached
+
+    const prefix = `${this.prefix}-${this.palettes.size}-`
+    const rules = rulesFor(effect, color, dark)
+    const names = rules.map((_, i) => prefix + i)
+    this.style.append(rules.map((rule, i) => `::highlight(${names[i]}){${rule}}`).join(''))
+    this.palettes.set(key, names)
+    return names
+  }
+
   private draw = (now: number) => {
     if (this.motion.matches || !this.root.isConnected) return this.stop()
     if (this.dirty) {
-      this.letters = movingLetters(
-        this.root,
-        this.source,
-        this.births,
-        this.settings.effect === 'blur' || this.settings.effect === 'rise'
-      )
-      this.clearWait()
+      this.letters = movingLetters(this.root, this.source, this.births, this.settings.effect !== 'soft')
       this.dirty = false
     }
-    const dark = document.documentElement.classList.contains('dark') || !!this.root.closest('.dark')
-    const clips = new Map<Element, ReturnType<typeof visibleBounds>>()
-    const standIns: {
-      rect: DOMRect
-      style: CSSStyleDeclaration
-      text: string
-      index: number
-      d: number
-    }[] = []
+    const dark =
+      this.settings.effect === 'soft' &&
+      (document.documentElement.classList.contains('dark') || !!this.root.closest('.dark'))
     const groups = new Map<string, Range[]>()
-    let distance = 0
     const styles = new Map<Element, CSSStyleDeclaration>()
+    const color = (parent: Element) => {
+      const style = styles.get(parent) ?? getComputedStyle(parent)
+      styles.set(parent, style)
+      return style.color
+    }
     const active = new Set<number>()
-    for (const letter of this.letters) {
-      const { range, text, birth, index, code } = letter
+    for (const [distance, { range, birth, index, code }] of this.letters.entries()) {
       const parent = range.startContainer.parentElement
       if (!parent) continue
       const age = Math.max(0, now - birth)
-      const s = code && this.settings.effect !== 'decode' ? sourceCode : this.settings
-      // Keep the front moving during provider stalls, even if the task itself remains live.
-      const d = Math.max(distance, (age * s.speed) / 1000)
-      distance += letter.count
-      const style = styles.get(parent) ?? getComputedStyle(parent)
-      styles.set(parent, style)
-      let rule: string
-      if (s.effect === 'soft') {
-        const u = Math.min(1, d / (2.4 * s.edge))
-        if (u >= 1) continue
-        const tint = accent(300 + s.colours * (0.5 - u), dark)
-        const mix = `color-mix(in oklab,${tint} ${s.tint * (1 - u * u)}%,${style.color})`
-        rule = `color:color-mix(in oklab,${mix} ${Math.min(100, (d / s.edge) * 100)}%,transparent)`
-      } else if (s.effect === 'decode') {
-        if (d >= s.tail) continue
-        const rect = range.getBoundingClientRect()
-        const clip = clips.get(parent) ?? visibleBounds(parent)
-        clips.set(parent, clip)
-        if (
-          !rect.width ||
-          !rect.height ||
-          rect.left < clip.left ||
-          rect.right > clip.right ||
-          rect.top < clip.top ||
-          rect.bottom > clip.bottom
-        )
-          continue
-        standIns.push({ rect, style, text, index, d })
-        rule = 'color:transparent'
-      } else {
-        const t = age / s.duration
-        if (t >= 1) continue
-        const rise = s.effect === 'rise'
-        const progress = ease(t)
-        const ink = `color-mix(in srgb,${style.color} ${progress * 100}%, transparent)`
-        const blur = rise ? (1 - progress) / 16 : (s.blur / 16) * (1 - ease(Math.min(t / 0.6, 1)))
-        rule =
-          blur > 0 || rise
-            ? `color: transparent;text-shadow:0 ${rise ? (s.distance / 16) * (1 - progress) : 0}em ${blur}em ${ink}`
-            : `color:${ink}`
-      }
+      const s = code ? sourceCode : this.settings
+      const soft = s.effect === 'soft'
+      const progress = soft ? Math.max(distance, (age * DEFAULT_STREAM_SPEED) / 1000) / softLength : age / s.duration
+      if (progress >= 1) continue
+      const palette = this.palette(s.effect, s.effect === 'fade' ? '' : color(parent), soft && dark)
+      const name = palette[Math.floor(progress * (soft ? softLength : palette.length))]
       active.add(index)
-      const ranges = groups.get(rule) ?? []
+      const ranges = groups.get(name) ?? []
       ranges.push(range)
-      groups.set(rule, ranges)
+      groups.set(name, ranges)
     }
     this.clear()
-    // Streamdown can commit the new block a frame after its source changes.
+    // The markdown renderer can commit the new block a frame after its source changes.
     for (const letter of this.letters) if (!active.has(letter.index)) this.births.delete(letter.index)
     for (const [index, born] of this.births) {
       if (index < this.source.length - 1024 || (!active.has(index) && now - born > this.settings.duration))
@@ -248,26 +211,10 @@ export class StreamPaint {
       else this.stop()
       return
     }
-    this.motion.addEventListener('change', this.invalidate)
-    const rules: string[] = []
-    for (const [rule, ranges] of groups) {
-      const name = this.prefix + '-' + this.names.length
+    if (!this.style.isConnected) document.head.append(this.style)
+    for (const [name, ranges] of groups) {
       this.names.push(name)
       CSS.highlights.set(name, new Highlight(...ranges))
-      rules.push(`::highlight(${name}){${rule}}`)
-    }
-    if (!this.style.isConnected) document.head.append(this.style)
-    const css = rules.join('')
-    if (css !== this.style.textContent) this.style.textContent = css
-    if (standIns.length) {
-      if (!this.layer) {
-        this.layer = new GlyphLayer()
-        window.addEventListener('scroll', this.invalidate, true)
-        window.addEventListener('resize', this.invalidate)
-      }
-      const layer = this.layer
-      layer.fit(standIns.map((p) => p.rect))
-      for (const p of standIns) layer.draw(p.rect, p.style, p.text, p.index, p.d, now, this.settings, dark)
     }
     streamFrameService.request(this.draw)
   }

@@ -110,18 +110,20 @@ describe('Toast', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
   })
 
-  it('wraps the title of a string error toast', () => {
+  it('keeps long titles wrapped inside a viewport-bounded scroll area', () => {
     render(<ToastViewport />)
 
-    // A single-line ellipsis hid the recovery option in #27032.
-    const message = 'Многослойный SVG без маски. Выберите «Авто».'
+    // #28413: a 2714-character model ID must remain readable below the viewport edge.
+    const message = `Default model switched to ${'model-' + 'x'.repeat(2700) + '-the-end'}`
     act(() => {
-      toast.error(message)
+      toast.info(message)
     })
 
-    const title = within(screen.getByRole('alert')).getByTitle(message)
+    const title = within(screen.getByRole('status')).getByTitle(message)
     expect(title).toHaveClass('break-words')
     expect(title).not.toHaveClass('truncate')
+    expect(title.parentElement).toHaveClass('max-h-[calc(100dvh-6rem)]', 'overflow-y-auto')
+    expect(title).toHaveTextContent(message)
   })
 
   it('shows technical details only on request while preserving the recovery action', async () => {

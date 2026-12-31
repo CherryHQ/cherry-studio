@@ -119,7 +119,7 @@ describe('createMcpBridgeServer', () => {
       return { content: [{ type: 'text', text: 'done' }], structuredContent: [1, 2] }
     })
 
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     expect((await client.listTools()).tools[0].outputSchema).toBeUndefined()
     const seen: { progress: number; total?: number }[] = []
     const result = await client.callTool(
@@ -139,7 +139,7 @@ describe('createMcpBridgeServer', () => {
 
   it('exposes upstream instructions to the real Claude-compatible client', async () => {
     mocks.getConnectedServerInstructions.mockReturnValue({ text: 'Use the document URI, not its title.' })
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     try {
       expect(client.getInstructions()).toBe('Use the document URI, not its title.')
     } finally {
@@ -151,7 +151,7 @@ describe('createMcpBridgeServer', () => {
     mocks.listTools.mockReturnValue([searchTool()])
     mocks.callTool.mockResolvedValue({ content: [{ type: 'text', text: 'done' }] })
 
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     await client.callTool({ name: 'search', arguments: {} })
 
     // No token means no address to send notifications to, so the runtime must not be
@@ -169,7 +169,7 @@ describe('createMcpBridgeServer', () => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true })
         })
     )
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     const controller = new AbortController()
     const call = client.callTool({ name: 'search', arguments: { q: 'x' } }, { signal: controller.signal })
     await vi.waitFor(() => expect(upstreamSignal).toBeDefined())
@@ -183,7 +183,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('proxies prompts/get through McpRuntimeService when prompts are advertised', async () => {
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
     const result = await client.getPrompt({ name: 'summarize', arguments: { topic: 'release' } })
 
     expect(mocks.getPrompt).toHaveBeenCalledWith(
@@ -198,17 +198,17 @@ describe('createMcpBridgeServer', () => {
 
   it('lists tools from the cache-only listTools without blocking, stripping bridge-internal fields', async () => {
     mocks.listTools.mockReturnValue([searchTool()])
-    const client = await connectClient(createMcpBridgeServer('server-1'))
+    const client = await connectClient(createMcpBridgeServer('server-1', undefined, { audience: 'all' }))
 
     expect((await client.listTools()).tools).toEqual([
       { name: 'search', description: 'search desc', inputSchema: { type: 'object', properties: {}, required: [] } }
     ])
-    expect(mocks.listTools).toHaveBeenCalledWith('server-1', { includeDisabled: false })
+    expect(mocks.listTools).toHaveBeenCalledWith('server-1', { includeDisabled: false, audience: 'all' })
     await client.close()
   })
 
   it('declares tools.listChanged so the SDK client attaches its re-list handler', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     expect(client.getServerCapabilities()?.tools).toEqual({ listChanged: true })
@@ -217,7 +217,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('does not subscribe to cache updates until the session actually initializes', () => {
-    createMcpBridgeServer('server-1')
+    createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     // A bridge whose query never starts must not leak an emitter subscription.
     expect(mocks.onToolsCacheUpdated).not.toHaveBeenCalled()
   })
@@ -228,7 +228,7 @@ describe('createMcpBridgeServer', () => {
     // the tools. The other half — the Agent SDK CLI auto-re-listing when it receives the
     // notification — is SDK behavior (verified against 0.3.185) that this test does NOT
     // cover; it stands in with a manual re-list.
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     const notified = new Promise<void>((resolve) => {
@@ -254,7 +254,7 @@ describe('createMcpBridgeServer', () => {
     // The subscription lifecycle is self-managed via oninitialized/onclose, so a
     // connect → close → reconnect sequence on one instance must not end up with zero
     // or two live subscriptions. Locks the ??=-plus-reset pairing.
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
 
     const firstClient = await connectClient(bridge)
     expect(mocks.onToolsCacheUpdated).toHaveBeenCalledTimes(1)
@@ -278,7 +278,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('ignores cache updates for other servers', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
 
     const notificationHandler = vi.fn(async () => {})
@@ -293,7 +293,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('disposes the cache subscription when the transport closes, and swallows late fires', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     expect(mocks.onToolsCacheUpdated).toHaveBeenCalledTimes(1)
 
@@ -312,7 +312,7 @@ describe('createMcpBridgeServer', () => {
     mocks.listResourceTemplates.mockResolvedValue([
       { name: 'document', uriTemplate: 'docs://documents/{id}', serverId: 'server-1', serverName: 'Docs MCP' }
     ])
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     try {
       expect(await client.listResourceTemplates()).toEqual({
@@ -341,7 +341,7 @@ describe('createMcpBridgeServer', () => {
     }
     mocks.listTools.mockReturnValue([cachedTool])
 
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     try {
       const { tools } = await client.listTools()
@@ -364,7 +364,7 @@ describe('createMcpBridgeServer', () => {
   })
 
   it('does not forward notifications/resources/list_changed when catalog change kind is events', async () => {
-    const bridge = createMcpBridgeServer('server-1')
+    const bridge = createMcpBridgeServer('server-1', undefined, { audience: 'all' })
     const client = await connectClient(bridge)
     const resourceNotify = vi.fn(async () => {})
     const promptNotify = vi.fn(async () => {})

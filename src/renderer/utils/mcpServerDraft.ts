@@ -14,12 +14,14 @@ const stripReadonlyMcpServerFields = (server: McpServerDraft): UpdateMcpServerDt
   delete dto.createdAt
   delete dto.updatedAt
   delete dto.url
+  delete dto.sourcePluginEnabled
   delete dto.sourcePluginId
   return dto
 }
 
 export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpServerDto => {
-  const dto: CreateMcpServerDto = { ...stripReadonlyMcpServerFields(server), name: server.name }
+  const { baseUrl, ...fields } = stripReadonlyMcpServerFields(server)
+  const dto: CreateMcpServerDto = { ...fields, name: server.name, baseUrl: baseUrl ?? undefined }
 
   if (dto.baseUrl === undefined && server.url !== undefined) {
     dto.baseUrl = server.url
@@ -29,7 +31,10 @@ export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpSer
 }
 
 export const toUpdateMcpServerDto = (server: McpServerDraft): UpdateMcpServerDto => {
-  return stripReadonlyMcpServerFields(server)
+  // Tool switches are patched independently and may have changed since the form opened.
+  const dto = stripReadonlyMcpServerFields(server)
+  delete dto.toolSettings
+  return dto
 }
 
 export function mcpImportConflictMessage(error: unknown, t: TFunction): string | undefined {

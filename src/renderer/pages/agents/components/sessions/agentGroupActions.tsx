@@ -29,7 +29,7 @@ export interface AgentGroupActionContext {
   permanentDeleteShortcut?: string
   onSetAgentIconType: (iconType: AssistantIconType) => void | Promise<void>
   onTogglePin: (agentId: string) => void | Promise<void>
-  onToggleSidebar: (agentId: string) => void
+  onToggleSidebar?: (agentId: string) => void
   pinDisabled?: boolean
   pinned: boolean
   sidebarPinned: boolean
@@ -49,7 +49,7 @@ const handlers: Record<string, (context: AgentGroupActionContext) => void | Prom
     onEdit(agentId)
   },
   'agent-group.toggle-pin': ({ agentId, onTogglePin }) => onTogglePin(agentId),
-  'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar(agentId),
+  'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar?.(agentId),
   'agent-group.archive-sessions': ({ agentId, onArchiveSessions }) => onArchiveSessions(agentId),
   'agent-group.archive-agent': ({ agentId, onDeleteAgent }) => onDeleteAgent(agentId),
   'agent-group.delete-agent-permanently': ({ agentId, onPermanentDeleteAgent }) => onPermanentDeleteAgent?.(agentId)

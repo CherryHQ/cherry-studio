@@ -92,6 +92,8 @@ export type QuickPanelOpenOptions = {
   footerTitle?: string
   /** default: [] */
   list: QuickPanelListItem[]
+  /** More search results may arrive with the next list update. */
+  isLoading?: boolean
   /** Compact actions rendered in the panel footer, outside search and result scrolling. */
   footerActions?: QuickPanelFooterAction[]
   /** default: 0 */
@@ -182,9 +184,10 @@ export interface QuickPanelContextType {
   readonly open: (options: QuickPanelOpenOptions) => void
   readonly close: (action?: QuickPanelCloseAction, searchText?: string) => void
   readonly updateItemSelection: (targetItem: QuickPanelListItem, isSelected: boolean) => void
-  readonly updateList: (newList: QuickPanelListItem[]) => void
+  readonly updateList: (newList: QuickPanelListItem[], options?: { isLoading?: boolean }) => void
   readonly updateFooterActions: (actions: QuickPanelFooterAction[]) => void
   readonly isVisible: boolean
+  readonly isLoading: boolean
   readonly symbol: string
   readonly list: QuickPanelListItem[]
   readonly footerActions?: QuickPanelFooterAction[]

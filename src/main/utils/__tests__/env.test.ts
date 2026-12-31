@@ -7,7 +7,30 @@ vi.mock('@main/core/platform', () => ({
   }
 }))
 
-import { getEnvironmentValue, mergeEnvironment } from '../env'
+import { getEnvironmentValue, mergeEnvironment, sanitizeSpawnEnv, sanitizeSpawnEnvWithReport } from '../env'
+
+describe('sanitizeSpawnEnv', () => {
+  it('strips embedded NUL bytes from values, drops NUL keys, and reports only key names', () => {
+    const input = {
+      Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows\\System32\0;C:\\Tools',
+      CLEAN: 'ok',
+      'BAD\0KEY': 'secret-value',
+      '\0': 'only-nul-key',
+      UNSET: undefined
+    }
+
+    const { env, affectedKeys } = sanitizeSpawnEnvWithReport(input)
+
+    expect(env).toEqual({
+      Path: 'C:\\Users\\demo\\CherryStudio\\Toolchain\\mise\\shims;C:\\Windows\\System32;C:\\Tools',
+      CLEAN: 'ok',
+      UNSET: undefined
+    })
+    expect(affectedKeys).toEqual(['Path', 'BADKEY', '<empty>'])
+    expect(input.Path).toContain('\0')
+    expect(sanitizeSpawnEnv({ Path: 'C:\\Tools\0' })).toEqual({ Path: 'C:\\Tools' })
+  })
+})
 
 describe('child process environment', () => {
   it('applies mixed-case Windows overrides without leaving a competing inherited value', () => {

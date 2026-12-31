@@ -360,9 +360,9 @@ it('binds browser permissions to the session mode and releases its lease', async
   const browser = vi.mocked(acquireLocalAgentBrowserLease).mock.calls[0][0]
   expect(options.mcpServers?.automation).toMatchObject({ type: 'http', url: 'http://localhost/mcp' })
   expect(spawn.mock.calls[0][0].args.join(' ')).not.toContain('browser-lease-secret')
-  expect(browser.isReadOnly()).toBe(false)
+  expect(browser.permissionMode()).not.toBe('plan')
   await connection.setMode('claude-mode', 'plan')
-  expect(browser.isReadOnly()).toBe(true)
+  expect(browser.permissionMode()).toBe('plan')
   await connection.close()
   expect(dispose).toHaveBeenCalledTimes(1)
 })
@@ -377,4 +377,41 @@ it('reads the initialization catalog without submitting a prompt or creating a t
   expect(spawn.mock.calls[0][0].args).toContain('--no-session-persistence')
   expect(db.db.select().from(agentSessionContextTable).all()).toEqual([])
   expect(spawn.mock.calls[0][0].env.CLAUDE_CONFIG_DIR).toBe(launch.env.CLAUDE_CONFIG_DIR)
+})
+
+it('preserves requiresIdle only on builtin commands when SDK pushes commands_changed', async () => {
+  const { wire, options, events } = await session()
+  wire.send({
+    type: 'system',
+    subtype: 'commands_changed',
+    uuid: randomUUID(),
+    session_id: options.sessionId!,
+    commands: [
+      { name: 'clear', description: 'Shadowed non-builtin clear', argumentHint: '', builtin: false },
+      { name: 'clear', description: 'Clear conversation', argumentHint: '', builtin: true },
+      { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+      { name: 'deploy', description: 'Custom deploy command', argumentHint: '' }
+    ]
+  })
+  await expect.poll(() => events.filter((event) => event.type === 'supported-commands')).toHaveLength(1)
+  const firstPush = events.find((event) => event.type === 'supported-commands')!
+  expect(firstPush.commands).toEqual([
+    { name: 'clear', description: 'Clear conversation', argumentHint: '', builtin: true, requiresIdle: true },
+    { name: 'compact', description: 'Compact conversation', argumentHint: '', builtin: true },
+    { name: 'deploy', description: 'Custom deploy command', argumentHint: '' }
+  ])
+
+  wire.send({
+    type: 'system',
+    subtype: 'commands_changed',
+    uuid: randomUUID(),
+    session_id: options.sessionId!,
+    commands: [{ name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false }]
+  })
+  await expect.poll(() => events.filter((event) => event.type === 'supported-commands')).toHaveLength(2)
+  const secondPush = events.filter((event) => event.type === 'supported-commands')[1]
+  expect(secondPush.commands).toEqual([
+    { name: 'clear', description: 'Project skill clear', argumentHint: '', builtin: false }
+  ])
+  expect(secondPush.commands[0]?.requiresIdle).toBeUndefined()
 })

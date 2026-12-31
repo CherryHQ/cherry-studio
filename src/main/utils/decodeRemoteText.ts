@@ -17,6 +17,10 @@ function sniffLength(body: Buffer, mime?: MIMEType): number {
 }
 
 export function decodeRemoteText(body: Buffer, contentType?: string): string {
+  return decodeRemoteDocument(body, contentType).text
+}
+
+export function decodeRemoteDocument(body: Buffer, contentType?: string): { text: string; inputKind: 'html' | 'text' } {
   let mime: MIMEType | undefined
   if (contentType) {
     try {
@@ -25,10 +29,21 @@ export function decodeRemoteText(body: Buffer, contentType?: string): string {
       // A malformed Content-Type provides no usable charset.
     }
   }
-  if (mime?.subtype === 'json' || mime?.subtype.endsWith('+json')) return new TextDecoder().decode(body)
-  return decodeBuffer(body, {
+  if (mime?.subtype === 'json' || mime?.subtype.endsWith('+json')) {
+    return { text: new TextDecoder().decode(body), inputKind: 'text' }
+  }
+  const text = decodeBuffer(body, {
     transportLayerEncodingLabel: mime?.params.get('charset') ?? undefined,
     defaultEncoding: 'UTF-8',
     maxBytes: sniffLength(body, mime)
   })
+  // Preserve literal markup and whitespace in text documents. Unknown types still use the HTML fallback.
+  const isText =
+    (mime?.type === 'text' && mime.subtype !== 'html') ||
+    mime?.essence === 'application/javascript' ||
+    mime?.essence === 'application/yaml' ||
+    mime?.essence === 'application/x-yaml' ||
+    mime?.essence === 'application/xml' ||
+    (mime?.subtype.endsWith('+xml') && mime.essence !== 'application/xhtml+xml')
+  return { text, inputKind: isText ? 'text' : 'html' }
 }

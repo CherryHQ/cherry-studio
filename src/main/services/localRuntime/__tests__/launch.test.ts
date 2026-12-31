@@ -7,14 +7,13 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
-import type { StdioProcess } from '@cherrystudio/agent-runtime/stdio'
+import { spawnLocalAgentStdio, type StdioProcess } from '@cherrystudio/agent-runtime/stdio'
 import { bindAccount } from '@main/ai/runtime/acp/acpDriver'
 import type * as AcpDriver from '@main/ai/runtime/acp/acpDriver'
 import { resolveAcpLaunch, resolveAcpModelLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { resolveClaudeLaunch } from '@main/ai/runtime/claudeCode/localClaudeLaunch'
 import { resolveCliProgram } from '@main/ai/runtime/cli/cliProgram'
 import { systemAgentEntry } from '@main/ai/runtime/cli/installedCli'
-import { spawnLocalAgentStdio } from '@main/ai/runtime/stdioProcess'
 import type * as Platform from '@main/core/platform'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { getLocalAgentProtocol, type LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -40,7 +39,10 @@ vi.mock('@main/ai/runtime/acp/acpDriver', async (importOriginal) => ({
   ...(await importOriginal<typeof AcpDriver>()),
   resolveTerminalAuth: acpAuth.resolveTerminalAuth
 }))
-vi.mock('@main/ai/runtime/stdioProcess', () => ({ spawnLocalAgentStdio: vi.fn() }))
+vi.mock(import('@cherrystudio/agent-runtime/stdio'), async (original) => ({
+  ...(await original()),
+  spawnLocalAgentStdio: vi.fn()
+}))
 vi.mock('@main/core/platform', async (importOriginal) => ({
   ...(await importOriginal<typeof Platform>()),
   get isWin() {
@@ -455,6 +457,7 @@ agent_servers:
     ['copilot', 'copilot', ['login']],
     ['claude', 'claude', ['auth', 'login']],
     ['kimi', 'kimi', ['login']],
+    ['maki', 'maki', ['auth', 'login']],
     ['opencode', 'opencode', ['auth', 'login']],
     ['qoder', 'qoderclicn', ['login']],
     ['qoder-global', 'qodercli', ['login']],
@@ -491,14 +494,20 @@ agent_servers:
     expect(inventory.openTerminal).not.toHaveBeenCalled()
   })
 
-  it('blocks new connections while the CLI is being removed', async () => {
-    const guard = vi.mocked(application.get('LocalAgentInstallService').isUninstalling)
+  it('blocks new connections while the CLI is being removed or updated', async () => {
+    const installer = application.get('LocalAgentInstallService')
+    const guard = vi.mocked(installer.isUninstalling)
     guard.mockReturnValue(true)
     try {
       await expect(resolveLocalAgentLaunch(config)).rejects.toThrow('being uninstalled')
     } finally {
       guard.mockReturnValue(false)
     }
+    const acquire = vi.mocked(installer.acquirePresetLaunchLease)
+    acquire.mockImplementationOnce(() => {
+      throw new Error('Local agent is being updated')
+    })
+    await expect(resolveLocalAgentLaunch(config)).rejects.toThrow('being updated')
   })
 
   it('refreshes managed paths after upgrades and uses its isolated execution environment', async () => {

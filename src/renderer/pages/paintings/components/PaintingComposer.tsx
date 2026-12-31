@@ -29,6 +29,7 @@ import {
 } from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { fileToComposerToken } from '@renderer/components/composer/variants/shared/composerTokens'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
@@ -212,9 +213,9 @@ const PaintingParamsButton: FC<{
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
           {summary && !iconOnly && (
-            <span className="max-w-55 truncate" title={summary}>
-              {summary}
-            </span>
+            <OverflowTitle title={summary}>
+              <span className="max-w-55 truncate">{summary}</span>
+            </OverflowTitle>
           )}
         </Button>
       </PopoverTrigger>
@@ -387,7 +388,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   // draft-clear on a model switch (see usePaintingComposerInputFiles CLEAR).
   const inputCapability: InputCapability = !model ? 'unknown' : couldAddImageFile ? 'accept' : 'reject'
 
-  const { materializeInputs } = usePaintingComposerInputFiles({
+  const { materializeInputs, restoringInputs } = usePaintingComposerInputFiles({
     paintingId: painting.id,
     inputFiles: painting.inputFiles ?? [],
     files,
@@ -441,6 +442,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         sendDisabled={
           generating ||
           submitting ||
+          restoringInputs ||
           !model ||
           (text.trim().length === 0 && files.length === 0) ||
           missingRequiredImage ||
@@ -506,7 +508,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
-                <Tooltip content={t('settings.prompts.title')}>
+                <Tooltip content={t('settings.prompts.title')} isOpen={iconOnly ? undefined : false}>
                   <Button
                     ref={(element) => {
                       if (element) presetInputAdapter.current = inputAdapter

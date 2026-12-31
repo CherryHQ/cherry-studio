@@ -1,4 +1,16 @@
-import type { AbortSignalLike } from '@cherrystudio/plugin-sdk'
+import type {
+  AbortSignalLike,
+  McpEventCatalogItem,
+  McpEventSubscriptionSummary,
+  McpPrompt,
+  McpResource,
+  McpResourceTemplate,
+  McpServer,
+  McpSessionOwner,
+  McpSkillEntry,
+  McpTaskDetail,
+  McpTool
+} from '@cherrystudio/plugin-sdk'
 import type {
   AgentPageContext,
   AgentSessionSummary,
@@ -50,10 +62,8 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
     { agentId: 'a', name: 'Review', workspaceId: 'w' },
     {
       onProgress(progress) {
-        const stage: string = progress.stageKey
-        const typed: WorkspaceEnvironmentProgress = progress
-        void stage
-        void typed
+        progress.stageKey satisfies string
+        progress satisfies WorkspaceEnvironmentProgress
       }
     }
   )
@@ -99,9 +109,9 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
   }
   const serverApi = createPluginApi(transport, lifetime)
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without files.
-  void serverApi.files
+  serverApi.files
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without window.
-  void serverApi.window
+  serverApi.window
 
   return { accepted, session, agents, spreadResult, narrowedResult, wrongOutput, invalidSessionInput }
 }
@@ -120,3 +130,33 @@ export async function checkDomainExtension(
   void transport.call(['notes', 'delete'], { noteId: 'n1' })
   return { title: note.title, directTitle: direct.title }
 }
+
+// Plugin code can correlate Cherry catalog entries and local work without importing desktop internals.
+export function entriesForServer(
+  server: McpServer,
+  owner: McpSessionOwner,
+  entries: Array<
+    | McpTool
+    | McpPrompt
+    | McpResource
+    | McpResourceTemplate
+    | McpSkillEntry
+    | McpEventCatalogItem
+    | McpEventSubscriptionSummary
+    | McpTaskDetail
+  >
+) {
+  return entries.filter(
+    (entry) =>
+      entry.serverId === server.id &&
+      (!('agentId' in entry) || (entry.agentId === owner.agentId && entry.sessionId === owner.sessionId))
+  )
+}
+
+type NoKeys<T extends never> = T
+export type NoServerSecrets = NoKeys<
+  Extract<
+    keyof McpServer,
+    'headers' | 'env' | 'oauth' | 'command' | 'args' | 'isTrusted' | 'toolSettings' | 'skillPermissions'
+  >
+>

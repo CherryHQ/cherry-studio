@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
@@ -21,9 +21,70 @@ type ResourceEditDialogHostProps = {
 }
 
 const logger = loggerService.withContext('ResourceEditDialogHost')
+
+// Focus inside a menu or dialog unmounts with its surface, so it must never
+// become the opener. Menu items stay presence-mounted through the exit
+// animation while the deferred edit action already opens the dialog.
+function isTransientFocusTarget(element: HTMLElement): boolean {
+  return Boolean(
+    element.closest(
+      '[data-slot="dialog-content"],[data-slot="dropdown-menu-content"],[data-slot="dropdown-menu-sub-content"],[data-slot="context-menu-content"],[data-slot="context-menu-sub-content"],[role="menu"],[role="menuitem"]'
+    )
+  )
+}
+
+const MENU_CONTENT_SELECTOR =
+  '[data-slot="dropdown-menu-content"],[data-slot="dropdown-menu-sub-content"],[data-slot="context-menu-content"],[data-slot="context-menu-sub-content"]'
+
+// Radix labels menu content by its trigger id, so the pre-menu control is
+// recoverable from the still-mounted exiting menu even when this host only
+// mounted after the menu item was chosen (conditional/lazy hosts).
+function resolveMenuTrigger(active: HTMLElement): HTMLElement | null {
+  let content = active.closest(MENU_CONTENT_SELECTOR)
+  // Submenu content nests in the root content; the root names the pre-menu trigger.
+  while (content?.parentElement) {
+    const outer = content.parentElement.closest(MENU_CONTENT_SELECTOR)
+    if (!outer || outer === content) break
+    content = outer
+  }
+  const triggerId = content?.getAttribute('aria-labelledby')?.trim().split(/\s+/)[0]
+  if (!triggerId) return null
+  const trigger = document.getElementById(triggerId)
+  return trigger instanceof HTMLElement && !isTransientFocusTarget(trigger) ? trigger : null
+}
+
+// Conditional hosts unmount the moment the parent clears the target, which
+// would cancel the in-effect restore timer. This module-level timer outlives
+// the host and only fires if focus was actually dropped on <body>.
+let scheduledRestoreTimer: ReturnType<typeof setTimeout> | null = null
+let scheduledRestoreOpener: HTMLElement | null = null
+
+function cancelScheduledRestore(): void {
+  if (scheduledRestoreTimer !== null) clearTimeout(scheduledRestoreTimer)
+  scheduledRestoreTimer = null
+  scheduledRestoreOpener = null
+}
+
+function scheduleRestoreAfterUnmount(opener: HTMLElement): void {
+  cancelScheduledRestore()
+  scheduledRestoreOpener = opener
+  scheduledRestoreTimer = setTimeout(() => {
+    scheduledRestoreTimer = null
+    const restored = scheduledRestoreOpener === opener ? opener : null
+    scheduledRestoreOpener = null
+    if (restored?.isConnected && document.activeElement === document.body) {
+      restored.focus({ preventScroll: true })
+    }
+  }, 50)
+}
+
 export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDialogHostProps) {
   const [open, setOpen] = useState(target !== null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  // Last focus outside transient surfaces (e.g. the More trigger before its
+  // menu opened). Opener fallback when the dialog opens from a menu.
+  const lastStableFocusRef = useRef<HTMLElement | null>(null)
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current === null) return
@@ -33,12 +94,70 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   }, [])
 
   // A fresh target object represents a distinct open request, even when its fields match.
-  useEffect(() => {
+  // Layout effect on purpose: Radix FocusScope moves focus into the dialog in
+  // a passive effect, so a passive capture here would already see the dialog
+  // content focused (fresh host mount) and lose the opener. Layout effects
+  // run first, while focus is still on the opener.
+  useLayoutEffect(() => {
     clearCloseTimer()
     setOpen(target !== null)
+    if (target && typeof document !== 'undefined') {
+      cancelScheduledRestore()
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body && !isTransientFocusTarget(active)) {
+        openerRef.current = active
+      } else {
+        // Menu-opened: resolve the trigger from the exiting menu, else keep
+        // the last stable focus recorded while this host was mounted.
+        const stable = lastStableFocusRef.current
+        openerRef.current =
+          resolveMenuTrigger(active instanceof HTMLElement ? active : document.body) ??
+          (stable && stable.isConnected ? stable : null)
+      }
+    }
   }, [clearCloseTimer, target])
 
   useEffect(() => clearCloseTimer, [clearCloseTimer])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onFocusIn = (event: FocusEvent) => {
+      const focusTarget = event.target
+      if (focusTarget instanceof HTMLElement && !isTransientFocusTarget(focusTarget)) {
+        lastStableFocusRef.current = focusTarget
+      }
+    }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
+
+  // Radix returns focus to the opener on close, but the sidebar "More" menu
+  // indirection (menu close -> rAF -> dialog open) can leave it on <body>.
+  // If close leaves focus on <body>, put it back on the opener.
+  //
+  // The dialog content stays mounted through the shared exit delay, so a
+  // next-frame check would still see dialog-internal focus, give up and clear
+  // the opener — and Radix's own close handling then focuses <body> with no
+  // trigger to return to. Wait until our own unmount has landed instead, then
+  // restore only if focus was actually dropped (never steal a deliberate
+  // target the user or Radix placed meanwhile).
+  useEffect(() => {
+    if (open || !openerRef.current) return
+    const opener = openerRef.current
+    const timer = setTimeout(() => {
+      if (openerRef.current !== opener) return
+      openerRef.current = null
+      if (typeof document !== 'undefined' && document.activeElement === document.body && opener.isConnected) {
+        opener.focus({ preventScroll: true })
+      }
+    }, DIALOG_UNMOUNT_DELAY_MS + 50)
+    return () => {
+      clearTimeout(timer)
+      // A conditional host unmounts with the dialog here; hand the pending
+      // restore to the module timer so it still lands after the unmount.
+      if (openerRef.current === opener) scheduleRestoreAfterUnmount(opener)
+    }
+  }, [open])
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -62,6 +181,7 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   const handleOpenSettings = useCallback(
     (id: string) => {
       clearCloseTimer()
+      openerRef.current = null
       setOpen(false)
       // Navigation hides this host and cancels its delayed dialog cleanup.
       onOpenChange(false)

@@ -23,6 +23,8 @@ import { useInfiniteFlatItems, useInfiniteQuery, useMutation } from '@data/hooks
 import { useDataChange } from '@data/hooks/useDataChange'
 import { GroupedVirtualList } from '@renderer/components/VirtualList'
 import { useTabs } from '@renderer/hooks/tab'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { BrowserVisit } from '@shared/data/api/schemas/browserVisits'
 
@@ -46,6 +48,8 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const { openTab } = useTabs()
+  const minimal = useMinimalModePreference()
+  const openLabel = t(minimal ? 'tab.open_in_new_window' : 'common.open_in_new_tab')
   const {
     pages,
     hasNext,
@@ -118,10 +122,13 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
 
   const openVisit = (visit: BrowserVisit) =>
     void run(async () => {
-      openTab(`/app/browser?${new URLSearchParams({ url: visit.url })}`, {
-        title: visit.title || visit.url,
-        forceNew: true
-      })
+      const url = `/app/browser?${new URLSearchParams({ url: visit.url })}`
+      const title = visit.title || visit.url
+      if (minimal) {
+        await ipcApi.request('tab.detach', { id: crypto.randomUUID(), type: 'route', url, title })
+      } else {
+        openTab(url, { title, forceNew: true })
+      }
       onOpenPage()
     })
 
@@ -211,7 +218,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                       variant="ghost"
                       className="h-10 min-w-0 flex-1 justify-start gap-3 px-2 text-start font-normal hover:bg-transparent focus-visible:bg-transparent"
                       aria-label={title}
-                      aria-description={t('common.open_in_new_tab')}
+                      aria-description={openLabel}
                       disabled={busy || isRefreshing}
                       onClick={() => openVisit(visit)}>
                       <Avatar className="size-4 shrink-0 rounded-none" aria-hidden="true">
@@ -253,7 +260,7 @@ function BrowserHistoryContent({ onOpenPage }: { onOpenPage: () => void }) {
                     <DropdownMenuContent align="end" className="max-w-[min(20rem,calc(100vw-2rem))]">
                       <DropdownMenuItem onSelect={() => openVisit(visit)}>
                         <SquareArrowOutUpRight aria-hidden="true" />
-                        {t('common.open_in_new_tab')}
+                        {openLabel}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         onSelect={() =>

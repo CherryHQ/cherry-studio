@@ -5,12 +5,22 @@ import type { TerminalBlockRead, TerminalBlockSummary, TerminalSourcePoint } fro
 import type { GhosttyTerminalCore } from '../ghostty/GhosttyTerminalCore'
 import type { ShellIntegrationEvent } from './ShellIntegration'
 
+const VERIFICATION_LIMIT = 64 * 1024
+
+interface VerificationSegment {
+  anchor: string
+  fingerprint: string
+  suffixHashes: string[]
+  verifiedInHistory?: boolean
+}
+
 interface Block {
   summary: TerminalBlockSummary
   startedMonoMs: number
+  outputRevision: number
+  endInclusive: boolean
   commandFingerprint?: string
-  fingerprint?: string
-  verificationStart?: string
+  verification?: VerificationSegment[]
 }
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const metadata = (value: string | undefined): string | null =>
@@ -18,6 +28,12 @@ const metadata = (value: string | undefined): string | null =>
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 const samePoint = (first: TerminalSourcePoint | null, second: TerminalSourcePoint | null) =>
   first?.x === second?.x && first?.y === second?.y
+
+function suffixHashes(text: string): string[] {
+  const hashes: string[] = []
+  for (const line of text.split('\n').reverse()) hashes.push(hash(`${JSON.stringify(line)}:${hashes.at(-1) ?? ''}`))
+  return hashes
+}
 
 /** Metadata and tracked anchors only; text remains in the authoritative core. */
 export class TerminalBlockIndex {
@@ -29,6 +45,7 @@ export class TerminalBlockIndex {
   private pendingCommand: string | undefined
   revision = 0
   private verifiedMutation = -1
+  private lastDimensions?: { cols: number; rows: number }
 
   constructor(
     private readonly core: GhosttyTerminalCore,
@@ -67,6 +84,7 @@ export class TerminalBlockIndex {
         const block = this.active
         this.core.track(`${block.summary.id}:end`)
         block.summary.end = this.core.anchorPoint(`${block.summary.id}:end`)
+        block.endInclusive = this.isCursorEndInclusive(block)
         block.summary.status = 'completed'
         block.summary.timing = { kind: 'completed', durationMs: performance.now() - block.startedMonoMs }
         block.summary.exitCode = event.exitCode
@@ -74,18 +92,14 @@ export class TerminalBlockIndex {
         this.revision++
         const output = this.core.anchorPoint(`${block.summary.id}:output`)
         const end = block.summary.end
-        block.summary.outputEmpty = !!(output && end && this.format(output, end, 1) === '')
+        block.summary.outputEmpty = !!(output && end && this.format(output, end, 1, block.endInclusive) === '')
         block.summary.reliable = !!(output && end && (output.y < end.y || (output.y === end.y && output.x <= end.x)))
-        if (block.summary.reliable && output && end && (end.y > output.y || end.x > output.x)) {
+        if (block.summary.reliable && output && end && (!samePoint(output, end) || block.endInclusive)) {
           const origin = this.core.viewportPointToScreen(0, 0)?.y ?? 0
           const prompt = this.core.anchorPoint(`${block.summary.id}:prompt`) ?? output
           const from = { x: prompt.y >= origin ? prompt.x : 0, y: Math.max(prompt.y, origin) }
-          const text = this.format(from, end, 64 * 1024)
-          if (text !== null) {
-            block.verificationStart = `${block.summary.id}:verify`
-            this.core.track(block.verificationStart, from)
-            block.fingerprint = hash(text)
-          } else block.summary.reliable = false
+          block.verification = this.buildVerification(block, from, end)
+          if (!block.verification.length) block.summary.reliable = false
         }
         this.active = null
       } else if (this.prompt) {
@@ -110,6 +124,8 @@ export class TerminalBlockIndex {
       const commandText = prompt && output ? this.format(prompt, output, 64 * 1024) : null
       const block: Block = {
         startedMonoMs: performance.now(),
+        outputRevision: this.core.revision,
+        endInclusive: false,
         commandFingerprint: commandText === null ? undefined : hash(commandText),
         summary: {
           outputEmpty: false,
@@ -147,15 +163,19 @@ export class TerminalBlockIndex {
     try {
       this.core.scrollToBottom()
       const origin = this.core.viewportPointToScreen(0, 0)?.y ?? 0
+      const dimensions = this.core.dimensions()
+      const resized = dimensions.cols !== this.lastDimensions?.cols || dimensions.rows !== this.lastDimensions?.rows
+      this.lastDimensions = dimensions
       for (const block of [...this.blocks]) {
         const value = block.summary
         const prompt = this.core.anchorPoint(`${value.id}:prompt`)
         const output = this.core.anchorPoint(`${value.id}:output`)
         const end = value.status === 'running' ? this.core.cursorPoint() : this.core.anchorPoint(`${value.id}:end`)
+        const endInclusive = value.status === 'running' ? this.isCursorEndInclusive(block) : block.endInclusive
+        const outputGone = (!output && !end) || (!endInclusive && samePoint(output ?? { x: 0, y: 0 }, end))
         if (
           block !== this.active &&
-          ((!prompt &&
-            ((!output && (!end || (end.x === 0 && end.y === 0))) || (output && end && samePoint(output, end)))) ||
+          ((!prompt && outputGone) ||
             (prompt &&
               output &&
               output.y >= origin &&
@@ -165,19 +185,38 @@ export class TerminalBlockIndex {
           this.remove(block)
           continue
         }
-        if (!samePoint(value.prompt, prompt) || !samePoint(value.output, output) || !samePoint(value.end, end)) {
-          value.contentRevision++
-          this.revision++
-        }
+        const moved = !samePoint(value.prompt, prompt) || !samePoint(value.output, output)
+        const ended = !samePoint(value.end, end) || block.endInclusive !== endInclusive
+        if (moved || ended) value.contentRevision++
+        // A running end follows every write; frames carry it, so views need not list all blocks again.
+        if (moved || (ended && value.status !== 'running')) this.revision++
         value.prompt = prompt
         value.output = output
         value.end = end
-        if (value.reliable && block.verificationStart && end && end.y >= origin) {
-          const start = this.core.anchorPoint(block.verificationStart)
-          if (start && block.fingerprint !== hash(this.format(start, end, 64 * 1024) ?? '\0')) {
+        block.endInclusive = endInclusive
+        if (value.reliable && block.verification && end) {
+          for (const [i, segment] of block.verification.entries()) {
+            const start = this.core.anchorPoint(segment.anchor)
+            const next = block.verification[i + 1]
+            const stop = next ? this.core.anchorPoint(next.anchor) : end
+            if (!start && (block.verification.length === 1 || !stop || samePoint(stop, { x: 0, y: 0 }))) continue
+            const inHistory =
+              !!stop && (stop.y < origin || (stop.y === origin && stop.x === 0 && (!!next || !endInclusive)))
+            if (inHistory && segment.verifiedInHistory && !resized) continue
+            const text = stop && this.format(start ?? { x: 0, y: 0 }, stop, VERIFICATION_LIMIT, !next && endInclusive)
+            const valid =
+              text !== null &&
+              (start
+                ? hash(text) === segment.fingerprint
+                : suffixHashes(text).at(-1) === segment.suffixHashes[text.split('\n').length - 1])
+            if (valid) {
+              segment.verifiedInHistory = inHistory
+              continue
+            }
             value.reliable = false
             value.contentRevision++
             this.revision++
+            break
           }
         }
       }
@@ -199,65 +238,78 @@ export class TerminalBlockIndex {
         : { kind: 'content', block: summary, text: summary.command, partial, mapping: [] }
     if (!summary.end || (summary.status !== 'running' && !summary.reliable)) return { kind: 'unavailable' }
     const end = summary.end
+    const { endInclusive } = this.blocks.find((block) => block.summary.id === blockId)!
     if (!summary.output) partial.push('history')
     let start = summary.output ?? { x: 0, y: 0 }
-    let text = this.format(start, end, 40 * 1024)
+    let text = this.format(start, end, 40 * 1024, endInclusive)
     if (text === null) {
       partial.push('size')
       let low = start.y,
         high = end.y
       while (low < high) {
         const middle = Math.floor((low + high) / 2)
-        if (this.format({ x: 0, y: middle }, end, 40 * 1024) === null) low = middle + 1
+        if (this.format({ x: 0, y: middle }, end, 40 * 1024, endInclusive) === null) low = middle + 1
         else high = middle
       }
       start = { x: 0, y: low }
-      text = this.format(start, end, 40 * 1024) ?? ''
+      text = this.format(start, end, 40 * 1024, endInclusive) ?? ''
     }
     if (!summary.prompt && !partial.includes('history')) partial.push('history')
     const mapping: Extract<TerminalBlockRead, { kind: 'content' }>['mapping'] = []
     const output = text
     let mapped = '',
-      mappingBytes = 0
+      mappingBytes = 0,
+      pendingSpaces = 0
     try {
       const cols = this.core.dimensions().cols
-      for (let y = start.y; y < end.y || (y === end.y && end.x > 0);) {
-        const rows = this.core.sourceRows(y, Math.min(128, end.y - y + 1))
+      const lastCell = this.lastCell(end, endInclusive)
+      scan: for (let y = start.y; y <= lastCell.y;) {
+        const rows = this.core.sourceRows(y, Math.min(128, lastCell.y - y + 1))
         if (!rows.length) break
         for (const row of rows) {
-          if (y > end.y) break
+          if (y > lastCell.y) break
           const first = y === start.y ? start.x : 0
-          const last = y === end.y ? end.x : cols
+          const last = y === lastCell.y ? lastCell.x + 1 : cols
           const cells = row.cells.slice(first, last)
-          let line = ''
-          const lineMapping: typeof mapping = []
           for (let x = 0; x < cells.length; x++) {
             const cell = cells[x]
             if (cell.wide === 2 || cell.wide === 3) continue
             const value = cell.text || ' '
+            const offset = mapped.length + pendingSpaces
+            const spanEnd = offset + value.length
+            // Ghostty emits deferred blanks only when more content follows on the logical line.
+            if (value === ' ') pendingSpaces++
+            else {
+              if (spanEnd > output.length) {
+                mapping.length = 0
+                break scan
+              }
+              mapped += ' '.repeat(pendingSpaces) + value
+              pendingSpaces = 0
+            }
+            if (spanEnd > output.length) continue
             const span = {
-              start: mapped.length + line.length,
-              end: mapped.length + line.length + value.length,
+              start: offset,
+              end: spanEnd,
               from: { x: first + x, y },
               to: { x: Math.min(cols - 1, first + x + Number(cell.wide === 1 || cells[x + 1]?.wide === 2)), y }
             }
-            if (mappingBytes + size(span) < 8192) {
-              lineMapping.push(span)
-              mappingBytes += size(span)
+            const spanBytes = size(span)
+            if (mappingBytes + spanBytes < 8192) {
+              mapping.push(span)
+              mappingBytes += spanBytes
             }
-            line += value
           }
-          line = line.trimEnd()
-          for (const span of lineMapping) {
-            if (span.end <= mapped.length + line.length) mapping.push(span)
-            else mappingBytes -= size(span)
+          if (!row.wrapsToNext || y === lastCell.y) {
+            while (mapping.length && mapping[mapping.length - 1].end > mapped.length) {
+              mappingBytes -= size(mapping.pop())
+            }
+            pendingSpaces = 0
+            if (y < lastCell.y) mapped += '\n'
           }
-          mapped += line
-          if (!row.wrapsToNext && y < (end.x > 0 ? end.y : end.y - 1)) mapped += '\n'
           y++
-          if (mapped.length > output.length + cols) break
+          if (mapped.length > output.length) break scan
         }
-        if (mapped.length > output.length + cols) break
       }
     } finally {
       this.core.scrollToBottom()
@@ -368,14 +420,51 @@ export class TerminalBlockIndex {
     return block?.contentRevision === revision && block.status === 'completed' ? block.command : null
   }
 
-  private format(start: TerminalSourcePoint, end: TerminalSourcePoint, limit: number): string | null {
-    if (end.y < start.y || (end.y === start.y && end.x <= start.x)) return ''
-    const cols = this.core.dimensions().cols
-    return this.core.formatRange(start, end.x > 0 ? { x: end.x - 1, y: end.y } : { x: cols - 1, y: end.y - 1 }, limit)
+  private buildVerification(block: Block, from: TerminalSourcePoint, end: TerminalSourcePoint): VerificationSegment[] {
+    const ranges: { start: TerminalSourcePoint; text: string }[] = []
+    const split = (start: TerminalSourcePoint, stop: TerminalSourcePoint, inclusive: boolean): boolean => {
+      const text = this.format(start, stop, VERIFICATION_LIMIT, inclusive)
+      if (text !== null) {
+        ranges.push({ start, text })
+        return true
+      }
+      const last = this.lastCell(stop, inclusive)
+      if (last.y <= start.y) return false
+      const middle = { x: 0, y: Math.floor((start.y + last.y + 1) / 2) }
+      return split(start, middle, false) && split(middle, stop, inclusive)
+    }
+    if (!split(from, end, block.endInclusive)) return []
+    return ranges.map(({ start, text }, i) => {
+      const anchor = `${block.summary.id}:verify:${i}`
+      this.core.track(anchor, start)
+      return { anchor, fingerprint: hash(text), suffixHashes: ranges.length > 1 ? suffixHashes(text) : [] }
+    })
+  }
+
+  private isCursorEndInclusive(block: Block): boolean {
+    // A pending wrap inherited from the command does not belong to an empty output.
+    return this.core.revision !== block.outputRevision && this.core.cursorPendingWrap()
+  }
+
+  private lastCell(end: TerminalSourcePoint, endInclusive: boolean): TerminalSourcePoint {
+    if (endInclusive) return end
+    return end.x > 0 ? { x: end.x - 1, y: end.y } : { x: this.core.dimensions().cols - 1, y: end.y - 1 }
+  }
+
+  private format(
+    start: TerminalSourcePoint,
+    end: TerminalSourcePoint,
+    limit: number,
+    endInclusive = false
+  ): string | null {
+    const last = this.lastCell(end, endInclusive)
+    if (last.y < start.y || (last.y === start.y && last.x < start.x)) return ''
+    return this.core.formatRange(start, last, limit)
   }
 
   private remove(block: Block): void {
-    for (const suffix of ['prompt', 'output', 'end', 'verify']) this.core.dropAnchor(`${block.summary.id}:${suffix}`)
+    for (const suffix of ['prompt', 'output', 'end']) this.core.dropAnchor(`${block.summary.id}:${suffix}`)
+    for (const segment of block.verification ?? []) this.core.dropAnchor(segment.anchor)
     this.blocks.splice(this.blocks.indexOf(block), 1)
     this.revision++
   }

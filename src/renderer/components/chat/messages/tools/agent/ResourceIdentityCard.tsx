@@ -6,6 +6,7 @@ import { Button, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { resolveChatEntryTopicIdForAssistant } from '@renderer/utils/conversationEntry'
 import { cn } from '@renderer/utils/style'
@@ -44,7 +45,7 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
     swrOptions: { shouldRetryOnError: false }
   })
   const avatarSrc = (result.kind === 'agent' ? agent : assistant)?.avatarSrc
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const navigateToRoute = actions?.navigateToRoute
   const openConversation =
     navigateToRoute && !result.self
@@ -114,9 +115,9 @@ export function ResourceIdentityCard({ result }: { result: ResourceIdentityResul
       {showChanges ? (
         <ul className="space-y-1 rounded-md bg-muted/50 px-2.5 py-2">
           {result.summary.map((line) => (
-            <li key={line} className="truncate text-foreground text-xs leading-4" title={line}>
-              {line}
-            </li>
+            <OverflowTitle title={line} key={line}>
+              <li className="truncate text-foreground text-xs leading-4">{line}</li>
+            </OverflowTitle>
           ))}
         </ul>
       ) : null}

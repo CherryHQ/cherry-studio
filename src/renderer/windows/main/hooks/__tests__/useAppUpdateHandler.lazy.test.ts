@@ -12,7 +12,7 @@ vi.mock('@renderer/components/UpdateDialogPopup', () => {
 })
 
 /**
- * Lazy-boundary probe (S6c): UpdateDialogPopup drags the streamdown/remark
+ * Lazy-boundary probe (S6c): UpdateDialogPopup drags the remark
  * markdown stack (~0.84 MB) along. The update handler runs in main's first
  * paint, so it must only reach the dialog via dynamic import.
  */

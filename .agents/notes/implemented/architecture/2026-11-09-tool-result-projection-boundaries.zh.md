@@ -16,7 +16,7 @@ Status: implemented
 - `useToolResult` 用结果 revision 构造不可变缓存键，但 `ai.tool.get_result` 的请求不包含该 revision。因此，旧缓存键对应的请求可能读到替换后的值。
 - 生产者尚未建立“完成状态即不可变”的契约。Pi 保留 preliminary 结果，现有投影和 hook 回归测试也明确支持同一消息、同一工具调用的结果替换。
 
-本说明细化[运行时契约](../../proposed/architecture/2026-10-17-agent-runtime-contract.md)中的载荷和消费者边界，保留原生执行、归档所有权和有序投影交付。[PR #23873](https://github.com/CherryHQ/cherry-studio/pull/23873) 是同一栈中位于本 Spec 之上的首个存储实现层。其上的实现层建立了下述边界。最终验收仍受 Verification 中证据范围的限制。
+本说明细化[运行时契约](../../implemented/architecture/2026-10-17-agent-runtime-contract.md)中的载荷和消费者边界，保留原生执行、归档所有权和有序投影交付。[PR #23873](https://github.com/CherryHQ/cherry-studio/pull/23873) 是同一栈中位于本 Spec 之上的首个存储实现层。其上的实现层建立了下述边界。最终验收仍受 Verification 中证据范围的限制。
 
 ## Decision
 

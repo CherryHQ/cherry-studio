@@ -321,8 +321,14 @@ export class RootMessageProjection {
     const active = this.activeSourceOwner(event.ref.id)
     if (!active) return []
     const accepted = active.ledger.applyLiveEdit(active.sourceId, event, this.singlePartReader(active.ledger.messageId))
+    // Streaming input never feeds the plan, and syncing it would reread the whole reply on every delta.
     if (
-      accepted.some(({ patch }) => (patch.type === 'part-add' || patch.type === 'part-put') && isToolUIPart(patch.part))
+      accepted.some(
+        ({ patch }) =>
+          (patch.type === 'part-add' || patch.type === 'part-put') &&
+          isToolUIPart(patch.part) &&
+          patch.part.state !== 'input-streaming'
+      )
     ) {
       const planPatch = this.syncReplyTaskPlan(active.ledger.messageId, active.ledger)
       if (planPatch) accepted.push(planPatch)
@@ -424,35 +430,21 @@ export class RootMessageProjection {
     return result
   }
 
-  resolveToolApproval(rawToolCallId: string, approvalId: string, approved: boolean): void {
+  resolveToolApproval(rawToolCallId: string, approvalId: string, approved: boolean, reason?: string): void {
     const toolCallId = asToolCallId(rawToolCallId)
     const activeLedgers = [...this.replies.values()]
       .filter((entry): entry is Extract<ReplyEntry, { kind: 'active' }> => entry.kind === 'active')
       .map((entry) => entry.ledger)
       .reverse()
 
-    const byApprovalId = activeLedgers.find((ledger) => ledger.hasMatchingApproval(toolCallId, approvalId))
-    if (byApprovalId) {
-      byApprovalId.resolveToolApproval(toolCallId, approvalId, approved)
-      return
-    }
-    const byNonTerminal = activeLedgers.find((ledger) => ledger.hasNonTerminalTool(toolCallId))
-    if (byNonTerminal) {
-      byNonTerminal.resolveToolApproval(toolCallId, approvalId, approved)
-      return
-    }
-    const byAny = activeLedgers.find((ledger) => ledger.hasToolCall(toolCallId))
-    if (byAny) {
-      byAny.resolveToolApproval(toolCallId, approvalId, approved)
-      return
-    }
-
-    const decision: ToolApprovalDecision = { id: approvalId, approved }
-    this.deferredApprovals.set(toolCallId, decision)
-    if (activeLedgers.length > 0 && !this.hasArchivedReplies()) {
-      activeLedgers[0].resolveToolApproval(toolCallId, approvalId, approved)
-      this.deferredApprovals.delete(toolCallId)
-    }
+    const decision: ToolApprovalDecision = { id: approvalId, approved, ...(!approved && reason?.trim() && { reason }) }
+    const owner =
+      activeLedgers.find((ledger) => ledger.hasMatchingApproval(toolCallId, approvalId)) ??
+      activeLedgers.find((ledger) => ledger.hasNonTerminalTool(toolCallId)) ??
+      activeLedgers.find((ledger) => ledger.hasToolCall(toolCallId)) ??
+      (this.hasArchivedReplies() ? undefined : activeLedgers[0])
+    if (owner) owner.resolveToolApproval(toolCallId, decision)
+    else this.deferredApprovals.set(toolCallId, decision)
   }
 
   private hasArchivedReplies(): boolean {

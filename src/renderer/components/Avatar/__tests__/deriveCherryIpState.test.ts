@@ -94,4 +94,12 @@ describe('deriveCherryIpStateFromMessage', () => {
     expect(deriveCherryIpStateFromMessage('success', doneText, false, false)).toBe('idle')
     expect(deriveCherryIpStateFromMessage(undefined, doneText, false, false)).toBe('idle')
   })
+
+  it('keeps terminal statuses authoritative over stale active flags', () => {
+    const runningTool = [part({ type: 'tool-bash', state: 'input-available' })]
+    expect(deriveCherryIpStateFromMessage('paused', runningTool, false, true)).toBe('paused')
+    expect(deriveCherryIpStateFromMessage('error', runningTool, false, true)).toBe('error')
+    expect(deriveCherryIpStateFromMessage('success', runningTool, false, true)).toBe('idle')
+    expect(deriveCherryIpStateFromMessage('success', runningTool, true, true)).toBe('success')
+  })
 })

@@ -1,3 +1,4 @@
+import { isEqual } from 'es-toolkit/compat'
 import { createContext, use, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -6,14 +7,18 @@ import { useCache } from '@renderer/data/hooks/useCache'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { TerminalResourceState, TerminalResourceView } from '@shared/types/terminal'
-import type { WorkspaceUsageRecord } from '@shared/types/workspaceUsage'
+import { resolveTerminalShellForLanguage, type TerminalCreateShell } from '@renderer/utils/codeLanguage'
+import { isIdleUserTerminal, type TerminalResourceState, type TerminalResourceView } from '@shared/types/terminal'
 
 import { useRightPanelActions, useRightPanelState } from '../chat/panes/Shell'
 import { newTerminalPresentation, type TerminalPresentation } from './terminalBlockLayout'
 
 type TerminalRef = Pick<TerminalResourceView, 'id' | 'host'>
 type TerminalCloseResult = 'closed' | 'unconfirmed' | 'rejected' | 'cancelled'
+type TerminalList = { resources: TerminalResourceView[]; truncated: boolean }
+
+const withoutProgress = (list?: TerminalList) =>
+  list && { ...list, resources: list.resources.map((item) => ({ ...item, revision: 0, outputCursor: 0 })) }
 
 async function lookup(sessionId: string, id: string, generation: string) {
   const { resources } = await ipcApi.request('terminal.list', { sessionId, selectedId: id })
@@ -27,6 +32,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
   const panel = useRightPanelActions()
   const [tabs, setTabs] = useCache(`agent.resource_tabs.${sessionId || 'unbound'}`)
   const [claimId, setClaimId] = useState<string | null>(null)
+  const [showSeq, setShowSeq] = useState(0)
   const [liveCalls, setLiveCalls] = useState(0)
   const [creating, setCreating] = useState(false)
   const [closingIds, setClosingIds] = useState<string[]>([])
@@ -45,8 +51,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
   const visible = (useRightPanelState().presentationOpen || extraVisible) && active
   const [closeError, setCloseError] = useState<{ ref: TerminalRef; message: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [cleanupTabs, setCleanupTabs] = useState<WorkspaceUsageRecord[]>([])
-  const [selectedCleanupId, setSelectedCleanupId] = useState<string | null>(null)
   const [previousSessionId, setPreviousSessionId] = useState(sessionId)
   const currentSession = useRef(sessionId)
   currentSession.current = sessionId
@@ -67,8 +71,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
     setClosingIds([])
     setCloseError(null)
     setError(null)
-    setCleanupTabs([])
-    setSelectedCleanupId(null)
     observed.current = []
   }
   selectedId.current = tabs.selectedTerminalId
@@ -102,13 +104,14 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         })
       }
     },
-    { refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0, dedupingInterval: 200 }
+    {
+      refreshInterval: visible || liveCalls || closeIntents.length ? 500 : 0,
+      dedupingInterval: 200,
+      // Views report every frame; output progress alone changes nothing this list shows.
+      compare: (first, second) => isEqual(withoutProgress(first), withoutProgress(second))
+    }
   )
-  const cleanup = useSWR('terminal-cleanup-status', () => ipcApi.request('terminal.cleanup.status', {}), {
-    refreshInterval: visible ? 2000 : 0
-  })
   useIpcOn('agent.workspace.cleanup_changed', () => {
-    void cleanup.mutate()
     void mutate()
   })
   const completeList = useRef(false)
@@ -225,9 +228,9 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
               { id, generation, title: `${title ?? t('terminal.title')} ${current.terminals.length + 1}` }
             ]
       }))
-      setSelectedCleanupId(null)
       void mutate()
       if (options?.openPanel !== false) {
+        setShowSeq((seq) => seq + 1)
         panel.requestOpen('terminal', { userInitiated: true })
       }
     },
@@ -250,7 +253,23 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         const resource = await resolveResource()
         if (!resource || currentSession.current !== sessionId) return 'rejected'
         const ref = { id: resource.id, host: resource.host }
-        if (resource.cleanup !== 'confirmed') {
+        const stop = (target: TerminalResourceState, onlyIfIdle: boolean) => {
+          setClosingIds((current) => [...current, id])
+          return ipcApi.request('terminal.stop', {
+            ref,
+            operationId: crypto.randomUUID(),
+            controlRevision: target.controlRevision,
+            cancelRevision: target.cancelRevision,
+            onlyIfIdle
+          })
+        }
+        let receipt = isIdleUserTerminal(resource) ? await stop(resource, true) : undefined
+        if (receipt?.kind === 'rejected' && receipt.reason === 'busy') {
+          if (currentSession.current !== sessionId) return 'rejected'
+          setClosingIds((current) => current.filter((item) => item !== id))
+          receipt = undefined
+        }
+        if (resource.cleanup !== 'confirmed' && !receipt) {
           const confirmed = await popup.confirm({
             title: t('terminal.close'),
             content: t('terminal.close_confirm'),
@@ -260,17 +279,11 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
           })
           if (!confirmed) return 'cancelled'
           if (currentSession.current !== sessionId) return 'rejected'
+          const latest = await resolveResource()
+          if (!latest || currentSession.current !== sessionId) return 'rejected'
+          if (latest.cleanup !== 'confirmed') receipt = await stop(latest, false)
         }
-        const latest = resource.cleanup === 'confirmed' ? resource : await resolveResource()
-        if (!latest || currentSession.current !== sessionId) return 'rejected'
-        setClosingIds((current) => [...current, id])
-        if (latest.cleanup !== 'confirmed') {
-          const receipt = await ipcApi.request('terminal.stop', {
-            ref,
-            operationId: crypto.randomUUID(),
-            controlRevision: latest.controlRevision,
-            cancelRevision: latest.cancelRevision
-          })
+        if (receipt) {
           if (receipt.kind !== 'resource')
             throw new Error(
               t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
@@ -289,7 +302,6 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
             )
             if (currentSession.current !== sessionId) return 'unconfirmed'
             update(receipt.resource)
-            setCloseError({ ref, message: t('terminal.cleanup.protected') })
             return 'unconfirmed'
           }
         }
@@ -311,15 +323,25 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
     closes.current.set(key, work)
     return work
   }
-  const create = async (options?: { openPanel?: boolean }): Promise<string | undefined> => {
+  const createResource = async (options?: {
+    openPanel?: boolean
+    shell?: TerminalCreateShell
+  }): Promise<TerminalResourceState | undefined> => {
     if (creating) return undefined
     setCreating(true)
     try {
       const receipt = await ipcApi.request('terminal.create', {
         sessionId,
-        shell: 'default',
+        shell: options?.shell ?? 'default',
         operationId: crypto.randomUUID()
       })
+      if (receipt.kind === 'rejected' && receipt.reason === 'admission_unavailable') {
+        if (currentSession.current === sessionId) {
+          setError(null)
+          toast.error(t('terminal.error.start_unavailable'))
+        }
+        return undefined
+      }
       if (receipt.kind !== 'resource')
         throw new Error(
           t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' })
@@ -331,7 +353,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
         show(receipt.resource.id, receipt.resource.shell, receipt.resource.host.generation, options)
       }
       if (currentSession.current === sessionId) setError(null)
-      return receipt.resource.id
+      return receipt.resource
     } catch (cause) {
       if (currentSession.current === sessionId) {
         setError(String(cause))
@@ -340,6 +362,93 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
       return undefined
     } finally {
       if (currentSession.current === sessionId) setCreating(false)
+    }
+  }
+  const create = async (options?: { openPanel?: boolean; shell?: TerminalCreateShell }): Promise<string | undefined> =>
+    (await createResource(options))?.id
+  const canRunCommand = Boolean(sessionId && panel.canOpen('terminal'))
+  const runCommand = async (command: string, options?: { language?: string }): Promise<boolean> => {
+    if (!canRunCommand) return false
+    const normalized = command.replace(/\r\n/g, '\n').trim()
+    if (!normalized) return false
+    if (normalized.includes('\0') || new TextEncoder().encode(normalized).byteLength > 32 * 1024) {
+      toast.error(t('terminal.error.rejected', { reason: 'unsupported' }))
+      return false
+    }
+    const { createShell, compatibleShells } = resolveTerminalShellForLanguage(options?.language ?? '')
+    const closingSet = new Set(closingIds)
+    const isReusable = (item: TerminalResourceView) =>
+      item.host.conversationId === sessionId &&
+      !tabs.hiddenTerminalIds.includes(item.id) &&
+      !closingSet.has(item.id) &&
+      !tabs.closeIntents.some((ref) => ref.id === item.id && ref.host.generation === item.host.generation) &&
+      compatibleShells.includes(item.shell) &&
+      isIdleUserTerminal(item)
+
+    const resourceById = new Map<string, TerminalResourceView>(observed.current.map((item) => [item.id, item]))
+    let reusable: TerminalResourceView | undefined
+    if (tabs.selectedTerminalId) {
+      const selected = resourceById.get(tabs.selectedTerminalId)
+      if (selected && isReusable(selected)) reusable = selected
+    }
+    if (!reusable) {
+      for (let i = tabs.terminals.length - 1; i >= 0; i--) {
+        const item = resourceById.get(tabs.terminals[i].id)
+        if (item && isReusable(item)) {
+          reusable = item
+          break
+        }
+      }
+    }
+    if (!reusable) {
+      reusable = [...observed.current].reverse().find(isReusable)
+    }
+
+    const executeOn = (target: TerminalResourceState, waitForPromptMs: number) =>
+      ipcApi.request('terminal.run_command', {
+        ref: { host: target.host, id: target.id },
+        command: normalized,
+        operationId: crypto.randomUUID(),
+        waitForPromptMs
+      })
+
+    try {
+      if (reusable) {
+        show(reusable.id, reusable.shell, reusable.host.generation)
+        const receipt = await executeOn(reusable, 0)
+        if (currentSession.current !== sessionId) return false
+        if (receipt.kind === 'resource') {
+          update(receipt.resource)
+          setError(null)
+          return true
+        }
+        if (
+          receipt.kind === 'rejected' &&
+          (receipt.reason === 'unsupported' ||
+            receipt.reason === 'capacity_exceeded' ||
+            receipt.reason === 'admission_unavailable')
+        ) {
+          toast.error(t('terminal.error.rejected', { reason: receipt.reason }))
+          return false
+        }
+      }
+
+      const created = await createResource({ shell: createShell })
+      if (!created || currentSession.current !== sessionId) return false
+      const receipt = await executeOn(created, 15_000)
+      if (currentSession.current !== sessionId) return false
+      if (receipt.kind === 'resource') {
+        update(receipt.resource)
+        setError(null)
+        return true
+      }
+      toast.error(t('terminal.error.rejected', { reason: receipt.kind === 'rejected' ? receipt.reason : 'unknown' }))
+      return false
+    } catch (cause) {
+      if (currentSession.current === sessionId) {
+        toast.error(cause instanceof Error ? cause.message : String(cause))
+      }
+      return false
     }
   }
   const promote = async (resource: TerminalResourceState) => {
@@ -362,25 +471,20 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
       }
     }
   }
-  const openCleanup = (record: WorkspaceUsageRecord, options?: { openPanel?: boolean }) => {
-    setCleanupTabs((current) => (current.some((item) => item.id === record.id) ? current : [...current, record]))
-    setSelectedCleanupId(record.id)
-    if (options?.openPanel !== false) {
-      panel.requestOpen('terminal', { userInitiated: true })
-    }
-  }
   return {
     sessionId,
     observeCall,
-    cleanupWarning: (cleanup.data?.count ?? 0) > 0 || resources.some((item) => item.cleanup === 'unconfirmed'),
     visible,
     presentation,
     resources,
     tabs,
     setTabs,
     show,
+    showSeq,
     close,
     create,
+    canRunCommand,
+    runCommand,
     creating,
     closingIds,
     promote,
@@ -388,15 +492,7 @@ function useTerminalResourcesState(sessionId: string, active: boolean, extraVisi
     claimId,
     clearClaim: () => setClaimId(null),
     error: error ?? closeError?.message ?? (loadError ? String(loadError) : null),
-    truncated: data?.truncated ?? false,
-    cleanup,
-    cleanupTabs,
-    selectedCleanupId,
-    openCleanup,
-    closeCleanup: (id: string) => {
-      setCleanupTabs((current) => current.filter((item) => item.id !== id))
-      setSelectedCleanupId((current) => (current === id ? null : current))
-    }
+    truncated: data?.truncated ?? false
   }
 }
 

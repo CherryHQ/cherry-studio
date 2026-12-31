@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea, Textarea } from '@cherrystudio/ui'
+import { AgentAvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ipcApi } from '@renderer/ipc'
 import { terminalInputTarget } from '@shared/types/terminal'
 
@@ -17,7 +18,7 @@ const textKey = (text: string) => ({
   event: { key: 0, mods: 0, consumedMods: 0, composing: false, unshiftedCodepoint: 0, text, repeat: false }
 })
 export function TerminalCanvas(props: TerminalViewProps) {
-  const { resource, renderHeader, renderHeaderMenu, onClose, closing = false } = props
+  const { renderHeader, renderHeaderMenu } = props
   const { t } = useTranslation()
   const {
     root,
@@ -52,6 +53,9 @@ export function TerminalCanvas(props: TerminalViewProps) {
     inputValue,
     focused,
     canInput,
+    controlled,
+    agentConnected,
+    controlPending,
     menuActions,
     contextMenuActions,
     contextScope,
@@ -88,6 +92,9 @@ export function TerminalCanvas(props: TerminalViewProps) {
     setError
   } = useTerminalView(props)
   const blockClick = useRef<{ pointerId: number; x: number; y: number } | null>(null)
+  const agentControlling =
+    acceptsActions() && props.resource.control.kind === 'agent' && props.resource.process.kind === 'running'
+  const showControlBar = acceptsActions() && (agentControlling || (controlled && agentConnected))
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {renderHeaderMenu
@@ -96,14 +103,6 @@ export function TerminalCanvas(props: TerminalViewProps) {
             onCloseAutoFocus: restoreInputFocus
           })
         : renderHeader?.(<TerminalDropdownMenu actions={menuActions} onCloseAutoFocus={restoreInputFocus} />)}
-      {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (
-        <div role="alert" className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-warning">
-          <span className="flex-1">{t('terminal.cleanup.protected')}</span>
-          <Button size="sm" variant="outline" disabled={closing} onClick={onClose}>
-            {t('terminal.retry_close')}
-          </Button>
-        </div>
-      )}
       {(error || viewError) && (
         <div role="alert" className="px-3 py-2 text-xs text-destructive">
           {error || viewError}
@@ -412,6 +411,38 @@ export function TerminalCanvas(props: TerminalViewProps) {
           </div>
         </ScrollArea>
       </TerminalContextMenu>
+      {showControlBar && (
+        <div
+          data-testid="terminal-control-bar"
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-border border-t-[0.5px] bg-card px-3 py-1.5 text-xs text-muted-foreground">
+          <AgentAvatarGlyph avatar={props.agentAvatar} size={14} />
+          <span className="min-w-0 flex-1 truncate">
+            {controlled ? t('terminal.user_control') : t('terminal.agent_active')}
+          </span>
+          {controlled ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              disabled={controlPending}
+              onClick={() => void send({ kind: 'return-control' })}>
+              {t('terminal.return_control')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              disabled={controlPending || props.takeControlOnAttach}
+              onClick={() => void send({ kind: 'take-control' })}>
+              {t('terminal.handover_to_human')}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

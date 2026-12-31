@@ -127,6 +127,7 @@ export type TerminalCommand =
       cancelRevision: number
       controlRevision: number
       reason: TerminalStopReason
+      onlyIfIdle?: boolean
     }
   | { kind: 'control'; id: TerminalResourceId; actor: TerminalActor; controlRevision: number; target: TerminalControl }
   | {

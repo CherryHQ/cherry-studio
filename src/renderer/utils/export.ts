@@ -8,6 +8,11 @@ import type { ComposerMessageToken } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { tryFileUrlToPath } from '@shared/utils/file'
 
+// A period inside "Node.js" or "3.12", or after a leading list number, does not end the sentence.
+const TITLE_PERIOD_REGEX = /(?<!^\d+(?:\.\d+)*)(?:(?<![A-Za-z0-9])\.|\.(?![A-Za-z0-9]))/
+// A comma inside "1,500" is a digit separator.
+const TITLE_COMMA_REGEX = /(?<!\d),|,(?!\d)/
+
 /**
  * 从消息内容中提取标题，限制长度并处理换行和标点符号。用于导出功能。
  * @param {string} str 输入字符串
@@ -21,10 +26,10 @@ export function getTitleFromString(str: string, length: number = 80): string {
     title = title.split('。')[0]
   } else if (title.includes('，')) {
     title = title.split('，')[0]
-  } else if (title.includes('.')) {
-    title = title.split('.')[0]
-  } else if (title.includes(',')) {
-    title = title.split(',')[0]
+  } else if (TITLE_PERIOD_REGEX.test(title)) {
+    title = title.split(TITLE_PERIOD_REGEX)[0]
+  } else if (TITLE_COMMA_REGEX.test(title)) {
+    title = title.split(TITLE_COMMA_REGEX)[0]
   }
 
   if (title.length > length) {
@@ -216,6 +221,13 @@ function createPastedTextTokenTextResolver(
   }
 }
 
+/**
+ * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
+ * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
+ */
+const citedTextToPlainText = (content: string): string =>
+  markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
+
 const formatMessageAsPlainText = (
   message: ExportableMessage,
   getTokenText?: (token: ComposerMessageToken, index: number) => string
@@ -223,7 +235,7 @@ const formatMessageAsPlainText = (
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
+  const plainTextContent = citedTextToPlainText(copyableTextContent(message, getTokenText)).trim()
   return `${roleText}\n${plainTextContent}`
 }
 
@@ -246,7 +258,7 @@ const copyableTextContent = (
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
+  return citedTextToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {

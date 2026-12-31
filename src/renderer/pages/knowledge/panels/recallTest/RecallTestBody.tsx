@@ -1,7 +1,7 @@
 import { Clock, LoaderCircle, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { EmptyState } from '@cherrystudio/ui'
+import { Alert, EmptyState } from '@cherrystudio/ui'
 
 import RecallResultCard from './RecallResultCard'
 import { useRecallResult } from './RecallTestProvider'
@@ -79,8 +79,9 @@ const RecallSearchingState = () => {
 }
 
 const RecallTestBody = () => {
+  const { t } = useTranslation()
   const {
-    state: { isSearching, hasSearched }
+    state: { isSearching, searchOutcome }
   } = useRecallResult()
 
   if (isSearching) {
@@ -91,7 +92,11 @@ const RecallTestBody = () => {
     )
   }
 
-  if (hasSearched) {
+  if (searchOutcome === 'failure') {
+    return <Alert className="mx-auto max-w-3xl" type="error" showIcon message={t('knowledge.recall.search_failed')} />
+  }
+
+  if (searchOutcome === 'success') {
     return <RecallResults />
   }
 

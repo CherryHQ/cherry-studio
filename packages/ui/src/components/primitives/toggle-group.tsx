@@ -1,5 +1,5 @@
-import * as ToggleGroupPrimitive from '@radix-ui/react-toggle-group'
 import { cva, type VariantProps } from 'class-variance-authority'
+import * as ToggleGroupPrimitive from 'radix-ui/toggle-group'
 import * as React from 'react'
 
 import { cn } from '@cherrystudio/ui/lib/utils'

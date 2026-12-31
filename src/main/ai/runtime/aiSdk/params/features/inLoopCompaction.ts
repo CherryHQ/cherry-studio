@@ -47,10 +47,12 @@ import { omitCompactedAnthropicThinking, usesAnthropicMessagesSdk } from '@main/
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { estimateModelMessagesSync } from '@main/ai/tokens/footprint'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { compactionFailureReason } from '@main/ai/utils/compactionFailureReason'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAbortError } from '@main/utils/error'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { compactionAnchorChunkId } from '@shared/ai/compaction'
+import { isDeepSeekModel } from '@shared/utils/model'
 
 import type { RequestFeature } from '../feature'
 import { createOverflowRecoveryMiddleware } from './contextOverflowRecovery'
@@ -199,7 +201,9 @@ export const inLoopCompactionFeature: RequestFeature = {
           foldedCount: Math.max(0, history.length - compacted.length)
         })
         const replay = toAISDK(compacted)
-        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) ? omitCompactedAnthropicThinking(replay) : replay
+        return usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)
+          ? omitCompactedAnthropicThinking(replay)
+          : replay
       } catch (error) {
         if (!(signal ?? scope.signal)?.aborted) {
           logger.warn('overflow recovery compaction failed', {
@@ -334,14 +338,11 @@ export const inLoopCompactionFeature: RequestFeature = {
           // A user abort is different: that IS the turn ending, so it propagates.
           if (isAbortError(error)) throw error
           compactionDisabled = true
-          logger.warn('in-loop compaction failed; continuing without it for this request', {
-            error: error instanceof Error ? error.message : String(error)
-          })
-          // Clear the spinner: the turn continues (un-compacted), so leaving a
-          // permanent "compacting…" on screen would misreport the state. Nothing was
-          // folded, so this settles as `skipped` rather than claiming a compaction.
+          const reason = compactionFailureReason(error)
+          logger.warn('in-loop compaction failed; continuing without it for this request', { reason })
           scope.compactionSink?.(anchorId, {
-            status: 'skipped',
+            status: 'failed',
+            reason,
             phase: 'in-loop',
             startedAt,
             completedAt: new Date().toISOString()
@@ -362,7 +363,7 @@ export const inLoopCompactionFeature: RequestFeature = {
           })
           return foldCache ? { messages: candidate } : undefined
         }
-        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope)) {
+        if (usesAnthropicMessagesSdk(scope.aiSdkProviderId, scope) && !isDeepSeekModel(scope.model, scope.provider)) {
           compacted = omitCompactedAnthropicThinking(compacted)
         }
         const completedAt = new Date().toISOString()

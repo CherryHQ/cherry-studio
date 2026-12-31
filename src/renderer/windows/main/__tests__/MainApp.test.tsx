@@ -35,8 +35,8 @@ vi.mock('@renderer/components/layout/TabsProvider', () => ({
   }
 }))
 
-vi.mock('../AppShell', () => ({
-  AppShell: () => <div data-testid="app-shell">app-shell</div>
+vi.mock('../MainWindowShell', () => ({
+  MainWindowShell: () => <div data-testid="main-window-shell">main-window-shell</div>
 }))
 
 vi.mock('@renderer/hooks/useWindowRuntime', () => ({ useWindowRuntime: () => {} }))
@@ -94,11 +94,16 @@ describe('MainWindowContent', () => {
       const view = render(<MainWindowContent />)
 
       expect(screen.getByTestId('tabs-provider')).toBeInTheDocument()
-      expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+      expect(screen.getByTestId('main-window-shell')).toBeInTheDocument()
       expect(screen.queryByTestId('onboarding-page')).not.toBeInTheDocument()
       expect(screen.getByTestId('privacy-policy-gate')).toBeInTheDocument()
       expect(screen.getByTestId('onboarding-guide-host')).toBeInTheDocument()
-      expect(onboardingGuideHostMock.lastGuides).toEqual([expect.objectContaining({ id: 'extensions-nav' })])
+      expect(onboardingGuideHostMock.lastGuides).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'extensions-nav' }),
+          expect.objectContaining({ id: 'agent-project-overview' })
+        ])
+      )
       expect(onboardingModule.evaluations).toBe(0)
       view.unmount()
     }
@@ -116,7 +121,7 @@ describe('MainWindowContent', () => {
     expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
     await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
     expect(onboardingModule.evaluations).toBe(1)
-    expect(screen.queryByTestId('app-shell')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('main-window-shell')).not.toBeInTheDocument()
     expect(screen.queryByTestId('privacy-policy-gate')).not.toBeInTheDocument()
     expect(screen.queryByTestId('onboarding-guide-host')).not.toBeInTheDocument()
     expect(document.getElementById('spinner')).toBeNull()
@@ -126,7 +131,7 @@ describe('MainWindowContent', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.onboarding.provider_setup.status', 'completed')
     render(<MainWindowContent />)
 
-    expect(screen.getByTestId('app-shell')).toBeInTheDocument()
+    expect(screen.getByTestId('main-window-shell')).toBeInTheDocument()
     expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'mounted')
     await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('window.main.report_startup_state', 'painted'))
   })

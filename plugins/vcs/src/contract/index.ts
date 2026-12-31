@@ -1,8 +1,20 @@
 import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
+import { versionControlEvents } from './events'
+
+export {
+  type CloneProgressStream,
+  type CloneProgressUpdate,
+  createCloneProgressStream,
+  parseCloneProgressPercent,
+  sanitizeCloneLogLine
+} from './cloneProgress'
+
 export interface VcsRemoteInfo {
   readonly name: string
   readonly url: string
+  /** Unexpanded repository-local `remote.<name>.url` when it differs from `url` (e.g. under `insteadOf`). */
+  readonly configuredUrl?: string
 }
 
 export interface VcsRepository {
@@ -76,6 +88,8 @@ export interface VcsChangedFile {
   readonly additions: number
   readonly deletions: number
   readonly binary: boolean
+  /** Content-sensitive revision digest for caching and reviewed invalidation. */
+  readonly contentDigest?: string
 }
 
 export interface VcsFileDiff {
@@ -137,6 +151,11 @@ export interface VcsListCommitsInput {
 export interface VcsFileDiffOptions extends CallOptions {
   /** When true, lift the default patch truncation budget up to the provider's hard safety cap. */
   readonly full?: boolean
+  /** Optional summary hint allowing path-scoped diff lookup without a full-repo status scan. */
+  readonly hint?: {
+    readonly kind?: VcsFileChangeKind
+    readonly previousPath?: string | null
+  }
 }
 
 export interface VcsCommitInput {
@@ -255,6 +274,8 @@ export interface VcsProvider {
   listCommits(cwd: string, input?: VcsListCommitsInput, opts?: CallOptions): Promise<readonly VcsCommit[]>
   getDiffSummary(cwd: string, scope: VcsDiffScope, opts?: CallOptions): Promise<readonly VcsChangedFile[]>
   getFileDiff(cwd: string, scope: VcsDiffScope, filePath: string, opts?: VcsFileDiffOptions): Promise<VcsFileDiff>
+  /** Returns the subset of repository-relative `paths` ignored by Git ignore rules. */
+  checkIgnored?(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<readonly string[]>
   /** Stages `paths`; an empty list stages every change in the working tree. */
   stage(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<void>
   unstage(cwd: string, paths: readonly string[], opts?: CallOptions): Promise<void>
@@ -281,10 +302,10 @@ export interface VcsProvider {
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 
 // The Git implementation owns its provisioner identity and branch collision policy.
-export const gitProviderId = 'builtin.vcs'
+export const gitProviderId = 'cherry.git'
 export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
   gitProviderId,
-  'vcs.targetBranch.changed',
+  versionControlEvents.target,
   { visibility: 'public' }
 )
 export const VCS_TARGET_BRANCH_CHANGED_EVENT = vcsTargetBranchChangedEvent.event

@@ -55,6 +55,7 @@ export class SubWindowService extends BaseService {
   protected async onInit() {
     this.registerIpcHandlers()
     this.registerZoomTracking()
+    this.registerBackgroundThrottling()
     if (isWin || isLinux) {
       // Registry gives Windows and Linux sub-windows WCO; covers pre-warmed standbys like registerZoomTracking.
       this.registerDisposable(
@@ -87,6 +88,19 @@ export class SubWindowService extends BaseService {
         if (isLinux) {
           window.on('resize', reapplyZoom)
         }
+      })
+    )
+  }
+
+  private registerBackgroundThrottling() {
+    const wm = application.get('WindowManager')
+    this.registerDisposable(
+      wm.onWindowCreatedByType(WindowType.SubWindow, ({ window }) => {
+        window.once('ready-to-show', () => {
+          if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+            window.webContents.setBackgroundThrottling(true)
+          }
+        })
       })
     )
   }

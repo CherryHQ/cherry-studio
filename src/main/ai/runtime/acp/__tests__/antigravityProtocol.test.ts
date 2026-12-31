@@ -218,6 +218,30 @@ describe('antigravityProtocol', () => {
     expect(bounded?.options[0].label.endsWith('...')).toBe(true)
   })
 
+  it('bounds long question text and option labels without cutting a surrogate pair', () => {
+    const split = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_split',
+        rawInput: { prompt: `${'q'.repeat(7_996)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-split', name: `${'l'.repeat(508)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(split?.text).toBe(`${'q'.repeat(7_996)}...`)
+    expect(split?.options[0].label).toBe(`${'l'.repeat(508)}...`)
+
+    const intact = permissionQuestion({
+      sessionId: 'session',
+      toolCall: {
+        toolCallId: 'interaction_emoji_intact',
+        rawInput: { prompt: `${'q'.repeat(7_995)}😀tail` }
+      },
+      options: [{ optionId: 'emoji-opt-intact', name: `${'l'.repeat(507)}😀tail`, kind: 'allow_once' }]
+    })
+    expect(intact?.text).toBe(`${'q'.repeat(7_995)}😀...`)
+    expect(intact?.options[0].label).toBe(`${'l'.repeat(507)}😀...`)
+  })
+
   it('assigns structured i18n labels for Yes allow once, Reject once, Cancel, and Never allow ACP options', () => {
     const mapped = mapAcpPermissionOptions([
       { optionId: 'yes-once', name: 'Yes, allow once', kind: 'allow_once' },
@@ -513,6 +537,68 @@ describe('antigravityProtocol', () => {
     bridge.close()
   })
 
+  it('truncates synthetic subagent descriptions without cutting a surrogate pair', () => {
+    const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const splitChildId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const intactChildId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const notifications: AcpSessionNotification[] = []
+    let parentLines: ((lines: readonly string[]) => void) | undefined
+    const watchTranscript = (sessionId: string, onLines: (lines: readonly string[]) => void) => {
+      if (sessionId === rootId) parentLines = onLines
+      return () => {}
+    }
+    const bridge = new AntigravitySubagentBridge(
+      rootId,
+      (notification) => notifications.push(notification),
+      watchTranscript
+    )
+
+    const splitPrompt = `${'a'.repeat(158)}😀tail`
+    const intactPrompt = `${'a'.repeat(157)}😀tail`
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-split',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: splitPrompt, Role: 'Split' }
+    })
+    bridge.observeUpdate({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'tc-intact',
+      title: 'Run invoke_subagent',
+      name: 'invoke_subagent',
+      rawInput: { Prompt: intactPrompt, Role: 'Intact' }
+    })
+    parentLines?.([
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: splitChildId })}`
+      }),
+      JSON.stringify({
+        type: 'GENERIC',
+        content: `Created the following subagent:\n${JSON.stringify({ conversationId: intactChildId })}`
+      })
+    ])
+
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: splitChildId,
+        description: `${'a'.repeat(158)}…`
+      })
+    })
+    expect(notifications).toContainEqual({
+      sessionId: rootId,
+      update: expect.objectContaining({
+        sessionUpdate: 'subagent_update',
+        sessionId: intactChildId,
+        description: `${'a'.repeat(157)}😀…`
+      })
+    })
+    bridge.close()
+  })
+
   it('closes synthetic post-settle continuation immediately when fresh transcript SYSTEM_MESSAGE + DONE arrives', async () => {
     const rootId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
     const stdin = new PassThrough()
@@ -794,6 +880,84 @@ describe('antigravityProtocol', () => {
       })
       notify({ sessionUpdate: 'tool_call_update', toolCallId: 'mt-kill', status: 'completed' })
       await vi.waitFor(() => expect(taskSnapshots.at(-1)).toEqual([]))
+
+      // Canceled tasks, server-restart notices, empty manage_task(list) output, and DONE tool output quoting the banner.
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Created At: 2026-12-24T16:37:16+08:00\nTool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-4\nTask Description: git log -S pendingSteerIds'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([
+        {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-4',
+          type: 'local_bash',
+          description: 'git log -S pendingSteerIds'
+        }
+      ])
+
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          status: 'DONE',
+          content:
+            '[Message] timestamp=2026-12-24T08:37:34Z sender=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-4 priority=MESSAGE_PRIORITY_LOW content=Task id "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-4" was canceled with result:\nTool execution was canceled'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
+
+      // Server restart clears all remaining background tasks.
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Created At: 2026-12-24T16:40:00+08:00\nTool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-5\nTask Description: pnpm dev'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toHaveLength(1)
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'SYSTEM_MESSAGE',
+          status: 'DONE',
+          content:
+            '[Message] timestamp=2026-12-24T08:49:23Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart.'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
+
+      // Completed tool output (e.g. read_file / rg) mentioning the literal background-task banner must not register a ghost task.
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'DONE',
+          content:
+            'Created At: 2026-12-24T17:17:39+08:00\nCompleted At: 2026-12-24T17:17:39+08:00\nShowing lines 105-310 of 441\nconst idMatch = /Tool is running as a background task with task id:\\s*([^\\s\\r\\n]+)/.exec(content)'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
+
+      // manage_task(list) reporting no running tasks clears any stale entries.
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'RUNNING',
+          content:
+            'Created At: 2026-12-24T17:00:00+08:00\nTool is running as a background task with task id: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/task-6\nTask Description: stale task'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toHaveLength(1)
+      pushTranscriptLines?.([
+        JSON.stringify({
+          type: 'GENERIC',
+          status: 'DONE',
+          content:
+            'Created At: 2026-12-24T17:15:23+08:00\nCompleted At: 2026-12-24T17:15:25+08:00\nNo background tasks are currently running.'
+        })
+      ])
+      expect(taskSnapshots.at(-1)).toEqual([])
 
       emit({ id: prompts[0], result: { stopReason: 'end_turn' } })
       await p1

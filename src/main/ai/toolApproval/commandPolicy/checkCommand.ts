@@ -4,12 +4,17 @@ import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 import type { CommandDialect } from './commandParser'
 import { commandRuleLabel, type CommandPolicyDecision, evaluateCommandPolicy } from './policyEvaluator'
+import { isReadOnlyCommand } from './readOnlyCommand'
 
 export interface CommandCheckInput {
   command: string
   dialect: CommandDialect
-  /** The invocation's working directory, shown on the approval card. */
+  /** The directory the shell starts in, shown on the approval card. */
   cwd?: string
+  /** The session workspace that moves and overwrites may stay in; defaults to `cwd`. */
+  workspacePath?: string
+  /** The Agent's own data directory, whose files it may overwrite. */
+  agentDataPath?: string
   builtinRole?: string
   permissionMode: AgentPermissionMode | undefined
 }
@@ -32,15 +37,30 @@ const MAX_CACHED_DECISIONS = 128
 const decisions = new Map<string, Promise<CommandPolicyDecision>>()
 
 /** Runtimes check one call several times (hook, permission callback, re-check after approval). */
-function evaluate({ command, dialect, builtinRole }: CommandCheckInput): Promise<CommandPolicyDecision> {
-  const key = JSON.stringify([command, dialect, builtinRole ?? null])
+function evaluate(input: CommandCheckInput): Promise<CommandPolicyDecision> {
+  const { command, dialect, builtinRole, cwd, workspacePath, agentDataPath } = input
+  const key = JSON.stringify([
+    ...[command, dialect, builtinRole ?? null],
+    ...[cwd ?? null, workspacePath ?? null, agentDataPath ?? null]
+  ])
   const cached = decisions.get(key)
   if (cached) return cached
-  const pending = evaluateCommandPolicy({ command, dialect, builtinRole }).then((decision) => {
-    // A configuration failure has no rule hit; let the next call retry loading the parser.
-    if (decision.effect === 'deny' && decision.hits.length === 0) decisions.delete(key)
-    return decision
-  })
+  const pending = evaluateCommandPolicy({ command, dialect, builtinRole, cwd, workspacePath, agentDataPath }).then(
+    async (decision) => {
+      // A configuration failure has no rule hit; let the next call retry loading the parser.
+      // A move or overwrite is checked again each time, because a path may since lead elsewhere.
+      if (decision.dependsOnFiles || (decision.effect === 'deny' && decision.hits.length === 0)) decisions.delete(key)
+      if (
+        decision.effect === 'ask' &&
+        decision.hits.length === 1 &&
+        decision.hits[0].ruleId === 'home-path' &&
+        (await isReadOnlyCommand(command, dialect))
+      ) {
+        return { effect: 'allow' as const, revision: decision.revision, hits: [] }
+      }
+      return decision
+    }
+  )
   decisions.set(key, pending)
   if (decisions.size > MAX_CACHED_DECISIONS) decisions.delete(decisions.keys().next().value!)
   return pending

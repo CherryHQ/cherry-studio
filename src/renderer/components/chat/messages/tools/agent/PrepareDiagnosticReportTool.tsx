@@ -8,7 +8,7 @@ import type { PrepareDiagnosticReportResult } from '../model/prepareDiagnosticRe
 
 export function PrepareDiagnosticReportTool({ result }: { readonly result: PrepareDiagnosticReportResult }) {
   const { t } = useTranslation()
-  const openReport = useOptionalMessageListActions()?.openDiagnosticReport
+  const openReport = useOptionalMessageListActions('tool')?.openDiagnosticReport
 
   return (
     <div className="my-1 flex min-h-12 max-w-full items-center gap-3 rounded-lg border border-border bg-background px-3 py-2">

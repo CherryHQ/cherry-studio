@@ -597,7 +597,6 @@ describe('SkillService', () => {
         name: 'Scoped One',
         folderName: 'scoped-plugin--one',
         source: 'plugin',
-        sourcePluginId: 'scoped-plugin',
         contentHash: 'hash'
       })
       dbh.db.transaction((tx) => {
@@ -671,11 +670,17 @@ describe('SkillService', () => {
           name: 'two',
           folderName: 'two',
           source: 'plugin',
-          sourcePluginId: 'disabled',
           contentHash: 'two',
           isEnabled: true
         }
       ])
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'disabled',
+        kind: 'skill',
+        componentKey: 'two',
+        targetId: SKILL_ID_2,
+        relativePath: null
+      })
 
       const counts: number[] = []
       const prepare = dbh.sqlite.prepare.bind(dbh.sqlite)
@@ -1136,14 +1141,21 @@ describe('SkillService', () => {
 
     it('marks plugin-imported system skills as registered when canonical path matches sourceUrl', async () => {
       const canonicalPath = await fs.promises.realpath(sourceSkillDir)
+      seedPluginInstallation('skill-system-large-skill')
       const registeredRow = agentGlobalSkillService.insert({
         name: 'Large Skill',
         folderName: 'skill-system-large-skill',
         source: 'plugin',
-        sourcePluginId: 'skill-system-large-skill',
         sourceUrl: new URL(`file://${canonicalPath}`).href,
         namespace: 'codex',
         contentHash: 'hash'
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'skill-system-large-skill',
+        kind: 'skill',
+        componentKey: 'skill-system-large-skill',
+        targetId: registeredRow.id,
+        relativePath: null
       })
 
       const result = await skillService.discoverSystem()
@@ -1209,8 +1221,15 @@ describe('SkillService', () => {
           pluginInstallationService.setInstallStateTx(dbh.db, 'disabled', 'installed-disabled')
           await dbh.db
             .update(agentGlobalSkillTable)
-            .set({ source: 'plugin', sourcePluginId: 'disabled' })
+            .set({ source: 'plugin' })
             .where(eq(agentGlobalSkillTable.id, SKILL_ID_1))
+          pluginComponentService.upsertTx(dbh.db, {
+            pluginId: 'disabled',
+            kind: 'skill',
+            componentKey: 'one',
+            targetId: SKILL_ID_1,
+            relativePath: null
+          })
         }
 
         const result = skillService.toggle({ agentId: AGENT_ID, skillId: SKILL_ID_1, isEnabled: true })
@@ -1255,15 +1274,22 @@ describe('SkillService', () => {
     it('rejects direct uninstall of plugin-managed skills', async () => {
       const skillService = new SkillService()
       const pluginSkillId = 'plugin-owned-skill'
+      seedPluginInstallation('acme-tools')
       await dbh.db.insert(agentGlobalSkillTable).values({
         id: pluginSkillId,
         name: 'plugin-skill',
         description: 'Owned by plugin',
         folderName: 'plugin-acme-tools-plugin-skill',
         source: 'plugin',
-        sourcePluginId: 'acme-tools',
         contentHash: 'hash',
         isEnabled: true
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'acme-tools',
+        kind: 'skill',
+        componentKey: 'plugin-acme-tools-plugin-skill',
+        targetId: pluginSkillId,
+        relativePath: null
       })
       const uninstallSpy = vi.spyOn(skillService['installer'], 'uninstall').mockResolvedValue(undefined)
 
@@ -1414,6 +1440,17 @@ describe('SkillService', () => {
 
       await expect(skillService.uninstallBuiltinSkill(FOLDER_NAME, 'code-cli:test')).resolves.toBe(true)
       await expect(skillService.getByFolderName(FOLDER_NAME)).resolves.toBeNull()
+    })
+
+    it('retires a default-namespace builtin exactly once without removing another owner', async () => {
+      const service = new SkillService()
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION)
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(true)
+      expect(await service.getByFolderName(FOLDER_NAME)).toBeNull()
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(false)
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION, 'code-cli:test')
+      await expect(service.uninstallBuiltinSkill(FOLDER_NAME, null)).rejects.toThrow(/not owned/)
+      expect(await service.getByFolderName(FOLDER_NAME)).not.toBeNull()
     })
 
     it('rejects a cross-source builtin collision before overwriting user content', async () => {
@@ -2428,14 +2465,21 @@ describe('SkillService', () => {
     it('supports pre-0055 legacy plugin rows on rollback and deletes obsolete Data/Skills copies when upgrade commits', async () => {
       const legacyFolder = 'legacy-plugin--tool'
       const legacyDir = await writeLibrarySkill(legacyFolder, '# Legacy v1')
+      seedPluginInstallation('legacy-plugin')
       const legacyRow = agentGlobalSkillService.insert({
         name: 'Tool',
         folderName: legacyFolder,
         source: 'plugin',
-        sourcePluginId: 'legacy-plugin',
         namespace: 'legacy-plugin',
         version: '1.0.0',
         contentHash: 'legacy-hash'
+      })
+      pluginComponentService.upsertTx(dbh.db, {
+        pluginId: 'legacy-plugin',
+        kind: 'skill',
+        componentKey: 'tool',
+        targetId: legacyRow.id,
+        relativePath: null
       })
 
       expect(skillService.getInstalledSkillDirectory(legacyRow)).toBe(path.resolve(legacyDir))
@@ -2449,7 +2493,6 @@ describe('SkillService', () => {
       await fs.promises.writeFile(path.join(upgradeDir, 'SKILL.md'), '# Package v2')
       vi.mocked(parseSkillMetadata).mockResolvedValue(skillMeta('tool', { name: 'Tool v2', version: '2.0.0' }))
 
-      seedPluginInstallation('legacy-plugin')
       // 1. Rolled-back upgrade preserves legacy Data/Skills copy, sourcePluginSkillPath: null, and mirror.
       const rolledBack = await skillService.preparePluginSkillsSync(
         'legacy-plugin',

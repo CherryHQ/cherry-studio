@@ -1,11 +1,17 @@
 ---
 description: Unified aiSdk ToolEntry registry — built-in web/kb tools, MCP sync, meta-tools, and deferred exposition
 sources:
+  - src/main/services/plugins/builtin
+  - src/main/services/plugins/builtinAgentPlugins.ts
   - src/main/ai/tools/adapters/aiSdk
   - src/main/ai/tools/adapters/claudeCode/agentTools.ts
+  - src/main/ai/mcp/McpCatalogService.ts
+  - src/main/ai/mcp/createMcpBridgeServer.ts
 ---
 
 # Tool Registry
+
+English | [中文](tool-registry.zh.md)
 
 ## Model
 
@@ -52,8 +58,9 @@ its separate runtime naming contract.
 
 ## Built-in tools
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **fourteen**
-entries:
+The [Agent settings catalog](../../../../src/shared/ai/builtinPluginTools.ts) contains user choices.
+The [AI SDK adapter](../../../../src/main/ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts)
+selects chat tools from the request's capabilities.
 
 | Namespace | Tools | Current gate |
 |---|---|---|
@@ -66,9 +73,15 @@ entries:
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
 | `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
-Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
-tool's `applies` predicate gates it on the current request scope; the gate is
-not limited to assistant settings.
+At startup, `registerBuiltinTools` loads the factories declared by built-in
+plugins. Browser and
+Computer Use share one pair of entries. The host registers attachment reads,
+output paging and MCP resources directly. Each entry's `applies` predicate
+checks request scope when the request selects tools. Disabling a plugin
+therefore does not require rebuilding the process registry. A built-in tool
+that requires approval stays visible for review instead of being deferred.
+Before execution, the adapter checks for disabled components and newly
+required approvals so an earlier selection cannot bypass a settings change.
 
 ## MCP tools
 
@@ -83,8 +96,8 @@ not limited to assistant settings.
   every selected id has been claimed. Ownership uses the stable
   `namespace: mcp:<serverId>`; display names never determine it, and
   `namespaceLabel: mcp:<serverName>` is what `tool_search` groups by and shows
-  the model. Because reads are last-known-good cache snapshots, a transient
-  catalog failure does not evict a still-active server's prior entries.
+  the model. The Assistant registry skips [official plugin servers](../plugin/README.md#mount-a-plugins-mcp-tools).
+  Only explicit Agent selections create bridges for those servers.
 
 The sync is idempotent; a stale entry is overwritten on the next sync.
 
@@ -123,10 +136,11 @@ loses access to the source, the host releases both pending and mounted Apps.
 a never-warmed server (cache `undefined`, distinct from a warmed-but-empty `[]`),
 so headless/cron starts self-warm without re-probing dead servers.
 
-Trade-off: tool availability is **eventually consistent**. A server whose cache
-is still cold when a session starts contributes no tools to that session and
-appears on the next one — the Claude Agent SDK snapshots the tool list per
-session, so this cannot be made live mid-session.
+Hosted servers skip startup prewarming. A cold list can be empty while discovery
+runs. The bridge sends `tools/list_changed` when the cache changes so clients
+can list again. On plugin replacement the host invalidates the old list and
+connection. If discovery fails, the list stays empty until a successful retry.
+The Agent does not need to select the server again.
 
 ## Meta-tools
 
@@ -154,7 +168,7 @@ The injected three are added to the tool set by `applyDeferExposition` when
     search-then-invoke beats inlining.
   - **META_TOOLS_OVERHEAD_TOKENS** — estimated savings must exceed the
     meta-tools' static prompt cost. Without these gates, small tool sets
-    + small-context models trigger defer and pay net-negative tokens.
+    and small-context models trigger defer and pay net-negative tokens.
 
 - `applyDeferExposition(tools, registry, contextWindow)` — strips the
   deferred names out of `tools`, injects `tool_search` / `tool_inspect` /
@@ -162,10 +176,9 @@ The injected three are added to the tool set by `applyDeferExposition` when
   `<DEFERRED_TOOLS>` section needs to enumerate (so the model knows what
   namespaces exist).
 
-**Approval-gated tools are never deferred.** A force-prompt MCP tool is registered
-with `defer: 'never'` — `mcp/mcpTools.ts` reads `isMcpToolForcePromptBySource` once
-to drive both `defer` and `needsApproval` — so it stays inline and the SDK's native
-approval gate fires on it. Deferring it would drop it from the SDK tool-set, so the
+**Approval-gated tools are never deferred.** The shared MCP decision drives
+both `defer` and `needsApproval`. A tool that needs consent stays inline.
+Deferring it would drop it from the SDK tool-set, so the
 gate would never fire and it would be reachable only through `tool_invoke` with no
 approval card. As a runtime backstop the `tool_invoke` / `tool_exec` meta-tools also
 call `isApprovalGated` at execution time and refuse a gated tool (covering the
@@ -194,8 +207,17 @@ see [Pi code mode](./agent-session-runtime.md#pi-code-mode).
   A follow-up generation uses the same model and validates the result against
   the tool's input schema. An invalid result from a normally completed
   generation allows one additional attempt unless the Chat request sets
-  `maxRetries: 0`. Other failures, such as an unknown tool name, are returned
-  unrepaired.
+  `maxRetries: 0`. MCP protocol-name aliases are resolved only within the
+  full request catalog, including deferred tools. A unique direct match must
+  also be inline. Unknown, ambiguous, and deferred direct calls receive distinct
+  diagnostics with a recovery hint; no server is selected by guesswork.
+- `createMcpAliasMiddleware(...)` canonicalizes streaming start and final call
+  names before the SDK creates UI parts, approval records, or saved history.
+  It also records the resolved wire name in `tool_invoke` input, so later turns
+  use the same MCP formatter and App launch identity after request caches expire.
+  Source authorization and App declaration checks still run at launch.
+- This alias path belongs to the AI SDK chat runtime. Native Agent runtimes use
+  their own tool surfaces and are not covered by this repair.
 
 ## Where to read more
 

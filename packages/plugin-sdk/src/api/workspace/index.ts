@@ -8,7 +8,10 @@ export type { WorkspaceEnvironmentProgress, WorkspaceSummary }
 
 export type WorkspaceHostContract = {
   readonly list: HostOperation<void, readonly WorkspaceSummary[]>
-  readonly register: HostOperation<{ readonly path: string; readonly name?: string }, WorkspaceSummary>
+  readonly register: HostOperation<
+    { readonly path: string; readonly name?: string; readonly icon?: string | null },
+    WorkspaceSummary
+  >
 }
 
 export interface WorkspaceOperationOptions {
@@ -18,7 +21,7 @@ export interface WorkspaceOperationOptions {
 
 export interface WorkspaceApi {
   list(): Promise<readonly WorkspaceSummary[]>
-  register(path: string, name?: string): Promise<WorkspaceSummary>
+  register(path: string, name?: string, icon?: string | null): Promise<WorkspaceSummary>
 }
 
 export function createWorkspaceApi(
@@ -27,8 +30,16 @@ export function createWorkspaceApi(
 ): WorkspaceApi {
   return {
     list: bind((signal) => host.call(['workspace', 'list'], undefined, { signal })),
-    register: bind((signal, path, name) =>
-      host.call(['workspace', 'register'], name ? { path, name } : { path }, { signal })
+    register: bind((signal, path, name, icon) =>
+      host.call(
+        ['workspace', 'register'],
+        {
+          path,
+          ...(name ? { name } : {}),
+          ...(icon !== undefined ? { icon } : {})
+        },
+        { signal }
+      )
     )
   }
 }

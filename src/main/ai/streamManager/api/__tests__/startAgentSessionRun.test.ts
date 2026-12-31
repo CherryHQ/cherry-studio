@@ -43,7 +43,12 @@ vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
       if (name === 'AiStreamManager') return managerHolder.current
-      if (name === 'AgentSessionRuntimeService') return { isSessionBusy: runtimeBusy }
+      if (name === 'AgentSessionRuntimeService')
+        return {
+          getSessionBusyState: () =>
+            runtimeBusy() ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
+          isSessionBusy: runtimeBusy
+        }
       throw new Error(`startAgentSessionRun.test: unexpected application.get('${name}')`)
     }
   }

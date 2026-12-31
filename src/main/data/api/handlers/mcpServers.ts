@@ -15,12 +15,16 @@ import {
   ImportMcpServersSchema,
   InstallMcpServerPresetSchema,
   ListMcpServersQuerySchema,
+  McpToolChangeSchema,
   ReorderMcpServersSchema,
   UpdateMcpServerSchema
 } from '@shared/data/api/schemas/mcpServers'
 import type { HandlersFor } from '@shared/data/api/types'
 
 export const mcpServerHandlers: HandlersFor<McpServerSchemas> = {
+  '/mcp-servers/:id/tool-access': {
+    PATCH: async ({ params, body }) => mcpServerService.updateToolAccess(params.id, McpToolChangeSchema.parse(body))
+  },
   '/mcp-servers': {
     GET: async ({ query }) => {
       const parsed = ListMcpServersQuerySchema.parse(query ?? {})

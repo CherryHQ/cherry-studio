@@ -68,9 +68,7 @@ export class SkillInstaller {
 
       publishStarted = true
       await copyDirectoryRecursive(sourceDir, destPath)
-      // Do not commit the replacement until every copied directory and regular file matches the
-      // source. The shared copy helper deliberately skips a source file that disappears mid-copy;
-      // the tree hash turns that partial copy into a failed publish instead of silently committing it.
+      // A successful copy can still differ from the source snapshot if files changed during installation.
       const installedHash = await this.computeDirectoryHash(destPath)
       if (installedHash !== sourceHash) {
         throw new Error(`Installed skill content did not match the source: ${destPath}`)

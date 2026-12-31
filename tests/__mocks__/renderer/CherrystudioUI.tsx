@@ -119,6 +119,7 @@ export const MockCherrystudioUI = {
     </span>
   ),
   CustomTag: ({ children, ...props }: { children?: ReactNode }) => <span {...props}>{children}</span>,
+  DEFAULT_SELECTOR_CONTENT_HEIGHT: 344,
   DescriptionSwitch: ({ checked, description, disabled, label, onCheckedChange, position = 'right' }: any) => (
     <label data-position={position}>
       <span>{label}</span>
@@ -298,6 +299,56 @@ export const MockCherrystudioUI = {
       ))}
     </div>
   ),
+  Selector: {
+    Root: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    DialogRoot: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Trigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+    Content: ({ children, ...props }: any) => <div {...props}>{children}</div>,
+    DialogContent: ({ children, label, ...props }: any) => (
+      <div role="dialog" aria-label={label} {...props}>
+        {children}
+      </div>
+    ),
+    Search: ({ value, onChange, placeholder, dataTestId, children }: any) => (
+      <div>
+        <input
+          value={value}
+          placeholder={placeholder}
+          data-testid={dataTestId}
+          onChange={(e) => onChange?.(e.target.value)}
+        />
+        {children}
+      </div>
+    ),
+    Filter: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    MultiSelectBar: ({ label, checked, onCheckedChange, switchTestId, ...props }: any) => (
+      <div {...props}>
+        <span>{label}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={checked}
+          data-testid={switchTestId}
+          onChange={(e) => onCheckedChange?.(e.target.checked)}
+        />
+      </div>
+    ),
+    Body: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Footer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Action: ({ children, icon, onClick, disabled, ...props }: any) => (
+      <button type="button" disabled={disabled} onClick={onClick} {...props}>
+        {icon}
+        {children}
+      </button>
+    ),
+    SelectableAction: ({ children, icon, selected, onClick, disabled, ...props }: any) => (
+      <button type="button" aria-pressed={selected} disabled={disabled} onClick={onClick} {...props}>
+        {icon}
+        {children}
+      </button>
+    )
+  },
+  useSelectorLayout: () => ({ availableListHeight: undefined, portalContainer: null, contentElement: null }),
   Skeleton: (props: Record<string, unknown>) => <div {...props} />,
   ToggleGroup: ({ children, value, onValueChange, type, variant, size, ...props }: any) => {
     void variant

@@ -84,6 +84,29 @@ Done.`
     expect(redacted).toBe(true)
   })
 
+  it('redacts Basic authorization credentials while keeping status readable', () => {
+    const cred = ['dGVzdHVzZXI6', 'dGVzdHBhc3M='].join('')
+    const input = `Authorization: Basic ${cred} status=401`
+    const { text, redacted } = sanitizeChannelOutput(input)
+    expect(text).toContain('[REDACTED]')
+    expect(text).toContain('status=401')
+    expect(text).not.toContain(cred)
+    expect(redacted).toBe(true)
+
+    const standalone = `proxy header Basic ${['dXNlcj', 'pwYXNz'].join('')} failed`
+    const standaloneResult = sanitizeChannelOutput(standalone)
+    expect(standaloneResult.text).toContain('[REDACTED]')
+    expect(standaloneResult.text).not.toContain('dXNlcjpwYXNz')
+    expect(standaloneResult.redacted).toBe(true)
+  })
+
+  it('does not redact ordinary prose containing the word Basic', () => {
+    const input = 'Basic authentication failed in Basic OpenClaw with Basic TypeScript'
+    const { text, redacted } = sanitizeChannelOutput(input)
+    expect(text).toBe(input)
+    expect(redacted).toBe(false)
+  })
+
   it('redacts key=value secrets', () => {
     const input = 'api_key=super_secret_key_12345678901234567890'
     const { text, redacted } = sanitizeChannelOutput(input)

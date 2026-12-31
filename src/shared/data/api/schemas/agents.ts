@@ -81,6 +81,7 @@ export const AgentConfigurationSchema = z
     service_tier: ServiceTierSelectionSchema.optional(),
     env_vars: z.record(z.string(), z.string()).optional(),
     bootstrap_completed: z.boolean().optional(),
+    bootstrap_disabled: z.boolean().optional(),
     scheduler_enabled: z.boolean().optional(),
     scheduler_type: AgentSchedulerTypeSchema.optional(),
     scheduler_cron: z.string().optional(),
@@ -227,7 +228,11 @@ export type TaskRunSummary =
   | { status: 'queued' }
   | { status: 'running' }
   | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
-export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
+export type ScheduledTaskListItem = ScheduledTaskEntity & {
+  /** Changes on unbind and rebind, even when the final session ID is unchanged. */
+  reuseRevision: number
+  runSummary: TaskRunSummary | null
+}
 /** Settled runs fired in the last 7 days, by outcome; `failed` includes interrupted runs, `missed` counts missed fires. */
 export type TaskRecentOutcomes = { completed: number; failed: number; missed: number }
 export type ScheduledTaskDetail = ScheduledTaskListItem & { recentOutcomes: TaskRecentOutcomes }

@@ -24,6 +24,8 @@ export interface DeferredToolOutputExcerpt {
 export interface DeferredToolOutput {
   $deferredToolResult: DeferredToolResultRef
   hasMcpApp?: true
+  /** Present when the deferred payload contains projectable inline media (e.g. tool images). */
+  hasToolMedia?: true
   /** Present when the stored output is a persisted excerpt (`$persistedToolOutput`). */
   excerpt?: DeferredToolOutputExcerpt
   /** Bounded identity/citation fields carried when available, either from a

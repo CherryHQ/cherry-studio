@@ -1,8 +1,9 @@
-import type { FC } from 'react'
+import { useRef, type FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, HelpTooltip, Input, RowFlex } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { preferenceService } from '@data/PreferenceService'
 import { loggerService } from '@logger'
 import {
   SettingDivider,
@@ -11,17 +12,19 @@ import {
   SettingRowTitle,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { PreferenceSecretInput } from '@renderer/components/vault/PreferenceSecretInput'
+import type { SecretInputHandle } from '@renderer/components/vault/VaultSecretInput'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { formatErrorMessage } from '@renderer/utils/error'
+import { preferenceAddress, revealCredential } from '@renderer/utils/vaultCredentials'
 
 import {
   dataSettingsFirstGroupClassName,
   dataSettingsInputClassName,
-  dataSettingsFieldActionsClassName,
-  dataSettingsInlineInputClassName
+  dataSettingsFieldActionsClassName
 } from './dataSettingsStyles'
 
 const logger = loggerService.withContext('YuqueSettings')
@@ -36,20 +39,18 @@ const YuqueSettings: FC = () => {
   const { t } = useTranslation()
   const { theme } = useTheme()
 
-  const [yuqueToken, setYuqueToken] = usePreference('data.integration.yuque.token')
+  const secretRef = useRef<SecretInputHandle>(null)
   const [yuqueUrl, setYuqueUrl] = usePreference('data.integration.yuque.url')
   const [, setYuqueRepoId] = usePreference('data.integration.yuque.repo_id')
-
-  const handleYuqueTokenChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    void setYuqueToken(e.target.value)
-  }
 
   const handleYuqueRepoUrlChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     void setYuqueUrl(e.target.value)
   }
 
   const handleYuqueConnectionCheck = async () => {
-    if (!yuqueToken) {
+    if (!(await secretRef.current?.flush())) return
+    const configured = await preferenceService.get('data.integration.yuque.token')
+    if (!configured) {
       toast.error(t('settings.data.yuque.check.empty_token'))
       return
     }
@@ -59,6 +60,7 @@ const YuqueSettings: FC = () => {
     }
 
     try {
+      const yuqueToken = await revealCredential(preferenceAddress('data.integration.yuque.token'))
       const response = await fetch('https://www.yuque.com/api/v2/hello', {
         headers: {
           'X-Auth-Token': yuqueToken
@@ -126,14 +128,11 @@ const YuqueSettings: FC = () => {
             />
           </SettingRowTitle>
           <RowFlex className={dataSettingsFieldActionsClassName}>
-            <Input
-              aria-label={t('settings.data.yuque.token')}
-              type="password"
-              value={yuqueToken || ''}
-              onChange={handleYuqueTokenChange}
-              onBlur={handleYuqueTokenChange}
-              placeholder={t('settings.data.yuque.token_placeholder')}
-              className={dataSettingsInlineInputClassName}
+            <PreferenceSecretInput
+              ref={secretRef}
+              name="data.integration.yuque.token"
+              label={t('settings.data.yuque.token')}
+              className={dataSettingsInputClassName}
             />
             <Button onClick={handleYuqueConnectionCheck} variant="outline" className="h-8 shrink-0">
               {t('settings.data.yuque.check.button')}

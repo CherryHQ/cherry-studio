@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -6,13 +7,14 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { VcsProvider, VcsRepository } from '@cherrystudio/plugin-vcs/contract'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import type { CliRunOptions, GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
 import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
 
 function createMockVcs(reposByPath: Record<string, VcsRepository | null>): VcsProvider {
   return {
-    id: 'builtin.vcs',
+    id: 'cherry.git',
     detectRepository: vi.fn(async (cwd: string) => reposByPath[cwd] ?? null),
     getStatus: vi.fn(),
     listBranches: vi.fn(),
@@ -49,6 +51,9 @@ function createMockGh(): {
       findGh: vi.fn(async () => '/usr/bin/gh'),
       runGh: vi.fn(async (args, opts) => {
         calls.push({ args, opts })
+        if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+          await mkdir(args[3], { recursive: true })
+        }
         return { stdout: '', stderr: '' }
       })
     }
@@ -84,6 +89,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
 
     let settings: GitHubPluginSettings = { ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' }
     const adapter = createGhCliGitHubAdapter(runner, {
+      ...pluginServerFixture(),
       getVcsProvider: () => vcs,
       getSettings: async () => settings
     })
@@ -104,6 +110,11 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       '/ws/enterprise'
     ])
     expect(publicMatches).toEqual([{ path: '/ws/public', remoteName: 'origin' }])
+
+    // An Agent drawer may still be showing an enterprise PR when the default changes.
+    await expect(
+      adapter.matchLocalWorkspaces('org', 'app', ['/ws/public', '/ws/enterprise'], undefined, 'ghe.corp.internal')
+    ).resolves.toEqual(enterpriseMatches)
   })
 
   it('isolates enterprise clones under host-scoped paths and never reuses a different host clone', async () => {
@@ -124,6 +135,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const { runner, calls } = createMockGh()
 
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: 'ghe.corp.internal' })
@@ -131,8 +143,14 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
 
       const cloned = await adapter.cloneRepo('org', 'app')
       expect(cloned).toEqual({ path: enterpriseCloneDir, reused: false })
+      expect(existsSync(enterpriseCloneDir)).toBe(true)
       expect(calls).toHaveLength(1)
-      expect(calls[0].args).toEqual(['repo', 'clone', 'ghe.corp.internal/org/app', enterpriseCloneDir])
+      expect(calls[0].args).toEqual([
+        'repo',
+        'clone',
+        'ghe.corp.internal/org/app',
+        expect.stringContaining(path.join(tmpReposDir, 'ghe.corp.internal', 'org', '.cherry-clone-'))
+      ])
       expect(calls[0].opts?.host).toBe('ghe.corp.internal')
 
       // Once cloned with the matching enterprise remote, a subsequent call reuses it.
@@ -156,6 +174,7 @@ describe('GitHubAdapter workspace matching & cloneRepo host isolation (B2)', () 
       const vcs = createMockVcs({})
       const { runner, calls } = createMockGh()
       const adapter = createGhCliGitHubAdapter(runner, {
+        ...pluginServerFixture(),
         getVcsProvider: () => vcs,
         reposDir: tmpReposDir,
         getSettings: async () => ({ ...DEFAULT_GITHUB_SETTINGS, githubHost: '../evil/host' })

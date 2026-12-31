@@ -165,9 +165,10 @@ test(...caseDefinition('MP-09'), async ({ app, mainWindow: page }, testInfo) => 
     await chat.getByTestId('topic-list-row').filter({ hasText: topicName }).click()
     // Since #27155 the compact composer trigger shows only the model name; the full
     // "model | provider" label lives in the trigger's title attribute.
-    await expect(
-      page.getByRole('button', { name: 'Selected models', exact: true }).locator('span[title]').first()
-    ).toHaveAttribute('title', /MP-09 real provider/)
+    await expect(chat.getByRole('button', { name: 'Selected models', exact: true })).toHaveAttribute(
+      'title',
+      /MP-09 real provider/
+    )
     const composer = chat.locator('[data-ui~="chat.composer"]')
     const editor = composer.locator('[contenteditable="true"]').first()
     const fileToken = (name: string) => composer.locator('[data-composer-token-kind="file"]').filter({ hasText: name })

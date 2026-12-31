@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-14-service-tier-explanations.md
-2026-11-14-service-tier-explanations.md: 5c917c8006ad5eaa75e58d44c27d8035e65933fb
-2026-11-14-service-tier-explanations.zh.md: 416bddd361dc3fbd8cff4b9b1012ffc3f4d5545d

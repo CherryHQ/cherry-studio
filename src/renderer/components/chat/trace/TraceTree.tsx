@@ -1,9 +1,10 @@
 import { defaultRangeExtractor, type Range, useVirtualizer } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import { type KeyboardEvent, memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 
 import { ProgressBar } from './ProgressBar'
 import { TRACE_ROW_GRID, TRACE_ROW_HEIGHT, type TraceNode } from './traceNode'
@@ -195,6 +196,8 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
     anchorRef.current = row ? { id: row.id, offset: scroller.scrollTop - topIndex * TRACE_ROW_HEIGHT } : null
   }, [model])
 
+  const followedAppendRef = useRef(false)
+
   useLayoutEffect(() => {
     const mutation = model.lastMutation
     let followedAppend = false
@@ -219,8 +222,12 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
     }
 
     previousRevisionRef.current = revision
-    if (!followedAppend) captureScrollState()
-  }, [captureScrollState, model, revision, rowVirtualizer])
+    followedAppendRef.current = followedAppend
+  }, [model, revision, rowVirtualizer])
+
+  useEffect(() => {
+    if (!followedAppendRef.current) captureScrollState()
+  }, [captureScrollState, model, revision])
 
   return (
     <div
@@ -348,11 +355,12 @@ const TraceTreeRow = memo(function TraceTreeRow({
             style={{ visibility: hasChildren ? 'visible' : 'hidden' }}>
             {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </Button>
-          <span
-            title={node.name}
-            className={`${node.status === 'ERROR' ? 'text-destructive' : 'text-foreground'} min-w-0 flex-1 cursor-pointer select-none truncate whitespace-nowrap`}>
-            {node.name}
-          </span>
+          <OverflowTitle title={node.name}>
+            <span
+              className={`${node.status === 'ERROR' ? 'text-destructive' : 'text-foreground'} min-w-0 flex-1 cursor-pointer select-none truncate whitespace-nowrap`}>
+              {node.name}
+            </span>
+          </OverflowTitle>
         </div>
       </div>
       <div className="min-w-0 whitespace-nowrap text-center">
