@@ -433,9 +433,10 @@ const AgentChat = ({
     },
     [activeAgent, activeModel?.id, applyModelSwitch, sessionSnapshot]
   )
+  const hasLoadedMessages = !runtime.isLoading && runtime.uiMessages.length > 0
   const handleAgentModelSelect = useCallback(
-    (nextModel?: Model) => handleAgentModelChange(nextModel, true),
-    [handleAgentModelChange]
+    (nextModel?: Model) => handleAgentModelChange(nextModel, hasLoadedMessages),
+    [handleAgentModelChange, hasLoadedMessages]
   )
   const handleSessionModelSelect = useCallback(
     (nextModel?: Model) => {
