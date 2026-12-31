@@ -186,6 +186,48 @@ describe('ProviderService API keys', () => {
     })
   })
 
+  it('gives each key a durable revision that rotates only when its value is replaced', async () => {
+    await seedProvider()
+
+    providerService.updateApiKey('openai', 'key-a', { label: 'Renamed' })
+    const afterLabel = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    // A legacy entry gains a revision on its first write; a label edit must not rotate it.
+    expect(afterLabel.revision).toEqual(expect.any(String))
+
+    providerService.updateApiKey('openai', 'key-a', { isEnabled: false })
+    const afterToggle = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    expect(afterToggle.revision).toBe(afterLabel.revision)
+
+    providerService.updateApiKey('openai', 'key-a', { key: 'sk-rotated' })
+    const afterRotate = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+    expect(afterRotate.revision).toEqual(expect.any(String))
+    expect(afterRotate.revision).not.toBe(afterLabel.revision)
+
+    // Another entry keeps no revision: an edit elsewhere must not touch siblings.
+    expect((await readApiKeys()).find((entry) => entry.id === 'key-b')!.revision).toBeUndefined()
+  })
+
+  it('decides the revision from the stored credential, not from the caller', async () => {
+    await seedProvider()
+
+    providerService.updateApiKey('openai', 'key-a', { label: 'Renamed' })
+    const before = (await readApiKeys()).find((entry) => entry.id === 'key-a')!
+
+    // The setup dialog merges the entry it read and posts it back, revision included.
+    providerService.replaceApiKeys('openai', [
+      { id: 'key-a', key: 'sk-replaced', label: 'Renamed', isEnabled: true, revision: before.revision },
+      { id: 'key-b', key: 'sk-b', label: 'B', isEnabled: true, revision: 'caller-supplied' }
+    ])
+
+    const after = await readApiKeys()
+    // Replaced credential: a fresh revision, so the echo cannot keep the old identity.
+    expect(after.find((entry) => entry.id === 'key-a')!.revision).toEqual(expect.any(String))
+    expect(after.find((entry) => entry.id === 'key-a')!.revision).not.toBe(before.revision)
+    // Unchanged credential: the caller's value is still ignored, and a fresh one is minted.
+    expect(after.find((entry) => entry.id === 'key-b')!.revision).toEqual(expect.any(String))
+    expect(after.find((entry) => entry.id === 'key-b')!.revision).not.toBe('caller-supplied')
+  })
+
   it('preserves independent fields changed by successive API key updates', async () => {
     await seedProvider()
 
