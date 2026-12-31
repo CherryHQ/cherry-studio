@@ -1,7 +1,9 @@
+import { v4 as uuidv4 } from 'uuid'
+
 import { application } from '@application'
 import { hasPendingRestore } from '@data/db/restore/restoreJournal'
 import type { DbOrTx } from '@data/db/types'
-import { agentService } from '@data/services/AgentService'
+import { agentService, BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
@@ -29,8 +31,9 @@ import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { LocalAgentLaunchSettings } from '@shared/ai/localAgent'
-import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiError, DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import {
   type AgentSessionEntity,
@@ -38,7 +41,7 @@ import {
   type ReusableAgentSessionPlaceholdersResponse,
   type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { KeyedMutex } from '@shared/utils/async'
 
 import { removeSessionSkillMounts } from '../runtime/localAgentSkillMount'
@@ -48,6 +51,7 @@ import {
 } from './agentArchiveWorkspaceJobHandler'
 import { removeAgentDataDirectory } from './agentDataDirectory'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
+import { loadBuiltinAgentEnsureInput } from './ensureBuiltinAgent'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -58,6 +62,11 @@ function resumeTokensForDeletedSessions(
   tokensBySession: Map<string, Set<string>>
 ): Set<string> {
   return new Set(ids.flatMap((id) => [...(tokensBySession.get(id) ?? [])]))
+}
+
+export interface AddBackAssistantResult {
+  agentId: string
+  outcome: 'existing' | 'restored' | 'created'
 }
 
 export class AgentSessionArchiveBusyError extends Error {
@@ -91,6 +100,7 @@ export class AgentLifecyclePausedError extends Error {
 export class AgentLifecycleService extends BaseService {
   private readonly agentLocks = new KeyedMutex()
   private readonly sessionLocks = new KeyedMutex()
+  private readonly builtinRoleLocks = new KeyedMutex()
   private readonly ingressHolds = new Set<symbol>()
   private readonly inFlight = new Map<Promise<unknown>, string>()
   private isShuttingDown = false
@@ -178,6 +188,8 @@ export class AgentLifecycleService extends BaseService {
     return this.runOperation('restore-agent:' + agentId, () =>
       this.agentLocks.runExclusive(agentId, () =>
         this.withOperationLocks(agentSessionService.listIdsByAgent(agentId), async () => {
+          // Refuse before any archived workspace is unpacked; the write transaction checks again.
+          agentService.assertBuiltinRoleAvailableTx(application.get('DbService').getDb(), agentId)
           const workspaces = agentSessionService
             .listSystemWorkspaceSessions(agentSessionService.listIdsByAgent(agentId))
             .filter((workspace) => workspace.deletedAt !== null && workspace.deletedAt === workspace.agentDeletedAt)
@@ -243,6 +255,55 @@ export class AgentLifecycleService extends BaseService {
           }
         })
       )
+    )
+  }
+
+  /**
+   * Make Cherry Assistant active again: return the active one, else restore the most recently
+   * archived one, else create one. `createSession` adds an empty session to a created Assistant,
+   * for callers that do not start a session themselves.
+   */
+  addBackAssistant({ createSession }: { createSession: boolean }): Promise<AddBackAssistantResult> {
+    const role = BUILTIN_AGENT_ROLE.ASSISTANT
+    return this.runOperation('add-back-assistant', () =>
+      this.builtinRoleLocks.runExclusive(role, async () => {
+        const defaults = loadBuiltinAgentEnsureInput(role)
+        const sessionId = createSession ? uuidv4() : undefined
+        const found = application.get('DbService').withWriteTx((tx) => {
+          const active = agentService.findBuiltinAgentByRoleTx(tx, role)
+          if (active) return { outcome: 'existing' as const, agentId: active.id }
+          const archivedId = agentService.findLatestArchivedBuiltinAgentIdTx(tx, role)
+          if (archivedId) return { outcome: 'restored' as const, agentId: archivedId }
+
+          const { agent } = agentService.ensureBuiltinAgentTx(tx, defaults)
+          if (sessionId) {
+            agentSessionService.createTx(tx, sessionId, {
+              agentId: agent.id,
+              name: '',
+              workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+            })
+          }
+          return { outcome: 'created' as const, agentId: agent.id, agent }
+        })
+
+        if (found.outcome === 'created') {
+          agentService.emitAgentCreated(found.agent)
+          if (sessionId) agentSessionService.notifyReadModelChange([sessionId], 'membership')
+        } else if (found.outcome === 'restored') {
+          try {
+            await this.restoreAgent(found.agentId)
+          } catch (error) {
+            // A restore from the Recycle Bin can win while this one waits for the Agent's lock.
+            const lostRace =
+              error instanceof BuiltinAgentAlreadyActiveError ||
+              (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND)
+            const active = lostRace && agentService.findBuiltinAgentByRoleTx(application.get('DbService').getDb(), role)
+            if (!active) throw error
+            return { agentId: active.id, outcome: 'existing' }
+          }
+        }
+        return { agentId: found.agentId, outcome: found.outcome }
+      })
     )
   }
 
