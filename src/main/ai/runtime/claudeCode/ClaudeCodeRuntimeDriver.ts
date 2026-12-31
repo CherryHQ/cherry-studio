@@ -30,7 +30,7 @@ import {
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
-import { claudeBranchQueryIdentity, rebuildClaudeBranch, resolveClaudeResumeToken } from './claudeContext'
+import { claudeBranchQueryIdentity, rebuildClaudeBranch, resolveClaudeBranchNativeIdentity } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
@@ -93,7 +93,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.serviceTier,
       this.input.headless === true,
       this.input.permissionModeOverride,
-      this.input.useAgentDefaultModel === true
+      this.input.useAgentDefaultModel === true,
+      branchHead
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -102,21 +103,27 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.assistantFileToolsEnabled)
     this.sandboxed = request.options.sandbox !== undefined
-    const configDir = resolveClaudeConfigDirectory(request.options.env)
-    const claudeResume = resolveClaudeResumeToken(this.input.sessionId, configDir, this.input.branchHead)
-    const nativeCandidate =
-      claudeResume ??
-      (ownership?.branchContext ? undefined : (storedResume ?? request.options.resume ?? this.input.nativeSessionId))
-    this.context = this.prepareContext(request.options.env, nativeCandidate, this.input.branchHead, true)
+    const validatedResume = request.options.resume ?? undefined
+    const validatedNativeSessionId = resolveClaudeBranchNativeIdentity(
+      this.input.sessionId,
+      resolveClaudeConfigDirectory(request.options.env),
+      this.input.nativeSessionId,
+      branchHead
+    )
+    this.context = this.prepareContext(
+      request.options.env,
+      validatedResume ?? validatedNativeSessionId,
+      branchHead,
+      true
+    )
     if (!this.context.nativeThreadId || !isUuid(this.context.nativeThreadId))
       return unavailableNativeContext(this.context, 'Invalid Claude session identity')
 
     const traceEnv = await this.prepareTraceEnv()
     const coldProcessDiagnostics = createClaudeCodeProcessDiagnostics()
-    const effectiveResume = claudeResume ?? storedResume ?? undefined
     const options: Options = {
       ...request.options,
-      ...claudeBranchQueryIdentity(this.context, effectiveResume),
+      ...claudeBranchQueryIdentity(this.context, validatedResume),
       ...(traceEnv
         ? {
             env: {

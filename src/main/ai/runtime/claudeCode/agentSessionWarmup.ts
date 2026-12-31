@@ -57,8 +57,9 @@ import { gatewayCredentialsFingerprint, resolveApiGatewayRuntime } from '../agen
 import { taskCompactionPercent } from '../taskCompaction'
 import type { AgentRuntimeConnectInput, AgentSessionUsageCapture } from '../types'
 import type { WarmQueryRequest } from './ClaudeCodeWarmQueryManager'
+import { resolveClaudeBranchResumeToken } from './claudeContext'
 import { isAnthropicOfficialHost, with1mSuffix } from './contextWindowSuffix'
-import { createClaudeCodeQueryOptions } from './queryOptions'
+import { createClaudeCodeQueryOptions, resolveClaudeConfigDirectory } from './queryOptions'
 import {
   buildClaudeRefusalAttribution,
   type ClaudeRefusalAttribution,
@@ -574,9 +575,12 @@ function captureMcpServerSnapshots(mcpIds: string[] | null | undefined): McpServ
   return snapshots
 }
 
+// The warm query manager resolves the current branch immediately before reserving its context.
+const DEFER_RESUME = Symbol('defer resume to warm query manager')
+
 export async function buildClaudeCodeQueryRequestForAgentSession(
   sessionId: string,
-  effectiveResume?: string | null,
+  effectiveResume?: string | null | typeof DEFER_RESUME,
   /** Connection-scoped model override: a live turn runs on the model captured at its creation,
    *  which may differ from the agent's latest model after a mid-window edit. Defaults to the
    *  agent's current model (prewarm and turn-less connections). */
@@ -590,7 +594,8 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
   headless = false,
   permissionModeOverride?: AgentPermissionMode,
-  useAgentDefaultModel = false
+  useAgentDefaultModel = false,
+  branchHead?: string
 ): Promise<ClaudeCodeAgentSessionQueryRequest | undefined> {
   const session = agentSessionService.getById(sessionId, { includeTaskReuse: true })
   if (!session?.agentId) return undefined
@@ -648,9 +653,9 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       icon: agent.configuration?.avatar ?? null
     }
   )
-  const resumeSessionId =
+  const requestedResume =
     (effectiveResume === undefined
-      ? agentSessionMessageService.getLastRuntimeResumeToken(session.id)
+      ? agentSessionMessageService.getLastRuntimeResumeToken(session.id, branchHead)
       : effectiveResume) ?? undefined
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
   const promptModelName = resolvePromptModelName(uniqueModelId, agent)
@@ -662,7 +667,6 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         contextWindow,
         compactionPercent,
         maxOutputTokens,
-        lastAgentSessionId: resumeSessionId,
         mcpServerSnapshots,
         linkedChannelSnapshot,
         notificationContext,
@@ -715,11 +719,21 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     headless,
     useAgentDefaultModel
   )
+  const resumeSessionId =
+    requestedResume === DEFER_RESUME
+      ? undefined
+      : resolveClaudeBranchResumeToken(
+          session.id,
+          resolveClaudeConfigDirectory(settings.env),
+          requestedResume,
+          branchHead
+        )
+  const querySettings = resumeSessionId ? { ...settings, resume: resumeSessionId } : settings
   const sdkModelId = route.modelIds.primary
   const options = createClaudeCodeQueryOptions({
     modelId: sdkModelId,
-    settings,
-    effectiveResume: resumeSessionId ?? settings.resume,
+    settings: querySettings,
+    effectiveResume: resumeSessionId,
     // A task run ends with a schema-checked result instead of free text.
     ...(agentTaskRunService.isRunSession(session.id)
       ? { responseFormat: { type: 'json', schema: TASK_RUN_RESULT_JSON_SCHEMA } as const }
@@ -737,7 +751,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
     notificationContext,
     credentialsFingerprint: route.credentialsFingerprint,
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
-    settings,
+    settings: querySettings,
     sdkModelId,
     ...(route.branch === 'gateway' && contextWindow
       ? {
@@ -1149,7 +1163,7 @@ export async function buildClaudeCodeWarmQueryRequestForAgentSession(
   // Prewarm interactive use of the agent default. Headless turns reconcile their own options.
   const request = await buildClaudeCodeQueryRequestForAgentSession(
     sessionId,
-    undefined,
+    DEFER_RESUME,
     agent.model ?? undefined,
     'default',
     false,

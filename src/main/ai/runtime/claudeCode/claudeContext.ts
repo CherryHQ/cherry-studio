@@ -15,6 +15,39 @@ import {
   resolveBranchOwnershipTx
 } from '@main/ai/agentSession/threadOwnership'
 
+export function resolveClaudeBranchResumeToken(
+  sessionId: string,
+  configDir: string,
+  candidate?: string,
+  messageId?: string
+): string | undefined {
+  const db = application.get('DbService').getDb()
+  const normalizedConfigDir = configDir || null
+  const head = messageId ?? getAgentSessionHead(db, sessionId)
+  const view = head && inspectTurnBranchTx(db, sessionId, head, 'claude-code')
+  if (view && view.kind === 'reserved_pending' && view.branchContext.row.status === 'pending') return undefined
+  const resume = resolveClaudeResumeToken(sessionId, configDir, head ?? undefined)
+  if (resume || !candidate || !view || view.branchContext || view.hasVisibleHistory) return resume
+  return contexts.hasClaudeNativeThreadTx(db, sessionId, normalizedConfigDir, candidate) ? candidate : undefined
+}
+
+export function resolveClaudeBranchNativeIdentity(
+  sessionId: string,
+  configDir: string,
+  candidate?: string,
+  messageId?: string
+): string | undefined {
+  if (!candidate) return undefined
+  const db = application.get('DbService').getDb()
+  const head = messageId ?? getAgentSessionHead(db, sessionId)
+  if (!head) return undefined
+  const existing = inspectTurnBranchTx(db, sessionId, head, 'claude-code').branchContext?.row
+  if (!existing || existing.status === 'reclaimable' || existing.projectionState?.nativePrefixDiverged) return undefined
+  if (existing.runtimeKind !== 'claude-code' || (existing.runtimeMeta?.configDir ?? null) !== (configDir || null))
+    return undefined
+  return existing.nativeThreadId === candidate ? candidate : undefined
+}
+
 export function resolveClaudeResumeToken(
   sessionId: string,
   configDir: string,

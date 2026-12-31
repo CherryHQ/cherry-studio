@@ -1544,6 +1544,22 @@ class AgentSessionContextService {
       .get()?.context
   }
 
+  hasClaudeNativeThreadTx(tx: DbOrTx, sessionId: string, configDir: string | null, nativeThreadId: string): boolean {
+    return tx
+      .select({ runtimeMeta: contexts.runtimeMeta })
+      .from(contexts)
+      .where(
+        and(
+          eq(contexts.sessionId, sessionId),
+          eq(contexts.runtimeKind, 'claude-code'),
+          eq(contexts.nativeThreadId, nativeThreadId),
+          eq(contexts.status, 'active')
+        )
+      )
+      .all()
+      .some((row) => (row.runtimeMeta?.configDir ?? null) === configDir)
+  }
+
   roots(durableStoreId: string): AgentSessionContextRow[] {
     return application
       .get('DbService')

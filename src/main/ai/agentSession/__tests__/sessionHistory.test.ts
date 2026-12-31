@@ -356,6 +356,24 @@ it('preserves native recovery when existing product history has a resume token',
   expect(await readSessionHistory('session', current.id)).toBeUndefined()
 })
 
+it('supplies reference history when a retained foreign branch switches to Claude Code', async () => {
+  const foreign = prepareDurableBranch('session', head)
+  contexts.activateContext(foreign.id, randomUUID(), { supersedeSession: false })
+  dbh.db
+    .update(agentSessionMessageTable)
+    .set({ contextId: foreign.id })
+    .where(eq(agentSessionMessageTable.id, head))
+    .run()
+  const current = save('user', [{ type: 'text', text: 'Continue' }])
+
+  const fresh = prepareClaudeBranch('session', '/test/claude', randomUUID(), current.id)
+
+  expect(fresh.runtimeKind).toBe('claude-code')
+  expect(fresh.handoffStatus).toBe('pending')
+  const history = await readSessionHistory('session', current.id, fresh.id)
+  expect(buildAgentUserContent(current, history)).toContain('Mango recorded')
+})
+
 it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {
