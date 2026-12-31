@@ -2,7 +2,9 @@ import { resetToastMocks } from '@test-mocks/renderer/toast'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import i18n from '@renderer/i18n/resolver'
 import { toast } from '@renderer/services/toast'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { MiniApp } from '@shared/data/types/miniApp'
 
 import { useMiniAppVisibility } from '../useMiniAppVisibility'
@@ -46,7 +48,7 @@ describe('useMiniAppVisibility', () => {
   })
 
   it('hide updates only the named row so region-hidden apps cannot drift', () => {
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.hide(mocks.miniApps[0]))
 
     expect(result.current.visible.map((a) => a.appId)).toEqual(['b'])
@@ -58,19 +60,146 @@ describe('useMiniAppVisibility', () => {
     expect(mocks.setAppStatusBulk).not.toHaveBeenCalled()
   })
 
-  it('reports a failed visibility mutation to the user', async () => {
+  it('reports a visibility mutation that fails after the panel closed through the toast', async () => {
     mocks.updateAppStatus.mockRejectedValueOnce(new Error('hide failed'))
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(false))
 
     act(() => result.current.hide(mocks.miniApps[0]))
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Internal error: hide failed')
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            errorContext: expect.objectContaining({
+              message: 'Internal error: hide failed',
+              operation: 'miniapp.update_status',
+              source: 'miniapp'
+            })
+          }),
+          title: i18n.t('miniApp.hide_failed')
+        })
+      )
     })
+    expect(mocks.updateAppStatus).toHaveBeenCalledWith('a', 'disabled')
+  })
+
+  it('toasts why a rejected visibility change failed once the panel closed', async () => {
+    mocks.updateAppStatus.mockRejectedValueOnce(DataApiErrorFactory.notFound('MiniApp', 'a'))
+    const { result } = renderHook(() => useMiniAppVisibility(false))
+
+    act(() => result.current.hide(mocks.miniApps[0]))
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith({
+        title: i18n.t('miniApp.hide_failed'),
+        description: "MiniApp with id 'a' not found",
+        data: { suppressDetail: true }
+      })
+    )
+  })
+
+  it('keeps toast Details when a bulk change fails on a server fault after the panel closed', async () => {
+    const bulk = Object.assign(DataApiErrorFactory.invalidOperation('setAppStatusBulk: 1 of 2 updates failed'), {
+      cause: DataApiErrorFactory.internal(new Error('database is locked'))
+    })
+    mocks.setAppStatusBulk.mockRejectedValueOnce(bulk)
+    const { result } = renderHook(() => useMiniAppVisibility(false))
+
+    act(() => result.current.swap())
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: i18n.t('miniApps.update_partial_failure_generic'),
+          data: expect.objectContaining({
+            errorContext: expect.objectContaining({
+              message: expect.stringMatching(/database is locked/),
+              operation: 'miniapp.update_status_bulk'
+            })
+          })
+        })
+      )
+    )
+  })
+
+  it('toasts a bulk change refused for every row without a fault report once the panel closed', async () => {
+    const bulk = Object.assign(DataApiErrorFactory.invalidOperation('setAppStatusBulk: 1 of 1 updates failed'), {
+      cause: DataApiErrorFactory.notFound('MiniApp', 'c')
+    })
+    mocks.setAppStatusBulk.mockRejectedValueOnce(bulk)
+    const { result } = renderHook(() => useMiniAppVisibility(false))
+
+    act(() => result.current.reset())
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: i18n.t('miniApps.update_partial_failure_generic'),
+          data: { suppressDetail: true }
+        })
+      )
+    )
+  })
+
+  // The panel is modal, so a window toast and its Details would be out of keyboard reach.
+  it('keeps a bulk failure inside the open panel with its partial-update count and clears it on close', async () => {
+    const bulk = Object.assign(
+      DataApiErrorFactory.invalidOperation('setAppStatusBulk: 1 of 2 updates failed', '1 of 2 updates failed'),
+      { cause: DataApiErrorFactory.internal(new Error('database is locked')) }
+    )
+    mocks.setAppStatusBulk.mockRejectedValueOnce(bulk)
+    const { result, rerender } = renderHook(({ open }) => useMiniAppVisibility(open), { initialProps: { open: true } })
+
+    act(() => result.current.swap())
+
+    await waitFor(() =>
+      expect(result.current.failure).toMatchObject({
+        title: i18n.t('miniApps.update_partial_failure_generic'),
+        info: '1 of 2 updates failed',
+        error: bulk,
+        operation: 'miniapp.update_status_bulk'
+      })
+    )
+    expect(toast.error).not.toHaveBeenCalled()
+    rerender({ open: false })
+    expect(result.current.failure).toBeNull()
+  })
+
+  it('clears the previous failure when the user repeats the change successfully', async () => {
+    const app = stubApp('a')
+    mocks.miniApps = [app]
+    mocks.updateAppStatus.mockRejectedValueOnce(new Error('disk full')).mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() => useMiniAppVisibility(true))
+
+    act(() => result.current.hide(app))
+    await waitFor(() => expect(result.current.failure).not.toBeNull())
+    act(() => result.current.hide(app))
+
+    expect(result.current.failure).toBeNull()
+    await act(async () => {})
+    expect(result.current.failure).toBeNull()
+  })
+
+  it('reports a change that fails after the page unmounts with the panel open through the toast', async () => {
+    const app = stubApp('a')
+    mocks.miniApps = [app]
+    let fail: (error: Error) => void = () => undefined
+    mocks.updateAppStatus.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      })
+    )
+    const { result, unmount } = renderHook(() => useMiniAppVisibility(true))
+    act(() => result.current.hide(app))
+    unmount()
+
+    fail(new Error('disk full'))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
   })
 
   it('show flips a single row to enabled via updateAppStatus', () => {
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.show(mocks.disabled[0]))
 
     expect(result.current.visible.map((a) => a.appId)).toEqual(['a', 'b', 'c'])
@@ -85,7 +214,7 @@ describe('useMiniAppVisibility', () => {
     mocks.miniApps = [stubApp('a'), pinnedApp]
     mocks.disabled = [stubApp('c')]
 
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.swap())
 
     // Pinned 'p' stays visible; only the enabled row 'a' actually moves.
@@ -105,7 +234,7 @@ describe('useMiniAppVisibility', () => {
   })
 
   it('reset only promotes hidden rows; does not touch visible or pinned rows', () => {
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.reset())
 
     expect(result.current.hidden).toEqual([])
@@ -117,14 +246,14 @@ describe('useMiniAppVisibility', () => {
   it('reorderVisible reorders within the combined visible list', () => {
     mocks.miniApps = [stubApp('a'), { ...stubApp('p'), status: 'pinned' }, stubApp('b')]
 
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.reorderVisible(0, 1))
     expect(result.current.visible.map((a) => a.appId)).toEqual(['p', 'a', 'b'])
     expect(mocks.reorderMiniAppsByStatus).toHaveBeenCalledWith('visible', result.current.visible)
   })
 
   it('reorderVisible is a no-op when oldIndex === newIndex', () => {
-    const { result } = renderHook(() => useMiniAppVisibility())
+    const { result } = renderHook(() => useMiniAppVisibility(true))
     act(() => result.current.reorderVisible(0, 0))
     expect(mocks.reorderMiniAppsByStatus).not.toHaveBeenCalled()
   })
@@ -138,7 +267,7 @@ describe('useMiniAppVisibility', () => {
     mocks.miniApps = [stubApp('a'), stubApp('b')]
     mocks.disabled = []
 
-    const { result, rerender } = renderHook(() => useMiniAppVisibility())
+    const { result, rerender } = renderHook(() => useMiniAppVisibility(true))
     expect(result.current.visible.find((x) => x.appId === 'a')?.status).toBe('enabled')
 
     // Simulate upstream PATCH landing: status flip but same membership/order.

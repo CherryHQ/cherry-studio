@@ -15,7 +15,7 @@ import { useExitPresence } from '@renderer/hooks/useExitPresence'
 import { useMiniAppInstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
 import { useMiniApps } from '@renderer/hooks/useMiniApps'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
-import { toast } from '@renderer/services/toast'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { isDataApiError } from '@shared/data/api/errors'
 import type { MiniApp } from '@shared/data/types/miniApp'
@@ -98,7 +98,7 @@ const MiniAppsPage: FC = () => {
     const app = miniAppsRef.current.find((candidate) => candidate.appId === appId)
     if (app) setEditingApp(app)
   }, [])
-  const visibility = useMiniAppVisibility()
+  const visibility = useMiniAppVisibility(settingsOpen)
   const droppedInstall = useMiniAppInstallPreview(() => undefined)
   const droppedPreview = useExitPresence(droppedInstall.preview)
   const packageDropzone = useMiniAppPackageDrop(droppedInstall.settle)
@@ -141,7 +141,10 @@ const MiniAppsPage: FC = () => {
 
   useEffect(() => {
     if (droppedInstall.error) {
-      toast.error(t(droppedInstall.error.key, droppedInstall.error.params))
+      toastAppError(t(droppedInstall.error.key, droppedInstall.error.params), droppedInstall.error.cause, {
+        source: 'miniapp',
+        operation: droppedInstall.error.operation
+      })
     }
   }, [droppedInstall.error, t])
 

@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { preferenceService } from '@data/PreferenceService'
 import { AgentTerminalDialog } from '@renderer/components/localAgent/AgentTerminalDialog'
 import { useAvailableTerminals } from '@renderer/hooks/agent/useAvailableTerminals'
 import { ipcApi } from '@renderer/ipc'
+import type { InlineErrorDetailInput } from '@renderer/services/AppErrorDetailService'
 import { toast } from '@renderer/services/toast'
 import { getErrorMessage } from '@renderer/utils/error'
 import { getLocalAgentCliToolId, type LocalAgentPreset } from '@shared/ai/localAgent'
@@ -15,6 +17,9 @@ const workspacePreferences = {
   configs: 'feature.code_cli.configs',
   workspace: 'feature.code_cli.workspace'
 } as const
+
+/** `failure` is shown inside the dialog, which stays open for a retry; omit it when nothing failed (e.g. cancelled). */
+export type TerminalLaunchOutcome = { ok: true } | { ok: false; failure?: InlineErrorDetailInput }
 
 function resolveWorkspace(configs: CodeCliConfigs, key: string, workspace: CodeCliWorkspace) {
   if (workspace.directoryHistory !== undefined) {
@@ -43,8 +48,9 @@ export function LocalAgentTerminalDialog({
   preset: LocalAgentPreset
   name: string
   onClose: () => void
-  onLaunch: (options: { directory: string; terminal?: string }) => Promise<boolean>
+  onLaunch: (options: { directory: string; terminal?: string }) => Promise<TerminalLaunchOutcome>
 }) {
+  const { t } = useTranslation()
   const [configs] = usePreference('feature.code_cli.configs')
   const [workspace, setWorkspace] = usePreference('feature.code_cli.workspace')
   const key = getLocalAgentCliToolId(preset.id) ?? preset.id
@@ -53,12 +59,14 @@ export function LocalAgentTerminalDialog({
   const [chosenDirectory, setDirectory] = useState<string>()
   const [chosenTerminal, setTerminal] = useState<string>()
   const [launching, setLaunching] = useState(false)
+  const [failure, setFailure] = useState<InlineErrorDetailInput | null>(null)
   const shared = resolveWorkspace(configs, key, workspace)
   const directory = chosenDirectory ?? shared.directory
   const terminal = chosenTerminal ?? saved?.terminal ?? terminals[0]?.id
   const close = () => {
     setDirectory(undefined)
     setTerminal(undefined)
+    setFailure(null)
     onClose()
   }
   const selectFolder = async () => {
@@ -74,6 +82,7 @@ export function LocalAgentTerminalDialog({
   const launch = async () => {
     if (!directory || launching) return
     setLaunching(true)
+    setFailure(null)
     try {
       const latest = await preferenceService.getMultiple(workspacePreferences)
       const { directoryHistory } = resolveWorkspace(latest.configs, key, latest.workspace)
@@ -87,9 +96,16 @@ export function LocalAgentTerminalDialog({
           directoryHistory: [directory, ...directoryHistory.filter((path) => path !== directory)]
         }
       })
-      if (await onLaunch({ directory, terminal })) close()
+      const outcome = await onLaunch({ directory, terminal })
+      if (outcome.ok) close()
+      else if (outcome.failure) setFailure(outcome.failure)
     } catch (error) {
-      toast.error(getErrorMessage(error))
+      setFailure({
+        error,
+        message: t('code.launch.error'),
+        source: 'local_agents',
+        operation: 'local_agent.save_workspace'
+      })
     } finally {
       setLaunching(false)
     }
@@ -117,6 +133,7 @@ export function LocalAgentTerminalDialog({
       terminals={terminals}
       selectedTerminal={terminal}
       launching={launching}
+      failure={failure}
       onClose={close}
       onSelectFolder={() => void selectFolder()}
       onSelectTerminal={setTerminal}

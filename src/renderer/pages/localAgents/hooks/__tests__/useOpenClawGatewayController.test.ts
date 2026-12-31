@@ -349,7 +349,10 @@ describe('useOpenClawGatewayController', () => {
       else await result.current.onLaunch()
     })
     expect(result.current.launching).toBe(false)
-    expect(result.current.startupError).toEqual({ operation, message: 'api_key = "<redacted>"' })
+    expect(result.current.startupError).toMatchObject({ operation, message: 'api_key = "<redacted>"' })
+    // Details shows the thrown failure, so its message and stack carry the same redaction.
+    expect(result.current.startupError?.cause?.stack).toContain('<redacted>')
+    expect(JSON.stringify(result.current.startupError)).not.toContain(secret)
     expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
     if (failedRoute === 'openclaw.sync_config') {
@@ -454,5 +457,152 @@ describe('useOpenClawGatewayController', () => {
     expect(writeText).not.toHaveBeenCalled()
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it('names the dashboard step when the gateway started but the dashboard could not open', async () => {
+    mocks.requestMock.mockImplementation((route: string) => {
+      if (route === 'openclaw.get_dashboard_url') return Promise.resolve('not a url')
+      return Promise.resolve({ success: true })
+    })
+
+    const { result } = renderHook(() =>
+      useOpenClawGatewayController({
+        selectedCliTool: CodeCli.OPENCLAW,
+        enabledProvider,
+        currentProviderConfig: { modelId: 'anthropic::claude-sonnet-4-5' },
+        upsertProviderConfig: vi.fn(),
+        setCurrentProvider: vi.fn()
+      })
+    )
+
+    await act(async () => {
+      await result.current.onOpenDashboard()
+    })
+
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
+    expect(result.current.startupError?.operation).toBe('Open OpenClaw dashboard')
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it('keeps a thrown gateway launch rejection and can launch again', async () => {
+    const failure = new Error('gateway ipc rejected')
+    mocks.requestMock.mockImplementation((route: string) => {
+      if (route === 'openclaw.get_status') return Promise.resolve({ status: 'stopped' })
+      if (route === 'openclaw.sync_config') return Promise.resolve({ success: true })
+      if (route === 'openclaw.start_gateway') return Promise.reject(failure)
+      return Promise.resolve({ success: true })
+    })
+
+    const { result } = renderHook(() =>
+      useOpenClawGatewayController({
+        selectedCliTool: CodeCli.OPENCLAW,
+        enabledProvider,
+        currentProviderConfig: { modelId: 'anthropic::claude-sonnet-4-5' },
+        upsertProviderConfig: vi.fn(),
+        setCurrentProvider: vi.fn()
+      })
+    )
+
+    let outcome: unknown = 'pending'
+    await act(async () => {
+      outcome = await result.current.onLaunch()
+    })
+
+    expect(outcome).toBeUndefined()
+    expect(result.current.launching).toBe(false)
+    expect(mocks.openSmartMiniApp).not.toHaveBeenCalled()
+    expect(result.current.startupError?.cause).toMatchObject({ name: 'Error', message: 'gateway ipc rejected' })
+    expect(mocks.toastError).not.toHaveBeenCalled()
+
+    mocks.requestMock.mockImplementation((route: string) => {
+      if (route === 'openclaw.get_status') return Promise.resolve({ status: 'stopped' })
+      if (route === 'openclaw.sync_config') return Promise.resolve({ success: true })
+      if (route === 'openclaw.start_gateway') return Promise.resolve({ success: true })
+      if (route === 'openclaw.get_dashboard_url') return Promise.resolve('https://dashboard.local')
+      return Promise.resolve({ success: true })
+    })
+    await act(async () => {
+      await result.current.onLaunch()
+    })
+    // Launch starts the gateway only; the dashboard opens on an explicit request.
+    expect(mocks.requestMock.mock.calls.filter(([route]) => route === 'openclaw.start_gateway')).toHaveLength(2)
+    expect(result.current.launching).toBe(false)
+  })
+
+  it('keeps the raw gateway stop failure under a stop summary', async () => {
+    mocks.requestMock.mockImplementation((route: string) => {
+      if (route === 'openclaw.get_status') return Promise.resolve({ status: 'stopped' })
+      if (route === 'openclaw.stop_gateway')
+        return Promise.resolve({ success: false, message: 'Failed to stop gateway' })
+      return Promise.resolve({ success: true })
+    })
+
+    const { result } = renderHook(() =>
+      useOpenClawGatewayController({
+        selectedCliTool: CodeCli.OPENCLAW,
+        enabledProvider,
+        currentProviderConfig: { modelId: 'anthropic::claude-sonnet-4-5' },
+        upsertProviderConfig: vi.fn(),
+        setCurrentProvider: vi.fn()
+      })
+    )
+
+    await act(async () => {
+      await result.current.onStop()
+    })
+
+    expect(mocks.requestMock).toHaveBeenCalledWith('openclaw.stop_gateway')
+    expect(mocks.requestMock).not.toHaveBeenCalledWith('openclaw.start_gateway', expect.anything())
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'code.stop_failed',
+        description: 'Failed to stop gateway',
+        cause: expect.objectContaining({ message: 'Failed to stop gateway' }),
+        data: { source: 'code.openclaw', operation: 'openclaw.stop_gateway' }
+      })
+    )
+  })
+
+  it('keeps a thrown gateway stop error and clears the stopping state', async () => {
+    const stopError = new Error('gateway socket closed')
+    mocks.requestMock.mockImplementation((route: string) => {
+      if (route === 'openclaw.get_status') return Promise.resolve({ status: 'stopped' })
+      if (route === 'openclaw.stop_gateway') return Promise.reject(stopError)
+      return Promise.resolve({ success: true })
+    })
+
+    const { result } = renderHook(() =>
+      useOpenClawGatewayController({
+        selectedCliTool: CodeCli.OPENCLAW,
+        enabledProvider,
+        currentProviderConfig: { modelId: 'anthropic::claude-sonnet-4-5' },
+        upsertProviderConfig: vi.fn(),
+        setCurrentProvider: vi.fn()
+      })
+    )
+
+    let outcome: unknown = 'pending'
+    await act(async () => {
+      outcome = await result.current.onStop()
+    })
+
+    expect(outcome).toBeUndefined()
+    expect(result.current.stopping).toBe(false)
+    expect(mocks.requestMock).toHaveBeenCalledWith('openclaw.stop_gateway')
+    expect(mocks.requestMock).not.toHaveBeenCalledWith('openclaw.start_gateway', expect.anything())
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cause: stopError,
+        data: expect.objectContaining({
+          errorContext: expect.objectContaining({
+            message: 'gateway socket closed',
+            operation: 'openclaw.stop_gateway',
+            source: 'code.openclaw'
+          }),
+          localizedErrorMessage: 'code.stop_failed'
+        }),
+        title: 'code.stop_failed'
+      })
+    )
   })
 })

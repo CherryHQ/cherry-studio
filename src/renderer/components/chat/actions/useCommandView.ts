@@ -34,7 +34,7 @@ export function useCommandView(
             return
           return latest.current.resolve(id, args, origin)
         }
-        return runConfirmed(current)
+        return runConfirmed(id, current)
       },
       ids
     )
@@ -42,7 +42,7 @@ export function useCommandView(
   return { ...target, viewId }
 }
 
-function runConfirmed(current: () => Invocation | undefined) {
+function runConfirmed(command: string, current: () => Invocation | undefined) {
   const invocation = current()
   if (!invocation) return
   const { confirm } = invocation
@@ -53,6 +53,7 @@ function runConfirmed(current: () => Invocation | undefined) {
     okText: confirm.confirmText,
     cancelText: confirm.cancelText,
     danger: confirm.destructive,
+    operation: command,
     action: async () => {
       await current()?.run()
     }

@@ -5,6 +5,7 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { useMiniAppPopup } from '@renderer/hooks/useMiniAppPopup'
 import { ipcApi } from '@renderer/ipc'
+import { toastAppError } from '@renderer/services/AppErrorDetailService'
 import { resolveLaunchModelId } from '@renderer/services/cliConfig'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
@@ -18,7 +19,12 @@ import { useManagedToolStatus } from './useManagedToolStatus'
 
 const logger = loggerService.withContext('useOpenClawGatewayController')
 
-export type OpenClawStartupError = { operation: StartupOperation; message: string }
+export type OpenClawStartupError = {
+  operation: StartupOperation
+  message: string
+  /** A thrown failure with the same redaction as `message`, kept for Details. */
+  cause?: { name: string; message: string; stack?: string }
+}
 export type OpenClawStartupErrorState = readonly [
   OpenClawStartupError | null,
   Dispatch<SetStateAction<OpenClawStartupError | null>>
@@ -39,6 +45,15 @@ interface UseOpenClawGatewayControllerOptions {
 }
 
 export type StartupOperation = 'Sync OpenClaw configuration' | 'Start OpenClaw gateway' | 'Open OpenClaw dashboard'
+
+const redactStartupText = (text: string) => redactSecretTokens(redactSecretText(redactEmbeddedUrls(text)))
+
+function startupErrorFrom(operation: StartupOperation, thrown: unknown): OpenClawStartupError {
+  const message = redactStartupText(thrown instanceof Error ? thrown.message : String(thrown))
+  if (!(thrown instanceof Error)) return { operation, message }
+  const stack = thrown.stack ? redactStartupText(thrown.stack) : undefined
+  return { operation, message, cause: { name: thrown.name, message, stack } }
+}
 
 interface OpenClawGatewayController {
   canStop: boolean
@@ -110,29 +125,19 @@ export function useOpenClawGatewayController({
         ...(enabledProvider && isApiGatewayProviderId(enabledProvider.id) && { viaGateway: true })
       })
       if (!syncResult.success) {
-        setStartupError({
-          operation,
-          message: redactSecretTokens(redactSecretText(redactEmbeddedUrls(syncResult.message)))
-        })
+        setStartupError({ operation, message: redactStartupText(syncResult.message) })
         return
       }
 
       operation = 'Start OpenClaw gateway'
       const startResult = await ipcApi.request('openclaw.start_gateway', { port: gatewayPort })
       if (!startResult.success) {
-        setStartupError({
-          operation,
-          message: redactSecretTokens(redactSecretText(redactEmbeddedUrls(startResult.message)))
-        })
+        setStartupError({ operation, message: redactStartupText(startResult.message) })
         return
       }
     } catch (err) {
       logger.error('Failed to launch OpenClaw dashboard:', err as Error)
-      const message = err instanceof Error ? err.message : String(err)
-      setStartupError({
-        operation,
-        message: redactSecretTokens(redactSecretText(redactEmbeddedUrls(message)))
-      })
+      setStartupError(startupErrorFrom(operation, err))
     } finally {
       setLaunching(false)
     }
@@ -157,7 +162,7 @@ export function useOpenClawGatewayController({
     ].join('\n')
 
     try {
-      await navigator.clipboard.writeText(redactSecretTokens(redactSecretText(redactEmbeddedUrls(details))))
+      await navigator.clipboard.writeText(redactStartupText(details))
       toast.success(t('common.copied'))
     } catch {
       toast.error(t('common.copy_failed'))
@@ -171,12 +176,21 @@ export function useOpenClawGatewayController({
       setStopping(true)
       const result = await ipcApi.request('openclaw.stop_gateway')
       if (!result.success) {
-        toast.error(result.message)
+        const detail = result.message?.trim()
+        toast.error({
+          title: t('code.stop_failed'),
+          description: detail,
+          cause: detail ? { message: detail } : undefined,
+          data: { source: 'code.openclaw', operation: 'openclaw.stop_gateway' }
+        })
         return
       }
     } catch (err) {
       logger.error('Failed to stop OpenClaw gateway:', err as Error)
-      toast.error(t('code.launch.error'))
+      toastAppError(t('code.stop_failed'), err, {
+        source: 'code.openclaw',
+        operation: 'openclaw.stop_gateway'
+      })
     } finally {
       setStopping(false)
     }
@@ -188,21 +202,14 @@ export function useOpenClawGatewayController({
       setLaunching(true)
       const result = await ipcApi.request('openclaw.start_gateway', { port: gatewayPort })
       if (!result.success) {
-        setStartupError({
-          operation,
-          message: redactSecretTokens(redactSecretText(redactEmbeddedUrls(result.message)))
-        })
+        setStartupError({ operation, message: redactStartupText(result.message) })
         return
       }
       operation = 'Open OpenClaw dashboard'
       await openDashboard()
     } catch (err) {
       logger.error('Failed to open OpenClaw dashboard:', err as Error)
-      const message = err instanceof Error ? err.message : String(err)
-      setStartupError({
-        operation,
-        message: redactSecretTokens(redactSecretText(redactEmbeddedUrls(message)))
-      })
+      setStartupError(startupErrorFrom(operation, err))
     } finally {
       setLaunching(false)
     }

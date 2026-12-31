@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgen
 import { PopupHost } from '@renderer/components/PopupHost'
 import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
+import { appErrorDetailService } from '@renderer/services/AppErrorDetailService'
 import { POPUP_EXIT_MS, popupService } from '@renderer/services/popup'
 
 vi.mock('@renderer/services/popup', async (importOriginal) => await importOriginal())
@@ -34,6 +35,7 @@ describe('archive Agent conversations confirmation', () => {
     let result!: Promise<boolean>
     act(() => {
       result = archiveAgentSessionsPopup.show({
+        agentId: 'agent-a',
         agentName: 'Alpha Agent',
         sessionCount: 3,
         t: i18n.t,
@@ -52,11 +54,35 @@ describe('archive Agent conversations confirmation', () => {
     else expect(request).not.toHaveBeenCalled()
   })
 
+  it('keeps a failed archive open with a localized title and an archive-specific Details record', async () => {
+    const user = userEvent.setup()
+    const openDetail = vi.spyOn(appErrorDetailService, 'openAppErrorDetail').mockResolvedValue('opened')
+    render(<PopupHost />)
+    act(() => {
+      void archiveAgentSessionsPopup.show({
+        agentId: 'agent-a',
+        agentName: 'Alpha Agent',
+        t: i18n.t,
+        action: () => Promise.reject(new Error('SQLITE_BUSY: database is locked'))
+      })
+    })
+    await user.click(await screen.findByRole('button', { name: 'Archive' }))
+    const alert = await within(screen.getByRole('dialog')).findByRole('alert')
+    expect(alert).toHaveTextContent('Failed to archive')
+    expect(alert).not.toHaveTextContent('SQLITE_BUSY')
+    await user.click(within(alert).getByRole('button'))
+    await waitFor(() => expect(openDetail).toHaveBeenCalledTimes(1))
+    expect(openDetail.mock.calls[0][0].context).toMatchObject({
+      operation: 'agent.sessions.archive',
+      recordId: 'agent-a'
+    })
+  })
+
   it('omits the count when the host cannot provide it', async () => {
     const user = userEvent.setup()
     render(<PopupHost />)
     act(() => {
-      void archiveAgentSessionsPopup.show({ agentName: 'Alpha Agent', t: i18n.t, action: vi.fn() })
+      void archiveAgentSessionsPopup.show({ agentId: 'agent-a', agentName: 'Alpha Agent', t: i18n.t, action: vi.fn() })
     })
     expect(await screen.findByRole('dialog')).toHaveTextContent('Archive all conversations of “Alpha Agent”?')
     await user.click(screen.getByRole('button', { name: 'Cancel' }))

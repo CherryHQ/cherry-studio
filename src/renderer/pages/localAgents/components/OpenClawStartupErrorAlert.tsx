@@ -1,17 +1,28 @@
 import { Copy, X } from 'lucide-react'
-import type { FC } from 'react'
+import { type FC, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+
+import type { OpenClawStartupError, StartupOperation } from '../hooks/useOpenClawGatewayController'
+
+const DETAIL_OPERATION: Record<StartupOperation, string> = {
+  'Sync OpenClaw configuration': 'openclaw.sync_config',
+  'Start OpenClaw gateway': 'openclaw.start_gateway',
+  'Open OpenClaw dashboard': 'openclaw.open_dashboard'
+}
 
 interface OpenClawStartupErrorAlertProps {
-  startupError: { operation: string; message: string }
+  startupError: OpenClawStartupError
   onCopy: () => void
   onDismiss: () => void
 }
 
 export const OpenClawStartupErrorAlert: FC<OpenClawStartupErrorAlertProps> = ({ startupError, onCopy, onDismiss }) => {
   const { t } = useTranslation()
+  // One object per failure, so reopening Details stays on the same occurrence.
+  const fault = useMemo(() => startupError.cause ?? { message: startupError.message }, [startupError])
   return (
     <Alert
       type="error"
@@ -20,6 +31,12 @@ export const OpenClawStartupErrorAlert: FC<OpenClawStartupErrorAlertProps> = ({ 
       description={<pre className="selectable font-sans break-words whitespace-pre-wrap">{startupError.message}</pre>}
       action={
         <div className="flex items-center gap-1">
+          <ErrorDetailAction
+            error={fault}
+            message={t('code.launch.error')}
+            source="code.openclaw"
+            operation={DETAIL_OPERATION[startupError.operation]}
+          />
           <Button type="button" variant="outline" size="sm" onClick={onCopy}>
             <Copy size={12} />
             {t('common.copy')}
