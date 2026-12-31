@@ -171,6 +171,31 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-metric-speed')).toBeInTheDocument()
     expect(screen.queryByTestId('message-metric-total')).not.toBeInTheDocument()
   })
+
+  it('reconciles historical exclusive-input ACP localTurnUsage when rendering native-only message details', () => {
+    const message = createMessage({ requestCount: 0 })
+    message.localTurnUsage = {
+      nativeSessionId: 'native-agy',
+      model: 'gemini-4-neon',
+      reportedAt: 5_000,
+      correlation: 'unknown',
+      usage: {
+        inputTokens: 99_125,
+        outputTokens: 10_441,
+        totalTokens: 991_777,
+        noCacheTokens: 0,
+        cacheReadTokens: 882_211,
+        cacheWriteTokens: 0,
+        reasoningTokens: 5_426
+      }
+    }
+    render(<MessageTokenDetailsCard message={message} />)
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('981,336 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('10,441 Tokens')
+    expect(screen.getByTestId('message-metric-total')).toHaveTextContent('991,777 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('882,211 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('99,125 Tokens')
+  })
 })
 
 describe('Cherry Cloud Auto replies', () => {

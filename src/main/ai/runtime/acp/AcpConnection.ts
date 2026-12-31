@@ -95,7 +95,7 @@ import {
   type LocalAgentRuntime,
   type LocalAgentSelection
 } from '@shared/ai/localAgent'
-import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
+import { LocalAgentTurnUsageSchema, normalizeLocalAgentTurnUsageCounts } from '@shared/ai/localAgentUsage'
 import type { ToolTerminalDelta } from '@shared/ai/messageProjection'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import {
@@ -3528,7 +3528,6 @@ export class AcpConnection extends LocalConnection {
     }
   }
   private publishTurnUsage(usage: AcpTurnUsage, nativeSessionId: string, model: string | null): void {
-    // ACP totals already include cached tokens.
     const cachedRead = usage.cachedReadTokens ?? 0
     const cachedWrite = usage.cachedWriteTokens ?? 0
     const summary = LocalAgentTurnUsageSchema.safeParse({
@@ -3536,7 +3535,7 @@ export class AcpConnection extends LocalConnection {
       model,
       reportedAt: Date.now(),
       correlation: this.gatewayLease ? 'gateway' : 'unknown',
-      usage: {
+      usage: normalizeLocalAgentTurnUsageCounts({
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         totalTokens: usage.totalTokens,
@@ -3544,7 +3543,7 @@ export class AcpConnection extends LocalConnection {
         ...(usage.thoughtTokens != null ? { reasoningTokens: usage.thoughtTokens } : {}),
         ...(usage.cachedReadTokens != null ? { cacheReadTokens: usage.cachedReadTokens } : {}),
         ...(usage.cachedWriteTokens != null ? { cacheWriteTokens: usage.cachedWriteTokens } : {})
-      }
+      })
     })
     if (summary.success) this.events.push({ type: 'local-turn-usage', summary: summary.data })
   }
