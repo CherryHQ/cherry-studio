@@ -1177,11 +1177,10 @@ async function verifyUpdates(model) {
     const { workspaceId } = await data('GET', '/agent-sessions/' + sessionId)
     const owner = { pluginId, generation: start.generation, instance: crypto.randomUUID() }
     const scope = { sessionId, workspaceId, workspacePath: join(root, 'widgets'), environmentId: null, locale: 'en-US' }
-    const reading = await api('plugin.surface.read', { ...owner, scope, demand: ['badge', 'summary'] })
+    const reading = await api('plugin.surface.read', { ...owner, scope, demand: ['badge'] })
     assert.ok(reading.badge.label.startsWith('#42'))
-    const target = reading.bindings.find(({ kind, slot }) => kind === 'page' && slot === 'summary')
-    assert.ok(target)
-    const late = { ...owner, revision: reading.revision, ref: target.ref, slot: target.slot }
+    assert.ok(reading.badge.actionRef)
+    const late = { ...owner, revision: reading.revision, slot: 'badge', ref: reading.badge.actionRef }
     await review42(summary).press('Enter')
     await view(p, 'Restore the widget label')
     await clickGuest(p, '[role=tab][title="Files changed"]')
@@ -1251,7 +1250,7 @@ async function verifyUpdates(model) {
     assert.ok((await githubState(api)).generation > start.generation)
     const stale = await page.evaluate((input) => window.api.ipcApi.request('plugin.surface.invoke', input), late)
     expect(stale).toMatchObject({ ok: false, error: { code: 'UNAVAILABLE' } })
-    console.log('Late click on #42 rejected')
+    console.log('Late badge click on #42 rejected')
     async function inspectWindows(version) {
       await expect(grant).not.toBeChecked()
       expect((await current()).official.denied).toEqual(['agent.context.provide'])
