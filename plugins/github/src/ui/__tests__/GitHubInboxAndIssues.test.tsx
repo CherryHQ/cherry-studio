@@ -369,6 +369,7 @@ vi.mock('@cherrystudio/ui', () => {
   const SelectTrigger = ({ children }: { children?: ReactNode; className?: string }) => <div>{children}</div>
   const SelectValue = () => null
   const Separator = () => <hr />
+  const Skeleton = ({ className }: { className?: string }) => <div data-slot="skeleton" className={className} />
   const Tooltip = ({ children }: { children?: ReactNode; content?: unknown; asChild?: boolean }) => <>{children}</>
   const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
   const Textarea = {
@@ -409,6 +410,7 @@ vi.mock('@cherrystudio/ui', () => {
     SelectTrigger,
     SelectValue,
     Separator,
+    Skeleton,
     Tabs,
     TabsContent,
     TabsList,
