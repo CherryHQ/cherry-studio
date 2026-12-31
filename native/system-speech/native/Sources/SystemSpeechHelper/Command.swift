@@ -6,6 +6,7 @@ enum Operation: String, Codable, Sendable {
     case listAsrLocales = "list_asr_locales"
     case installAsrAssets = "install_asr_assets"
     case transcribe
+    case transcribeStream = "transcribe_stream"
     case synthesize
     case synthesizeStream = "synthesize_stream"
 }
@@ -19,6 +20,7 @@ struct NativeRequest: Decodable, Sendable {
     let text: String?
     let outputPath: String?
     let speed: Double?
+    var sampleRate: Int? = nil
 }
 
 enum ValidatedCommand: Sendable {
@@ -27,6 +29,7 @@ enum ValidatedCommand: Sendable {
     case listAsrLocales
     case installAsrAssets(locale: String)
     case transcribe(locale: String, inputPath: String)
+    case transcribeStream(locale: String, sampleRate: Int)
     case synthesizeStream(voiceId: String, text: String, speed: Double)
     case synthesize(voiceId: String, text: String, outputPath: String, speed: Double)
 }
@@ -45,6 +48,11 @@ extension NativeRequest {
             return .installAsrAssets(locale: try required(locale))
         case .transcribe:
             return .transcribe(locale: try required(locale), inputPath: try required(inputPath))
+        case .transcribeStream:
+            guard let sampleRate, (8000 ... 48000).contains(sampleRate) else {
+                throw HelperError(code: .invalidRequest)
+            }
+            return .transcribeStream(locale: try required(locale), sampleRate: sampleRate)
         case .synthesizeStream:
             guard let speed, speed.isFinite, (0.5 ... 2.0).contains(speed) else {
                 throw HelperError(code: .invalidRequest)
@@ -182,6 +190,11 @@ struct TranscribeResult: Encodable, Sendable {
 
 struct TranscribeSuccess: Encodable, Sendable {
     let operation = "transcribe"
+    let result: TranscribeResult
+}
+
+struct TranscribeStreamSuccess: Encodable, Sendable {
+    let operation = "transcribe_stream"
     let result: TranscribeResult
 }
 

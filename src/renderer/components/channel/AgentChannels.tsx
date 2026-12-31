@@ -200,7 +200,11 @@ export function AgentChannels({
                       ? channel.name === title
                         ? null
                         : channel.name
-                      : channelSummary(t, channel, permissionMode)}
+                      : channelSummary(
+                          t,
+                          channel,
+                          AGENT_RUNTIME_CAPABILITIES[agentType].permissionModes.length > 0 ? permissionMode : undefined
+                        )}
                   </div>
                 </div>
                 {isProfile ? (

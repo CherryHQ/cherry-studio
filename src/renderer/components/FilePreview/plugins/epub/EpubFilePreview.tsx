@@ -152,7 +152,7 @@ export default function EpubFilePreview({
                 </Button>
               ))}
             </nav>
-            <article className="select-text min-w-0 flex-1 whitespace-pre-wrap p-4">
+            <article className="min-w-0 flex-1 p-4 whitespace-pre-wrap select-text">
               {chapter.status === 'loading' ? (
                 <div role="status">{t('file_preview.loading')}</div>
               ) : chapter.status === 'error' ? (

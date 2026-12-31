@@ -219,8 +219,10 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
         },
         requestOptions(signal)
       )
+      const promptUsage = readPromptUsage(response)
       const observedUsage = usage?.read(response)
-      return { response, usage: readPromptUsage(response) ?? observedUsage }
+      const rawUsage = promptUsage ?? observedUsage
+      return { response, usage: rawUsage && usage?.normalizeUsage ? usage.normalizeUsage(rawUsage) : rawUsage }
     } finally {
       usage?.release()
     }
