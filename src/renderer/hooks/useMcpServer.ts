@@ -86,7 +86,7 @@ export const useScopedMcpServers = (
     )
   }, [boundServerIds, mcpServers, agentSession])
 
-  return { servers, isLoading }
+  return { servers, isLoading, error, hasData: data !== undefined }
 }
 
 /**
@@ -94,11 +94,12 @@ export const useScopedMcpServers = (
  * MCP tool availability can stay conservative until it is known.
  */
 export const useActiveMcpServers = (): McpServer[] | undefined => {
-  const { mcpServers, isLoading } = useMcpServers()
-  return useMemo(
-    () => (isLoading ? undefined : mcpServers.filter((server) => server.isActive)),
-    [isLoading, mcpServers]
-  )
+  const { mcpServers, isLoading, error, hasData } = useMcpServers()
+  // A FAILED first read is not an empty list: without cached data the hook would otherwise hand
+  // back `[]` and callers would treat "no tools" as known while Main can still resolve a linked
+  // server. Stay unknown in that case, exactly as while the first request is in flight.
+  const unknown = isLoading || (error !== undefined && !hasData)
+  return useMemo(() => (unknown ? undefined : mcpServers.filter((server) => server.isActive)), [unknown, mcpServers])
 }
 
 /**

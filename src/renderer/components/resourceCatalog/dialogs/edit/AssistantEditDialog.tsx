@@ -33,6 +33,7 @@ import { useProviders } from '@renderer/hooks/useProvider'
 import { useScopedKnowledgeToolSignals } from '@renderer/hooks/useScopedKnowledgeToolSignals'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { toast } from '@renderer/services/toast'
+import { hasMcpToolSignals } from '@renderer/utils/mcp'
 import { resolveModelSwitchSettings } from '@renderer/utils/model'
 import { MCP_MODE_OPTIONS, RESOURCE_PROMPT_POLISH_SYSTEM_PROMPT } from '@renderer/utils/resourceCatalog'
 import {
@@ -49,7 +50,7 @@ import {
 } from '@shared/data/types/contextSettings'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { clampThresholdPercent } from '@shared/utils/contextSettings'
-import { canSelectMcpServer, hasMcpToolSignals } from '@shared/utils/mcp'
+import { canSelectMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 

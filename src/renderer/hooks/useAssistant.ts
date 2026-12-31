@@ -29,13 +29,13 @@ import { useScopedKnowledgeToolSignals } from '@renderer/hooks/useScopedKnowledg
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import { ipcApi } from '@renderer/ipc'
 import type { Assistant, AssistantSettings } from '@renderer/types/assistant'
+import { hasMcpToolSignals } from '@renderer/utils/mcp'
 import { resolveModelSwitchSettings } from '@renderer/utils/model'
 import type { CreateAssistantDto, DeleteAssistantResult, UpdateAssistantDto } from '@shared/data/api/schemas/assistants'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { ChatModelSetting } from '@shared/data/preference/preferenceTypes'
 import type { Model } from '@shared/data/types/model'
 import { type UniqueModelId } from '@shared/data/types/model'
-import { hasMcpToolSignals } from '@shared/utils/mcp'
 import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 const logger = loggerService.withContext('useAssistant')

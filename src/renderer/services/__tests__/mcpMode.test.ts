@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Assistant } from '@renderer/types/assistant'
-import { getEffectiveMcpMode, hasMcpToolSignals } from '@shared/utils/mcp'
+import { hasMcpToolSignals } from '@renderer/utils/mcp'
+import { getEffectiveMcpMode } from '@shared/utils/mcp'
 
 describe('getEffectiveMcpMode', () => {
   it('returns mcpMode when explicitly set to auto', () => {
