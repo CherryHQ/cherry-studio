@@ -80,6 +80,22 @@ export function resolveEffectiveEndpoint(
   return { endpointType, baseUrl: imageHost || getBaseUrl(provider, endpointType), providerOptionsKey }
 }
 
+/** The operation an explicit endpoint type stands for, so fallback resolution keeps it. */
+const intentForEndpointType = (endpointType: EndpointType | undefined): ResolveEndpointIntent => {
+  switch (endpointType) {
+    case ENDPOINT_TYPE.OPENAI_IMAGE_EDIT:
+      return 'image-edit'
+    case ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION:
+      return 'image'
+    case ENDPOINT_TYPE.OPENAI_EMBEDDINGS:
+      return 'embedding'
+    case ENDPOINT_TYPE.JINA_RERANK:
+      return 'rerank'
+    default:
+      return 'chat'
+  }
+}
+
 /** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
 export function resolveModalityEndpoint(
   provider: Provider,
@@ -92,7 +108,10 @@ export function resolveModalityEndpoint(
       baseUrl: newApiImageHost(provider, model, endpointType) || getBaseUrl(provider, endpointType)
     }
   }
-  return resolveEffectiveEndpoint(provider, model)
+  // The dedicated endpoint is not declared. Keep the modality so the fallback cannot promote a
+  // chat default to a vendor-native endpoint that does not serve this operation (a New API relay
+  // serves /v1/embeddings, not the Gemini /v1beta/embeddings route).
+  return resolveEffectiveEndpoint(provider, model, undefined, intentForEndpointType(endpointType))
 }
 
 /** Maps base id → variant id (`openai` + `openai-chat-completions` → `openai-chat`). No-op when no variant exists. */

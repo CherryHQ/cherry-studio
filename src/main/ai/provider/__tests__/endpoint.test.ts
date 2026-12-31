@@ -967,6 +967,30 @@ describe('resolveModalityEndpoint', () => {
     expect(resolveAiSdkProviderId(provider, resolved.endpointType)).toBe(appProviderIds['openai-compatible'])
   })
 
+  it('keeps an embeddings request on the relay chat host when the relay omits an embeddings endpoint', () => {
+    // New API channel ordering (OpenAI before Gemini) with no declared embeddings endpoint: the
+    // modality must survive the fallback, or the request is promoted to the Gemini /v1beta route
+    // that the relay does not register for /embeddings.
+    const provider = makeProvider({
+      id: 'aionly',
+      presetProviderId: 'aionly',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1', adapterFamily: 'newapi' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://relay.example', adapterFamily: 'newapi' }
+      }
+    })
+    const model = makeModel({
+      apiModelId: 'gemini-embedding-2-preview',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
+    })
+
+    expect(resolveModalityEndpoint(provider, model, ENDPOINT_TYPE.OPENAI_EMBEDDINGS)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example/v1'
+    })
+  })
+
   it('keeps standard resolution for models without an explicit embeddings endpoint', () => {
     const provider = makeProvider({
       id: 'fixture',
