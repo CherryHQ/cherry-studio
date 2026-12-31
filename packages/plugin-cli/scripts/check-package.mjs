@@ -4,7 +4,9 @@ import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve, sep } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { createInterface } from 'node:readline'
+
+import { replayRelease } from './replay-release.mjs'
 
 const workspace = resolve(import.meta.dirname, '../../..')
 const sandbox = mkdtempSync(join(tmpdir(), 'cherry-plugin-consumer-'))
@@ -19,13 +21,32 @@ const env = {
 }
 
 function pnpm(cwd, ...args) {
-  return execFileSync('pnpm', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  return execFileSync('pnpm', args, { cwd, env, encoding: 'utf8', stdio: 'pipe' })
 }
 
 function install(cwd) {
   const overrides = packages.map((name) => `  '@cherrystudio/${name}': 'file:../${name}.tgz'`)
   writeFileSync(join(cwd, 'pnpm-workspace.yaml'), ['overrides:', ...overrides, ''].join('\n'))
   console.log(pnpm(cwd, 'install', '--ignore-scripts', '--prefer-offline', '--no-frozen-lockfile'))
+}
+
+function versionProject(cwd) {
+  const history = readFileSync(join(cwd, 'CHANGELOG.md'), 'utf8')
+  const changeset = join(cwd, '.changeset', 'test.md')
+  const note = '---\n"alice.notes": minor\n---\n\n## en\n\nShow recent notes.\n'
+  writeFileSync(changeset, note)
+  const run = () => pnpm(cwd, 'run', 'version:plugin')
+  assert.throws(run, /requires release notes/)
+  assert.equal(readFileSync(join(cwd, 'CHANGELOG.md'), 'utf8'), history)
+  assert.equal(readFileSync(changeset, 'utf8'), note)
+  writeFileSync(changeset, note + '\n## zh\n\n显示最近的笔记。\n')
+  run()
+  assert.equal(existsSync(changeset), false)
+  for (const file of ['package.json', 'plugin.json']) {
+    assert.equal(JSON.parse(readFileSync(join(cwd, file), 'utf8')).version, '1.1.0')
+  }
+  assert.match(readFileSync(join(cwd, 'CHANGELOG.md'), 'utf8'), /## 1\.1\.0\n\nShow recent notes\.\n\n## 1\.0\.0/)
+  assert.match(readFileSync(join(cwd, 'CHANGELOG.zh.md'), 'utf8'), /## 1\.1\.0\n\n显示最近的笔记。\n\n## 1\.0\.0/)
 }
 
 async function watch(cwd) {
@@ -35,22 +56,27 @@ async function watch(cwd) {
   const child = spawn(process.execPath, ['node_modules/@cherrystudio/plugin-cli/dist/cli.mjs', 'build', '--watch'], {
     cwd,
     env,
-    stdio: 'inherit'
+    stdio: ['ignore', 'pipe', 'inherit']
   })
   const closed = once(child, 'close')
-  async function waitFor(label) {
-    const end = Date.now() + 30_000
-    while (Date.now() < end && child.exitCode === null) {
-      if (existsSync(bundle) && readFileSync(bundle, 'utf8').includes(label)) return
-      await delay(100)
-    }
-    throw new Error(`Expected ${label} in the rebuilt Worker`)
-  }
+  const timeout = setTimeout(() => child.kill(), 30_000)
   try {
-    await waitFor('Compact')
-    writeFileSync(source, readFileSync(source, 'utf8').replace("'Compact'", "'Rebuilt locally'"))
-    await waitFor('Rebuilt locally')
+    // Vite writes the Worker before it finishes registering the first build's watch files.
+    let edited = false
+    for await (const line of createInterface({ input: child.stdout })) {
+      if (!line.includes('built in ')) continue
+      const output = readFileSync(bundle, 'utf8')
+      if (edited) {
+        assert.match(output, /Rebuilt locally/)
+        return
+      }
+      assert.match(output, /Compact/)
+      edited = true
+      writeFileSync(source, readFileSync(source, 'utf8').replace("'Compact'", "'Rebuilt locally'"))
+    }
+    throw new Error('The Worker watch build did not finish')
   } finally {
+    clearTimeout(timeout)
     child.kill()
     await closed
   }
@@ -72,7 +98,16 @@ try {
   for (const full of [false, true]) {
     const name = full ? 'alice.notes' : 'bob.docs'
     const cwd = join(sandbox, name)
-    pnpm(tool, 'exec', 'cherry-plugin', 'init', cwd, '--name', name, ...(full ? ['--worker', '--page'] : []))
+    pnpm(
+      tool,
+      'exec',
+      'cherry-plugin',
+      'init',
+      cwd,
+      '--name',
+      name,
+      ...(full ? ['--worker', '--page', '--changesets'] : [])
+    )
     install(cwd)
     if (full) {
       const sdk = JSON.parse(readFileSync(join(cwd, 'node_modules/@cherrystudio/plugin-sdk/package.json'), 'utf8'))
@@ -101,6 +136,12 @@ try {
       cli('pack', 'dist', 'rebuilt.tgz')
       assert.deepEqual(readFileSync(join(cwd, path)), readFileSync(join(cwd, 'rebuilt.tgz')))
       await watch(cwd)
+      const previous = join(sandbox, 'previous.json')
+      writeFileSync(previous, readFileSync(join(cwd, 'plugin.json')))
+      assert.throws(() => cli('publish', path, '--dry-run', '--previous', previous), /increase/)
+      versionProject(cwd)
+      pnpm(cwd, 'run', 'build')
+      replayRelease(cwd, sandbox, env)
     }
     console.log(`Verified ${archive.package}@${archive.version} from packed tools`)
   }

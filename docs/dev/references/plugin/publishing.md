@@ -39,7 +39,7 @@ For official plugins, [Preview builds](../../../../.github/workflows/preview-rel
 
 ## Prepare the plugin page
 
-Official and community plugins use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
+Official and [community plugins](authoring.md) use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
 
 ```text
 my-plugin/

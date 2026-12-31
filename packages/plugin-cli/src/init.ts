@@ -12,9 +12,10 @@ interface Options {
   name?: string
   worker?: boolean
   page?: boolean
+  changesets?: boolean
 }
 
-export function initProject(root: string, { name = 'alice.notes', worker, page }: Options) {
+export function initProject(root: string, { name = 'alice.notes', worker, page, changesets }: Options) {
   mkdirSync(root, { recursive: true })
   if (readdirSync(root).some((file) => file !== '.git')) throw new Error('Choose an empty directory for the plugin')
   const { sample, plugin } = authoringSchema('community')
@@ -47,10 +48,14 @@ export function initProject(root: string, { name = 'alice.notes', worker, page }
       build: 'cherry-plugin build',
       dev: 'cherry-plugin build --watch',
       typecheck: 'tsc --noEmit',
-      release: 'cherry-plugin release'
+      release: 'cherry-plugin release',
+      ...(changesets && {
+        'version:plugin': 'cherry-plugin validate . && node .changeset/version-plugin.mjs && cherry-plugin validate .'
+      })
     },
     devDependencies: {
       [tool.name]: tool.version,
+      ...(changesets && { '@changesets/cli': '3.0.3', '@changesets/read': '1.0.1' }),
       [sdk]: tool.dependencies[sdk],
       typescript: deps.typescript,
       vite: deps.vite,
@@ -97,9 +102,44 @@ export function initProject(root: string, { name = 'alice.notes', worker, page }
     'CHANGELOG.md': `# Changes\n\n## ${sample.version}\n\n- Show a note in the session overview.\n`,
     'CHANGELOG.zh.md': `# 版本历史\n\n## ${sample.version}\n\n- 在会话概览中显示笔记。\n`
   }
+  const template = (file: string) => readFileSync(new URL('../templates/' + file, import.meta.url), 'utf8')
+  if (changesets) {
+    files['.changeset/config.json'] = json({
+      changelog: false,
+      commit: false,
+      access: 'public',
+      baseBranch: 'main',
+      privatePackages: { version: true, tag: false },
+      fixed: [],
+      linked: [],
+      ignore: [],
+      updateInternalDependencies: 'patch'
+    })
+    files['.changeset/version-plugin.mjs'] = template('version-plugin.mjs')
+    files['.github/workflows/release.yml'] = template('release.yml').replace('__CLI_VERSION__', tool.version)
+    files['.changeset/README.md'] = `# Release a plugin / 发布插件
+
+Commit the pnpm lockfile. Allow GitHub Actions to create pull requests and set your repository's NPM_TOKEN for the author's scope. Save a note like this as .changeset/example.md and merge it into main. Review and merge the generated version PR to publish.
+
+提交 pnpm 锁文件，允许 GitHub Actions 创建拉取请求，在仓库设置中为自己的 npm 作用域配置 NPM_TOKEN。将下面的示例写入 .changeset/example.md 并合入 main。审核并合入自动生成的版本 PR 后才会发布。
+
+~~~md
+---
+"${name}": patch
+---
+
+## en
+
+Show a more compact note.
+
+## zh
+
+精简笔记布局。
+~~~
+`
+  }
   for (const file of ['summary.tsx', 'page.tsx']) {
-    if (file === 'summary.tsx' ? worker : page)
-      files['src/' + file] = readFileSync(new URL('../templates/' + file, import.meta.url), 'utf8')
+    if (file === 'summary.tsx' ? worker : page) files['src/' + file] = template(file)
   }
   for (const [file, source] of Object.entries(files)) {
     const path = join(root, file)

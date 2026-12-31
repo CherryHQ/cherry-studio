@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-26-community-plugin-distribution.zh.md)
 
-The [independent plugin tooling proposal](../../proposed/architecture/2026-12-31-plugin-authoring-and-publication.md) would move author commands out of the desktop checkout and replace the legacy community entry declarations and their preview fields for new releases. This decision continues to govern author identity, reviewed pins, unlisting and preview-only admission.
+[Independent plugin tooling](2026-12-31-plugin-authoring-and-publication.md) defines the author CLI and format 2 entry inventory. This decision owns author identity, reviewed pins, unlisting and preview-only admission.
 
 ## Problem
 

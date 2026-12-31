@@ -542,6 +542,10 @@
       "sources": ["packages/ui/scripts/build-theme-css.ts","packages/ui/scripts/theme-contract.ts","src/main/features/miniApp/runtime/protocol.ts"]
     },
     {
+      "path": "docs/dev/references/plugin/authoring.md",
+      "sources": ["packages/agent-plugin-format/src/community.ts","packages/agent-plugin-format/src/schema.ts","packages/plugin-cli/src/archive.ts","packages/plugin-cli/src/cli.ts","packages/plugin-cli/src/init.ts","packages/plugin-cli/src/npmRegistry.ts","packages/plugin-cli/src/project.ts","packages/plugin-cli/src/publish.ts","packages/plugin-cli/templates/release.yml","packages/plugin-cli/templates/version-plugin.mjs","scripts/official-plugins/registry.ts","scripts/official-plugins/registryCli.ts"]
+    },
+    {
       "path": "docs/dev/references/plugin/publishing.md",
       "sources": [".github/workflows/plugin-release.yml",".github/workflows/plugin-schemas.yml","packages/agent-plugin-format/src/distribution.json","scripts/official-plugins/publish.sh","scripts/official-plugins/publish.test.sh","scripts/official-plugins/release.ts","scripts/official-plugins/reproduce.ts","scripts/official-plugins/trialCatalog.mjs","scripts/official-plugins/trialCheck.mjs","src/main/features/plugins/package/official/OfficialActivation.ts","src/main/features/plugins/package/official/OfficialInstaller.ts","src/main/features/plugins/package/official/runtime.ts","src/main/features/plugins/package/official/trust.ts","src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx","src/renderer/pages/marketplace/MarketplacePlugins.tsx"]
     },

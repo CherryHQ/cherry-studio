@@ -39,7 +39,7 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 
 ## 准备插件介绍
 
-官方插件与社区插件采用同一种源码布局。无论插件在独立仓库还是在工作区内，都把文档放在 `plugin.json` 旁边。可参考 [GitHub 插件](../../../../plugins/github/README.md)及其[版本历史](../../../../plugins/github/CHANGELOG.md)。
+官方插件与[社区插件](authoring.md)采用同一种源码布局。无论插件在独立仓库还是在工作区内，都把文档放在 `plugin.json` 旁边。可参考 [GitHub 插件](../../../../plugins/github/README.md)及其[版本历史](../../../../plugins/github/CHANGELOG.md)。
 
 ```text
 my-plugin/
