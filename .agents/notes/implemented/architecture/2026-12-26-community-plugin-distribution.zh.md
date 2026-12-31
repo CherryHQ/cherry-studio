@@ -4,7 +4,7 @@ Status: implemented
 
 [English](2026-12-26-community-plugin-distribution.md) | 中文
 
-[独立插件开发工具提案](../../proposed/architecture/2026-12-31-plugin-authoring-and-publication.md)计划让作者在桌面端仓库之外使用开发命令，并为新版本替换旧的社区入口声明及其预览字段。作者身份、审核后的版本锁定、下架和仅允许预览的准入策略仍由本文约定。
+[独立插件开发工具](2026-12-31-plugin-authoring-and-publication.md)定义作者使用的 CLI 和格式版本 2 的入口清单。作者身份、审核后的版本锁定、下架和仅允许预览的准入策略仍由本文约定。
 
 ## 问题
 

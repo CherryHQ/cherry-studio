@@ -4,7 +4,7 @@ Status: implemented
 
 English | [中文](2026-12-18-official-plugin-distribution-and-server.zh.md)
 
-The [independent plugin tooling proposal](../../proposed/architecture/2026-12-31-plugin-authoring-and-publication.md) would share build and archive checks with community authors. Official package identity, provenance, catalog signing and admission remain here.
+[Independent plugin tooling](2026-12-31-plugin-authoring-and-publication.md) shares build and archive checks with community authors. This decision owns official identity, provenance, catalog signing and admission.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) allows reviewed releases to switch without a restart after the old instance drains. This note still governs signed releases, revocation, consent and recovery on restart.
 
