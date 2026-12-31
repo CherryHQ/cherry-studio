@@ -149,6 +149,7 @@ async function readSettledSwatches(group: Locator): Promise<SwatchStyle[]> {
     .poll(
       async () => {
         latest = await readSwatches(group)
+        if (latest.length === 0) return 'no swatches'
         const unmeasured = latest.filter(({ borderWidths }) => !borderWidths.every(Number.isFinite))
         return unmeasured.length === 0
           ? 'measured'
@@ -157,6 +158,32 @@ async function readSettledSwatches(group: Locator): Promise<SwatchStyle[]> {
       { message: 'every swatch must report numeric outline widths once the picker settles' }
     )
     .toBe('measured')
+  return latest
+}
+
+/**
+ * Picking a color saves the assistant and the picker can close while the editor refetches it. Reopen the picker
+ * when it closed, then wait until the whole palette is rendered and the picked swatch is the only selected one.
+ */
+async function readPickedSwatches(group: Locator, reopen: () => Promise<void>, label: string): Promise<SwatchStyle[]> {
+  let latest: SwatchStyle[] = []
+  await expect
+    .poll(
+      async () => {
+        let current = await readSwatches(group)
+        if (current.length === 0 && !(await group.isVisible().catch(() => false))) {
+          await reopen().catch(() => undefined)
+          current = await readSwatches(group)
+        }
+        latest = current
+        if (current.length !== CHERRY_IP_COLOR_IDS.length) return 'incomplete'
+        if (!current.every(({ borderWidths }) => borderWidths.every(Number.isFinite))) return 'unmeasured'
+        const selected = selectedLabels(current).map(({ label: item }) => item)
+        return selected.length === 1 ? selected[0] : 'unselected'
+      },
+      { message: 'only the picked swatch may be selected once the picker settles' }
+    )
+    .toBe(label)
   return latest
 }
 
@@ -329,23 +356,14 @@ export async function avatarPickerPopoverBounds(
       const currentColor = parseCherryIpAvatarColor(before.emoji)
       const target = CHERRY_IP_COLOR_IDS.find((color) => color !== currentColor)!
       await swatch(target).click()
-      // The editor refetches the assistant after a pick and the picker can close while it reloads, so reopen it
-      // before measuring. The selection moves to the picked swatch either way.
+      // The editor saves the pick and refetches the assistant; the picker can close while it realigns, so wait
+      // for the saved value and reopen the picker before measuring the moved ring.
       await expect
-        .poll(
-          async () => {
-            if (!(await popover().isVisible())) await openPicker().catch(() => undefined)
-            if (!(await popover().isVisible())) return false
-            const current = await readSwatches(colorGroup())
-            if (!current.every(({ borderWidths }) => borderWidths.every(Number.isFinite))) return false
-            const selected = selectedLabels(current).map(({ label }) => label)
-            return selected.length === 1 && selected[0] === colorLabel(target)
-          },
-          { message: 'only the picked swatch may be selected' }
-        )
-        .toBe(true)
-      await expect(popover()).toBeVisible()
-      const swatches = await readSettledSwatches(colorGroup())
+        .poll(async () => parseCherryIpAvatarColor((await readAssistant(id)).emoji), {
+          message: 'the picked color must be saved'
+        })
+        .toBe(target)
+      const swatches = await readPickedSwatches(colorGroup(), openPicker, colorLabel(target))
       expectPaletteSwatches(swatches)
       for (const style of swatches) {
         if (style.label === colorLabel(target)) expectSelectedSwatch(style)
