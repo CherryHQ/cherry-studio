@@ -1,14 +1,14 @@
-import { getToolName, isToolUIPart } from 'ai'
+import { isToolUIPart } from 'ai'
 
-import { CHERRY_CUSTOM_TOOL_TYPE } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord } from '@shared/utils/type'
 
-import { isCodemodeToolName } from '../meta/metaToolNames'
+import { isReadToolView } from '../agent/readToolImages'
 import { projectToolCall } from '../model/projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
+import { resolveToolRoute } from '../registry/resolveToolRoute'
 
 const TOOL_RESULT_MEDIA_PREFIX = 'cherry-media://tool-result/'
 
@@ -25,19 +25,19 @@ const SAFE_IMAGE_MIME_TYPES = new Set([
 
 const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#].*)?$/i
 
-export interface CodemodeAudioItem {
+export interface McpResultAudioItem {
   readonly data: string
   readonly mimeType: string
 }
 
-export interface CodemodeVideoItem {
+export interface McpResultVideoItem {
   readonly url?: string
   readonly filePath?: string
   readonly mimeType?: string
   readonly name?: string
 }
 
-export interface CodemodeResourceItem {
+export interface McpResultResourceItem {
   readonly uri: string
   readonly mimeType?: string
   readonly text?: string
@@ -45,7 +45,7 @@ export interface CodemodeResourceItem {
   readonly filename?: string
 }
 
-export interface CodemodeResourceLinkItem {
+export interface McpResultResourceLinkItem {
   readonly uri: string
   readonly name: string
   readonly title?: string
@@ -53,17 +53,17 @@ export interface CodemodeResourceLinkItem {
   readonly mimeType?: string
 }
 
-export interface CodemodeExtractedMedia {
+export interface ExtractedMcpResultMedia {
   readonly images: string[]
-  readonly audios: CodemodeAudioItem[]
-  readonly videos: CodemodeVideoItem[]
-  readonly resources: CodemodeResourceItem[]
-  readonly resourceLinks: CodemodeResourceLinkItem[]
+  readonly audios: McpResultAudioItem[]
+  readonly videos: McpResultVideoItem[]
+  readonly resources: McpResultResourceItem[]
+  readonly resourceLinks: McpResultResourceLinkItem[]
   /** Clean text extracted from an MCP content-block envelope/array, or undefined when output is not content blocks. */
   readonly contentText?: string
 }
 
-const EMPTY_MEDIA: CodemodeExtractedMedia = {
+const EMPTY_MEDIA: ExtractedMcpResultMedia = {
   images: [],
   audios: [],
   videos: [],
@@ -123,7 +123,8 @@ function isVideoLink(uri: string, mimeType?: string): boolean {
   return VIDEO_EXT_RE.test(uri)
 }
 
-export function extractCodemodeMedia(output: unknown, options?: { hasError?: boolean }): CodemodeExtractedMedia {
+/** Extract images, audio, video, embedded resources, resource links, and clean text from any MCP tool result. */
+export function extractMcpResultMedia(output: unknown, options?: { hasError?: boolean }): ExtractedMcpResultMedia {
   if (
     options?.hasError ||
     output == null ||
@@ -147,10 +148,10 @@ export function extractCodemodeMedia(output: unknown, options?: { hasError?: boo
   if (!items) return EMPTY_MEDIA
 
   const images: string[] = []
-  const audios: CodemodeAudioItem[] = []
-  const videos: CodemodeVideoItem[] = []
-  const resources: CodemodeResourceItem[] = []
-  const resourceLinks: CodemodeResourceLinkItem[] = []
+  const audios: McpResultAudioItem[] = []
+  const videos: McpResultVideoItem[] = []
+  const resources: McpResultResourceItem[] = []
+  const resourceLinks: McpResultResourceLinkItem[] = []
   const textParts: string[] = []
 
   for (const raw of items) {
@@ -257,7 +258,7 @@ export function extractCodemodeMedia(output: unknown, options?: { hasError?: boo
   }
 }
 
-export function hasCodemodeMedia(media: CodemodeExtractedMedia): boolean {
+export function hasMcpResultMedia(media: ExtractedMcpResultMedia): boolean {
   return (
     media.images.length > 0 ||
     media.audios.length > 0 ||
@@ -267,34 +268,30 @@ export function hasCodemodeMedia(media: CodemodeExtractedMedia): boolean {
   )
 }
 
-export function isCodemodeToolView(view: ToolCallView): boolean {
-  if (view.canonical?.kind === 'custom') {
-    if (view.canonical.customType === 'pi:codemode') return true
-    if (view.canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.META && isPlainRecord(view.canonical.payload)) {
-      const metaName = typeof view.canonical.payload.toolName === 'string' ? view.canonical.payload.toolName : undefined
-      if (isCodemodeToolName(metaName)) return true
-    }
-  }
-  return isCodemodeToolName(view.identity.displayName) || isCodemodeToolName(view.identity.wireName)
-}
+const GENERIC_MEDIA_ROUTE_KINDS = new Set(['agent-tool', 'meta-tool', 'mcp-fallback', 'agent-config'])
 
-export function shouldPreviewDeferredCodemodeMedia(view: ToolCallView): boolean {
-  if (!isCodemodeToolView(view) || view.execution.phase !== 'done') return false
+/** Whether a completed tool view carries deferred offloaded media that should hydrate inline. */
+export function shouldPreviewDeferredToolMedia(view: ToolCallView): boolean {
+  if (view.execution.phase !== 'done') return false
   const raw = getToolCallRawOutput(view)
   return isDeferredToolOutput(raw) && raw.hasToolMedia === true
 }
 
-export function isCodemodeMediaResultPart(part: CherryMessagePart): boolean {
+/**
+ * Whether a completed tool part (any MCP tool, codemode, tool_invoke, or generic tool) returned
+ * multimedia that should be promoted out of collapsed process groups and rendered standalone.
+ * Built-in `Read` keeps its dedicated `isReadImageResultPart` rules (e.g. path-only for SVG).
+ */
+export function isMcpMediaResultPart(part: CherryMessagePart): boolean {
   if (!isToolUIPart(part) || part.state !== 'output-available') return false
-  const rawName = getToolName(part).trim()
-  const isCandidateName =
-    isCodemodeToolName(rawName) || rawName.endsWith('__codemode') || rawName.endsWith('__tool_exec')
   const view = projectToolCall(part)
-  if (!view || (!isCandidateName && !isCodemodeToolView(view)) || !isCodemodeToolView(view)) return false
-  if (view.execution.phase !== 'done') return false
+  if (!view || view.execution.phase !== 'done') return false
+  if (isReadToolView(view)) return false
+  const route = resolveToolRoute(view)
+  if (route.placement !== 'timeline' || !GENERIC_MEDIA_ROUTE_KINDS.has(route.kind)) return false
   const rawOutput = getToolCallRawOutput(view)
   if (isDeferredToolOutput(rawOutput)) {
     return rawOutput.hasToolMedia === true
   }
-  return hasCodemodeMedia(extractCodemodeMedia(rawOutput))
+  return hasMcpResultMedia(extractMcpResultMedia(rawOutput))
 }

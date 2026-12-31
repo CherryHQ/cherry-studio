@@ -12,6 +12,8 @@ import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, formatArgValue } from '../shared/ArgsTable'
 import { toolPhaseToStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { extractMcpResultMedia, hasMcpResultMedia, shouldPreviewDeferredToolMedia } from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
@@ -22,7 +24,10 @@ interface Props {
 }
 
 const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
-  const { view: preview, deferredOutput } = useToolCallPreview(originalView)
+  const { view: preview, deferredOutput } = useToolCallPreview(
+    originalView,
+    shouldPreviewDeferredToolMedia(originalView)
+  )
   const { id, execution } = preview
   const previewOutput = getToolCallRawOutput(preview)
   const compactPreview = use(CompactLivePreviewContext)
@@ -38,6 +43,8 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
   const isDone = execution.phase === 'done'
   const isError = execution.phase === 'error'
   const hasError = isToolCallError(preview)
+  const media = useMemo(() => extractMcpResultMedia(previewOutput, { hasError }), [previewOutput, hasError])
+  const showInlineMedia = !compactPreview && hasMcpResultMedia(media)
 
   const resolvedMetaToolName = resolveMetaToolName(originalView)
   const titleLabel = useTitleLabel(originalView, resolvedMetaToolName)
@@ -73,6 +80,7 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
         chevron="none"
         disclosureKey={`meta-tool:${id}`}
         defaultExpanded={!compactPreview && isInFlight}
+        preview={showInlineMedia ? <McpResultMediaPreview media={media} /> : undefined}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
         header={
@@ -229,7 +237,9 @@ const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, 
   const { t } = useTranslation()
   const args = isRecord(view.input) ? view.input : undefined
   const innerName = typeof args?.name === 'string' ? args.name : undefined
-  const innerParams = isRecord(args?.params) ? args.params : undefined
+  const innerParams = isRecord(args?.params) ? args.params : isRecord(args?.arguments) ? args.arguments : undefined
+  const media = extractMcpResultMedia(rawOutput, { hasError: isToolCallError(view) })
+  const displayOutput = hasMcpResultMedia(media) ? media.contentText || undefined : rawOutput
 
   if (!innerName) {
     return (
@@ -242,9 +252,9 @@ const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, 
   return (
     <BodyContainer>
       <ArgsBlock args={innerParams} />
-      {rawOutput !== undefined && rawOutput !== null && (
+      {displayOutput !== undefined && displayOutput !== null && (
         <ResponseBlock title={t('message.tools.sections.output')}>
-          <CodeBlock>{stringifyResponse(rawOutput)}</CodeBlock>
+          <CodeBlock>{stringifyResponse(displayOutput)}</CodeBlock>
         </ResponseBlock>
       )}
     </BodyContainer>

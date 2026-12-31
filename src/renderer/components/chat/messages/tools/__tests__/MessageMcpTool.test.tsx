@@ -309,24 +309,22 @@ describe('MessageMcpTool', () => {
     if (!view) throw new Error('Expected ToolCallView')
 
     render(<ToolPartRenderer view={view} />)
-    await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
+    // Image renders standalone before expanding the MCP details drawer.
+    expect(await screen.findByRole('img')).toHaveAttribute('src', `data:image/png;base64,${png}`)
 
-    expect(await screen.findByRole('img', { name: 'message.tools.output_image_alt' })).toHaveAttribute(
-      'src',
-      `data:image/png;base64,${png}`
-    )
+    await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
     expect(await screen.findByText('Image generated')).toBeVisible()
   })
 
-  it('keeps the JSON preview for unwrapped results containing audio', async () => {
+  it('renders standalone audio player for unwrapped MCP audio results instead of raw JSON', async () => {
     const { container } = render(
       <MessageMcpTool
         view={createMcpToolView({ rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }] })}
       />
     )
 
-    await userEvent.setup().click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
-    await waitFor(() => expect(container).toHaveTextContent('"mimeType": "audio/wav"'))
+    await waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
+    expect(container).not.toHaveTextContent('YXVkaW8=')
   })
 
   it('previews links in MCP text and resource blocks without displaying their JSON', async () => {

@@ -20,6 +20,8 @@ import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/ag
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
+import { extractMcpResultMedia, hasMcpResultMedia } from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
 import { genericCategoryIcon } from './agentToolIcons'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
@@ -420,7 +422,10 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   const blocks = tool.blocks ?? []
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
-  const normalizedOutput = normalizeDisplayOutput(effectiveOutput)
+  const media = !hasContentBlock ? extractMcpResultMedia(effectiveOutput) : undefined
+  const showInlineMedia = media !== undefined && hasMcpResultMedia(media)
+  const displayOutput = showInlineMedia ? media.contentText || undefined : effectiveOutput
+  const normalizedOutput = normalizeDisplayOutput(displayOutput)
   const hasOutput = !hasContentBlock && !isEmptyDisplayValue(normalizedOutput)
   // Hide pure ack boilerplate when a single-arg status tool (e.g. update_focus) already fits verbatim in the header.
   const suppressRedundantStatusDetails =
@@ -437,8 +442,9 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   return {
     key: `generic:${tool.name ?? labelText}`,
     header: <GenericToolHeader tool={tool} labelText={labelText} preview={preview} />,
+    ...(showInlineMedia ? { inlineContent: <McpResultMediaPreview media={media} /> } : {}),
     renderBody: hasDetails
-      ? () => <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+      ? () => <GenericToolDetails tool={tool} output={displayOutput} command={command} toolCallId={toolCallId} />
       : undefined
   }
 }

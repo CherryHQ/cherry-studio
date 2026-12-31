@@ -5,26 +5,16 @@ import { useTranslation } from 'react-i18next'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
-import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
-import ImageBlock from '../../blocks/ImageBlock'
-import Link from '../../markdown/Link'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
-import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { useIsStreaming } from '../shared/GenericTools'
-import { ToolResultLinkList } from '../shared/ToolResultLinkList'
-import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
+import { type ExtractedMcpResultMedia, extractMcpResultMedia, hasMcpResultMedia } from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import ToolHeader from '../ToolHeader'
-import { type CodemodeExtractedMedia, extractCodemodeMedia, hasCodemodeMedia } from './codemodeMedia'
 
 const CodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
-const LazyToolAudioBlock = lazy(async () => {
-  const module = await import('./ToolAudioBlock')
-  return { default: module.ToolAudioBlock }
-})
-const LazyMessageVideo = lazy(() => import('../../frame/MessageVideo'))
 
 interface CodemodeExecOutput {
   result?: unknown
@@ -33,7 +23,7 @@ interface CodemodeExecOutput {
   isError?: boolean
 }
 
-function parseCodemodeOutput(output: unknown, media: CodemodeExtractedMedia): CodemodeExecOutput {
+function parseCodemodeOutput(output: unknown, media: ExtractedMcpResultMedia): CodemodeExecOutput {
   if (typeof output === 'string') return { result: output }
   if (!isPlainRecord(output)) {
     if (media.contentText !== undefined) {
@@ -69,108 +59,6 @@ function stringifyResponse(value: unknown): string {
   } catch {
     return String(value)
   }
-}
-
-function CodemodeInlineMedia({ media }: { media: CodemodeExtractedMedia }) {
-  const { t } = useTranslation()
-
-  const httpLinks: ToolResultLinkData[] = []
-  const otherLinks: CodemodeExtractedMedia['resourceLinks'][number][] = []
-  for (const link of media.resourceLinks) {
-    const resolved = getToolResultLinks({
-      type: 'resource_link',
-      uri: link.uri,
-      name: link.name,
-      ...(link.title ? { title: link.title } : {}),
-      ...(link.mimeType ? { mimeType: link.mimeType } : {})
-    })
-    if (resolved?.length) {
-      httpLinks.push(...resolved)
-    } else {
-      otherLinks.push(link)
-    }
-  }
-
-  return (
-    <div className="mt-1.5 flex min-w-0 flex-col gap-2">
-      {media.images.length > 0 ? <ImageBlock images={media.images} isSingle={media.images.length === 1} /> : null}
-
-      {media.videos.map((video, index) => (
-        <div key={`${index}:${video.url ?? video.filePath ?? ''}`} className="min-w-0">
-          <Suspense fallback={null}>
-            <LazyMessageVideo url={video.url} filePath={video.filePath} />
-          </Suspense>
-        </div>
-      ))}
-
-      {media.audios.map((audio, index) => (
-        <div key={`${index}:${audio.mimeType}`} className="min-w-0">
-          <Suspense fallback={null}>
-            <LazyToolAudioBlock data={audio.data} mimeType={audio.mimeType} />
-          </Suspense>
-        </div>
-      ))}
-
-      {httpLinks.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1">
-          <ToolResultLinkList links={httpLinks} />
-        </div>
-      ) : null}
-
-      {otherLinks.map((link, index) => {
-        const label = link.title ?? link.name
-        const filePath = tryFileUrlToPath(link.uri)
-        return (
-          <div key={`${index}:${link.uri}`} className="flex min-w-0 flex-col gap-0.5 text-sm">
-            {filePath ? (
-              <ClickableFilePath path={filePath} displayName={label} />
-            ) : (
-              <span className="break-all text-muted-foreground">{label}</span>
-            )}
-            {link.description ? <p className="text-xs text-muted-foreground">{link.description}</p> : null}
-          </div>
-        )
-      })}
-
-      {media.resources.map((resource, index) => {
-        const filePath = tryFileUrlToPath(resource.uri)
-        const label = resource.filename ?? resource.uri
-        return (
-          <div
-            key={`${index}:${resource.uri}`}
-            className="flex min-w-0 flex-col gap-1.5 rounded-md border border-border-subtle bg-background-subtle/50 p-2 text-sm">
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
-                {filePath ? (
-                  <ClickableFilePath path={filePath} displayName={label} />
-                ) : /^https?:\/\//i.test(resource.uri) ? (
-                  <Link href={resource.uri}>{label}</Link>
-                ) : (
-                  <span className="truncate font-mono text-xs text-foreground">{label}</span>
-                )}
-                {resource.mimeType ? <span className="text-xs text-muted-foreground">{resource.mimeType}</span> : null}
-              </div>
-              {resource.blob !== undefined ? (
-                <a
-                  className="shrink-0 text-xs text-link hover:underline focus-visible:underline focus-visible:outline-hidden"
-                  download={resource.filename ?? 'resource'}
-                  href={`data:application/octet-stream;base64,${resource.blob}`}>
-                  {t('common.download')}
-                </a>
-              ) : null}
-            </div>
-            {resource.text !== undefined ? (
-              <ScrollArea
-                className="max-h-48 rounded-md bg-background-subtle font-mono text-xs"
-                contentProps={{ className: 'p-2' }}>
-                <pre className="selectable break-words whitespace-pre-wrap text-foreground">{resource.text}</pre>
-              </ScrollArea>
-            ) : null}
-          </div>
-        )
-      })}
-    </div>
-  )
 }
 
 function CodemodeBody({
@@ -283,19 +171,19 @@ export function CodemodeTool({
   const args = isPlainRecord(input) ? input : undefined
   const code = typeof args?.code === 'string' ? args.code : ''
   const description = nonEmptyString(args?.description)
-  const media = extractCodemodeMedia(output, { hasError })
+  const media = extractMcpResultMedia(output, { hasError })
   const parsed = parseCodemodeOutput(output, media)
   const logs = parsed.logs?.length ? parsed.logs.join('\n') : undefined
   const result = parsed.isError ? undefined : parsed.result !== undefined ? stringifyResponse(parsed.result) : undefined
   const hasDetails = Boolean(code || logs || parsed.error || result !== undefined)
-  const showInlineMedia = hasCodemodeMedia(media)
+  const showInlineMedia = hasMcpResultMedia(media)
 
   return {
     key: 'codemode',
     header: (
       <ToolHeader toolName="codemode" args={input} params={description} variant="collapse-label" showStatus={false} />
     ),
-    ...(showInlineMedia ? { inlineContent: <CodemodeInlineMedia media={media} /> } : {}),
+    ...(showInlineMedia ? { inlineContent: <McpResultMediaPreview media={media} /> } : {}),
     renderBody: hasDetails
       ? () => (
           <CodemodeBody

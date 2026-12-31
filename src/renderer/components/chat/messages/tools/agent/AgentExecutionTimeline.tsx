@@ -16,12 +16,12 @@ import { getToolCallErrorText, getToolCallRawOutput, isToolCallError, type ToolC
 import { NavigateToolInline } from '../NavigateTool'
 import { AgentToolsType, isAskUserQuestionToolName, type ToolOutput } from '../shared/agentToolTypes'
 import { StreamingContext, toolPhaseToStatus } from '../shared/GenericTools'
+import { shouldPreviewDeferredToolMedia } from '../shared/mcpResultMedia'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
 import { isSubagentToolCall } from '../toolResponse'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { AgentToolCallCard } from './AgentToolCallCard'
 import { AskUserQuestionCard } from './AskUserQuestionCard'
-import { shouldPreviewDeferredCodemodeMedia } from './codemodeMedia'
 import { shouldPreviewDeferredReadImage } from './readToolImages'
 import { isCherrySessionToolResponse } from './sessionToolResult'
 
@@ -41,7 +41,7 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     displayName === 'mcp__assistant__navigate' ||
     isCherrySessionToolResponse(originalView) ||
     shouldPreviewDeferredReadImage(originalView) ||
-    shouldPreviewDeferredCodemodeMedia(originalView)
+    shouldPreviewDeferredToolMedia(originalView)
 
   const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view

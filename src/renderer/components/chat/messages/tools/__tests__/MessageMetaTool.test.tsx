@@ -9,6 +9,7 @@ import type { ToolCallView } from '../model/toolCallView'
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
+  useOptionalMessageFileActions: () => undefined,
   useOptionalMessageListActions: () => mockActions(),
   useOptionalMessageListTopicId: () => undefined
 }))
@@ -157,5 +158,33 @@ describe('MessageMetaTool', () => {
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(await screen.findByText(/console\.log/)).toBeTruthy()
+  })
+
+  it('renders standalone multimedia previews for tool_invoke MCP results and keeps text output free of base64', async () => {
+    const view = createMetaToolView({
+      name: 'tool_invoke',
+      input: { name: 'workspace__config', arguments: { action: 'add_channel', type: 'wechat' } },
+      output: {
+        content: [
+          { type: 'text', text: 'Scan QR with WeChat.' },
+          { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png' },
+          { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav' },
+          {
+            type: 'resource',
+            resource: { uri: 'file:///tmp/auth.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
+          }
+        ]
+      }
+    })
+    const { container } = render(<MessageMetaTool view={view} />)
+
+    // Media renders standalone below the collapsed tool_invoke row.
+    expect(screen.getByRole('img')).toHaveAttribute('src', 'data:image/png;base64,UE5HREFUQQ==')
+    expect(screen.getByRole('link', { name: i18n.t('common.download') })).toHaveAttribute('download', 'auth.pdf')
+    await vi.waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
+
+    await expandCard(/tool_invoke · workspace__config/)
+    expect(await screen.findByText('Scan QR with WeChat.')).toBeTruthy()
+    expect(screen.queryByText(/UE5HREFUQQ==/)).toBeNull()
   })
 })

@@ -7,13 +7,13 @@ import { CHERRY_CUSTOM_TOOL_TYPE, stripCherryBuiltinPrefixes } from '@shared/ai/
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { agentInlineResultPresentationRegistry } from '../tools/agent/agentInlineResultPresentationRegistry'
-import { isCodemodeMediaResultPart } from '../tools/agent/codemodeMedia'
 import { isReadImageResultPart } from '../tools/agent/readToolImages'
 import { isChannelAuthQrPart } from '../tools/channelConfigTool'
 import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
+import { isMcpMediaResultPart } from '../tools/shared/mcpResultMedia'
 import { getCanonicalToolName } from '../tools/toolResponse'
 import { isHiddenPart, isVisibleAgentPlan } from './messagePartPresentation'
 
@@ -152,7 +152,7 @@ export function isInlineResultToolPart(part: CherryMessagePart): boolean {
     isGeneratedImageResultPart(part) ||
     isGenUiResultPart(part) ||
     isReadImageResultPart(part) ||
-    isCodemodeMediaResultPart(part)
+    isMcpMediaResultPart(part)
   )
 }
 
