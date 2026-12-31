@@ -18,7 +18,7 @@ PR #25790 intentionally synchronized the Agent default from the conversation pic
 
 ## Consequences
 
-This changes the empty-conversation behavior introduced by #25790 and needs maintainer review as described in issue #30354. No stored rows are migrated. Only a new selection in a loaded empty conversation takes the session-only path. While history is unresolved, the selection also stays local so loading cannot cause a shared default write.
+This changes the empty-conversation behavior introduced by #25790 and needs maintainer review as described in issue #30354. No stored rows are migrated. A new selection in an empty conversation or while history is loading takes the session-only path. While history is unresolved, the selection also stays local so loading cannot cause a shared default write.
 
 ## Verification
 
