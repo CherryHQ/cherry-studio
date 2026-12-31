@@ -23,6 +23,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapGeminiThinkingToProviderOptions } from './providerOptionsMapper'
+import { inlineTextFileContent } from './textFileInlining'
 import { isBlankToolName } from './toolName'
 
 /** Inline binary payload (`inlineData`). */
@@ -233,6 +234,14 @@ function functionResponseToConversion(
   const relocatedParts: Array<TextUIPart | FileUIPart> = []
   for (const [index, file] of media.entries()) {
     const anchor = functionResponseMediaAnchor(association, index + 1)
+    // Text payloads are normalized to text parts at this protocol boundary —
+    // see textFileInlining.ts. Full content: the gateway caller owns its window.
+    const text = inlineTextFileContent(file.mediaType, file.url)
+    if (text !== undefined) {
+      lines.push(`${anchor} (${file.mediaType}): inlined as text in the following user message`)
+      relocatedParts.push({ type: 'text', text: anchor }, { type: 'text', text })
+      continue
+    }
     lines.push(`${anchor} (${file.mediaType}): attached in the following user message`)
     relocatedParts.push({ type: 'text', text: anchor }, file)
   }
@@ -416,8 +425,15 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             parts.push(text)
           }
         } else if (file) {
-          if (fileMetadata) file.providerMetadata = fileMetadata
-          parts.push(file)
+          // Text payloads are normalized at this protocol boundary — see
+          // textFileInlining.ts. Remote-URL files stay file parts.
+          const text = inlineTextFileContent(file.mediaType, file.url)
+          if (text !== undefined) {
+            parts.push({ type: 'text', text })
+          } else {
+            if (fileMetadata) file.providerMetadata = fileMetadata
+            parts.push(file)
+          }
         } else if (part.functionCall) {
           const partKey = `${contentIndex}:${partIndex}`
           const toolName =
