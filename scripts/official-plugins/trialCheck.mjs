@@ -657,12 +657,13 @@ async function review(p, model, host, sessionId) {
   console.log('Checks refreshed, excerpt pinned, turn completed after the page closed')
 }
 
+async function refreshReviews(api, mode) {
+  state(mode)
+  await api('plugin.clear_cache', { pluginId: 'cherry.github' })
+}
+
 async function filterReviews(p, { api }, sessionId) {
-  const refresh = async (mode) => {
-    state(mode)
-    await api('plugin.clear_cache', { pluginId: 'cherry.github' })
-  }
-  await refresh('reorder')
+  await refreshReviews(api, 'reorder')
   const summary = await overview(p)
   const current = summary.getByRole('button', { name: /^#43 Update widget spacing/ })
   await expect(current).toBeVisible()
@@ -684,7 +685,7 @@ async function filterReviews(p, { api }, sessionId) {
   await expect(badge).toBeVisible()
   assert.deepEqual(calls(sessionId), before, 'Filtering must not reread or select a review')
   await snap(p, 'filtered')
-  await refresh('all-passed')
+  await refreshReviews(api, 'all-passed')
   await expect(summary.getByText('No pull requests have failed checks.')).toBeVisible()
   await expect(button(summary, 'Pull Requests 2')).toBeVisible()
   await button(summary, 'Reset filters').click()
@@ -694,10 +695,10 @@ async function filterReviews(p, { api }, sessionId) {
   console.log('Filtered two reviews locally and preserved the selection and badge')
 }
 
-async function create(p) {
-  state('create')
+async function create(p, { api }) {
   await overview(p)
-  await expect(button(p, 'Create PR')).toBeVisible({ timeout: 90000 })
+  await refreshReviews(api, 'create')
+  await expect(button(p, 'Create PR')).toBeVisible()
   await expect(button(p, 'View PR')).toHaveCount(0)
   await snap(p, 'create-overview')
   await button(p, 'Create PR').click()
@@ -999,7 +1000,7 @@ async function verifyWorkflow(model) {
     const p = await host.open('review', route)
     await review(p, model, host, sessionId)
     await filterReviews(p, host, sessionId)
-    await create(p)
+    await create(p, host)
     return sessionId
   })
   state('reorder')
