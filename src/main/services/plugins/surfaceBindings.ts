@@ -1,8 +1,14 @@
 import * as z from 'zod'
 
 import { workerSlots, type WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
-import { collectGenUiIssues, type GenUiFieldNode, readGenUi } from '@cherrystudio/gen-ui-protocol'
-import type { SurfaceAction, SurfaceCommand, SurfaceHostAction, SurfaceSlot } from '@cherrystudio/plugin-sdk/server'
+import { collectGenUiIssues, type GenUiFieldNode, type GenUiInput, readGenUi } from '@cherrystudio/gen-ui-protocol'
+import type {
+  SurfaceAction,
+  SurfaceCommand,
+  SurfaceHostAction,
+  SurfaceSlot,
+  SurfaceSnapshot
+} from '@cherrystudio/plugin-sdk/server'
 import {
   type PublishedDeclaration,
   type SurfaceBindingInfo,
@@ -26,6 +32,19 @@ const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true }).
     )
     .max(1024)
 })
+
+type DeepMutable<T> = T extends GenUiInput | ((...args: never[]) => unknown)
+  ? T
+  : T extends readonly (infer U)[]
+    ? DeepMutable<U>[]
+    : T extends object
+      ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+      : T
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+export type SurfaceSnapshotContractCheck = AssertTrue<
+  IsExact<DeepMutable<z.output<typeof surfaceSnapshot>>, DeepMutable<SurfaceSnapshot>>
+>
 
 export type Binding = { slot: WorkerSlot } & (
   | { kind: 'page'; action: SurfaceAction }

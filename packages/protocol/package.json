@@ -26,6 +26,10 @@
       "types": "./src/domain/pluginSlots.ts",
       "default": "./src/domain/pluginSlots.ts"
     },
+    "./domain/plugin-surfaces": {
+      "types": "./src/domain/pluginSurfaces.ts",
+      "default": "./src/domain/pluginSurfaces.ts"
+    },
     "./ui/diff": {
       "types": "./src/ui/diff.ts",
       "default": "./src/ui/diff.ts"

@@ -33,6 +33,7 @@
       "@cherrystudio/protocol/domain/plugin-event": ["./packages/protocol/src/domain/pluginEvent.ts"],
       "@cherrystudio/protocol/domain/version-control": ["./packages/protocol/src/domain/versionControl.ts"],
       "@cherrystudio/protocol/domain/plugin-slots": ["./packages/protocol/src/domain/pluginSlots.ts"],
+      "@cherrystudio/protocol/domain/plugin-surfaces": ["./packages/protocol/src/domain/pluginSurfaces.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/server": ["./packages/plugin-sdk/src/server/index.ts"],
