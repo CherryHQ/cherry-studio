@@ -58,6 +58,17 @@ export function canRunApiModelCheck(provider: Pick<Provider, 'authMethods'> | un
   return provider !== undefined && !isExternalCliProvider(provider)
 }
 
+/**
+ * Fired when a provider's OAuth session changes (sign-in, sign-out, account switch).
+ * Health-check results are per credential, so a session change invalidates them the
+ * same way an API-key edit does.
+ */
+export const OAUTH_SESSION_CHANGED_EVENT = 'provider-oauth-session-changed'
+
+export function notifyOAuthSessionChanged(providerId: string): void {
+  window.dispatchEvent(new CustomEvent(OAUTH_SESSION_CHANGED_EVENT, { detail: { providerId } }))
+}
+
 export function resolveModelCheckCredentials(
   apiKeyEntries: readonly ApiKeyEntry[],
   selection: ModelCheckKeySelection,

@@ -7,6 +7,7 @@ import type {
 } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import {
   getModelCheckCredentialPolicy,
+  OAUTH_SESSION_CHANGED_EVENT,
   resolveModelCheckCredentials
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { type MaskedApiKey, asMaskedEntry } from '@renderer/utils/vaultCredentials'
@@ -82,6 +83,18 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
     },
     [apiKeyEntries, canSelectApiKey, commitInputApiKeyNow, refetchApiKeys, requiresApiKey]
   )
+
+  // A sign-in, sign-out or account switch changes which credential a check would use, so the
+  // cached results and any in-flight run have to be invalidated exactly as an API-key edit is.
+  useEffect(() => {
+    const onSessionChanged = (event: Event) => {
+      const changed = (event as CustomEvent<{ providerId?: string }>).detail?.providerId
+      if (changed !== providerId) return
+      setCredentialChangeVersion((current) => current + 1)
+    }
+    window.addEventListener(OAUTH_SESSION_CHANGED_EVENT, onSessionChanged)
+    return () => window.removeEventListener(OAUTH_SESSION_CHANGED_EVENT, onSessionChanged)
+  }, [providerId])
 
   useEffect(() => {
     if (!hasPendingSync) return

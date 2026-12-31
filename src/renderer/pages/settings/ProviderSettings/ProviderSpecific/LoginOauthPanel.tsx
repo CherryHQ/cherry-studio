@@ -12,6 +12,8 @@ import { toast } from '@renderer/services/toast'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
+import { notifyOAuthSessionChanged } from '../utils/healthCheck'
+
 const logger = loggerService.withContext('LoginOauthPanel')
 
 const loginKeys = {
@@ -86,6 +88,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
       }
       // The main process owns the write; revalidate this window's DataApi reads.
       await refreshProviderData()
+      notifyOAuthSessionChanged(providerId)
       if (mountedRef.current) toast.success(t(keys.sign_in_success))
     },
     [keys, refreshProviderData, t]
@@ -202,6 +205,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     try {
       await ipcApi.request('oauth.logout', { providerId })
       await refreshProviderData()
+      notifyOAuthSessionChanged(providerId)
       setLoggedIn(false)
       setAccountId(null)
       toast.success(t('settings.provider.oauth.logout_success'))
