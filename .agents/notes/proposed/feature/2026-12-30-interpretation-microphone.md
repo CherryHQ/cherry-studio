@@ -38,14 +38,15 @@ For example, a session runs on the system default. At 10:00 of session time some
 | Opening the device, resampling, noticing that it went away | The caption window | Captures only what it is asked for; decides nothing |
 | Who may open the microphone | `VoiceSessionService` | While audio is reserved, only the window that the reservation's holder names |
 | States, transcript and gaps | `InterpretationSessionService` | Waits for the audio source before it starts the engine |
-| Telling speech from other sound | A shared speech detector in the main process | Receives the audio after gain; a threshold is chosen by the caller |
+| Telling speech from other sound | A shared speech detector in the main process | Listens along to the audio after gain and never holds any of it back; a threshold is chosen by the caller |
 | Device and gain | Preference | Read by the main process, also in the middle of a session |
 
 ## Invariants
 
-- The microphone is open only while a session listens. Pausing, stopping, failing, a locked screen and system sleep release it, and only the user's resume opens it again.
+- The microphone is open only while a session listens and its clock runs. Pausing, stopping, failing, a locked screen and system sleep release it, and only the user's resume opens it again. Changing the direction of a paused session keeps it closed.
 - A session uses the microphone that was selected. When it is unavailable the session pauses; it never moves to another one by itself. A session that follows the system default moves with it.
 - Lost audio is always reported as a gap, and session frames never go backwards.
+- The engine receives continuous audio, silence included.
 - Audio that waits is limited. Beyond the limit audio is dropped and reported, and the session goes on.
 - Capture sets no limit on session length.
 - Audio of a capture that was replaced or ended is refused.
@@ -63,8 +64,12 @@ For example, a session runs on the system default. At 10:00 of session time some
 | The selected device or the gain is changed in a session | The device changes at once, with a gap; the gain changes without one | None needed |
 | The device disappears, cannot be opened, or delivers nothing for three seconds | The same selection is opened again for about three seconds, then `paused` with reason `microphone-unavailable` | Connect it or choose another, then resume |
 | The caption window cannot keep up | Up to ten seconds of audio wait; more is dropped and reported as a gap | None needed |
+| Listening ends while more than a second of audio still waits | The audio that did not arrive is reported as a gap | None needed |
+| The page reloads, or its audio engine stands still | The time without audio is reported as a gap; after a reload or three seconds without audio a new capture opens | None needed |
+| The main process was blocked | Audio that waited meanwhile is still taken before the device counts as silent | None needed |
+| The speech detector fails | It is switched off and the session goes on; a notice that nobody speaks disappears | None needed |
 | The caption window stops answering | After 15 seconds it counts as an unavailable device | Resume |
-| Pause, stop, failure, a locked screen, system sleep, or the window closes | The device is released at once | Resume, or start again |
+| Pause, stop, failure, a locked screen, system sleep, or the window closes | The device is released at once, also while it is still opening or the direction is changing | Resume, or start again |
 | Interpretation starts during dictation, or the other way round | The second is refused, and the person is told that the microphone is in use | Finish the first one |
 
 ## Falsifiable assumptions and revisit conditions
@@ -84,6 +89,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 - **Use the browser's automatic gain.** No code of our own, but it was not measured, may move the system's input volume, and can only be switched by opening the device again. Its noise suppression and echo cancellation stay off for the same reason: the measurements ran without them.
 - **Move to the system default when the chosen device disappears.** Captions would go on, but people would be recorded by a microphone nobody chose, perhaps in another room.
 - **End the session when the device disappears.** Simpler, but a loose cable would end a meeting's captions.
+- **Let the speech detector hold back silence.** Less work for an engine, but a sentence that the detector misses would be lost without a gap, and engines place captions by continuous audio.
 - **Ask for permission before the session exists.** Nothing on the screen could then explain the refusal.
 
 ## Proposal
@@ -94,7 +100,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 4. Capture in the caption window with a worklet that has no time limit and drops what exceeds ten seconds of waiting audio.
 5. Add preferences for the device, which is the system default at first, and for automatic gain, which is on at first.
 6. Offer other windows the permission, the device in use, its level, and a way to the system settings.
-7. Define one interface for the speech detector and derive the listening state from it. Without a detector no listening state is reported.
+7. Define one connection for the speech detector. Derive the listening state from its answer, whether someone speaks, and from the level before gain. Without a detector no listening state is reported.
 8. Say in the composer that audio is in use when a dictation is refused.
 
 The settings page, the levels of several microphones, system sound, recordings and speaker labels stay out of this change.
