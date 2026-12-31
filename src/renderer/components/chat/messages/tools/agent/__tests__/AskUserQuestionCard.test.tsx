@@ -33,5 +33,10 @@ describe('AskUserQuestionCard', () => {
     expect(box).toHaveTextContent('Postgres')
     expect(screen.getByText('agent.askUserQuestion.answered', { selector: 'span.text-foreground' })).toBeInTheDocument()
     expect(box.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    // Completion reads in the success family, not the brand colour that now sits next to error (#26612).
+    expect(box.className).toContain('border-success-border')
+    expect(box.className).toContain('bg-success-subtle')
+    expect(box.className).not.toContain('primary')
+    expect(answer.className).toContain('text-success-subtle-foreground')
   })
 })
