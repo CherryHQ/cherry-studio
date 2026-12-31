@@ -9,6 +9,16 @@ changing direction, engine names and elapsed time. This file says how to build o
 Shared types are in `src/shared/ai/interpretation.ts`, routes in
 `src/shared/ipc/schemas/interpretation.ts`, error codes in `src/shared/ipc/errors/interpretation.ts`.
 
+## The plugin that switches it on
+
+Live interpretation is the built-in plugin `cherry.live-interpreter`, and `feature.interpretation.enabled` is its
+switch. While it is off, `start` is refused with `plugin_disabled`, and switching it off ends the session and closes
+the caption window. The command context of the same name keeps its shortcuts quiet. Its pages are in
+[`liveInterpreter`](../../../renderer/pages/extensions/plugins/liveInterpreter).
+
+`toggle` and `togglePause` serve the shortcuts. `toggle` starts with the saved engine and languages, and opens the
+plugin's page if the start is refused, because nobody sees an error without a window.
+
 ## Show captions
 
 1. Subscribe to `ai.interpretation.session_event`, then request `ai.interpretation.session.get_snapshot`.
@@ -45,7 +55,11 @@ the session. Nothing else may close it to tidy up while a session is active.
 The service owns where the window is; the page only says how high its captions are and how much room it needs
 beside them (`caption_window.set_layout`). The answer, and the `caption_window.placed` event after a move, say on
 which side that room is. Captions keep their place on the screen when the room grows, so ask for more before
-opening something in it. `captionWindowBounds.ts` holds the arithmetic.
+opening something in it. `captionWindowBounds.ts` holds the arithmetic of that room, and
+`src/shared/utils/interpretationCaption.ts` that of the captions, which the settings page needs as well.
+
+`caption_window.get_place` and `set_place` serve the settings page, with or without an open window. Every move,
+also one made on the screen, sends `caption_window.place_changed`.
 
 That room is mostly empty, so clicks go to the application behind wherever nothing is visible
 (`caption_window.pass_clicks`). `useClickThrough.ts` decides that from the element under the pointer. Give an
@@ -54,8 +68,9 @@ does not report the pointer to a window that lets clicks through, so nothing pas
 wide as the transcript while that is open.
 
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
-`captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
-long, and `captionNotice.ts` what is said about the state.
+`captionNotice.ts` decides what is said about the state. What the settings page shares with it is in
+[`src/renderer/components/interpretation`](../../../renderer/components/interpretation): `captionSession.ts` follows
+the events, and `captionStage.ts` decides which utterances are on the screen and for how long.
 
 `captionStyle.ts` turns the `feature.interpretation.caption.*` preferences into colours and sizes and keeps them
 readable. `CaptionToolbar.tsx` offers the commands that fit the current state. A new command belongs there; one
