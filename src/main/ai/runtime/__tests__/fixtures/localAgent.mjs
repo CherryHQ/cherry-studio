@@ -331,7 +331,28 @@ const finish = (turnId = 'turn') => {
                   }
                 : { inputTokens: 3, outputTokens: 2, totalTokens: 5 }
           }
-        : {})
+        : scenario === 'usage-exclusive-input'
+          ? {
+              usage:
+                turn === 1
+                  ? {
+                      inputTokens: 99_125,
+                      outputTokens: 10_441,
+                      totalTokens: 991_777,
+                      thoughtTokens: 5_426,
+                      cachedReadTokens: 882_211,
+                      cachedWriteTokens: 0
+                    }
+                  : {
+                      inputTokens: 27_344,
+                      outputTokens: 1_045,
+                      totalTokens: 51_295,
+                      thoughtTokens: 783,
+                      cachedReadTokens: 22_906,
+                      cachedWriteTokens: 0
+                    }
+            }
+          : {})
     })
   else
     emit({

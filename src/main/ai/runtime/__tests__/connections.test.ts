@@ -1574,9 +1574,37 @@ describe('local protocol processes', () => {
       cacheReadTokens: 40,
       cacheWriteTokens: 10
     })
-    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5, noCacheTokens: 3 })
+    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5 })
     expect(invocations.every((summary) => summary.nativeSessionId && summary.correlation === 'unknown')).toBe(true)
     expect(events.filter((event) => event.type === 'usage')).toEqual([])
+  })
+
+  it('normalizes ACP prompt usage whose inputTokens excludes cached tokens into inclusive inputTokens and noCacheTokens', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'usage-exclusive-input')
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+    const invocations = events.flatMap((event) => (event.type === 'local-turn-usage' ? [event.summary] : []))
+    expect(invocations).toHaveLength(2)
+    expect(invocations[0].usage).toEqual({
+      inputTokens: 981_336,
+      outputTokens: 10_441,
+      totalTokens: 991_777,
+      noCacheTokens: 99_125,
+      reasoningTokens: 5_426,
+      cacheReadTokens: 882_211,
+      cacheWriteTokens: 0
+    })
+    expect(invocations[1].usage).toEqual({
+      inputTokens: 50_250,
+      outputTokens: 1_045,
+      totalTokens: 51_295,
+      noCacheTokens: 27_344,
+      reasoningTokens: 783,
+      cacheReadTokens: 22_906,
+      cacheWriteTokens: 0
+    })
   })
 
   it('applies Grok legacy effort to the active native model and hides it for an unsupported model', async () => {
@@ -1792,8 +1820,8 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await closeAndDrain()
     expect(events.flatMap((event) => (event.type === 'local-turn-usage' ? [event.summary.usage] : []))).toEqual([
-      { inputTokens: 7, outputTokens: 2, totalTokens: 9, noCacheTokens: 7 },
-      { inputTokens: 0, outputTokens: 0, totalTokens: 0, noCacheTokens: 0 }
+      { inputTokens: 7, outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     ])
   })
 

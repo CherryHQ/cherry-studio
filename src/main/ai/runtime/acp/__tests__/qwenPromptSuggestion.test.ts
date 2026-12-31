@@ -202,4 +202,82 @@ describe('Qwen ACP prompt suggestions', () => {
     await fixture.client.shutdown()
     await expect(closeWaiter).resolves.toBe('')
   })
+
+  it('aggregates Qwen agent_message_chunk._meta.usage per turn when PromptResponse omits usage', async () => {
+    let turn = 0
+    const fixture = await createQwenFixture(async ({ id, params, emit }) => {
+      turn++
+      if (turn === 1) {
+        // Multi-step turn: two LLM calls emitting agent_message_chunk._meta.usage
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: '' },
+              _meta: {
+                usage: {
+                  inputTokens: 1_000,
+                  outputTokens: 20,
+                  totalTokens: 1_020,
+                  thoughtTokens: 5,
+                  cachedReadTokens: 200
+                }
+              }
+            }
+          }
+        })
+        emit({
+          method: 'session/update',
+          params: {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: '' },
+              _meta: {
+                usage: {
+                  inputTokens: 1_200,
+                  outputTokens: 25,
+                  totalTokens: 1_225,
+                  thoughtTokens: 8,
+                  cachedReadTokens: 900
+                }
+              }
+            }
+          }
+        })
+        emit({ id, result: { stopReason: 'end_turn' } })
+      } else {
+        // Next turn has no chunk usage; must not leak previous turn's chunks
+        emit({ id, result: { stopReason: 'end_turn' } })
+      }
+    })
+
+    // Replayed/idle chunk delivered before any active prompt must be ignored
+    fixture.emit({
+      method: 'session/update',
+      params: {
+        sessionId: 'qwen-session-1',
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: '' },
+          _meta: { usage: { inputTokens: 9_999, outputTokens: 99, totalTokens: 10_098 } }
+        }
+      }
+    })
+    await new Promise((r) => setTimeout(r, 10))
+
+    const first = await fixture.runPrompt('turn 1')
+    expect(first.usage).toEqual({
+      inputTokens: 2_200,
+      outputTokens: 45,
+      totalTokens: 2_245,
+      thoughtTokens: 13,
+      cachedReadTokens: 1_100
+    })
+
+    const second = await fixture.runPrompt('turn 2')
+    expect(second.usage).toBeUndefined()
+  })
 })
