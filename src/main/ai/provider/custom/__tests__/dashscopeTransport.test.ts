@@ -15,6 +15,8 @@ const { MockAgent, getConstructedOptions } = vi.hoisted(() => {
 
 vi.mock('undici', () => ({ Agent: MockAgent }))
 
+import { extractImageCustomParameters, mergeImageCustomCanonicalParams } from '../../../utils/imageCustomParameters'
+import { splitParamValues } from '../../../utils/imageOptions'
 import { createDashScopeTransport, DashScopeApiError } from '../dashscope/dashscopeTransport'
 import { DEFAULT_IMAGE_REQUEST_TIMEOUT_MS, type ImageGenerationSubmitInput } from '../imageGenerationModel'
 
@@ -167,5 +169,67 @@ describe('DashScope error body truncation', () => {
 
     expect(error).toBeInstanceOf(DashScopeApiError)
     expect((error as Error).message).toBe(`DashScope API error: 503 - ${'a'.repeat(499)}b`)
+  })
+})
+
+describe('DashScope logical size precedence with customParameters', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('keeps explicit qwen-image pixel size over model-level imageResolution default', async () => {
+    const customParams = extractImageCustomParameters({
+      customParameters: [{ name: 'imageResolution', type: 'string', value: '2K' }]
+    })
+    const canonical = mergeImageCustomCanonicalParams({ size: '1664x928' }, customParams)
+    const { structured, vendorBag } = splitParamValues(canonical.params)
+    const injectedFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ output: { task_status: 'SUCCEEDED', results: [] } }), { status: 200 })
+      )
+    const transport = createDashScopeTransport({ apiKey: 'token', fetch: injectedFetch })
+
+    await transport.submit({
+      ...baseInput,
+      modelId: 'qwen-image',
+      prompt: 'a fox',
+      size: structured.size as `${number}x${number}` | undefined,
+      providerParams: vendorBag,
+      modelDescriptor: descriptor
+    })
+
+    const sent = JSON.parse(String(injectedFetch.mock.calls[0]?.[1]?.body))
+    expect(sent.parameters.size).toBe('1664*928')
+  })
+
+  it('keeps explicit wan2.6-image imageResolution over model-level pixel size default', async () => {
+    const customParams = extractImageCustomParameters({
+      customParameters: [{ name: 'size', type: 'string', value: '1024x1024' }]
+    })
+    const canonical = mergeImageCustomCanonicalParams({ imageResolution: '2K' }, customParams)
+    const { structured, vendorBag } = splitParamValues(canonical.params)
+    const injectedFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ output: { task_status: 'SUCCEEDED', results: [] } }), { status: 200 })
+      )
+    const transport = createDashScopeTransport({ apiKey: 'token', fetch: injectedFetch })
+
+    await transport.submit({
+      ...baseInput,
+      modelId: 'wan2.6-image',
+      prompt: 'a fox',
+      size: structured.size as `${number}x${number}` | undefined,
+      providerParams: vendorBag,
+      modelDescriptor: {
+        id: 'wan2.6-image',
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      }
+    })
+
+    const sent = JSON.parse(String(injectedFetch.mock.calls[0]?.[1]?.body))
+    expect(sent.parameters.size).toBe('2K')
   })
 })

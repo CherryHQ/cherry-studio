@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { buildParamsSchema } from '@cherrystudio/provider-registry'
 import { cacheService } from '@data/CacheService'
 import type { FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationSupport } from '@shared/data/types/model'
@@ -338,5 +339,82 @@ describe('usePaintingModelSwitch persisted params restoration', () => {
       size: '1536x1024',
       style: undefined
     })
+  })
+
+  it.each(['dall-e-3', 'gpt-image-2.5-flare'])(
+    'clears fallback numImages when switching a model-less draft to %s',
+    async (targetModelId) => {
+      const sourceSupport: ImageGenerationSupport = {
+        modes: {
+          generate: {
+            supports: {
+              numImages: { type: 'range', min: 1, max: 4, default: 1 },
+              quality: { type: 'enum', options: ['auto', 'low', 'medium', 'high'] }
+            }
+          }
+        }
+      }
+      const targetSupport: ImageGenerationSupport = {
+        modes: {
+          generate: {
+            supports: {
+              quality: { type: 'enum', options: ['auto', 'low', 'medium', 'high'] }
+            }
+          }
+        }
+      }
+      prefetchMock.mockImplementation(async (_path, options) => {
+        const { modelId } = (options as { params: { modelId: string } }).params
+        return modelId === 'gpt-image-2.6-flare' ? sourceSupport : targetSupport
+      })
+      mockUseModels.mockReturnValue({ models: [] })
+      const onPaintingChange = vi.fn()
+      const { result } = renderHook(() =>
+        usePaintingModelSwitch({
+          painting: basePainting({
+            providerId: 'openai',
+            mode: 'generate',
+            model: undefined,
+            params: { numImages: 4, quality: 'low' }
+          }),
+          sourceModelId: 'gpt-image-2.6-flare',
+          onPaintingChange,
+          ensureProviderCatalog: async () => []
+        })
+      )
+
+      await result.current({ providerId: 'openai', modelId: targetModelId })
+
+      const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+      expect(patch.model).toBe(targetModelId)
+      expect(patch.params).toEqual({ numImages: undefined, quality: 'low' })
+      const validated = buildParamsSchema(targetSupport, 'generate').parse(patch.params)
+      expect(validated.numImages).toBeUndefined()
+      expect(validated.quality).toBe('low')
+    }
+  )
+
+  it('uses sourceModelId for cross-provider same-model switch on a model-less draft', async () => {
+    const support = sizeSupport(['1024x1024', '2048x2048'], '1024x1024')
+    prefetchMock.mockResolvedValue(support)
+    mockUseModels.mockReturnValue({ models: [] })
+    const targetCatalog = [makeOption('aggregator', 'gemini-2.5-flash-image', true)]
+    const onPaintingChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePaintingModelSwitch({
+        painting: basePainting({ model: undefined }),
+        sourceModelId: 'gemini-2.5-flash-image',
+        onPaintingChange,
+        ensureProviderCatalog: async () => targetCatalog
+      })
+    )
+
+    await result.current({ providerId: 'aggregator', modelId: 'gemini-2.5-flash-image' })
+
+    const patch = onPaintingChange.mock.calls[0][0] as Partial<PaintingData>
+    expect(patch.providerId).toBe('aggregator')
+    expect(patch.model).toBe('gemini-2.5-flash-image')
+    expect(patch.params).toEqual({ size: '1024x1024' })
+    expect(patch).not.toHaveProperty('mode')
   })
 })

@@ -17,6 +17,7 @@ const logger = loggerService.withContext('paintings/usePaintingModelSwitch')
 
 interface UsePaintingModelSwitchInput {
   painting: PaintingData
+  sourceModelId?: string
   onPaintingChange: (updates: Partial<PaintingData>) => void
   ensureProviderCatalog: (providerId: string) => Promise<ModelOption[]>
 }
@@ -38,10 +39,12 @@ function resolveTargetModel(
 
 export function usePaintingModelSwitch({
   painting,
+  sourceModelId,
   onPaintingChange,
   ensureProviderCatalog
 }: UsePaintingModelSwitchInput) {
   const currentProviderId = painting.providerId
+  const effectiveModelId = sourceModelId ?? painting.model
   const { models } = useModels()
 
   return useCallback(
@@ -62,7 +65,7 @@ export function usePaintingModelSwitch({
         const resetPatch = await computeModelFieldReset({
           oldProviderId: persistedParams ? undefined : currentProviderId,
           newProviderId: currentProviderId,
-          oldModelId: persistedParams ? undefined : painting.model,
+          oldModelId: persistedParams ? undefined : effectiveModelId,
           newModelId: modelId,
           mode: tabToImageGenerationMode(mode),
           oldMode: persistedParams ? undefined : tabToImageGenerationMode(painting.mode),
@@ -101,14 +104,14 @@ export function usePaintingModelSwitch({
       // params (diffed across both providers' registry blocks), keep the
       // current mode, and keep input files unless the target model
       // positively can't accept them.
-      if (painting.model !== undefined && painting.model === modelId) {
+      if (effectiveModelId !== undefined && effectiveModelId === modelId) {
         const mode = await resolvePaintingModeForModel({ providerId, modelId, mode: painting.mode })
         const persistedParams = readPersistedPaintingParams(providerId, modelId)
         const baseParams = persistedParams ?? painting.params ?? {}
         const resetPatch = await computeModelFieldReset({
           oldProviderId: persistedParams ? undefined : currentProviderId,
           newProviderId: providerId,
-          oldModelId: persistedParams ? undefined : painting.model,
+          oldModelId: persistedParams ? undefined : effectiveModelId,
           newModelId: modelId,
           mode: tabToImageGenerationMode(mode),
           oldMode: persistedParams ? undefined : tabToImageGenerationMode(painting.mode),
@@ -160,6 +163,6 @@ export function usePaintingModelSwitch({
         inputFiles: []
       })
     },
-    [currentProviderId, ensureProviderCatalog, models, onPaintingChange, painting]
+    [currentProviderId, effectiveModelId, ensureProviderCatalog, models, onPaintingChange, painting]
   )
 }

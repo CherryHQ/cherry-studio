@@ -163,6 +163,7 @@ const PaintingPage: FC = () => {
 
   const switchModel = usePaintingModelSwitch({
     painting: currentPainting,
+    sourceModelId: composerPainting.model,
     onPaintingChange: patchPainting,
     ensureProviderCatalog: modelCatalog.ensureProviderCatalog
   })

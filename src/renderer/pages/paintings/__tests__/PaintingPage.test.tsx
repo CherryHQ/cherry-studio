@@ -11,8 +11,10 @@ import type { EndpointType } from '@shared/data/types/model'
 import type * as ArtboardModule from '../components/Artboard'
 import type { ArtboardProps } from '../components/Artboard'
 import { usePaintingGenerationSubmit } from '../hooks/usePaintingGenerationSubmit'
+import { usePaintingInitialDraft } from '../hooks/usePaintingInitialDraft'
+import { usePaintingModelSwitch } from '../hooks/usePaintingModelSwitch'
 import type { PaintingData } from '../model/types/paintingData'
-import { PAINTING_MODEL_PARAMS_CACHE_KEY } from '../model/utils/persistedPaintingParams'
+import { PAINTING_MODEL_PARAMS_CACHE_KEY, writePersistedPaintingParams } from '../model/utils/persistedPaintingParams'
 
 const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
@@ -218,10 +220,11 @@ vi.mock('../hooks/usePaintingModelCatalog', () => ({
 }))
 
 vi.mock('../hooks/usePaintingModelSwitch', () => ({
-  usePaintingModelSwitch:
+  usePaintingModelSwitch: vi.fn(
     ({ onPaintingChange }: { onPaintingChange: (patch: Partial<PaintingData>) => void }) =>
-    ({ providerId, modelId }: { providerId: string; modelId: string }) =>
-      onPaintingChange({ providerId, model: modelId })
+      ({ providerId, modelId }: { providerId: string; modelId: string }) =>
+        onPaintingChange({ providerId, model: modelId })
+  )
 }))
 
 vi.mock('../hooks/usePaintingProviderOptions', () => ({
@@ -500,5 +503,23 @@ describe('PaintingPage showcase', () => {
       'data-params',
       JSON.stringify({ quality: 'auto', size: '1536x1024' })
     )
+  })
+
+  it('passes fallback sourceModelId to usePaintingModelSwitch while keeping draft model undefined', () => {
+    mocks.draftProviderId = 'openai'
+    mocks.draftModelId = undefined
+    mocks.modelOptions = [{ value: 'gpt-image-2.6-flare', isEnabled: true }]
+    writePersistedPaintingParams('openai', 'gpt-image-2.6-flare', { numImages: 4, quality: 'low' })
+
+    render(<PaintingPage />)
+
+    const switchInput = vi.mocked(usePaintingModelSwitch).mock.lastCall?.[0]
+    expect(switchInput?.sourceModelId).toBe('gpt-image-2.6-flare')
+    expect(switchInput?.painting.model).toBeUndefined()
+    expect(switchInput?.painting.params).toEqual({ numImages: 4, quality: 'low' })
+
+    const initialDraftInput = vi.mocked(usePaintingInitialDraft).mock.lastCall?.[0]
+    expect(initialDraftInput?.currentPainting.model).toBeUndefined()
+    expect(initialDraftInput?.isParamsAutoHydrated).toBe(true)
   })
 })

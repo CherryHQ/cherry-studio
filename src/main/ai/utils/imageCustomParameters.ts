@@ -6,15 +6,31 @@ import {
   parseImageParamValue,
   wireName
 } from '@cherrystudio/provider-registry'
+import { SEEDREAM_5X_FORBIDDEN_KEYS } from '@shared/ai/seedreamImageContract'
 import type { CanonicalParamKey, Model } from '@shared/data/types/model'
 
 import type { WireRegistration } from '../provider/custom/wire/wireProfile'
 import { createCustomParamsFetch } from '../runtime/aiSdk'
 import { nativeBindingFor } from './aiSdkNativeBindings'
+import type { SplitImageParams } from './imageOptions'
 import { getCustomParameters } from './reasoning'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PROTECTED_REQUEST_KEYS = new Set(['model', 'prompt', 'image', 'images', 'mask'])
+const LOGICAL_SIZE_KEYS = new Set<CanonicalParamKey>(['size', 'imageResolution', 'resolution'])
+const NAMESPACE_BLOCKED_COUNT_KEYS = new Set(['n', 'numImages', 'num_images'])
+const NAMESPACE_LOGICAL_SIZE_KEYS = new Set(['size', 'imageResolution', 'image_resolution', 'resolution'])
+const GIF_TIMING_WIRE_KEYS = new Set(['frameCount', 'frame_count', 'frameDurationMs', 'frame_duration_ms'])
+const GIF_FORMAT_WIRE_KEYS = new Set(['outputFormat', 'output_format'])
+const SEEDREAM_5X_BLOCKED_WIRE_KEYS = new Set<string>([
+  ...SEEDREAM_5X_FORBIDDEN_KEYS,
+  'n',
+  'num_images',
+  'sequential_image_generation',
+  'sequential_image_generation_options',
+  'max_images',
+  'web_search'
+])
 
 function buildWireToCanonicalMap(): Map<string, CanonicalParamKey> {
   const map = new Map<string, CanonicalParamKey>()
@@ -41,6 +57,39 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isExplicitValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '' && value !== 'auto'
+}
+
+function isPresentNonCustom(value: unknown): boolean {
+  return isExplicitValue(value) && value !== 'custom'
+}
+
+function isGifValue(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'gif'
+}
+
+/** Return true when `params` already resolve a logical size or GIF forces auto size. */
+export function hasExplicitLogicalSize(params: ParamValues, lockAutoSize?: boolean): boolean {
+  if (lockAutoSize) return true
+  for (const key of LOGICAL_SIZE_KEYS) {
+    if (isPresentNonCustom(params[key])) return true
+  }
+  const record = params as Record<string, unknown>
+  return isExplicitValue(record.customSize_width) || isExplicitValue(record.customSize_height)
+}
+
+function collectKnownNamespaces(
+  context: { providerId: string; deliveryKey: string; registration: WireRegistration },
+  existingKeys: Iterable<string> = []
+): Set<string> {
+  const primaryKey = context.registration.key ?? context.deliveryKey
+  return new Set<string>([
+    primaryKey,
+    context.deliveryKey,
+    context.providerId,
+    ...(context.registration.dualOpenAI ? ['openai'] : []),
+    ...(context.registration.also?.map((extra) => extra.key) ?? []),
+    ...existingKeys
+  ])
 }
 
 function sanitizeJsonValue(value: unknown): JSONValue | undefined {
@@ -123,15 +172,22 @@ export function extractImageCustomParameters(model: Pick<Model, 'customParameter
 export function mergeImageCustomCanonicalParams(
   paramValues: ParamValues,
   customParams: Record<string, unknown>,
-  options?: { registration?: WireRegistration }
+  options?: { registration?: WireRegistration; lockAutoSize?: boolean }
 ): { params: ParamValues; handledKeys: Set<string> } {
   const merged: Record<string, unknown> = { ...paramValues }
   const handledKeys = new Set<string>()
+  let logicalSizeResolved = hasExplicitLogicalSize(merged, options?.lockAutoSize)
 
   for (const [rawKey, rawValue] of Object.entries(customParams)) {
     if (isPlainObject(rawValue) || Array.isArray(rawValue)) continue
     const canonicalKey = WIRE_TO_CANONICAL_KEY.get(rawKey)
     if (!canonicalKey) continue
+
+    const isLogicalSize = LOGICAL_SIZE_KEYS.has(canonicalKey)
+    if (isLogicalSize && logicalSizeResolved) {
+      handledKeys.add(rawKey)
+      continue
+    }
 
     const shouldLift =
       Boolean(nativeBindingFor(canonicalKey)) ||
@@ -151,6 +207,13 @@ export function mergeImageCustomCanonicalParams(
     const parsed = parseImageParamValue(canonicalKey, rawValue)
     if (parsed !== undefined && parsed !== null && parsed !== '') {
       merged[canonicalKey] = parsed
+      if (isLogicalSize && isPresentNonCustom(parsed)) {
+        logicalSizeResolved = true
+        // Clear sibling `'auto'` sentinels so validators never see two size sources.
+        for (const otherKey of LOGICAL_SIZE_KEYS) {
+          if (otherKey !== canonicalKey && merged[otherKey] === 'auto') delete merged[otherKey]
+        }
+      }
     }
   }
 
@@ -159,24 +222,29 @@ export function mergeImageCustomCanonicalParams(
 
 /**
  * Deep-merge provider-namespaced objects from `model.customParameters` into `providerOptions`.
- * Existing explicit leaf keys win over custom parameter defaults.
+ * Request skeleton keys, namespace counts, and explicit native/canonical fields always win.
  */
 export function mergeImageCustomProviderOptions(
   imageProviderOptions: Record<string, Record<string, JSONValue>>,
   customParams: Record<string, unknown>,
-  context: { providerId: string; deliveryKey: string; registration: WireRegistration }
+  context: {
+    providerId: string
+    deliveryKey: string
+    registration: WireRegistration
+    params?: ParamValues
+    structured?: SplitImageParams['structured']
+    lockAutoSize?: boolean
+  }
 ): { providerOptions: Record<string, Record<string, JSONValue>>; namespaceKeys: Set<string> } {
   const primaryKey = context.registration.key ?? context.deliveryKey
-  const knownNamespaces = new Set<string>([
-    primaryKey,
-    context.deliveryKey,
-    context.providerId,
-    ...(context.registration.dualOpenAI ? ['openai'] : []),
-    ...(context.registration.also?.map((extra) => extra.key) ?? []),
-    ...Object.keys(imageProviderOptions)
-  ])
+  const knownNamespaces = collectKnownNamespaces(context, Object.keys(imageProviderOptions))
   const namespaceKeys = new Set<string>()
   const result: Record<string, Record<string, JSONValue>> = { ...imageProviderOptions }
+  const params = context.params ?? {}
+  const structured = context.structured ?? {}
+  const hasLogicalSize = hasExplicitLogicalSize(params, context.lockAutoSize) || isPresentNonCustom(structured.size)
+  const hasExplicitSeed = structured.seed !== undefined || isExplicitValue(params.seed)
+  const hasExplicitAspectRatio = structured.aspectRatio !== undefined || isExplicitValue(params.aspectRatio)
 
   for (const [key, value] of Object.entries(customParams)) {
     if (!isPlainObject(value) || !knownNamespaces.has(key)) continue
@@ -184,6 +252,35 @@ export function mergeImageCustomProviderOptions(
     const sanitized = sanitizeJsonValue(value)
     if (!isPlainObject(sanitized)) continue
     const sanitizedRecord = sanitized as Record<string, JSONValue>
+    const filteredRecord: Record<string, JSONValue> = {}
+
+    for (const [fieldKey, fieldValue] of Object.entries(sanitizedRecord)) {
+      if (
+        FORBIDDEN_KEYS.has(fieldKey) ||
+        PROTECTED_REQUEST_KEYS.has(fieldKey) ||
+        NAMESPACE_BLOCKED_COUNT_KEYS.has(fieldKey)
+      ) {
+        continue
+      }
+      if (fieldKey === 'imageConfig' && isPlainObject(fieldValue)) {
+        const nextImageConfig: Record<string, JSONValue> = {}
+        for (const [configKey, configValue] of Object.entries(fieldValue)) {
+          if (FORBIDDEN_KEYS.has(configKey)) continue
+          if (hasLogicalSize && configKey === 'imageSize') continue
+          if (hasExplicitAspectRatio && configKey === 'aspectRatio') continue
+          nextImageConfig[configKey] = configValue as JSONValue
+        }
+        if (Object.keys(nextImageConfig).length > 0) filteredRecord.imageConfig = nextImageConfig
+        continue
+      }
+      if (hasLogicalSize && NAMESPACE_LOGICAL_SIZE_KEYS.has(fieldKey)) continue
+      if (hasExplicitSeed && fieldKey === 'seed') continue
+      if (hasExplicitAspectRatio && (fieldKey === 'aspectRatio' || fieldKey === 'aspect_ratio')) continue
+      const canonicalKey = WIRE_TO_CANONICAL_KEY.get(fieldKey)
+      if (canonicalKey && isExplicitValue(params[canonicalKey])) continue
+      filteredRecord[fieldKey] = fieldValue
+    }
+    if (Object.keys(filteredRecord).length === 0) continue
 
     const isAlsoKey = context.registration.also?.some((extra) => extra.key === key) ?? false
     const isDualOpenAiKey = Boolean(context.registration.dualOpenAI) && key === 'openai'
@@ -192,13 +289,109 @@ export function mergeImageCustomProviderOptions(
         ? primaryKey
         : key
 
-    result[targetKey] = mergePlainObjects(sanitizedRecord, result[targetKey] ?? {})
+    result[targetKey] = mergePlainObjects(filteredRecord, result[targetKey] ?? {})
     if (context.registration.dualOpenAI && targetKey === primaryKey && targetKey !== 'openai') {
-      result.openai = mergePlainObjects(sanitizedRecord, result.openai ?? {})
+      result.openai = mergePlainObjects(filteredRecord, result.openai ?? {})
     }
   }
 
   return { providerOptions: result, namespaceKeys }
+}
+
+/** Determine whether request params or custom defaults select GIF output. */
+export function isEffectiveGifOutput(
+  paramValues: ParamValues,
+  customParams: Record<string, unknown>,
+  context?: { providerId?: string; deliveryKey?: string; registration?: WireRegistration }
+): boolean {
+  if (isExplicitValue(paramValues.outputFormat)) return isGifValue(paramValues.outputFormat)
+  const flatFormat = customParams.outputFormat ?? customParams.output_format
+  if (isExplicitValue(flatFormat)) return isGifValue(flatFormat)
+  if (context?.registration && context.providerId && context.deliveryKey) {
+    const knownNamespaces = collectKnownNamespaces({
+      providerId: context.providerId,
+      deliveryKey: context.deliveryKey,
+      registration: context.registration
+    })
+    for (const key of knownNamespaces) {
+      const entry = customParams[key]
+      if (!isPlainObject(entry)) continue
+      const nsFormat = entry.outputFormat ?? entry.output_format
+      if (isExplicitValue(nsFormat) && isGifValue(nsFormat)) return true
+    }
+  }
+  return false
+}
+
+/** Drop GIF output and animation timing fields from merged canonical params and mark handled wire keys. */
+export function stripDisallowedGifCanonicalParams(
+  params: ParamValues,
+  customParams: Record<string, unknown>,
+  handledKeys: Set<string>
+): ParamValues {
+  const next: Record<string, unknown> = { ...params }
+  if (isGifValue(next.outputFormat)) delete next.outputFormat
+  delete next.frameCount
+  delete next.frameDurationMs
+  for (const key of GIF_TIMING_WIRE_KEYS) handledKeys.add(key)
+  for (const key of GIF_FORMAT_WIRE_KEYS) {
+    if (isGifValue(customParams[key])) handledKeys.add(key)
+  }
+  return next
+}
+
+/** Remove GIF output and animation timing fields from flat body params. */
+export function stripDisallowedGifBodyParams(bodyParams: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(bodyParams)) {
+    if (GIF_TIMING_WIRE_KEYS.has(key)) continue
+    if (GIF_FORMAT_WIRE_KEYS.has(key) && isGifValue(value)) continue
+    result[key] = value
+  }
+  return result
+}
+
+function stripProviderOptionsByPredicate(
+  providerOptions: Record<string, Record<string, JSONValue>>,
+  shouldDrop: (key: string, value: JSONValue) => boolean
+): Record<string, Record<string, JSONValue>> {
+  const result: Record<string, Record<string, JSONValue>> = {}
+  for (const [namespace, bag] of Object.entries(providerOptions)) {
+    const nextBag: Record<string, JSONValue> = {}
+    for (const [key, value] of Object.entries(bag)) {
+      if (shouldDrop(key, value)) continue
+      nextBag[key] = value
+    }
+    if (Object.keys(nextBag).length > 0) result[namespace] = nextBag
+  }
+  return result
+}
+
+/** Remove GIF output and animation timing fields from every providerOptions namespace. */
+export function stripDisallowedGifProviderOptions(
+  providerOptions: Record<string, Record<string, JSONValue>>
+): Record<string, Record<string, JSONValue>> {
+  return stripProviderOptionsByPredicate(
+    providerOptions,
+    (key, value) => GIF_TIMING_WIRE_KEYS.has(key) || (GIF_FORMAT_WIRE_KEYS.has(key) && isGifValue(value))
+  )
+}
+
+/** Remove Seedream 5.5 blocked fields from flat body params. */
+export function stripSeedreamBlockedBodyParams(bodyParams: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(bodyParams)) {
+    if (SEEDREAM_5X_BLOCKED_WIRE_KEYS.has(key)) continue
+    result[key] = value
+  }
+  return result
+}
+
+/** Remove Seedream 5.5 blocked fields from every providerOptions namespace. */
+export function stripSeedreamBlockedProviderOptions(
+  providerOptions: Record<string, Record<string, JSONValue>>
+): Record<string, Record<string, JSONValue>> {
+  return stripProviderOptionsByPredicate(providerOptions, (key) => SEEDREAM_5X_BLOCKED_WIRE_KEYS.has(key))
 }
 
 /** Select flat non-canonical, non-namespaced custom parameters for request body forwarding. */

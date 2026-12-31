@@ -4,10 +4,17 @@ import { DEFAULT_DIFFUSION_REGISTRATION, WIRE_REGISTRY } from '../../provider/cu
 import {
   createImageCustomParamsFetch,
   extractImageCustomParameters,
+  hasExplicitLogicalSize,
+  isEffectiveGifOutput,
   mergeImageCustomCanonicalParams,
   mergeImageCustomProviderOptions,
   mergePassthroughImageCustomParams,
-  selectImageCustomBodyParams
+  selectImageCustomBodyParams,
+  stripDisallowedGifBodyParams,
+  stripDisallowedGifCanonicalParams,
+  stripDisallowedGifProviderOptions,
+  stripSeedreamBlockedBodyParams,
+  stripSeedreamBlockedProviderOptions
 } from '../imageCustomParameters'
 
 describe('imageCustomParameters', () => {
@@ -181,5 +188,175 @@ describe('imageCustomParameters', () => {
     if (!(uploaded instanceof File)) throw new Error('Expected File')
     expect(uploaded.name).toBe('input.png')
     expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  })
+
+  it('blocks skeleton keys, namespace counts, and conflicting explicit fields inside provider namespaces', () => {
+    const { providerOptions, namespaceKeys } = mergeImageCustomProviderOptions(
+      {
+        'custom-openai': { quality: 'high' }
+      },
+      {
+        'custom-openai': {
+          n: 4,
+          numImages: 4,
+          num_images: 4,
+          size: '1024x1024',
+          imageResolution: '2K',
+          image_resolution: '2K',
+          resolution: '2K',
+          model: 'hijack',
+          prompt: 'hijack',
+          image: 'hijack',
+          images: ['hijack'],
+          mask: 'hijack',
+          seed: 99,
+          aspectRatio: '1:1',
+          aspect_ratio: '1:1',
+          output_format: 'webp',
+          imageConfig: { imageSize: '4K', aspectRatio: '1:1', background: 'TRANSPARENT' },
+          user: 'team-a'
+        },
+        openai: {
+          model: 'hijack',
+          n: 4
+        }
+      },
+      {
+        providerId: 'custom-openai',
+        deliveryKey: 'custom-openai',
+        registration: { ...DEFAULT_DIFFUSION_REGISTRATION, dualOpenAI: true },
+        params: { size: '1536x1024', outputFormat: 'png', seed: 7, aspectRatio: '16:9' },
+        structured: { n: 1, size: '1536x1024', seed: 7, aspectRatio: '16:9' }
+      }
+    )
+
+    expect(namespaceKeys).toEqual(new Set(['custom-openai', 'openai']))
+    expect(providerOptions['custom-openai']).toEqual({
+      quality: 'high',
+      imageConfig: { background: 'TRANSPARENT' },
+      user: 'team-a'
+    })
+    // dualOpenAI mirrors only the sanitized primary fields — blocked openai keys never survive.
+    expect(providerOptions.openai).toEqual({
+      imageConfig: { background: 'TRANSPARENT' },
+      user: 'team-a'
+    })
+
+    const filteredEmpty = mergeImageCustomProviderOptions(
+      {},
+      { 'custom-openai': { model: 'hijack', prompt: 'hijack', n: 4, size: '1024x1024' } },
+      {
+        providerId: 'custom-openai',
+        deliveryKey: 'custom-openai',
+        registration: DEFAULT_DIFFUSION_REGISTRATION,
+        params: { size: '1536x1024' },
+        structured: { n: 1, size: '1536x1024' }
+      }
+    )
+    expect(filteredEmpty.namespaceKeys).toEqual(new Set(['custom-openai']))
+    expect(filteredEmpty.providerOptions).toEqual({})
+  })
+
+  it('treats size, imageResolution, and resolution as mutually exclusive while keeping aspectRatio orthogonal', () => {
+    expect(hasExplicitLogicalSize({ size: '1024x1024' })).toBe(true)
+    expect(hasExplicitLogicalSize({ size: 'auto' }, false)).toBe(false)
+    expect(hasExplicitLogicalSize({ size: 'auto' }, true)).toBe(true)
+
+    const sizeWins = mergeImageCustomCanonicalParams(
+      { size: '1024x1024' },
+      { imageResolution: '2K', resolution: '4K', aspectRatio: '16:9' },
+      { registration: DEFAULT_DIFFUSION_REGISTRATION }
+    )
+    expect(sizeWins.params).toEqual({ size: '1024x1024', aspectRatio: '16:9' })
+    expect(sizeWins.handledKeys.has('imageResolution')).toBe(true)
+    expect(sizeWins.handledKeys.has('resolution')).toBe(true)
+
+    const tierWins = mergeImageCustomCanonicalParams(
+      { imageResolution: '2K' },
+      { size: '1024x1024', aspectRatio: '16:9' },
+      { registration: DEFAULT_DIFFUSION_REGISTRATION }
+    )
+    expect(tierWins.params).toEqual({ imageResolution: '2K', aspectRatio: '16:9' })
+    expect(tierWins.handledKeys.has('size')).toBe(true)
+
+    const lockedAuto = mergeImageCustomCanonicalParams(
+      { size: 'auto', outputFormat: 'gif' },
+      { size: '1024x1024', imageResolution: '2K' },
+      { registration: WIRE_REGISTRY.openai, lockAutoSize: true }
+    )
+    expect(lockedAuto.params).toEqual({ size: 'auto', outputFormat: 'gif' })
+    expect(lockedAuto.handledKeys.has('size')).toBe(true)
+    expect(lockedAuto.handledKeys.has('imageResolution')).toBe(true)
+
+    const autoAcceptsTier = mergeImageCustomCanonicalParams(
+      { size: 'auto' },
+      { imageResolution: '2K', size: '1024x1024' },
+      { registration: WIRE_REGISTRY.doubao }
+    )
+    expect(autoAcceptsTier.params).toEqual({ imageResolution: '2K' })
+  })
+
+  it('strips disallowed GIF fields and Seedream 5.5 blocked fields across all channels', () => {
+    expect(
+      isEffectiveGifOutput(
+        {},
+        { openai: { outputFormat: 'gif' } },
+        {
+          providerId: 'openai',
+          deliveryKey: 'openai',
+          registration: WIRE_REGISTRY.openai
+        }
+      )
+    ).toBe(true)
+
+    const handled = new Set<string>()
+    const strippedCanonical = stripDisallowedGifCanonicalParams(
+      { outputFormat: 'gif', frameCount: 9, frameDurationMs: 200, quality: 'low' },
+      { output_format: 'gif', frame_count: 9 },
+      handled
+    )
+    expect(strippedCanonical).toEqual({ quality: 'low' })
+    expect(handled.has('output_format')).toBe(true)
+    expect(handled.has('frame_count')).toBe(true)
+
+    expect(
+      stripDisallowedGifBodyParams({ output_format: 'gif', frame_count: 9, frame_duration_ms: 200, user: 'a' })
+    ).toEqual({ user: 'a' })
+    expect(stripDisallowedGifBodyParams({ output_format: 'webp', user: 'a' })).toEqual({
+      output_format: 'webp',
+      user: 'a'
+    })
+    expect(
+      stripDisallowedGifProviderOptions({
+        openai: { outputFormat: 'gif', frameCount: 9, quality: 'low' },
+        empty: { output_format: 'GIF', frame_duration_ms: 200 }
+      })
+    ).toEqual({ openai: { quality: 'low' } })
+
+    expect(
+      stripSeedreamBlockedBodyParams({
+        stream: true,
+        tools: [{ type: 'web_search' }],
+        sequential_image_generation: 'auto',
+        max_images: 4,
+        web_search: true,
+        n: 4,
+        user: 'ok'
+      })
+    ).toEqual({ user: 'ok' })
+    expect(
+      stripSeedreamBlockedProviderOptions({
+        bytedance: {
+          stream: true,
+          tools: [],
+          sequentialImageGeneration: 'auto',
+          maxImages: 4,
+          webSearch: true,
+          n: 4,
+          watermark: false
+        },
+        dropped: { stream: true }
+      })
+    ).toEqual({ bytedance: { watermark: false } })
   })
 })
