@@ -1,16 +1,27 @@
-import { describe, expect, it } from 'vitest'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
+import { useForm } from 'react-hook-form'
+import { describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
+import { Form } from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
 import {
   buildMcpSchema,
   type McpFormValues,
+  McpTransportFields,
   resolveMcpConfigInstallSource,
   resolveMcpConfigTransportType,
   showsEnvEditor,
   toMcpFormDefaultValues,
-  toMcpServerFields
+  toMcpServerFields,
+  useMcpRegistryState
 } from '../McpServerFields'
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 const stdioFormValues = (overrides: Partial<McpFormValues> = {}): McpFormValues => ({
   name: 'Test server',
@@ -251,4 +262,52 @@ it('requires re-entry after moving a masked argument', () => {
   const schema = buildMcpSchema((k) => k)
   expect(schema.safeParse(stdioFormValues({ args: '--password\n••••••••[3]' })).success).toBe(false)
   expect(schema.safeParse(stdioFormValues({ args: '--password\nreplacement' })).success).toBe(true)
+})
+
+describe('built-in Dify server', () => {
+  const save = vi.fn()
+
+  function DifyForm() {
+    const form = useForm<McpFormValues>({
+      resolver: zodResolver(buildMcpSchema((key) => key)) as any,
+      defaultValues: stdioFormValues({
+        name: '@cherry/dify-knowledge',
+        serverType: 'inMemory',
+        command: '',
+        env: 'DIFY_KEY=secret'
+      })
+    })
+    const registryState = useMcpRegistryState(form)
+    return (
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit((values) => save(toMcpServerFields(values)))}>
+          <McpTransportFields
+            form={form}
+            serverType="inMemory"
+            onServerTypeChange={() => {}}
+            registryState={registryState}
+          />
+          <button type="submit">Save</button>
+        </form>
+      </Form>
+    )
+  }
+
+  it('asks for the API host and saves it as the argument the server starts with', async () => {
+    const user = userEvent.setup()
+    render(<DifyForm />)
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(save).not.toHaveBeenCalled()
+
+    await user.type(
+      screen.getByRole('textbox', { name: i18n.t('settings.provider.api_host') }),
+      'https://dify.example.com/v1'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ['https://dify.example.com/v1'], env: { DIFY_KEY: 'secret' } })
+    )
+  })
 })

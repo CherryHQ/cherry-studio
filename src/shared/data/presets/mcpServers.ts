@@ -111,6 +111,9 @@ const klingManualApprovalTools = [
   'voice_delete'
 ] as const
 
+// Require confirmation before DiDi books a real ride or cancels one. Price, route and driver lookups stay automatic.
+const didiManualApprovalTools = ['taxi_create_order', 'taxi_cancel_order'] as const
+
 // Require confirmation before HypePaper spends AI credits or saves something in the account.
 const hypepaperManualApprovalTools = [
   'expert_ask',
@@ -323,6 +326,7 @@ export const PRESET_MCP_SERVERS = freezePresets([
     name: BuiltinMcpServerNames.didiMcp,
     reference: 'https://mcp.didichuxing.com/',
     type: 'inMemory',
+    toolSettings: requireApproval(didiManualApprovalTools),
     isActive: false,
     env: {
       DIDI_API_KEY: 'YOUR_DIDI_API_KEY'

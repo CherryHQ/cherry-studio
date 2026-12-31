@@ -87,6 +87,9 @@ export const buildMcpSchema = (t: (key: string) => string) =>
       if (resolveMcpConfigTransportType(value.serverType, value.name) === 'stdio' && !value.command?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['command'], message: t('settings.mcp.command') })
       }
+      if (takesApiHostArg(value.serverType, value.name) && !value.args?.trim()) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['args'], message: t('settings.provider.api_host') })
+      }
       if (value.serverType === 'sse' || value.serverType === 'streamableHttp') {
         const metadataUrl = value.oauthAuthServerMetadataUrl?.trim()
         if (metadataUrl) {
@@ -112,6 +115,11 @@ export type McpForm = UseFormReturn<McpFormValues>
 
 export function resolveMcpConfigTransportType(type: McpServer['type'], name: string): McpServer['type'] {
   return type === 'inMemory' && name === BuiltinMcpServerNames.mcpAutoInstall ? 'stdio' : type
+}
+
+/** The built-in Dify server reads its API host from the first argument and cannot start without it. */
+function takesApiHostArg(type: McpServer['type'], name: string): boolean {
+  return type === 'inMemory' && name === BuiltinMcpServerNames.difyKnowledge
 }
 
 /**
@@ -513,6 +521,7 @@ export function McpEndpointField({ form, serverType, registryState, singleColumn
 
 export function McpArgsField({ form }: Pick<FieldsProps, 'form'>) {
   const { t } = useTranslation()
+  const apiHost = takesApiHostArg(form.getValues('serverType'), form.getValues('name'))
 
   return (
     <FormField
@@ -520,12 +529,16 @@ export function McpArgsField({ form }: Pick<FieldsProps, 'form'>) {
       name="args"
       render={({ field }) => (
         <FormItem className="min-w-0 gap-3">
-          <FormLabel className="flex items-center gap-1">
-            {t('settings.mcp.args')}
-            <InfoTooltip content={t('settings.mcp.argsTooltip')} />
+          <FormLabel required={apiHost} className="flex items-center gap-1">
+            {apiHost ? t('settings.provider.api_host') : t('settings.mcp.args')}
+            {!apiHost && <InfoTooltip content={t('settings.mcp.argsTooltip')} />}
           </FormLabel>
           <FormControl>
-            <Textarea.Input rows={3} placeholder={`arg1\narg2`} className={codeAreaClassName} {...field} />
+            {apiHost ? (
+              <Input required placeholder="https://api.dify.ai/v1" {...field} />
+            ) : (
+              <Textarea.Input rows={3} placeholder={`arg1\narg2`} className={codeAreaClassName} {...field} />
+            )}
           </FormControl>
           <FormMessage />
         </FormItem>
