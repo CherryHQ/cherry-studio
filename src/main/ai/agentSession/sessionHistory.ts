@@ -6,7 +6,6 @@ import { application } from '@application'
 import type { ThreadContextUsage } from '@cherrystudio/agent-runtime'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
-import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { hydrateAgentSessionMessageRowsTx, readStoredAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { isReferenceHistoryRow } from '@data/services/agentSessionRunHistory'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
@@ -819,31 +818,32 @@ function hydrateAndSerializeCandidates(
   return { entries, unloadedMiddleIds, unloadedInsertIndex: headEntry ? 1 : 0 }
 }
 
-/** Reuse product history with structured omission metadata for downstream readback tools. */
-export async function readSessionHistoryWithManifest(
+/** Pure serializer for a resolved history slice; callers own handoff eligibility decisions. */
+async function serializeSessionHistory(
   sessionId: string,
   beforeMessageId: string,
-  contextId?: string,
-  includeBoundary = false,
-  options?: ReadSessionHistoryOptions
+  params: {
+    includeBoundary?: boolean
+    cutoffMessageId?: string
+    afterMessageId?: string
+    options?: Omit<ReadSessionHistoryOptions, 'afterMessageId'>
+    rejectBoundPrefix?: boolean
+  }
 ): Promise<ReadSessionHistoryResult | undefined> {
-  const isDelta = options?.afterMessageId !== undefined
-  if (!isDelta && contextId && messages.hasContextModelInput(sessionId, contextId)) return
+  const isDelta = params.afterMessageId !== undefined
   const db = application.get('DbService').getDb()
   const path = readStoredAgentSessionPath(db, sessionId, beforeMessageId)
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
-  const contextRow = contextId ? contexts.context(contextId) : undefined
-  if (!isDelta && contextRow?.handoffStatus === 'delivered') return
-  const hasPendingHandoff =
-    !isDelta && contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
-  const maxEnd = before + Number(includeBoundary)
-  const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1
+
+  const maxEnd = before + Number(params.includeBoundary === true)
+  const cutoffIndex =
+    !isDelta && params.cutoffMessageId !== undefined ? path.findIndex((row) => row.id === params.cutoffMessageId) : -1
   const sliceEnd = cutoffIndex >= 0 ? Math.min(cutoffIndex + 1, maxEnd) : maxEnd
   const boundary = path.findLastIndex(
     (row, index) => index < sliceEnd && row.data.parts?.some((part) => part.type === 'data-clear')
   )
-  const afterIndex = isDelta ? path.findIndex((row) => row.id === options.afterMessageId) : -1
+  const afterIndex = isDelta ? path.findIndex((row) => row.id === params.afterMessageId) : -1
   if (isDelta && (afterIndex < 0 || afterIndex < boundary)) return
 
   let locallyHandled = false
@@ -853,7 +853,7 @@ export async function readSessionHistoryWithManifest(
     if (row.role === 'system' && row.data.parts?.some(isCompactionCheckpointPart)) return true
     return !locallyHandled
   })
-  if (!isDelta && prefix.some((row) => Boolean(row.contextId || row.inputContextId)) && !hasPendingHandoff) {
+  if (params.rejectBoundPrefix && prefix.some((row) => Boolean(row.contextId || row.inputContextId))) {
     return
   }
 
@@ -875,15 +875,15 @@ export async function readSessionHistoryWithManifest(
   }
   if (!checkpointEntry && !candidates.length) return
 
-  const tokenBudget = resolveHandoffTokenBudget(isDelta, options)
+  const tokenBudget = resolveHandoffTokenBudget(isDelta, params.options)
   if (tokenBudget <= 0) return
 
   const counter = await createTextTokenCounter({
-    provider: options?.targetModel?.provider,
-    model: options?.targetModel?.model,
-    endpointType: options?.targetModel?.endpointType,
-    allowRemoteCount: options?.allowRemoteCount,
-    remoteCountTokens: options?.remoteCountTokens
+    provider: params.options?.targetModel?.provider,
+    model: params.options?.targetModel?.model,
+    endpointType: params.options?.targetModel?.endpointType,
+    allowRemoteCount: params.options?.allowRemoteCount,
+    remoteCountTokens: params.options?.remoteCountTokens
   })
 
   const hydrated = candidates.length
@@ -970,6 +970,39 @@ export async function readSessionHistoryWithManifest(
   }
 }
 
+/** Reuse product history with structured omission metadata for downstream readback tools. */
+export async function readSessionHistoryWithManifest(
+  sessionId: string,
+  beforeMessageId: string,
+  contextId?: string,
+  includeBoundary = false,
+  options?: ReadSessionHistoryOptions
+): Promise<ReadSessionHistoryResult | undefined> {
+  if (options?.afterMessageId !== undefined) {
+    return serializeSessionHistory(sessionId, beforeMessageId, {
+      includeBoundary,
+      afterMessageId: options.afterMessageId,
+      options
+    })
+  }
+  if (contextId !== undefined) {
+    const contextRow = contexts.context(contextId)
+    if (contextRow.handoffStatus !== 'pending' || contextRow.handoffCutoffMessageId === null) {
+      return undefined
+    }
+    return serializeSessionHistory(sessionId, beforeMessageId, {
+      includeBoundary,
+      cutoffMessageId: contextRow.handoffCutoffMessageId,
+      options
+    })
+  }
+  return serializeSessionHistory(sessionId, beforeMessageId, {
+    includeBoundary,
+    options,
+    rejectBoundPrefix: true
+  })
+}
+
 /** Reuse product history before native input, or read a delta slice after `afterMessageId`. */
 export async function readSessionHistory(
   sessionId: string,
@@ -982,37 +1015,44 @@ export async function readSessionHistory(
   return result?.parts
 }
 
-/** Read history parts and omission metadata explicitly directed by the turn handover contract. */
+/** Read history parts and omission metadata explicitly directed by the turn handover contract without re-gating. */
 export async function readHistoryForDirectiveWithManifest(
   sessionId: string,
   beforeMessageId: string,
   directive: HistoryDirective,
-  contextId?: string,
-  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
+  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>,
+  includeBoundary = false
 ): Promise<ReadSessionHistoryResult | undefined> {
   if (directive.kind === 'none') return undefined
   if (directive.kind === 'delta') {
-    return readSessionHistoryWithManifest(sessionId, beforeMessageId, contextId, false, {
-      ...options,
+    return serializeSessionHistory(sessionId, beforeMessageId, {
+      includeBoundary,
       afterMessageId: directive.afterMessageId,
-      maxTokens: directive.maxTokens
+      options: { ...options, maxTokens: directive.maxTokens }
     })
   }
-  return readSessionHistoryWithManifest(sessionId, beforeMessageId, contextId, false, {
-    ...options,
-    maxTokens: directive.maxTokens
+  return serializeSessionHistory(sessionId, beforeMessageId, {
+    includeBoundary,
+    cutoffMessageId: directive.cutoffMessageId,
+    options: { ...options, maxTokens: directive.maxTokens }
   })
 }
 
-/** Read history parts explicitly directed by the turn handover contract. */
+/** Read history parts explicitly directed by the turn handover contract without re-gating on context state. */
 export async function readHistoryForDirective(
   sessionId: string,
   beforeMessageId: string,
   directive: HistoryDirective,
-  contextId?: string,
-  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>
+  options?: Omit<ReadSessionHistoryOptions, 'afterMessageId' | 'maxTokens'>,
+  includeBoundary = false
 ): Promise<CherryMessagePart[] | undefined> {
   if (directive.kind === 'none') return undefined
-  const result = await readHistoryForDirectiveWithManifest(sessionId, beforeMessageId, directive, contextId, options)
+  const result = await readHistoryForDirectiveWithManifest(
+    sessionId,
+    beforeMessageId,
+    directive,
+    options,
+    includeBoundary
+  )
   return result?.parts
 }

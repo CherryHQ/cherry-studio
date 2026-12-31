@@ -19,8 +19,13 @@ import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/p
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { MessageSnapshot } from '@shared/data/types/message'
 
-import { DEFAULT_HANDOFF_MAX_TOKENS, readSessionHistory } from '../sessionHistory'
-import { previewSessionTransition, resolveTargetAgentRuntime, resolveTurnHandover } from '../sessionTransition'
+import { DEFAULT_HANDOFF_MAX_TOKENS, readHistoryForDirective, readSessionHistory } from '../sessionHistory'
+import {
+  previewSessionTransition,
+  resolvePendingSeedDirective,
+  resolveTargetAgentRuntime,
+  resolveTurnHandover
+} from '../sessionTransition'
 
 const dbh = setupTestDatabase()
 
@@ -216,7 +221,7 @@ describe('resolveTurnHandover', () => {
         admittedContextId: hCC.id
       })
     ).toEqual({
-      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
+      history: { kind: 'full', cutoffMessageId: a1.id, maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
       handoff: {
         mode: 'full',
         fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
@@ -378,7 +383,7 @@ describe('resolveTurnHandover', () => {
         admittedContextId: h3.id
       })
     ).toEqual({
-      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
+      history: { kind: 'full', cutoffMessageId: a1.id, maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
       handoff: {
         mode: 'full',
         fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
@@ -387,12 +392,21 @@ describe('resolveTurnHandover', () => {
     })
   })
 
-  it('preserves full history fallback for imported tool-only transcripts with no user or assistant rows', async () => {
+  it('resolves pending seed directives for imported history with tool rows and stops replaying after delivery', async () => {
     const piOne = agentService.getAgent('ag-pi-1')!
     const rootId = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, 'session-1'))
-    const imported = messages.saveMessage({
+    const importedUser = messages.saveMessage({
       sessionId: 'session-1',
       parentId: rootId,
+      message: {
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'run the build' }] }
+      }
+    })
+    const importedTool = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: importedUser.id,
       message: {
         role: 'system',
         status: 'success',
@@ -402,23 +416,45 @@ describe('resolveTurnHandover', () => {
     dbh.db
       .insert(appStateTable)
       .values({
-        key: `conversation-import:message:session-1:${imported.id}`,
-        value: { source: 'codex', sourceOrder: 0 }
+        key: `conversation-import:message:session-1:${importedTool.id}`,
+        value: { source: 'codex', sourceOrder: 1 }
       })
       .run()
     const u1 = messages.saveMessage({
       sessionId: 'session-1',
-      parentId: imported.id,
+      parentId: importedTool.id,
       message: {
         role: 'user',
         status: 'success',
         data: { parts: [{ type: 'text', text: 'continue' }] }
       }
     })
-    const hPi = contexts.activateContext(prepareDurableBranch('session-1', imported.id).id, '1', {
-      supersedeSession: false
-    }).activated
+    const hPi = prepareDurableBranch('session-1', importedTool.id)
+    expect(hPi.handoffStatus).toBe('pending')
+    expect(hPi.handoffCutoffMessageId).toBe(importedTool.id)
 
+    const handover = resolveTurnHandover(dbh.db, {
+      sessionId: 'session-1',
+      userMessageId: u1.id,
+      agent: piOne,
+      target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt },
+      admittedContextId: hPi.id
+    })
+    expect(handover.history).toEqual({
+      kind: 'full',
+      cutoffMessageId: importedTool.id,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
+    expect(resolvePendingSeedDirective(dbh.db, hPi.id)).toEqual(handover.history)
+
+    const serialized = await readHistoryForDirective('session-1', u1.id, handover.history)
+    expect(serialized).toBeDefined()
+    expect(JSON.stringify(serialized)).toContain('run the build')
+    expect(JSON.stringify(serialized)).toContain('build passed')
+
+    // Once activated / delivered, neither turn handover nor pending-seed lookup replays the imported transcript.
+    contexts.activateContext(hPi.id, '1', { supersedeSession: false })
+    expect(resolvePendingSeedDirective(dbh.db, hPi.id)).toEqual({ kind: 'none' })
     expect(
       resolveTurnHandover(dbh.db, {
         sessionId: 'session-1',
@@ -427,13 +463,7 @@ describe('resolveTurnHandover', () => {
         target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt },
         admittedContextId: hPi.id
       })
-    ).toEqual({
-      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS }
-    })
-
-    const serialized = await readSessionHistory('session-1', u1.id, hPi.id)
-    expect(serialized).toBeDefined()
-    expect(JSON.stringify(serialized)).toContain('build passed')
+    ).toEqual({ history: { kind: 'none' } })
   })
 
   it('retires prior backend on cross-backend manual /compact only on the compacted branch while preserving sibling branches and ignoring auto compaction (AC1)', async () => {
@@ -594,7 +624,11 @@ describe('resolveTurnHandover', () => {
       agent: piOne,
       target: { kind: 'pi-durable', agentId: piOne.id, agentUpdatedAt: piOne.updatedAt }
     })
-    expect(handoverBranch1.history).toEqual({ kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS })
+    expect(handoverBranch1.history).toEqual({
+      kind: 'full',
+      cutoffMessageId: manualCompactAnchor.id,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
     expect(handoverBranch1.handoff?.mode).toBe('full')
 
     // Fresh Pi context on Branch 1 folds Claude's verified compaction summary cleanly.
@@ -828,7 +862,11 @@ describe('resolveTurnHandover', () => {
       },
       admittedContextId: allocated.id
     })
-    expect(handover.history).toEqual({ kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS })
+    expect(handover.history).toEqual({
+      kind: 'full',
+      cutoffMessageId: standalonePiCompact.id,
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    })
     expect(handover.handoff?.mode).toBe('full')
   })
 })

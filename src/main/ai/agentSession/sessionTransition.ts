@@ -7,10 +7,8 @@ import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
-import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionPath, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { providerService } from '@data/services/ProviderService'
 import { resolveClaudeConfigDirForProvider } from '@main/ai/runtime/claudeCode'
 import { getShellEnv } from '@main/utils/shellEnv'
@@ -22,6 +20,7 @@ import type { AgentSessionTransitionPreview } from '@shared/ipc/schemas/ai'
 
 import { DEFAULT_HANDOFF_MAX_TOKENS } from './sessionHistory'
 import {
+  asProductMessageId,
   isLiveRuntimeKind,
   planSessionTransitionTx,
   type ProductMessageId,
@@ -31,7 +30,7 @@ import {
 
 export type HistoryDirective =
   | { readonly kind: 'none' }
-  | { readonly kind: 'full'; readonly maxTokens: number }
+  | { readonly kind: 'full'; readonly maxTokens: number; readonly cutoffMessageId?: ProductMessageId }
   | {
       readonly kind: 'delta'
       readonly afterMessageId: ProductMessageId
@@ -244,17 +243,21 @@ export async function previewSessionTransition(
   }
 }
 
-function hasImportedToolHistoryTx(db: DbOrTx, sessionId: string, preTurnHead: string): boolean {
-  const path = readAgentSessionPath(db, sessionId, preTurnHead)
-  const boundary = path.findLastIndex((row) => row.data.parts?.some((part) => part.type === 'data-clear'))
-  return path
-    .slice(boundary + 1)
-    .some(
-      (row) =>
-        row.role === 'system' &&
-        Boolean(row.provenance) &&
-        Boolean(row.data.parts?.some((part) => part.type === 'text' && matchImportedToolText(part.text)))
-    )
+/** Resolve a one-shot full-history directive solely from a context's pending handoff state. */
+export function resolvePendingSeedDirective(
+  db: DbOrTx,
+  contextId: string | undefined
+): Extract<HistoryDirective, { kind: 'none' | 'full' }> {
+  if (!contextId) return { kind: 'none' }
+  const row = safeContextTx(db, contextId)
+  if (row?.handoffStatus === 'pending' && row.handoffCutoffMessageId !== null) {
+    return {
+      kind: 'full',
+      cutoffMessageId: asProductMessageId(row.handoffCutoffMessageId),
+      maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+    }
+  }
+  return { kind: 'none' }
 }
 
 /** Decide the single authoritative history injection directive and timeline handoff divider for an admitted turn. */
@@ -290,20 +293,16 @@ export function resolveTurnHandover(
     input.target,
     preTurnHead
   )
-  if (!hasVisibleHistory) {
-    // Preserve the serializer fallback for imported tool-only transcripts (`system` rows with provenance).
-    if (
-      (!effectiveContext || !agentSessionMessageService.hasContextModelInput(input.sessionId, effectiveContext.id)) &&
-      hasImportedToolHistoryTx(db, input.sessionId, preTurnHead)
-    ) {
-      return { history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS } }
-    }
-    return { history: { kind: 'none' } }
-  }
+
+  if (!hasVisibleHistory) return { history: { kind: 'none' } }
 
   if (effectiveContext?.handoffStatus === 'pending' && effectiveContext.handoffCutoffMessageId !== null) {
     return {
-      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
+      history: {
+        kind: 'full',
+        cutoffMessageId: asProductMessageId(effectiveContext.handoffCutoffMessageId),
+        maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+      },
       handoff: buildContextHandoffData('full', lastCommittedAgent, latestContext, input.agent)
     }
   }
@@ -333,13 +332,13 @@ export function resolveTurnHandover(
     }
   }
 
-  if (
-    plan.kind === 'create_fresh' &&
-    plan.handoffCutoffMessageId !== null &&
-    (!effectiveContext || (effectiveContext.status !== 'active' && effectiveContext.handoffStatus !== 'delivered'))
-  ) {
+  if (plan.kind === 'create_fresh' && plan.handoffCutoffMessageId !== null && !effectiveContext) {
     return {
-      history: { kind: 'full', maxTokens: DEFAULT_HANDOFF_MAX_TOKENS },
+      history: {
+        kind: 'full',
+        cutoffMessageId: plan.handoffCutoffMessageId,
+        maxTokens: DEFAULT_HANDOFF_MAX_TOKENS
+      },
       handoff: buildContextHandoffData('full', lastCommittedAgent, latestContext, input.agent)
     }
   }

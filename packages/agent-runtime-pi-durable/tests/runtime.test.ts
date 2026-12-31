@@ -1639,6 +1639,93 @@ it('refuses a seed after native user input even before a model answer lands', as
   await runtime.settled()
 }, 20_000)
 
+it('atomically serializes concurrent seedReference calls so only the first seed writes', async () => {
+  const { runtime, faux } = await setup()
+  let observedPrompt = ''
+  faux.setResponses([
+    (context) => {
+      observedPrompt = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Seeded reply.')
+    }
+  ])
+  const root = confirmed(await runtime.create(sessionOptions))
+  const results = await Promise.all([
+    root.durable.seedReference('seed-first', 'FIRST_ATOMIC_SEED'),
+    root.durable.seedReference('seed-first', 'FIRST_ATOMIC_SEED'),
+    root.durable.seedReference('seed-second', 'SECOND_CONCURRENT_SEED')
+  ])
+  expect(results).toEqual(['written', 'already-present', 'history-exists'])
+
+  expect((await root.durable.submitTurn(draft('Follow up'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedPrompt).toContain('FIRST_ATOMIC_SEED')
+  expect(observedPrompt).not.toContain('SECOND_CONCURRENT_SEED')
+}, 20_000)
+
+it('never selects cherry.reference-context seed or delta entries as compaction head', async () => {
+  const { runtime, faux } = await setup()
+  let observedAfterSeedCompact = ''
+  let observedAfterDeltaCompact = ''
+  faux.setResponses([
+    fauxAssistantMessage('Short answer 1.'),
+    fauxAssistantMessage('Summary absorbing seed reference.'),
+    (context) => {
+      observedAfterSeedCompact = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Post-seed-compact answer.')
+    },
+    fauxAssistantMessage('Short answer after delta.'),
+    fauxAssistantMessage('Summary absorbing delta reference.'),
+    (context) => {
+      observedAfterDeltaCompact = JSON.stringify(context.messages)
+      return fauxAssistantMessage('Post-delta-compact answer.')
+    }
+  ])
+  const root = confirmed(
+    await runtime.create({
+      ...sessionOptions,
+      agent: { ...sessionOptions.agent, compaction: { keepRecentTokens: 200 } }
+    })
+  )
+
+  // Seed exceeds keepRecentTokens so naive cut selection would stop at index 0 and no-op.
+  const largeSeed = `SEED_VERBATIM_MARKER ${'historical context '.repeat(120)}`
+  expect(await root.durable.seedReference('seed-head-test', largeSeed)).toBe('written')
+  const keptTurn = draft('Short turn 1')
+  expect((await root.durable.submitTurn(keptTurn)).status).toBe('acknowledged')
+  await runtime.settled()
+
+  const firstCompact = confirmed(await root.durable.compact())
+  expect(firstCompact).toEqual({
+    compacted: true,
+    summary: 'Summary absorbing seed reference.',
+    firstKeptMessageId: keptTurn.inputId
+  })
+
+  expect((await root.durable.submitTurn(draft('Check after seed compact'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedAfterSeedCompact).toContain('Summary absorbing seed reference.')
+  expect(observedAfterSeedCompact).not.toContain('SEED_VERBATIM_MARKER')
+
+  // Repeat with a delta entry exceeding keepRecentTokens: compaction must summarize it and keep the later turn.
+  const largeDelta = `DELTA_VERBATIM_MARKER ${'cross-agent delta '.repeat(120)}`
+  await root.durable.syncDelta('cherry.context-sync:delta-head-test', largeDelta)
+  const keptAfterDelta = draft('Short turn after delta')
+  expect((await root.durable.submitTurn(keptAfterDelta)).status).toBe('acknowledged')
+  await runtime.settled()
+
+  const secondCompact = confirmed(await root.durable.compact())
+  expect(secondCompact).toEqual({
+    compacted: true,
+    summary: 'Summary absorbing delta reference.',
+    firstKeptMessageId: keptAfterDelta.inputId
+  })
+
+  expect((await root.durable.submitTurn(draft('Check after delta compact'))).status).toBe('acknowledged')
+  await runtime.settled()
+  expect(observedAfterDeltaCompact).toContain('Summary absorbing delta reference.')
+  expect(observedAfterDeltaCompact).not.toContain('DELTA_VERBATIM_MARKER')
+}, 20_000)
+
 // Catches full uninstall/reinstall churn in syncRegistry when a pending MCP namespace resolves live.
 it('incrementally syncs an updated extension and wakes a parked pending-namespace codemode call', async () => {
   const originalOpen = Harness.open.bind(Harness)

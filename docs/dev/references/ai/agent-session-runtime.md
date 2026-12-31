@@ -1563,12 +1563,13 @@ existing migration below.
 ## First submission without native history
 
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
-`AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
-input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
-`readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
-`Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
-input and unfinished deliveries, folds only turns strictly before a verified
+`AgentRuntimeCommand.context` when `resolveTurnHandover` (or `resolvePendingSeedDirective`,
+also used by `PiDurableRuntimeConnection.runSlashCommand`) emits a `full` or `delta`
+`HistoryDirective` (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
+`inspectTurnBranchTx`, `planSessionTransitionTx`, and branch reservation helpers). `readHistoryForDirective`
+delegates to the pure serializer in `sessionHistory.ts`, which walks `beforeMessageId`, clamps
+slices strictly to `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the
+current input and unfinished deliveries, folds only turns strictly before a verified
 `firstKeptMessageId` when the latest completed non-`in-loop` `data-compaction-anchor`
 carries both a `summary` and a verified cut boundary (falling back to ordinary bounded
 history otherwise so unsummarized retained turns are never lost), and whitelists role
@@ -1589,16 +1590,20 @@ the middle at part, single-turn (preserving oversized final answers), and turn l
 Complete outputs remain in product history for display.
 Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
 write keyed by the context ID — before dispatching the original input, so local commands and
-autonomous goal rounds retain the same model context. The runtime accepts a seed only while
-committed native user input, assistant output, compaction, or prior reference context is absent,
-returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
-to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
-updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
-native history. Legacy oversized `cherry.reference-context` entries (>50% of the active
-model window) self-heal via an append-only head/tail `ContextEdit`
-(`cherry.reference-context-repair`) on `compact()` and root turn submission, caching
-clean scans per conversation so healthy high-occupancy sessions avoid repeated storage
-scans without perturbing healthy prefixes. The reference entry starts no model run and is excluded from product projections
+autonomous goal rounds retain the same model context. Serialized through `entry.admission` and
+checked atomically inside `native.commit()`, the runtime accepts a seed only while no active
+run, queued non-write/reference inbox item, or committed native user input, assistant output,
+compaction, or prior reference context exists, returning `written`, `already-present`, or
+`history-exists`; any outcome settles `handoffStatus` to `delivered`, and a declined seed
+suppresses the `data-handoff` divider. Cross-agent delta updates use `syncDelta(deltaId, text)`
+with message-scoped request IDs and remain allowed after native history. Both operations tag
+their entries with `headEligible: false`, and the pinned `@earendil-works/pi-durable` patch
+excludes `cherry.reference-context` and `headEligible: false` entries from compaction `selectCut`
+candidates so compaction summarizes reference entries rather than pinning them as `head`. Legacy
+oversized `cherry.reference-context` entries (>50% of the active model window) also self-heal via
+an append-only head/tail `ContextEdit` (`cherry.reference-context-repair`) on `compact()` and
+root turn submission, caching clean scans per conversation so healthy high-occupancy sessions
+avoid repeated storage scans without perturbing healthy prefixes. The reference entry starts no model run and is excluded from product projections
 and behavior-authorizing user history. Native admission still checks the original product message
 parts; reference context does not rewrite user messages or dispatch historical tools.
 

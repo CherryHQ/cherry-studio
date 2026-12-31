@@ -67,12 +67,17 @@ host explicitly resumes or withdraws them. Run completion counts only inputs eli
 
 A root handle exposes `input.submit`, `input.steer.submit` and a durable `input.followUp.submit`. `durable.executeCommand(invocation)` returns a local Goal notice. A behavior-managed child exposes `input.steer.submit`. Before command routing or input submission,
 the desktop may call `durable.seedReference(seedId, text)` to admit initial model-only reference
-history as a passive native write. The runtime accepts a seed only while the native conversation
-has no model history (user input, assistant reply, compaction, or prior reference context) and
-reports `written`, `already-present`, or `history-exists`. Cross-agent updates use the separate
-`durable.syncDelta(deltaId, text)` operation, idempotent per `deltaId`, and remain allowed after
-native turns or compaction. Neither operation starts a model run or appears in product projections
-or behavior-authorizing user history, while ordinary and autonomous model requests see them.
+history as a passive native write. Serialized through admission and checked atomically inside a
+native commit, the runtime accepts a seed only while the native conversation has no active run,
+queued non-write/reference inbox items, or committed model history (user input, assistant reply,
+compaction, or prior reference context) and reports `written`, `already-present`, or
+`history-exists`. Cross-agent updates use the separate `durable.syncDelta(deltaId, text)`
+operation, idempotent per `deltaId`, and remain allowed after native turns or compaction. Both
+operations mark their entries `headEligible: false`, and the pinned SDK patch excludes
+`cherry.reference-context` and `headEligible: false` entries from compaction cut-point (`head`)
+selection so compaction summarizes them rather than pinning them verbatim. Neither operation
+starts a model run or appears in product projections or behavior-authorizing user history, while
+ordinary and autonomous model requests see them.
 Ordinary submissions use the product `inputId` as the conversation-scoped native request key.
 Native `ConversationBusy` proves rejection. Once the call is admitted, a failed status read
 retains that acknowledgement. The queued draft and the placed entry carry the product ID
