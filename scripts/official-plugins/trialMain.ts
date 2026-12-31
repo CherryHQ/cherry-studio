@@ -11,7 +11,7 @@ import { LifecycleEvents, type LifecycleEventPayload } from '@main/core/lifecycl
 import { WindowType } from '@main/core/window/types'
 import { OfficialPluginClient } from '@main/features/plugins/package/official/OfficialPluginClient'
 import { officialHost, prepareOfficialServer } from '@main/features/plugins/package/official/runtime'
-import { approvalsUrl, assetUrl, catalogUrl } from '@main/features/plugins/package/official/trust'
+import { assetUrl, catalogUrl } from '@main/features/plugins/package/official/trust'
 
 const folder = join(process.resourcesPath, 'trial')
 const manifest = JSON.parse(readFileSync(join(folder, 'plugin.json'), 'utf8'))
@@ -22,7 +22,6 @@ const files = new Map([
   ...Object.entries(documents),
   [assetUrl({ pluginId: 'cherry.git', version: String(git.version) }), 'git/package.tgz'],
   [catalogUrl, 'catalog.json'],
-  [approvalsUrl, 'approvals.json'],
   [assetUrl(target), 'package.tgz']
 ])
 for (const version of readdirSync(folder)) {

@@ -20,9 +20,6 @@ on:
       value:
         type: string
         description: npm integrity for revoke, published version for floor or full merge SHA for recover
-      approvals:
-        type: string
-        description: On renew only, replace all live update approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read
@@ -246,7 +243,6 @@ jobs:
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
           VALUE: ${{ inputs.value }}
-          PLUGIN_APPROVALS: ${{ inputs.approvals }}
         run: bash scripts/official-plugins/publish.sh sign
       - name: Fast-forward catalog and verify the public snapshot
         env:
