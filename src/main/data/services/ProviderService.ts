@@ -203,14 +203,6 @@ function normalizeApiKeyEntry(entry: ApiKeyEntry): ApiKeyEntry {
 }
 
 /**
- * Backfill the durable revision a legacy entry lacks, leaving a present one untouched so a
- * past model-check result keeps describing the credential it was gathered against.
- */
-function withKeyRevision(entry: ApiKeyEntry): ApiKeyEntry {
-  return entry.revision ? entry : { ...entry, revision: uuidv4() }
-}
-
-/**
  * Read a row's stored API keys as an array.
  *
  * The column is a JSON text column typed as `ApiKeyEntry[]`, but nothing validates the parsed
@@ -309,9 +301,12 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
       old && isVaultRef(old) && entry.key === application.get('VaultService').getSecretTx(tx, path, old)
         ? old
         : application.get('VaultService').setSecretTx(tx, path, entry.key, old)
+    // Unchanged credential: keep the stored revision. An untouched legacy entry stays without
+    // one until its own credential changes or a metadata edit touches it. Replaced credential:
+    // a fresh revision, whatever the caller sent.
     const storedRevision = previousById.get(entry.id)?.revision
-    const revision = keepsStoredCredential[index] && storedRevision ? storedRevision : uuidv4()
-    return { ...entry, key: key!, revision }
+    const revision = keepsStoredCredential[index] ? storedRevision : uuidv4()
+    return { ...entry, key: key!, ...(revision ? { revision } : {}) }
   })
   for (const [id, value] of prior) {
     if (isVaultRef(value)) application.get('VaultService').deleteSecretTx(tx, providerApiKey(providerId, id))
@@ -1210,7 +1205,10 @@ class ProviderService {
         const updatedEntry = {
           ...entry,
           ...(updates.isEnabled !== undefined ? { isEnabled: updates.isEnabled } : {}),
-          ...(nextKeyValue ? { key: nextKeyValue } : {})
+          ...(nextKeyValue ? { key: nextKeyValue } : {}),
+          // Only the edited entry is touched: a metadata edit backfills the durable revision a
+          // legacy entry lacks, a credential replacement rotates it, siblings stay as they are.
+          revision: Boolean(nextKeyValue) && nextKeyValue !== entry.key ? uuidv4() : (entry.revision ?? uuidv4())
         }
 
         if (updates.label !== undefined) {
@@ -1226,11 +1224,7 @@ class ProviderService {
 
       const [updated] = tx
         .update(userProviderTable)
-        .set({
-          apiKeys: nextKeyValue
-            ? storeProviderKeys(tx, providerId, updatedKeys, existingKeys)
-            : updatedKeys.map(withKeyRevision)
-        })
+        .set({ apiKeys: nextKeyValue ? storeProviderKeys(tx, providerId, updatedKeys, existingKeys) : updatedKeys })
         .where(eq(userProviderTable.providerId, providerId))
         .returning()
         .all()

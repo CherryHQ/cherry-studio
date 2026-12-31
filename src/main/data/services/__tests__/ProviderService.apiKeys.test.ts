@@ -292,14 +292,15 @@ describe('ProviderService API keys', () => {
     const updated = providerService.replaceApiKeys('openai', replacement)
 
     expect(updated.name).toBe('OpenAI')
+    // New credentials get a durable revision of their own (#18967).
     expect(updated.apiKeys).toEqual([
-      { id: 'key-new', label: 'New label', isEnabled: true },
-      { id: 'key-disabled', isEnabled: false }
+      { id: 'key-new', label: 'New label', isEnabled: true, revision: expect.any(String) },
+      { id: 'key-disabled', isEnabled: false, revision: expect.any(String) }
     ])
     const storedKeys = await readApiKeys()
     expect(storedKeys).toEqual([
-      { id: 'key-new', key: 'sk-new', label: 'New label', isEnabled: true },
-      { id: 'key-disabled', key: 'sk-disabled', isEnabled: false }
+      { id: 'key-new', key: 'sk-new', label: 'New label', isEnabled: true, revision: expect.any(String) },
+      { id: 'key-disabled', key: 'sk-disabled', isEnabled: false, revision: expect.any(String) }
     ])
   })
 
