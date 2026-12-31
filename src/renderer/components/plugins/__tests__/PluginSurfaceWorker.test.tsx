@@ -5,7 +5,7 @@ import type { ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
 import { SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { OutputFor } from '@shared/ipc/types'
 
-import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
+import { SurfaceBadge, SurfaceContent, useSurfaceSetup } from '../PluginSurface'
 
 const request = vi.hoisted(() => vi.fn())
 const notify = vi.hoisted(() => vi.fn())
@@ -98,6 +98,55 @@ function fixture() {
   const open = vi.fn(async () => {})
   return { views, open, scope }
 }
+
+it('renders setup and badge content without starting the available summary Worker', async () => {
+  const { views } = fixture()
+  const content = (text: string) => ({ elements: [{ type: 'Text', id: 'state', props: { text } }] })
+  request.mockImplementation(async (method) =>
+    method === 'plugin.surface.status'
+      ? { ready: true, label: 'Ready', content: content('Signed in') }
+      : { ...reading(1, 42), badge: { label: '2 checks', tone: 'error', content: content('2 failed') } }
+  )
+  function Setup() {
+    return useSurfaceSetup(views.pluginId, 3, { titleKey: 'Setup', recheckKey: 'Check' }).content
+  }
+  const app = render(
+    <>
+      <Setup />
+      <SurfaceBadge views={views} scope={scope} />
+    </>
+  )
+  expect(await app.findByText('Signed in')).toBeTruthy()
+  expect(await app.findByText('2 failed')).toBeTruthy()
+  expect(workers).toHaveLength(0)
+  expect(request).toHaveBeenCalledTimes(2)
+  act(() => views.dispose())
+})
+
+it('restores the approved header binding on rejection and ignores later frames from the retired view', async () => {
+  const props = fixture()
+  props.views.workers = { ...props.views.workers!, header: { id: 'shortcut', source: 'trial' } }
+  const snapshot = reading(1, 42)
+  request.mockResolvedValueOnce({ ...snapshot, viewProps: { header: { n: 42 } } })
+  const app = render(<SurfaceContent {...props} slot="header" />)
+  await app.findByRole('button', { name: 'Header' })
+  const [worker] = workers
+  const group = frame(worker)
+  const live = { ...group, elements: [group.elements[0], ...snapshot.header!.elements] }
+  worker.emit(live)
+  expect(app.getByText('Filter')).toBeTruthy()
+  fireEvent.click(app.getByRole('button', { name: 'Header' }))
+  worker.emit(frame(worker, 42, 2))
+  expect(app.queryByText('Filter')).toBeNull()
+  worker.emit({ ...live, frame: 3 })
+  expect(app.queryByText('Filter')).toBeNull()
+  fireEvent.click(app.getByRole('button', { name: 'Header' }))
+  expect(props.open).toHaveBeenCalledTimes(2)
+  const action = expect.objectContaining({ slot: 'header', ref: 'header', revision: 1 })
+  expect(props.open).toHaveBeenNthCalledWith(1, action)
+  expect(props.open).toHaveBeenNthCalledWith(2, action)
+  act(() => props.views.dispose())
+})
 
 it('restores newly approved code in a mounted summary and withdraws it without changing generations', async () => {
   const views = new SurfaceViews('cherry.demo', 3)
@@ -561,6 +610,32 @@ async function mountForm(live = true) {
     invocations: () => request.mock.calls.filter(([name]) => name === 'plugin.surface.invoke')
   }
 }
+
+it('reflows drafts and pending commands without a new read, Worker message or submission', async () => {
+  const { view, message, save, worker, invocations, result } = await mountForm()
+  worker.emit(formFrame(worker))
+  message.focus()
+  fireEvent.change(message, { target: { value: 'Draft' } })
+  worker.emit(formFrame(worker, 2, 'Draft'))
+  const resize = (width: number) => {
+    const sent = worker.postMessage.mock.calls.length
+    const calls = request.mock.calls.length
+    view.container.style.width = width + 'px'
+    fireEvent(window, new Event('resize'))
+    expect(message).toHaveValue('Draft')
+    expect(worker.postMessage).toHaveBeenCalledTimes(sent)
+    expect(request).toHaveBeenCalledTimes(calls)
+  }
+  resize(120)
+  expect(message).toHaveFocus()
+  fireEvent.click(save())
+  resize(280)
+  expect(save().disabled).toBe(true)
+  expect(invocations()).toHaveLength(1)
+  await act(async () => result.resolve({ kind: 'command', result: { status: 'failure', message: 'Try again' } }))
+  expect(view.getByRole('alert')).toHaveTextContent('Try again')
+  expect(message).toHaveValue('Draft')
+})
 
 it('keeps composition, focus and the last edit per field across delayed acknowledgements, without server reads', async () => {
   const { message, view, save, worker, invocations } = await mountForm()

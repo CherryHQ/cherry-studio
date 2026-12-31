@@ -92,7 +92,7 @@ Keep `elements`, ordered `children` IDs, the [React adapter](../../../../package
 
 A parent sets `gap`, alignment and wrapping. Its children can opt into `grow`, `shrink`, `basis` and `alignSelf`. A grid reserves intrinsic space for `content` and lets `fill` shrink before the row overflows. The renderer applies min/max sizes within the host bounds. Resizing reflows the same tree without a new frame.
 
-The [sidebar badge](../../../../src/renderer/components/plugins/PluginSurface.tsx) already enforces a single line through `singleLine`. The [host layout proposal](../../proposed/architecture/2026-12-31-gen-ui-slot-layout.md) generalizes that renderer choice across mounts. The portable tree retains the same layout vocabulary and child rules.
+The [sidebar badge](../../../../src/renderer/components/plugins/PluginSurface.tsx) uses `badge` to enforce a single line. The [host layout rules](./2026-12-31-gen-ui-slot-layout.md) apply separately to each mount. The portable tree retains the same layout vocabulary and child rules.
 
 Only `Scroll`, `Popover` and `Menu` need new node kinds. A popover takes a label and body children. A menu takes a label and one or more direct `Button` children. The host owns hover, focus, keyboard navigation, popup positioning and dismissal. A menu item uses the existing click route. Uncontrolled `Input` keeps its [local form state](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx). [Slot interactions](2026-12-31-plugin-slot-interactions.md) carry typed field edits to an approved Worker. The layout protocol adds no event, general RPC, DOM proxy, service or package permission.
 

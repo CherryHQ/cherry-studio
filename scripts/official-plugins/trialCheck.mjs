@@ -776,6 +776,24 @@ async function restore({ api, open }, sessionId) {
   console.log('Restart, reordered reviews, correct target and disable passed')
 }
 
+async function checkSlotLayout(page) {
+  const { reference, first, second } = await page.evaluate(async () => {
+    const { measureShortcut } = await import(new URL('../../slot-layout.js', location.href).href)
+    return {
+      reference: await measureShortcut(),
+      first: await measureShortcut('cherry.git'),
+      second: await measureShortcut('cherry.github')
+    }
+  })
+  for (const { width, lines, icon, button } of reference) {
+    assert.equal(lines, 1)
+    assert.ok(icon.every((size) => size > 0))
+    assert.ok(button[2] > 0 && button[0] + button[2] <= width)
+  }
+  assert.deepEqual(first, reference)
+  assert.deepEqual(second, reference)
+}
+
 async function gitControls({ api, data, open, page }, sessionId, model) {
   await page.evaluate(() => window.api.preference.set('feature.quick_assistant.model_id', 'trial-review::trial-chat'))
   const drafts = () => model.wireRequests.filter((r) => JSON.stringify(r.body).includes('Local changes')).length
@@ -968,6 +986,7 @@ async function verifyWorkflow(model) {
     await launchpad(host.open)
     expect(await gitState(host.api)).toBeUndefined()
     await installPackage(host, 'Git', 'git/package.tgz')
+    await checkSlotLayout(host.page)
     await workspacePreparations(host)
     const sessionId = await prepare(host, model)
     const route = '/app/agents?sessionId=' + sessionId

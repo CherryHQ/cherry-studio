@@ -3,11 +3,12 @@ import { createContext, type ReactNode, type RefObject, use } from 'react'
 import type { GenUiDocument, GenUiFormState, GenUiSort } from '@cherrystudio/gen-ui-protocol'
 
 import type { GenUiImageComponent } from './image'
+import { genUiLayouts } from './layout'
 
 export interface GenUiContextValue {
   document?: GenUiDocument
   embedded?: boolean
-  singleLine?: boolean
+  layout: typeof genUiLayouts.flow
   root?: RefObject<HTMLDivElement | null>
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean
@@ -29,6 +30,7 @@ export interface GenUiContextValue {
 }
 
 export const GenUiContext = createContext<GenUiContextValue>({
+  layout: genUiLayouts.flow,
   interactive: false,
   streaming: false,
   state: { values: new Map(), buttons: new Map() },

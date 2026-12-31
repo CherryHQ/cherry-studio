@@ -5,7 +5,6 @@ import useSWR from 'swr'
 import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Badge, Button } from '@cherrystudio/ui'
-import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { useWindow } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
 import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/services/SurfaceViews'
@@ -14,7 +13,7 @@ import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
-import { SurfaceDocument } from './SurfaceDocument'
+import { SurfaceDocument, SurfaceGenUi } from './SurfaceDocument'
 
 interface Props {
   views: SurfaceViews
@@ -86,11 +85,7 @@ export function useSurfaceSetup(
     content: (
       <div className="flex min-w-0 flex-wrap items-center gap-3 rounded-lg border p-3">
         <div role="status" className="min-w-0 flex-1 basis-52 text-sm wrap-anywhere">
-          {!isValidating && !error && data?.content ? (
-            <GenUiRenderer interactive={false} input={data.content} fallback={text} />
-          ) : (
-            text
-          )}
+          {!isValidating && !error && data?.content ? <SurfaceGenUi input={data.content} fallback={text} /> : text}
         </div>
         <Button type="button" variant="outline" size="sm" disabled={isValidating} onClick={() => void mutate()}>
           {t(setup.recheckKey)}
@@ -100,36 +95,41 @@ export function useSurfaceSetup(
   }
 }
 
-export function SurfaceBadge(props: Props) {
-  const { reading } = useReading(props, 'badge')
+export function SurfaceBadge({ onActivate, ...props }: Props & { onActivate?: () => void }) {
+  const { reading, current } = useReading(props, 'badge')
   const badge = reading?.badge
   if (!badge) return null
-  const label = <span className="min-w-0 truncate">{badge.label}</span>
-  if (badge.content)
-    return (
-      <div
-        role="img"
-        aria-label={badge.label}
-        title={badge.label}
-        className="inline-flex h-4 max-w-28 shrink-0 items-center overflow-hidden rounded bg-secondary px-1 text-secondary-foreground tabular-nums">
-        <GenUiRenderer
-          input={badge.content}
-          interactive={false}
-          singleLine
-          fallback={label}
-          className="pointer-events-none w-auto"
-        />
-      </div>
-    )
+  const activate = !reading.failed && onActivate
+  const content = <SurfaceGenUi input={badge.content} layout="badge" fallback={badge.label} />
+  // Short badges keep their intrinsic width. Long ones start with room for an icon and share the rest.
   return (
     <Badge
+      asChild
       title={badge.label}
-      variant={badge.tone === 'neutral' || badge.tone === 'success' ? 'secondary' : badge.tone}
+      aria-label={badge.label}
+      variant={badge.content || badge.tone === 'neutral' || badge.tone === 'success' ? 'secondary' : badge.tone}
       className={cn(
-        'h-4 max-w-28 px-1 py-0',
-        badge.tone === 'success' && 'bg-success-subtle text-success-subtle-foreground'
+        'h-4 max-w-[calc-size(max-content,min(size,7rem))] min-w-0 shrink grow basis-[calc-size(max-content,clamp(1.5rem,11rem_-_size,size))] px-1 py-0',
+        badge.content
+          ? 'rounded border-0 font-normal tabular-nums'
+          : badge.tone === 'success' && 'bg-success-subtle text-success-subtle-foreground',
+        activate && 'hover:bg-accent focus-visible:bg-accent'
       )}>
-      {label}
+      {activate ? (
+        <button
+          type="button"
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+          }}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (current() === reading) activate()
+          }}>
+          {content}
+        </button>
+      ) : (
+        <span role="img">{content}</span>
+      )}
     </Badge>
   )
 }

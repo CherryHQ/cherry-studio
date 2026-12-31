@@ -2,8 +2,8 @@ import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExte
 import { useTranslation } from 'react-i18next'
 
 import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
-import { type GenUiFieldNode, readGenUi, resolveGenUiForm } from '@cherrystudio/gen-ui-protocol'
-import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
+import { type GenUiFieldNode, type GenUiInput, readGenUi, resolveGenUiForm } from '@cherrystudio/gen-ui-protocol'
+import { GenUiRenderer, type GenUiRendererProps } from '@cherrystudio/ui/gen-ui'
 import type { SurfaceEdit as Edit, SurfaceReading, SurfaceViews, SurfaceScope } from '@renderer/services/SurfaceViews'
 import { SurfaceWorker, type SurfaceFrame } from '@renderer/services/SurfaceWorker'
 import {
@@ -15,6 +15,40 @@ import {
 import { acceptsFieldValue, validField } from '@shared/utils/surfaceForm'
 
 type Command = Extract<SurfaceBindingInfo, { kind: 'command' }>
+
+type SurfaceGenUiProps = Pick<GenUiRendererProps, 'layout' | 'embedded' | 'actions' | 'values' | 'onValuesChange'> & {
+  input: GenUiInput | undefined
+  fallback?: string
+  interactive?: boolean
+  hint?: NonNullable<SurfaceReading['summaryInline']>['hint']
+}
+
+/** All plugin projections share this entry, including passive views with no Worker or subscription. */
+export function SurfaceGenUi({
+  input,
+  layout,
+  embedded,
+  interactive = false,
+  fallback,
+  actions,
+  hint,
+  values,
+  onValuesChange
+}: SurfaceGenUiProps) {
+  return (
+    <GenUiRenderer
+      input={input}
+      layout={layout}
+      embedded={embedded}
+      interactive={interactive}
+      fallback={fallback}
+      actions={actions}
+      actionHint={hint && { actionRef: hint.actionRef, content: <SurfaceGenUi input={hint.content} /> }}
+      values={values}
+      onValuesChange={onValuesChange}
+    />
+  )
+}
 
 function compatible(edits: Map<string, Edit>, fields: ReadonlyMap<string, GenUiFieldNode>) {
   const next = new Map<string, Edit>()
@@ -183,23 +217,21 @@ export function SurfaceDocument({
       actions.set(ref, () => {
         if (active()) view?.click(eventId)
       })
-  const hint = slot === 'summary' ? reading.summaryInline?.hint : undefined
+  const inline =
+    (slot === 'summary' && reading.summaryInline) ||
+    (slot === 'header' && approved.nodes[approved.root].type === 'Button')
   return (
     <div
       aria-busy={pending}
       onCompositionStartCapture={() => setComposing(true)}
       onCompositionEndCapture={() => setComposing(false)}>
-      <GenUiRenderer
+      <SurfaceGenUi
         embedded
+        layout={inline ? 'inline' : 'flow'}
         input={view?.input ?? fallback}
         interactive={!reading.failed && !pending}
         actions={actions}
-        actionHint={
-          hint && {
-            actionRef: hint.actionRef,
-            content: <GenUiRenderer input={hint.content} interactive={false} className="w-44" />
-          }
-        }
+        hint={slot === 'summary' ? reading.summaryInline?.hint : undefined}
         values={controlled}
         onValuesChange={(_, edit) => {
           if (!edit || !active()) return
