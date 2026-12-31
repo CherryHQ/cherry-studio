@@ -151,8 +151,6 @@ const api = {
       key: K,
       value: UnifiedPreferenceType[K]
     ): Promise<UnifiedPreferenceType[K]> => ipcRenderer.invoke(IpcChannel.Preference_Set, key, value),
-    editFileProcessorOption: (processorId: FileProcessorId, edit: FileProcessorOptionEdit): Promise<void> =>
-      ipcRenderer.invoke(IpcChannel.Preference_EditFileProcessorOption, processorId, edit),
     getMultipleRaw: <K extends UnifiedPreferenceKeyType>(keys: K[]): Promise<UnifiedPreferenceMultipleResultType<K>> =>
       ipcRenderer.invoke(IpcChannel.Preference_GetMultipleRaw, keys),
     setMultiple: (updates: Partial<UnifiedPreferenceType>): Promise<Partial<UnifiedPreferenceType>> =>

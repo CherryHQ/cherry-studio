@@ -41,6 +41,29 @@ const startTaskInputSchema = z
   })
   .strict()
 
+const capabilityFieldSchema = z.enum(['apiHost', 'modelId', 'formulaLevel', 'mergeCrossPageForms'])
+
+/** One field edit against the current processor override; the file-processing domain resolves its meaning. */
+const fileProcessorOptionEditSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('apiKeys'), apiKeys: z.array(z.string()) }).strict(),
+  z.object({ type: z.literal('langs'), langs: z.array(z.string()) }).strict(),
+  z
+    .object({
+      type: z.literal('capability'),
+      feature: z.enum(FILE_PROCESSOR_FEATURES),
+      field: capabilityFieldSchema,
+      value: z.union([z.string(), z.number(), z.boolean()])
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal('clearCapabilityField'),
+      feature: z.enum(FILE_PROCESSOR_FEATURES),
+      field: capabilityFieldSchema
+    })
+    .strict()
+])
+
 // ── Request: renderer→main calls (zod values, always parsed) ──
 export const fileProcessingRequestSchemas = {
   'file_processing.start_task': defineRoute({ input: startTaskInputSchema, output: FileProcessingTaskSchema }),
@@ -57,6 +80,14 @@ export const fileProcessingRequestSchemas = {
    * Is the configured Open MinerU host answering? A probe that cannot reach the
    * host is an answer, not a failure, so it resolves false rather than rejecting.
    */
+  /**
+   * Apply one field edit to a processor override. The file-processing domain owns the edit's
+   * meaning (including preset inheritance); the preference store only persists the result.
+   */
+  'file_processing.edit_processor_option': defineRoute({
+    input: z.object({ processorId: z.enum(FILE_PROCESSOR_IDS), edit: fileProcessorOptionEditSchema }).strict(),
+    output: z.void()
+  }),
   'file_processing.open_mineru.check_connectivity': defineRoute({
     input: z.void(),
     output: z.boolean()

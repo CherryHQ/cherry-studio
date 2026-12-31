@@ -1,0 +1,125 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { vaultSecretTable } from '@data/db/schemas/vault'
+import { OsKeyStore } from '@data/vault/OsKeyStore'
+import { VaultService } from '@data/vault/VaultService'
+import { BaseService } from '@main/core/lifecycle'
+
+import { PreferenceService } from '../PreferenceService'
+
+vi.unmock('@main/data/PreferenceService')
+vi.mock('@main/data/bootConfig', () => ({
+  bootConfigService: { get: vi.fn(), getAll: vi.fn(() => ({})) }
+}))
+
+const key = 'feature.file_processing.overrides' as const
+
+describe('file processor override edits', () => {
+  const database = setupTestDatabase({ vault: true })
+  let service: PreferenceService
+
+  beforeEach(async () => {
+    service = new PreferenceService()
+    MockApplicationUtils.setService('PreferenceService', service)
+    await service._doInit()
+    await service.set(key, {
+      mistral: { apiKeys: ['saved-key'], capabilities: { image_to_text: { apiHost: 'http://preset.example/v1' } } }
+    })
+  })
+
+  afterEach(async () => {
+    await service._doStop()
+    MockApplicationUtils.clearService('PreferenceService')
+  })
+
+  it('applies one field edit without dropping its siblings', async () => {
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'modelId',
+      value: 'mistral-ocr-latest'
+    })
+
+    expect(service.get(key).mistral).toEqual({
+      apiKeys: ['saved-key'],
+      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'mistral-ocr-latest' } }
+    })
+  })
+
+  it('preserves saved credentials instead of re-encrypting them', async () => {
+    const before = database.db.select().from(vaultSecretTable).all()
+
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'modelId',
+      value: 'mistral-ocr-latest'
+    })
+
+    expect(database.db.select().from(vaultSecretTable).all()).toEqual(before)
+    expect(service.get(key).mistral?.apiKeys).toEqual(['saved-key'])
+  })
+
+  it('applies an edit while the vault is locked', async () => {
+    const original = application.get('VaultService')
+    const keyStore = new OsKeyStore('linux', {
+      getSelectedStorageBackend: () => 'basic_text',
+      isEncryptionAvailable: () => false,
+      isAsyncEncryptionAvailable: async () => false,
+      encryptStringAsync: vi.fn(),
+      decryptStringAsync: vi.fn()
+    })
+    BaseService.resetInstances()
+    const locked = new VaultService(keyStore)
+    MockApplicationUtils.setService('VaultService', locked)
+    await locked._doInit()
+    try {
+      expect(locked.isLocked).toBe(true)
+      await expect(
+        service.applyFileProcessorOptionEdit('mistral', {
+          type: 'capability',
+          feature: 'image_to_text',
+          field: 'modelId',
+          value: 'mistral-ocr-latest'
+        })
+      ).resolves.toBeUndefined()
+    } finally {
+      await locked._doStop()
+      MockApplicationUtils.setService('VaultService', original)
+    }
+
+    expect(service.get(key).mistral).toEqual({
+      apiKeys: ['saved-key'],
+      capabilities: { image_to_text: { apiHost: 'http://preset.example/v1', modelId: 'mistral-ocr-latest' } }
+    })
+  })
+
+  it('does not write when the edit changes nothing', async () => {
+    const write = vi.spyOn(service, 'set')
+
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'capability',
+      feature: 'image_to_text',
+      field: 'apiHost',
+      value: 'http://preset.example/v1'
+    })
+
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('clears a field so the preset inherits again', async () => {
+    await service.applyFileProcessorOptionEdit('mistral', {
+      type: 'clearCapabilityField',
+      feature: 'image_to_text',
+      field: 'apiHost'
+    })
+
+    expect(service.get(key).mistral).toEqual({
+      apiKeys: ['saved-key'],
+      capabilities: { image_to_text: {} }
+    })
+  })
+})

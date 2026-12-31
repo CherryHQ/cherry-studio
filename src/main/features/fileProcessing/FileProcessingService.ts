@@ -2,7 +2,8 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Emitter, type Event, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { TerminalJobStatus } from '@shared/data/api/schemas/jobs'
-import type { FileProcessorId } from '@shared/data/preference/preferenceTypes'
+import type { FileProcessorId, FileProcessorOptionEdit } from '@shared/data/preference/preferenceTypes'
+import { FILE_PROCESSOR_PRESET_MAP } from '@shared/data/presets/fileProcessing'
 import type { FileHandle } from '@shared/data/types/file'
 import { ListAvailableFileProcessorsResultSchema } from '@shared/data/types/fileProcessing'
 
@@ -168,6 +169,25 @@ export class FileProcessingService extends BaseService {
    * downloaded yet still belongs in the list: hiding it strands the user, since
    * its settings entry is where the download button lives.
    */
+  /**
+   * Apply one field edit to a processor's stored override.
+   *
+   * The edit's meaning lives here: setting a MiniCPM API field back to the preset value clears the
+   * override so the preset inherits again, instead of pinning a copy of the preset. The preference
+   * store only persists the resolved result, against its own current value.
+   */
+  async editProcessorOption({
+    processorId,
+    edit
+  }: {
+    processorId: FileProcessorId
+    edit: FileProcessorOptionEdit
+  }): Promise<void> {
+    await application
+      .get('PreferenceService')
+      .applyFileProcessorOptionEdit(processorId, resolveProcessorOptionEdit(processorId, edit))
+  }
+
   listAvailableProcessors(): ListAvailableFileProcessorsResult {
     const processorIds = Object.entries(processorRegistry)
       .filter(([, processor]) => processor.isSupported())
@@ -198,4 +218,18 @@ export class FileProcessingService extends BaseService {
       return false
     }
   }
+}
+
+/** Preset inheritance is a processor rule, so it is resolved in this domain rather than in the store. */
+function resolveProcessorOptionEdit(
+  processorId: FileProcessorId,
+  edit: FileProcessorOptionEdit
+): FileProcessorOptionEdit {
+  if (edit.type !== 'capability') return edit
+  if (processorId !== 'minicpm' || (edit.field !== 'modelId' && edit.field !== 'apiHost')) return edit
+  const preset = FILE_PROCESSOR_PRESET_MAP.minicpm.capabilities[0]
+  if (edit.value === preset[edit.field]) {
+    return { type: 'clearCapabilityField', feature: edit.feature, field: edit.field }
+  }
+  return edit
 }

@@ -290,12 +290,53 @@ describe('processing settings pages', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
-    vi.mocked(mockPreferenceService.editFileProcessorOption).mockClear()
     loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
     loggerWarnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
     ipcRequestMock.mockReset()
-    ipcRequestMock.mockResolvedValue({
-      processorIds: ['system', 'tesseract', 'paddleocr', 'mineru', 'doc2x', 'minicpm', 'mistral', 'jina', 'open-mineru']
+    // Stands in for main: the processor-option route applies each edit to the persisted map.
+    ipcRequestMock.mockImplementation(async (route: string, input?: Record<string, any>) => {
+      if (route === 'file_processing.list_available_processors') {
+        return {
+          processorIds: [
+            'system',
+            'tesseract',
+            'paddleocr',
+            'mineru',
+            'doc2x',
+            'minicpm',
+            'mistral',
+            'jina',
+            'open-mineru'
+          ]
+        }
+      }
+      if (route === 'file_processing.edit_processor_option') {
+        const key = 'feature.file_processing.overrides'
+        const current = ((await mockPreferenceService.get(key)) ?? {}) as Record<string, any>
+        const { processorId, edit } = input as { processorId: string; edit: Record<string, any> }
+        const override = current[processorId] ?? {}
+        let next: Record<string, any>
+        if (edit.type === 'apiKeys') {
+          next = { ...override, apiKeys: edit.apiKeys }
+        } else if (edit.type === 'langs') {
+          next = { ...override, options: { ...override.options, langs: edit.langs } }
+        } else if (edit.type === 'clearCapabilityField') {
+          const capability = { ...override.capabilities?.[edit.feature] }
+          delete capability[edit.field]
+          next = { ...override, capabilities: { ...override.capabilities, [edit.feature]: capability } }
+        } else {
+          next = {
+            ...override,
+            capabilities: {
+              ...override.capabilities,
+              [edit.feature]: { ...override.capabilities?.[edit.feature], [edit.field]: edit.value }
+            }
+          }
+        }
+        await mockPreferenceService.set(key, { ...current, [processorId]: next })
+        return undefined
+      }
+      return undefined
     })
   })
 
@@ -674,7 +715,24 @@ describe('processing settings pages', () => {
   it('reports API host save failures', async () => {
     const user = userEvent.setup()
     const error = new Error('persist failed')
-    vi.mocked(mockPreferenceService.editFileProcessorOption).mockRejectedValueOnce(error)
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'file_processing.edit_processor_option') throw error
+      return route === 'file_processing.list_available_processors'
+        ? {
+            processorIds: [
+              'system',
+              'tesseract',
+              'paddleocr',
+              'mineru',
+              'doc2x',
+              'minicpm',
+              'mistral',
+              'jina',
+              'open-mineru'
+            ]
+          }
+        : undefined
+    })
     render(<OcrSettings />)
 
     await user.click(
@@ -734,7 +792,9 @@ describe('processing settings pages', () => {
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('settings.tool.file_processing.errors.invalid_api_host')
     })
-    expect(mockPreferenceService.editFileProcessorOption).not.toHaveBeenCalled()
+    expect(
+      ipcRequestMock.mock.calls.filter(([route]) => route === 'file_processing.edit_processor_option')
+    ).toHaveLength(0)
     expect(apiHostInput).toHaveValue('not-a-url')
   })
 

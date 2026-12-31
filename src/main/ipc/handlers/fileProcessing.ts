@@ -14,6 +14,8 @@ export const fileProcessingHandlers: IpcHandlersFor<typeof fileProcessingRequest
   'file_processing.get_task': async ({ taskId }) => application.get('FileProcessingService').getTask(taskId),
   'file_processing.list_available_processors': async () =>
     application.get('FileProcessingService').listAvailableProcessors(),
+  'file_processing.edit_processor_option': async (input) =>
+    application.get('FileProcessingService').editProcessorOption(input),
   'file_processing.open_mineru.check_connectivity': async () =>
     application.get('FileProcessingService').checkOpenMineruConnectivity()
 }

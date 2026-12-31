@@ -13,7 +13,8 @@ it('keeps every overlapping field edit instead of writing back a captured map', 
   let stored: FileProcessorOverrides = {}
 
   // Stands in for the main process: each edit applies to the current value, never to a renderer snapshot.
-  const editFileProcessorOption = vi.fn(async (processorId: string, edit: Record<string, any>) => {
+  const editFileProcessorOption = vi.fn(async (input: { processorId: string; edit: Record<string, any> }) => {
+    const { processorId, edit } = input
     if (edit.type === 'apiKeys') {
       started.resolve()
       await firstSave.promise
@@ -46,10 +47,17 @@ it('keeps every overlapping field edit instead of writing back a captured map', 
       set: async (_key: string, value: FileProcessorOverrides) => {
         stored = value
         return value
-      },
-      editFileProcessorOption
+      }
     }
   })
+  vi.doMock('@renderer/ipc', () => ({
+    ipcApi: {
+      request: async (route: string, input: { processorId: string; edit: Record<string, any> }) => {
+        if (route !== 'file_processing.edit_processor_option') return undefined
+        return editFileProcessorOption(input)
+      }
+    }
+  }))
   onTestFinished(() => {
     vi.unstubAllGlobals()
   })
@@ -71,11 +79,13 @@ it('keeps every overlapping field edit instead of writing back a captured map', 
   })
 
   expect(editFileProcessorOption).toHaveBeenCalledTimes(3)
-  expect(editFileProcessorOption.mock.calls.map(([, edit]) => edit)).toEqual([
+  expect(editFileProcessorOption.mock.calls.map(([{ edit }]) => edit)).toEqual([
     { type: 'apiKeys', apiKeys: ['key'] },
     { type: 'capability', feature: 'image_to_text', field: 'apiHost', value: apiHost },
     { type: 'capability', feature: 'image_to_text', field: 'modelId', value: modelId }
   ])
-  // Each edit reached the store that the last one applied to, so nothing was lost to a stale snapshot.
+  // Each edit reached the store that the last one applied to, so nothing was lost to a stale snapshot:
+  // the keys and both capability fields survive, not just the last write.
   expect((stored as Record<string, any>).minicpm?.apiKeys).toEqual(['key'])
+  expect((stored as Record<string, any>).minicpm?.capabilities?.image_to_text).toEqual({ apiHost, modelId })
 })

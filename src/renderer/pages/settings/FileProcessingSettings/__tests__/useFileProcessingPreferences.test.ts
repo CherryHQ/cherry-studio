@@ -1,4 +1,3 @@
-import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +5,7 @@ import type { FileProcessorOverrides } from '@shared/data/preference/preferenceT
 
 import { useFileProcessingPreferences } from '../hooks/useFileProcessingPreferences'
 
+const ipcRequestMock = vi.hoisted(() => vi.fn())
 const setPreferencesMock = vi.hoisted(() => vi.fn())
 const setOverridesMock = vi.hoisted(() => vi.fn())
 const preferencesMock = vi.hoisted(() => ({
@@ -13,6 +13,10 @@ const preferencesMock = vi.hoisted(() => ({
   defaultImageProcessor: null as string | null
 }))
 const overridesMock = vi.hoisted(() => ({ value: {} as FileProcessorOverrides }))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: ipcRequestMock }
+}))
 
 vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferencesMock, setPreferencesMock],
@@ -28,7 +32,8 @@ describe('useFileProcessingPreferences', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
-    vi.mocked(mockPreferenceService.editFileProcessorOption).mockClear()
+    ipcRequestMock.mockReset()
+    ipcRequestMock.mockResolvedValue(undefined)
   })
 
   it('routes API key edits through the main process instead of writing a captured map', async () => {
@@ -36,9 +41,9 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setApiKeys('mistral', ['mistral-key'])
 
-    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('mistral', {
-      type: 'apiKeys',
-      apiKeys: ['mistral-key']
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.edit_processor_option', {
+      processorId: 'mistral',
+      edit: { type: 'apiKeys', apiKeys: ['mistral-key'] }
     })
     expect(setOverridesMock).not.toHaveBeenCalled()
   })
@@ -48,11 +53,9 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setCapabilityField('paddleocr', 'document_to_markdown', 'modelId', 'PP-StructureV3')
 
-    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('paddleocr', {
-      type: 'capability',
-      feature: 'document_to_markdown',
-      field: 'modelId',
-      value: 'PP-StructureV3'
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.edit_processor_option', {
+      processorId: 'paddleocr',
+      edit: { type: 'capability', feature: 'document_to_markdown', field: 'modelId', value: 'PP-StructureV3' }
     })
     expect(setOverridesMock).not.toHaveBeenCalled()
   })
@@ -62,9 +65,9 @@ describe('useFileProcessingPreferences', () => {
 
     await result.current.setLanguageOptions('tesseract', ['eng', 'chi_sim'])
 
-    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('tesseract', {
-      type: 'langs',
-      langs: ['eng', 'chi_sim']
+    expect(ipcRequestMock).toHaveBeenCalledWith('file_processing.edit_processor_option', {
+      processorId: 'tesseract',
+      edit: { type: 'langs', langs: ['eng', 'chi_sim'] }
     })
     expect(setOverridesMock).not.toHaveBeenCalled()
   })

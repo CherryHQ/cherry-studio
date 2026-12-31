@@ -541,6 +541,12 @@ export type FileProcessorOptionEdit =
       value: string | number | boolean
     }
   | { type: 'langs'; langs: string[] }
+  /** Clears a field so the processor preset inherits again. */
+  | {
+      type: 'clearCapabilityField'
+      feature: FileProcessorFeature
+      field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms'
+    }
 
 export type FileProcessorOverrides = Partial<Record<FileProcessorId, FileProcessorOverride>>
 

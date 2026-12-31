@@ -25,6 +25,7 @@ import type {
   FileProcessorId,
   FileProcessorOptionEdit,
   FileProcessorOverride,
+  FileProcessorOverrides,
   PreferenceDefaultScopeType,
   PreferenceKeyType,
   UnifiedPreferenceKeyType,
@@ -355,14 +356,6 @@ export class PreferenceService extends BaseService {
       }
     )
 
-    this.ipcHandle(
-      IpcChannel.Preference_EditFileProcessorOption,
-      (event, processorId: FileProcessorId, edit: FileProcessorOptionEdit) => {
-        this.assertTrustedSender(event, IpcChannel.Preference_EditFileProcessorOption)
-        return this.editFileProcessorOption(processorId, edit)
-      }
-    )
-
     this.ipcHandle(IpcChannel.Preference_GetMultipleRaw, (event, keys: UnifiedPreferenceKeyType[]) => {
       this.assertTrustedSender(event, IpcChannel.Preference_GetMultipleRaw)
       return this.projectMultiple(keys)
@@ -572,16 +565,26 @@ export class PreferenceService extends BaseService {
    * Apply one field edit to a processor override against the current main-process value, so a
    * save never writes back a stale whole-map snapshot captured by a renderer.
    */
-  public async editFileProcessorOption(processorId: FileProcessorId, edit: FileProcessorOptionEdit): Promise<void> {
+  public async applyFileProcessorOptionEdit(
+    processorId: FileProcessorId,
+    edit: FileProcessorOptionEdit
+  ): Promise<void> {
     const key = 'feature.file_processing.overrides' as const
     FileProcessorIdSchema.parse(processorId)
-    const current = this.get(key)
+    // The base value is read in its renderer projection: credentials stay masked, so untouched
+    // secrets are preserved by reference instead of being decrypted and re-encrypted, and an edit
+    // still applies while the vault is locked.
+    const current = this.project(key) as FileProcessorOverrides
     const override = current[processorId] ?? {}
     let next: FileProcessorOverride
     if (edit.type === 'apiKeys') {
       next = { ...override, apiKeys: edit.apiKeys }
     } else if (edit.type === 'langs') {
       next = { ...override, options: { ...override.options, langs: edit.langs } }
+    } else if (edit.type === 'clearCapabilityField') {
+      const capability = { ...override.capabilities?.[edit.feature] }
+      delete capability[edit.field]
+      next = { ...override, capabilities: { ...override.capabilities, [edit.feature]: capability } }
     } else {
       next = {
         ...override,
@@ -591,7 +594,11 @@ export class PreferenceService extends BaseService {
         }
       }
     }
-    await this.set(key, { ...current, [processorId]: next })
+    const merged = { ...current, [processorId]: next }
+    // An edit that changes nothing must not reach the store: a sensitive preference would be
+    // re-written (and its credentials re-encrypted) for a value the user never touched.
+    if (isEqual(current, merged)) return
+    await this.set(key, merged)
   }
 
   public async setMultiple(updates: Partial<UnifiedPreferenceType>): Promise<void> {
