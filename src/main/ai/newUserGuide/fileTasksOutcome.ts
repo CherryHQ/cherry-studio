@@ -15,11 +15,15 @@ const logger = loggerService.withContext('FileTasksOutcome')
 
 const PAGE_SIZE = 20
 
-const finishedCallSchema = z.object({
-  toolCallId: z.string(),
-  state: z.literal('output-available'),
-  output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
-})
+const finishedCallSchema = z.discriminatedUnion('state', [
+  z.object({
+    toolCallId: z.string(),
+    state: z.literal('output-available'),
+    output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
+  }),
+  // The script exits with 1 when it stopped or has nothing to do, which makes its result the text of an error.
+  z.object({ toolCallId: z.string(), state: z.literal('output-error'), errorText: z.string() })
+])
 
 const resultSchema = z.union([
   z.discriminatedUnion('command', [
@@ -154,8 +158,9 @@ function resultOf(part: CherryMessagePart, guide: Guide): FileTasksResult | unde
   if (!isToolUIPart(part)) return undefined
   const call = finishedCallSchema.safeParse(part).data
   if (!call || !guide.fileTasksCalls?.includes(call.toolCallId)) return undefined
-  return call.output.content
-    .flatMap(({ text }) => (text ?? '').split('\n'))
+  const texts = call.state === 'output-error' ? [call.errorText] : call.output.content.map(({ text }) => text ?? '')
+  return texts
+    .flatMap((text) => text.split('\n'))
     .flatMap((line) => {
       if (!line.startsWith('{"ok":')) return []
       try {
