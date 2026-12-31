@@ -5,10 +5,10 @@ on:
     inputs:
       operation:
         type: choice
-        options: [verify, bootstrap, publish]
+        options: [verify, bootstrap]
         default: verify
         required: true
-        description: Check locally, initialize an empty distribution repository, or publish an immutable schema tag
+        description: Verify the generated snapshot or initialize an empty distribution repository
   pull_request:
     paths:
       - .github/workflows/plugin-schemas.yml
@@ -69,10 +69,7 @@ jobs:
       - name: Compare independent builds and validate both examples
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
-          pnpm plugin:schemas "$RUNNER_TEMP/rebuilt"
-          diff -ru "$RUNNER_TEMP/schemas" "$RUNNER_TEMP/rebuilt"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/minimal.json"
-          pnpm plugin:validate "$RUNNER_TEMP/schemas/examples/github.json"
+          bash scripts/official-plugins/publish.sh reproduce-schemas
       - name: Round-trip an unsigned fixture across time zones and umasks
         run: |
           build="$RUNNER_TEMP/fixture"
@@ -96,12 +93,11 @@ jobs:
     needs: generate
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      (inputs.operation == 'bootstrap' || inputs.operation == 'publish')
+      github.ref == 'refs/heads/main' && github.ref_protected && inputs.operation == 'bootstrap'
     environment: official-plugin-npm
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Schema publication approved for $GITHUB_SHA"
+      - run: echo "Distribution bootstrap approved for $GITHUB_SHA"
 
   publish:
     needs: approve
@@ -121,6 +117,6 @@ jobs:
           path: ${{ runner.temp }}/schemas
       - name: Publish the verified snapshot and read back its public URLs
         env:
-          BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
+          BOOTSTRAP: "true"
           GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
         run: bash scripts/official-plugins/publish.sh schemas

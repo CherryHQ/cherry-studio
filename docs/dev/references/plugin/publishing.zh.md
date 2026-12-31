@@ -31,7 +31,7 @@ sources:
 
 ## 配置发布权限
 
-- 保留 `official-plugin-npm` 的指定审批人。手动写入 Schema、初始化目录、补签、续期、撤销及提高最低安全版本都需要通过该环境的前置审批。常规发布由合并版本 PR 的操作授权。
+- 保留 `official-plugin-npm` 的指定审批人。该环境仅审批分发仓库初始化和手动目录操作。将 Schema 版本合入受保护的 `main` 即授权创建新标签。合并 Changesets 版本 PR 即授权发布此次升版的插件。
 - 在此工作流中，只有 npm 发布步骤会收到仓库的 `NPM_TOKEN`，变量名为 `NODE_AUTH_TOKEN`。使用对 `@cherrystudio` 下相关包有写入权限的细粒度令牌，首次发布时还须有权创建新包，并按 npm 要求配置无人值守发布。npm 作业通过 `id-token: write` 生成来源证明。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
 
@@ -43,7 +43,7 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 
 在 `extensions.com.cherryai.studio` 中声明桌面端和 SDK 的版本范围以及 `hostAccess`。命令行工具和宿主会离线校验这些字段，并检查各版本范围是否有解。官方扩展接受指向指定仓库和路径的 `schema-v1.<minor>.<patch>` 标签 URL。可选元数据放在同级命名空间。动作和提供方在 `setup(ctx)` 中注册。使用现有 API 修改动作或页面时，只需发布插件。若要新增宿主 API 或插槽，桌面端需先提供支持，插件也要相应提高最低版本要求。
 
-官方插件的 Server 如需使用默认模型或快速模型生成文本，在 `hostAccess` 中声明 `model.generate`。使用绘图模型须单独声明 `model.image.generate`。只在用户操作后调用[模型接口](../../../../packages/plugin-sdk/README.md#generate-text-and-images)。请先发布 `schema-v1.3.0`，再发布首个申请这些权限的插件包。已安装的插件新增权限时，需要用户确认。
+官方插件的 Server 如需使用默认模型或快速模型生成文本，在 `hostAccess` 中声明 `model.generate`。使用绘图模型须单独声明 `model.image.generate`。只在用户操作后调用[模型接口](../../../../packages/plugin-sdk/README.md#generate-text-and-images)。两项权限都依赖 `schema-v1.3.0` 引入的契约。已安装的插件新增权限时，需要用户确认。
 
 [Preview 构建](../../../../.github/workflows/preview-release.yml)在发现、下载和安装官方插件时，使用桌面端的基础版本号检查 `engines.cherry`。例如，`2.2.12-preview-72357f3` 按 `2.2.12` 检查。其他预发布版本仍使用完整版本号。
 
@@ -104,10 +104,12 @@ bash scripts/official-plugins/trial.sh --verify
 
 发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录单独安装两个已评审的版本。
 
-1. 运行 [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml)，选择 `verify` 可在运行器上执行本地检查。已有 `main` 和 `catalog` 分支时，选择 `publish` 添加不可变标签。只有空仓库才需要用 `bootstrap` 一次性创建两个分支和标签。检查三个 Schema 和两个示例的匿名回读结果。用 `schema-v1.2.0` 发布扩展后的宿主访问契约。保留已发布的标签及引用它们的清单。
+1. 修改 Schema 时，在同一 PR 中更新分发配置的 `schemaTag`。受保护的 `main` 更新分发配置、发布工作流或插件清单时会自动检查标签。标签缺失时，CI 比对两次构建结果、校验示例、创建标签，并在发布 npm 包前匿名回读五个公开文件。标签已存在时，三份 Schema 必须逐字节一致。单独修改示例不会移动标签。[Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) 提供只读的 `verify`。仅在仓库为空时，才需要审批 `bootstrap`，一次性创建两个分支和首个标签。
 2. 修改插件运行代码或构建入口时，在源码 PR 中附上[中英文插件变更说明](../../../../.changeset/README.md#official-plugins)。合并后，[Release Packages](../../../../.github/workflows/release-packages.yml) 会更新 `changeset-release/main` 版本 PR。检查每个升版插件的工作区版本、`plugin.json` 和两份版本历史。如果后续推送导致任务跳过发布，请在最新的 `main` 上启动 Release Packages。
 3. 将版本 PR 合入 `main`。推送涉及插件清单时，[Publish official plugin](../../../../.github/workflows/plugin-release.yml) 会核对推送的提交是否正是本仓库 `changeset-release/main` PR 合入 `main` 的提交。工作流只选中此次升版的插件，校验公开 Schema 和目录，从该提交分别构建每个插件两次。产物一致后，将归档连同来源证明发布到 npm。私有工作区本身不会发布。
 4. 所选插件全部发布成功后，工作流逐个将已测试归档的摘要和长度签入最新目录。检查公开的 `catalog.json`，并在兼容的客户端上验证安装。仅在首次创建签名目录时，才手动运行 `operation=bootstrap` 并填写准确的清单 ID，例如 `plugin_id=cherry.github`。
+
+如果有分支与 Schema 标签同名，先解决分支名冲突。已发布的 Schema 内容不同时，须评审新版本。不得覆盖已有标签。临时回读失败后，在同一提交上重跑失败的工作流。
 
 npm 发布成功后，镜像可能短暂返回 404。等待同步后重试下载。如果由 `push` 触发的作业失败，请在同一提交上重跑原发布任务。重试遇到已有版本时，工作流会下载归档并逐字节比对，一致才复用。产物不同就需要新版本。重跑已完成的发布不会增加目录序号。
 
