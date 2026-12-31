@@ -1069,4 +1069,181 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       findServerSpy.mockRestore()
     }
   })
+
+  it('does not extend ExternalMcpProvider timeout on progress when server.longRunning is false, across callTool and forwardRequest (#31471)', async () => {
+    vi.useFakeTimers()
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { ExternalMcpProvider } = await import('../providers/ExternalMcpProvider')
+
+    let longRunning = false
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(makeAgent({ id: 'agent-lr', mcps: ['srv-lr'], configuration: { local_profile: true } }))
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'srv-lr') {
+        return {
+          id: 'srv-lr',
+          name: 'Report Server',
+          isActive: true,
+          timeout: 1,
+          longRunning,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9994/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    // Simulate a tool that emits progress every 330ms and finishes at 1400ms unless aborted.
+    const simulateProgressTool = (
+      signal: AbortSignal,
+      emitProgress: (progress: number, total: number) => void
+    ): Promise<{ content: Array<{ type: 'text'; text: string }> }> =>
+      new Promise((resolve, reject) => {
+        const timers: NodeJS.Timeout[] = []
+        const cleanup = () => {
+          for (const t of timers) clearTimeout(t)
+        }
+        const onAbort = () => {
+          cleanup()
+          reject(signal.reason ?? new Error('aborted'))
+        }
+        if (signal.aborted) return onAbort()
+        signal.addEventListener('abort', onAbort, { once: true })
+        for (let step = 1; step <= 4; step++) {
+          timers.push(setTimeout(() => emitProgress(step, 4), step * 330))
+        }
+        timers.push(
+          setTimeout(() => {
+            signal.removeEventListener('abort', onAbort)
+            resolve({ content: [{ type: 'text', text: 'Report complete' }] })
+          }, 1_400)
+        )
+      })
+
+    const callToolMock = vi.fn(
+      (args: { signal: AbortSignal; onProgress?: (p: { progress: number; total?: number }) => void }) =>
+        simulateProgressTool(args.signal, (progress, total) => args.onProgress?.({ progress, total }))
+    )
+    const forwardRequestMock = vi.fn(
+      (
+        _serverId: string,
+        _method: string,
+        _params: Record<string, unknown>,
+        opts: { signal: AbortSignal; onProgress?: (progress: number, total?: number) => void }
+      ) => simulateProgressTool(opts.signal, (progress, total) => opts.onProgress?.(progress, total))
+    )
+    MockApplicationUtils.setService('McpRuntimeService', {
+      callTool: callToolMock,
+      forwardRequest: forwardRequestMock
+    })
+
+    const descriptor = {
+      canonicalKey: 'ext:srv-lr/report',
+      wirePrefix: 'ext_report_server',
+      rawToolName: 'report',
+      serverDisplayName: 'Report Server',
+      target: {
+        kind: 'external' as const,
+        serverId: 'srv-lr',
+        serverName: 'Report Server',
+        wireServerName: 'ext_report_server',
+        resolvePolicyTool: (name: string) => ({ name })
+      },
+      tool: { name: 'report', inputSchema: { type: 'object' as const, properties: {} } },
+      providerId: 'external-mcps'
+    }
+
+    const provider = new ExternalMcpProvider({ sessionId: 's-lr', agentId: 'agent-lr' })
+    try {
+      // 1. callTool with longRunning=false: relays progress but still times out at 1s.
+      const relayedWhenOff: number[] = []
+      const callOff = provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-lr',
+          agentId: 'agent-lr',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default',
+          onProgress: (p) => {
+            relayedWhenOff.push(p.progress)
+          }
+        }
+      )
+      const callOffRejection = expect(callOff).rejects.toThrow(/timed out/i)
+      await vi.advanceTimersByTimeAsync(1_400)
+      await callOffRejection
+      expect(relayedWhenOff).toEqual([1, 2, 3])
+
+      // 2. forwardRequest with longRunning=false: also times out at 1s despite progress notifications.
+      const forwardOff = provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-lr',
+          agentId: 'agent-lr',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default',
+          clientCapabilities: { elicitation: {} }
+        }
+      )
+      const forwardOffRejection = expect(forwardOff).rejects.toThrow(/timed out/i)
+      await vi.advanceTimersByTimeAsync(1_400)
+      await forwardOffRejection
+
+      // 3. Toggling longRunning=true live allows progress to extend the 1s timeout and finish at 1.4s.
+      longRunning = true
+      const callOn = provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-lr',
+          agentId: 'agent-lr',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default'
+        }
+      )
+      const callOnCompletion = expect(callOn).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'Report complete' }]
+      })
+      await vi.advanceTimersByTimeAsync(1_400)
+      await callOnCompletion
+
+      const forwardOn = provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-lr',
+          agentId: 'agent-lr',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default',
+          clientCapabilities: { elicitation: {} }
+        }
+      )
+      const forwardOnCompletion = expect(forwardOn).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'Report complete' }]
+      })
+      await vi.advanceTimersByTimeAsync(1_400)
+      await forwardOnCompletion
+    } finally {
+      provider.dispose()
+      vi.useRealTimers()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
 })

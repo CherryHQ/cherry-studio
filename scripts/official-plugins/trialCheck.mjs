@@ -77,7 +77,6 @@ async function discover(page, name, metadata = 'metadata.json') {
   expect(requests().slice(before.length).sort()).toEqual(
     [
       'catalog.json',
-      'approvals.json',
       metadata,
       'git/metadata.json',
       'cherry.github/plugin.json',
@@ -1213,9 +1212,6 @@ async function verifyUpdates(model) {
     async function update(sequence, version, reason, source = settings) {
       const dir = join(resources, 'trial')
       renameSync(join(dir, 'catalog-' + sequence + '.json'), join(dir, 'catalog.json'))
-      // Delay live approval until the new version has already started after restart.
-      if (sequence !== restartUpdate)
-        renameSync(join(dir, 'approvals-' + sequence + '.json'), join(dir, 'approvals.json'))
       await source.bringToFront()
       const before = requests()
       const dialog = source.getByRole('dialog')
@@ -1225,7 +1221,7 @@ async function verifyUpdates(model) {
         await button(source, 'Check for updates').click()
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
-        expect(requests()).toEqual([...before, 'catalog.json', 'approvals.json'])
+        expect(requests()).toEqual([...before, 'catalog.json'])
         await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
@@ -1361,7 +1357,6 @@ async function verifyUpdates(model) {
     await expect(button(p, 'Failed only')).toHaveCount(0)
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])
     const [{ worker: activeWorker }] = await pluginWorkerEntries(p)
-    renameSync(join(resources, 'trial/approvals-' + restartUpdate + '.json'), join(resources, 'trial/approvals.json'))
     await api('plugin.official.list')
     await expect(review17(p)).toBeEnabled()
     await expect.poll(() => pluginWorkers(p)).toEqual([restartUpdate])

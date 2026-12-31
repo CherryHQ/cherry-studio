@@ -23,7 +23,6 @@ function cli(name, ...args) {
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/official-plugins/' + name + '.ts', ...args], { env })
 }
 let catalog = '-'
-const approvals = []
 const documents = {}
 function append(path, file) {
   const next = join(folder, file + '.json')
@@ -35,7 +34,6 @@ function append(path, file) {
   const pluginId = manifest.name
   const version = path && path !== 'git' ? path : manifest.version
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(archive)).digest('base64')
-  if (path !== 'git' && mode === '--updates') approvals.push({ pluginId, version, integrity, live: true })
   const name = '@cherrystudio/official-' + pluginId.slice('cherry.'.length)
   const metadata = join(path, 'metadata.json')
   writeFileSync(
@@ -48,10 +46,6 @@ function append(path, file) {
     cpSync(!path && file === 'plugin.json' ? githubManifest : join(directory, file), join(folder, dest))
     documents['https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + sha + '/' + directory + '/' + file] = dest
   }
-}
-function approve(name) {
-  env.PLUGIN_APPROVALS = JSON.stringify(approvals)
-  cli('release', 'approvals', catalog, join(folder, name + '.json'))
 }
 const githubBuild = join(root, 'build')
 const githubManifest = join(githubBuild, 'plugin.json')
@@ -67,7 +61,6 @@ cpSync(githubManifest, join(folder, 'plugin.json'))
 cli('cli', 'pack', githubBuild, folder)
 append('', 'github')
 append('git', 'catalog')
-approve('approvals')
 if (mode === '--updates') {
   for (const version of [firstUpdate, incompatible, liveUpdate, restartUpdate]) {
     const build = join(root, 'build-' + version)
@@ -101,8 +94,6 @@ if (mode === '--updates') {
     appendFileSync(join(build, extension.workers.summary.entry), '\nglobalThis.trialVersion = "' + version + '"\n')
     cli('cli', 'pack', build, join(folder, version))
     append(version, 'catalog-' + version)
-    // Offer the first update only after a newer incompatible release is also in the catalog.
-    if (version !== firstUpdate) approve('approvals-' + version)
   }
 }
 writeFileSync(join(folder, 'documents.json'), JSON.stringify(documents))

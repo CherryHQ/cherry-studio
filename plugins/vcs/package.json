@@ -1,6 +1,6 @@
 {
   "name": "@cherrystudio/plugin-vcs",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "private": true,
   "description": "Official Git server with repository, worktree, turn review and version control contributions",
   "type": "module",
