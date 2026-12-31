@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-30-interpretation-microphone.md
-2026-12-30-interpretation-microphone.md: ef739349785ab82021fd981b23436fa3c5bcdf07
-2026-12-30-interpretation-microphone.zh.md: 422e2318249ed561caac98b7df778dbfd0cdad66
+2026-12-30-interpretation-microphone.md: 827aab9b13db262417df2eddf95ca6a8ea362991
+2026-12-30-interpretation-microphone.zh.md: ab8e51b54247515401298e7cb37bcc2cab39911c

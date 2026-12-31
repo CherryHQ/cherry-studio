@@ -84,7 +84,7 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   `listening` state comes from its `reading.speaking` and the level before gain. When it cannot be loaded or throws,
   the session goes on without a `listening` state.
 - `feature.interpretation.microphone.sensitivity` (`sensitive` by default, `medium`, `noise-resistant`) picks its
-  start and end thresholds from `SPEECH_THRESHOLDS`. A change applies to a running session without opening the device again.
+  values from `SPEECH_THRESHOLDS`. They only suit the listening state: `noise-resistant` misses sentence starts. A change applies to a running session without opening the device again.
 - Every engine gets continuous audio, silence included. Never hold audio back because nobody seems to speak.
 
 ## React in the main process

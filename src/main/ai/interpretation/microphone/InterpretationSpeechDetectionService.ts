@@ -1,6 +1,6 @@
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { createVoiceActivityDetector } from '@main/ai/voice/VoiceActivityDetector'
+import { createVoiceActivityDetector, type VoiceActivityDetectorOptions } from '@main/ai/voice/VoiceActivityDetector'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationMicrophoneSensitivity } from '@shared/data/preference/preferenceTypes'
@@ -9,17 +9,20 @@ const logger = loggerService.withContext('InterpretationSpeechDetectionService')
 
 const SENSITIVITY_KEY = 'feature.interpretation.microphone.sensitivity'
 
+type SpeechThresholds = Pick<
+  VoiceActivityDetectorOptions,
+  'threshold' | 'endThreshold' | 'minSpeechMs' | 'minSilenceMs'
+>
+
 /**
- * Speech probability at which speech begins, and below which it ends. Without an end threshold, the detector's own
- * default applies. `sensitive` suits people who sit far from the microphone.
+ * Measured on Mandarin meetings and in noise; what is left out is the detector's default. Only for the listening
+ * state: `noise-resistant` misses the start of too many sentences to cut the sound of a room microphone with it.
  */
-export const SPEECH_THRESHOLDS: Record<
-  InterpretationMicrophoneSensitivity,
-  { readonly threshold: number; readonly endThreshold?: number }
-> = {
-  // The default would be 0.05, which noise in a pause rarely falls below.
-  sensitive: { threshold: 0.2, endThreshold: 0.15 },
+export const SPEECH_THRESHOLDS: Record<InterpretationMicrophoneSensitivity, SpeechThresholds> = {
+  /** Quiet or distant voices, such as those around a room microphone. */
+  sensitive: { threshold: 0.2, endThreshold: 0.15, minSpeechMs: 250, minSilenceMs: 400 },
   medium: { threshold: 0.5 },
+  /** A headset, with other people talking nearby. */
   'noise-resistant': { threshold: 0.7 }
 }
 
