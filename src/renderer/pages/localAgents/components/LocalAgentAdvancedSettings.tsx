@@ -33,6 +33,7 @@ export function LocalAgentAdvancedSettings({
   restoring,
   busyAction,
   pendingSelection,
+  onDirtyChange,
   feedback,
   onClose,
   onCancelNavigation,
@@ -49,6 +50,9 @@ export function LocalAgentAdvancedSettings({
   restoring?: boolean
   busyAction?: 'save' | 'check' | 'toggle' | 'install' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal'
   pendingSelection?: string
+  /** Reports whether the pane holds unsaved edits, so the page can route an external selection change
+   * through the discard confirmation instead of replacing the editor underneath the user. */
+  onDirtyChange?: (dirty: boolean) => void
   feedback?: ReactNode
   onClose: () => void
   onCancelNavigation: () => void
@@ -76,6 +80,10 @@ export function LocalAgentAdvancedSettings({
     if (dirty) setConfirmClose(true)
     else setOpen(false)
   }
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
   const requestNavigation = useEffectEvent(close)
   useEffect(() => {
     if (pendingSelection && !dismissBlocked) requestNavigation()

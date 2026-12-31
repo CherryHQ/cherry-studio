@@ -1467,6 +1467,22 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('confirms before an external preference change replaces a dirty draft', async () => {
+    const user = userEvent.setup()
+    navigation.search = {}
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'claude')
+    const { rerender } = render(<LocalAgentDirectory />)
+    await user.click(screen.getByRole('button', { name: '高级设置' }))
+    await user.type(screen.getByRole('textbox', { name: /可执行程序/ }), '/tmp/my-claude')
+    // Another window commits a different selection; this page must not swap the editor out from
+    // under the unsaved draft without asking.
+    mockPreferenceState.set('feature.code_cli.selected_agent', 'codex')
+    rerender(<LocalAgentDirectory />)
+    const confirmation = await screen.findByRole('alert')
+    expect(confirmation).toHaveTextContent('放弃未保存的修改？')
+    expect(screen.getByRole('heading', { level: 1, hidden: true })).toHaveTextContent('Claude Code')
+  })
+
   it('selects an agent with Enter', async () => {
     const user = userEvent.setup()
     render(<LocalAgentDirectory />)

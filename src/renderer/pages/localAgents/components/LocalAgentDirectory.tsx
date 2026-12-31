@@ -222,10 +222,22 @@ export function LocalAgentDirectory({
       (LOCAL_AGENT_PRESETS.find((preset) => getLocalAgentCliToolId(preset.id) === search.tool)?.id ??
         `cli:${search.tool}`))
   const [committedSelection, setSelected] = useState(requestedId)
-  const selected = initialSelectedId(committedSelection, lastSelectedId)
+  const [advancedDirty, setAdvancedDirty] = useState(false)
+  // The followed value is frozen while an unsaved Advanced Settings draft is open: a selection made
+  // in another window is navigation for this page, not a silent switch that would unmount the editor
+  // and discard the draft without the discard confirmation.
+  const followedSelection = useRef(lastSelectedId)
+  const selected = initialSelectedId(committedSelection, advancedDirty ? followedSelection.current : lastSelectedId)
   const selectedAgentPrefReady = preferenceService.isCached('feature.code_cli.selected_agent')
   const agentOrderReady = preferenceService.isCached('feature.code_cli.agent_order')
   const [pendingSelection, setPendingSelection] = useState<string>()
+  useEffect(() => {
+    if (!advancedDirty) {
+      followedSelection.current = lastSelectedId
+      return
+    }
+    if (lastSelectedId && lastSelectedId !== followedSelection.current) setPendingSelection(lastSelectedId)
+  }, [lastSelectedId, advancedDirty])
   const [openMenuId, setOpenMenuId] = useState<string>()
   const archivingAgent = useRef(false)
   const [installingAgents, setInstallingAgents] = useState<Map<string, string | undefined>>(() => new Map())
@@ -1612,6 +1624,7 @@ export function LocalAgentDetails({
           restoring={archived}
           busyAction={installing ? 'install' : busyAction}
           pendingSelection={pendingSelection}
+          onDirtyChange={setAdvancedDirty}
           feedback={feedback}
           onClose={closeEditor}
           onCancelNavigation={onCancelNavigation}
