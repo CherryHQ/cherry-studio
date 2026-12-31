@@ -1,12 +1,8 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, redirect } from '@tanstack/react-router'
 import * as z from 'zod'
 
-import { SkillsSettings } from '@renderer/pages/settings/SkillsSettings'
-
-// Keeps the active tab (all/system/builtin) in the URL so that returning from
-// the detail route restores the tab the user was browsing instead of resetting to "all".
 const skillsIndexSearchSchema = z.object({
-  scope: z.enum(['all', 'system', 'builtin']).optional()
+  scope: z.enum(['all', 'marketplace', 'system', 'builtin']).optional()
 })
 
 export const Route = createFileRoute('/settings/skills/')({
@@ -14,5 +10,7 @@ export const Route = createFileRoute('/settings/skills/')({
     const parsed = skillsIndexSearchSchema.safeParse(search)
     return parsed.success ? parsed.data : { scope: 'all' as const }
   },
-  component: SkillsSettings
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: '/app/marketplace/skills', search })
+  }
 })

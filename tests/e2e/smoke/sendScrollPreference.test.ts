@@ -434,7 +434,8 @@ test('S5 enqueue and real queue drain both preserve the disabled reading anchor'
   await editor(chat.page).fill('S5 held first turn')
   await clickSend(chat.page)
   const held = await accepted(chat, 'S5 held first turn')
-  held.sendText('S5 held response')
+  // End the final word so streaming text can reveal it before the response completes.
+  held.sendText('S5 held response\n')
   await expect(view(chat.page).getByText('S5 held response', { exact: true })).toBeInViewport()
   await editor(chat.page).fill('S5 queued second turn')
   const anchor = await reading(chat.page)

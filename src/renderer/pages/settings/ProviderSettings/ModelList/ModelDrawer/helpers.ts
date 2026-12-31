@@ -8,12 +8,14 @@ import {
   parseUniqueModelId
 } from '@shared/data/types/model'
 
+import { inferModelPurpose } from './modelPurpose'
 import type {
   AddModelDrawerPrefill,
   ModelBasicFormState,
   ModelCapabilityToggle,
   ModelClassificationState,
   ModelDrawerEndpointType,
+  ModelDrawerMode,
   ModelInputModality
 } from './types'
 
@@ -126,7 +128,7 @@ const INPUT_MODALITY_TO_LEGACY_CAPABILITY = {
   [MODALITY.VIDEO]: MODEL_CAPABILITY.VIDEO_RECOGNITION
 } as const
 
-export function getInitialModelClassification(model?: Model | null): ModelClassificationState {
+export function getInitialModelClassification(model?: Model | null, mode?: ModelDrawerMode): ModelClassificationState {
   const capabilities = model?.capabilities ?? []
   let primaryType: ModelClassificationState['primaryType'] = 'text'
 
@@ -152,6 +154,11 @@ export function getInitialModelClassification(model?: Model | null): ModelClassi
     }
   }
 
+  if (mode === 'purpose' && model && !capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)) {
+    const purpose = inferModelPurpose(model)
+    if (purpose === 'image-edit' || purpose === 'image-generation-and-edit') inputModalities.delete(MODALITY.IMAGE)
+  }
+
   return {
     primaryType,
     capabilities: capsToToggleSet(capabilities),
@@ -161,11 +168,12 @@ export function getInitialModelClassification(model?: Model | null): ModelClassi
 
 export function buildModelCapabilities(
   original: readonly ModelCapability[],
-  classification: ModelClassificationState
+  classification: ModelClassificationState,
+  preserveInputModalityCapabilities = false
 ): ModelCapability[] {
   const managedCapabilities = new Set<ModelCapability>([
     ...MODEL_PRIMARY_TYPE_CAPABILITIES,
-    ...LEGACY_INPUT_MODALITY_CAPABILITIES,
+    ...(preserveInputModalityCapabilities ? [] : LEGACY_INPUT_MODALITY_CAPABILITIES),
     ...Object.values(TOGGLE_TO_CAPABILITY)
   ])
   if (classification.primaryType !== null) {

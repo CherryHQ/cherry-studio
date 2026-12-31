@@ -43,5 +43,10 @@ export function findElementByLine(editor: Editor, lineNumber: number, lineConten
     currentLine = endLine
   })
 
-  return match ?? nearest
+  return resolveVisibleBlock(match ?? nearest)
+}
+
+function resolveVisibleBlock(block: HTMLElement | null): HTMLElement | null {
+  const panelId = block?.firstElementChild?.getAttribute('data-front-matter-panel')
+  return (panelId && block?.ownerDocument.getElementById(panelId)) || block
 }

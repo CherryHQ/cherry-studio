@@ -73,6 +73,19 @@ describe('memory MCP server', () => {
     ])
   })
 
+  it('keeps a UTF-8 BOM graph in place on read and preserves its entities on update', async () => {
+    const memoryPath = path.join(tempDir, 'memory.json')
+    const entity = { name: 'Atlas', entityType: 'project', observations: ['上海'] }
+    const source = '\uFEFF' + JSON.stringify({ entities: [entity], relations: [] })
+    await fs.writeFile(memoryPath, source)
+
+    expect(JSON.parse(toolText(await call('read_graph'))).entities).toEqual([entity])
+    expect(await fs.readFile(memoryPath, 'utf8')).toBe(source)
+
+    await call('add_observations', { observations: [{ entityName: 'Atlas', contents: ['released'] }] })
+    expect(JSON.parse(toolText(await call('read_graph'))).entities[0].observations).toEqual(['上海', 'released'])
+  })
+
   it('reads a memory file whose entities lack observations and that has no relations', async () => {
     const memoryPath = path.join(tempDir, 'memory.json')
     await fs.writeFile(memoryPath, JSON.stringify({ entities: [{ name: 'Cherry', entityType: 'application' }] }))
@@ -90,6 +103,7 @@ describe('memory MCP server', () => {
     expect(await fs.readdir(tempDir)).toEqual(['memory.json'])
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')(
     'persists an entity when the call is retried after a failed write',
     async () => {
@@ -112,6 +126,7 @@ describe('memory MCP server', () => {
     }
   )
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')('writes through a symlinked memory path', async () => {
     const realPath = path.join(tempDir, 'synced', 'memory.json')
     const linkPath = path.join(tempDir, 'memory-link.json')
@@ -128,6 +143,7 @@ describe('memory MCP server', () => {
     ])
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The fixture uses POSIX permissions and symlinks.
   it.skipIf(process.platform === 'win32')('keeps the permissions of an existing memory file', async () => {
     const memoryPath = path.join(tempDir, 'memory.json')
     await fs.writeFile(memoryPath, JSON.stringify({ entities: [], relations: [] }))

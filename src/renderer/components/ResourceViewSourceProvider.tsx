@@ -160,6 +160,7 @@ function useCommittedAgentSessionsSource(enabled: boolean): AgentSessionsSource 
       restoreSession: rawSource.restoreSession,
       readSessionListItems: rawSource.readSessionListItems,
       reorderSession: rawSource.reorderSession,
+      moveSession: rawSource.moveSession,
       togglePin: rawSource.togglePin,
       loadLatestSession: rawSource.loadLatestSession,
       reuseOrCreateSession: rawSource.reuseOrCreateSession,
@@ -188,6 +189,7 @@ function useCommittedAgentSessionsSource(enabled: boolean): AgentSessionsSource 
       rawSource.reload,
       rawSource.readSessionListItems,
       rawSource.reorderSession,
+      rawSource.moveSession,
       rawSource.sessions,
       rawSource.togglePin,
       snapshot

@@ -3,9 +3,8 @@
  * keep-set the agent orphan sweep reads from the database.
  *
  * Each layout below is taken from the runtime that owns it, not guessed:
- *  - pi    — `resolveResumeTokenSessionFile` resolves `{ts}_{token}.jsonl`
  *  - claude — the Agent SDK's `deleteSession` removes `{id}.jsonl` plus the
- *            `{id}/` subagent-transcript directory from the projects dir
+ *             `{id}/` subagent-transcript directory from the projects dir
  */
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -16,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 
 import { application } from '@application'
 
-import { PiRuntimeDriver } from '../pi/PiRuntimeDriver'
 import { registerRuntimeDrivers } from '../registerDrivers'
 import { runtimeDriverRegistry } from '../registry'
 
@@ -46,57 +44,11 @@ afterEach(() => {
   vi.mocked(application.getPath as Mock).mockReset()
 })
 
-describe('PiRuntimeDriver.reclaimOrphanSessions', () => {
-  const driver = new PiRuntimeDriver()
-  const sessions = 'feature.agents.pi.sessions'
-
-  it('removes unclaimed sessions and keeps every generation of a claimed one', async () => {
-    const orphan = seedFile(`${sessions}/2026-08-19T00-00-00-000Z_gone.jsonl`)
-    const claimedOld = seedFile(`${sessions}/2026-08-18T00-00-00-000Z_live.jsonl`)
-    const claimedNew = seedFile(`${sessions}/2026-08-19T00-00-00-000Z_live.jsonl`)
-
-    const { removed } = await driver.reclaimOrphanSessions(new Set(['live']), OPTIONS)
-
-    expect(removed).toEqual([orphan])
-    expect(existsSync(claimedOld)).toBe(true)
-    expect(existsSync(claimedNew)).toBe(true)
-  })
-
-  it('keeps a claimed session whose resume token contains an underscore', async () => {
-    // `_` is legal in a pi resume token, so splitting the stem on the LAST one
-    // truncated the token and made a live session look orphaned.
-    const claimed = seedFile(`${sessions}/2026-08-19T00-00-00-000Z_tok_with_underscore.jsonl`)
-
-    const { removed } = await driver.reclaimOrphanSessions(new Set(['tok_with_underscore']), OPTIONS)
-
-    expect(removed).toEqual([])
-    expect(existsSync(claimed)).toBe(true)
-  })
-
-  it('ignores names it cannot parse into a resume token', async () => {
-    const notPi = seedFile(`${sessions}/index.json`)
-    const noToken = seedFile(`${sessions}/nounderscore.jsonl`)
-
-    const { removed } = await driver.reclaimOrphanSessions(new Set(), OPTIONS)
-
-    expect(removed).toEqual([])
-    expect(existsSync(notPi)).toBe(true)
-    expect(existsSync(noToken)).toBe(true)
-  })
-
-  it('defers a session still being written', async () => {
-    const warm = seedFile(`${sessions}/2026-08-19T00-00-00-000Z_warm.jsonl`, (NOW - 60_000) / 1000)
-
-    const { removed } = await driver.reclaimOrphanSessions(new Set(), OPTIONS)
-
-    expect(removed).toEqual([])
-    expect(existsSync(warm)).toBe(true)
-  })
-
-  it('no-ops when the runtime was never used', async () => {
-    await expect(driver.reclaimOrphanSessions(new Set(), OPTIONS)).resolves.toEqual({ removed: [] })
-  })
-})
+const GONE_ID = '11111111-1111-4111-8111-111111111111'
+const LIVE_ID = '22222222-2222-4222-8222-222222222222'
+const PERSONAL_ID = '33333333-3333-4333-8333-333333333333'
+const PURGED_ID = '44444444-4444-4444-8444-444444444444'
+const OTHER_ID = '55555555-5555-4555-8555-555555555555'
 
 describe('claude-code reclaimOrphanSessions', () => {
   const projects = 'feature.agents.claude.projects'
@@ -111,24 +63,39 @@ describe('claude-code reclaimOrphanSessions', () => {
 
   afterEach(() => runtimeDriverRegistry.clearForTest())
 
-  it('removes an unclaimed transcript with its subagent directory, keeping claimed ones', async () => {
-    const orphan = seedFile(`${projects}/-tmp-work/gone-id.jsonl`)
-    const orphanSubagents = seedFile(`${projects}/-tmp-work/gone-id/agent-1.jsonl`)
-    const claimed = seedFile(`${projects}/-tmp-work/live-id.jsonl`)
+  it('removes an unclaimed UUID transcript with its subagent directory, keeping claimed ones', async () => {
+    const orphan = seedFile(`${projects}/-tmp-work/${GONE_ID}.jsonl`)
+    const orphanSubagents = seedFile(`${projects}/-tmp-work/${GONE_ID}/agent-1.jsonl`)
+    const claimed = seedFile(`${projects}/-tmp-work/${LIVE_ID}.jsonl`)
 
-    const { removed } = await claudeDriver().reclaimOrphanSessions!(new Set(['live-id']), OPTIONS)
+    const { removed } = await claudeDriver().reclaimOrphanSessions!(new Set([LIVE_ID]), OPTIONS)
 
-    expect(removed).toEqual([orphan, path.join(root, projects, '-tmp-work', 'gone-id')])
+    expect(removed).toEqual([orphan, path.join(root, projects, '-tmp-work', GONE_ID)])
     expect(existsSync(orphanSubagents)).toBe(false)
     expect(existsSync(claimed)).toBe(true)
+  })
+
+  it('never treats non-UUID directories or files such as memory/ as resume tokens', async () => {
+    const memoryFile = seedFile(`${projects}/-tmp-work/memory/MEMORY.md`)
+    const sessionEnvFile = seedFile(`${projects}/-tmp-work/session-env/state.json`)
+    const nonUuidJsonl = seedFile(`${projects}/-tmp-work/sessions-index.jsonl`)
+    const orphan = seedFile(`${projects}/-tmp-work/${GONE_ID}.jsonl`)
+
+    const { removed } = await claudeDriver().reclaimOrphanSessions!(new Set(), OPTIONS)
+
+    expect(removed).toEqual([orphan])
+    expect(existsSync(orphan)).toBe(false)
+    expect(existsSync(memoryFile)).toBe(true)
+    expect(existsSync(sessionEnvFile)).toBe(true)
+    expect(existsSync(nonUuidJsonl)).toBe(true)
   })
 
   it("never leaves Cherry's own projects dir", async () => {
     // The Claude-login provider writes into the user's real ~/.claude by design
     // (settingsBuilder deletes CLAUDE_CONFIG_DIR for it), so that corpus is shared
     // with the user's terminal sessions and must stay untouched.
-    const userHome = seedFile('sys.home/.claude/projects/-tmp-work/personal-id.jsonl')
-    seedFile(`${projects}/-tmp-work/gone-id.jsonl`)
+    const userHome = seedFile(`sys.home/.claude/projects/-tmp-work/${PERSONAL_ID}.jsonl`)
+    seedFile(`${projects}/-tmp-work/${GONE_ID}.jsonl`)
 
     await claudeDriver().reclaimOrphanSessions!(new Set(), OPTIONS)
 
@@ -153,35 +120,37 @@ describe('claude-code reclaimPurgedSessions', () => {
 
   afterEach(() => runtimeDriverRegistry.clearForTest())
 
-  it('immediately removes only the named fresh transcript and directory while another token keeps the project', async () => {
+  it('immediately removes only the named fresh UUID transcript and directory while another token keeps the project', async () => {
     const projectDir = path.join(root, projects, '-tmp-work')
-    const purged = seedFile(`${projects}/-tmp-work/purged.jsonl`, NOW / 1000)
-    const subagent = seedFile(`${projects}/-tmp-work/purged/agent-1.jsonl`, NOW / 1000)
-    const other = seedFile(`${projects}/-tmp-work/other.jsonl`, NOW / 1000)
+    const purged = seedFile(`${projects}/-tmp-work/${PURGED_ID}.jsonl`, NOW / 1000)
+    const subagent = seedFile(`${projects}/-tmp-work/${PURGED_ID}/agent-1.jsonl`, NOW / 1000)
+    const other = seedFile(`${projects}/-tmp-work/${OTHER_ID}.jsonl`, NOW / 1000)
+    const memoryFile = seedFile(`${projects}/-tmp-work/memory/MEMORY.md`, NOW / 1000)
 
-    await claudeDriver().reclaimPurgedSessions!(new Set(['purged']))
+    await claudeDriver().reclaimPurgedSessions!(new Set([PURGED_ID, 'memory']))
 
     expect(existsSync(purged)).toBe(false)
     expect(existsSync(subagent)).toBe(false)
     expect(existsSync(other)).toBe(true)
+    expect(existsSync(memoryFile)).toBe(true)
     expect(existsSync(projectDir)).toBe(true)
   })
 
   it('removes the project directory when its last token is reclaimed', async () => {
     const projectDir = path.join(root, projects, '-tmp-work')
-    seedFile(`${projects}/-tmp-work/purged.jsonl`)
-    seedFile(`${projects}/-tmp-work/purged/agent-1.jsonl`)
+    seedFile(`${projects}/-tmp-work/${PURGED_ID}.jsonl`)
+    seedFile(`${projects}/-tmp-work/${PURGED_ID}/agent-1.jsonl`)
 
-    await claudeDriver().reclaimPurgedSessions!(new Set(['purged']))
+    await claudeDriver().reclaimPurgedSessions!(new Set([PURGED_ID]))
 
     expect(existsSync(projectDir)).toBe(false)
   })
 
   it('no-ops for an empty token set or a missing root', async () => {
-    const untouched = seedFile(`${projects}/-tmp-work/other.jsonl`)
+    const untouched = seedFile(`${projects}/-tmp-work/${OTHER_ID}.jsonl`)
     await claudeDriver().reclaimPurgedSessions!(new Set())
     expect(existsSync(untouched)).toBe(true)
     rmSync(path.join(root, projects), { recursive: true })
-    await expect(claudeDriver().reclaimPurgedSessions!(new Set(['purged']))).resolves.toEqual({ removed: [] })
+    await expect(claudeDriver().reclaimPurgedSessions!(new Set([PURGED_ID]))).resolves.toEqual({ removed: [] })
   })
 })

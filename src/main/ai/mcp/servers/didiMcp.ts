@@ -40,6 +40,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'maps_textsearch',
     {
+      title: 'Search places',
       description: 'Search for POI locations based on keywords and city',
       inputSchema: z.object({
         city: z.string().describe('Query city'),
@@ -54,6 +55,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_cancel_order',
     {
+      title: 'Cancel ride',
       description: 'Cancel a taxi order',
       inputSchema: z.object({
         order_id: z.string().describe('Order ID from order creation or query results'),
@@ -69,6 +71,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_create_order',
     {
+      title: 'Book ride',
       description: 'Create taxi order directly via API without opening any app interface',
       inputSchema: z.object({
         caller_car_phone: z.string().optional().describe('Caller phone number (optional)'),
@@ -89,6 +92,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_estimate',
     {
+      title: 'Estimate fare',
       description: 'Get available ride-hailing vehicle types and fare estimates',
       inputSchema: z.object({
         from_lat: departureLat,
@@ -105,6 +109,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_generate_ride_app_link',
     {
+      title: 'Generate ride link',
       description: 'Generate deep links to open ride-hailing apps based on origin, destination and vehicle type',
       inputSchema: z.object({
         from_lat: departureLat,
@@ -130,6 +135,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_get_driver_location',
     {
+      title: 'Locate driver',
       description: 'Get real-time driver location for a taxi order',
       inputSchema: z.object({ order_id: z.string().describe('Taxi order ID') })
     },
@@ -139,6 +145,7 @@ export function createDiDiMcpServer(apiKey = process.env.DIDI_API_KEY || ''): Mc
   server.registerTool(
     'taxi_query_order',
     {
+      title: 'Check ride status',
       description: 'Query taxi order status and information such as driver contact, license plate, ETA',
       inputSchema: z.object({
         order_id: z

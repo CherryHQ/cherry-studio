@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
-import type { McpConfigSample, McpSkillPermission } from '@shared/data/types/mcpServer'
+import type { McpConfigSample, McpOAuthConfig, McpSkillPermission } from '@shared/data/types/mcpServer'
 
-import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
+import { createUpdateTimestamps, safeJsonText, uuidPrimaryKey } from './_columnHelpers'
 
 /**
- * MCP Server table - stores user-configured MCP server definitions
+ * Connection definitions and logical session servers owned by plugin components.
  *
  * Migrated from Redux state.mcp.servers.
  * Runtime flags (isUvInstalled, isBunInstalled) are NOT migrated; current
@@ -21,26 +21,28 @@ export const mcpServerTable = sqliteTable(
     description: text(),
     baseUrl: text(),
     command: text(),
+    cwd: text(),
     registryUrl: text(),
-    args: text({ mode: 'json' }).$type<string[]>(),
-    env: text({ mode: 'json' }).$type<Record<string, string>>(),
-    headers: text({ mode: 'json' }).$type<Record<string, string>>(),
+    args: safeJsonText<string[]>(),
+    env: safeJsonText<Record<string, string>>(),
+    headers: safeJsonText<Record<string, string>>(),
+    oauth: safeJsonText<McpOAuthConfig>(),
     provider: text(),
     providerUrl: text(),
     logoUrl: text(),
-    tags: text({ mode: 'json' }).$type<string[]>(),
+    tags: safeJsonText<string[]>(),
     longRunning: integer({ mode: 'boolean' }),
     timeout: integer(),
     dxtVersion: text(),
     dxtPath: text(),
     reference: text(),
     searchKey: text(),
-    configSample: text({ mode: 'json' }).$type<McpConfigSample>(),
-    disabledTools: text({ mode: 'json' }).$type<string[]>(),
-    disabledAutoApproveTools: text({ mode: 'json' }).$type<string[]>(),
-    skillPermissions: text({ mode: 'json' }).$type<Record<string, McpSkillPermission>>(),
+    configSample: safeJsonText<McpConfigSample>(),
+    skillPermissions: safeJsonText<Record<string, McpSkillPermission>>(),
     shouldConfig: integer({ mode: 'boolean' }),
     sortOrder: integer().default(0),
+    isSession: integer({ mode: 'boolean' }).notNull().default(false),
+    // Standalone servers use isActive; plugin-owned rows derive ownership and enablement from plugin_component.
     isActive: integer({ mode: 'boolean' }).notNull().default(false),
     installSource: text(),
     isTrusted: integer({ mode: 'boolean' }),
@@ -59,7 +61,7 @@ export const mcpServerTable = sqliteTable(
     ),
     check(
       'mcp_server_install_source_check',
-      sql`${t.installSource} IS NULL OR ${t.installSource} IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'unknown')`
+      sql`${t.installSource} IS NULL OR ${t.installSource} IN ('builtin', 'manual', 'ai_assisted', 'protocol', 'plugin', 'unknown')`
     )
   ]
 )

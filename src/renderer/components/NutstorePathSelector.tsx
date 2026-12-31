@@ -64,11 +64,14 @@ function FileList(props: FileListProps) {
   const folders = files.filter((file) => file.isDir).sort((a, b) => a.basename.localeCompare(b.basename, ['zh']))
 
   useEffect(() => {
+    let ignore = false
     async function fetchFiles() {
       try {
         const items = await props.fs.ls(props.path)
+        if (ignore) return
         setFiles(items)
       } catch (error) {
+        if (ignore) return
         if (error instanceof Error) {
           logger.error('Error fetching files:', error)
           void popup.error({
@@ -79,6 +82,9 @@ function FileList(props: FileListProps) {
       }
     }
     void fetchFiles()
+    return () => {
+      ignore = true
+    }
   }, [props.path, props.fs, t])
 
   return (
@@ -126,7 +132,7 @@ export function NutstorePathSelector(props: Props) {
     <>
       <div className="flex flex-col gap-4">
         <div className="h-[300px] overflow-hidden">
-          <div className="flex h-full flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex h-full [scrollbar-width:none] flex-col overflow-y-auto [&::-webkit-scrollbar]:hidden">
             {showNewFolder && (
               <NewFolder className="mt-1" onConfirm={handleNewFolder} onCancel={() => setShowNewFolder(false)} />
             )}

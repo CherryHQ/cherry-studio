@@ -1,7 +1,13 @@
 import { createPdfParser } from './pdf'
 
 export function isScannedPdfError(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'needsOcr'
+  if (!(error instanceof Error) || !('code' in error)) return false
+  // anydoc reports scans with a small text overlay (such as page numbers) as ImageBased.
+  return (
+    error.code === 'needsOcr' ||
+    (error.code === 'unsupported' &&
+      error.message.startsWith('unsupported input: PDF has no extractable text (ImageBased,'))
+  )
 }
 
 export function isMalformedPdfError(error: unknown): boolean {

@@ -1,10 +1,11 @@
 import { ChevronDown } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useId, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -37,7 +38,7 @@ function fitPrimaryMetricValue(element: HTMLElement) {
 function PrimaryMetric({ label, value, testId }: { label: string; value: string; testId: string }) {
   const valueRef = useRef<HTMLElement>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const element = valueRef.current
     if (!element) return
 
@@ -49,13 +50,12 @@ function PrimaryMetric({ label, value, testId }: { label: string; value: string;
 
   return (
     <div data-testid={testId} className="min-w-0 rounded-md bg-background-subtle px-3 py-2.5">
-      <dt className="truncate text-[11px] text-muted-foreground leading-4" title={label}>
-        {label}
-      </dt>
+      <OverflowTitle title={label}>
+        <dt className="truncate text-[11px] leading-4 text-muted-foreground">{label}</dt>
+      </OverflowTitle>
       <dd
         ref={valueRef}
-        className="mt-1 whitespace-nowrap font-semibold text-base text-foreground tabular-nums leading-5"
-        title={value}>
+        className="mt-1 text-base leading-5 font-semibold whitespace-nowrap text-foreground tabular-nums">
         {value}
       </dd>
     </div>
@@ -65,10 +65,10 @@ function PrimaryMetric({ label, value, testId }: { label: string; value: string;
 function DetailMetric({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="truncate text-[11px] text-foreground-tertiary leading-4">{label}</dt>
-      <dd className="truncate text-muted-foreground text-xs tabular-nums leading-5" title={value}>
-        {value}
-      </dd>
+      <dt className="truncate text-[11px] leading-4 text-foreground-tertiary">{label}</dt>
+      <OverflowTitle title={value}>
+        <dd className="truncate text-xs leading-5 text-muted-foreground tabular-nums">{value}</dd>
+      </OverflowTitle>
     </div>
   )
 }
@@ -131,7 +131,7 @@ function PerformanceBreakdown({
     <div className="space-y-2" data-testid="message-performance-breakdown">
       {visibleLanes.map(({ lane, intervals }) => (
         <div key={lane} className="grid grid-cols-[4rem_1fr] items-center gap-2">
-          <span className="truncate text-[11px] text-muted-foreground leading-4">{laneLabel(lane)}</span>
+          <span className="truncate text-[11px] leading-4 text-muted-foreground">{laneLabel(lane)}</span>
           <div className="relative h-2 overflow-hidden rounded-full bg-background-subtle">
             {intervals.map((interval) => {
               const left = Math.max(0, ((interval.startedAt - performance.startedAt!) / totalDuration) * 100)
@@ -204,12 +204,14 @@ const MessageTokenDetailsCard = ({
   message,
   records = [],
   showMoreDetails = false,
+  showThroughput = true,
   isLoadingDetails = false,
   onShowMoreDetailsChange
 }: {
   message: MessageListItem
   records?: readonly AiUsageRecordEntry[]
   showMoreDetails?: boolean
+  showThroughput?: boolean
   isLoadingDetails?: boolean
   onShowMoreDetailsChange?: (show: boolean) => void
 }) => {
@@ -217,7 +219,11 @@ const MessageTokenDetailsCard = ({
   const moreDetailsId = useId()
   const stats = message.stats ?? {}
   const model = getMessageListItemModel(message)
+  const assignedBy = message.messageSnapshot?.answeredModel ? message.messageSnapshot.model : undefined
   const providerName = useProviderDisplayName(model?.provider)
+  const subtitle = [providerName, assignedBy && t('chat.message.token_details.assigned_by', { model: assignedBy.name })]
+    .filter(Boolean)
+    .join(' · ')
   const locale = i18n.resolvedLanguage
   const numberFormatter = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const decimalFormatter = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
@@ -242,7 +248,7 @@ const MessageTokenDetailsCard = ({
     !!(stats.requestCount || stats.costs?.length)
   const nativeSummary = hasProviderUsage ? undefined : message.localTurnUsage
   const nativeUsage = nativeSummary?.usage
-  const { inputTokens, outputTokens } = nativeUsage ?? getMessageTokenUsage(stats)
+  const { inputTokens, outputTokens, totalTokens } = nativeUsage ?? getMessageTokenUsage(stats)
   const reasoningTokens = Math.min(
     Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0),
     outputTokens ?? 0
@@ -251,6 +257,10 @@ const MessageTokenDetailsCard = ({
   const cacheWriteTokens = nativeUsage?.cacheWriteTokens ?? stats.inputTokenDetails?.cacheWriteTokens ?? 0
   const noCacheTokens = nativeUsage?.noCacheTokens ?? stats.inputTokenDetails?.noCacheTokens ?? 0
   const performance = buildMessagePerformanceViewModel(stats, records)
+  const showTotalTokens =
+    totalTokens !== undefined &&
+    (nativeUsage !== undefined ||
+      (inputTokens === undefined && outputTokens === undefined && performance.modelTokensPerSecond === undefined))
   const createdAt = Date.parse(message.createdAt)
   const createdAtLabel = Number.isFinite(createdAt) ? dateFormatter.format(new Date(createdAt)) : undefined
   const formatTokens = (value: number) =>
@@ -281,7 +291,7 @@ const MessageTokenDetailsCard = ({
         ? t('chat.message.token_details.cost_estimated')
         : undefined
   const speedLabel =
-    performance.modelTokensPerSecond === undefined
+    !showThroughput || performance.modelTokensPerSecond === undefined
       ? unavailableLabel
       : t('chat.message.token_details.tokens_per_second_value', {
           value: decimalFormatter.format(performance.modelTokensPerSecond)
@@ -322,7 +332,7 @@ const MessageTokenDetailsCard = ({
           value: formatMilliseconds(performance.timeFirstTokenMs)
         }
       : undefined,
-    performance.endToEndTokensPerSecond !== undefined
+    showThroughput && performance.endToEndTokensPerSecond !== undefined
       ? {
           id: 'end-to-end-throughput',
           label: t('chat.message.token_details.end_to_end_throughput'),
@@ -354,42 +364,44 @@ const MessageTokenDetailsCard = ({
   return (
     <div className="text-popover-foreground">
       {message.localTurnUsage && !nativeSummary ? <NativeTurnUsage summary={message.localTurnUsage} /> : null}
-      <header className="flex min-w-0 items-center gap-2.5 p-3">
-        {model ? (
-          <ModelAvatar
-            model={model}
-            size={32}
-            className="-outline-offset-1 shrink-0 outline outline-1 outline-border"
-          />
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-foreground text-sm leading-5" title={model?.name}>
-            {nativeSummary
-              ? (nativeSummary.model ?? t('settings.usage.local.turn'))
-              : (model?.name ?? model?.id ?? message.modelId)}
-          </div>
-          {nativeSummary ? (
-            nativeSummary.model ? (
-              <div className="truncate text-muted-foreground text-xs leading-5">{t('settings.usage.local.turn')}</div>
-            ) : null
-          ) : providerName ? (
-            <div className="truncate text-muted-foreground text-xs leading-5" title={providerName}>
-              {providerName}
-            </div>
+      {/* A short window makes the card scroll; keep the model and primary metrics pinned above the details. */}
+      <div className="sticky top-0 z-10 bg-popover" data-testid="message-token-summary">
+        <header className="flex min-w-0 items-center gap-2.5 p-3">
+          {model ? (
+            <ModelAvatar
+              model={model}
+              size={32}
+              className="shrink-0 outline outline-1 -outline-offset-1 outline-border"
+            />
           ) : null}
-        </div>
-        {createdAtLabel ? (
-          <time
-            dateTime={message.createdAt}
-            className="max-w-40 shrink-0 truncate text-right text-[11px] text-foreground-tertiary leading-4"
-            title={createdAtLabel}>
-            {createdAtLabel}
-          </time>
-        ) : null}
-      </header>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm leading-5 font-medium text-foreground" title={model?.name}>
+              {nativeSummary
+                ? (nativeSummary.model ?? t('settings.usage.local.turn'))
+                : (model?.name ?? model?.id ?? message.modelId)}
+            </div>
+            {nativeSummary ? (
+              nativeSummary.model ? (
+                <div className="truncate text-xs leading-5 text-muted-foreground">{t('settings.usage.local.turn')}</div>
+              ) : null
+            ) : subtitle ? (
+              <OverflowTitle title={subtitle}>
+                <div className="truncate text-xs leading-5 text-muted-foreground">{subtitle}</div>
+              </OverflowTitle>
+            ) : null}
+          </div>
+          {createdAtLabel ? (
+            <OverflowTitle title={createdAtLabel}>
+              <time
+                dateTime={message.createdAt}
+                className="max-w-40 shrink-0 truncate text-right text-[11px] leading-4 text-foreground-tertiary">
+                {createdAtLabel}
+              </time>
+            </OverflowTitle>
+          ) : null}
+        </header>
 
-      <div className="space-y-3 border-border-subtle border-t p-3">
-        <dl className="grid grid-cols-3 gap-2" data-testid="message-primary-metrics">
+        <dl className="grid grid-cols-3 gap-2 border-t border-border-subtle p-3" data-testid="message-primary-metrics">
           <PrimaryMetric
             testId="message-metric-input"
             label={t('chat.message.token_details.input')}
@@ -400,11 +412,11 @@ const MessageTokenDetailsCard = ({
             label={t('chat.message.token_details.output')}
             value={formatOptionalTokens(outputTokens)}
           />
-          {nativeUsage ? (
+          {showTotalTokens ? (
             <PrimaryMetric
               testId="message-metric-total"
               label={t('settings.usage.local.totalTokens')}
-              value={formatTokens(nativeUsage.totalTokens)}
+              value={formatTokens(totalTokens)}
             />
           ) : (
             <PrimaryMetric
@@ -414,24 +426,26 @@ const MessageTokenDetailsCard = ({
             />
           )}
         </dl>
+      </div>
 
+      <div className="space-y-3 px-3 pb-3 empty:hidden">
         {costLabel ? (
           <div
             data-testid="message-cost"
-            className="flex min-w-0 items-center justify-between gap-3 border-border-subtle border-y py-2 text-xs leading-5">
+            className="flex min-w-0 items-center justify-between gap-3 border-y border-border-subtle py-2 text-xs leading-5">
             <span className="truncate text-foreground-tertiary">{t('chat.message.token_details.cost')}</span>
             <span className="flex shrink-0 items-center gap-1.5 leading-5">
               {costSourceLabel ? (
-                <span className="text-[11px] text-foreground-tertiary leading-5">{costSourceLabel}</span>
+                <span className="text-[11px] leading-5 text-foreground-tertiary">{costSourceLabel}</span>
               ) : null}
-              <span className="text-foreground tabular-nums leading-5">{costLabel}</span>
+              <span className="leading-5 text-foreground tabular-nums">{costLabel}</span>
             </span>
           </div>
         ) : null}
 
         {detailMetrics.length > 0 ? (
           <dl
-            className={cn('grid grid-cols-2 gap-x-4 gap-y-2', !costLabel && 'border-border-subtle border-t pt-2')}
+            className={cn('grid grid-cols-2 gap-x-4 gap-y-2', !costLabel && 'border-t border-border-subtle pt-2')}
             data-testid="message-secondary-metrics">
             {detailMetrics.map((metric) => (
               <DetailMetric key={metric.id} label={metric.label} value={metric.value} />
@@ -440,7 +454,7 @@ const MessageTokenDetailsCard = ({
         ) : null}
 
         {nativeSummary ? (
-          <p className="text-[11px] text-muted-foreground leading-4">
+          <p className="text-[11px] leading-4 text-muted-foreground">
             {t(
               nativeSummary.correlation === 'gateway'
                 ? 'settings.usage.local.correlated'
@@ -450,7 +464,7 @@ const MessageTokenDetailsCard = ({
         ) : null}
 
         {hasPerformanceBreakdown ? (
-          <div className={cn('pt-1', (detailMetrics.length > 0 || !costLabel) && 'border-border-subtle border-t')}>
+          <div className={cn('pt-1', (detailMetrics.length > 0 || !costLabel) && 'border-t border-border-subtle')}>
             <Button
               type="button"
               variant="ghost"
@@ -470,11 +484,11 @@ const MessageTokenDetailsCard = ({
 
             {showMoreDetails ? (
               <section id={moreDetailsId} className="space-y-2 pt-2">
-                <h3 className="font-medium text-foreground text-xs leading-5">
+                <h3 className="text-xs leading-5 font-medium text-foreground">
                   {t('chat.message.token_details.runtime_breakdown')}
                 </h3>
                 {isLoadingDetails ? (
-                  <div className="text-[11px] text-foreground-tertiary leading-4">{t('common.loading')}</div>
+                  <div className="text-[11px] leading-4 text-foreground-tertiary">{t('common.loading')}</div>
                 ) : (
                   <PerformanceBreakdown
                     performance={performance}

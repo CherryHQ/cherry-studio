@@ -36,6 +36,16 @@ export interface ComposerSerializedDraft {
   tokens: ComposerSerializedToken[]
 }
 
+export function createComposerSkillCommandToken(command: string, description?: string): ComposerDraftToken {
+  return {
+    id: `skill:${command}`,
+    kind: 'skill',
+    label: command.replace(/^\/(?:skill:|\$)?/, ''),
+    description,
+    promptText: command
+  }
+}
+
 export function isComposerDraftTokenKind(value: unknown): value is ComposerDraftTokenKind {
   return isComposerTokenKind(value)
 }
@@ -61,7 +71,7 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
   const label = readString(attrs.label) ?? ''
   const payload = readPayload(attrs.payload)
   const promptText = normalizePromptText(kind, attrs.promptText)
-  const sourceMessageId = kind === 'quote' ? readString(attrs.sourceMessageId) : undefined
+  const sourceMessageId = kind === 'quote' || kind === 'reply' ? readString(attrs.sourceMessageId) : undefined
 
   return {
     id: readString(attrs.id) ?? label,
@@ -73,4 +83,16 @@ export function normalizeComposerTokenAttrs(attrs: Record<string, unknown>): Com
     ...(sourceMessageId && { sourceMessageId }),
     ...(payload !== undefined && { payload })
   }
+}
+
+function getRestoredTextSuffix(payload: unknown): string {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return ''
+
+  const restoredTextSuffix = (payload as Record<string, unknown>).restoredTextSuffix
+  return typeof restoredTextSuffix === 'string' ? restoredTextSuffix : ''
+}
+
+/** The serialized text a composer token contributes: its prompt text plus any restored suffix. */
+export function getComposerTokenSerializedText(token: ComposerDraftToken): string {
+  return (token.promptText ?? '') + getRestoredTextSuffix(token.payload)
 }

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -160,8 +161,8 @@ function BrowserImportContent({
 
   return (
     <>
-      <DialogHeader className="text-start">
-        <DialogTitle className="pe-6 leading-snug">{t('settings.browser.import')}</DialogTitle>
+      <DialogHeader>
+        <DialogTitle>{t('settings.browser.import')}</DialogTitle>
         <DialogDescription className="leading-relaxed">
           {t(
             result
@@ -173,13 +174,13 @@ function BrowserImportContent({
         </DialogDescription>
       </DialogHeader>
       {loading ? (
-        <p role="status" className="flex items-center gap-2 py-6 text-muted-foreground text-sm">
+        <p role="status" className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
           {t('common.loading')}
         </p>
       ) : result ? (
         <div role="status" className="space-y-4 py-2">
-          <p className="flex items-center gap-2 font-medium text-sm">
+          <p className="flex items-center gap-2 text-sm font-medium">
             {!incomplete && <Check aria-hidden="true" className="size-4" />}
             {t(incomplete ? 'settings.browser.importPartial' : 'settings.browser.importComplete')}
           </p>
@@ -191,7 +192,7 @@ function BrowserImportContent({
                 {(Object.keys(reasonKeys) as BrowserImportReason[]).map((reason) => {
                   const count = item.reasons?.[reason]
                   return count ? (
-                    <p key={reason} className="text-muted-foreground leading-relaxed">
+                    <p key={reason} className="leading-relaxed text-muted-foreground">
                       {t(reasonKeys[reason], { count })}
                     </p>
                   ) : null
@@ -202,7 +203,7 @@ function BrowserImportContent({
               </div>
             ))
           ) : (
-            <p className="text-muted-foreground text-sm">{t('settings.browser.importEmpty')}</p>
+            <p className="text-sm text-muted-foreground">{t('settings.browser.importEmpty')}</p>
           )}
         </div>
       ) : (
@@ -226,7 +227,7 @@ function BrowserImportContent({
                 </SelectContent>
               </Select>
               {profiles.length === 1 && source && (source.displayName || source.account) && (
-                <p className="break-words text-muted-foreground text-sm">{profileLabel(source)}</p>
+                <p className="text-sm break-words text-muted-foreground">{profileLabel(source)}</p>
               )}
               {profiles.length > 1 && (
                 <div className="space-y-2 pt-2">
@@ -260,12 +261,12 @@ function BrowserImportContent({
           {file ? (
             <div className="space-y-2 text-sm">
               <p className="font-medium">{t('settings.browser.file')}</p>
-              <p className="text-muted-foreground leading-relaxed">{t('settings.browser.fileHelp')}</p>
+              <p className="leading-relaxed text-muted-foreground">{t('settings.browser.fileHelp')}</p>
             </div>
           ) : (
             source && (
               <>
-                <p className="text-muted-foreground text-sm">
+                <p className="text-sm text-muted-foreground">
                   {t(history || siteData ? 'settings.browser.importIncludes' : 'settings.browser.importOptions', {
                     items: [history && t('settings.browser.history'), siteData && t('settings.browser.site_data')]
                       .filter(Boolean)
@@ -273,32 +274,38 @@ function BrowserImportContent({
                   })}
                 </p>
                 <details className="group">
-                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm outline-none focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-sm focus-visible:bg-accent [&::-webkit-details-marker]:hidden">
                     <ChevronRight aria-hidden="true" className="size-4 transition-transform group-open:rotate-90" />
                     {t('settings.browser.importOptions')}
                   </summary>
                   <div className="space-y-3 ps-5 pt-3">
                     {source.history && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-history"
-                          checked={history}
-                          disabled={busy}
-                          onCheckedChange={(value) => setHistory(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-history"
+                            checked={history}
+                            disabled={busy}
+                            onCheckedChange={(value) => setHistory(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-history">{t('settings.browser.history')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                     {source.cookies !== 'unavailable' && (
-                      <div className="flex items-center gap-2">
-                        <Checkbox
-                          id="browser-import-site"
-                          checked={siteData}
-                          disabled={busy}
-                          onCheckedChange={(value) => setSiteData(value === true)}
-                        />
+                      <ControlRow
+                        as="div"
+                        control={
+                          <Checkbox
+                            id="browser-import-site"
+                            checked={siteData}
+                            disabled={busy}
+                            onCheckedChange={(value) => setSiteData(value === true)}
+                          />
+                        }>
                         <Label htmlFor="browser-import-site">{t('settings.browser.site_data')}</Label>
-                      </div>
+                      </ControlRow>
                     )}
                   </div>
                 </details>
@@ -306,7 +313,7 @@ function BrowserImportContent({
             )
           )}
           {siteData && source?.cookies === 'requires_authorization' && (
-            <p className="text-muted-foreground text-sm leading-relaxed">{t('settings.browser.encrypted')}</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">{t('settings.browser.encrypted')}</p>
           )}
           {(!file || sources.length > 0) && (
             <Button
@@ -321,7 +328,7 @@ function BrowserImportContent({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-error text-sm">
+        <p role="alert" className="text-sm text-error">
           {t('settings.browser.error')}
           {!sourceId && (
             <Button variant="ghost" onClick={() => setScan((value) => value + 1)}>

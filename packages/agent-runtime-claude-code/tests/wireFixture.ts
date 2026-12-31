@@ -8,6 +8,7 @@ import { PassThrough } from 'node:stream'
 import type {
   SDKAssistantMessage,
   SDKControlGetContextUsageResponse,
+  SDKControlSetPermissionModeResponse,
   SDKMessage,
   SDKUserMessage,
   SpawnedProcess
@@ -36,12 +37,15 @@ export function assistantMessage(
       content,
       container: null,
       context_management: null,
+      diagnostics: null,
       stop_details: null,
       stop_reason: 'end_turn',
       stop_sequence: null,
       usage: {
         input_tokens: 1,
         output_tokens: 1,
+        output_tokens_details: null,
+        fallback_credit: null,
         cache_creation: null,
         cache_creation_input_tokens: null,
         cache_read_input_tokens: null,
@@ -57,7 +61,10 @@ export function assistantMessage(
 }
 
 /** Controlled subprocess transport consumed by the real native SDK. */
-export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsageResponse>) {
+export function wireProcess(
+  contextUsage?: () => Promise<SDKControlGetContextUsageResponse>,
+  modeResponse?: SDKControlSetPermissionModeResponse
+) {
   const stdin = new PassThrough()
   const stdout = new PassThrough()
   const process = new EventEmitter() as EventEmitter & SpawnedProcess
@@ -80,6 +87,7 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
   }
   stdin.on('finish', exit)
   const inputs: SDKUserMessage[] = []
+  let initialSettings: unknown
   let buffer = ''
   stdin.on('data', (chunk) => {
     buffer += chunk.toString()
@@ -89,6 +97,7 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
       buffer = buffer.slice(index + 1)
       if (frame.type === 'user') inputs.push(frame)
       if (frame.type === 'control_request') {
+        if (frame.request.subtype === 'initialize') initialSettings = frame.request.settings
         if (frame.request.subtype === 'get_context_usage' && contextUsage) {
           void contextUsage().then(
             (response) =>
@@ -114,18 +123,23 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
             response: {
               subtype: 'success',
               request_id: frame.request_id,
-              response: {
-                commands: [],
-                models: [
-                  {
-                    value: 'sonnet',
-                    displayName: 'Sonnet',
-                    description: '',
-                    supportedEffortLevels: ['low', 'medium', 'high']
-                  }
-                ],
-                agents: []
-              }
+              response:
+                frame.request.subtype === 'set_permission_mode'
+                  ? (modeResponse ?? { mode: frame.request.mode })
+                  : {
+                      settings_applied: frame.request.settings !== undefined,
+                      mcp_servers_applied: frame.request.mcpServers !== undefined,
+                      commands: [],
+                      models: [
+                        {
+                          value: 'sonnet',
+                          displayName: 'Sonnet',
+                          description: '',
+                          supportedEffortLevels: ['low', 'medium', 'high']
+                        }
+                      ],
+                      agents: []
+                    }
             }
           }) + '\n'
         )
@@ -135,6 +149,9 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
   return {
     process,
     inputs,
+    get initialSettings() {
+      return initialSettings
+    },
     exit,
     send: (message: SDKMessage) => stdout.write(JSON.stringify(message) + '\n'),
     fail: (error: Error) => stdout.destroy(error)
@@ -144,13 +161,14 @@ export function wireProcess(contextUsage?: () => Promise<SDKControlGetContextUsa
 /** Replays native wire races through the real SDK transport and the public adapter. */
 export async function wireFixture(
   options: {
+    modeResponse?: SDKControlSetPermissionModeResponse
     contextUsage?: () => Promise<SDKControlGetContextUsageResponse>
     contextWindow?: ClaudeCodeRuntimeOptions['contextWindow']
     model?: string
   } = {}
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'cherry-claude-wire-'))
-  const { process, send, exit } = wireProcess(options.contextUsage)
+  const { process, send, exit } = wireProcess(options.contextUsage, options.modeResponse)
   const failures: unknown[] = []
   const runtime = createClaudeCodeRuntime({
     backendId: runtimeId<'backend'>('wire'),

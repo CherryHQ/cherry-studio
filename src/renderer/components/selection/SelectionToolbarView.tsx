@@ -73,6 +73,9 @@ const ActionIcons: FC<{
         <button
           type="button"
           key={action.id}
+          // Selection is a pointer gesture: neither Tab nor a click may focus these buttons.
+          tabIndex={-1}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={unavailableReason ? undefined : () => handleAction(action)}
           title={isCompact ? displayName : undefined}
           aria-label={displayName}
@@ -109,10 +112,10 @@ const ActionIcons: FC<{
             (unavailableReason ? (
               // The toolbar window keeps its width while shown, so both labels share one cell sized to the longer.
               <span className="btn-title m-0 grid max-w-[120px] bg-transparent text-sm leading-[1.1] whitespace-nowrap">
-                <span className="[grid-area:1/1] overflow-hidden text-ellipsis text-foreground-disabled group-hover:invisible">
+                <span className="overflow-hidden text-ellipsis text-foreground-disabled [grid-area:1/1] group-hover:invisible">
                   {displayName}
                 </span>
-                <span className="invisible [grid-area:1/1] overflow-hidden text-ellipsis text-warning group-hover:visible">
+                <span className="invisible overflow-hidden text-ellipsis text-warning [grid-area:1/1] group-hover:visible">
                   {unavailableReason}
                 </span>
               </span>

@@ -74,7 +74,7 @@ export const DimensionLabel = memo(function DimensionLabel({ rect, scaleFactor, 
 
   return (
     <div
-      className="pointer-events-none absolute rounded-sm border border-border bg-popover/85 px-1.5 py-0.5 font-mono text-popover-foreground text-xs shadow-sm backdrop-blur-xs"
+      className="pointer-events-none absolute rounded-sm border border-border bg-popover/85 px-1.5 py-0.5 font-mono text-xs text-popover-foreground shadow-sm backdrop-blur-xs"
       style={{ zIndex: Z_INDEX.DIMENSION_LABEL, top, left, transform }}>
       {w} × {h}
     </div>

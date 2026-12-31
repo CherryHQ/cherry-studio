@@ -62,6 +62,8 @@ See `config.json` for the changeset configuration:
 | Package | Description |
 | --- | --- |
 | `@cherrystudio/web-search` | Portable web-search protocols and optional content utilities |
+| `@cherrystudio/plugin-cli` | Standalone plugin scaffolding, packaging and author releases |
+| `@cherrystudio/plugin-sdk` | Server, Worker and isolated page APIs for plugin authors |
 | `@cherrystudio/provider-registry` | Cross-platform provider/model catalogs, schemas, and lookup |
 | `@cherrystudio/ai-core` | Unified AI Provider Interface |
 | `@cherrystudio/ai-sdk-provider` | AI SDK provider bundle with CherryIN routing |
@@ -105,6 +107,17 @@ Multiple PRs with changesets can merge before a release — the Version Packages
 When a maintainer decides it's time to release, they **merge the Version Packages PR**. This triggers the workflow again, and since there are no more pending changesets, the action runs `pnpm changeset:publish` to publish the updated packages to npm.
 
 **In short**: changesets accumulate automatically; you control when to release by merging the Version Packages PR.
+
+### Publish a UI alpha
+
+`@cherrystudio/ui` stays outside automatic versioning while it uses alpha versions.
+Bump the alpha in `packages/ui/package.json`. Release any pending GenUI Protocol
+changes through the normal Version Packages PR first.
+
+Run **Release Packages** on the current `main` with `ui_version` set to the exact
+alpha version. This mode publishes only the checked UI tarball to the existing
+`latest` tag. It checks every export and verifies the packed protocol dependency
+on npm. Leave the input blank for normal Changesets runs.
 
 ## Learn more
 

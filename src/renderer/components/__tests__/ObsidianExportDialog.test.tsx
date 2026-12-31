@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ObsidianProcessingMethod, PopupContainer } from '@renderer/components/ObsidianExportDialog'
 import i18n from '@renderer/i18n/resolver'
+import * as exportService from '@renderer/services/ExportService'
 
 const body = '# Body\n\nHello from the chat.'
 
@@ -23,7 +24,7 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView ??= vi.fn()
   mockUsePreference.mockReturnValue(['', vi.fn()])
   ipcRequest.mockImplementation(async (route: string) => {
-    if (route === 'export.obsidian.get_vaults') return [{ name: 'Notes', path: '/vaults/Notes' }]
+    if (route === 'export.obsidian.get_vaults') return [{ id: 'notes-id', name: 'Notes', path: '/vaults/Notes' }]
     if (route === 'export.obsidian.get_files')
       return [
         { path: 'Projects', name: 'Projects', type: 'folder' },
@@ -87,6 +88,47 @@ const exportNewNote = async (title: string, tags: string) => {
 }
 
 describe('Obsidian export destination', () => {
+  it.each(['markdown', 'clipboard'])('stops a cancelled export while waiting for %s', async (stage) => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<void>()
+    const resolve = vi.fn()
+    const markdown = vi.spyOn(exportService, 'messageToMarkdown').mockImplementation(async () => {
+      if (stage === 'markdown') await pending.promise
+      return body
+    })
+    const write = vi.spyOn(navigator.clipboard, 'writeText').mockReturnValue(pending.promise)
+    render(
+      <PopupContainer
+        title="Meeting"
+        obsidianTags=""
+        processingMethod={ObsidianProcessingMethod.NEW_OR_OVERWRITE}
+        open
+        resolve={resolve}
+        message={{
+          id: 'm',
+          topicId: 'topic',
+          createdAt: '2026-01-01',
+          role: 'user',
+          status: 'success',
+          parts: [{ type: 'text', text: body }]
+        }}
+      />
+    )
+
+    const confirm = await screen.findByRole('button', { name: i18n.t('chat.topics.export.obsidian_btn') })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await user.click(confirm)
+    await waitFor(() => expect(stage === 'markdown' ? markdown : write).toHaveBeenCalled())
+    if (stage === 'markdown') await user.click(screen.getByRole('button', { name: i18n.t('common.cancel') }))
+    else await user.keyboard('{Escape}')
+    expect(resolve).toHaveBeenCalledWith(false)
+    await act(async () => pending.resolve())
+
+    if (stage === 'markdown') expect(write).not.toHaveBeenCalled()
+    expect(window.open).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalledWith(true)
+  })
+
   it.each([
     { selections: ['Archive.md'], path: 'Archive.md/Meeting.md', mode: 'overwrite' },
     { selections: ['Log.md'], path: 'Archive.md/Log.md', mode: 'append' },
@@ -125,7 +167,24 @@ describe('Obsidian export destination', () => {
     mockUsePreference.mockReturnValue(['Renamed vault', vi.fn()])
     const { submit } = await openExport('Meeting', '', ObsidianProcessingMethod.APPEND)
     const params = await submit()
-    expect(params.get('vault')).toBe('Notes')
+    expect(params.get('vault')).toBe('notes-id')
+  })
+
+  it('lists and exports to the selected vault when two vaults are named Notes', async () => {
+    ipcRequest.mockImplementation(async (route, input) => {
+      if (route === 'export.obsidian.get_vaults') {
+        return [
+          { id: 'personal-id', name: 'Notes', path: '/Personal/Notes' },
+          { id: 'work-id', name: 'Notes', path: '/Work/Notes' }
+        ]
+      }
+      return input.vaultId === 'work-id' ? [{ name: 'Sprint.md', path: 'Sprint.md', type: 'markdown' }] : []
+    })
+    const { select, submit } = await openExport('Meeting', '', ObsidianProcessingMethod.APPEND)
+    await chooseOption('/Personal/Notes', '/Work/Notes')
+    await select('Sprint.md')
+    const params = await submit()
+    expect([params.get('vault'), params.get('file')]).toEqual(['work-id', 'Sprint.md'])
   })
 
   it('keeps a title typed on an existing note when moving to the root', async () => {
@@ -141,11 +200,11 @@ describe('Obsidian export destination', () => {
 
   it('keeps the active vault tree when a previous scan finishes late', async () => {
     const slowScan = Promise.withResolvers<{ name: string; path: string; type: 'folder' }[]>()
-    ipcRequest.mockImplementation(async (route: string, input?: { vaultName: string }) => {
+    ipcRequest.mockImplementation(async (route: string, input?: { vaultId: string }) => {
       if (route === 'export.obsidian.get_vaults')
-        return ['Notes', 'Work', 'Personal'].map((name) => ({ name, path: '/vaults/' + name }))
-      if (input?.vaultName === 'Work') return slowScan.promise
-      if (input?.vaultName === 'Personal') return [{ path: 'Journal', name: 'Journal', type: 'folder' }]
+        return ['Notes', 'Work', 'Personal'].map((name) => ({ id: name + '-id', name, path: '/vaults/' + name }))
+      if (input?.vaultId === 'Work-id') return slowScan.promise
+      if (input?.vaultId === 'Personal-id') return [{ path: 'Journal', name: 'Journal', type: 'folder' }]
       return []
     })
     const { select, submit, confirm } = await openExport('Meeting', '', ObsidianProcessingMethod.APPEND)
@@ -157,7 +216,7 @@ describe('Obsidian export destination', () => {
     await select('Journal')
     const params = await submit()
     expect([params.get('vault'), params.get('file'), params.get('append')]).toEqual([
-      'Personal',
+      'Personal-id',
       'Journal/Meeting.md',
       'true'
     ])

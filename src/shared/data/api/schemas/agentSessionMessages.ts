@@ -4,10 +4,12 @@
 
 import * as z from 'zod'
 
+import type { PersistedAgentSessionContextUsage } from '@shared/ai/agentSessionContextUsage'
 import type { AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import { AgentSessionDeliverySchema } from '@shared/ai/agentSessionDelivery'
 import { agentSessionEditFailureReasons } from '@shared/ai/agentSessionEdit'
 import { AGENT_SESSION_FORK_FAILURE_REASONS } from '@shared/ai/agentSessionFork'
+import type { AgentSessionStats } from '@shared/ai/agentSessionStats'
 import { MessageProvenanceSchema } from '@shared/data/types/conversationImport'
 import {
   type CherryUIMessage,
@@ -77,7 +79,6 @@ export const AgentSessionMessageEntitySchema = AgentSessionMessageBaseSchema.ext
   historyActions: AgentSessionHistoryActionsSchema.optional(),
   provenance: MessageProvenanceSchema.nullable().optional(),
   searchableText: z.string(),
-  runtimeResumeToken: z.string().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime()
 })
@@ -98,7 +99,6 @@ export type CreateAgentSessionMessageDto = z.infer<typeof CreateAgentSessionMess
 
 export const CreateAgentSessionMessagesSchema = z.strictObject({
   sessionId: z.string(),
-  runtimeResumeToken: z.string().optional(),
   messages: z.array(CreateAgentSessionMessageSchema)
 })
 export type CreateAgentSessionMessagesDto = z.infer<typeof CreateAgentSessionMessagesSchema>
@@ -120,10 +120,28 @@ export type AgentSessionMessageSchemas = {
       response: CursorPaginationResponse<CherryUIMessage>
     }
   }
+  '/agent-sessions/:sessionId/children/:toolCallId/context-usage': {
+    GET: {
+      params: { sessionId: string; toolCallId: string }
+      response: PersistedAgentSessionContextUsage | null
+    }
+  }
   '/agent-sessions/:sessionId/cost': {
     GET: {
       params: { sessionId: string }
       response: AgentSessionCostSnapshot | null
+    }
+  }
+  '/agent-sessions/:sessionId/context-usage': {
+    GET: {
+      params: { sessionId: string }
+      response: PersistedAgentSessionContextUsage | null
+    }
+  }
+  '/agent-sessions/:sessionId/stats': {
+    GET: {
+      params: { sessionId: string }
+      response: AgentSessionStats
     }
   }
 

@@ -1,9 +1,9 @@
-import { ExternalLink } from 'lucide-react'
+import { ArrowUpRight, ExternalLink } from 'lucide-react'
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Checkbox, DialogFooter, ScrollArea, Textarea } from '@cherrystudio/ui'
+import { Alert, Button, Checkbox, ControlRow, DialogFooter, ScrollArea, Textarea } from '@cherrystudio/ui'
 import CopyButton from '@renderer/components/CopyButton'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
@@ -11,6 +11,7 @@ import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { DiagnosticUploadFailureReason } from '@shared/ipc/schemas/diagnostics'
 import type { OutputFor } from '@shared/ipc/types'
+import type { DoctorAgentIncident } from '@shared/types/doctorAgent'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   DIAGNOSTIC_FEEDBACK_FORM_URL,
@@ -30,11 +31,12 @@ function discardRetainedUpload(bundleId: string) {
 }
 
 interface DiagnosticUploadPanelProps {
-  readonly chatTopicId?: string
+  readonly incident?: DoctorAgentIncident
   readonly description: string
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose: () => void
   readonly onDescriptionChange: (description: string) => void
+  readonly settingsLayout?: boolean
 }
 
 export interface DiagnosticUploadPanelHandle {
@@ -43,16 +45,17 @@ export interface DiagnosticUploadPanelHandle {
 
 export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
   ref,
-  chatTopicId,
+  incident,
   description,
   onBusyChange,
   onClose,
-  onDescriptionChange
+  onDescriptionChange,
+  settingsLayout
 }: DiagnosticUploadPanelProps & { ref?: React.RefObject<DiagnosticUploadPanelHandle | null> }) {
   const { t } = useTranslation()
   const uploadFormId = useId()
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false)
-  const [includeChatRecords, setIncludeChatRecords] = useState(false)
+  const [includeIncidentContext, setIncludeIncidentContext] = useState(false)
   const [acknowledged, setAcknowledged] = useState(true)
   const [operationStatus, setOperationStatus] = useState<OperationStatus>('idle')
   const [result, setResult] = useState<UploadResult | null>(null)
@@ -180,9 +183,9 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
     try {
       const uploadResult = await ipcApi.request('diagnostics.bundle.upload', {
         description: normalizedDescription,
-        ...(includeChatRecords && chatTopicId ? { chatTopicId } : {}),
+        ...(incident ? { incident, includeIncidentContext } : {}),
         includeLogs: true,
-        includeTraces: true,
+        includeTraces: !incident,
         range: '24h'
       })
       acceptSubmissionResult(uploadResult)
@@ -243,6 +246,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
         {result ? (
           <UploadResultContent
             result={result}
+            settingsLayout={settingsLayout}
             savedUpload={savedUpload}
             onReveal={revealBundle}
             onOpenReport={openReport}
@@ -262,7 +266,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
                 aria-describedby={showDescriptionError ? 'diagnostic-description-error' : undefined}
               />
               {showDescriptionError ? (
-                <p id="diagnostic-description-error" className="text-error text-xs">
+                <p id="diagnostic-description-error" className="text-xs text-error">
                   {t(
                     normalizedDescription.length === 0
                       ? 'settings.about.diagnostics.report.description_required'
@@ -272,26 +276,34 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
               ) : null}
             </section>
 
-            <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-acknowledgement">
-              <Checkbox
-                id="diagnostic-acknowledgement"
-                checked={acknowledged}
-                disabled={isBusy}
-                onCheckedChange={(checked) => setAcknowledged(checked === true)}
-              />
-              <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
-            </label>
-
-            {chatTopicId ? (
-              <label className="flex cursor-pointer items-start gap-3 text-sm" htmlFor="diagnostic-chat-history">
+            <ControlRow
+              className="gap-3"
+              htmlFor="diagnostic-acknowledgement"
+              control={
                 <Checkbox
-                  id="diagnostic-chat-history"
-                  checked={includeChatRecords}
+                  id="diagnostic-acknowledgement"
+                  checked={acknowledged}
                   disabled={isBusy}
-                  onCheckedChange={(checked) => setIncludeChatRecords(checked === true)}
+                  onCheckedChange={(checked) => setAcknowledged(checked === true)}
                 />
-                <span>{t('settings.about.diagnostics.report.include_chat_history')}</span>
-              </label>
+              }>
+              <span>{t('settings.about.diagnostics.report.acknowledgement')}</span>
+            </ControlRow>
+
+            {incident ? (
+              <ControlRow
+                className="gap-3"
+                htmlFor="diagnostic-incident-context"
+                control={
+                  <Checkbox
+                    id="diagnostic-incident-context"
+                    checked={includeIncidentContext}
+                    disabled={isBusy}
+                    onCheckedChange={(checked) => setIncludeIncidentContext(checked === true)}
+                  />
+                }>
+                <span>{t('settings.about.diagnostics.report.include_incident_context')}</span>
+              </ControlRow>
             ) : null}
           </form>
         )}
@@ -349,16 +361,19 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
 
 function UploadResultContent({
   result,
+  settingsLayout,
   savedUpload,
   onReveal,
   onOpenReport
 }: {
   readonly result: UploadResult
+  readonly settingsLayout?: boolean
   readonly savedUpload: SavedUploadResult | null
   readonly onReveal: () => Promise<void>
   readonly onOpenReport: () => Promise<void>
 }) {
   const { t } = useTranslation()
+  const FeedbackLinkIcon = settingsLayout ? ArrowUpRight : ExternalLink
   if (result.status === 'uploaded') {
     return (
       <Alert type="success" showIcon role="status" aria-live="polite" aria-atomic="true">
@@ -374,7 +389,7 @@ function UploadResultContent({
             <code className="min-w-0 break-all">{result.reportUrl}</code>
             <CopyButton textToCopy={result.reportUrl} aria-label={t('settings.about.diagnostics.report.copy_url')} />
             <Button variant="link" size="sm" className="h-auto px-0" onClick={() => void onOpenReport()}>
-              <ExternalLink className="mr-1 size-3.5" aria-hidden />
+              <FeedbackLinkIcon className="mr-1 size-3.5" aria-hidden />
               {t('settings.about.feedback.history.open')}
             </Button>
           </div>
@@ -383,7 +398,7 @@ function UploadResultContent({
             <strong>{t(DIAGNOSTIC_STATUS_TRANSLATION_KEYS[result.processingStatus ?? 'unavailable'])}</strong>
           </div>
           {!result.historySaved ? (
-            <p className="text-warning text-xs">{t('settings.about.diagnostics.report.history_save_failed')}</p>
+            <p className="text-xs text-warning">{t('settings.about.diagnostics.report.history_save_failed')}</p>
           ) : null}
         </div>
       </Alert>
@@ -411,7 +426,7 @@ function UploadResultContent({
           className="flex items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <p className="text-sm break-all">{savedUpload.fileName}</p>
-            <p className="text-muted-foreground text-xs">{t('settings.about.diagnostics.report.saved_locally')}</p>
+            <p className="text-xs text-muted-foreground">{t('settings.about.diagnostics.report.saved_locally')}</p>
           </div>
           <Button variant="link" className="h-auto shrink-0 px-0 py-0" onClick={() => void onReveal()}>
             {t('settings.about.diagnostics.report.open_location')}

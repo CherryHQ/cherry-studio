@@ -1,4 +1,4 @@
-import { Bot, CircleSlash, Folder, TextQuote, X } from 'lucide-react'
+import { Bot, CircleSlash, TextQuote, X } from 'lucide-react'
 import type { Dispatch, FC, ReactNode, SetStateAction } from 'react'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +14,7 @@ import {
 } from '@renderer/components/composer/quoteToken'
 import type { ComposerDraftToken, ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { createQuoteToken } from '@renderer/components/composer/variants/shared/composerQuote'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useSelectionAgents } from '@renderer/hooks/useSelectionAgents'
 import { ClaudeCodeDownloadStatus } from '@renderer/pages/agents/ClaudeCodeDownloadStatus'
@@ -131,7 +132,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
                 alt=""
                 size={18}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             </span>
           ) : (
@@ -146,7 +147,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           workspaceId === null ? (
             <CircleSlash className="size-3.5 text-muted-foreground" />
           ) : (
-            <Folder className="size-3.5 text-muted-foreground" />
+            <WorkspaceIcon icon={workspace?.icon} size={14} className="text-muted-foreground" />
           )
         }
         label={
@@ -173,7 +174,7 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
             {hasQuote && <SelectionQuote text={selectedText} onRemove={() => setHasQuote(false)} />}
           </div>
           {hasQuote && (
-            <span className="shrink-0 text-muted-foreground text-xs">
+            <span className="shrink-0 text-xs text-muted-foreground">
               {[programName, selectionSize].filter(Boolean).join(' · ')}
             </span>
           )}
@@ -213,12 +214,12 @@ export const SelectionAgentComposeBar: FC<SelectionAgentComposeBarProps> = ({
           embedded
           onActionsChange={focusOnce}
           renderLeftControls={() => controls}
-          sendAccessory={<span className="text-muted-foreground text-xs">{t('selection.agent.saved_hint')}</span>}
+          sendAccessory={<span className="text-xs text-muted-foreground">{t('selection.agent.saved_hint')}</span>}
         />
         {error ? (
-          <div className="px-4 pb-3 text-error text-xs">{error}</div>
+          <div className="px-4 pb-3 text-xs text-error">{error}</div>
         ) : (
-          blockedReason && <div className="px-4 pb-3 text-warning text-xs">{blockedReason}</div>
+          blockedReason && <div className="px-4 pb-3 text-xs text-warning">{blockedReason}</div>
         )}
       </div>
     </ComposerToolRuntimeProvider>
@@ -259,7 +260,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
   const { t } = useTranslation()
   return (
     // Fits its content so the rest of the title row stays a drag handle.
-    <div className="group/quote flex w-fit min-w-0 max-w-full items-center gap-1 [-webkit-app-region:no-drag]">
+    <div className="group/quote flex w-fit max-w-full min-w-0 items-center gap-1 [-webkit-app-region:no-drag]">
       <NormalTooltip
         content={<div className={QUOTE_TOOLTIP_BODY_CLASS_NAME}>{text}</div>}
         side="bottom"
@@ -268,7 +269,7 @@ const SelectionQuote: FC<SelectionQuoteProps> = ({ text, onRemove }) => {
         showArrow={false}
         contentProps={{ className: QUOTE_TOOLTIP_CONTENT_CLASS_NAME }}
         triggerProps={{ tabIndex: 0, 'aria-label': t('selection.action.builtin.quote') }}>
-        <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
+        <div className="flex min-w-0 items-center gap-1.5 rounded-sm text-sm text-muted-foreground">
           <TextQuote className="size-3.5 shrink-0" />
           <span className="min-w-0 truncate">{text.replace(/\s+/g, ' ').trim()}</span>
         </div>

@@ -1,4 +1,4 @@
-import { Bot, History } from 'lucide-react'
+import { Bot, FolderPlus, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@renderer/data/hooks/usePreference'
@@ -6,7 +6,7 @@ import type { TopicDisplayMode } from '@shared/data/preference/preferenceTypes'
 
 import { ConversationListOptionsMenu } from './ConversationListOptionsMenu'
 
-const TOPIC_DISPLAY_OPTIONS: TopicDisplayMode[] = ['time', 'assistant']
+const TOPIC_DISPLAY_OPTIONS: TopicDisplayMode[] = ['assistant', 'time']
 const TOPIC_DISPLAY_LABEL_KEYS: Record<TopicDisplayMode, string> = {
   assistant: 'chat.topics.display.assistant',
   time: 'chat.topics.display.time'
@@ -17,6 +17,7 @@ type TopicListOptionsMenuProps = {
   manageAssistantsActive?: boolean
   mode: TopicDisplayMode
   onChange: (mode: TopicDisplayMode) => void
+  onCreateGroup?: () => void
   onManageAssistants?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
   sectionIds?: readonly string[]
@@ -27,6 +28,7 @@ export function TopicListOptionsMenu({
   manageAssistantsActive,
   mode,
   onChange,
+  onCreateGroup,
   onManageAssistants,
   onOpenHistoryRecords,
   sectionIds
@@ -53,6 +55,15 @@ export function TopicListOptionsMenu({
               collapseLabel: t('chat.topics.group.collapse_all'),
               expandLabel: t('chat.topics.group.expand_all'),
               ids: sectionIds
+            }
+          : undefined
+      }
+      createGroupAction={
+        onCreateGroup
+          ? {
+              icon: <FolderPlus size={16} />,
+              label: t('common.group.create'),
+              onSelect: onCreateGroup
             }
           : undefined
       }

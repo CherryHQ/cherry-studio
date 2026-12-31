@@ -1,19 +1,20 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import type { Readable } from 'node:stream'
-import { StringDecoder } from 'node:string_decoder'
 
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
-import crossSpawn from 'cross-spawn'
 
 import { application } from '@application'
+import { spawnAgentChild } from '@cherrystudio/agent-runtime/stdio'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { killProcessTree } from '@main/utils/processRunner'
+import { sanitizeSpawnEnv } from '@main/utils/env'
+import { createOutputTail, killProcessTree } from '@main/utils/processRunner'
 
 import {
   type ClaudeCodeProcessDiagnostics,
   createClaudeCodeProcessDiagnostics,
+  getExitStatusName,
   recordClaudeCodeProcessExit,
   recordClaudeCodeSpawnError,
   resetClaudeCodeProcessDiagnostics
@@ -25,15 +26,6 @@ const logger = loggerService.withContext('ClaudeCodeProcessManager')
 // exit is delivered only once stderr closed, so an exit consumer sees the whole tail.
 const STDERR_TAIL_LIMIT = 2048
 const STDERR_DRAIN_GRACE_MS = 200
-
-function utf8Tail(text: string): string {
-  const bytes = Buffer.from(text)
-  if (bytes.length <= STDERR_TAIL_LIMIT) return text
-
-  let start = bytes.length - STDERR_TAIL_LIMIT
-  while ((bytes[start] & 0xc0) === 0x80) start++
-  return bytes.subarray(start).toString()
-}
 
 type TrackedSpawnedProcess = SpawnedProcess & { readonly pid?: number }
 type SpawnedChildProcess = TrackedSpawnedProcess & { readonly stderr: Readable }
@@ -60,6 +52,7 @@ function logClaudeCodeProcessFailure(diagnostics: ClaudeCodeProcessDiagnostics):
     reference: diagnostics.reference,
     category: diagnostics.category,
     exitCode: diagnostics.exitCode,
+    exitStatusName: diagnostics.exitCode !== undefined ? getExitStatusName(diagnostics.exitCode) : undefined,
     exitSignal: diagnostics.exitSignal,
     spawnFailed: diagnostics.spawnFailed
   })
@@ -81,7 +74,7 @@ function macOsForkFallbackUid(error: unknown): number | undefined {
 
 class ManagedClaudeCodeProcess implements SpawnedProcess {
   private readonly events = new EventEmitter()
-  private stderrTail = ''
+  private readonly stderrTail = createOutputTail(STDERR_TAIL_LIMIT)
   private stderrClosed = false
   private pendingExit?: { code: number | null; signal: NodeJS.Signals | null }
   private drainTimer?: ReturnType<typeof setTimeout>
@@ -91,10 +84,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
     private readonly diagnostics: ClaudeCodeProcessDiagnostics,
     private readonly detached: boolean
   ) {
-    const decoder = new StringDecoder('utf8')
-    child.stderr.on('data', (chunk: Buffer | string) => this.appendStderr(decoder.write(Buffer.from(chunk))))
+    child.stderr.on('data', (chunk: Buffer | string) => this.stderrTail.append(chunk))
     child.stderr.once('close', () => {
-      this.appendStderr(decoder.end())
       this.stderrClosed = true
       this.deliverExit()
     })
@@ -103,6 +94,8 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
       this.deliverExit()
     })
     child.once('exit', (code, signal) => {
+      if (code !== null) diagnostics.exitCode = code
+      if (signal !== null) diagnostics.exitSignal = signal
       this.pendingExit = { code, signal }
       if (this.stderrClosed) return this.deliverExit()
       this.drainTimer = setTimeout(() => {
@@ -176,16 +169,12 @@ class ManagedClaudeCodeProcess implements SpawnedProcess {
     this.events.off(event, listener)
   }
 
-  private appendStderr(text: string): void {
-    this.stderrTail = utf8Tail(`${this.stderrTail}${text}`)
-  }
-
   private deliverExit(): void {
     const exit = this.pendingExit
     if (!exit) return
     this.pendingExit = undefined
     if (this.drainTimer) clearTimeout(this.drainTimer)
-    recordClaudeCodeProcessExit(this.diagnostics, exit.code, exit.signal, this.stderrTail)
+    recordClaudeCodeProcessExit(this.diagnostics, exit.code, exit.signal, this.stderrTail.read())
     if (exit.code !== 0) logClaudeCodeProcessFailure(this.diagnostics)
     this.events.emit('exit', exit.code, exit.signal)
   }
@@ -202,8 +191,7 @@ export class ClaudeCodeProcessManager extends BaseService {
   private readonly processes = new Set<TrackedSpawnedProcess>()
 
   /** Seam for tests. A constructor parameter would break the container's `ServiceConstructor` shape. */
-  protected spawnProcess: SpawnProcess = (command, args, options) =>
-    (process.platform === 'win32' ? crossSpawn.spawn : spawn)(command, args, options)
+  protected spawnProcess: SpawnProcess = (command, args, options) => spawnAgentChild(command, args, options)
 
   spawn(
     options: SpawnOptions & { detached?: boolean },
@@ -212,7 +200,7 @@ export class ClaudeCodeProcessManager extends BaseService {
     resetClaudeCodeProcessDiagnostics(diagnostics)
     const spawnOptions: Parameters<SpawnProcess>[2] = {
       cwd: options.cwd,
-      env: options.env,
+      env: sanitizeSpawnEnv(options.env),
       signal: options.signal,
       // Keeping stdin a pipe is also what makes the CLI exit on its own once this app dies.
       stdio: ['pipe', 'pipe', 'pipe'],

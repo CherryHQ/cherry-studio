@@ -53,19 +53,24 @@ describe('chatMessageFileRefSchema', () => {
 })
 
 describe('agentSessionMessageFileRefSchema', () => {
-  it('accepts only attachment refs owned by an agent-session message', () => {
-    const ref = {
+  it('accepts attachment, author_avatar, and tool_output refs owned by an agent-session message', () => {
+    const baseRef = {
       id: REF_ID,
       fileEntryId: ENTRY_ID,
       sourceType: agentSessionMessageSourceType,
       sourceId: MESSAGE_ID,
-      role: 'attachment',
       createdAt: TS,
       updatedAt: TS
     }
 
-    expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
-    expect(() => agentSessionMessageFileRefSchema.parse({ ...ref, role: 'tool_output' })).toThrow()
+    for (const role of ['attachment', 'author_avatar', 'tool_output']) {
+      const ref = { ...baseRef, role }
+      expect(agentSessionMessageFileRefSchema.parse(ref)).toEqual(ref)
+    }
+
+    for (const role of ['output', 'thumbnail', '']) {
+      expect(() => agentSessionMessageFileRefSchema.parse({ ...baseRef, role })).toThrow()
+    }
   })
 })
 

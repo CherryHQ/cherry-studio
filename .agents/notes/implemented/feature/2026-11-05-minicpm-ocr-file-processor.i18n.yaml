@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-05-minicpm-ocr-file-processor.md
+2026-11-05-minicpm-ocr-file-processor.md: c2e1972d9370beb7ebfd60db8f6ed1b14742add1
+2026-11-05-minicpm-ocr-file-processor.zh.md: f6c6f9e3ac4d1a39973aa3464a7bd9fd22a5b68c

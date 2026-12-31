@@ -390,11 +390,11 @@ const ToastItem = ({ labels, store, toast }: { labels: ToastLabels; store: Toast
       style={toast.style}
       onClick={toast.onClick}>
       <div className="flex min-h-7 shrink-0 items-center justify-center">{icon}</div>
-      <div className="min-w-0 flex-1">
+      <div className="max-h-[calc(100dvh-6rem)] min-w-0 flex-1 overflow-y-auto">
         {toast.title && (
           <div
             title={typeof toast.title === 'string' ? toast.title : undefined}
-            className={cn('min-h-7 py-1 text-sm leading-5 font-medium', toast.details ? 'break-words' : 'truncate')}>
+            className="min-h-7 py-1 text-sm leading-5 font-medium break-words">
             {toast.title}
           </div>
         )}

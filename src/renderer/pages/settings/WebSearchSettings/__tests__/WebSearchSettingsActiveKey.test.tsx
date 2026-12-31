@@ -1,6 +1,5 @@
 import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
 import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,11 +21,8 @@ vi.mock('../components/WebSearchGeneralSettings', () => ({
 }))
 
 vi.mock('../components/WebSearchProviderSetting', () => ({
-  WebSearchProviderSetting: ({ children, entry }: { children?: ReactNode; entry: { provider: { name: string } } }) => (
-    <div>
-      {entry.provider.name} provider-settings
-      {children}
-    </div>
+  WebSearchProviderSetting: ({ entry }: { entry: { provider: { name: string } } }) => (
+    <div>{entry.provider.name} provider-settings</div>
   )
 }))
 
@@ -89,12 +85,12 @@ describe('WebSearchSettings default provider selection', () => {
     mockProviderLists(undefined, exaEntry.provider)
     const { rerender } = render(<WebSearchSettings />)
 
-    expect(screen.getByText('Exa provider-settings')).toBeInTheDocument()
+    expect(screen.getByText('Exa', { exact: true })).toBeVisible()
 
     mockProviderLists([{ capability: 'searchKeywords', entries: [tavilyEntry] }], exaEntry.provider)
     rerender(<WebSearchSettings />)
 
-    expect(screen.getByText('Tavily provider-settings')).toBeInTheDocument()
-    expect(screen.getByText('general-settings')).toBeInTheDocument()
+    expect(screen.getByText('Tavily', { exact: true })).toBeVisible()
+    expect(screen.queryByText('Exa', { exact: true })).not.toBeInTheDocument()
   })
 })

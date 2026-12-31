@@ -22,7 +22,11 @@ describe('resolveAihubmixChatFamily', () => {
     ['glm-5', 'compat'],
     ['deepseek-v4', 'compat'],
     ['qwen3.5-plus', 'compat'],
-    ['gpt-4o-image', 'compat'] // excluded from the OpenAI LLM path
+    ['gpt-4o-image', 'compat'], // excluded from the OpenAI LLM path
+    // Model ids are matched case-insensitively, like the provider's image routing and OpenAI helpers.
+    ['Claude-Opus-4-6', 'anthropic'],
+    ['Gemini-2.5-Pro', 'gemini'],
+    ['Imagen-4.0-Generate-001', 'gemini']
   ] as const)('routes %s → %s', (modelId, family) => {
     expect(resolveAihubmixChatFamily(modelId)).toBe(family)
   })
@@ -34,7 +38,9 @@ describe('resolveAihubmixEndpointType', () => {
     ['gemini-2.5-pro', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT],
     ['gpt-4o', ENDPOINT_TYPE.OPENAI_RESPONSES],
     ['o1-mini', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
-    ['glm-5', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    ['glm-5', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    ['Claude-Opus-4-6', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+    ['Gemini-2.5-Pro', ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]
   ] as const)('maps %s → %s', (modelId, endpointType) => {
     expect(resolveAihubmixEndpointType(modelId)).toBe(endpointType)
   })
