@@ -29,7 +29,8 @@ export interface InterpretationEngineRequest {
 export interface InterpretationEngineRun {
   /**
    * Mono 16 kHz audio. `startFrame / 16` is the session time in milliseconds that segments and gaps refer to.
-   * Frames may be missing where voice detection held silence back.
+   * The audio is continuous, silence included. `startFrame` only jumps forward where sound was lost, which is
+   * reported as a gap, or while the microphone was opening.
    * Called while running or reconnecting. Must not block: the engine owns any buffering.
    */
   write(chunk: SpeechPcmChunk): void
