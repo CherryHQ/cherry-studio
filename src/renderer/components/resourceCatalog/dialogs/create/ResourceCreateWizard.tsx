@@ -45,7 +45,12 @@ import { KnowledgeStep } from './steps/KnowledgeStep'
 import { McpStep } from './steps/McpStep'
 import { SystemPromptStep } from './steps/SystemPromptStep'
 import { ToolsStep } from './steps/ToolsStep'
-import type { ResourceCreateWizardFormValues, ResourceCreateWizardKind, ResourceCreateWizardValues } from './types'
+import {
+  AGENT_WIZARD_DEFAULT_PERMISSION_MODE,
+  type ResourceCreateWizardFormValues,
+  type ResourceCreateWizardKind,
+  type ResourceCreateWizardValues
+} from './types'
 
 export type { ResourceCreateWizardKind, ResourceCreateWizardValues } from './types'
 
@@ -100,7 +105,9 @@ function getDefaultValues(
     localPresetId: undefined,
     localBrowserControl: undefined,
     permissionMode:
-      kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
+      kind === 'agent'
+        ? AGENT_WIZARD_DEFAULT_PERMISSION_MODE
+        : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
     prompt: '',
     knowledgeBaseIds: [],

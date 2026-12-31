@@ -15,7 +15,10 @@ import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
 import { filterWizardSkillsForAgent } from '@renderer/utils/resourceCatalog'
-import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  resolveEffectiveLocalRuntimeCapabilities,
+  supportsLocalRuntimeFullAccessDefault
+} from '@shared/ai/agentRuntimeCapabilities'
 import { getLocalAgentPreset } from '@shared/ai/localAgent'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
@@ -327,6 +330,12 @@ export function ResourceCreateResultView({
       ? t('library.config.dialogs.create.result.prompt_generated')
       : t('library.config.dialogs.create.result.prompt_filled')
   const permissionCard = permissionModeCards.find((card) => card.mode === values.permissionMode)
+  const showPermissionSummary =
+    isAgent &&
+    Boolean(permissionCard) &&
+    (!isLocalAgent ||
+      (values.permissionMode === 'bypassPermissions' &&
+        supportsLocalRuntimeFullAccessDefault(values.localRuntime?.presetId)))
   const skillIds =
     isAgent && skills.some((skill) => 'isEnabled' in skill && typeof skill.isEnabled === 'boolean')
       ? skills.filter((skill) => skill.isEnabled).map((skill) => skill.id)
@@ -348,7 +357,7 @@ export function ResourceCreateResultView({
           ) : (
             <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
           )}
-          {!isLocalAgent && isAgent && permissionCard ? (
+          {showPermissionSummary && permissionCard ? (
             <SummaryRow label={t('library.config.agent.section.permission.title')}>
               {t(permissionCard.titleKey, permissionCard.titleFallback)}
             </SummaryRow>

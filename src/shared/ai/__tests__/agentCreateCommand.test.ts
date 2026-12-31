@@ -161,4 +161,38 @@ describe('buildCreateAgentCommand', () => {
       }
     })
   })
+
+  it.each(['antigravity-acp', 'codex', 'claude', 'opencode', 'deepseek-harness'] as const)(
+    'persists bypassPermissions for supported custom local preset %s',
+    (presetId) => {
+      const command = buildCreateAgentCommand({
+        ...values,
+        agentType: 'local',
+        modelId: null,
+        permissionMode: 'bypassPermissions',
+        localRuntime: { providerId: `prov-${presetId}`, presetId, enabled: true }
+      })
+
+      expect(command.configuration).toMatchObject({
+        local_profile: true,
+        permission_mode: 'bypassPermissions'
+      })
+    }
+  )
+
+  it.each(['cursor', 'kiro', 'hermes', 'openclaw', undefined] as const)(
+    'omits permission_mode when custom local preset %s does not support Full Access default',
+    (presetId) => {
+      const command = buildCreateAgentCommand({
+        ...values,
+        agentType: 'local',
+        modelId: null,
+        permissionMode: 'bypassPermissions',
+        localRuntime: { providerId: `prov-${presetId ?? 'custom'}`, ...(presetId ? { presetId } : {}), enabled: true }
+      })
+
+      expect(command.configuration).not.toHaveProperty('permission_mode')
+      expect(command.configuration).toMatchObject({ local_profile: true })
+    }
+  )
 })

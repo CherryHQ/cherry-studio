@@ -8,6 +8,8 @@ import type { UniqueModelId } from '@shared/data/types/model'
 
 export type ResourceCreateWizardKind = 'assistant' | 'agent'
 
+export const AGENT_WIZARD_DEFAULT_PERMISSION_MODE: AgentPermissionMode = 'bypassPermissions'
+
 /**
  * An uploaded avatar held until the resource exists. An Agent sends the bytes with its create command;
  * an Assistant saves them right after create.
