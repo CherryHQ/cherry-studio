@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useParams } from '@tanstack/react-router'
 
 import { PluginSettingsDetail } from '@renderer/pages/extensions/plugins/PluginSettingsDetail'
 
@@ -8,5 +8,6 @@ export const Route = createFileRoute('/app/marketplace/plugins/$pluginId')({
 
 function PluginSettingsDetailRoute() {
   const { pluginId } = Route.useParams()
-  return <PluginSettingsDetail pluginId={pluginId} />
+  const { topicId } = useParams({ strict: false })
+  return <PluginSettingsDetail pluginId={pluginId} topicId={topicId} />
 }

@@ -694,9 +694,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
-  it('publishes signed Workers with their enabled package, independently of live approval and legacy settings', async () => {
+  it('publishes signed Workers with their enabled package, independently of legacy settings', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id, approve, releases, publish } = await officialFixture({
+    const { client, id, releases, publish } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -758,12 +758,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(setAccess('ui.worker', true)).rejects.toThrow('declared')
     await setAccess('agent.context.provide', true)
     expect((await manager.getCatalogItem(id))?.official?.denied).toEqual([])
-    const grant = { pluginId: id, version: preview.version, integrity: releases[0].integrity, live: true }
-    for (const entries of [[{ ...grant, worker: false }], [grant], []]) {
-      await approve(1, entries)
-      await manager.refreshOfficialCatalog()
-      expect(await manager.readUiManifest(id)).toMatchObject(active)
-    }
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
     await manager.setEnabled(id, false)
     expect(await manager.readUiManifest(id)).toBeNull()
     expect(registry.getSurfaces(id, generation)).toBeUndefined()

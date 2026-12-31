@@ -205,6 +205,70 @@ The host renders read-only guidance above the form, offers Recheck and lists cho
 Return `avatarUrl` with an HTTPS URL and set `suggestAvatarAsIcon` to suggest a project icon.
 A manual choice takes priority. Only the selected choice handle can start preparation.
 
+### Split settings into topics
+
+An official plugin with many settings can give each topic a page. Declare `topics` and name one in
+each field. Fields without a `topic` stay on the plugin's first page.
+
+```ts
+settings: {
+  titleKey: 'reader.title',
+  topics: [
+    { id: 'text', titleKey: 'text.title', icon: 'type' },
+    { id: 'voice', titleKey: 'voice.title', icon: 'volume-2' }
+  ],
+  schema: [
+    { key: 'language', type: 'string', labelKey: 'language', defaultValue: 'en' },
+    { key: 'size', topic: 'text', type: 'number', labelKey: 'text.size', defaultValue: 28 }
+  ]
+}
+```
+
+The first page lists the topics below the plugin's status and fields. The host adds a Permissions page
+for permissions, updates and package details, so the ID `permissions` is reserved. Keep topic IDs stable
+because they are part of a page's address.
+
+Implement `readTopics(locale, signal)` to show the current values beside each name. Return localized text
+by topic ID, for example `{ voice: { label: 'No voice', attention: 'Download a voice first' } }`. Set
+`attention` only when the user has to act. It gives the reason behind the warning icon. The host reads the
+values again after a saved setting or an event from the plugin.
+
+### Use the host's controls
+
+A field is a switch, an input or a select, depending on its `type`. An official plugin can pick another
+control that Cherry draws:
+
+| `control` | Use it with | Notes |
+| --- | --- | --- |
+| `{ kind: 'slider', min, max, step }` | `type: 'number'` | `step` defaults to 1. The default value must be in range. Saves on release. |
+| `{ kind: 'segmented' }` | `type: 'select'` | For a few short options. |
+| `{ kind: 'settings-link', page }` | A row without `key`, `type` and `defaultValue` | Opens `local-models` or `providers` in Cherry's settings. |
+
+```ts
+schema: [
+  {
+    key: 'size',
+    topic: 'text',
+    type: 'number',
+    labelKey: 'text.size',
+    descriptionKey: 'text.size.help',
+    descriptionStyle: 'tooltip',
+    defaultValue: 28,
+    control: { kind: 'slider', min: 16, max: 72 }
+  },
+  { topic: 'voice', labelKey: 'voice.models', control: { kind: 'settings-link', page: 'local-models' } }
+]
+```
+
+Set `descriptionStyle: 'tooltip'` to move an explanation behind an info icon. It opens on hover, keyboard
+focus and click. Keep text that everyone needs to read in the default style.
+
+A row without a key stores nothing in the plugin's settings. A new control needs a variant in
+`SettingsHostEntry` or `SettingsFieldControl`, its validation in the host and the component that draws it.
+
+Topics, host controls and `descriptionStyle` need host SDK `^1.2.0` in `engines.sdk`. Third-party
+manifests cannot declare them.
+
 ## Add local interaction to a slot
 
 Return the static document and its display props together from the server's `read`, for example

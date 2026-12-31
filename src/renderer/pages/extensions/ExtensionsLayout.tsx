@@ -21,6 +21,7 @@ import { EXTENSIONS_ROUTE_PREFIX, getMarketplaceResourceType } from '@renderer/u
 import { cn } from '@renderer/utils/style'
 
 import { ExtensionsSettingsPopover } from './ExtensionsSettingsPopover'
+import { PluginTopicNavigation } from './plugins/PluginTopicNavigation'
 
 import './extensions-layout.css'
 
@@ -53,6 +54,7 @@ function ExtensionsShell() {
   const activeType = activeEntry?.type
   const activeView: ResourceView = isCatalog ? 'catalog' : 'installed'
   const isResourceOverview = isCatalog || pagePath === activeEntry?.path
+  const [, topicPluginId, topicId] = /^\/app\/marketplace\/plugins\/([^/]+)\/([^/]+)$/.exec(pathname) ?? []
   const isSourcesActive = pathname.startsWith('/app/marketplace/sources')
   const isScanActive = pathname.startsWith('/app/marketplace/scan')
 
@@ -90,6 +92,50 @@ function ExtensionsShell() {
     </Badge>
   )
 
+  const extensionMenu = (
+    <MenuList className={settingsSubmenuListClassName}>
+      <MenuList role="group" aria-label={t('extensions.title')}>
+        <div className={cn(settingsSubmenuSectionTitleClassName, 'flex items-center justify-between gap-2')}>
+          <span>{t('extensions.title')}</span>
+          <ExtensionsSettingsPopover />
+        </div>
+        {RESOURCE_ENTRIES.map((entry) => {
+          const { type, label, icon: Icon } = entry
+          const active = activeEntry === entry
+          const installedCount = installedCounts[type]
+          return (
+            <SettingsSubmenuItem
+              key={type}
+              icon={<Icon className="text-muted-foreground" aria-hidden />}
+              label={t(label)}
+              suffix={countBadge(installedCount)}
+              active={active}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => openResource(entry, lastView.current[type] ?? 'installed')}
+            />
+          )
+        })}
+      </MenuList>
+
+      <MenuDivider className={settingsSubmenuDividerClassName} />
+      <MenuList role="group" aria-label={t('extensions.sources_and_import')} className="pt-2">
+        <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.sources_and_import')}</div>
+        <SettingsSubmenuItem
+          icon={<Rss />}
+          label={t('extensions.nav.sources')}
+          active={isSourcesActive}
+          onClick={() => void navigate({ to: '/app/marketplace/sources' })}
+        />
+        <SettingsSubmenuItem
+          icon={<ScanSearch />}
+          label={t('extensions.sources.scan_local_button')}
+          active={isScanActive}
+          onClick={() => void navigate({ to: '/app/marketplace/scan' })}
+        />
+      </MenuList>
+    </MenuList>
+  )
+
   return (
     <div
       style={isMacTransparentWindow ? ({ '--settings-group-background': 'transparent' } as CSSProperties) : undefined}
@@ -102,47 +148,16 @@ function ExtensionsShell() {
         aria-label={t('extensions.title')}
         className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
         <ScrollArea className="min-h-0 flex-1 select-none">
-          <MenuList className={settingsSubmenuListClassName}>
-            <MenuList role="group" aria-label={t('extensions.title')}>
-              <div className={cn(settingsSubmenuSectionTitleClassName, 'flex items-center justify-between gap-2')}>
-                <span>{t('extensions.title')}</span>
-                <ExtensionsSettingsPopover />
-              </div>
-              {RESOURCE_ENTRIES.map((entry) => {
-                const { type, label, icon: Icon } = entry
-                const active = activeEntry === entry
-                const installedCount = installedCounts[type]
-                return (
-                  <SettingsSubmenuItem
-                    key={type}
-                    icon={<Icon className="text-muted-foreground" aria-hidden />}
-                    label={t(label)}
-                    suffix={countBadge(installedCount)}
-                    active={active}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => openResource(entry, lastView.current[type] ?? 'installed')}
-                  />
-                )
-              })}
-            </MenuList>
-
-            <MenuDivider className={settingsSubmenuDividerClassName} />
-            <MenuList role="group" aria-label={t('extensions.sources_and_import')} className="pt-2">
-              <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.sources_and_import')}</div>
-              <SettingsSubmenuItem
-                icon={<Rss />}
-                label={t('extensions.nav.sources')}
-                active={isSourcesActive}
-                onClick={() => void navigate({ to: '/app/marketplace/sources' })}
-              />
-              <SettingsSubmenuItem
-                icon={<ScanSearch />}
-                label={t('extensions.sources.scan_local_button')}
-                active={isScanActive}
-                onClick={() => void navigate({ to: '/app/marketplace/scan' })}
-              />
-            </MenuList>
-          </MenuList>
+          {topicPluginId ? (
+            <PluginTopicNavigation
+              key={topicPluginId}
+              pluginId={topicPluginId}
+              topicId={topicId}
+              fallback={extensionMenu}
+            />
+          ) : (
+            extensionMenu
+          )}
         </ScrollArea>
       </aside>
 

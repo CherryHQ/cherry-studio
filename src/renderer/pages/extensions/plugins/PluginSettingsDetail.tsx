@@ -12,7 +12,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { type SettingsFieldSchema, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
+import { type SettingsFieldSchema, type SettingsHostEntry, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
   Badge,
   Button,
@@ -28,6 +28,7 @@ import {
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
@@ -71,21 +72,27 @@ import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { permissionsTopic } from '@shared/utils/pluginSurfaces'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
 import { OfficialPluginSettings } from './OfficialPluginSettings'
+import { PluginHostRow, PluginSettingLabel, PluginSlider } from './PluginSettingControls'
+import { PluginTopicRows } from './PluginTopicRows'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
+import { usePluginTopicUpdates } from './usePluginTopicValues'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
+type SettingsEntry = SettingsFieldSchema | SettingsHostEntry
+
 interface SchemaSection {
   readonly sectionKey: string
-  readonly fields: readonly SettingsFieldSchema[]
+  readonly fields: readonly SettingsEntry[]
 }
 
-function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
-  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
-  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
+function groupSchemaFields(schema: readonly SettingsEntry[]): readonly SchemaSection[] {
+  const sections: { sectionKey: string; fields: SettingsEntry[] }[] = []
+  const byKey = new Map<string, { sectionKey: string; fields: SettingsEntry[] }>()
   for (const field of schema) {
     const key = field.sectionKey ?? ''
     let section = byKey.get(key)
@@ -214,12 +221,7 @@ function PluginSchemaFieldRow({
 
   return (
     <SettingRow>
-      <div className="min-w-0 flex-1">
-        <SettingRowTitle>{t(field.labelKey)}</SettingRowTitle>
-        {field.descriptionKey && (
-          <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t(field.descriptionKey)}</p>
-        )}
-      </div>
+      <PluginSettingLabel pluginId={pluginId} entry={field} />
       <div className="ml-auto flex max-w-full items-center justify-end gap-2">
         {canReset && (
           <Tooltip content={tApp('settings.plugins.resetField')} asChild>
@@ -274,7 +276,16 @@ function PluginSchemaFieldRow({
             onBlur={() => commitText(draft)}
           />
         )}
-        {field.type === 'number' && (
+        {field.control?.kind === 'slider' && (
+          <PluginSlider
+            control={field.control}
+            label={t(field.labelKey)}
+            value={typeof resolvedValue === 'number' ? resolvedValue : Number(field.defaultValue)}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        )}
+        {field.type === 'number' && !field.control && (
           <Input
             disabled={disabled}
             type="number"
@@ -284,7 +295,17 @@ function PluginSchemaFieldRow({
             onBlur={() => commitText(draft)}
           />
         )}
-        {field.type === 'select' && (
+        {field.control?.kind === 'segmented' && (
+          <SegmentedControl
+            size="sm"
+            aria-label={t(field.labelKey)}
+            disabled={disabled}
+            value={stringValue}
+            onValueChange={onChange}
+            options={(field.options ?? []).map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+          />
+        )}
+        {field.type === 'select' && !field.control && (
           <Select
             disabled={disabled}
             value={typeof resolvedValue === 'string' ? resolvedValue : ''}
@@ -322,6 +343,8 @@ function getTransportBadgeClass(type: PluginTransport): string {
 
 interface PluginSettingsDetailProps {
   readonly pluginId: string
+  /** The open page of a plugin with topics. Omit it for the plugin's own page. */
+  readonly topicId?: string
   readonly registry?: UiPluginRegistry
 }
 
@@ -329,7 +352,7 @@ export function PluginSettingsDetail(props: PluginSettingsDetailProps) {
   return <PluginSettingsDetailContent key={props.pluginId} {...props} />
 }
 
-function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
+function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
   const { t } = useTranslation()
   const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
@@ -404,7 +427,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     : undefined
   const CustomComponent = entry?.contribution.component
   const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
-  const schemaSections = entry?.contribution.schema ? groupSchemaFields(entry.contribution.schema) : []
+  const topics = entry?.contribution.topics
+  const topic = topics?.find(({ id }) => id === topicId)
+  const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const isStarting =
+    !registry.isEnabled(pluginId) &&
+    (loading || (isEnabled && catalogItem?.runtimeState !== 'faulted' && catalogItem?.runtimeState !== 'disposed'))
+  // An update or a changed permission restarts the plugin. Its dialog and focus must outlive that.
+  const onPermissions =
+    topicId === permissionsTopic &&
+    (topics ? entry?.contribution.permissionsPage !== false : Boolean(isStarting && catalogItem))
+  const onTopicPage = topic !== undefined || onPermissions
+  const onPluginPage = topicId === undefined
+  // Without topics, the plugin's page also shows its package.
+  const showsPackage = !topics || onPermissions
+  const schemaSections = groupSchemaFields(
+    onPermissions ? [] : (entry?.contribution.schema?.filter((field) => field.topic === topic?.id) ?? [])
+  )
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
 
@@ -615,6 +654,17 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
+  usePluginTopicUpdates(pluginId, settingsRevision)
+
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const shownTopic = useRef(topicId)
+  useEffect(() => {
+    if (shownTopic.current === topicId) return
+    shownTopic.current = topicId
+    // The row or menu item that opened this page may be gone and would leave the keyboard without a position.
+    if (document.activeElement === document.body) headingRef.current?.focus()
+  }, [topicId])
+
   const hasBuiltinComponents = Boolean(
     catalogItem?.builtin && (catalogItem.skills.length || catalogItem.mcpServers.length)
   )
@@ -640,9 +690,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const mcpServers = catalogItem?.mcpServers ?? []
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
-  const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const topicUnavailable = !onPluginPage && !onTopicPage
+  const leaveTopic = topicUnavailable && !isStarting
+  useEffect(() => {
+    if (leaveTopic) void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId }, replace: true })
+  }, [leaveTopic, navigate, pluginId])
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? (description || display?.shortDescription)
+  const TopicPanel = topic?.component
   const customCard = CustomComponent ? (
     <section className={detailGroupClassName}>
       {entry?.contribution.componentTitleKey && (
@@ -686,103 +741,136 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
+  if (topicUnavailable) {
+    return (
+      <SettingsContentColumn width="wide">
+        <p role="status" className="px-4 text-sm text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      </SettingsContentColumn>
+    )
+  }
+
   return (
     <SettingsContentColumn
+      key={topicId}
       width="wide"
       contentProps={{ className: '@lg/settings:px-2 @lg/settings:py-4 @2xl/settings:px-2 @2xl/settings:py-4' }}>
-      <div className="px-4">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="-ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
-              aria-label={t('settings.plugins.back')}
-              title={t('settings.plugins.back')}
-              onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
-              <ArrowLeft className="size-4" />
-            </Button>
-            <div className="min-w-0 flex-1">
-              <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
-                <h1 className="text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-foreground">
-                  {title}
-                </h1>
-                {catalogItem?.version && catalogItem.version !== '0.0.0' && (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
-                )}
-                {catalogItem?.builtin && (
-                  <Badge
-                    variant="secondary"
-                    className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
-                    {t('settings.plugins.builtinBadge')}
-                  </Badge>
-                )}
-                {isExternalPackage && display?.developerName && (
-                  <span className="text-xs wrap-anywhere text-muted-foreground">
-                    <span aria-hidden="true">· </span>
-                    <span>{display.developerName}</span>
-                  </span>
-                )}
+      {onTopicPage ? (
+        <div className="px-4">
+          <h1
+            ref={headingRef}
+            tabIndex={-1}
+            className="mb-3 flex min-h-8 items-center text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-foreground focus:outline-hidden">
+            {topic ? tPlugin(topic.titleKey) : t('settings.plugins.permissions')}
+          </h1>
+          <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+        </div>
+      ) : (
+        <div className="px-4">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="-ml-1.5 size-8 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t('settings.plugins.back')}
+                title={t('settings.plugins.back')}
+                onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
+                <ArrowLeft className="size-4" />
+              </Button>
+              <div className="min-w-0 flex-1">
+                <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+                  <h1
+                    ref={headingRef}
+                    tabIndex={-1}
+                    className="text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-foreground focus:outline-hidden">
+                    {title}
+                  </h1>
+                  {catalogItem?.version && catalogItem.version !== '0.0.0' && (
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
+                  )}
+                  {catalogItem?.builtin && (
+                    <Badge
+                      variant="secondary"
+                      className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                      {t('settings.plugins.builtinBadge')}
+                    </Badge>
+                  )}
+                  {topics && catalogItem?.official && (
+                    <Badge
+                      variant="secondary"
+                      className="shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground">
+                      {t('extensions.install.official.title')}
+                    </Badge>
+                  )}
+                  {isExternalPackage && !topics && display?.developerName && (
+                    <span className="text-xs wrap-anywhere text-muted-foreground">
+                      <span aria-hidden="true">· </span>
+                      <span>{display.developerName}</span>
+                    </span>
+                  )}
+                </div>
               </div>
+            </div>
+
+            <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
+              {hasContent && (
+                <Switch
+                  size="sm"
+                  aria-label={title}
+                  checked={isEnabled}
+                  disabled={toggling || isBusy}
+                  onCheckedChange={(checked) => void handleToggleEnabled(checked)}
+                />
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-8 text-muted-foreground hover:text-foreground"
+                    aria-label={t('common.more')}>
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => void handleClearCache()}>
+                    {t('settings.plugins.clearCache')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => setConfirmClearDataOpen(true)}>
+                    {t('settings.plugins.clearData')}
+                  </DropdownMenuItem>
+                  {isExternalPackage && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={isBusy}
+                        className="text-destructive focus:text-destructive"
+                        onSelect={() => setUninstallDialog('confirm')}>
+                        <Trash2 className="lucide-custom size-3.5" />
+                        <span>{t('settings.plugins.uninstall')}</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
 
-          <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-2">
-            {hasContent && (
-              <Switch
-                size="sm"
-                aria-label={title}
-                checked={isEnabled}
-                disabled={toggling || isBusy}
-                onCheckedChange={(checked) => void handleToggleEnabled(checked)}
-              />
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                  aria-label={t('common.more')}>
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => void handleClearCache()}>
-                  {t('settings.plugins.clearCache')}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={isBusy || !hasContent} onSelect={() => setConfirmClearDataOpen(true)}>
-                  {t('settings.plugins.clearData')}
-                </DropdownMenuItem>
-                {isExternalPackage && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={isBusy}
-                      className="text-destructive focus:text-destructive"
-                      onSelect={() => setUninstallDialog('confirm')}>
-                      <Trash2 className="lucide-custom size-3.5" />
-                      <span>{t('settings.plugins.uninstall')}</span>
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
+          {subtitleText && (
+            <p className="mt-4 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
+              {subtitleText}
+            </p>
+          )}
         </div>
-
-        <SettingDivider className={cn(settingsFlatDividerClassName, 'my-0')} />
-        {subtitleText && (
-          <p className="mt-4 text-[13px] leading-5 wrap-anywhere whitespace-pre-wrap text-muted-foreground select-text">
-            {subtitleText}
-          </p>
-        )}
-      </div>
+      )}
 
       {notFound ? (
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
-        <div>
+        <div className={onPermissions ? 'pt-6' : undefined}>
           {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
             <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
@@ -790,7 +878,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </div>
           )}
 
-          {catalogItem?.official && (
+          {showsPackage && catalogItem?.official && (
             <OfficialPluginSettings
               key={pluginId}
               pluginId={pluginId}
@@ -801,9 +889,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               reload={reloadCatalogItem}
             />
           )}
-          {componentPlacement === 'top' && customCard}
+          {onPluginPage && componentPlacement === 'top' && customCard}
 
-          {display?.starterPrompts && display.starterPrompts.length > 0 && (
+          {onPluginPage && display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
@@ -820,7 +908,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {skills.length > 0 && (
+          {showsPackage && skills.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.skillsSection', { count: skills.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
@@ -890,7 +978,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {catalogItem && mcpServers.length > 0 && (
+          {catalogItem && showsPackage && mcpServers.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
@@ -997,7 +1085,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {infoRows.length > 0 && (
+          {showsPackage && infoRows.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.informationSection')}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
@@ -1024,6 +1112,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
+          {TopicPanel && (
+            <div className="px-4 pt-6">
+              <ErrorBoundary>
+                <PluginScopeProvider pluginId={pluginId}>
+                  <TopicPanel pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+                </PluginScopeProvider>
+              </ErrorBoundary>
+            </div>
+          )}
+
           {settings &&
             schemaSections.map((section) => (
               <SettingGroup key={section.sectionKey || '__default'} variant="plain" className={detailGroupClassName}>
@@ -1033,24 +1131,37 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </>
                 )}
-                {section.fields.map((field) => (
-                  <div key={field.key}>
-                    <PluginSchemaFieldRow
-                      pluginId={pluginId}
-                      field={field}
-                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                      generation={settings.generation}
-                      disabled={!settingsReady}
-                      onEdit={handleSettingEdit}
-                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                    />
+                {section.fields.map((field, index) => (
+                  <div key={'key' in field ? field.key : index}>
+                    {'key' in field ? (
+                      <PluginSchemaFieldRow
+                        pluginId={pluginId}
+                        field={field}
+                        value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                        generation={settings.generation}
+                        disabled={!settingsReady}
+                        onEdit={handleSettingEdit}
+                        onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                      />
+                    ) : (
+                      <PluginHostRow pluginId={pluginId} entry={field} />
+                    )}
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 ))}
               </SettingGroup>
             ))}
 
-          {componentPlacement === 'bottom' && customCard}
+          {onPluginPage && componentPlacement === 'bottom' && customCard}
+
+          {entry && topics && onPluginPage && (
+            <PluginTopicRows
+              pluginId={pluginId}
+              generation={registry.getBarrier(pluginId).generation}
+              settings={entry.contribution}
+              official={catalogItem?.official}
+            />
+          )}
         </div>
       )}
 

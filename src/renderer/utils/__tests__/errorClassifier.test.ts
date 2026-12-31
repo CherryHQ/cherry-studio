@@ -2,6 +2,7 @@ import { APICallError, RetryError } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { SerializedError } from '@renderer/types/error'
+import { PROXY_403_ERROR_MESSAGE, PROXY_403_LARGE_REQUEST_ERROR_MESSAGE } from '@shared/ai/providerError'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
@@ -1222,6 +1223,62 @@ required service tier.`
   it('classifies 401 as auth with providerId in navTarget', () => {
     const result = classifyError(makeError({ statusCode: 401 }), 'openai')
     expect(result.category).toBe('auth')
+  })
+
+  it.each([
+    ['direct chat', (message: string) => makeError({ statusCode: 403, message })],
+    ['Claude Code', (message: string) => makeError({ statusCode: 403, message: `API Error: 403 ${message}` })],
+    ['a runtime that drops the status', (message: string) => makeError({ message: `403: ${message}` })]
+  ])('explains an upstream gateway 403 relayed by %s', (_label, relay) => {
+    expect(classifyError(relay(PROXY_403_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'permission',
+      i18nKey: 'error.diagnosis.gateway_rejected',
+      navTarget: null
+    })
+    expect(classifyError(relay(PROXY_403_LARGE_REQUEST_ERROR_MESSAGE), 'custom')).toEqual({
+      category: 'payload',
+      i18nKey: 'error.diagnosis.gateway_rejected_too_large',
+      navTarget: null
+    })
+  })
+
+  // The wrapper keeps the raw provider text; only the serialized attempts carry the gateway message.
+  it('explains an upstream gateway 403 that ended a retry, but not one from an earlier attempt', () => {
+    const attempt = (statusCode: number, responseBody: string, requestBodyValues: unknown = {}) =>
+      new APICallError({
+        message: 'Forbidden',
+        url: 'https://gateway.example.com/v1/chat/completions',
+        requestBodyValues,
+        statusCode,
+        responseBody
+      })
+    const classifyRetry = (...errors: APICallError[]) =>
+      classifyError(
+        serializeError(
+          new RetryError({
+            message: 'Failed after 2 attempts. Last error: Forbidden',
+            reason: 'errorNotRetryable',
+            errors
+          })
+        ),
+        'custom'
+      )
+    const busy = attempt(503, '{"error":{"message":"Service unavailable"}}')
+    const html = '<html><h1>403 Forbidden</h1></html>'
+
+    expect(classifyRetry(busy, attempt(403, html))).toEqual({
+      category: 'permission',
+      i18nKey: 'error.diagnosis.gateway_rejected',
+      navTarget: null
+    })
+    expect(classifyRetry(busy, attempt(403, html, { image: 'a'.repeat(1024 * 1024) }))).toEqual({
+      category: 'payload',
+      i18nKey: 'error.diagnosis.gateway_rejected_too_large',
+      navTarget: null
+    })
+    expect(classifyRetry(attempt(403, html), attempt(401, '{"error":{"message":"Invalid API key"}}')).category).toBe(
+      'auth'
+    )
   })
 
   // Permission — 403 means the key was accepted, so it must not read as "invalid API key".

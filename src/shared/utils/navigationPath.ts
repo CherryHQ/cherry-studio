@@ -47,6 +47,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/app/marketplace/scan',
   '/app/marketplace/plugins',
   '/app/marketplace/plugins/$pluginId',
+  '/app/marketplace/plugins/$pluginId/$topicId',
   '/app/marketplace/skills',
   '/app/marketplace/skills/$skillId',
   '/app/marketplace/mcp',

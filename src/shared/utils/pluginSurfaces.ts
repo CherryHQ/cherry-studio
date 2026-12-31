@@ -8,15 +8,41 @@ import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
 import { SerializableSchema } from './serializable'
 
-const field = pluginSettings.shape.schema.element.extend({
-  key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
-  descriptionKey: z.string().min(1).max(256).optional(),
-  placeholderKey: z.string().min(1).max(256).optional(),
-  sectionKey: z.string().min(1).max(256).optional(),
-  inputKind: z.enum(['text', 'code', 'path', 'directory']).optional()
-})
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
+const settingsEntry = {
+  descriptionKey: z.string().min(1).max(256).optional(),
+  descriptionStyle: z.enum(['text', 'tooltip']).optional(),
+  sectionKey: z.string().min(1).max(256).optional(),
+  topic: id.optional()
+}
+const slider = z
+  .strictObject({ kind: z.literal('slider'), min: z.number(), max: z.number(), step: z.number().positive().optional() })
+  .refine(({ min, max, step = 1 }) => min + step <= max)
+const field = pluginSettings.shape.schema.element
+  .extend({
+    ...settingsEntry,
+    key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
+    placeholderKey: z.string().min(1).max(256).optional(),
+    inputKind: z.enum(['text', 'code', 'path', 'directory']).optional(),
+    control: z.union([slider, z.strictObject({ kind: z.literal('segmented') })]).optional()
+  })
+  .refine(({ type, control, defaultValue, options }) => {
+    if (control?.kind === 'segmented') return type === 'select' && Boolean(options?.length)
+    if (control?.kind !== 'slider') return true
+    return (
+      type === 'number' &&
+      typeof defaultValue === 'number' &&
+      defaultValue >= control.min &&
+      defaultValue <= control.max
+    )
+  }, 'Unsuitable control')
+/** Cherry holds the value behind these rows, so they have no key. */
+const hostEntry = z.strictObject({
+  ...settingsEntry,
+  labelKey: label,
+  control: z.strictObject({ kind: z.literal('settings-link'), page: z.enum(['local-models', 'providers']) })
+})
 const surfaceIcon = z.strictObject({
   symbol: genUiIconSymbol,
   tone: z.enum(['muted', 'success', 'warning', 'error', 'done'])
@@ -26,6 +52,15 @@ export const surfacePageTab = z.strictObject({
   icon: surfaceIcon.optional()
 })
 export type SurfacePageTab = z.infer<typeof surfacePageTab>
+/** The host's own page beside a plugin's topics. */
+export const permissionsTopic = 'permissions'
+const settingsTopics = z
+  .array(
+    z.strictObject({ id: id.refine((value) => value !== permissionsTopic), titleKey: label, icon: genUiIconSymbol })
+  )
+  .min(1)
+  .max(16)
+  .refine((entries) => new Set(entries.map((topic) => topic.id)).size === entries.length)
 const actionRef = z.string().min(1).max(256)
 const order = z.int().optional()
 const assetName = z
@@ -66,11 +101,19 @@ export const surfaceDeclaration = z
     settings: pluginSettings
       .extend({
         descriptionKey: label.optional(),
+        topics: settingsTopics.optional(),
         schema: z
-          .array(field)
+          .array(z.union([field, hostEntry]))
           .max(64)
-          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+          .refine((entries) => {
+            const keys = entries.flatMap((entry) => ('key' in entry ? [entry.key] : []))
+            return new Set(keys).size === keys.length
+          })
       })
+      .refine(
+        ({ topics, schema }) => schema.every(({ topic }) => !topic || topics?.some((entry) => entry.id === topic)),
+        'Undeclared topic'
+      )
       .optional(),
     versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
@@ -270,6 +313,11 @@ export const surfaceResult = z.union([
 ])
 export type SurfaceResult = z.infer<typeof surfaceResult>
 
+export const settingsTopicValues = z.record(
+  id,
+  z.strictObject({ label: label.optional(), attention: label.optional() })
+)
+
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
@@ -399,7 +447,9 @@ type AssertTrue<T extends true> = T
 type AssertAssignable<Actual, Expected> = Actual extends Expected ? true : false
 
 type WithHostIcon<T> = Omit<T, 'icon'> & { icon?: HostIconSymbol }
-type WithJsonDefault<T> = Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+type WithJsonDefault<T> = T extends { defaultValue: unknown }
+  ? Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+  : T
 type HostSurfaceIcon = Omit<SurfaceProtocol.SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
 type HostSurfacePageTab = Omit<SurfaceProtocol.SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
 type HostSurfaceAction = Omit<SurfaceProtocol.SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
@@ -418,7 +468,8 @@ type HostSurfaceDeclarationInput = DeepMutable<
     }
     launchpad?: readonly WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['launchpad']>[number]>[]
     panel?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['panel']>>
-    settings?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>, 'schema'> & {
+    settings?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>, 'topics' | 'schema'> & {
+      topics?: readonly (Omit<SurfaceProtocol.SettingsTopic, 'icon'> & { icon: HostIconSymbol })[]
       schema: readonly WithJsonDefault<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>['schema'][number]>[]
     }
     badge?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['badge']>>
