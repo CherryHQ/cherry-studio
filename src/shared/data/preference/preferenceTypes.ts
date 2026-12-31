@@ -96,6 +96,8 @@ export enum SelectionFilterMode {
 export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'original'
 /** Colours only. Size, lines and opacity are separate choices. */
 export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
+/** How easily a sound counts as speech, from distant voices to noisy rooms. */
+export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
 
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]
