@@ -232,15 +232,12 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
+          artifactView({
             id: 'tool-call-miniapp',
-            toolCallId: 'tool-call-miniapp',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: {
+            input: {
               artifacts: [{ path: '/workspace/dist/com.example.timer-1.0.0.miniapp', description: 'Packaged app' }]
             }
-          }
+          })
         ]}
       />,
       {},
@@ -260,13 +257,7 @@ describe('MessageReportArtifacts', () => {
     renderWithProvider(
       <MessageReportArtifacts
         toolResponses={[
-          {
-            id: 'tool-call-md',
-            toolCallId: 'tool-call-md',
-            tool: { id: 'report-artifacts', name: 'report_artifacts', type: 'builtin' },
-            status: 'done',
-            arguments: { artifacts: [{ path: '/workspace/dist/report.md' }] }
-          }
+          artifactView({ id: 'tool-call-md', input: { artifacts: [{ path: '/workspace/dist/report.md' }] } })
         ]}
       />
     )

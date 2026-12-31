@@ -27,8 +27,6 @@ describe('report_artifacts indexes the Agent outputs', () => {
       agentDataPath: workspacePath,
       sessionId,
       workspacePath,
-      ownerSessionId: `agent-session:${sessionId}`,
-      roots: [{ uri: pathToFileURL(workspacePath).href, name: 'workspace' }],
       workspaceType: 'user',
       hostFiles: false
     })
