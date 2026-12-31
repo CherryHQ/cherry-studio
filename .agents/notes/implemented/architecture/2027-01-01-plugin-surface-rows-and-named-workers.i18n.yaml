@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2027-01-01-plugin-surface-rows-and-named-workers.md
-2027-01-01-plugin-surface-rows-and-named-workers.md: 711d85715831eb1e0ffab0c88ce82618a76ae1e5
-2027-01-01-plugin-surface-rows-and-named-workers.zh.md: bbe48a1d67834c938404722b21e1680021870be6
+2027-01-01-plugin-surface-rows-and-named-workers.md: b2fe522f12d7a685fffa7d1b46841195ff4264ac
+2027-01-01-plugin-surface-rows-and-named-workers.zh.md: 1f672a6e4721c60e84e5d0fbe76d18f041be3b7c

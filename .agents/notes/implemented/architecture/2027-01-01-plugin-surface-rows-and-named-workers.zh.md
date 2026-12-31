@@ -59,7 +59,7 @@ Status: implemented
 flowchart TD
   Pkg[Verified package archive] --> Proto{workers.protocol?}
   Proto -->|1 legacy| AdaptV1[Map summary/header to named views + v1 digest]
-  Proto -->|2 named views| LoadV2[Validate views[] under workers/<viewId>.mjs + sorted v2 digest]
+  Proto -->|2 named views| LoadV2["Validate views[] under workers/<viewId>.mjs + sorted v2 digest"]
   AdaptV1 --> Reg[Server setup registers contributions]
   LoadV2 --> Reg
   Reg --> Pol{Host PLACEMENT_POLICIES check}
@@ -76,7 +76,7 @@ flowchart TD
   Worker -->|Invalid / timeout / crash / cap reached| Fallback
 ```
 
-- **未知或缺失的 `viewId`：** 归档校验与激活阶段快速失败，阻止不完整代次发布。
+- **清单条目校验与贡献 `viewId` 解析：** 清单 `workers.views[]` 出现缺失文件、超限、重复或路径不匹配时，归档检查阶段快速失败；贡献显式声明了 `viewId` 但找不到对应 Worker 产物时，在发布代次前拒绝激活；省略 `viewId` 则是合法的，并支持按贡献自身 `id` 隐式匹配（即 CLI 脚手架默认路径），无匹配产物时正常回退到静态 GenUI。
 - **在禁用 Worker 的挂载点声明 `viewId`：** 若插件在 `allowWorker: false` 挂载点（如 `agent.session.badge`）提供 `viewId` 或 `viewProps`，主进程会剥离 `viewProps`、渲染进程拒绝创建 Worker，同时保持静态投影正常展示。
 - **结构化行校验失败：** 主行或菜单项出现无效 `actionRef` 时由 `bindSurface` 拒绝或禁用未绑定控件；非法 `hint` GenUI 内容通过 `.catch(undefined)` 丢弃，不影响主行与菜单交互。
 - **Worker 故障或配额耗尽：** 单个 `contributionId` 的 Worker 异常或触达上限时，只终止该通道并回退到该贡献的静态降级文档，不影响同一插件下的兄弟贡献。
@@ -115,9 +115,10 @@ flowchart TD
 
 ## 兼容性与迁移
 
-- 已签名的 `workers.protocol = 1` 官方包继续通过归档校验、产出逐字节一致的 v1 能力摘要，并可在同一宿主上与 `protocol = 2` 包并存运行。
-- 仍返回 `summaryInline` 的旧快照继续通过 `GenUiRenderer`（`layout="inline"`）正常渲染。
-- `@cherrystudio/plugin-cli`（`init`）默认生成 `workers.protocol = 2` 清单，同时继续构建和校验 `protocol = 1` 包。
+- 不含 Worker 的旧版官方包（如使用 `summaryInline`、能力摘要中无 `workers` 键的 Git 1.2.3）继续通过校验并通过 `GenUiRenderer`（`layout="inline"`）正常渲染。
+- 已签名的 `workers.protocol = 1` 官方包（如 GitHub 1.1.4）继续通过归档校验、产出逐字节一致的 v1 能力摘要，并可在同一宿主上与 `protocol = 2` 包并存运行。
+- `workers.protocol = 2` 清单强制要求 `engines.sdk >= 1.2.0`（`hostSdkVersion = '1.2.0'`），因此 1.2.0 之前的旧版桌面宿主在发现阶段会直接跳过 protocol 2 发布并保持使用最新兼容的 `protocol = 1` 版本。
+- `@cherrystudio/plugin-cli`（`init`）默认生成 `workers.protocol = 2` 清单（`engines.sdk: "^1.2.0"`），同时继续构建和校验 `protocol = 1` 包。
 
 ## 影响
 
@@ -130,7 +131,7 @@ flowchart TD
 - AC2 — PR #31546（`feat/structured-overview-row`，产物 `pull/31546/artifacts/1`）：`SurfaceCommands.test.ts`、`SurfacePublication.test.ts`、`pluginSurfaces.contract.test.ts`、`PluginSurface.test.tsx`（37/37 渲染进程测试）与 `SurfaceSnapshotContractChecks`，验证 `summaryRow` 校验、主行与菜单动作隔离以及非法 `hint` 安全降级。
 - AC3 — PR #31546（`feat/structured-overview-row`，产物 `pull/31546/artifacts/1`）：`plugins/vcs/src/server/__tests__/refs.test.ts`（40/40）与 Chromium 2x 浅色/深色前后截图对比，确认 Git `Changes` 从 `13px / 2px stroke / 4px gap / 12px title` 收齐为 `13px / 1.5px stroke / 8px gap / 13px title`，同时旧版 `summaryInline` 测试全部通过。
 - AC4 — PR #31547（`feat/plugin-named-workers-format`，产物 `pull/31547/artifacts/1`）：`officialManifest.test.ts`、`officialArchive.test.ts`（锁定 v1 固定摘要 `9ae7ef89948e8a1330d9b8ab88746d3566a870356ced1f4006df539872f075b8`，并验证 v2 顺序无关排序摘要及 8 视图 / 512 KiB 上限）、`officialTrust.test.ts`、`schemas.test.ts`、`community.test.ts` 与 `packages/plugin-cli/tests/vite.test.ts`（46/46）。
-- AC5 — PR #31547（`feat/plugin-named-workers-format`，产物 `pull/31547/artifacts/1`）：`officialArchive.test.ts`、`officialTrust.test.ts` 与 `officialWorkerActivation.test.ts`，验证未声明、缺失、超限、重复（含大小写折叠）、路径不匹配与社区/未验签 Worker 归档均快速拒绝。
+- AC5 — PR #31547（`feat/plugin-named-workers-format`，产物 `pull/31547/artifacts/1`）：`officialArchive.test.ts`、`officialTrust.test.ts`、`officialWorkerActivation.test.ts` 与 `community.test.ts`，验证官方归档检查对未声明、缺失、超限、重复（含大小写折叠）及路径不匹配 Worker 条目的快速拒绝，同时明确社区归档静态检查（`inspectCommunityPackage`）与官方签名执行授权分属独立检查层。
 - AC6 — PR #31552（`feat/plugin-contribution-routing-policies`，产物 `pull/31552/artifacts/1`）：`SurfacePlacementPolicies.test.ts` 与 `PluginSurfaceContributions.test.tsx`，验证 `PLACEMENT_POLICIES` 形态拒绝、`agent.session.badge` 剥离 `viewProps` 且零 Worker 启动，以及 `allowWorker: true` 挂载点正常挂载命名 Worker。
 - AC7 — PR #31552（`feat/plugin-contribution-routing-policies`，产物 `pull/31552/artifacts/1`）：`SurfacePlacementPolicies.test.ts` 与 `PluginSurfaceContributions.test.tsx`，验证同一插件在 `agent.overview` 注册两个独立贡献时的绑定隔离、按需过滤、跨槽位拦截及单个 Worker 崩溃时兄弟贡献不受影响。
 - AC8 — PR #31552（`feat/plugin-contribution-routing-policies`，产物 `pull/31552/artifacts/1`）：`PluginSurfaceContributions.test.tsx`，验证 `settings.section` 通过 `surfaceModule` 挂载命名 Worker、在 props 刷新间保留 `mountId` 并在 3000ms 超时时回退到静态 GenUI。

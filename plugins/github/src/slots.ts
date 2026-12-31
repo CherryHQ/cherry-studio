@@ -1,5 +1,10 @@
 import manifest from '../plugin.json' with { type: 'json' }
 
+const reviewListView = manifest.extensions['com.cherryai.studio'].workers.views.find(
+  (view) => view.id === 'pr-review-list'
+)
+if (!reviewListView) throw new Error('Missing pr-review-list worker view in plugin.json')
+
 export const githubSlots = {
   setup: { titleKey: 'settings.status.title' },
   settings: { titleKey: 'plugin.title', descriptionKey: 'plugin.description' },
@@ -19,7 +24,7 @@ export const githubSlots = {
   },
   summary: {
     id: 'github-pr-summary',
-    viewId: manifest.extensions['com.cherryai.studio'].workers.views[0].id,
+    viewId: reviewListView.id,
     labelKey: 'details.pr.list_title'
   },
   badge: {

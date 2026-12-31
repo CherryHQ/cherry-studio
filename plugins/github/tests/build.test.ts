@@ -9,6 +9,8 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 
+import { hostSdkVersion } from '@cherrystudio/agent-plugin-format/extension'
+import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
 import {
   invokePluginRpc,
   isDefinedServerPlugin,
@@ -97,10 +99,17 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   expect(extensions['com.cherryai.studio'].contributes?.mcpServers).toBeUndefined()
   expect(registerSurfaces).toHaveBeenCalledOnce()
   const { declaration } = registerSurfaces.mock.calls[0][0]
+  expect(extensions['com.cherryai.studio'].$schema).toContain('/schema-v1.4.0/')
+  expect(extensions['com.cherryai.studio'].engines.sdk).toBe('^1.2.0')
+  expect(parseOfficialManifest(manifest, { sdk: hostSdkVersion, cherry: '2.2.12' }).version).toBe(version)
+  expect(() => parseOfficialManifest(manifest, { sdk: '1.1.0', cherry: '2.2.12' })).toThrow(/Incompatible engine/)
   expect(extensions['com.cherryai.studio'].workers.protocol).toBe(2)
+  const reviewView = extensions['com.cherryai.studio'].workers.views.find(
+    (view: { id: string }) => view.id === 'pr-review-list'
+  )
+  expect(reviewView).toBeDefined()
   expect(declaration.summary.id).toBe('github-pr-summary')
-  expect(declaration.summary.viewId).toBe(extensions['com.cherryai.studio'].workers.views[0].id)
-  expect(declaration.summary.viewId).toBe('pr-review-list')
+  expect(declaration.summary.viewId).toBe(reviewView.id)
   expect(declaration).toMatchObject({
     launchpad: [
       { id: 'pr-review', route: 'inbox', artwork: 'pr-review.svg' },
@@ -259,7 +268,9 @@ it('scopes the packaged review tool to one repository and credential per call wi
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
   const { workers } = manifest.extensions['com.cherryai.studio']
-  const entry = pathToFileURL(join(output, workers.views[0].entry))
+  const reviewView = workers.views.find((view: { id: string; entry: string }) => view.id === 'pr-review-list')
+  expect(reviewView).toBeDefined()
+  const entry = pathToFileURL(join(output, reviewView.entry))
   // Supply the two Web Worker endpoints to the unmodified production bundle.
   function mount(mountId: string) {
     const bridge = `

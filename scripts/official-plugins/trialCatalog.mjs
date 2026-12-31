@@ -91,7 +91,12 @@ if (mode === '--updates') {
     writeFileSync(entry, next)
     const page = join(build, 'com.cherryai.studio/apps/index.html')
     writeFileSync(page, readFileSync(page, 'utf8').replace('<head>', '<head><title>GitHub ' + version + '</title>'))
-    appendFileSync(join(build, extension.workers.summary.entry), '\nglobalThis.trialVersion = "' + version + '"\n')
+    const workerEntry =
+      extension.workers.protocol === 2
+        ? extension.workers.views.find((view) => view.id === 'pr-review-list')?.entry
+        : extension.workers.summary?.entry
+    assert.ok(workerEntry, 'Missing trial worker entry')
+    appendFileSync(join(build, workerEntry), '\nglobalThis.trialVersion = "' + version + '"\n')
     cli('cli', 'pack', build, join(folder, version))
     append(version, 'catalog-' + version)
   }

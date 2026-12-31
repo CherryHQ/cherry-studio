@@ -589,7 +589,7 @@ it('distinguishes installation, login and temporary failures without exposing CL
   await expect(status()).rejects.toThrow('GitHub CLI unavailable')
 })
 
-it('uses the manifest named Worker viewId while preserving the summary contribution ID', async () => {
+it('resolves the pr-review-list Worker view by name and fails loudly if absent', async () => {
   vi.resetModules()
   vi.doMock('../../../plugin.json', () => ({
     default: {
@@ -597,7 +597,10 @@ it('uses the manifest named Worker viewId while preserving the summary contribut
         'com.cherryai.studio': {
           workers: {
             protocol: 2,
-            views: [{ id: 'review-fixture', entry: './com.cherryai.studio/workers/review-fixture.mjs' }]
+            views: [
+              { id: 'secondary-view', entry: './com.cherryai.studio/workers/secondary-view.mjs' },
+              { id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' }
+            ]
           }
         }
       }
@@ -606,7 +609,26 @@ it('uses the manifest named Worker viewId while preserving the summary contribut
   try {
     const { githubSlots } = await import('../../slots')
     expect(githubSlots.summary.id).toBe('github-pr-summary')
-    expect(githubSlots.summary.viewId).toBe('review-fixture')
+    expect(githubSlots.summary.viewId).toBe('pr-review-list')
+  } finally {
+    vi.doUnmock('../../../plugin.json')
+    vi.resetModules()
+  }
+
+  vi.doMock('../../../plugin.json', () => ({
+    default: {
+      extensions: {
+        'com.cherryai.studio': {
+          workers: {
+            protocol: 2,
+            views: [{ id: 'secondary-view', entry: './com.cherryai.studio/workers/secondary-view.mjs' }]
+          }
+        }
+      }
+    }
+  }))
+  try {
+    await expect(import('../../slots')).rejects.toThrow('Missing pr-review-list worker view in plugin.json')
   } finally {
     vi.doUnmock('../../../plugin.json')
     vi.resetModules()

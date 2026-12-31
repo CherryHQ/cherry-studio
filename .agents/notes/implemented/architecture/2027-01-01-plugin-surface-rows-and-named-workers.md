@@ -59,7 +59,7 @@ The architecture separates three orthogonal concepts instead of folding them int
 flowchart TD
   Pkg[Verified package archive] --> Proto{workers.protocol?}
   Proto -->|1 legacy| AdaptV1[Map summary/header to named views + v1 digest]
-  Proto -->|2 named views| LoadV2[Validate views[] under workers/<viewId>.mjs + sorted v2 digest]
+  Proto -->|2 named views| LoadV2["Validate views[] under workers/<viewId>.mjs + sorted v2 digest"]
   AdaptV1 --> Reg[Server setup registers contributions]
   LoadV2 --> Reg
   Reg --> Pol{Host PLACEMENT_POLICIES check}
@@ -76,7 +76,7 @@ flowchart TD
   Worker -->|Invalid / timeout / crash / cap reached| Fallback
 ```
 
-- **Unknown or missing `viewId`:** Registration fails closed during archive inspection and activation before the generation is published.
+- **Manifest entries vs. contribution `viewId` resolution:** Missing, oversized, duplicate, or path-mismatched manifest `workers.views[]` entries fail closed during archive inspection. When a contribution declares an explicit `viewId`, an unresolved reference (or a `viewId` without a matching Worker bundle) fails closed before the generation is published. Omitting `viewId` on a contribution is valid and supports implicit matching by the contribution's own `id` (the default used by the CLI scaffold), falling back to static GenUI when no bundle matches.
 - **Disallowed placement for a Worker:** If a plugin attaches a `viewId` or `viewProps` to an `allowWorker: false` placement (e.g. `agent.session.badge`), the host strips `viewProps` in main and refuses Worker creation in renderer while serving the static projection.
 - **Structured row validation failure:** Invalid `actionRef` on the primary row or menu items is rejected by `bindSurface` / disables unbound controls; invalid `hint` GenUI content is dropped via `.catch(undefined)` while keeping primary and menu controls interactive.
 - **Worker fault or capacity exhaustion:** Retiring or crashing one `contributionId`'s Worker terminates only that Worker channel, preserves sibling contributions from the same plugin, and restores the validated static fallback for that contribution.
@@ -115,9 +115,10 @@ The shipped implementation delivers both decoupled tracks cleanly on top of the 
 
 ## Compatibility and migration
 
-- Signed `workers.protocol = 1` packages continue to pass archive verification, produce byte-identical v1 capability digests, and run side-by-side with `protocol = 2` packages on the same host.
-- Legacy `summaryInline` snapshots continue rendering via `GenUiRenderer` (`layout="inline"`).
-- `@cherrystudio/plugin-cli` (`init`) generates `workers.protocol = 2` manifests by default while continuing to build and validate `protocol = 1` packages.
+- Worker-free legacy packages (such as Git 1.2.3 using `summaryInline`, with no `workers` entry in their capability digest) continue to validate and render via `GenUiRenderer` (`layout="inline"`).
+- Signed `workers.protocol = 1` packages (such as GitHub 1.1.4) continue to pass archive verification, produce byte-identical v1 capability digests, and run side-by-side with `protocol = 2` packages on the same host.
+- `workers.protocol = 2` manifests require `engines.sdk >= 1.2.0` (`hostSdkVersion = '1.2.0'`), so pre-1.2.0 desktop hosts skip protocol-2 releases cleanly during discovery and remain on their latest compatible `protocol = 1` release.
+- `@cherrystudio/plugin-cli` (`init`) generates `workers.protocol = 2` manifests (`engines.sdk: "^1.2.0"`) by default while continuing to build and validate `protocol = 1` packages.
 
 ## Consequences
 
@@ -130,7 +131,7 @@ The shipped implementation delivers both decoupled tracks cleanly on top of the 
 - AC2 — PR #31546 (`feat/structured-overview-row`, artifact `pull/31546/artifacts/1`): `SurfaceCommands.test.ts`, `SurfacePublication.test.ts`, `pluginSurfaces.contract.test.ts`, `PluginSurface.test.tsx` (37/37 renderer tests), and `SurfaceSnapshotContractChecks` confirming `summaryRow` validation, independent primary/menu actions, and invalid `hint` degradation.
 - AC3 — PR #31546 (`feat/structured-overview-row`, artifact `pull/31546/artifacts/1`): `plugins/vcs/src/server/__tests__/refs.test.ts` (40/40) and Chromium 2x light/dark before/after captures confirming Git `Changes` moves from `13px / 2px stroke / 4px gap / 12px title` to `13px / 1.5px stroke / 8px gap / 13px title`, while legacy `summaryInline` tests stay green.
 - AC4 — PR #31547 (`feat/plugin-named-workers-format`, artifact `pull/31547/artifacts/1`): `officialManifest.test.ts`, `officialArchive.test.ts` (preserving golden v1 digest `9ae7ef89948e8a1330d9b8ab88746d3566a870356ced1f4006df539872f075b8` and verifying order-independent v2 sorted `id` digests and 8-view / 512 KiB caps), `officialTrust.test.ts`, `schemas.test.ts`, `community.test.ts`, and `packages/plugin-cli/tests/vite.test.ts` (46/46).
-- AC5 — PR #31547 (`feat/plugin-named-workers-format`, artifact `pull/31547/artifacts/1`): `officialArchive.test.ts`, `officialTrust.test.ts`, and `officialWorkerActivation.test.ts` verifying fail-closed rejection of undeclared, missing, oversized, duplicate (exact and case-folded), mismatched `entry`, and community/unsigned Worker archives.
+- AC5 — PR #31547 (`feat/plugin-named-workers-format`, artifact `pull/31547/artifacts/1`): `officialArchive.test.ts`, `officialTrust.test.ts`, `officialWorkerActivation.test.ts`, and `community.test.ts` verifying fail-closed official archive rejection of undeclared, missing, oversized, duplicate (exact and case-folded), and path-mismatched Worker entries, while keeping community archive static inspection (`inspectCommunityPackage`) separate from official signature authorization to execute Workers.
 - AC6 — PR #31552 (`feat/plugin-contribution-routing-policies`, artifact `pull/31552/artifacts/1`): `SurfacePlacementPolicies.test.ts` and `PluginSurfaceContributions.test.tsx` verifying `PLACEMENT_POLICIES` kind rejection, `agent.session.badge` `viewProps` stripping and zero Worker spawns, and named Worker mounting on `allowWorker: true` placements.
 - AC7 — PR #31552 (`feat/plugin-contribution-routing-policies`, artifact `pull/31552/artifacts/1`): `SurfacePlacementPolicies.test.ts` and `PluginSurfaceContributions.test.tsx` verifying two independent `agent.overview` contributions from one plugin with isolated bindings, demand filtering, cross-slot rejection, and sibling preservation when one Worker crashes.
 - AC8 — PR #31552 (`feat/plugin-contribution-routing-policies`, artifact `pull/31552/artifacts/1`): `PluginSurfaceContributions.test.tsx` verifying `settings.section` mounts a named Worker via `surfaceModule`, preserves `mountId` across prop refreshes, and falls back cleanly to static GenUI on 3000ms timeout.
