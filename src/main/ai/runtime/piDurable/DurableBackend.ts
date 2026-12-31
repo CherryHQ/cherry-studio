@@ -38,6 +38,7 @@ import { Sequencer } from '@shared/utils/async'
 import { createLocalError } from '@shared/utils/localError'
 import { getRawModelId } from '@shared/utils/model'
 
+import { globalCompactionPercent } from '../taskCompaction'
 import { type AgentRuntimeConnectInput, type AgentRuntimeEvent, unavailableNativeContext } from '../types'
 import { createDurableCodemodeTasksExtension, prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
@@ -178,16 +179,20 @@ export class DurableBackend {
         backendId: runtimeId(durableStoreId),
         openStorage: async () => root.storage,
         harness: {
-          settings: {
-            /**
-             * @quirk pi-durable-separate-crash-recovery: Set retry.enabled=false with patched retry.resumeInterrupted=true
-             * @why Upstream @earendil-works/pi-durable couples crash recovery to provider retry; disabling provider retries for Cherry gateway also broke unclean-exit resume
-             * @revisit When @earendil-works/pi-durable natively separates host-exit recovery from upstream model retries
-             */
-            retry: {
-              enabled: false,
-              resumeInterrupted: true,
-              transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+          settings: () => {
+            const thresholdPercent = globalCompactionPercent()
+            return {
+              /**
+               * @quirk pi-durable-separate-crash-recovery: Set retry.enabled=false with patched retry.resumeInterrupted=true
+               * @why Upstream @earendil-works/pi-durable couples crash recovery to provider retry; disabling provider retries for Cherry gateway also broke unclean-exit resume
+               * @revisit When @earendil-works/pi-durable natively separates host-exit recovery from upstream model retries
+               */
+              retry: {
+                enabled: false,
+                resumeInterrupted: true,
+                transportRetry: (message, state) => planModelTransportRetry(owner.transportFailures.get(message), state)
+              },
+              ...(thresholdPercent === undefined ? {} : { compaction: { thresholdPercent } })
             }
           },
           telemetry: createPiTelemetry({
