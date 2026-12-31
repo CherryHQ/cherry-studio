@@ -1,4 +1,5 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
@@ -1241,6 +1242,117 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       await forwardOnCompletion
     } finally {
       provider.dispose()
+      vi.useRealTimers()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
+
+  it('uses per-server configured timeout for RemoteMcpSkillsProvider probes instead of a 2s cap and warns on probe failure (#31500)', async () => {
+    vi.useFakeTimers()
+    mockMainLoggerService.warn.mockClear()
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { RemoteMcpSkillsProvider } = await import('../providers/RemoteMcpSkillsProvider')
+
+    let serverTimeoutSec = 10
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockReturnValue(makeAgent({ id: 'agent-slow-skill', mcps: ['ext-slow-skill'] }))
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
+      if (entry === 'ext-slow-skill') {
+        return {
+          id: 'ext-slow-skill',
+          name: 'Reports Server',
+          isActive: true,
+          timeout: serverTimeoutSec,
+          type: 'streamableHttp',
+          baseUrl: 'http://127.0.0.1:9993/mcp'
+        } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>
+      }
+      return undefined
+    })
+
+    let delayMs = 2_250
+    let resultSkills: Array<{ serverId: string; uri: string }> = [
+      { serverId: 'ext-slow-skill', uri: 'skill://reports/SKILL.md' }
+    ]
+    const listSkills = vi.fn((_serverId: string, signal?: AbortSignal) => {
+      return new Promise<Array<{ serverId: string; uri: string }>>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort)
+          resolve(resultSkills)
+        }, delayMs)
+        const onAbort = () => {
+          clearTimeout(timer)
+          reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
+        }
+        if (signal?.aborted) {
+          onAbort()
+          return
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listSkills,
+      onToolsCacheUpdated: () => ({ dispose: () => {} })
+    })
+
+    const evalCtx = { sessionId: 's-slow-skill', agentId: 'agent-slow-skill', headless: false, disabledTools: [] }
+    const slowOkProvider = new RemoteMcpSkillsProvider({ sessionId: 's-slow-skill', agentId: 'agent-slow-skill' })
+    const shortTimeoutProvider = new RemoteMcpSkillsProvider({
+      sessionId: 's-short-timeout',
+      agentId: 'agent-slow-skill'
+    })
+    const emptyProvider = new RemoteMcpSkillsProvider({ sessionId: 's-empty-skill', agentId: 'agent-slow-skill' })
+
+    try {
+      // 1. Server timeout=10s, catalog takes 2.25s -> must NOT abort at 2s; exposes all 3 skill tools.
+      const listPromise = slowOkProvider.listTools(evalCtx)
+      await vi.advanceTimersByTimeAsync(2_250)
+      const tools = await listPromise
+      expect(tools.map((t) => t.rawToolName).sort()).toEqual([
+        'list_mcp_skills',
+        'load_mcp_skill',
+        'read_mcp_skill_file'
+      ])
+
+      // 2. Server timeout=1s, catalog takes 2.25s -> aborts at 1s, logs warn, stays uncached, and succeeds on retry.
+      serverTimeoutSec = 1
+      const timedOutPromise = shortTimeoutProvider.listTools(evalCtx)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await timedOutPromise).toEqual([])
+      expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+        'Remote MCP skill probe failed',
+        expect.objectContaining({
+          serverId: 'ext-slow-skill',
+          timeoutMs: 1_000,
+          aborted: true
+        })
+      )
+
+      delayMs = 100
+      const retryPromise = shortTimeoutProvider.listTools(evalCtx)
+      await vi.advanceTimersByTimeAsync(100)
+      expect((await retryPromise).map((t) => t.rawToolName).sort()).toEqual([
+        'list_mcp_skills',
+        'load_mcp_skill',
+        'read_mcp_skill_file'
+      ])
+
+      // 3. Genuine empty catalog stays cached (no repeated probes).
+      const callsBeforeEmpty = listSkills.mock.calls.length
+      resultSkills = []
+      const emptyFirst = emptyProvider.listTools(evalCtx)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await emptyFirst).toEqual([])
+      expect(await emptyProvider.listTools(evalCtx)).toEqual([])
+      expect(listSkills.mock.calls.length - callsBeforeEmpty).toBe(1)
+    } finally {
+      await slowOkProvider.dispose()
+      await shortTimeoutProvider.dispose()
+      await emptyProvider.dispose()
       vi.useRealTimers()
       getAgentSpy.mockRestore()
       findServerSpy.mockRestore()

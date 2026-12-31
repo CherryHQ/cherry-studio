@@ -5,6 +5,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { createMcpSkillsFixture } from '@test-helpers/mcpSkills'
 import { callKeyOf, createPiTestGate } from '@test-helpers/piTestSupport'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -373,10 +374,19 @@ describe('remote skills MCP tools', () => {
   })
 
   it('reports a failed catalog separately from an empty successful catalog', async () => {
+    mockMainLoggerService.warn.mockClear()
     fixture.repeatCursor(true)
     expect(payload(await client.callTool({ name: 'list_mcp_skills', arguments: {} }))).toMatchObject([
       { serverId, skills: [], error: expect.stringContaining('Repeated') }
     ])
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      'Failed to list remote MCP skills for server',
+      expect.objectContaining({
+        agentId,
+        serverId,
+        elapsedMs: expect.any(Number)
+      })
+    )
     fixture.repeatCursor(false)
     fixture.advertise(false)
     await runtime.stopServer(serverId)
