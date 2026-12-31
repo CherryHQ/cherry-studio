@@ -131,6 +131,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
 
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
+    assertDeletable: vi.fn(),
     deleteAgentStateTx: mocks.deleteAgent,
     notifyDeleted: vi.fn(),
     getLifecycleState: () => 'trashed',

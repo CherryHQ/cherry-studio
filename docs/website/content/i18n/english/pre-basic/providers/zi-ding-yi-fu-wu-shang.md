@@ -167,6 +167,17 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.oaklm.com/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `glm-5.3`. See [all models and prices](https://oaklm.com/models).
 
+## Using Hubris as a Custom AI Service Provider
+
+[Hubris](https://hubris.pro/) is a third-party gateway, billed in Russian rubles, that serves models from several makers through an OpenAI-compatible API.
+
+1.  **Get an API Key:** Sign in at [Hubris](https://hubris.pro/), add credit, and create a key on the [keys page](https://hubris.pro/keys). The key is shown only once.
+2.  **Add Hubris in Cherry Studio:**
+    *   **Provider Name:** `Hubris`
+    *   **API Key:** Paste your Hubris API key.
+    *   **Endpoint settings → OpenAI:** `https://api.hubris.pro/v1`
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `openai/gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`, or `deepseek/deepseek-v4.1-flash`. IDs always include the vendor prefix. See [all models and prices](https://hubris.pro/models) and the [setup guide with screenshots](https://hubris.pro/docs/integrations/cherry-studio) (both in Russian).
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.

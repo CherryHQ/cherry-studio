@@ -1613,6 +1613,23 @@ export class AgentService {
     return row !== undefined
   }
 
+  /**
+   * Refuse to archive or delete an active Agent whose built-in role is not deletable. An archived
+   * one passes, or a Cherry Doctor that is already in the archive could never expire.
+   */
+  assertDeletable(id: string): void {
+    const role = getBuiltinRole(this.findAgentRow(id)?.configuration)
+    if (
+      role === undefined ||
+      role === null ||
+      role === BUILTIN_AGENT_ROLE.ASSISTANT ||
+      role === BUILTIN_AGENT_ROLE.SUPPORT
+    ) {
+      return
+    }
+    throw DataApiErrorFactory.invalidOperation('delete agent', `Built-in role ${String(role)} cannot be deleted`)
+  }
+
   getLifecycleState(id: string): AgentLifecycleState {
     const row = this.findAgentRow(id, { includeDeleted: true })
     if (!row) return 'missing'

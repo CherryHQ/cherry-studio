@@ -334,6 +334,9 @@ it('renders host session changes summary, lets a plugin replace the slot with fa
     const hostButton = screen.getByTestId('agent-session-changes-summary')
     expect(hostButton).toHaveTextContent('+10')
     expect(hostButton).toHaveTextContent('−3')
+    expect(hostButton).toHaveClass('min-h-7', 'gap-2')
+    expect(hostButton.querySelector('[data-slot="item-media"]')).toHaveAttribute('data-variant', 'icon-compact')
+    expect(hostButton.querySelector('svg')).toHaveClass('lucide-custom', 'text-muted-foreground')
     fireEvent.click(hostButton)
     expect(openChanges).toHaveBeenCalledTimes(1)
 

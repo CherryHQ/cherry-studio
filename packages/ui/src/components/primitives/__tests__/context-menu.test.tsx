@@ -290,6 +290,35 @@ describe('ContextMenu primitive', () => {
       expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass('z-[80]')
       expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass('z-[80]')
     })
+
+    it('disables pointer events while closed so exit animations cannot intercept clicks (#31509)', () => {
+      render(
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <button type="button">Trigger</button>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Delete</ContextMenuItem>
+            <ContextMenuSub open>
+              <ContextMenuSubTrigger>More</ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuItem>Sub item</ContextMenuItem>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+          </ContextMenuContent>
+        </ContextMenu>
+      )
+
+      openMenu(screen.getByText('Trigger'))
+
+      // Regression contract for #31509: closed-state pointer hit suppression during the fade-out animation.
+      expect(screen.getByText('Delete').closest('[data-slot="context-menu-content"]')).toHaveClass(
+        'data-[state=closed]:pointer-events-none'
+      )
+      expect(screen.getByText('Sub item').closest('[data-slot="context-menu-sub-content"]')).toHaveClass(
+        'data-[state=closed]:pointer-events-none'
+      )
+    })
   })
 
   describe('item shortcuts', () => {
