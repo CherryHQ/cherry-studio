@@ -103,6 +103,16 @@ existing sticky-binding detachment policy.
 A built-in role has at most one active Agent. Only an explicit restore or adding
 Cherry Assistant back makes a deleted one active again.
 
+Users can archive and permanently delete Cherry Assistant and Cherry Support like any other
+Agent. `ai.agent.delete` and `ai.agent.delete_permanently` read the stored `builtin_role` in the
+main process (`AgentService.assertDeletable`) and refuse Cherry Doctor or a role this version does
+not know for an active Agent before they stop any work; purging one that is already archived stays
+allowed so that it can expire. Because Cherry Doctor is excluded from Agents lists and unknown
+roles are dropped from renderer schemas, every Agent shown in the UI offers both archive and
+permanent delete. `isProtectedBuiltinAgentRole` is unchanged and still controls default models,
+self-configuration, and collaboration. Only Cherry Assistant can be added back, so the
+confirmation for Cherry Support says that the marketplace does not offer it.
+
 The feedback, Assistant, and Skill session commands choose an existing Agent and create
 the session in one write transaction. Feedback prefers an active Cherry Support and
 otherwise uses Cherry Assistant; the other two need Cherry Assistant. Without the Agent
@@ -117,7 +127,7 @@ outcome:
    the Sessions archived with it. If that restore fails, the archive stays as it was and no
    replacement is created.
 3. `created`: a new one is created from the packaged defaults. `createSession: true` adds an
-   empty Session for callers that do not start one themselves.
+   empty Session for callers that do not start one themselves, such as the marketplace.
 
 Every restore of a built-in Agent checks for an active Agent with the same role, before
 unpacking any archived workspace and again in the write transaction. The refusal is
