@@ -1,10 +1,16 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { ResourceCatalogView } from '@renderer/components/resourceCatalog/catalog'
+import { ResourceCatalogSettingsView } from '@renderer/components/resourceCatalog/catalog'
 import type { ResourceType } from '@renderer/types/resourceCatalog'
-import { cn } from '@renderer/utils/style'
 
 export type ConversationResourceKind = Extract<ResourceType, 'agent' | 'assistant' | 'skill'>
+
+const CONVERSATION_RESOURCE_TITLE_KEYS = {
+  agent: 'agent.manage.title',
+  assistant: 'assistants.presets.manage.title',
+  skill: 'settings.skills.title'
+} as const satisfies Record<ConversationResourceKind, string>
 
 type ConversationResourceViewProps = {
   className?: string
@@ -22,9 +28,11 @@ export function ConversationResourceView({
   onOpenAssistantChat,
   toolbarLeading
 }: ConversationResourceViewProps) {
+  const { t } = useTranslation()
   return (
-    <ResourceCatalogView
-      className={cn('bg-transparent', kind !== 'skill' && '[--resource-card-background:transparent]', className)}
+    <ResourceCatalogSettingsView
+      className={className}
+      title={t(CONVERSATION_RESOURCE_TITLE_KEYS[kind])}
       onOpenAgentChat={onOpenAgentChat}
       onOpenAssistantChat={onOpenAssistantChat}
       resourceType={kind}

@@ -150,7 +150,7 @@ function ExtensionsShell() {
         data-ui="extensions.content"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]">
         {activeEntry && isResourceOverview && (
-          <div className="flex shrink-0 justify-center px-4 pt-4">
+          <div className="-mb-2 flex shrink-0 justify-center px-4 pt-2">
             <SegmentedControl<ResourceView>
               aria-label={t(activeEntry.label)}
               value={activeView}

@@ -100,7 +100,7 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
-  const isAgentSettings = isSettings && r.type === 'agent'
+  const showEdit = isSettings && r.type !== 'skill'
   const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(r.description ?? '')
   const ownershipContext = extensionsCtx
     ? {
@@ -118,6 +118,13 @@ export function ResourceCard({
   const rawSkillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
   const skillVersion = rawSkillVersion && rawSkillVersion !== '0.0.0' ? rawSkillVersion : undefined
   const ContentRow = isSettings ? SettingRow : 'div'
+  const groupBadge = visibleGroup && (
+    <Badge
+      variant="secondary"
+      className="max-w-24 shrink-0 truncate border-0 bg-secondary px-1.5 py-px text-xs text-muted-foreground">
+      {visibleGroup}
+    </Badge>
+  )
 
   return (
     <div
@@ -125,7 +132,7 @@ export function ResourceCard({
         'group relative cursor-pointer',
         isSettings
           ? 'rounded-md bg-transparent'
-          : 'rounded-lg border border-border-subtle bg-[var(--resource-card-background,var(--card))] transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring'
+          : 'rounded-lg border border-border-subtle bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring'
       )}
       style={
         r.type === 'skill' && !isSkillSettings
@@ -145,7 +152,7 @@ export function ResourceCard({
             <div
               className={cn(
                 'flex shrink-0 items-center justify-center rounded-lg text-base',
-                isAgentSettings ? 'size-8' : 'size-10',
+                showEdit ? 'size-8' : 'size-10',
                 showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
               )}>
               {showTypeIcon ? (
@@ -154,7 +161,7 @@ export function ResourceCard({
                 <AssistantAvatarImage
                   src={r.avatarSrc}
                   alt={r.name}
-                  className={cn('rounded-lg object-cover', isAgentSettings ? 'size-8' : 'size-10')}
+                  className={cn('rounded-lg object-cover', showEdit ? 'size-8' : 'size-10')}
                   fallback={r.avatar}
                 />
               )}
@@ -163,6 +170,7 @@ export function ResourceCard({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <h4 className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">{r.name}</h4>
+              {isSettings && groupBadge}
               {skillVersion && (
                 <Badge
                   variant="secondary"
@@ -196,17 +204,9 @@ export function ResourceCard({
                 </p>
               </Tooltip>
             )}
-            {visibleGroup && (
-              <div className="mt-1.5 flex min-w-0 items-center gap-1">
-                <Badge
-                  variant="secondary"
-                  className="max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs text-muted-foreground">
-                  {visibleGroup}
-                </Badge>
-              </div>
-            )}
+            {!isSettings && groupBadge && <div className="mt-1.5 flex min-w-0 items-center gap-1">{groupBadge}</div>}
           </div>
-          {isAgentSettings && (
+          {showEdit && (
             <span
               aria-hidden
               className="inline-flex h-8 shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground group-hover:text-foreground">

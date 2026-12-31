@@ -95,7 +95,7 @@ interface Props {
   title?: ReactNode
   headerActions?: ReactNode
   addActions?: ReactNode
-  toolbarFooter?: ReactNode
+  toolbarTabs?: ReactNode
   splitSecondarySection?: {
     title: string
     predicate: (resource: ResourceItem) => boolean
@@ -142,21 +142,24 @@ interface AssistantAddActionsProps {
   onImport: () => void
   onExportAssistants: () => void
   onOpenLibrary?: () => void
+  isSettings: boolean
 }
 
 /**
  * Assistant creation actions are intentionally flat so each entry point stays visible in the toolbar.
  */
-function AssistantAddActions({ onNew, onImport, onExportAssistants, onOpenLibrary }: AssistantAddActionsProps) {
+function AssistantAddActions({
+  onNew,
+  onImport,
+  onExportAssistants,
+  onOpenLibrary,
+  isSettings
+}: AssistantAddActionsProps) {
   const { t } = useTranslation()
-  const buttonClassName = 'h-7 shrink-0'
+  const buttonClassName = cn('shrink-0', isSettings ? 'h-8' : 'h-7')
 
   return (
     <>
-      <Button variant="default" size="sm" onClick={onNew} className={buttonClassName}>
-        <Plus size={12} className="lucide-custom" />
-        <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
-      </Button>
       {onOpenLibrary ? (
         <Button variant="outline" size="sm" onClick={onOpenLibrary} className={buttonClassName}>
           <Library size={12} />
@@ -170,6 +173,10 @@ function AssistantAddActions({ onNew, onImport, onExportAssistants, onOpenLibrar
       <Button variant="outline" size="sm" onClick={onExportAssistants} className={buttonClassName}>
         <Download size={12} />
         <span>{t('assistants.presets.export.action')}</span>
+      </Button>
+      <Button variant="default" size="sm" onClick={onNew} className={buttonClassName}>
+        <Plus size={12} className="lucide-custom" />
+        <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META.assistant.labelKey) })}</span>
       </Button>
     </>
   )
@@ -257,7 +264,7 @@ export const ResourceGrid: FC<Props> = ({
   title,
   headerActions,
   addActions: customAddActions,
-  toolbarFooter,
+  toolbarTabs,
   splitSecondarySection
 }) => {
   const { t } = useTranslation()
@@ -383,6 +390,7 @@ export const ResourceGrid: FC<Props> = ({
         onImport={onImportAssistant}
         onExportAssistants={onExportAssistants}
         onOpenLibrary={onOpenAssistantLibrary}
+        isSettings={isSettings}
       />
     ) : activeResourceType === 'skill' ? (
       <SkillAddActions
@@ -430,57 +438,45 @@ export const ResourceGrid: FC<Props> = ({
           isSettings ? 'mx-auto w-full max-w-5xl' : 'border-b border-border-subtle'
         )}>
         {isSettings ? (
-          <>
-            <SettingsPageHeader
-              title={title}
-              className={toolbarFooter ? 'mb-3' : 'mb-0'}
-              actionLayout="toolbar"
-              action={
-                <>
-                  {headerActions}
-                  {toolbarLeading}
-                  {settingsSearchInput}
-                  {resolvedAddActions}
-                </>
-              }
-            />
-            <div className="flex min-w-0 flex-col px-4">
-              {toolbarFooter}
-              <SettingDivider className={cn(settingsFlatDividerClassName, Boolean(toolbarFooter) && 'mt-0')} />
-            </div>
-          </>
+          <SettingsPageHeader
+            title={title}
+            leading={toolbarLeading}
+            tabs={toolbarTabs}
+            className="mb-0"
+            actionLayout="toolbar"
+            action={
+              <>
+                {headerActions}
+                {settingsSearchInput}
+                {resolvedAddActions}
+              </>
+            }
+          />
         ) : (
-          <>
-            <div className="flex h-12 shrink-0 items-center gap-2 px-5">
-              {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
-              {searchInput}
+          <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+            {toolbarLeading && <div className="flex shrink-0 items-center">{toolbarLeading}</div>}
+            {searchInput}
 
-              <div className="flex-1" />
+            <div className="flex-1" />
 
-              <div className="flex shrink-0 items-center gap-2">{resolvedAddActions}</div>
-            </div>
-            {toolbarFooter ? (
-              <div className="mt-3 flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle">
-                {toolbarFooter}
-              </div>
-            ) : null}
-          </>
+            <div className="flex shrink-0 items-center gap-2">{resolvedAddActions}</div>
+          </div>
         )}
         {showGroupToolbar && (
           <div
             className={cn(
               'flex items-center overflow-x-auto pt-1 pb-2 [&::-webkit-scrollbar]:h-0',
-              !isSettings && toolbarLeading ? 'px-5' : 'px-2'
+              isSettings ? 'px-4' : toolbarLeading ? 'px-5' : 'px-2'
             )}>
             <div
-              className={
-                toolbarLeading
-                  ? 'flex size-[30px] shrink-0 items-center justify-center'
-                  : 'flex size-3 shrink-0 items-center'
-              }>
+              className={cn(
+                'flex shrink-0 items-center',
+                toolbarLeading ? 'w-[30px] justify-center' : 'size-3',
+                !isSettings && Boolean(toolbarLeading) && 'h-[30px]'
+              )}>
               <Tag size={14} className="text-foreground-tertiary" />
             </div>
-            <div className="ml-2 flex shrink-0 items-center gap-1.5">
+            <div className={cn('flex shrink-0 items-center gap-1.5', isSettings && toolbarLeading ? 'ms-1.5' : 'ms-2')}>
               {visibleGroups.map((group) => (
                 <ContextMenu key={group.id}>
                   <ContextMenuTrigger asChild>
@@ -528,6 +524,11 @@ export const ResourceGrid: FC<Props> = ({
                 <Plus size={11} /> {t('library.toolbar.group_button')}
               </Button>
             </div>
+          </div>
+        )}
+        {isSettings && (
+          <div className="px-4">
+            <SettingDivider className={cn(settingsFlatDividerClassName, showGroupToolbar && 'mt-0')} />
           </div>
         )}
         <CreateGroupDialog
@@ -686,17 +687,14 @@ function ResourceGridLoadingState({
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
-          className={cn(
-            !isSettingsList &&
-              'rounded-lg border border-border-subtle bg-[var(--resource-card-background,var(--card))] p-3.5'
-          )}
+          className={cn(!isSettingsList && 'rounded-lg border border-border-subtle bg-card p-3.5')}
           style={
             resourceType === 'skill' && !isSettingsList
               ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
               : undefined
           }>
           <div className={cn('flex items-center gap-3', isSettingsList && 'py-1')}>
-            {(!isSettingsList || resourceType === 'agent') && (
+            {(!isSettingsList || resourceType !== 'skill') && (
               <Skeleton className={cn('shrink-0 rounded-lg', isSettingsList ? 'size-8' : 'size-10')} />
             )}
             <div className="min-w-0 flex-1 space-y-2">
