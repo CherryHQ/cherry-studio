@@ -62,6 +62,7 @@ const { KnowledgeIndexStore } = await import('../indexStore/KnowledgeIndexStore'
 const { BetterSqlite3Driver, openBetterSqlite3IndexDriver } = await import('../indexStore/BetterSqlite3Driver')
 const schemaModule = await import('../indexStore/schema')
 const indexMetaModule = await import('../indexStore/indexMeta')
+const { betterSqlite3VectorIndex } = await import('../indexStore/BetterSqlite3VectorIndex')
 const { KNOWLEDGE_INDEX_SCHEMA_VERSION } = schemaModule
 
 // Every service that opens a store caches a real better-sqlite3 handle. Track them so
@@ -545,5 +546,72 @@ describe('KnowledgeVectorStoreService', () => {
 
     expect(() => service.getIndexStore(deletedBase)).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     expect(closeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  // PR #31422 review F1/F5 (GWT-1): the health scan's duplicate inspection must never take
+  // the writable initialization path — no schema reset, no file creation — while unexpected
+  // failures stay loud (GWT-5 store side).
+  describe('listDuplicateContentGroupsReadOnly', () => {
+    const put = (
+      store: InstanceType<typeof KnowledgeIndexStore>,
+      materialId: string,
+      relativePath: string,
+      text: string
+    ) =>
+      store.rebuildMaterial(materialId, {
+        material: { relativePath },
+        content: { text },
+        units: [{ unitType: 'chunk', unitIndex: 0, charStart: 0, charEnd: text.length }],
+        usesEmbeddings: false,
+        embeddings: []
+      })
+
+    it('returns undefined when the base has no index file', () => {
+      const service = createTrackedService()
+
+      expect(service.listDuplicateContentGroupsReadOnly(createBase('kb-none'))).toBeUndefined()
+    })
+
+    it('never resets or recreates an old-schema index and reports no groups', () => {
+      const base = createBase('kb-old')
+      const driver = openBetterSqlite3IndexDriver(getPathSyncMock(base.id))
+      schemaModule.createKnowledgeIndexSchema(driver)
+      const store = new KnowledgeIndexStore(driver, betterSqlite3VectorIndex)
+      indexMetaModule.ensureIndexMeta(driver, { baseId: base.id })
+      put(store, 'm1', 'a.md', 'same body')
+      put(store, 'm2', 'b.md', 'same body')
+      expect(store.listDuplicateContentGroups()).toHaveLength(1)
+      // Stamp a legacy version the way an older app build's file arrives: the writable
+      // open path would DROP every table here — this method must not.
+      driver.execute('UPDATE meta SET schema_version = 1')
+      expect(indexMetaModule.readIndexSchemaVersion(driver)).toBe(1)
+      store.close()
+
+      const groups = createTrackedService().listDuplicateContentGroupsReadOnly(base)
+
+      expect(groups).toEqual([])
+      const after = withRawDriver(base, (d) => ({
+        version: indexMetaModule.readIndexSchemaVersion(d),
+        materials: d.execute('SELECT material_id FROM material').rows.length
+      }))
+      expect(after).toEqual({ version: 1, materials: 2 })
+    })
+
+    it('propagates an unexpected open failure instead of reporting empty', () => {
+      const base = createBase('kb-corrupt')
+      writeFileSync(getPathSyncMock(base.id), 'not a sqlite database')
+
+      expect(() => createTrackedService().listDuplicateContentGroupsReadOnly(base)).toThrow()
+    })
+
+    it('reuses an already-open cached store', () => {
+      const service = createTrackedService()
+      const base = createBase()
+      const store = service.getIndexStore(base)
+      put(store, 'm1', 'a.md', 'same body')
+      put(store, 'm2', 'b.md', 'same body')
+
+      expect(service.listDuplicateContentGroupsReadOnly(base)).toHaveLength(1)
+    })
   })
 })

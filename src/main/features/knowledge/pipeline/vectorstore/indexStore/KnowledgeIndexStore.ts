@@ -46,6 +46,38 @@ const DELETE_YIELD_BUDGET_MS = 50
  * here; the knowledge_item-level filter (existence / lifecycle status) lives in
  * the caller (it reads the global app DB, not this per-base index).
  */
+/** One stored duplicate-content group: materials sharing a `current_content_hash`. */
+export interface KnowledgeDuplicateGroup {
+  contentHash: string
+  materials: KnowledgeMaterialRef[]
+}
+
+/**
+ * Shared duplicate-content query — single source for the SQL, used by the store method
+ * and by the health scan's read-only inspection path (KnowledgeVectorStoreService
+ * .listDuplicateContentGroupsReadOnly), which calls it on a raw read-only driver.
+ */
+export function queryDuplicateContentGroups(executor: SqliteExecutor): KnowledgeDuplicateGroup[] {
+  const result = executor.execute(
+    `SELECT m.current_content_hash AS hash, m.material_id AS material_id, m.relative_path AS relative_path
+       FROM material m
+       WHERE m.current_content_hash IS NOT NULL
+         AND m.current_content_hash IN (
+               SELECT current_content_hash FROM material
+                WHERE current_content_hash IS NOT NULL
+                GROUP BY current_content_hash HAVING COUNT(*) > 1)
+       ORDER BY m.material_id`
+  )
+  const groups = new Map<string, KnowledgeMaterialRef[]>()
+  for (const row of result.rows) {
+    const hash = row.hash as string
+    const list = groups.get(hash) ?? []
+    list.push({ materialId: row.material_id as string, relativePath: row.relative_path as string })
+    groups.set(hash, list)
+  }
+  return [...groups.entries()].map(([contentHash, materials]) => ({ contentHash, materials }))
+}
+
 export class KnowledgeIndexStore {
   constructor(
     private readonly driver: SqliteDriver,
@@ -411,25 +443,8 @@ export class KnowledgeIndexStore {
    * SELECT, never a re-hash — and is base-scoped by construction (every base
    * owns its index DB). The health scan's duplicate arm.
    */
-  listDuplicateContentGroups(): Array<{ contentHash: string; materials: KnowledgeMaterialRef[] }> {
-    const result = this.driver.execute(
-      `SELECT m.current_content_hash AS hash, m.material_id AS material_id, m.relative_path AS relative_path
-         FROM material m
-         WHERE m.current_content_hash IS NOT NULL
-           AND m.current_content_hash IN (
-                 SELECT current_content_hash FROM material
-                  WHERE current_content_hash IS NOT NULL
-                  GROUP BY current_content_hash HAVING COUNT(*) > 1)
-         ORDER BY m.material_id`
-    )
-    const groups = new Map<string, KnowledgeMaterialRef[]>()
-    for (const row of result.rows) {
-      const hash = row.hash as string
-      const list = groups.get(hash) ?? []
-      list.push({ materialId: row.material_id as string, relativePath: row.relative_path as string })
-      groups.set(hash, list)
-    }
-    return [...groups.entries()].map(([contentHash, materials]) => ({ contentHash, materials }))
+  listDuplicateContentGroups(): KnowledgeDuplicateGroup[] {
+    return queryDuplicateContentGroups(this.driver)
   }
 
   /**

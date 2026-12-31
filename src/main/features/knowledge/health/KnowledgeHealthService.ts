@@ -72,16 +72,18 @@ export class KnowledgeHealthService {
     return { report, newFindings }
   }
 
-  /** An unindexed base has no store — no duplicate findings, never an error. */
+  /**
+   * Duplicate inspection through the vector-store owner's read-only path (PR #31422 review
+   * F1): never reaches the writable store-init path, so a scan cannot reset an old-schema
+   * index. An absent index yields no groups; unexpected failures propagate instead of being
+   * swallowed (review F5) — persisting an empty duplicate list as the new baseline would
+   * later resurface every existing duplicate as "new".
+   */
   private listDuplicateGroups(
     base: KnowledgeBase
   ): Array<{ contentHash: string; materials: Array<{ materialId: string; relativePath: string }> }> {
-    try {
-      const store = application.get('KnowledgeVectorStoreService').getIndexStore(base)
-      return store.listDuplicateContentGroups()
-    } catch {
-      return []
-    }
+    const groups = application.get('KnowledgeVectorStoreService').listDuplicateContentGroupsReadOnly(base)
+    return groups ?? []
   }
 
   private collectSnapshotTimestamps(items: readonly KnowledgeItem[]): Map<string, string | undefined> {

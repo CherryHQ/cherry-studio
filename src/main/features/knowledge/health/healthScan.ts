@@ -36,16 +36,25 @@ export function scanKnowledgeBaseHealth(input: HealthScanInput): HealthFinding[]
     }
   }
 
+  const itemById = new Map(items.map((item) => [item.id, item]))
+
   for (const group of duplicateGroups) {
-    if (group.materials.length < 2) continue
+    // Reconcile the stored index against live item rows (PR #31422 review F3): a failed
+    // reindex intentionally keeps the leaf's previous index row for vector reuse (see
+    // operation-guards.md), so a member whose item is not `completed` (or no longer
+    // exists) represents stale content, not a current duplicate. Only completed members
+    // are eligible; the failed item stays visible through its own `failed` finding.
+    const eligible = group.materials.filter((m) => itemById.get(m.materialId)?.status === 'completed')
+    if (eligible.length < 2) continue
+    const paths = eligible.map((m) => m.relativePath).sort()
     findings.push({
       kind: 'duplicate_content',
-      itemIds: group.materials.map((m) => m.materialId),
-      label: group.materials.map((m) => m.relativePath).join(' = '),
-      fingerprint: fingerprint(
-        'duplicate_content',
-        group.materials.map((m) => m.materialId)
-      )
+      itemIds: eligible.map((m) => m.materialId),
+      label: paths.join(' = '),
+      // Identity from content, not item ids (PR #31422 review F4): folder rebuilds
+      // reassign child ids, so an id-set fingerprint would re-badge the same duplicate
+      // as New on every re-expansion. hash + sorted paths survives rebuilds.
+      fingerprint: `duplicate_content:${group.contentHash}:${JSON.stringify(paths)}`
     })
   }
 
@@ -68,19 +77,32 @@ export function scanKnowledgeBaseHealth(input: HealthScanInput): HealthFinding[]
   }
 
   const directoryIds = new Set(items.filter((item) => item.type === 'directory').map((item) => item.id))
-  for (const directoryId of directoryIds) {
-    const hasLiveChild = items.some(
-      (item) => item.type !== 'directory' && item.status !== 'deleting' && item.groupId === directoryId
-    )
-    if (!hasLiveChild) {
-      const dir = items.find((item) => item.id === directoryId)!
-      findings.push({
-        kind: 'empty_folder',
-        itemIds: [directoryId],
-        label: String((dir.data as { source?: string }).source ?? directoryId),
-        fingerprint: fingerprint('empty_folder', [directoryId])
-      })
+  // Occupancy propagates up the parent chain (PR #31422 review F2): production directory
+  // expansion preserves hierarchy (prepareItem.ts assigns each file to its immediate
+  // directory), so a folder whose live leaves sit in subfolders is NOT empty — counting
+  // only direct non-directory children false-flagged every ancestor of a nested import.
+  // A leaf occupies its whole ancestor chain until a `deleting` directory breaks the
+  // chain (its subtree is on its way out, so it holds nothing for its parent).
+  const occupiedDirs = new Set<string>()
+  for (const item of items) {
+    if (item.type === 'directory' || item.status === 'deleting') continue
+    const walked = new Set<string>()
+    let parent = itemById.get(item.groupId ?? '')
+    while (parent && parent.type === 'directory' && parent.status !== 'deleting' && !walked.has(parent.id)) {
+      occupiedDirs.add(parent.id)
+      walked.add(parent.id)
+      parent = itemById.get(parent.groupId ?? '')
     }
+  }
+  for (const directoryId of directoryIds) {
+    if (occupiedDirs.has(directoryId)) continue
+    const dir = items.find((item) => item.id === directoryId)!
+    findings.push({
+      kind: 'empty_folder',
+      itemIds: [directoryId],
+      label: String((dir.data as { source?: string }).source ?? directoryId),
+      fingerprint: fingerprint('empty_folder', [directoryId])
+    })
   }
 
   return findings
