@@ -27,7 +27,8 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
-import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { buildRecoveryDraft } from '@renderer/pages/agents/useAgentChatRuntimeState'
+import { handOffAgentDraft, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -47,8 +48,9 @@ import type { AgentConfiguration } from '@shared/data/api/schemas/agents'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import type { FileUIPart } from '@shared/data/types/message'
+import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import { getKnowledgeBaseIdsFromParts, readCherryMeta, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 import type { LocalSkill } from '@shared/types/skill'
 
@@ -69,6 +71,7 @@ import AgentComposerImpl, {
   AgentHomeComposer as AgentHomeComposerImpl,
   MissingAgentHomeComposer
 } from '../AgentComposer'
+import { knowledgeBaseToComposerToken } from '../shared/composerTokens'
 
 type SpeedControlProps = ComponentProps<typeof ModelSpeedControlModule.ModelSpeedControl> &
   Required<
@@ -8805,4 +8808,102 @@ describe('AgentComposer', () => {
     expect(navigated).toBe(false)
     expect(mocks.surfaceProps?.text).toBe('history entry edited')
   })
+
+  it.each([
+    {
+      label: 'narrowed static binding',
+      configuredKnowledgeBaseIds: [knowledgeBaseOne.id, knowledgeBaseTwo.id]
+    },
+    {
+      label: 'ad-hoc selection without static binding',
+      configuredKnowledgeBaseIds: []
+    }
+  ])(
+    'preserves knowledge scope and composer snapshot when recovering and resubmitting ($label)',
+    async ({ configuredKnowledgeBaseIds }) => {
+      mocks.useRealToolState = true
+      mocks.knowledgeBases = [knowledgeBaseOne, knowledgeBaseTwo]
+      mocks.agentKnowledgeBaseIds = configuredKnowledgeBaseIds
+      takeAgentDraftHandoffs('session-recovered')
+
+      const kbToken: ComposerSerializedToken = {
+        ...knowledgeBaseToComposerToken(knowledgeBaseOne),
+        index: 0,
+        textOffset: 0
+      }
+      const originalText = `${kbToken.promptText} Summarize the release notes`
+      const sourceParts = withKnowledgeScopePart(
+        ComposerDraftModule.createComposerUserMessageParts({ text: originalText, tokens: [kbToken] }),
+        [knowledgeBaseOne.id]
+      )
+      const recoveryDraft = buildRecoveryDraft({
+        text: originalText,
+        options: {
+          body: {
+            agentId: 'agent-1',
+            sessionId: 'session-deleted',
+            userMessageParts: sourceParts
+          }
+        }
+      })
+
+      expect(recoveryDraft).toEqual({
+        text: originalText,
+        tokens: [
+          expect.objectContaining({
+            id: `knowledge:${knowledgeBaseOne.id}`,
+            kind: 'knowledge',
+            label: knowledgeBaseOne.name,
+            promptText: kbToken.promptText,
+            index: 0,
+            textOffset: 0
+          })
+        ],
+        files: [],
+        knowledgeBaseIds: [knowledgeBaseOne.id]
+      })
+
+      handOffAgentDraft('session-recovered', recoveryDraft!)
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-recovered"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+
+      await waitFor(() => {
+        expect(mocks.surfaceProps?.text).toBe(originalText)
+        expect(mocks.surfaceProps?.draftTokens).toEqual([
+          expect.objectContaining({ id: `knowledge:${knowledgeBaseOne.id}`, kind: 'knowledge' })
+        ])
+        expect(mocks.surfaceProps?.tokens).toEqual([
+          expect.objectContaining({ id: `knowledge:${knowledgeBaseOne.id}`, kind: 'knowledge' })
+        ])
+      })
+
+      const { text, draftTokens, onSendDraft } = mocks.surfaceProps!
+      await act(async () => {
+        await onSendDraft({ text, tokens: [...draftTokens!] })
+      })
+
+      expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+      const resubmittedParts = mocks.sendMessage.mock.calls[0][1].body.userMessageParts as CherryMessagePart[]
+      expect(getKnowledgeBaseIdsFromParts(resubmittedParts)).toEqual([knowledgeBaseOne.id])
+      expect(resubmittedParts).toContainEqual({
+        type: 'data-knowledge-scope',
+        data: { baseIds: [knowledgeBaseOne.id] }
+      })
+      const resubmittedTextPart = resubmittedParts.find((part) => part.type === 'text')
+      expect(resubmittedTextPart).toMatchObject({ type: 'text', text: originalText })
+      expect(readCherryMeta(resubmittedTextPart!)?.composer?.tokens).toEqual([
+        expect.objectContaining({
+          id: `knowledge:${knowledgeBaseOne.id}`,
+          kind: 'knowledge'
+        })
+      ])
+    }
+  )
 })

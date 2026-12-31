@@ -8,10 +8,13 @@ import { Activity } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getToastUtilities, ToastViewport } from '@cherrystudio/ui/components/primitives/toast'
+import { createComposerUserMessageParts } from '@renderer/components/composer/composerDraft'
+import type { ComposerSerializedToken } from '@renderer/components/composer/tokens'
 import {
   readAskUserQuestionDraftCache,
   writeAskUserQuestionDraftCache
 } from '@renderer/components/composer/variants/askUserQuestionDraftCache'
+import { knowledgeBaseToComposerToken } from '@renderer/components/composer/variants/shared/composerTokens'
 import { cacheService } from '@renderer/data/CacheService'
 import type * as AgentSessionPartsModule from '@renderer/hooks/useAgentSessionParts'
 import { useConversationErrorToasts } from '@renderer/hooks/useConversationErrorToasts'
@@ -31,7 +34,9 @@ import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionS
 import { AGENT_SESSION_TURN_ORIGIN_CACHE_KEY } from '@shared/ai/agentSessionTurnOrigin'
 import type { ActiveExecution, AiStreamOpenResponse } from '@shared/ai/transport'
 import type { AgentSessionMessageEntity, AgentType } from '@shared/data/types/agent'
+import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -2239,4 +2244,307 @@ describe('useAgentChatRuntimeState', () => {
       confirmSpy.mockRestore()
     }
   )
+
+  it('preserves knowledge scope metadata and compatible token snapshot on missing-session recovery', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    const invalidate = vi.fn().mockResolvedValue(undefined)
+    mockUseInvalidateCache.mockReturnValue(invalidate)
+    const onCreateEmptySession = vi.fn().mockResolvedValue({ id: 'session-new-kb' })
+    takeAgentDraftHandoffs('session-new-kb')
+    const closeToastSpy = vi.spyOn(toast, 'closeToast').mockImplementation(() => {})
+    mocks.streamOpen.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const baseA = { id: 'kb-a', name: 'Product Docs' } as KnowledgeBase
+    const kbToken: ComposerSerializedToken = {
+      ...knowledgeBaseToComposerToken(baseA),
+      index: 0,
+      textOffset: 0
+    }
+    const text = `${kbToken.promptText} Summarize the deployment steps`
+    const userMessageParts = withKnowledgeScopePart(createComposerUserMessageParts({ text, tokens: [kbToken] }), [
+      'kb-a'
+    ])
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: [],
+        onCreateEmptySession
+      })
+    )
+
+    let sent: boolean | undefined
+    await act(async () => {
+      sent = await result.current.sendMessage(
+        { text },
+        { body: { agentId: 'agent-1', sessionId: 'session-1', userMessageParts } }
+      )
+    })
+
+    expect(sent).toBe(false)
+    const warningConfig = mocks.toastWarning.mock.calls.at(-1)?.[0] as { action: { onClick: () => Promise<void> } }
+    await act(async () => {
+      await warningConfig.action.onClick()
+    })
+
+    expect(takeAgentDraftHandoffs('session-new-kb')).toEqual([
+      {
+        text,
+        tokens: [
+          expect.objectContaining({
+            id: 'knowledge:kb-a',
+            kind: 'knowledge',
+            label: 'Product Docs',
+            promptText: kbToken.promptText,
+            index: 0,
+            textOffset: 0
+          })
+        ],
+        files: [],
+        knowledgeBaseIds: ['kb-a']
+      }
+    ])
+    closeToastSpy.mockRestore()
+  })
+
+  it('strips non-restorable tokens and their promptText while rebasing compatible tokens on recovery', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mockUseInvalidateCache.mockReturnValue(vi.fn().mockResolvedValue(undefined))
+    const onCreateEmptySession = vi.fn().mockResolvedValue({ id: 'session-new-mixed' })
+    takeAgentDraftHandoffs('session-new-mixed')
+    const closeToastSpy = vi.spyOn(toast, 'closeToast').mockImplementation(() => {})
+    mocks.streamOpen.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const fileToken: ComposerSerializedToken = {
+      id: 'file:doc-1',
+      kind: 'file',
+      label: 'spec.md',
+      promptText: 'Attached file spec.md.',
+      index: 0,
+      textOffset: 0
+    }
+    const commandToken: ComposerSerializedToken = {
+      id: 'command:compact',
+      kind: 'command',
+      label: '/compact',
+      promptText: '/compact',
+      index: 1,
+      textOffset: 0
+    }
+    const baseOutOfScope = { id: 'kb-unscoped', name: 'Other Docs' } as KnowledgeBase
+    const unscopedKbToken: ComposerSerializedToken = {
+      ...knowledgeBaseToComposerToken(baseOutOfScope),
+      index: 2,
+      textOffset: 0
+    }
+    const skillToken: ComposerSerializedToken = {
+      id: 'skill:pdf',
+      kind: 'skill',
+      label: 'pdf',
+      promptText: 'Use pdf skill.',
+      index: 3,
+      textOffset: 0
+    }
+    const baseA = { id: 'kb-a', name: 'Product Docs' } as KnowledgeBase
+    const kbTokenA: ComposerSerializedToken = {
+      ...knowledgeBaseToComposerToken(baseA),
+      index: 4,
+      textOffset: 0
+    }
+
+    let text = ''
+    const tokens = [fileToken, commandToken, unscopedKbToken, skillToken, kbTokenA].map((token, index) => {
+      const textOffset = text.length
+      text += `${token.promptText} `
+      return { ...token, index, textOffset }
+    })
+    text += 'Answer using these'
+    const userMessageParts = withKnowledgeScopePart(createComposerUserMessageParts({ text, tokens }), ['kb-a'])
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: [],
+        onCreateEmptySession
+      })
+    )
+
+    await act(async () => {
+      await result.current.sendMessage(
+        { text },
+        { body: { agentId: 'agent-1', sessionId: 'session-1', userMessageParts } }
+      )
+    })
+
+    const warningConfig = mocks.toastWarning.mock.calls.at(-1)?.[0] as { action: { onClick: () => Promise<void> } }
+    await act(async () => {
+      await warningConfig.action.onClick()
+    })
+
+    const expectedText = `${skillToken.promptText} ${kbTokenA.promptText} Answer using these`
+    expect(takeAgentDraftHandoffs('session-new-mixed')).toEqual([
+      {
+        text: expectedText,
+        tokens: [
+          expect.objectContaining({
+            id: 'skill:pdf',
+            kind: 'skill',
+            promptText: skillToken.promptText,
+            index: 0,
+            textOffset: 0
+          }),
+          expect.objectContaining({
+            id: 'knowledge:kb-a',
+            kind: 'knowledge',
+            promptText: kbTokenA.promptText,
+            index: 1,
+            textOffset: skillToken.promptText!.length + 1
+          })
+        ],
+        files: [],
+        knowledgeBaseIds: ['kb-a']
+      }
+    ])
+    closeToastSpy.mockRestore()
+  })
+
+  it('does not hand off an empty draft when only non-restorable content remains', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mockUseInvalidateCache.mockReturnValue(vi.fn().mockResolvedValue(undefined))
+    const onCreateEmptySession = vi.fn().mockResolvedValue({ id: 'session-new-empty' })
+    takeAgentDraftHandoffs('session-new-empty')
+    const closeToastSpy = vi.spyOn(toast, 'closeToast').mockImplementation(() => {})
+    mocks.streamOpen.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const fileToken: ComposerSerializedToken = {
+      id: 'file:doc-1',
+      kind: 'file',
+      label: 'spec.md',
+      promptText: 'Attached file spec.md.',
+      index: 0,
+      textOffset: 0
+    }
+    const baseOutOfScope = { id: 'kb-unscoped', name: 'Other Docs' } as KnowledgeBase
+    const unscopedKbToken: ComposerSerializedToken = {
+      ...knowledgeBaseToComposerToken(baseOutOfScope),
+      index: 1,
+      textOffset: fileToken.promptText!.length + 1
+    }
+    const text = `${fileToken.promptText} ${unscopedKbToken.promptText}`
+    const userMessageParts: CherryMessagePart[] = [
+      ...createComposerUserMessageParts({ text, tokens: [fileToken, unscopedKbToken] }),
+      { type: 'file', mediaType: 'text/plain', url: 'file:///spec.md' }
+    ]
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: [],
+        onCreateEmptySession
+      })
+    )
+
+    await act(async () => {
+      await result.current.sendMessage(
+        { text },
+        { body: { agentId: 'agent-1', sessionId: 'session-1', userMessageParts } }
+      )
+    })
+
+    const warningConfig = mocks.toastWarning.mock.calls.at(-1)?.[0] as { action: { onClick: () => Promise<void> } }
+    await act(async () => {
+      await warningConfig.action.onClick()
+    })
+
+    expect(takeAgentDraftHandoffs('session-new-empty')).toEqual([])
+    closeToastSpy.mockRestore()
+  })
+
+  it('joins multi-text-part retryMessage recovery with double newlines and rebases token offsets', async () => {
+    const { useConversationTurnController } = await vi.importActual<typeof TurnControllerModule>(
+      '@renderer/hooks/useConversationTurnController'
+    )
+    mocks.controllerOptions.mockImplementation(useConversationTurnController)
+    mockUseInvalidateCache.mockReturnValue(vi.fn().mockResolvedValue(undefined))
+    const onCreateEmptySession = vi.fn().mockResolvedValue({ id: 'session-new-retry' })
+    takeAgentDraftHandoffs('session-new-retry')
+    const closeToastSpy = vi.spyOn(toast, 'closeToast').mockImplementation(() => {})
+    const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValue(true)
+
+    const quoteToken: ComposerSerializedToken = {
+      id: 'quote:1',
+      kind: 'quote',
+      label: 'Quote',
+      promptText: '<blockquote>ctx</blockquote>',
+      index: 0,
+      textOffset: 0
+    }
+    const secondPartText = '<blockquote>ctx</blockquote> Part two'
+    mocks.editTarget.mockResolvedValue({
+      messageId: 'user-1',
+      version: 'v1',
+      parts: [
+        { type: 'text', text: 'Part one' },
+        ...createComposerUserMessageParts({ text: secondPartText, tokens: [quoteToken] })
+      ]
+    })
+    mocks.editResend.mockRejectedValue(
+      new IpcError(aiErrorCodes.AI_AGENT_SESSION_NOT_FOUND, "Session with id 'session-1' not found")
+    )
+
+    const { result } = renderHook(() =>
+      useAgentChatRuntimeState({
+        sessionId: 'session-1',
+        sessionMessagesEnabled: true,
+        reservedMessages: [],
+        onCreateEmptySession
+      })
+    )
+
+    await act(async () => {
+      await result.current.retryMessage('user-1')
+    })
+
+    const warningConfig = mocks.toastWarning.mock.calls.at(-1)?.[0] as { action: { onClick: () => Promise<void> } }
+    await act(async () => {
+      await warningConfig.action.onClick()
+    })
+
+    expect(takeAgentDraftHandoffs('session-new-retry')).toEqual([
+      {
+        text: 'Part one\n\n<blockquote>ctx</blockquote> Part two',
+        tokens: [
+          expect.objectContaining({
+            id: 'quote:1',
+            kind: 'quote',
+            promptText: '<blockquote>ctx</blockquote>',
+            index: 0,
+            textOffset: 'Part one\n\n'.length
+          })
+        ],
+        files: [],
+        knowledgeBaseIds: []
+      }
+    ])
+    confirmSpy.mockRestore()
+    closeToastSpy.mockRestore()
+  })
 })

@@ -15,11 +15,13 @@ import type {
   MessageToolApprovalInput
 } from '@renderer/components/chat/messages/types'
 import type { ComposerContextValue } from '@renderer/components/composer/ComposerContext'
+import { excludeComposerDraftTokens } from '@renderer/components/composer/composerDraft'
 import {
   getQueuedSessionDeliveries,
   type QueuedSessionDeliveryItem
 } from '@renderer/components/composer/queuedSessionDeliveries'
 import { shouldSuggestSubscriptionModel } from '@renderer/components/composer/subscriptionModelSuggestion'
+import type { ComposerSerializedDraft, ComposerSerializedToken } from '@renderer/components/composer/tokens'
 import { useToolApprovalComposerOverrides } from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { AgentComposerSendOptions } from '@renderer/components/composer/variants/AgentComposer'
 import type { PermissionRequestComposerProps } from '@renderer/components/composer/variants/PermissionRequestComposer'
@@ -48,6 +50,7 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { autoReadService } from '@renderer/services/voice'
 import type { ExecutionFinishEvent } from '@renderer/types/message'
+import { isComposerClipboardTokenKind, isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { createPartsByMessageId } from '@renderer/utils/message/exportView'
 import { mergeLiveReplies } from '@renderer/utils/message/mergeMessagesById'
@@ -71,7 +74,12 @@ import type { AiStreamOpenRequest, AiToolApprovalRespondResponse } from '@shared
 import type { AgentType } from '@shared/data/types/agent'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { stripContextHandoffPart, stripEditDraftMetadata } from '@shared/data/types/uiParts'
+import {
+  getKnowledgeBaseIdsFromParts,
+  readCherryMeta,
+  stripContextHandoffPart,
+  stripEditDraftMetadata
+} from '@shared/data/types/uiParts'
 import {
   aiErrorCodes,
   agentSessionForkFailureReason,
@@ -79,6 +87,7 @@ import {
   isAgentSessionNotFoundError
 } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import type { ConversationDraft } from '@shared/types/navigation'
 
 import { agentSessionForkReasonLabel } from './messages/agentSessionFork'
 
@@ -138,12 +147,61 @@ export function getAgentTurnParts(input: AgentTurnInput): CherryMessagePart[] {
   return parts ?? (input.text ? [{ type: 'text', text: input.text }] : [])
 }
 
-function extractTurnDraftText(input?: AgentTurnInput): string {
-  if (!input) return ''
-  if (input.text) return input.text
-  return getAgentTurnParts(input)
-    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-    .join('')
+const KNOWLEDGE_TOKEN_PREFIX = 'knowledge:'
+
+function isRestorableRecoveryToken(token: ComposerSerializedToken, knowledgeScopeIds: ReadonlySet<string>): boolean {
+  if (!isComposerClipboardTokenKind(token.kind) || !isComposerInputTokenKind(token.kind)) return false
+  if (token.kind === 'file') return false
+  if (token.kind === 'knowledge') {
+    return (
+      token.id.startsWith(KNOWLEDGE_TOKEN_PREFIX) &&
+      knowledgeScopeIds.has(token.id.slice(KNOWLEDGE_TOKEN_PREFIX.length))
+    )
+  }
+  return true
+}
+
+export function buildRecoveryDraft(input?: AgentTurnInput): ConversationDraft | undefined {
+  if (!input) return undefined
+
+  const parts = getAgentTurnParts(input)
+  if (parts.length === 0) {
+    return input.text ? { text: input.text, tokens: [], files: [], knowledgeBaseIds: [] } : undefined
+  }
+
+  const knowledgeBaseIds = getKnowledgeBaseIdsFromParts(parts) ?? []
+  const knowledgeScopeIds = new Set(knowledgeBaseIds)
+  let text = ''
+  const tokens: ComposerSerializedToken[] = []
+
+  for (const part of parts) {
+    if (part.type !== 'text') continue
+    const composer = readCherryMeta(part)?.composer
+    const rawDraft: ComposerSerializedDraft = {
+      text: part.text,
+      tokens: composer?.tokens ? composer.tokens.map((token) => ({ ...token })) : []
+    }
+    const cleaned = excludeComposerDraftTokens(
+      rawDraft,
+      (token) => !isRestorableRecoveryToken(token, knowledgeScopeIds)
+    )
+    if (!cleaned.text && cleaned.tokens.length === 0) continue
+
+    const separator = text && cleaned.text ? '\n\n' : ''
+    const textOffset = text.length + separator.length
+    const tokenIndexOffset = tokens.length
+    text += separator + cleaned.text
+    tokens.push(
+      ...cleaned.tokens.map((token, index) => ({
+        ...token,
+        index: tokenIndexOffset + index,
+        textOffset: token.textOffset + textOffset
+      }))
+    )
+  }
+
+  if (!text && tokens.length === 0 && knowledgeBaseIds.length === 0) return undefined
+  return { text, tokens, files: [], knowledgeBaseIds }
 }
 
 interface SessionNotFoundDeps {
@@ -156,7 +214,7 @@ interface SessionNotFoundDeps {
 
 function notifyAgentSessionNotFound(deps: SessionNotFoundDeps, input?: AgentTurnInput): void {
   deps.clearEditDraft()
-  const draftText = extractTurnDraftText(input)
+  const recoveryDraft = buildRecoveryDraft(input)
   const createNewSession = deps.onCreateEmptySession
   const toastKey = `agent-session-deleted:${deps.sessionId}`
   toast.warning({
@@ -174,8 +232,8 @@ function notifyAgentSessionNotFound(deps: SessionNotFoundDeps, input?: AgentTurn
               created && typeof created === 'object' && 'id' in created && typeof created.id === 'string'
                 ? created.id
                 : undefined
-            if (createdId && draftText) {
-              handOffAgentDraft(createdId, { text: draftText, tokens: [], files: [], knowledgeBaseIds: [] })
+            if (createdId && recoveryDraft) {
+              handOffAgentDraft(createdId, recoveryDraft)
             }
           }
         }
