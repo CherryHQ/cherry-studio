@@ -9,7 +9,6 @@ import {
   surfaceDemand,
   surfaceInvocation,
   surfaceOwner,
-  type SurfacePageTab,
   surfaceResult,
   surfaceReading,
   surfaceScope,
@@ -500,7 +499,6 @@ export type PluginEventSchemas = {
   'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
-  'plugin.page.tab': { id: string; tab: SurfacePageTab | null }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
   'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>

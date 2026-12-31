@@ -75,12 +75,13 @@ function snapshot(
     const label = labels['pr.checks.state.' + key]
     const id = 'review-' + ref.toLowerCase()
     const { labelKey, icon } = pullRequestStatus(row)
+    const tab = { label: '#' + number + ' · ' + labels[labelKey], icon }
     const state = labelKey === 'inbox.state_filter.OPEN' ? undefined : labels[labelKey]
     const iconTone = icon.tone === 'done' ? 'info' : icon.tone
     const name = ['#' + number + ' ' + row.title, state, label].filter(Boolean).join(' · ')
-    return { row, id, ref, target, tone, label, state, name, icon, iconTone } as const
+    return { row, id, ref, target, tone, label, state, name, icon, iconTone, tab } as const
   })
-  const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
+  const actions: SurfaceAction[] = entries.map(({ target, ref, tab }) => ({ ref, target, route: 'detail', tab }))
   let header: SurfaceSnapshot['header']
   if (repository && !rows.some((row) => row.current && row.state === 'OPEN')) {
     const create = labels['header.quick.create_pr']
@@ -98,7 +99,7 @@ function snapshot(
   const checks = count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : primary.label
   const number = '#' + primary.row.number
   const more = entries.length > 1 ? '+' + (entries.length - 1) : ''
-  if (supportsBadgeAction) actions.push({ ref: primary.id, route: 'detail', target: primary.target })
+  if (supportsBadgeAction) actions.push({ ref: primary.id, route: 'detail', target: primary.target, tab: primary.tab })
   return {
     header,
     actions,
@@ -397,11 +398,6 @@ export function createReviewSurfaces(
       }
       if (!rows.length && unavailable) throw unavailable
       return snapshot(rows, language(scope.locale), account, repository, reader?.supportsBadgeAction)
-    },
-    pageTab(model) {
-      if (!('pullRequest' in model)) return
-      const { labelKey, icon } = pullRequestStatus(model.pullRequest)
-      return { label: '#' + model.number + ' · ' + model.labels[labelKey], icon }
     },
     async readPage({ route, scope, target, locale }, signal, reader) {
       const configured = await adapter.getAuthStatus(signal, true)

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Puzzle } from 'lucide-react'
-import { type PropsWithChildren, type ReactNode, StrictMode, use, useEffect, useSyncExternalStore } from 'react'
+import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncExternalStore } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,7 +19,6 @@ import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/Righ
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { useCommandContextKey } from '@renderer/hooks/command'
-import { PluginPanelTabContext } from '@renderer/hooks/plugins/agentScope'
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
@@ -37,6 +36,7 @@ import type {
   PreferenceKeyType
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 vi.unmock('@data/hooks/useCache')
@@ -1284,8 +1284,14 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(draft).not.toBeInTheDocument()
   })
 
-  it('retains a page label on an inactive tab without leaking it into another panel or a reopened tab', async () => {
+  it('retains a page label on an inactive tab and clears it immediately when the plugin tab store resets', async () => {
     const user = userEvent.setup()
+    const tabState = new Map<string, SurfacePageTab | null>()
+    const listeners = new Set<() => void>()
+    const setTabFor = (id: string, tab: SurfacePageTab | null) => {
+      tabState.set(id, tab)
+      for (const notify of listeners) notify()
+    }
     registerCustomPlugin(
       defineUiPlugin({
         id: 'plugin.review',
@@ -1295,11 +1301,21 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
               id,
               icon: Puzzle,
               whenHidden: 'close',
-              resolve: (scope) => ({ instanceKey: scope.sessionId, title: id, readiness: 'ready' }),
+              resolve: (scope) => ({
+                instanceKey: scope.sessionId,
+                title: id,
+                readiness: 'ready',
+                tab: {
+                  subscribe: (listener) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                  },
+                  getSnapshot: () => tabState.get(id) ?? null
+                }
+              }),
               component: function Panel() {
-                const setTab = use(PluginPanelTabContext)
                 return (
-                  <button type="button" onClick={() => setTab?.({ label: '#42 · Queued' })}>
+                  <button type="button" onClick={() => setTabFor(id, { label: '#42 · Queued' })}>
                     Select {id}
                   </button>
                 )
@@ -1320,10 +1336,8 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByRole('tab', { name: 'activity' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: '#42 · Queued' })).toHaveAttribute('aria-selected', 'false')
     expect(screen.queryByRole('button', { name: 'Select review' })).toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Close #42 · Queued' }))
-    await openLauncherViaPlus(user)
-    await openReview()
-    expect(screen.getByRole('tab', { name: 'review' })).toHaveAttribute('aria-selected', 'true')
+    act(() => setTabFor('review', null))
+    expect(screen.getByRole('tab', { name: 'review' })).toHaveAttribute('aria-selected', 'false')
   })
 
   it.each(['keep', 'close'] as const)(

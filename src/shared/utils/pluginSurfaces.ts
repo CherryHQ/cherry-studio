@@ -263,7 +263,7 @@ export const commandResult = z.discriminatedUnion('status', [
 ])
 export type SurfaceCommandResult = z.infer<typeof commandResult>
 export const surfaceResult = z.union([
-  z.strictObject({ kind: z.literal('page'), token: z.uuid() }),
+  z.strictObject({ kind: z.literal('page'), token: z.uuid(), tab: surfacePageTab.optional() }),
   z.strictObject({ kind: z.literal('host'), request: hostRequest }),
   z.strictObject({ kind: z.literal('command'), result: commandResult })
 ])
@@ -292,7 +292,8 @@ export const surfaceReading = z.strictObject({
         .catch(undefined)
     })
     .optional(),
-  bindings: z.array(binding).max(1024)
+  bindings: z.array(binding).max(1024),
+  selectedTab: z.strictObject({ token: z.uuid(), tab: surfacePageTab.nullable() }).optional()
 })
 
 const workerEntry = z.strictObject({
@@ -339,7 +340,8 @@ export const publishedSurfaces = z
 export const surfacePageAction = z.strictObject({
   ref: actionRef,
   route: id,
-  target: z.record(id, z.union([z.string().max(4096), z.number()]))
+  target: z.record(id, z.union([z.string().max(4096), z.number()])),
+  tab: surfacePageTab.optional()
 })
 export const surfaceHostAction = host.extend({ request: hostRequest })
 export const surfaceCommand = command.extend({ permission: controlEvent.optional() })

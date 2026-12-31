@@ -419,6 +419,78 @@ it('keeps the last selection across locale changes even if an older request fini
   expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
 })
 
+it('reuses the selection token across slots for the same target, projects selectedTab on read, and resets on target or account change', async () => {
+  const { publication, read, account } = fixture()
+  let pr42Tab: { label: string; icon: { symbol: string; tone: 'success' | 'warning' } } = {
+    label: '#42 · Open',
+    icon: { symbol: 'git-pull-request', tone: 'success' }
+  }
+  const makeSnapshot = () => {
+    const base = snapshot(42, 13)
+    return {
+      ...base,
+      badge: { label: '#42', tone: 'neutral' as const, actionRef: 'badge-42' },
+      actions: [
+        { ...base.actions[0], tab: pr42Tab },
+        {
+          ...base.actions[1],
+          tab: { label: '#13 · Draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' as const } }
+        },
+        { ref: 'badge-42', route: 'detail', target: { repo: 'demo', number: 42 }, tab: pr42Tab }
+      ]
+    }
+  }
+  read.mockImplementation(async () => makeSnapshot())
+
+  const firstRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  const firstResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: firstRead.revision, ref: 'pr-42' },
+    signal
+  )
+  expect(firstResult).toEqual({ kind: 'page', token: expect.any(String), tab: pr42Tab })
+  const firstToken = firstResult.kind === 'page' ? firstResult.token : ''
+
+  // Re-activating the same target via the sidebar badge (different ref/slot) reuses the token.
+  const badgeResult = await publication.invoke(
+    windowA,
+    { slot: 'badge', revision: firstRead.revision, ref: 'badge-42' },
+    signal
+  )
+  expect(badgeResult).toEqual({ kind: 'page', token: firstToken, tab: pr42Tab })
+
+  // A background badge-only read still projects updated selectedTab for the active selection.
+  pr42Tab = { label: '#42 · Queued', icon: { symbol: 'git-merge-queue', tone: 'warning' as const } }
+  const backgroundRead = await publication.read(windowA, scope, signal, ['badge'])
+  expect(backgroundRead.selectedTab).toEqual({ token: firstToken, tab: pr42Tab })
+
+  // Selecting a different target mints a fresh token and projects its tab.
+  const fullRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  const otherResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: fullRead.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(otherResult).toEqual({
+    kind: 'page',
+    token: expect.any(String),
+    tab: { label: '#13 · Draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' } }
+  })
+  const otherToken = otherResult.kind === 'page' ? otherResult.token : ''
+  expect(otherToken).not.toBe(firstToken)
+
+  // Account reset clears the selection so a subsequent invoke mints a fresh token.
+  account('bob')
+  const afterResetRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  expect(afterResetRead.selectedTab).toBeUndefined()
+  const afterResetResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: afterResetRead.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(afterResetResult.kind === 'page' ? afterResetResult.token : '').not.toBe(otherToken)
+})
+
 it('limits display props to the declared Worker contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
   const html = 'page'

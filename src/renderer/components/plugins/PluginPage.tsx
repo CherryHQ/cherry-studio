@@ -5,7 +5,7 @@ import { Button, ScrollArea, Skeleton } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ActivityLifecycleContext } from '@renderer/components/layout/KeepAliveActivity'
-import { AgentConversation, PluginPanelTabContext } from '@renderer/hooks/plugins/agentScope'
+import { AgentConversation } from '@renderer/hooks/plugins/agentScope'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi } from '@renderer/ipc'
@@ -39,7 +39,6 @@ export function PluginPage(props: Props) {
 }
 
 function PageInstance({ pluginId, generation, route, label }: Props) {
-  const setTab = use(PluginPanelTabContext)
   const { t } = useTranslation()
   const { theme } = useTheme()
   const [view, setView] = useState<View | null>()
@@ -77,11 +76,9 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     }
 
     const controller = new AbortController()
-    setTab?.(null)
     let id: string | undefined
     const retire = () => {
       controller.abort()
-      setTab?.(null)
       setConversation(undefined)
       setAction(null)
       id = undefined
@@ -101,11 +98,6 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
     const off = ipcApi.on('plugin.page.closed', (event) => {
       if (event.id === id) retire()
     })
-    const offTab =
-      setTab &&
-      ipcApi.on('plugin.page.tab', (event) => {
-        if (event.id === id) setTab(event.tab)
-      })
     const offAction = ipcApi.on('plugin.page.pending', (event) => {
       if (event.id !== id) return
       const owner = visible.current
@@ -139,7 +131,6 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
       controller.abort()
       offAction()
       off()
-      offTab?.()
       if (id) closePage(id)
     }
     const disconnect = () => {
@@ -148,7 +139,7 @@ function PageInstance({ pluginId, generation, route, label }: Props) {
       else dispose()
     }
     return disconnect
-  }, [activity, input, attempt, setTab])
+  }, [activity, input, attempt])
   if (view === undefined)
     return (
       <div role="status" aria-label={t('common.loading')} className="flex flex-col gap-3 p-4">

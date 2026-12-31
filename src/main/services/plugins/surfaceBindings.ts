@@ -13,7 +13,7 @@ import {
 } from '@shared/utils/pluginSurfaces'
 import { commandFields } from '@shared/utils/surfaceForm'
 
-const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true }).extend({
+const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true, selectedTab: true }).extend({
   actions: z
     .array(
       z.union([
@@ -66,6 +66,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     throw new Error('Unknown summary hint action')
   const bound = new Map<string, Binding>()
   const bindings: SurfaceBindingInfo[] = []
+  const pageActions: SurfaceAction[] = []
   const forms = new Map<string, string>()
   for (const action of actions) {
     const { ref } = action
@@ -74,6 +75,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     buttons.delete(ref)
     if (!('kind' in action)) {
       if (!declaration.panel) throw new Error('Page action requires a panel')
+      pageActions.push(action)
       if (demand.includes(slot)) {
         bound.set(ref, { kind: 'page', slot, action })
         bindings.push({ kind: 'page', slot, ref })
@@ -105,6 +107,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
   if (buttons.size) throw new Error('Missing surface action')
   return {
     bound,
+    pageActions,
     viewProps: snapshot.viewProps,
     reading: {
       bindings,

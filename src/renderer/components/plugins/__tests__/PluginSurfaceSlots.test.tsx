@@ -21,6 +21,8 @@ import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 
+vi.unmock('@cherrystudio/ui')
+
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
   ...(await importOriginal<typeof ipc>()),
@@ -359,15 +361,17 @@ it('opens the badge page in its own session and ignores a late selection after l
   const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
   const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
   const openRightPanel = vi.fn()
+  const selectSession = vi.fn()
   const sidebar = (sessionId: string) => (
     <AgentSessionPluginProvider scope={{ ...scope, sessionId }} actions={{ openRightPanel }}>
-      <Badge scope={scope} />
+      <Badge scope={scope} onSelectSession={selectSession} />
     </AgentSessionPluginProvider>
   )
   const view = render(sidebar(scope.sessionId))
   const button = await view.findByRole('button', { name: label })
   expect(button).toHaveAttribute('title', label)
   await user.click(button)
+  expect(selectSession).toHaveBeenCalledOnce()
   expect(request).toHaveBeenCalledWith(
     'plugin.surface.invoke',
     expect.objectContaining({ slot: 'badge', revision: 7, ref: 'review' })
@@ -378,7 +382,104 @@ it('opens the badge page in its own session and ignores a late selection after l
   view.rerender(sidebar(scope.sessionId))
   button.focus()
   await user.keyboard('{Enter}')
+  expect(selectSession).toHaveBeenCalledTimes(2)
   await waitFor(() => expect(openRightPanel).toHaveBeenCalledExactlyOnceWith(panel.id))
+  host.releaseInstallations()
+})
+
+it('reuses the open guest on same-target re-activation, refreshes inactive tab metadata from server reads, and clears it on full reset', async () => {
+  const host = new UiPluginRegistry()
+  const user = userEvent.setup()
+  const listeners = new Map<string, (event: unknown) => void>()
+  on.mockImplementation((channel, listener) => {
+    listeners.set(channel, listener)
+    return () => listeners.delete(channel)
+  })
+  let pageSeq = 0
+  let readRevision = 7
+  let selectedTab: { token: string; tab: { label: string } | null } | undefined
+  request.mockImplementation(async (name, input) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: readRevision,
+        badge: { label: '#42 · Open', tone: 'neutral', actionRef: 'review' },
+        summary: { elements: [{ type: 'Button', id: 'other', props: { label: 'Open #43', actionRef: 'other' } }] },
+        bindings: [
+          { kind: 'page', slot: 'badge', ref: 'review' },
+          { kind: 'page', slot: 'summary', ref: 'other' }
+        ],
+        ...(selectedTab && { selectedTab })
+      }
+    if (name === 'plugin.surface.invoke')
+      return input.ref === 'review'
+        ? { kind: 'page', token: 'tok-42', tab: { label: '#42 · Open' } }
+        : { kind: 'page', token: 'tok-43', tab: { label: '#43 · Draft' } }
+    if (name === 'plugin.page.open')
+      return { id: String(++pageSeq), src: 'https://plugin.invalid/', partition: 'plugin-page:0' }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const Summary = host.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+  const panelEntry = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const Panel = panelEntry.component!
+  const resolved = panelEntry.resolve(scope)
+  expect(resolved?.tab).toBeDefined()
+  const onTabChange = vi.fn()
+  const offTab = resolved!.tab!.subscribe(onTabChange)
+  const openRightPanel = vi.fn()
+  const renderScene = (panelActive: boolean) => (
+    <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+      <Badge scope={scope} />
+      <Summary scope={scope} />
+      <Panel active={panelActive} panelId={panelEntry.id} scope={scope} />
+    </AgentSessionPluginProvider>
+  )
+  const view = render(renderScene(true))
+  const badgeBtn = await view.findByRole('button', { name: '#42 · Open' })
+  await user.click(badgeBtn)
+  await waitFor(() => expect(view.container.querySelector('webview')).not.toBeNull())
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(1)
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+
+  // Re-activating the same target focuses the panel without closing or reopening the guest.
+  await user.click(badgeBtn)
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(1)
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.close')).toHaveLength(0)
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+
+  // While the panel is inactive, server-projected selectedTab refreshes update the tab live.
+  view.rerender(renderScene(false))
+  readRevision = 8
+  selectedTab = { token: 'tok-42', tab: { label: '#42 · Queued' } }
+  await act(async () => {
+    listeners.get('plugin.surface.invalidate')?.({
+      pluginId: publication.pluginId,
+      generation: publication.generation
+    })
+  })
+  await waitFor(() => expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Queued' }))
+
+  // A full reset clears inactive tab metadata immediately.
+  selectedTab = undefined
+  readRevision = 9
+  act(() =>
+    listeners.get('plugin.surface.reset')?.({ pluginId: publication.pluginId, generation: publication.generation })
+  )
+  expect(resolved!.tab!.getSnapshot()).toBeNull()
+  expect(onTabChange).toHaveBeenCalled()
+
+  // Navigating to a different target opens a new guest and updates tab metadata.
+  view.rerender(renderScene(true))
+  await user.click(await view.findByRole('button', { name: '#42 · Open' }))
+  await waitFor(() => expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(2))
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+  await user.click(await view.findByRole('button', { name: 'Open #43' }))
+  await waitFor(() => expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(3))
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#43 · Draft' })
+
+  offTab()
   host.releaseInstallations()
 })
 

@@ -63,6 +63,8 @@ export interface SurfaceAction {
   readonly ref: string
   readonly route: string
   readonly target: Readonly<Record<string, string | number>>
+  /** Optional host tab presentation projected for this destination. */
+  readonly tab?: SurfacePageTab
 }
 
 export interface SurfaceHostAction {
@@ -233,8 +235,6 @@ export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBind
   refreshPage?(request: SurfacePageRequest, model?: PageModel, focus?: string): void | Promise<void>
   /** Read a page model without issuing a write. Reopening a page repeats this call. */
   readPage?(request: SurfacePageRequest, signal: AbortSignal, reader?: SurfaceReader): Promise<PageModel>
-  /** Present the current panel model in its tab. Omit to keep the declared panel title. */
-  pageTab?(model: PageModel): SurfacePageTab | undefined
   readonly declaration: SurfaceDeclaration
   /** Stable for one account lifetime, including a new login under the same name. */
   identity(signal: AbortSignal, refresh?: boolean): Promise<string>

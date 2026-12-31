@@ -20,6 +20,7 @@ import type {
   RightPanelHeaderMode,
   RightPanelReadiness
 } from '@cherrystudio/protocol/ui/right-panel'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
 
 import {
   defineExtensionPoint,
@@ -42,10 +43,17 @@ export function formatWorkspaceEnvironmentName(name: string): string {
   return detail || name
 }
 
+export interface AgentRightPanelTabStore {
+  readonly subscribe: (listener: () => void) => () => void
+  readonly getSnapshot: () => SurfacePageTab | null
+}
+
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
   /** Defaults to the contribution's translated `titleKey`. */
   readonly title?: ReactNode
+  /** Read-only tab presentation store owned by the plugin, updated independently of panel mount state. */
+  readonly tab?: AgentRightPanelTabStore
   readonly readiness: RightPanelReadiness
   readonly headerMode?: RightPanelHeaderMode
   readonly canMaximize?: boolean
@@ -70,7 +78,7 @@ export type AgentRightPanelSlotContribution = PanelSlot & {
 
 export interface AgentSessionListSlotContribution extends SlotContributionBase {
   readonly when?: string
-  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+  readonly component: ComponentType<{ readonly scope: AgentSessionScope; readonly onSelectSession?: () => void }>
 }
 
 /**

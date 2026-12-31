@@ -189,10 +189,11 @@ view to show in the same document. For example, [GitHub](../../plugins/github/sr
 opens `inbox` and `issues` from two shortcuts and `detail` from a selected review.
 The host supplies the destination in `readPage` and the guest's `/model` response.
 
-To identify a selected item in the panel tab, return a localized plain-text `label` (1–128
-characters) and an optional `icon` from `pageTab(model)`. Derive them from the same model
-that the page displays. The host updates the tab on each successful read and uses the panel
-title when the result is absent or invalid. Launchpad entries keep their declared titles.
+To identify a selected item in the panel tab, attach a localized plain-text `label` (1–128
+characters) and an optional `icon` on the page `SurfaceAction`'s `tab` field in `read`. The
+host validates `tab`, applies it immediately on selection, refreshes it on subsequent surface
+reads (even while the panel is inactive), and falls back to the declared panel title when
+absent or after a reset. Launchpad entries keep their declared titles.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory

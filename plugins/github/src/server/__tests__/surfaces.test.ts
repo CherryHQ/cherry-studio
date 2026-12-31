@@ -134,7 +134,10 @@ it('projects one workspace read into a badge and a GenUI action tied to the exac
   expect(next.badge?.content?.elements.filter((node) => node.type === 'Icon')).toMatchObject([
     { props: { symbol: 'pull-request', tone: 'success' } }
   ])
-  expect(next.actions[0]).toEqual(summary.actions[0])
+  expect(next.actions[0]).toEqual({
+    ...summary.actions[0],
+    tab: { ...summary.actions[0].tab, label: '#42 · ' + zh['inbox.state_filter.OPEN'] }
+  })
   expect(next.header).toBeUndefined()
   expect(next.summary?.elements).toContainEqual(
     expect.objectContaining({ type: 'Text', props: expect.objectContaining({ text: zh['pr.checks.state.success'] }) })
@@ -186,9 +189,10 @@ it.each([
     expect(reading.badge?.icon).toEqual({ symbol, tone })
     expect(reading.badge?.label).toContain(zh['pr.checks.state.pending'])
     expect(reading.badge?.content?.elements.filter((node) => node.type === 'Icon')).toHaveLength(0)
-    const request = { route: 'detail', scope: current, target: selected, locale: current.locale }
-    const model = await surfaces.readPage!(request, signal)
-    expect(surfaces.pageTab?.(model)).toEqual({ label: '#42 · ' + state, icon: { symbol, tone } })
+    const badgeAction = reading.actions.find((action) => action.ref === reading.badge?.actionRef)
+    expect(badgeAction?.tab).toEqual({ label: '#42 · ' + state, icon: { symbol, tone } })
+    const summaryAction = reading.actions.find((action) => action.ref !== reading.badge?.actionRef)
+    expect(summaryAction?.tab).toEqual({ label: '#42 · ' + state, icon: { symbol, tone } })
   }
 )
 

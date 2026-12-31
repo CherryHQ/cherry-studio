@@ -106,9 +106,8 @@ flowchart TD
   Header --> Gate[Host action check]
   Badge -->|page only| Gate
   Summary --> Gate
-  Gate -->|page| Model[Validated page model]
-  Model --> Page[WebView detail]
-  Model -->|optional label and icon| Tab[Host panel tab]
+  Gate -->|page| Page[WebView detail]
+  Snapshot -->|selected action tab| Tab[Host panel tab]
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
@@ -126,7 +125,7 @@ flowchart TD
 
 **Workspace.** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) keeps one opaque handle per repository choice in a window and login. A failed task can restore its selection when a later page loads. A different host or login invalidates the handle, even for an identical label. The provider uses the verified host for both preflight and clone. Progress and cancellation belong to a window and operation ID. Closing a page leaves accepted work with its owner.
 
-**Panel tabs.** A provider can derive a label and icon from the same model as the page. The host validates them and updates only the matching panel in the owning window. GitHub shows the PR number and state in the tab and reports checks separately. The tab retains its last status while inactive and clears it on close or a session change.
+**Panel tabs.** A provider can attach an optional `tab` label and icon to each page `SurfaceAction` in `read`. The host validates them, applies the projected tab immediately on selection, and refreshes it on subsequent surface reads even while the panel is inactive. Re-activating the same authorized target within the same scope and identity reuses the existing selection token so the live guest keeps unsent edits. A full reset clears the selection and tab metadata across both active and inactive tabs. GitHub shows the PR number and state in the tab and reports checks separately.
 
 **Badge navigation.** The [badge contract](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) lets a plugin bind one page to a session badge. GitHub opens the numbered PR even when more reviews are available. Activating a badge selects its session. If the user then changes sessions, a late result cannot open a panel in the new session.
 

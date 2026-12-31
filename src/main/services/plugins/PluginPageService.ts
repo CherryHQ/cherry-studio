@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 
 import { app, session, webContents, type WebContents, type WebPreferences } from 'electron'
 
@@ -7,7 +6,7 @@ import { application } from '@application'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { denyGuestNetwork } from '@main/core/security/guestNetwork'
 import type { InputFor, WindowId } from '@shared/ipc/types'
-import { pluginPagePartition, type SurfacePageTab } from '@shared/utils/pluginSurfaces'
+import { pluginPagePartition } from '@shared/utils/pluginSurfaces'
 
 import { PageActions } from './PageActions'
 
@@ -149,7 +148,6 @@ export class PluginPageService extends BaseService {
       throw error
     }
     let guest: WebContents | undefined
-    let currentTab: SurfacePageTab | null = null
     let refreshUntil = 0
     const deny = (event: Electron.Event) => event.preventDefault()
     isolated.setPermissionCheckHandler(() => false)
@@ -234,19 +232,8 @@ export class PluginPageService extends BaseService {
       if (!isModel(request.url)) return new Response(null, { status: 403 })
       try {
         const query = new URL(request.url).searchParams.get('query') ?? undefined
-        const { model, tab } = await registry.runPluginOperation(
-          pluginId,
-          async (ctx) => {
-            const model = await actions.read(ctx.signal, query)
-            return { model, tab: page.tab(model.data) }
-          },
-          signal
-        )
+        const model = await registry.runPluginOperation(pluginId, (ctx) => actions.read(ctx.signal, query), signal)
         lifetime.throwIfAborted()
-        if (!isDeepStrictEqual(tab, currentTab)) {
-          currentTab = tab
-          application.get('IpcApiService').send(windowId, 'plugin.page.tab', { id, tab })
-        }
         return Response.json(
           { route: page.request.route, locale: page.request.locale, dark, ...model },
           { headers: { 'Cache-Control': 'no-store' } }
