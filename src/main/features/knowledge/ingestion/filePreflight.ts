@@ -36,7 +36,10 @@ export async function preflightKnowledgeFile(
   } catch {
     return initial
   }
-  if (format?.reader === 'anydoc' && isWinArm64 && !['.doc', '.docx', '.epub'].includes(extension)) {
+  // anydoc needs a native build, but not every anydoc-routed extension depends on it: .doc, .docx
+  // and .epub have their own readers, and .xls is extracted in pure JavaScript first and only falls
+  // back to anydoc when that fails, so an ordinary BIFF workbook is readable on Windows ARM64.
+  if (format?.reader === 'anydoc' && isWinArm64 && !['.doc', '.docx', '.epub', '.xls'].includes(extension)) {
     return evaluateKnowledgeFilePreflight({ ...input, parserAvailable: false })
   }
   if (extension !== '.pdf') return evaluateKnowledgeFilePreflight(input)
