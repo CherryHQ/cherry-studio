@@ -313,7 +313,7 @@ export async function executeBufferedStreamSequence<
       held.length = 0
     }
 
-    if (didSwitch() && !isLast) {
+    if (!flowing && didSwitch() && !isLast) {
       input.onSwitch?.({ from: candidate, to: input.candidates[index + 1], index })
       continue
     }

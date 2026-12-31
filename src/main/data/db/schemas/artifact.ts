@@ -13,9 +13,7 @@ export const artifactTable = sqliteTable(
   'artifact',
   {
     id: uuidPrimaryKey(),
-    agentId: text()
-      .notNull()
-      .references(() => agentTable.id, { onDelete: 'cascade' }),
+    agentId: text().references(() => agentTable.id, { onDelete: 'set null' }),
     sessionId: text()
       .notNull()
       .references(() => agentSessionTable.id, { onDelete: 'cascade' }),

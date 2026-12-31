@@ -15,6 +15,7 @@ import type { DbType } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { artifactService } from '@data/services/ArtifactService'
 import { relocateSystemWorkspaces } from '@main/ai/agentSession/relocateSystemWorkspaces'
 import { prepareAgentSessionWorkspaceDirectory } from '@main/ai/runtime/agentSessionWorkspace'
 import { AgentConfigurationSchema } from '@shared/data/api/schemas/agents'
@@ -47,7 +48,7 @@ describe('Migration 0073 atomic cutover (assistants/topics/messages -> unified s
     tempDir = mkdtempSync(join(tmpdir(), 'cs-cutover-0073-'))
     sqlite = new Database(join(tempDir, 'test.db'))
     db = drizzle({ client: sqlite, casing: 'snake_case' })
-    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0073_unified_agent_session_cutover'))
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0074_unified_agent_session_cutover'))
   })
 
   afterEach(() => {
@@ -656,5 +657,113 @@ describe('Migration 0073 atomic cutover (assistants/topics/messages -> unified s
       `[PERF:Migration0054_500Topics_5000Msgs] seed=${seedMs.toFixed(2)}ms | cutover_0054=${migMs.toFixed(2)}ms`
     )
     expect(migMs).toBeLessThan(3000)
+  })
+
+  it('preserves generated-file artifacts for orphan topics retained after assistant deletion and restores them on reassignment', () => {
+    const { modelId } = seedBaseCatalog()
+    const now = Date.UTC(2026, 5, 16, 12, 0, 0)
+    const deletedAssistantId = randomUUID()
+    const targetAssistantId = randomUUID()
+    const retainedTopicId = randomUUID()
+    const rootMsgId = randomUUID()
+    const fileEntryId = randomUUID()
+    const artifactId = randomUUID()
+
+    sqlite
+      .prepare(
+        `INSERT INTO assistant (id, name, prompt, emoji, description, model_id, settings, order_key, created_at, updated_at) VALUES
+         (?, 'Deleted Assistant', '', '🤖', '', ?, ?, 'a0', ?, ?),
+         (?, 'Target Assistant', '', '✨', '', ?, ?, 'a1', ?, ?)`
+      )
+      .run(
+        deletedAssistantId,
+        modelId,
+        JSON.stringify(DEFAULT_ASSISTANT_SETTINGS),
+        now,
+        now,
+        targetAssistantId,
+        modelId,
+        JSON.stringify(DEFAULT_ASSISTANT_SETTINGS),
+        now,
+        now
+      )
+    sqlite
+      .prepare(
+        `INSERT INTO file_entry (id, origin, name, ext, size, cleanup_policy, created_at, updated_at)
+         VALUES (?, 'internal', 'generated', 'png', 2048, 'delete_when_unreferenced', ?, ?)`
+      )
+      .run(fileEntryId, now, now)
+    sqlite
+      .prepare(
+        `INSERT INTO topic (id, name, is_name_manually_edited, assistant_id, order_key, last_activity_at, created_at, updated_at)
+         VALUES (?, 'Retained Orphan Chat', 1, ?, 'a0', ?, ?, ?)`
+      )
+      .run(retainedTopicId, deletedAssistantId, now, now, now)
+    sqlite
+      .prepare(
+        `INSERT INTO message (id, topic_id, role, data, searchable_text, status, created_at, updated_at)
+         VALUES (?, ?, 'root', '{"parts":[]}', '', 'success', ?, ?)`
+      )
+      .run(rootMsgId, retainedTopicId, now, now)
+    sqlite
+      .prepare(
+        `INSERT INTO artifact (id, topic_id, file_entry_id, title, size, reported_at)
+         VALUES (?, ?, ?, 'generated.png', 2048, ?)`
+      )
+      .run(artifactId, retainedTopicId, fileEntryId, now)
+
+    // Simulate permanent deletion of the assistant while retaining its topic (ON DELETE SET NULL).
+    sqlite.prepare(`DELETE FROM assistant WHERE id = ?`).run(deletedAssistantId)
+    expect(
+      (sqlite.prepare(`SELECT assistant_id FROM topic WHERE id = ?`).get(retainedTopicId) as { assistant_id: null })
+        .assistant_id
+    ).toBeNull()
+
+    const migrationResult = runMigrations(db, resolveMigrationsPath())
+    expect(migrationResult.violations).toEqual([])
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
+
+    const migratedArtifact = sqlite
+      .prepare(`SELECT id, agent_id, session_id, file_entry_id, title FROM artifact WHERE id = ?`)
+      .get(artifactId) as
+      | { id: string; agent_id: string | null; session_id: string; file_entry_id: string; title: string }
+      | undefined
+    expect(migratedArtifact).toEqual({
+      id: artifactId,
+      agent_id: null,
+      session_id: retainedTopicId,
+      file_entry_id: fileEntryId,
+      title: 'generated.png'
+    })
+
+    vi.spyOn(application, 'get').mockImplementation((name) => {
+      if (name === 'DbService') {
+        return {
+          getDb: () => db,
+          withWriteTx: <T>(fn: (tx: DbType) => T): T => sqlite.transaction(() => fn(db))()
+        } as never
+      }
+      if (name === 'FileManager') {
+        return {
+          getUrl: (id: string) => `cherry-file://${id}`
+        } as never
+      }
+      return undefined as never
+    })
+
+    // While unassigned, no agent lists the artifact; once reassigned, it reappears under the new agent.
+    expect(artifactService.list({ agentId: targetAssistantId }).items).toEqual([])
+
+    agentSessionService.update(retainedTopicId, { agentId: targetAssistantId })
+
+    const restoredArtifacts = artifactService.list({ agentId: targetAssistantId })
+    expect(restoredArtifacts.items).toEqual([
+      expect.objectContaining({
+        id: artifactId,
+        sourceId: retainedTopicId,
+        fileEntryId,
+        title: 'generated.png'
+      })
+    ])
   })
 })

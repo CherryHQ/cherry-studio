@@ -1175,6 +1175,7 @@ export class AgentSessionService {
         : query.agentId
           ? eq(agentsTable.id, query.agentId)
           : undefined
+    const workspaceTypeFilter = query.workspaceType ? eq(agentWorkspaceTable.type, query.workspaceType) : undefined
     const [row] = db
       .select({
         session: sessionsTable,
@@ -1186,7 +1187,7 @@ export class AgentSessionService {
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
       .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
-      .where(and(conversationFilter, isNull(sessionsTable.deletedAt), ownerFilter))
+      .where(and(conversationFilter, isNull(sessionsTable.deletedAt), ownerFilter, workspaceTypeFilter))
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
       .limit(1)
       .all()

@@ -1,6 +1,8 @@
 import { loggerService } from '@logger'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
+import { SESSION_NAME_MAX_LENGTH } from '@shared/data/api/schemas/agentSessions'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { AnthropicImporter } from './importers/AnthropicImporter'
 import { ChatgptImporter } from './importers/ChatgptImporter'
@@ -119,9 +121,14 @@ class ImportService {
       const agentName = i18n.t(importerKey, { defaultValue: `${importer.name} Import` })
       onProgress?.(20)
 
+      const conversations = result.conversations.map((conversation) => ({
+        ...conversation,
+        name: conversation.name.slice(0, clampSurrogateBoundary(conversation.name, SESSION_NAME_MAX_LENGTH))
+      }))
+
       const imported = await ipcApi.request('ai.agent.import_conversations', {
         agent: { name: agentName, emoji: importer.emoji },
-        conversations: result.conversations
+        conversations
       })
       onProgress?.(100)
 

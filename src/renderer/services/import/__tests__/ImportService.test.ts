@@ -287,4 +287,69 @@ describe('importService.importConversations', () => {
     })
     expect(vi.mocked(ipcApi.request)).toHaveBeenCalledTimes(1)
   })
+
+  it('clamps long Unicode conversation titles at surrogate boundaries to satisfy the IPC command schema for both ChatGPT and Claude exports', async () => {
+    const { ImportConversationsCommandSchema } = await import('@shared/ipc/schemas/ai')
+    const { SESSION_NAME_MAX_LENGTH } = await import('@shared/data/api/schemas/agentSessions')
+    // Surrogate pair '😀' starts at index 254 (high surrogate at 254, low at 255) so naive slice(0, 255) splits it.
+    const longUnicodeTitle = `${'a'.repeat(SESSION_NAME_MAX_LENGTH - 1)}😀extra-title-tail`
+
+    vi.mocked(ipcApi.request).mockResolvedValue({
+      agent: { id: 'agent-1', name: 'Import', type: 'pi-durable' },
+      sessionIds: ['session-1', 'session-2'],
+      messagesCount: 3
+    })
+
+    const chatgptResponse = await importService.importConversations(chatgptExport(longUnicodeTitle), 'chatgpt')
+    expect(chatgptResponse.success).toBe(true)
+    const chatgptPayload = vi.mocked(ipcApi.request).mock.calls[0][1]
+    expect(ImportConversationsCommandSchema.safeParse(chatgptPayload).success).toBe(true)
+    const chatgptName = (chatgptPayload as { conversations: Array<{ name: string }> }).conversations[1].name
+    expect(chatgptName.length).toBeLessThanOrEqual(SESSION_NAME_MAX_LENGTH)
+    expect(chatgptName).toBe('a'.repeat(SESSION_NAME_MAX_LENGTH - 1))
+
+    vi.mocked(ipcApi.request).mockClear()
+
+    const claudeExport = JSON.stringify([
+      {
+        uuid: 'conv-1',
+        name: 'Short title',
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:10.000Z',
+        chat_messages: [
+          {
+            uuid: 'm-1',
+            sender: 'human',
+            text: 'Hi',
+            content: [{ type: 'text', text: 'Hi' }],
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z'
+          }
+        ]
+      },
+      {
+        uuid: 'conv-2',
+        name: longUnicodeTitle,
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:10.000Z',
+        chat_messages: [
+          {
+            uuid: 'm-2',
+            sender: 'human',
+            text: 'Long title turn',
+            content: [{ type: 'text', text: 'Long title turn' }],
+            created_at: '2026-01-01T00:00:00.000Z',
+            updated_at: '2026-01-01T00:00:00.000Z'
+          }
+        ]
+      }
+    ])
+    const claudeResponse = await importService.importConversations(claudeExport, 'claude')
+    expect(claudeResponse.success).toBe(true)
+    const claudePayload = vi.mocked(ipcApi.request).mock.calls[0][1]
+    expect(ImportConversationsCommandSchema.safeParse(claudePayload).success).toBe(true)
+    const claudeName = (claudePayload as { conversations: Array<{ name: string }> }).conversations[1].name
+    expect(claudeName.length).toBeLessThanOrEqual(SESSION_NAME_MAX_LENGTH)
+    expect(claudeName).toBe('a'.repeat(SESSION_NAME_MAX_LENGTH - 1))
+  })
 })

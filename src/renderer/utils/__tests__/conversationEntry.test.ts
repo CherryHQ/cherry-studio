@@ -82,7 +82,7 @@ describe('resolveAgentEntrySessionIdForMode', () => {
     expect(mocks.get).toHaveBeenCalledTimes(1)
   })
 
-  it('scans active sessions when the remembered session belongs to the opposite mode', async () => {
+  it('queries /agent-sessions/latest scoped to workspaceType when the remembered session belongs to the opposite mode', async () => {
     mocks.getPersist.mockReturnValue('session-chat-1')
     mocks.get
       .mockResolvedValueOnce({
@@ -91,29 +91,27 @@ describe('resolveAgentEntrySessionIdForMode', () => {
         workspace: { type: 'system' }
       })
       .mockResolvedValueOnce({
-        items: [
-          { id: 'session-chat-1', workspaceId: 'ws-sys-1', workspace: { type: 'system' } },
-          { id: 'session-work-2', workspaceId: 'ws-user-2', workspace: { type: 'user' } }
-        ]
+        session: { id: 'session-work-2', workspaceId: 'ws-user-2', workspace: { type: 'user' } }
       })
 
     await expect(resolveAgentEntrySessionIdForMode('work')).resolves.toBe('session-work-2')
+    expect(mocks.get).toHaveBeenNthCalledWith(2, '/agent-sessions/latest', {
+      query: { workspaceType: 'user' }
+    })
   })
 
-  it('resolves system-workspace sessions in chat mode and returns null when none exist', async () => {
+  it('resolves system-workspace sessions in chat mode via /agent-sessions/latest and returns null when none exist', async () => {
     mocks.getPersist.mockReturnValue(null)
     mocks.get.mockResolvedValueOnce({
-      items: [
-        { id: 'session-work-1', workspaceId: 'ws-user-1', workspace: { type: 'user' } },
-        { id: 'session-chat-2', workspaceId: 'ws-sys-2', workspace: { type: 'system' } }
-      ]
+      session: { id: 'session-chat-2', workspaceId: 'ws-sys-2', workspace: { type: 'system' } }
     })
 
     await expect(resolveAgentEntrySessionIdForMode('chat')).resolves.toBe('session-chat-2')
-
-    mocks.get.mockResolvedValueOnce({
-      items: [{ id: 'session-work-1', workspaceId: 'ws-user-1', workspace: { type: 'user' } }]
+    expect(mocks.get).toHaveBeenCalledWith('/agent-sessions/latest', {
+      query: { workspaceType: 'system' }
     })
+
+    mocks.get.mockResolvedValueOnce({ session: null })
     await expect(resolveAgentEntrySessionIdForMode('chat')).resolves.toBeNull()
   })
 })

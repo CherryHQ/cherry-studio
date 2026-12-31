@@ -14,7 +14,7 @@ import { groupTable } from '@data/db/schemas/group'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 describe('migration 0073 migrate-forward', () => {
-  const dbh = setupTestDatabase({ beforeMigration: '0073_unified_agent_session_cutover' })
+  const dbh = setupTestDatabase({ beforeMigration: '0074_unified_agent_session_cutover' })
 
   it('adds unified columns, backfills agents, and cleans legacy tables after 0056', () => {
     const groupId = uuidv4()

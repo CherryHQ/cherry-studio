@@ -17,7 +17,8 @@ import { AgentWorkspaceEnvironmentEntitySchema } from './agentWorkspaceEnvironme
 import {
   type AgentSessionWorkspaceSource,
   AgentSessionWorkspaceSourceSchema,
-  AgentWorkspaceEntitySchema
+  AgentWorkspaceEntitySchema,
+  AgentWorkspaceTypeSchema
 } from './agentWorkspaces'
 
 // ============================================================================
@@ -29,7 +30,8 @@ import {
  * and the length is capped at 255 — matching topic.name semantics
  * (`TopicNameEntitySchema`).
  */
-export const SessionNameEntitySchema = z.string().max(255)
+export const SESSION_NAME_MAX_LENGTH = 255
+export const SessionNameEntitySchema = z.string().max(SESSION_NAME_MAX_LENGTH)
 
 export const AgentSessionEntitySchema = z.strictObject({
   id: z.string(),
@@ -121,9 +123,10 @@ export const ListAgentSessionsQuerySchema = z.strictObject({
 export type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
 export type ListAgentSessionsQuery = z.output<typeof ListAgentSessionsQuerySchema>
 
-/** Optional owner scope for `GET /agent-sessions/latest`; omitted means global latest. */
+/** Optional owner/workspace-type scope for `GET /agent-sessions/latest`; omitted means global latest. */
 export const LatestAgentSessionQuerySchema = z.strictObject({
-  agentId: z.string().min(1).optional()
+  agentId: z.string().min(1).optional(),
+  workspaceType: AgentWorkspaceTypeSchema.optional()
 })
 export type LatestAgentSessionQuery = z.infer<typeof LatestAgentSessionQuerySchema>
 

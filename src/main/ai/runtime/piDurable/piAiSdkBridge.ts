@@ -534,6 +534,7 @@ export interface PipeAiSdkFullStreamOptions {
   requiresPlainToolReasoning: boolean
   providerOptionsKey: string
   signal?: AbortSignal
+  onStreamError?: (cause: unknown) => void
   onTransportFailure?: (failure: RecoverableModelTransportFailure, errorMessage: AssistantMessage) => void
   onErrorBeforeEnd?: (errorMessage: AssistantMessage) => void
 }
@@ -555,6 +556,7 @@ export async function pipeAiSdkFullStreamToPi(
     requiresPlainToolReasoning,
     providerOptionsKey,
     signal,
+    onStreamError,
     onTransportFailure,
     onErrorBeforeEnd
   } = options
@@ -916,6 +918,9 @@ export async function pipeAiSdkFullStreamToPi(
     partial.stopReason = reason
     partial.errorMessage = cause instanceof Error ? cause.message : String(cause)
     if (reason === 'error') {
+      // Only pre-content failures may trigger model failover; once content blocks exist on `partial`,
+      // the producer may hit an error before the consumer drains buffered events.
+      if (partial.content.length === 0) onStreamError?.(cause)
       const failure = recoverableModelTransportFailure(cause)
       if (failure) onTransportFailure?.(failure, partial)
       onErrorBeforeEnd?.(partial)

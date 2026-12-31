@@ -1081,7 +1081,7 @@ describe('applyMigrations over a populated database', () => {
   })
 
   it('retires prompt visibility and bindings while preserving both global and restricted prompts', () => {
-    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0073_unified_agent_session_cutover'))
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'baseline'), '0074_unified_agent_session_cutover'))
     sqlite
       .prepare(
         `INSERT INTO prompt (id, title, content, visibility, order_key, created_at, updated_at)
@@ -1358,7 +1358,7 @@ describe('applyMigrations over a populated database', () => {
 
     applyMigrations(
       db,
-      baselineMigrationsFolder(join(tempDir, 'pre-0073-activity'), '0073_unified_agent_session_cutover')
+      baselineMigrationsFolder(join(tempDir, 'pre-0073-activity'), '0074_unified_agent_session_cutover')
     )
 
     expect(sqlite.prepare(`SELECT last_activity_at FROM topic WHERE id = 'topic-activity'`).get()).toEqual({
@@ -1460,7 +1460,7 @@ describe('applyMigrations over a populated database', () => {
     sqlite.close()
     sqlite = new Database(join(tempDir, 'test.db'))
     db = drizzle({ client: sqlite, casing: 'snake_case' })
-    const pre0073 = baselineMigrationsFolder(join(tempDir, 'pre-0073-avatar'), '0073_unified_agent_session_cutover')
+    const pre0073 = baselineMigrationsFolder(join(tempDir, 'pre-0073-avatar'), '0074_unified_agent_session_cutover')
     applyMigrations(db, pre0073)
     const expected = tables.map((table, index) =>
       table === 'topic'

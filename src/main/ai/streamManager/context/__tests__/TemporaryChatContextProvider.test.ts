@@ -415,4 +415,32 @@ describe('TemporaryChatContextProvider', () => {
     expect(prepared.models[0].request.knowledgeBaseIds).toBeUndefined()
     expect(prepared.models[0].request.callOverrides).toBeUndefined()
   })
+
+  it('preserves AiService internal SDK execution for seeded-default Quick Assistant model (cherryai::qwen)', async () => {
+    const { isPublicGatewayRoutableModel } = await import('@shared/utils/model')
+    getTopicMock.mockReturnValue({ id: 'quick-1', agentId: undefined })
+    const cherryAiProvider = { id: 'cherryai', name: 'CherryAI', isEnabled: true }
+    const cherryAiModel = {
+      id: 'cherryai::qwen',
+      providerId: 'cherryai',
+      apiModelId: 'qwen',
+      name: 'Qwen',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true
+    }
+    getByProviderIdMock.mockReturnValue(cherryAiProvider)
+    getByKeyMock.mockReturnValue(cherryAiModel)
+
+    expect(isPublicGatewayRoutableModel(cherryAiModel as never, cherryAiProvider as never)).toBe(false)
+
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      openReq({ topicId: 'quick-1', mentionedModelIds: ['cherryai::qwen'] }),
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].modelId).toBe('cherryai::qwen')
+    expect(prepared.models[0].request.runtime).toBeUndefined()
+  })
 })

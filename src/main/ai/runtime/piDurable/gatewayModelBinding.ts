@@ -284,7 +284,8 @@ export async function createPiGatewayModelBinding(
           if (pending && pending.cherryReplayRouteId !== routeId) throw new ToolContinuationRouteError()
           options?.signal?.throwIfAborted()
           const pinnedModel =
-            endpoint.endpointType && endpoint.endpointType !== current.model.endpointTypes?.[0]
+            endpoint.endpointType &&
+            (current.model.endpointTypes?.length !== 1 || current.model.endpointTypes[0] !== endpoint.endpointType)
               ? { ...current.model, endpointTypes: [endpoint.endpointType] }
               : current.model
 
@@ -383,12 +384,16 @@ export async function createPiGatewayModelBinding(
               })
           })
 
+          const activeRoutingAttempt = routingAttemptScope.getStore()
           await pipeAiSdkFullStreamToPi(piAi, fullStream, output, {
             model: boundModel,
             routeId: replayRouteId,
             requiresPlainToolReasoning,
             providerOptionsKey: resolvedProviderOptionsKey,
             signal: options?.signal,
+            onStreamError: (cause) => {
+              activeRoutingAttempt?.canSwitch(cause, boundModel.id)
+            },
             ...(transportFailures &&
               !options?.readOnlyFork && {
                 onTransportFailure: (failure) => {
@@ -498,12 +503,15 @@ async function streamRoutedAttempts(args: {
       const target = await resolveGatewayModelAddress(gatewayAddressForUniqueModelId(uniqueModelId), true)
       const binding = await args.bindTo(target.provider, target.model)
       let switched = false
+      let committed = false
       const attempt: RoutingAttempt = {
         canSwitch: (failure) => {
+          if (committed) return false
           switched = !isLast && route.shouldSwitchModel(failure)
           return switched
         },
         started: () => {
+          committed = true
           route.commit(uniqueModelId)
           args.onAnswered(answeredModelSnapshot(uniqueModelId))
         }

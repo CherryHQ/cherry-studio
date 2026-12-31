@@ -588,6 +588,46 @@ describe('AgentSessionService', () => {
       expect(agentSessionService.getLatestActive()?.id).toBe('actually-latest')
     })
 
+    it('filters by workspaceType regardless of how many newer opposite-mode sessions exist', async () => {
+      const userWorkspace = await createWorkspace('work-mode-latest')
+      const systemSession = agentSessionService.create({
+        agentId: 'agent-session-test',
+        name: 'System Seed',
+        workspace: { type: 'system' }
+      })
+
+      await dbh.db.insert(agentSessionTable).values([
+        {
+          id: 'session-work-older',
+          agentId: 'agent-session-test',
+          name: 'Older Work Session',
+          workspaceId: userWorkspace.id,
+          orderKey: 'a0',
+          lastActivityAt: 100
+        },
+        {
+          id: 'session-chat-newer-1',
+          agentId: 'agent-session-test',
+          name: 'Newer Chat Session 1',
+          workspaceId: systemSession.workspaceId,
+          orderKey: 'a1',
+          lastActivityAt: Date.now() + 10_000
+        },
+        {
+          id: 'session-chat-newer-2',
+          agentId: 'agent-session-test',
+          name: 'Newer Chat Session 2',
+          workspaceId: systemSession.workspaceId,
+          orderKey: 'a2',
+          lastActivityAt: Date.now() + 20_000
+        }
+      ])
+
+      expect(agentSessionService.getLatestActive()?.id).toBe('session-chat-newer-2')
+      expect(agentSessionService.getLatestActive({ workspaceType: 'system' })?.id).toBe('session-chat-newer-2')
+      expect(agentSessionService.getLatestActive({ workspaceType: 'user' })?.id).toBe('session-work-older')
+    })
+
     it('returns null when there are no sessions', () => {
       expect(agentSessionService.getLatestActive()).toBeNull()
     })

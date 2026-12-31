@@ -502,35 +502,54 @@ WHERE cmfr.`role` = 'tool_output'
   AND EXISTS (SELECT 1 FROM `file_entry` AS f WHERE f.`id` = cmfr.`file_entry_id`);--> statement-breakpoint
 CREATE TABLE `__new_artifact` (
 	`id` text PRIMARY KEY NOT NULL,
-	`agent_id` text NOT NULL,
+	`agent_id` text,
 	`session_id` text NOT NULL,
 	`path` text,
 	`file_entry_id` text,
 	`title` text NOT NULL,
 	`size` integer,
 	`reported_at` integer NOT NULL,
-	FOREIGN KEY (`agent_id`) REFERENCES `agent`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`agent_id`) REFERENCES `agent`(`id`) ON UPDATE no action ON DELETE set null,
 	FOREIGN KEY (`session_id`) REFERENCES `agent_session`(`id`) ON UPDATE no action ON DELETE cascade,
 	CONSTRAINT "artifact_owner_check" CHECK(("__new_artifact"."path" IS NOT NULL AND "__new_artifact"."file_entry_id" IS NULL) OR ("__new_artifact"."path" IS NULL AND "__new_artifact"."file_entry_id" IS NOT NULL))
 );--> statement-breakpoint
 INSERT INTO `__new_artifact`("id", "agent_id", "session_id", "path", "file_entry_id", "title", "size", "reported_at")
-SELECT a.`id`, a.`agent_id`, a.`session_id`, a.`path`, a.`file_entry_id`, a.`title`, a.`size`, a.`reported_at`
+SELECT
+  a.`id`,
+  CASE
+    WHEN a.`agent_id` IS NOT NULL AND EXISTS (SELECT 1 FROM `agent` AS ag WHERE ag.`id` = a.`agent_id`) THEN a.`agent_id`
+    WHEN s.`agent_id` IS NOT NULL AND EXISTS (SELECT 1 FROM `agent` AS ag WHERE ag.`id` = s.`agent_id`) THEN s.`agent_id`
+    ELSE NULL
+  END,
+  a.`session_id`,
+  a.`path`,
+  a.`file_entry_id`,
+  a.`title`,
+  a.`size`,
+  a.`reported_at`
 FROM `artifact` AS a
-WHERE a.`agent_id` IS NOT NULL
-  AND a.`session_id` IS NOT NULL
+INNER JOIN `agent_session` AS s ON s.`id` = a.`session_id`
+WHERE a.`session_id` IS NOT NULL
   AND a.`path` IS NOT NULL
-  AND a.`file_entry_id` IS NULL
-  AND EXISTS (SELECT 1 FROM `agent` AS ag WHERE ag.`id` = a.`agent_id`)
-  AND EXISTS (SELECT 1 FROM `agent_session` AS s WHERE s.`id` = a.`session_id`);--> statement-breakpoint
+  AND a.`file_entry_id` IS NULL;--> statement-breakpoint
 INSERT OR IGNORE INTO `__new_artifact`("id", "agent_id", "session_id", "path", "file_entry_id", "title", "size", "reported_at")
-SELECT a.`id`, s.`agent_id`, s.`id`, NULL, a.`file_entry_id`, a.`title`, a.`size`, a.`reported_at`
+SELECT
+  a.`id`,
+  CASE
+    WHEN s.`agent_id` IS NOT NULL AND EXISTS (SELECT 1 FROM `agent` AS ag WHERE ag.`id` = s.`agent_id`) THEN s.`agent_id`
+    ELSE NULL
+  END,
+  s.`id`,
+  NULL,
+  a.`file_entry_id`,
+  a.`title`,
+  a.`size`,
+  a.`reported_at`
 FROM `artifact` AS a
 INNER JOIN `agent_session` AS s ON s.`id` = a.`topic_id`
 WHERE a.`topic_id` IS NOT NULL
   AND a.`file_entry_id` IS NOT NULL
-  AND a.`path` IS NULL
-  AND s.`agent_id` IS NOT NULL
-  AND EXISTS (SELECT 1 FROM `agent` AS ag WHERE ag.`id` = s.`agent_id`);--> statement-breakpoint
+  AND a.`path` IS NULL;--> statement-breakpoint
 DROP TABLE `artifact`;--> statement-breakpoint
 ALTER TABLE `__new_artifact` RENAME TO `artifact`;--> statement-breakpoint
 CREATE UNIQUE INDEX `artifact_session_path_uq` ON `artifact` (`session_id`,`path`);--> statement-breakpoint

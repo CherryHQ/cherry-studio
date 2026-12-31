@@ -13,9 +13,11 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { resolveEffectiveContextSettings } from '@shared/utils/contextSettings'
+import { getRawModelId } from '@shared/utils/model'
 
 import type { AiStreamRequest } from '../../types'
 import { PersistenceListener } from '../listeners/PersistenceListener'
@@ -151,18 +153,32 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
     const serviceTier =
       (req.trigger === 'submit-message' ? req.serviceTier : undefined) ?? agent?.configuration?.service_tier
 
-    const runtime = agent
-      ? (() => {
-          const agentOverrides = resolveAgentInferenceOverrides(agent.configuration)
-          const effectiveLanguage = getEffectiveAgentLanguage(agent)
-          return {
-            kind: 'ephemeral-pi-durable' as const,
-            ...(agent.instructions ? { instructions: agent.instructions } : {}),
-            ...agentOverrides,
-            ...(effectiveLanguage !== null ? { effectiveLanguage } : {})
+    // Managed CherryAI default (`cherryai::qwen`, e.g. seeded Quick Assistant) is excluded from
+    // gateway-routable models and runs on AiService's internal SDK execution path instead of Pi.
+    const useInternalSdkPath = isManagedCherryAiDefaultModel(providerId, getRawModelId(model))
+    const agentOverrides = agent ? resolveAgentInferenceOverrides(agent.configuration) : undefined
+    const runtime = useInternalSdkPath
+      ? undefined
+      : agent
+        ? (() => {
+            const effectiveLanguage = getEffectiveAgentLanguage(agent)
+            return {
+              kind: 'ephemeral-pi-durable' as const,
+              ...(agent.instructions ? { instructions: agent.instructions } : {}),
+              ...agentOverrides,
+              ...(effectiveLanguage !== null ? { effectiveLanguage } : {})
+            }
+          })()
+        : { kind: 'ephemeral-pi-durable' as const }
+
+    const callOverrides =
+      useInternalSdkPath && agentOverrides && Object.keys(agentOverrides).length > 0
+        ? {
+            ...(agentOverrides.temperature !== undefined && { temperature: agentOverrides.temperature }),
+            ...(agentOverrides.topP !== undefined && { topP: agentOverrides.topP }),
+            ...(agentOverrides.maxOutputTokens !== undefined && { maxOutputTokens: agentOverrides.maxOutputTokens })
           }
-        })()
-      : { kind: 'ephemeral-pi-durable' as const }
+        : undefined
 
     const streamRequest: AiStreamRequest = {
       conversation: { id: req.topicId, topicId: req.topicId },
@@ -173,9 +189,10 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       messages: history,
       reasoningEffort,
       serviceTier,
+      ...(callOverrides && Object.keys(callOverrides).length > 0 ? { callOverrides } : {}),
       ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
       ...(oneShot ? { oneShot: true } : {}),
-      runtime
+      ...(runtime ? { runtime } : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

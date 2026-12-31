@@ -1515,4 +1515,167 @@ describe('Cherry Cloud Auto', () => {
     expect(reply.stopReason).toBe('error')
     expect(commit).not.toHaveBeenCalled()
   })
+
+  it('switches to the reserve model when the primary stream yields an eligible SDK error part before content', async () => {
+    gateway.respondStream = async (input) => {
+      if (input.uniqueModelId === 'cherryai-subscription::flash') {
+        return {
+          fullStream: (async function* () {
+            yield { type: 'start' as const }
+            yield { type: 'error' as const, error: upstreamFailure }
+          })() as never,
+          endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+          adapter: 'anthropic',
+          providerOptionsKey: 'anthropic',
+          replayRouteId: 'route-cloud',
+          requiresPlainToolReasoning: false
+        }
+      }
+      return streamTextResult('From reserve after stream error')
+    }
+
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const reply = await binding.modelRuntime.completeSimple(
+      binding.model,
+      normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
+    )
+
+    expect(gateway.captured.map((item) => item.uniqueModelId)).toEqual([
+      'cherryai-subscription::flash',
+      'cherryai-subscription::reserve'
+    ])
+    expect(reply.errorMessage).toBeUndefined()
+    expect(reply.content).toEqual([expect.objectContaining({ type: 'text', text: 'From reserve after stream error' })])
+    expect(reply.model).toBe('cherryai-subscription:reserve')
+    expect(commit).toHaveBeenCalledWith('cherryai-subscription::reserve')
+  })
+
+  it('does not switch to the reserve model when an eligible SDK error part arrives after content has flowed', async () => {
+    gateway.respondStream = async () => ({
+      fullStream: (async function* () {
+        yield { type: 'start' as const }
+        yield { type: 'text-start' as const, id: 't1' }
+        yield { type: 'text-delta' as const, id: 't1', text: 'Partial answer' }
+        yield { type: 'error' as const, error: upstreamFailure }
+      })() as never,
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      adapter: 'anthropic',
+      providerOptionsKey: 'anthropic',
+      replayRouteId: 'route-cloud',
+      requiresPlainToolReasoning: false
+    })
+
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const reply = await binding.modelRuntime.completeSimple(
+      binding.model,
+      normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
+    )
+
+    expect(gateway.captured.map((item) => item.uniqueModelId)).toEqual(['cherryai-subscription::flash'])
+    expect(reply.stopReason).toBe('error')
+    expect(reply.errorMessage).toBe('UPSTREAM_UNAVAILABLE')
+    expect(commit).toHaveBeenCalledWith('cherryai-subscription::flash')
+  })
+
+  it('does not switch to the reserve model when aborted during stream iteration', async () => {
+    const controller = new AbortController()
+    gateway.respondStream = async () => ({
+      fullStream: (async function* () {
+        yield { type: 'start' as const }
+        controller.abort()
+        yield { type: 'error' as const, error: upstreamFailure }
+      })() as never,
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      adapter: 'anthropic',
+      providerOptionsKey: 'anthropic',
+      replayRouteId: 'route-cloud',
+      requiresPlainToolReasoning: false
+    })
+
+    const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, cloud, cloudModel('auto'))
+    const reply = await binding.modelRuntime.completeSimple(
+      binding.model,
+      normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] }),
+      { signal: controller.signal }
+    )
+
+    expect(gateway.captured.map((item) => item.uniqueModelId)).toEqual(['cherryai-subscription::flash'])
+    expect(reply.stopReason).toBe('aborted')
+    expect(commit).not.toHaveBeenCalled()
+  })
+})
+
+it('pins the resolved Anthropic endpoint through AiService when CherryIN defaults to OpenAI chat completions', async () => {
+  const cherryin = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'cherryin',
+    name: 'CherryIN',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'cherryin',
+        baseUrl: 'https://open.cherryin.net'
+      },
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        adapterFamily: 'cherryin',
+        baseUrl: 'https://open.cherryin.net'
+      }
+    }
+  })
+  const claudeModel = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'cherryin::anthropic/claude-fable-5.2',
+    providerId: 'cherryin',
+    name: 'Claude Fable 5.2',
+    apiModelId: 'anthropic/claude-fable-5.2',
+    // Anthropic Messages is already first, with OpenAI Chat Completions also listed.
+    endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+    maxOutputTokens: 8192,
+    capabilities: []
+  })
+  registerGatewayModels(cherryin, [claudeModel])
+
+  const requestedUrls: string[] = []
+  gateway.wireFetch = async (input) => {
+    requestedUrls.push(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+    const sse = [
+      'event: message_start',
+      'data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"anthropic/claude-fable-5.2","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}',
+      '',
+      'event: content_block_start',
+      'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}',
+      '',
+      'event: content_block_delta',
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello from Anthropic"}}',
+      '',
+      'event: content_block_stop',
+      'data: {"type":"content_block_stop","index":0}',
+      '',
+      'event: message_delta',
+      'data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":5}}',
+      '',
+      'event: message_stop',
+      'data: {"type":"message_stop"}',
+      ''
+    ].join('\n')
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+  }
+
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-cherryin' }, cherryin, claudeModel)
+  const reply = await binding.modelRuntime.completeSimple(
+    binding.model,
+    normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 1 }] })
+  )
+
+  expect(reply.errorMessage).toBeUndefined()
+  expect(reply.stopReason).toBe('stop')
+  expect(reply.content).toEqual([expect.objectContaining({ type: 'text', text: 'Hello from Anthropic' })])
+  expect(gateway.captured[0]?.resolvedModel?.model.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+  expect(requestedUrls[0]).toContain('/messages')
 })

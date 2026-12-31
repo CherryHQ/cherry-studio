@@ -56,9 +56,10 @@ export async function resolveAgentEntrySessionIdForMode(mode: 'chat' | 'work'): 
     }
   }
 
-  const { items } = await dataApiService.get('/agent-sessions', { query: { limit: 100 } })
-  const match = items.find((session) => matchesMode(session))
-  return match?.id ?? null
+  const { session } = await dataApiService.get('/agent-sessions/latest', {
+    query: { workspaceType: mode === 'work' ? 'user' : 'system' }
+  })
+  return session?.id ?? null
 }
 
 /**

@@ -37,7 +37,7 @@ describe('Migration 0073 drop legacy assistant, topic, and message tables', () =
     sqlite = new Database(join(tempDir, 'test.db'))
     sqlite.pragma('foreign_keys = ON')
     db = drizzle({ client: sqlite, casing: 'snake_case' })
-    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'pre-0073'), '0073_unified_agent_session_cutover'))
+    applyMigrations(db, baselineMigrationsFolder(join(tempDir, 'pre-0073'), '0074_unified_agent_session_cutover'))
   })
 
   afterEach(() => {
@@ -188,6 +188,13 @@ describe('Migration 0073 drop legacy assistant, topic, and message tables', () =
         session_id: 'sess-1',
         path: '/tmp/ws-1/out.md',
         file_entry_id: null
+      },
+      {
+        id: 'art-topic-orphan',
+        agent_id: null,
+        session_id: 'topic-orphan',
+        path: null,
+        file_entry_id: 'file-tool-orphan'
       },
       {
         id: 'art-topic-valid',
