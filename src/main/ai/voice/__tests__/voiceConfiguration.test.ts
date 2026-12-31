@@ -8,7 +8,8 @@ import {
   TranscriptionLanguageSource,
   WINDOWS_ASR_MODEL_ID,
   WINDOWS_TTS_MODEL_ID,
-  VoiceModelSupport
+  VoiceModelSupport,
+  X_ASR_MODEL_ID
 } from '@shared/ai/localVoice'
 
 import { resolveSpeechConfiguration, resolveTranscriptionConfiguration } from '../localAdapters'
@@ -16,6 +17,7 @@ import { appleSpeechDefinition, appleTranscriptionDefinition } from '../localAda
 import { funAsrTranscriptionDefinition } from '../localAdapters/funasr'
 import { qwen3SpeechDefinition } from '../localAdapters/qwen3Tts'
 import { windowsSpeechDefinition, windowsTranscriptionDefinition } from '../localAdapters/windows'
+import { xAsrTranscriptionDefinition } from '../localAdapters/xAsr'
 import { VoiceRuntimeError } from '../VoiceRuntimeError'
 
 const mac = { platform: 'darwin', arch: 'arm64', majorVersion: 26 }
@@ -35,6 +37,23 @@ describe('voice product defaults', () => {
       capabilities: { transcription: [{ input: 'audio', output: 'final' }] },
       modelId: FUNASR_MODEL_ID,
       language: { source: TranscriptionLanguageSource.ModelDefault },
+      status: { status: 'ready' }
+    })
+  })
+
+  it('selects X-ASR by itself only when no other recognizer is ready', async () => {
+    vi.spyOn(appleTranscriptionDefinition, 'status').mockResolvedValue({
+      status: 'not_installed',
+      reason: 'asset_required'
+    })
+    vi.spyOn(xAsrTranscriptionDefinition, 'status').mockResolvedValue({ status: 'ready' })
+    const other = vi.spyOn(funAsrTranscriptionDefinition, 'status').mockResolvedValue({ status: 'ready' })
+    expect(await resolveTranscriptionConfiguration({ language }, undefined, mac)).toMatchObject({
+      modelId: FUNASR_MODEL_ID
+    })
+    other.mockResolvedValue({ status: 'not_installed', reason: 'model_required' })
+    expect(await resolveTranscriptionConfiguration({ language }, undefined, mac)).toMatchObject({
+      modelId: X_ASR_MODEL_ID,
       status: { status: 'ready' }
     })
   })

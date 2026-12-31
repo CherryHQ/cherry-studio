@@ -9,8 +9,13 @@ import {
   WINDOWS_TTS_MODEL_ID,
   TranscriptionLanguageSource,
   VoiceModelSupport,
-  VoiceResourceOperation
+  VoiceResourceOperation,
+  LOCAL_VOICE_MODEL_IDS,
+  isTranscriptionModelId,
+  QWEN3_ASR_MODEL_ID,
+  X_ASR_MODEL_ID
 } from '@shared/ai/localVoice'
+import { checkTranscriptionModel } from '@shared/ai/modelSuitability'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import { voiceRequestSchemas } from '@shared/ipc/schemas/voice'
 
@@ -39,20 +44,43 @@ describe('device-scoped voice catalog and request policy', () => {
   it.each([
     [
       { platform: 'darwin', arch: 'arm64', majorVersion: 26 },
-      [APPLE_ASR_MODEL_ID, APPLE_TTS_MODEL_ID, FUNASR_MODEL_ID, KOKORO_TTS_MODEL_ID]
+      [APPLE_ASR_MODEL_ID, APPLE_TTS_MODEL_ID, FUNASR_MODEL_ID, X_ASR_MODEL_ID, KOKORO_TTS_MODEL_ID]
     ],
     [
       { platform: 'win32', arch: 'x64' },
-      [WINDOWS_ASR_MODEL_ID, WINDOWS_TTS_MODEL_ID, FUNASR_MODEL_ID, KOKORO_TTS_MODEL_ID]
+      [WINDOWS_ASR_MODEL_ID, WINDOWS_TTS_MODEL_ID, FUNASR_MODEL_ID, X_ASR_MODEL_ID, KOKORO_TTS_MODEL_ID]
     ],
-    [{ platform: 'linux', arch: 'x64' }, [FUNASR_MODEL_ID, KOKORO_TTS_MODEL_ID]],
-    [{ platform: 'win32', arch: 'arm64' }, [FUNASR_MODEL_ID, KOKORO_TTS_MODEL_ID]],
-    [{ platform: 'darwin', arch: 'arm64', majorVersion: 12 }, [FUNASR_MODEL_ID, KOKORO_TTS_MODEL_ID]]
+    [{ platform: 'linux', arch: 'x64' }, [FUNASR_MODEL_ID, X_ASR_MODEL_ID, KOKORO_TTS_MODEL_ID]],
+    [{ platform: 'win32', arch: 'arm64' }, [FUNASR_MODEL_ID, X_ASR_MODEL_ID, KOKORO_TTS_MODEL_ID]],
+    [{ platform: 'darwin', arch: 'arm64', majorVersion: 12 }, [FUNASR_MODEL_ID, X_ASR_MODEL_ID, KOKORO_TTS_MODEL_ID]]
   ])('offers only runnable models on %j', (environment, expected) => {
     const catalog = listVoiceModels(environment)
     expect(catalog.models.map((model) => model.id).sort()).toEqual([...expected].sort())
     if (catalog.defaultAsrModelId) expect(expected).toContain(catalog.defaultAsrModelId)
     if (catalog.defaultSpeechModelId) expect(expected).toContain(catalog.defaultSpeechModelId)
+  })
+
+  it('states for every recogniser whether it suits a long live session in Chinese and English', () => {
+    const mac = { platform: 'darwin', arch: 'arm64', majorVersion: 26, minorVersion: 3 }
+    const needs = { live: true, languages: ['zh', 'en'] }
+    const verdicts = LOCAL_VOICE_MODEL_IDS.filter(isTranscriptionModelId).map((id) => [
+      id,
+      checkTranscriptionModel(describeVoiceModel(id, mac), needs, ['zh-CN', 'en-US'])
+    ])
+
+    expect(Object.fromEntries(verdicts)).toEqual({
+      [APPLE_ASR_MODEL_ID]: { suitable: true },
+      [WINDOWS_ASR_MODEL_ID]: { suitable: false, reasons: [VoiceModelSupport.UnsupportedPlatform, 'segment-only'] },
+      [FUNASR_MODEL_ID]: { suitable: false, reasons: ['segment-only'] },
+      [QWEN3_ASR_MODEL_ID]: { suitable: false, reasons: ['session-too-long'] },
+      [X_ASR_MODEL_ID]: { suitable: true }
+    })
+    expect(checkTranscriptionModel(describeVoiceModel(X_ASR_MODEL_ID, mac), { live: true, languages: ['ja'] })).toEqual(
+      {
+        suitable: false,
+        reasons: ['unsupported-language']
+      }
+    )
   })
 
   it('preserves the identity and support reason of saved unavailable models', () => {

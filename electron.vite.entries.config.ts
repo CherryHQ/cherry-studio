@@ -43,6 +43,10 @@ export default {
             'src/main/ai/localModel/runtime/utilityEntries/inferenceRedaction.ts'
           ),
           'inference-llm': resolve(__dirname, 'src/main/ai/localModel/runtime/utilityEntries/inferenceLlm.ts'),
+          'inference-translation': resolve(
+            __dirname,
+            'src/main/ai/localModel/runtime/utilityEntries/inferenceTranslation.ts'
+          ),
           'voice-audio': resolve(__dirname, 'src/main/ai/voice/localAdapters/utilityEntries/voiceAudio.ts')
         }
       },

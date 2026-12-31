@@ -75,6 +75,11 @@ export interface LocalModelStatusSnapshot {
 export const LOCAL_MODEL_DOWNLOAD_RESULTS = ['ready', 'cancelled'] as const
 export type LocalModelDownloadResult = (typeof LOCAL_MODEL_DOWNLOAD_RESULTS)[number]
 
+/** What keeps a model from being deleted: a knowledge base that is set up with it, or work that is running. */
+export const LOCAL_MODEL_REMOVAL_BLOCKERS = ['knowledge_base', 'recognition', 'translation', 'chat'] as const
+export type LocalModelRemovalBlocker = (typeof LOCAL_MODEL_REMOVAL_BLOCKERS)[number]
+export type LocalModelRemoval = { removed: true } | { removed: false; reason: LocalModelRemovalBlocker }
+
 /** Whether a chat model's estimated memory need fits this machine. Says nothing about speed or answer quality. */
 export const LOCAL_CHAT_MODEL_FITS = ['recommended', 'runnable', 'not_recommended', 'unverified'] as const
 export type LocalChatModelFit = (typeof LOCAL_CHAT_MODEL_FITS)[number]
@@ -109,5 +114,6 @@ export const DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK = {
   asr: 'funasr-nano-int8',
   tts: 'qwen3-tts-0.6b-customvoice-8bit',
   llm: 'qwen3.5-4b-q4_k_m',
-  redaction: LOCAL_REDACTION_BUNDLE_ID
+  redaction: LOCAL_REDACTION_BUNDLE_ID,
+  translation: 'hy-mt3-1.8b-q4_k_m'
 } as const satisfies Record<ModelTask, LocalModelBundleId>

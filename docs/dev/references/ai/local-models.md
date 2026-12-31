@@ -9,16 +9,18 @@ sources:
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/presets/localModel.ts
   - src/shared/data/presets/localLlm.ts
+  - src/shared/ai/localTranslation.ts
+  - src/shared/ai/modelSuitability.ts
   - src/main/ai/provider/custom/localLlm
   - src/shared/ipc/schemas/localModel.ts
 ---
 
 # Local Models
 
-Cherry Studio runs six model tasks locally. These include knowledge-base embedding,
+Cherry Studio runs seven model tasks locally. These include knowledge-base embedding,
 PaddleOCR text recognition, [privacy redaction](./privacy-redaction.md) with AstrLink Guard,
-speech recognition with FunASR Nano or Qwen3-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
+speech recognition with FunASR Nano, Qwen3-ASR or X-ASR, speech synthesis with Qwen3-TTS or Kokoro,
+translation with Hy-MT3, and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
 Bridge (Windows and Linux x64). The app downloads model bundles and required native runtimes on demand.
 
 ## Where local inference fits
@@ -103,6 +105,7 @@ src/main/ai/localModel/
     ├── redaction/                 ← facade, protocol, token offsets and BIO decoding
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
+    ├── translation/               ← sessions that hold a translation model, prompts
     └── llm/                       ← chat facade, protocol, hardware recommendations and memory estimates
 ```
 
@@ -155,7 +158,7 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
 ### Tasks, capabilities and bundles
 
 - A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
-  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts` and `llm`.
+  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts`, `translation` and `llm`.
 - A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
   The list and model registration derive capabilities from the same release fields.
   Input modalities determine media support, `functionCall` enables the tool tag and
@@ -208,7 +211,7 @@ Publish through the existing catalog generator. Update the engine bindings in `p
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding, OCR and redaction (`onnx-ner`) use
-`onnxruntime-node`. FunASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+`onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. Hy-MT3 uses the `llama-server` that GGUF chat models use. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
@@ -404,10 +407,23 @@ updates and runtime collection follow deletion. The guard is released even on fa
 
 Removing a bundle has two independent questions, and they are answered in different places:
 
-- **Is the bundle itself still in use?** A task-specific concern — the embedding
-  model checks whether any knowledge base still references it, and refuses if so. This
-  guard belongs with the task, not with the generic installation layer.
+- **Is the bundle itself still in use?** A task-specific concern, so the guard belongs with
+  the task, not with the generic installation layer. `remove()` then returns `removed: false` and
+  a `reason`, which settings shows:
+
+  | Task | Refused while | `reason` |
+  | --- | --- | --- |
+  | Embedding | a knowledge base refers to the model | `knowledge_base` |
+  | Speech recognition | audio is being recognised, or waits for its turn | `recognition` |
+  | Translation | a session is open, also through silence | `translation` |
+  | Chat | the model is answering, or an answer waits for its turn | `chat` |
+
+  A model that is only loaded can be deleted, and so can one that is being loaded. OCR, redaction
+  and speech synthesis have no guard. Deleting their model stops the work.
 - **Is a shared artifact still needed?** Installed and pending bundles can both retain a shared runtime.
+
+`InferenceServiceBase.acquireRemovalGuard(bundleId)` refuses while work with the model is running or
+queued. Otherwise it turns new work away until the caller releases it.
 
 `removeModelThen(bundleId, after)` blocks new and queued requests for that model. It stops
 and awaits the worker only when that model is resident, before deleting open weight files.
@@ -431,6 +447,9 @@ still needs. Failure of an optional group can be retried on the next attempt. A 
 progress listener cannot interrupt another subscriber. Only the last waiter cancels
 a transfer and waits for its staging cleanup.
 
+`updateSharedRuntime('llama-server')` fails with `localModelErrorCodes.RUNTIME_IN_USE` while a
+translation session is open, because the update replaces the files that the session runs from.
+
 Removing installed binaries preserves the runtime staging directory. Startup sweeps each
 runtime once, retaining validated partial downloads and clearing stale extraction files.
 Model file cleanup runs independently for each bundle.
@@ -443,8 +462,9 @@ its weights — also evicts the 600MB embedding pipeline an unrelated knowledge-
 mid-way through. Separate processes isolate native runtimes, pending requests and termination.
 
 Each host is a lifecycle service (`EmbeddingInferenceService`, `OcrInferenceService`,
-`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`) over `InferenceServiceBase`. The host serializes calls and selects the
-runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
+`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`, `TranslationInferenceService`)
+over `InferenceServiceBase`. The host serializes calls and selects the runtime profile;
+`UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
 
 - **Lazy spawn** on the first request, and respawn when the acceleration profile changes —
   a process's execution provider is fixed at session creation.
@@ -453,9 +473,10 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
   instance with no other coordination. A streamed execution retains its slot until `closed`,
   including cancellation cleanup; returning its handle does not release the queue.
 - **Terminate cancellation** for inference, so aborting a native call cannot leave it running.
+  Translation cancels one request and keeps its process, because `llama-server` can stop a request.
 - **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
-  Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. All five processes
-  stop during application shutdown.
+  Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. The translation
+  process stays until its session closes. All six processes stop during application shutdown.
 
 ### Protocol
 
@@ -703,8 +724,8 @@ model and provider to be enabled. Membership changes invalidate both list and de
 
 - Adding a native runtime or a new model format requires a desktop release.
 - No streaming download resume. A failed download restarts that file from zero.
-- ASR, embedding, OCR and redaction return complete results. Qwen3-TTS also supports bounded PCM
-  output; continuous ASR input and transcription revisions are separate capabilities.
+- FunASR, embedding, OCR and redaction return complete results. Qwen3-TTS also supports bounded PCM
+  output. Qwen3-ASR and X-ASR also take continuous audio and return text while it arrives.
 - Qwen3.5, Qwen3.6 and Qwen3.8 accept images and video. Gemma 4 E4B also accepts audio. LFM2.5 Instruct and gpt-oss accept text.
 - Switching to another conversation re-reads its whole prompt. An agent's prompt is about 35k
   tokens, roughly a minute or two on Apple Silicon; later turns in the same conversation resume
@@ -816,3 +837,69 @@ execution completion commits text, once, to the captured target. A lost target u
 recovery. Streaming failures have no saved recording to retry. Models without the PCM/revisions
 capability retain complete-recording recognition. Microphone waveform updates use the capture
 analyser and do not wait for recognition. The existing five-minute recording limit still applies.
+
+## Downloadable X-ASR
+
+`x-asr-zh-en-960ms-int8` recognises Chinese and English while people speak. It runs on the CPU
+through the shared Sherpa runtime, on every platform that has one. The official export is a
+`.tar.bz2` archive, which the installer cannot unpack. The catalog therefore pins single-file
+copies with the same digests and records the archive as provenance. The copies are in personal
+repositories, whose owners can remove them; the digests only rule out changed files. The bundle has
+its own copy of the Silero voice detection model.
+
+`AsrInferenceService.recognize(modelId, signal)` resolves once the model is loaded. The caller
+writes mono 16 kHz audio and reads **segments**, each one stretch of speech between two pauses:
+
+- A segment has versions. Each version replaces the one before it, and only its last word can
+  still change. The version with `final` closes the segment.
+- Every word carries its time since the start of the stream, so a caller can split a segment
+  into sentences. Word times run 0.2 to 0.3 seconds late.
+- Voice detection ends a stretch at a pause of 0.4 seconds. After 15 seconds it accepts a shorter
+  pause, and after 30 seconds the worker cuts the speech where it is.
+- `settle()` closes the open segment and keeps the stream. `finish()` ends the stream. Aborting
+  `signal` ends the process, as for every other recogniser.
+
+A stream has no length limit. The worker reuses one native stream for all segments, because only
+the garbage collector frees native streams and it cannot see how much memory they hold.
+
+`xAsr` in the voice adapters turns segments into full-text revisions for dictation. X-ASR stands
+last in the definition list, so automatic selection takes it only when no other recogniser is ready.
+
+## Translation with Hy-MT3
+
+`hy-mt3-1.8b-q4_k_m` translates between 102 languages. It is a bundled asset with the task
+`translation`, so it appears neither in the chat model picker nor in the published chat catalog.
+
+`TranslationInferenceService.openSession(modelId, signal?)` loads the model and returns a session:
+
+- `translate({ text, from, to, signal? })` returns the translation. Calls run one after another.
+- `close()`, or aborting the session's `signal`, stops running translations, ends the process and
+  frees the memory.
+
+The process has no idle timeout, so the model stays loaded through silence. One session can be open
+at a time. After a crash the current translation fails and the next one loads the model again.
+
+The `inference.translation` process runs the same handlers as `inference.llm`, in a process of its
+own. Chat and translation therefore have separate queues, residents and crashes, and cannot unload
+each other. The context is 2,048 tokens and sampling is off, so a text always gets the same
+translation.
+
+Before loading, the service budgets memory with `planChatMemory`, from what is free with the chat
+model loaded. It uses the CPU when the graphics card has no room. If main memory is short as well,
+opening fails with `insufficient_memory` and the chat model stays. Hy-MT3 took 1.64 GB on Metal.
+Every refusal is a `TranslationError` with a `reason`.
+
+`checkModel(modelId, { from, to })` says whether the model suits a direction on this computer.
+`measured` is true only for Chinese to English and English to Chinese. The publisher states the
+others.
+
+## Choosing a recogniser
+
+`checkTranscriptionModel` in `src/shared/ai/modelSuitability.ts` compares a recogniser with a job:
+live or after a segment, the spoken languages and the length of the session. It returns `suitable`,
+or every reason against the model. It does not say whether the model is installed.
+
+Whether a model is live and where it runs follow from its adapter. Languages and the longest
+stream come from `transcription` in `LOCAL_VOICE_MODELS`. The operating system decides which
+languages Apple and Windows recognition offer, so callers pass the locales they got from the
+adapter. Without them the check answers `unknown-languages`.

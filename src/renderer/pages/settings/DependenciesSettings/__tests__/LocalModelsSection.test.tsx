@@ -22,6 +22,8 @@ import {
   type LocalModelBundleId,
   type LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { localModelErrorCodes } from '@shared/ipc/errors/localModel'
 
 import LocalModelsSection from '../LocalModelsSection'
 
@@ -313,8 +315,11 @@ describe('LocalModelsSection', () => {
   it('confirms uninstall from the model menu and keeps an embedding model in use', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
-    mockRoutes((route) => (route === 'local_model.remove' ? { removed: false } : undefined))
-    vi.mocked(popup.confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const reasons = ['knowledge_base', 'recognition', 'translation', 'chat']
+    mockRoutes((route) =>
+      route === 'local_model.remove' ? { removed: false, reason: reasons.shift() ?? 'knowledge_base' } : undefined
+    )
+    vi.mocked(popup.confirm).mockResolvedValueOnce(false).mockResolvedValue(true)
     renderSection()
     await openModel()
     const uninstall = async () => {
@@ -329,6 +334,12 @@ describe('LocalModelsSection', () => {
     await uninstall()
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.dependencies.localModels.notice.inUse'))
     expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
+    for (const work of ['Recognition', 'Translation', 'Chat']) {
+      await uninstall()
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenLastCalledWith(`settings.dependencies.localModels.notice.inUseBy${work}`)
+      )
+    }
     expect(within(embeddingCard()).getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
   })
 
@@ -837,6 +848,7 @@ describe('LocalModelsSection', () => {
             ...LISTED_MODELS.models,
             { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } },
             { id: 'kokoro-multi-lang-v1.1', task: 'tts', display: { nameKey: 'settings.voice.model.kokoro_tts' } },
+            { id: 'hy-mt3-1.8b-q4_k_m', task: 'translation', display: { name: 'Hy-MT3 1.8B' } },
             listedChat(chat)
           ]
         }
@@ -847,9 +859,9 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    expect(await screen.findAllByRole('listitem')).toHaveLength(5)
-    expect(screen.queryByText('5')).not.toBeInTheDocument()
-    for (const key of ['embedding', 'ocr', 'asr', 'tts']) {
+    expect(await screen.findAllByRole('listitem')).toHaveLength(6)
+    expect(screen.queryByText('6')).not.toBeInTheDocument()
+    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation']) {
       expect(
         within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
       ).toBeInTheDocument()
@@ -861,7 +873,8 @@ describe('LocalModelsSection', () => {
       'settings.dependencies.localModels.category.llm',
       'settings.dependencies.localModels.category.embedding',
       'settings.dependencies.localModels.category.ocr',
-      'settings.dependencies.localModels.category.audio'
+      'settings.dependencies.localModels.category.audio',
+      'settings.dependencies.localModels.category.translation'
     ])
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)
@@ -962,6 +975,7 @@ describe('LocalModelsSection', () => {
   it('updates outdated shared runtimes and opens installed runtime and model folders', async () => {
     const id = 'qwen3.5-4b-q4_k_m'
     let updated = false
+    let translating = true
     mockRequest.mockImplementation(async (route) => {
       if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
       if (route === 'local_model.get_runtime_info')
@@ -978,6 +992,7 @@ describe('LocalModelsSection', () => {
           ]
         }
       if (route === 'local_model.update_shared_runtime') {
+        if (translating) throw new IpcError(localModelErrorCodes.RUNTIME_IN_USE)
         updated = true
         return undefined
       }
@@ -1001,7 +1016,12 @@ describe('LocalModelsSection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'MLX · library.skill_detail.open_folder' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.open_runtime_folder', { id: 'mlx-node' })
 
-    await userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.updateRuntime' }))
+    const update = () =>
+      userEvent.click(screen.getByRole('button', { name: 'settings.dependencies.localModels.updateRuntime' }))
+    await update()
+    expect(toast.error).toHaveBeenCalledWith('settings.dependencies.localModels.notice.runtimeInUse')
+    translating = false
+    await update()
     expect(mockRequest).toHaveBeenCalledWith('local_model.update_shared_runtime', { id: 'mlx-node' })
     expect(await screen.findByText('v1.3.0')).toBeInTheDocument()
   })

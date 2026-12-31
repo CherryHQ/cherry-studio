@@ -12,7 +12,7 @@ visible through `closed` and `cancel()`; the owning session retains that failed 
 Cancellation checks use `checkAbort` from the voice error module.
 
 `voiceAudioProcess` declares the `voice.audio` utility process. VoiceSessionService
-registers it. Apple, FunASR, Qwen3-ASR, and Windows ASR pass canonical WAV bytes through
+registers it. Apple, FunASR, Qwen3-ASR, X-ASR, and Windows ASR pass canonical WAV bytes through
 `inspectCanonicalWav` and request `decode` only for WebM. Every decode uses a
 combined owner/caller/timeout AbortSignal. The process
 uses terminate cancellation, so the caller cannot release its operation lease before
@@ -50,6 +50,11 @@ See [the fixture provenance](./__tests__/fixtures/README.md) and
 view offsets, and sends them to the existing ASR inference service. It creates no scratch
 files. It also adapts mono 16 kHz PCM streams to full-text revisions through the same ASR queue. MLX platform support is shared with Qwen3-TTS in
 `voicePlatform`; native loading and model caches remain in the utility process.
+
+`xAsr` joins the segments of `AsrInferenceService.recognize()` into full-text revisions, for
+live dictation and for recordings. Only the last word of the open segment is provisional.
+`localAsr` holds what `qwen3Asr` and `xAsr` share: status, failure mapping and decoding a
+recording into samples.
 
 Apple TTS declares both complete audio and PCM streaming. Its streaming execution
 owns the system helper handle through `systemSpeech`; the package owns native

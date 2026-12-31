@@ -114,6 +114,16 @@ export const LOCAL_MODEL_BUNDLES = {
     installDirKey: 'feature.asr.qwen3',
     runtime: { engine: 'mlx', architecture: 'qwen3-asr' }
   },
+  'x-asr-zh-en-960ms-int8': {
+    ...bundledModelAssets['x-asr-zh-en-960ms-int8'],
+    installDirKey: 'feature.asr.x_asr',
+    runtime: { engine: 'sherpa-onnx', architecture: 'streaming-zipformer' }
+  },
+  'hy-mt3-1.8b-q4_k_m': {
+    ...bundledModelAssets['hy-mt3-1.8b-q4_k_m'],
+    installDirKey: 'feature.translation.hy_mt3',
+    runtime: { engine: 'llama-server' }
+  },
   'qwen3-tts-0.6b-customvoice-8bit': {
     ...bundledModelAssets['qwen3-tts-0.6b-customvoice-8bit'],
     installDirKey: 'feature.tts.qwen3',

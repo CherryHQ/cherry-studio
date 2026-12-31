@@ -5,7 +5,7 @@ import type {
   LocalVoiceModelDescriptor,
   VoiceModelSupport
 } from '@shared/ai/localVoice'
-import type { LocalModelDownloadResult } from '@shared/data/presets/localModel'
+import type { LocalModelDownloadResult, LocalModelRemoval } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
 import type { SpeechOperation, TranscriptionOperation } from './executionTypes'
@@ -16,7 +16,7 @@ export type LocalVoiceStatus = OutputFor<'ai.voice.model.status'>
 interface VoiceModelDefinition {
   download?(): Promise<LocalModelDownloadResult>
   cancelDownload?(): Promise<void>
-  remove?(): Promise<{ removed: boolean }>
+  remove?(): Promise<LocalModelRemoval>
   adapterId: string
   support(environment: VoiceEnvironment): Exclude<VoiceModelSupport, typeof VoiceModelSupport.UnknownModel>
   describe(environment: VoiceEnvironment): Omit<LocalVoiceModelDescriptor, 'voiceCapabilities'>
@@ -37,7 +37,7 @@ type TranscriptionResources =
       installLocale?: never
       download(): Promise<LocalModelDownloadResult>
       cancelDownload(): Promise<void>
-      remove(): Promise<{ removed: boolean }>
+      remove(): Promise<LocalModelRemoval>
     }
   | { installLocale?: never; download?: never; cancelDownload?: never; remove?: never }
 

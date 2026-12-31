@@ -16,7 +16,8 @@ import {
   VOICE_SESSION_SOURCES,
   VOICE_SESSION_TRIGGERS,
   WINDOWS_ASR_MODEL_ID,
-  WINDOWS_TTS_MODEL_ID
+  WINDOWS_TTS_MODEL_ID,
+  X_ASR_MODEL_ID
 } from '@shared/ai/localVoice'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 import type { SpeechStreamEvent, TranscriptionStreamEvent } from '@shared/ai/voice'
@@ -25,6 +26,7 @@ import { FileEntryIdSchema, InternalEntrySchema } from '@shared/data/types/file'
 import { voiceErrorCodes } from '@shared/ipc/errors/voice'
 
 import { defineRoute } from '../define'
+import { localModelRemovalSchema } from './localModel'
 
 const voiceCapabilities = z.strictObject({
   speech: z.array(z.strictObject({ input: z.enum(SpeechInputKind), output: z.enum(SpeechOutputKind) })).optional(),
@@ -62,7 +64,13 @@ const sourceEntityId = z
 const sessionAdmission = request.extend({ sourceEntityId: sourceEntityId.optional() })
 const abort = session.extend({ requestId: z.uuid() })
 const modelId = z.enum(LOCAL_VOICE_MODEL_IDS)
-const asrModelId = z.enum([APPLE_ASR_MODEL_ID, WINDOWS_ASR_MODEL_ID, FUNASR_MODEL_ID, QWEN3_ASR_MODEL_ID])
+const asrModelId = z.enum([
+  APPLE_ASR_MODEL_ID,
+  WINDOWS_ASR_MODEL_ID,
+  FUNASR_MODEL_ID,
+  QWEN3_ASR_MODEL_ID,
+  X_ASR_MODEL_ID
+])
 const speechInput = sessionAdmission
   .extend({
     modelId: z.enum([APPLE_TTS_MODEL_ID, WINDOWS_TTS_MODEL_ID, QWEN3_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID]).optional(),
@@ -340,10 +348,7 @@ export const voiceRequestSchemas = {
     output: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS)
   }),
   'ai.voice.model.cancel_download': defineRoute({ input: z.strictObject({ modelId }), output: z.void() }),
-  'ai.voice.model.remove': defineRoute({
-    input: z.strictObject({ modelId }),
-    output: z.strictObject({ removed: z.boolean() })
-  }),
+  'ai.voice.model.remove': defineRoute({ input: z.strictObject({ modelId }), output: localModelRemovalSchema }),
   'ai.transcription.locales.list': defineRoute({
     input: z.strictObject({ modelId: asrModelId }),
     output: z.strictObject({ supported: z.array(localeTag), installed: z.array(localeTag) })

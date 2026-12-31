@@ -577,6 +577,23 @@ describe('chat download space preflight with resumable partials', () => {
   })
 })
 
+it('installs graphics support with the server also for a translation model', async () => {
+  const { detectLlamaAcceleration } = await import('../../acquisition/llamaAcceleration')
+  const { runtimeArtifactManager } = await import('../RuntimeArtifactManager')
+  vi.mocked(detectLlamaAcceleration).mockResolvedValue('vulkan')
+  const plan = vi.spyOn(runtimeArtifactManager, 'plan').mockReturnValue([])
+  try {
+    await install({ ...BUNDLE, task: 'translation', runtime: { engine: 'llama-server' } }, GLOBAL_FIRST)
+    expect(plan).toHaveBeenCalledWith(['llama-server'], 'vulkan')
+    plan.mockClear()
+    await install(BUNDLE, GLOBAL_FIRST)
+    expect(plan).toHaveBeenCalledWith(['onnxruntime-node'], undefined)
+  } finally {
+    plan.mockRestore()
+    vi.mocked(detectLlamaAcceleration).mockResolvedValue(undefined)
+  }
+})
+
 it('installs two models concurrently with one shared executable and keeps it after removing one model', async () => {
   const { bundledLocalModels } = await import('@cherrystudio/provider-registry/data')
   const { materializeChatModel } = await import('../modelBundles')

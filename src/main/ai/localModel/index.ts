@@ -1,5 +1,6 @@
-export { AsrInferenceService } from './capabilities/asr/AsrInferenceService'
-export type { AsrSegment, AsrTranscribeSource } from './capabilities/asr/protocol'
+export { AsrInferenceService, type LiveRecognition } from './capabilities/asr/AsrInferenceService'
+export type { AsrSegment, AsrTranscribeSource, RecognitionSegment, RecognizedWord } from './capabilities/asr/protocol'
+export { speechSeparator } from './capabilities/asr/recognizedText'
 export { EmbeddingInferenceService } from './capabilities/embedding/EmbeddingInferenceService'
 export { LOCAL_EMBEDDING_MAX_INPUT_TOKENS, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS } from './capabilities/embedding/limits'
 export { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED } from './capabilities/llm/protocol'
@@ -14,6 +15,13 @@ export {
   type RedactionDetectResult,
   type RedactionNerEntity
 } from './capabilities/redaction/protocol'
+export {
+  TranslationError,
+  type TranslationErrorReason,
+  TranslationInferenceService,
+  type TranslationRequest,
+  type TranslationSession
+} from './capabilities/translation/TranslationInferenceService'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'
 export { resolveDownloadSourcePreference } from './acquisition/modelSource'
 export { LocalModelService } from './LocalModelService'

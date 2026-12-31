@@ -59,6 +59,7 @@ import {
   DOWNLOADABLE_SPEECH_BUNDLES,
   WINDOWS_ASR_MODEL_ID,
   WINDOWS_TTS_MODEL_ID,
+  X_ASR_MODEL_ID,
   type LocalSpeechModelId,
   type LocalVoiceModelDescriptor,
   isTranscriptionModelId,
@@ -123,6 +124,7 @@ const MODEL_LABEL_KEYS: Record<LocalVoiceModelId, string> = {
   [KOKORO_TTS_MODEL_ID]: 'settings.voice.model.kokoro_tts',
   [FUNASR_MODEL_ID]: 'settings.voice.model.funasr',
   [QWEN3_ASR_MODEL_ID]: 'settings.voice.model.qwen3_asr',
+  [X_ASR_MODEL_ID]: 'settings.voice.model.x_asr',
   [WINDOWS_ASR_MODEL_ID]: 'settings.voice.model.windows_asr',
   [WINDOWS_TTS_MODEL_ID]: 'settings.voice.model.windows_tts'
 }

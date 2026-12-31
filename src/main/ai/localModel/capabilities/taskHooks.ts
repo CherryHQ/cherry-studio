@@ -4,11 +4,12 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { loggerService } from '@logger'
 import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 import { LOCAL_EMBEDDING_UNIQUE_MODEL_ID } from '@shared/data/presets/localEmbedding'
-import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import type { LocalModelBundleId, LocalModelRemovalBlocker } from '@shared/data/presets/localModel'
 import { DEFAULT_REDACTION_SETTINGS } from '@shared/data/types/redaction'
 
 interface TaskHooks {
-  acquireRemovalGuard?: () => (() => void) | undefined
+  /** Keeps a model that something depends on. `blocker` names what that is. */
+  removalGuard?: { blocker: LocalModelRemovalBlocker; acquire: () => (() => void) | undefined }
   terminateRuntimeThen: <T>(after: () => Promise<T>) => Promise<T>
   afterRemove?: () => Promise<void>
 }
@@ -17,7 +18,10 @@ const logger = loggerService.withContext('localModelTaskHooks')
 
 const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> = {
   embedding: (modelId) => ({
-    acquireRemovalGuard: () => knowledgeBaseService.acquireEmbeddingModelRemovalGuard(LOCAL_EMBEDDING_UNIQUE_MODEL_ID),
+    removalGuard: {
+      blocker: 'knowledge_base',
+      acquire: () => knowledgeBaseService.acquireEmbeddingModelRemovalGuard(LOCAL_EMBEDDING_UNIQUE_MODEL_ID)
+    },
     terminateRuntimeThen: (after) => application.get('EmbeddingInferenceService').removeModelThen(modelId, after)
   }),
   ocr: (modelId) => ({
@@ -28,14 +32,29 @@ const TASK_HOOKS: Record<ModelTask, (modelId: LocalModelBundleId) => TaskHooks> 
     terminateRuntimeThen: (after) => application.get('TtsInferenceService').removeModelThen(modelId, after)
   }),
   asr: (modelId) => ({
+    removalGuard: {
+      blocker: 'recognition',
+      acquire: () => application.get('AsrInferenceService').acquireRemovalGuard(modelId)
+    },
     terminateRuntimeThen: (after) => application.get('AsrInferenceService').removeModelThen(modelId, after)
   }),
   llm: (modelId) => ({
+    removalGuard: {
+      blocker: 'chat',
+      acquire: () => application.get('LlmInferenceService').acquireRemovalGuard(modelId)
+    },
     terminateRuntimeThen: (after) => application.get('LlmInferenceService').removeModelThen(modelId, after)
   }),
   redaction: (modelId) => ({
     terminateRuntimeThen: (after) => application.get('RedactionInferenceService').removeModelThen(modelId, after),
     afterRemove: demoteRedactionLocalModel
+  }),
+  translation: (modelId) => ({
+    removalGuard: {
+      blocker: 'translation',
+      acquire: () => application.get('TranslationInferenceService').acquireRemovalGuard(modelId)
+    },
+    terminateRuntimeThen: (after) => application.get('TranslationInferenceService').removeModelThen(modelId, after)
   })
 }
 

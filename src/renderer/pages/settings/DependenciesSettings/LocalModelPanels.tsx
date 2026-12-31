@@ -67,6 +67,8 @@ import { getGenerationTokensPerSecond } from '@renderer/utils/generationSpeed'
 import { cn } from '@renderer/utils/style'
 import type { LocalModelDownloadSource } from '@shared/data/preference/preferenceTypes'
 import { DEFAULT_IDLE_UNLOAD_MINUTES } from '@shared/data/presets/localLlm'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { localModelErrorCodes } from '@shared/ipc/errors/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
 type Host = OutputFor<'local_model.list'>['host']
@@ -168,7 +170,8 @@ export function RuntimeList({ session, onUpdated }: Pick<MachineProps, 'session'
       onUpdated?.()
     } catch (err) {
       logger.warn('Failed to update shared runtime', err as Error)
-      toast.error(t('common.error'))
+      const inUse = err instanceof IpcError && err.code === localModelErrorCodes.RUNTIME_IN_USE
+      toast.error(t(inUse ? 'settings.dependencies.localModels.notice.runtimeInUse' : 'common.error'))
     } finally {
       setUpdatingId(null)
     }

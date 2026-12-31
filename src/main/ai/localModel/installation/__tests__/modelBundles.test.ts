@@ -17,6 +17,8 @@ describe('model bundles', () => {
   it.each([
     ['funasr-nano-int8', 'sherpa-onnx'],
     ['qwen3-asr-1.7b-8bit', 'mlx-node'],
+    ['x-asr-zh-en-960ms-int8', 'sherpa-onnx'],
+    ['hy-mt3-1.8b-q4_k_m', 'llama-server'],
     ['kokoro-multi-lang-v1.1', 'sherpa-onnx'],
     ['qwen3-tts-0.6b-customvoice-8bit', 'mlx-node'],
     ['pp-ocrv6-medium', 'onnxruntime-node'],
@@ -97,6 +99,35 @@ describe('model bundles', () => {
         expect(source.remoteFile).toBeTruthy()
       }
     }
+  })
+
+  it('pins every X-ASR file to a commit and records the official release it was copied from', () => {
+    const { files, provenance } = LOCAL_MODEL_BUNDLES['x-asr-zh-en-960ms-int8']
+
+    expect(files.map((file) => file.key)).toEqual(['encoder', 'decoder', 'joiner', 'tokens', 'voiceActivityDetector'])
+    for (const file of files) {
+      expect(file.sizeBytes).toBe(file.minBytes)
+      expect(file.sources?.map((source) => source.source)).toEqual(expect.arrayContaining(['huggingface', 'hf-mirror']))
+      for (const source of file.sources ?? []) expect(source.revision).toMatch(/^[0-9a-f]{40}$/)
+    }
+    expect(provenance).toMatchObject({
+      license: { spdx: 'Apache-2.0' },
+      conversion: { revision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), license: { spdx: 'Apache-2.0' } }
+    })
+  })
+
+  it('pins Hy-MT3 to one commit at every source and keeps it out of the chat models', () => {
+    const { files, provenance } = LOCAL_MODEL_BUNDLES['hy-mt3-1.8b-q4_k_m']
+
+    expect(files).toHaveLength(1)
+    expect(files[0].sizeBytes).toBe(files[0].minBytes)
+    expect(files[0].sources?.map((source) => source.source)).toEqual(['huggingface', 'hf-mirror', 'modelscope'])
+    for (const { revision } of files[0].sources ?? []) expect(revision).toMatch(/^[0-9a-f]{40}$/)
+    expect(provenance).toMatchObject({
+      license: { spdx: 'Apache-2.0' },
+      conversion: { license: { spdx: 'Apache-2.0' } }
+    })
+    expect([...chatCandidates().keys()].filter((id) => id.includes('mt3'))).toEqual([])
   })
 
   it('includes pinned ModelScope mirrors for Kokoro v1.1 and sizeBytes for embedding and OCR files', () => {

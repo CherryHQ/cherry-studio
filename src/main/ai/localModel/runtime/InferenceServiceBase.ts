@@ -37,6 +37,9 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
   private shutdown = new AbortController()
   protected residentModelId: LocalModelBundleId | null = null
   private readonly removingModels = new Set<LocalModelBundleId>()
+  /** Held by a caller that is about to remove the model. */
+  private readonly guardedModels = new Set<LocalModelBundleId>()
+  private readonly activeWork = new Map<LocalModelBundleId, number>()
   private readonly modelGenerations = new Map<LocalModelBundleId, number>()
   protected launchedProfileId: string | null = null
   private launchedConfig?: string
@@ -75,6 +78,29 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     })
   }
 
+  /** True from the moment work is accepted until it ends. A model that is only loaded is not in use. */
+  isInUse(modelId: LocalModelBundleId): boolean {
+    return this.activeWork.has(modelId)
+  }
+
+  /** Refuses while the model is in use. Otherwise it turns new work away until the result is called. */
+  acquireRemovalGuard(modelId: LocalModelBundleId): (() => void) | undefined {
+    if (this.isInUse(modelId)) return undefined
+    this.guardedModels.add(modelId)
+    return () => this.guardedModels.delete(modelId)
+  }
+
+  private async whileInUse<T>(modelId: LocalModelBundleId, work: () => Promise<T>): Promise<T> {
+    this.activeWork.set(modelId, (this.activeWork.get(modelId) ?? 0) + 1)
+    try {
+      return await work()
+    } finally {
+      const left = this.activeWork.get(modelId)! - 1
+      if (left) this.activeWork.set(modelId, left)
+      else this.activeWork.delete(modelId)
+    }
+  }
+
   protected get client(): UtilityProcessClient<Contract> {
     return application.get('UtilityProcessManager').client(this.definition)
   }
@@ -85,7 +111,9 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     prepareInput: () => Contract['methods'][M]['input'],
     options: UtilityProcessRequestOptions<Contract['methods'][M]['event']> = {}
   ): Promise<Contract['methods'][M]['output']> {
-    return this.enqueue(modelId, options.signal, async () => this.request(method, prepareInput(), options))
+    return this.whileInUse(modelId, () =>
+      this.enqueue(modelId, options.signal, async () => this.request(method, prepareInput(), options))
+    )
   }
 
   protected async dispatch<T>(
@@ -95,22 +123,24 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     parallel: boolean,
     priority: number
   ): Promise<T> {
-    const { result } = await this.enqueue(
-      modelId,
-      signal,
-      async () => {
-        const result = operation()
-        if (parallel) {
-          this.parallelRequests.add(result)
-          const done = () => this.parallelRequests.delete(result)
-          void result.then(done, done)
-        } else await result
-        return { result }
-      },
-      priority,
-      parallel
-    )
-    return result
+    return this.whileInUse(modelId, async () => {
+      const { result } = await this.enqueue(
+        modelId,
+        signal,
+        async () => {
+          const result = operation()
+          if (parallel) {
+            this.parallelRequests.add(result)
+            const done = () => this.parallelRequests.delete(result)
+            void result.then(done, done)
+          } else await result
+          return { result }
+        },
+        priority,
+        parallel
+      )
+      return result
+    })
   }
 
   protected openStream<M extends keyof UtilityProcessStreams<Contract> & string>(
@@ -128,11 +158,13 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     return new Promise((resolve, reject) => {
       const aborted = () => reject(options.signal?.reason)
       options.signal?.addEventListener('abort', aborted, { once: true })
-      void this.enqueue(modelId, options.signal, async () => {
-        const stream = await this.client.openStream(method, prepareInput(), options)
-        resolve(stream)
-        await stream.closed
-      })
+      void this.whileInUse(modelId, () =>
+        this.enqueue(modelId, options.signal, async () => {
+          const stream = await this.client.openStream(method, prepareInput(), options)
+          resolve(stream)
+          await stream.closed
+        })
+      )
         .catch(reject)
         .finally(() => options.signal?.removeEventListener('abort', aborted))
     })
@@ -281,15 +313,23 @@ export abstract class InferenceServiceBase<Contract extends UtilityProcessContra
     modelId: LocalModelBundleId,
     generation = this.modelGenerations.get(modelId) ?? 0
   ): void {
-    if (this.removingModels.has(modelId) || generation !== (this.modelGenerations.get(modelId) ?? 0)) {
-      throw new UtilityProcessError('PROCESS_BLOCKED', 'The selected model is being removed', {
-        processId: this.definition.id
-      })
+    if (
+      this.guardedModels.has(modelId) ||
+      this.removingModels.has(modelId) ||
+      generation !== (this.modelGenerations.get(modelId) ?? 0)
+    ) {
+      throw this.removalError()
     }
   }
 
+  private removalError() {
+    return new UtilityProcessError('PROCESS_BLOCKED', 'The selected model is being removed', {
+      processId: this.definition.id
+    })
+  }
+
   async removeModelThen<T>(modelId: LocalModelBundleId, after: () => Promise<T>): Promise<T> {
-    this.assertModelAvailable(modelId)
+    if (this.removingModels.has(modelId)) throw this.removalError()
     this.removingModels.add(modelId)
     this.modelGenerations.set(modelId, (this.modelGenerations.get(modelId) ?? 0) + 1)
     try {

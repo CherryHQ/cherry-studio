@@ -78,6 +78,45 @@ interface ModelAsset {
 const mlxModelReleaseUrl = `https://github.com/${qwen3TtsRelease.model.repository}/releases/download/${qwen3TtsRelease.model.tag}`
 const mlxModelMirrorUrl = `https://www.modelscope.cn/models/${qwen3TtsRelease.model.modelscope.repo}/resolve/${qwen3TtsRelease.model.modelscope.revision}`
 
+const xAsrRelease = {
+  repo: 'FreedomX77/X-ASR-960ms-INT8',
+  revision: '2d28766fcedbb5ac4546e1c37564ee30b148ffe5',
+  modelscope: {
+    repo: 'bujidc/sherpa-onnx-x-asr-960ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05',
+    revision: '476e91b603015afadd549b7d55db0fc58c9538a5'
+  },
+  files: [
+    {
+      key: 'encoder',
+      relPath: 'encoder.int8.onnx',
+      remoteFile: 'encoder.onnx',
+      sha256: '017e3cf23097302dbc57ebd72cf4a209cf55c367920669e2d9ce9c0381a96ddd',
+      sizeBytes: 155_276_576
+    },
+    {
+      key: 'decoder',
+      relPath: 'decoder.onnx',
+      remoteFile: 'decoder.onnx',
+      sha256: 'a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257',
+      sizeBytes: 11_309_084
+    },
+    {
+      key: 'joiner',
+      relPath: 'joiner.int8.onnx',
+      remoteFile: 'joiner.onnx',
+      sha256: 'aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3',
+      sizeBytes: 2_581_422
+    },
+    {
+      key: 'tokens',
+      relPath: 'tokens.txt',
+      remoteFile: 'tokens.txt',
+      sha256: 'b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c',
+      sizeBytes: 58_806
+    }
+  ]
+} as const
+
 export const bundledModelAssets = {
   'kokoro-multi-lang-v1.1': {
     id: 'kokoro-multi-lang-v1.1',
@@ -119,6 +158,142 @@ export const bundledModelAssets = {
         }
       ]
     }))
+  },
+  /** Streaming Zipformer transducer with punctuation, 960 ms chunks. */
+  'x-asr-zh-en-960ms-int8': {
+    id: 'x-asr-zh-en-960ms-int8',
+    display: {
+      nameKey: 'settings.voice.model.x_asr',
+      sampleRate: 16_000,
+      format: 'onnx',
+      quant: 'INT8',
+      repository: 'GilgameshWind/X-ASR-zh-en',
+      revision: '689ff18c584d29910da37b6fe904db0c1489c9d1',
+      modelScope: xAsrRelease.modelscope
+    },
+    task: 'asr',
+    provenance: {
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://github.com/Gilgamesh-J/X-ASR/blob/838297cd47fed858e6cf72eaf5a52f948a3edd73/LICENSE'
+      },
+      upstream: {
+        url: 'https://huggingface.co/GilgameshWind/X-ASR-zh-en/tree/689ff18c584d29910da37b6fe904db0c1489c9d1',
+        revision: '689ff18c584d29910da37b6fe904db0c1489c9d1'
+      },
+      // The installer cannot unpack .tar.bz2, so `sources` hold single-file copies with the same digests.
+      conversion: {
+        url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-960ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2',
+        revision: 'sha256:0a92b798bd6801c333c7ce8aebf5ba769bfe7f3f3511699a67837b2288428603',
+        license: {
+          spdx: 'Apache-2.0',
+          url: 'https://github.com/Gilgamesh-J/X-ASR/blob/838297cd47fed858e6cf72eaf5a52f948a3edd73/LICENSE'
+        }
+      }
+    },
+    files: [
+      ...xAsrRelease.files.map(
+        ({ key, relPath, remoteFile, sha256, sizeBytes }): BundleFile => ({
+          key,
+          relPath,
+          sha256,
+          sizeBytes,
+          minBytes: sizeBytes,
+          weight: Math.max(1, Math.round(sizeBytes / 1_000_000)),
+          sources: [
+            { source: 'huggingface', repo: xAsrRelease.repo, revision: xAsrRelease.revision, remoteFile },
+            { source: 'hf-mirror', repo: xAsrRelease.repo, revision: xAsrRelease.revision, remoteFile },
+            { source: 'modelscope', ...xAsrRelease.modelscope, remoteFile: relPath }
+          ]
+        })
+      ),
+      {
+        key: 'voiceActivityDetector',
+        relPath: 'silero_vad_v5.onnx',
+        sha256: '6b99cbfd39246b6706f98ec13c7c50c6b299181f2474fa05cbc8046acc274396',
+        sizeBytes: 2_313_101,
+        minBytes: 2_313_101,
+        weight: 2,
+        // No ModelScope repository has this export.
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'csukuangfj/vad',
+            revision: 'fba88cd2e921609e7675c3aaf51e0b9b295da4bc',
+            remoteFile: 'silero_vad_v5.onnx'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'csukuangfj/vad',
+            revision: 'fba88cd2e921609e7675c3aaf51e0b9b295da4bc',
+            remoteFile: 'silero_vad_v5.onnx'
+          }
+        ]
+      }
+    ]
+  },
+  'hy-mt3-1.8b-q4_k_m': {
+    id: 'hy-mt3-1.8b-q4_k_m',
+    display: {
+      name: 'Hy-MT3 1.8B',
+      format: 'gguf',
+      quant: 'Q4_K_M',
+      repository: 'tencent/Hy-MT3-1.8B-GGUF',
+      revision: '02969629feae5b30a9c084179517a5de188f8862',
+      modelScope: {
+        repo: 'Tencent-Hunyuan/Hy-MT3-1.8B-GGUF',
+        revision: 'd90a5d2b61c8598c9cc313464bd74930f526fb2b'
+      }
+    },
+    task: 'translation',
+    provenance: {
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt'
+      },
+      upstream: {
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/tree/3e6f986e50bc409f31168973183bf653b236174d',
+        revision: '3e6f986e50bc409f31168973183bf653b236174d'
+      },
+      conversion: {
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862',
+        revision: '02969629feae5b30a9c084179517a5de188f8862',
+        license: {
+          spdx: 'Apache-2.0',
+          url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt'
+        }
+      }
+    },
+    files: [
+      {
+        key: 'weights',
+        relPath: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+        sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
+        sizeBytes: 1_348_432_160,
+        minBytes: 1_348_432_160,
+        weight: 1348,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'tencent/Hy-MT3-1.8B-GGUF',
+            revision: '02969629feae5b30a9c084179517a5de188f8862',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'tencent/Hy-MT3-1.8B-GGUF',
+            revision: '02969629feae5b30a9c084179517a5de188f8862',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          },
+          {
+            source: 'modelscope',
+            repo: 'Tencent-Hunyuan/Hy-MT3-1.8B-GGUF',
+            revision: 'd90a5d2b61c8598c9cc313464bd74930f526fb2b',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          }
+        ]
+      }
+    ]
   },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',
