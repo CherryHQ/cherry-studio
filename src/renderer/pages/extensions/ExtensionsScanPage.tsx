@@ -461,22 +461,7 @@ export function ExtensionsScanPage() {
       width="wide"
       className="min-h-0 flex-1 overflow-hidden"
       innerClassName="flex min-h-0 flex-1 flex-col">
-      <SettingsPageHeader
-        title={t('extensions.sources.scan_local_button')}
-        help={t('extensions.scan.description')}
-        className="mb-3 shrink-0 items-center justify-start gap-x-1.5"
-        action={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('common.refresh')}
-            disabled={isRefreshing}
-            className="size-8 text-muted-foreground"
-            onClick={() => void handleRefresh()}>
-            <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
-          </Button>
-        }
-      />
+      <SettingsPageHeader title={t('extensions.sources.scan_local_button')} className="mb-3 shrink-0 items-center" />
 
       {combinedErrors.length > 0 && (
         <div className="mx-4 mb-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -490,20 +475,34 @@ export function ExtensionsScanPage() {
         onValueChange={(value) => setActiveTab(value as ScanCategoryTab)}
         className="min-h-0 flex-1 gap-0">
         <div className="flex min-w-0 shrink-0 flex-col px-4">
-          <TabsList className="shrink-0" aria-label={t('extensions.sources.scan_local_button')}>
-            {tabs.map(({ key, label, count }) => (
-              <TabsTrigger key={key} value={key} className="gap-1.5">
-                <span>{label}</span>
-                <Badge variant="secondary" className={countBadgeClassName}>
-                  {count}
-                </Badge>
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <TabsList className="min-w-0 overflow-x-auto" aria-label={t('extensions.sources.scan_local_button')}>
+              {tabs.map(({ key, label, count }) => (
+                <TabsTrigger key={key} value={key} className="gap-1.5">
+                  <span>{label}</span>
+                  <Badge variant="secondary" className={countBadgeClassName}>
+                    {count}
+                  </Badge>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t('common.refresh')}
+              disabled={isRefreshing}
+              className="size-8 shrink-0 text-muted-foreground"
+              onClick={() => void handleRefresh()}>
+              <RefreshCw className={cn('size-3.5', isRefreshing && 'animate-spin')} aria-hidden />
+            </Button>
+          </div>
           <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-0')} />
         </div>
         <TabsContent value={activeTab} className="flex min-h-0 flex-col">
-          <ScrollArea key={activeTab} className="min-h-0 flex-1" contentProps={{ className: 'px-4 pb-4' }}>
+          <ScrollArea
+            key={activeTab}
+            className="extensions-page-scroll min-h-0 flex-1"
+            contentProps={{ className: 'px-4 pb-4' }}>
             {active.loading && active.count === 0 ? (
               <div className="flex flex-col gap-3">
                 <Skeleton className="h-14 w-full rounded-xl" />

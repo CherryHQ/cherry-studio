@@ -6,6 +6,7 @@ import {
   type ServerPluginContext,
   type SurfaceScope
 } from '@cherrystudio/plugin-sdk/server'
+import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs/contract'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import en from '../../locales/en-us.json'
@@ -1007,4 +1008,28 @@ it.each(['inbox', 'issues'])('allows only the CLI setup link while signed out on
   expect(action.preview).toBe('https://cli.github.com/')
   if (action.kind !== 'command') throw new Error('Expected confirmation')
   await expect(action.run(signal)).resolves.toMatchObject({ window: { kind: 'link', url: action.preview } })
+})
+
+it('refreshes workspace surfaces on manual target branch changes but ignores inferred hints to avoid loops', () => {
+  const { surfaces } = fixture()
+  const view = { scope }
+  const matchEvent = (payload: VcsTargetBranchChangedPayload) =>
+    surfaces.shouldRefresh!(view, (event, predicate) => {
+      if (event !== vcsTargetBranchChangedEvent) return false
+      return predicate ? predicate(payload as never) : true
+    })
+
+  const basePayload: VcsTargetBranchChangedPayload = {
+    workspacePath: '/repo',
+    sessionId: 's',
+    target: {
+      ref: 'refs/remotes/origin/release',
+      branchName: 'release',
+      kind: 'remote',
+      remoteName: 'origin'
+    }
+  }
+  expect(matchEvent({ ...basePayload, source: 'manual' })).toBe(true)
+  expect(matchEvent(basePayload)).toBe(true)
+  expect(matchEvent({ ...basePayload, source: 'inferred' })).toBe(false)
 })

@@ -533,6 +533,7 @@ vi.mock('../AgentSidePanel', () => ({
     historyRecordsActive,
     agentSessionsSource,
     onAddAgent,
+    onManageAgents,
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
@@ -577,6 +578,11 @@ vi.mock('../AgentSidePanel', () => ({
             Open history records
           </button>
         )}
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
+          </button>
+        )}
         {onSetPanePosition && (
           <button type="button" onClick={() => void onSetPanePosition('right')}>
             Move sessions right
@@ -616,6 +622,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource,
     onAddAgent,
     onActiveAgentDeleted,
+    onManageAgents,
     onOpenHistoryRecords,
     onSelectedAgentClick
   }: {
@@ -625,6 +632,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource?: unknown
     onAddAgent?: () => void | Promise<void>
     onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
+    onManageAgents?: () => void
     onOpenHistoryRecords?: () => void | Promise<void>
     onSelectedAgentClick?: () => void | Promise<void>
   }) => {
@@ -642,6 +650,11 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
         <button type="button" onClick={() => void onOpenHistoryRecords?.()}>
           Open history records
         </button>
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
+          </button>
+        )}
         <button type="button" onClick={() => void onActiveAgentDeleted?.(activeAgentId ?? '')}>
           Delete active agent
         </button>
@@ -703,6 +716,12 @@ vi.mock('../components/sessions', () => ({
       </div>
     )
   }
+}))
+
+vi.mock('@renderer/components/resourceCatalog/conversation', () => ({
+  ConversationResourceView: ({ kind, toolbarLeading }: { kind: string; toolbarLeading?: ReactNode }) => (
+    <section aria-label={`Manage ${kind} resources`}>{toolbarLeading}</section>
+  )
 }))
 
 vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
@@ -1214,6 +1233,29 @@ describe('AgentPage', () => {
       expect(screen.getByTestId('active-session')).toHaveTextContent(agentPageMocks.persistedSession.id)
       expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
       expect(agentPageMocks.setShowSidebar).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['time', 'agent'] as const)(
+    'opens agent management in the current %s workspace and returns to its session',
+    (displayMode) => {
+      const session = { ...agentPageMocks.persistedSession, id: 'session-initial' }
+      agentPageMocks.sessionDisplayMode = displayMode
+      agentPageMocks.showSidebar = true
+      activeSessionMocks.session = session
+      activeSessionMocks.sessionSource = 'query'
+      render(<AgentPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Manage agents' }))
+      const management = screen.getByRole('region', { name: 'Manage agent resources' })
+      expect(management).toBeVisible()
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
+
+      fireEvent.click(within(management).getByRole('button', { name: '返回' }))
+      expect(management).not.toBeInTheDocument()
+      expect(screen.getByTestId('active-session')).toHaveTextContent(session.id)
+      expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
     }
   )
 

@@ -173,22 +173,31 @@ export class RemoteMcpSkillsProvider implements SessionMcpCapabilityProvider {
 
   subscribeChanges(onChanged: () => void): () => void {
     const cleanups: Array<() => void> = []
+    const invalidateServer = (serverId: string) => {
+      if (this.disposed) return
+      if (
+        this.skillPresenceByServer.has(serverId) ||
+        this.resolveAttachedExternalServers({ bindHosted: false }).some((s) => s.id === serverId)
+      ) {
+        this.generation += 1
+        this.skillPresenceByServer.delete(serverId)
+        onChanged()
+      }
+    }
     const runtime = application.getExisting('McpRuntimeService')
     if (runtime?.onCatalogChanged) {
       const sub = runtime.onCatalogChanged(({ serverId, kind }) => {
         if (kind !== 'resources') return
-        if (
-          this.skillPresenceByServer.has(serverId) ||
-          this.resolveAttachedExternalServers({ bindHosted: false }).some((s) => s.id === serverId)
-        ) {
-          this.generation += 1
-          this.skillPresenceByServer.delete(serverId)
-          onChanged()
-        }
+        invalidateServer(serverId)
       })
       cleanups.push(() => sub.dispose())
     }
+    const serverSub = mcpServerService.onChanged?.(({ serverId }) => {
+      invalidateServer(serverId)
+    })
+    if (serverSub) cleanups.push(() => serverSub.dispose())
     const agentSub = agentService.onAgentUpdated?.((event) => {
+      if (this.disposed) return
       if (event.agentId === this.input.agentId) {
         this.generation += 1
         this.skillPresenceByServer.clear()
