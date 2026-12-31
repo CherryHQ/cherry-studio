@@ -6,18 +6,8 @@ import { Button } from '@cherrystudio/ui'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-const ERROR_KEYS = {
-  busy: 'interpretation.error.busy',
-  invalid_request: 'interpretation.error.engine_failed',
-  engine_not_found: 'interpretation.error.engine_not_found',
-  model_required: 'interpretation.error.model_required',
-  key_required: 'interpretation.error.key_required',
-  unsupported: 'interpretation.error.unsupported',
-  language_unsupported: 'interpretation.error.language_unsupported',
-  connection_lost: 'interpretation.error.connection_lost',
-  engine_failed: 'interpretation.error.engine_failed',
-  service_stopped: 'interpretation.error.service_stopped'
-} as const satisfies Record<InterpretationErrorReason, string>
+import { ERROR_KEYS } from './captionErrors'
+import { formatDuration } from './formatDuration'
 
 interface CaptionEndCardProps {
   readonly session: InterpretationSnapshot
@@ -57,11 +47,4 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRe
       </Button>
     </div>
   )
-}
-
-export function formatDuration(ms: number): string {
-  const seconds = Math.floor(ms / 1000)
-  const parts = [Math.floor(seconds / 60) % 60, seconds % 60].map((part) => String(part).padStart(2, '0'))
-  const hours = Math.floor(seconds / 3600)
-  return hours ? [hours, ...parts].join(':') : parts.join(':')
 }

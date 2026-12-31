@@ -44,7 +44,14 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
   const { groups, leaving, still } = useCaptionStage(segments, metrics, countLines, `${width}`)
 
   return (
-    <div className="relative" style={{ height: metrics.height, paddingLeft: speakers.size ? metrics.labelWidth : 0 }}>
+    <div
+      className="relative"
+      style={{
+        height: metrics.height,
+        paddingLeft: speakers.size ? metrics.labelWidth : 0,
+        opacity: style.textOpacity,
+        textShadow: style.textShadow
+      }}>
       <div className="relative" ref={ruler}>
         {SIDES.map((side) => (
           <p
@@ -93,7 +100,7 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
       className={cn(
         'absolute inset-x-0 top-(--caption-y) flex',
         !still && ['transition-[top,opacity] starting:top-(--caption-height)', MOVING],
-        past && 'opacity-80',
+        past && !style.faint && 'opacity-80',
         leaving && 'opacity-0'
       )}
       style={{ '--caption-y': `${group.y}px` } as CSSProperties}>
@@ -101,6 +108,7 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
       <div className="min-w-0 flex-1">
         {SIDES.map((side) => {
           const lineHeight = metrics.lineHeight[side]
+          if (!lineHeight) return null
           const { lang, settled, tentative } = group.segment[side]
           const hiddenLines = Math.max(0, group.textLines[side] - group.lines[side])
           return (
@@ -113,7 +121,11 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
                 className={cn(!still && ['transition-transform', MOVING])}
                 style={{ ...textStyle(side, style, metrics), transform: `translateY(${-hiddenLines * lineHeight}px)` }}>
                 {settled}
-                {tentative && <span className="opacity-70">{tentative}</span>}
+                {tentative && (
+                  <span className={style.faint ? 'underline decoration-dotted underline-offset-4' : 'opacity-70'}>
+                    {tentative}
+                  </span>
+                )}
               </p>
             </div>
           )
@@ -130,7 +142,7 @@ const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>>
       className="flex shrink-0 items-center gap-1.5 pr-2"
       style={{
         width: metrics.labelWidth,
-        height: metrics.lineHeight.source,
+        height: metrics.lineHeight.source || metrics.lineHeight.translation,
         fontSize: metrics.labelSize,
         color: style.sourceColor
       }}>
@@ -168,8 +180,10 @@ function textStyle(side: CaptionSide, style: CaptionStyle, metrics: CaptionMetri
   return {
     fontSize: metrics.fontSize[side],
     lineHeight: `${metrics.lineHeight[side]}px`,
-    fontWeight: side === 'translation' ? 600 : 400,
-    color: side === 'translation' ? style.color : style.sourceColor,
+    // The original takes the place of the translation when it stands alone.
+    ...(side === 'translation' || !metrics.lineHeight.translation
+      ? { fontWeight: 600, color: style.color }
+      : { fontWeight: 400, color: style.sourceColor }),
     overflowWrap: 'anywhere'
   }
 }

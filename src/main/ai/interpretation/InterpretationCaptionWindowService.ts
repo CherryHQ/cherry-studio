@@ -11,6 +11,7 @@ import type { InputFor } from '@shared/ipc/types'
 import {
   captionBoxMaxHeight,
   captionBoxWidth,
+  captionStripRoom,
   captionStripSide,
   captionWindowBounds,
   defaultCaptionBox,
@@ -159,8 +160,14 @@ export class InterpretationCaptionWindowService extends BaseService {
     const width = layout.width === undefined ? captionBoxWidth(workArea) : Math.ceil(layout.width * zoom)
     const stripSide = captionStripSide(anchor, workArea)
     view.box = placeCaptionBox(anchor, { width, height: Math.ceil(layout.height * zoom) }, workArea)
-    window.setBounds(captionWindowBounds(view.box, Math.ceil(layout.stripHeight * zoom), stripSide))
-    return { stripSide, maxCaptionHeight: Math.floor(captionBoxMaxHeight(workArea) / zoom) }
+    // Beyond the work area the system may move the window, and the captions with it.
+    const stripHeight = Math.min(Math.ceil(layout.stripHeight * zoom), captionStripRoom(view.box, stripSide, workArea))
+    window.setBounds(captionWindowBounds(view.box, stripHeight, stripSide))
+    return {
+      stripSide,
+      stripHeight: Math.floor(stripHeight / zoom),
+      maxCaptionHeight: Math.floor(captionBoxMaxHeight(workArea) / zoom)
+    }
   }
 
   private moveTo(view: CaptionView, box: Rectangle): void {

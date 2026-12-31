@@ -2039,6 +2039,48 @@
       },
       "status": "classified",
       "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.background_opacity",
+      "type": "number",
+      "defaultValue": 74,
+      "status": "classified",
+      "description": "Opacity of the box behind the interpretation captions, in percent"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.content",
+      "type": "PreferenceTypes.InterpretationCaptionContent",
+      "defaultValue": "bilingual",
+      "status": "classified",
+      "description": "Which text the interpretation captions show"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.font_size",
+      "type": "number",
+      "defaultValue": 28,
+      "status": "classified",
+      "description": "Size of the translation in the interpretation captions, in pixels"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.lines",
+      "type": "number",
+      "defaultValue": 2,
+      "status": "classified",
+      "description": "Lines per language that the interpretation captions make room for"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.preset",
+      "type": "PreferenceTypes.InterpretationCaptionPreset",
+      "defaultValue": "dark",
+      "status": "classified",
+      "description": "Colours of the interpretation captions"
+    },
+    {
+      "targetKey": "feature.interpretation.caption.text_opacity",
+      "type": "number",
+      "defaultValue": 100,
+      "status": "classified",
+      "description": "Opacity of the text in the interpretation captions, in percent"
     }
   ]
 }

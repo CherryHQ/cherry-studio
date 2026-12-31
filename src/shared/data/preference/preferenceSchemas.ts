@@ -524,6 +524,18 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.file_processing.overrides': PreferenceTypes.FileProcessorOverrides
     // target-key-definitions/complex/complex
+    'feature.interpretation.caption.background_opacity': number
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.content': PreferenceTypes.InterpretationCaptionContent
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.font_size': number
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.lines': number
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.preset': PreferenceTypes.InterpretationCaptionPreset
+    // target-key-definitions/complex/complex
+    'feature.interpretation.caption.text_opacity': number
+    // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
     // target-key-definitions/complex/complex
     'feature.local_model.download_source': PreferenceTypes.LocalModelDownloadSource
@@ -1085,6 +1097,12 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.file_processing.default_document_to_markdown': null,
     'feature.file_processing.default_image_to_text': null,
     'feature.file_processing.overrides': {},
+    'feature.interpretation.caption.background_opacity': 74,
+    'feature.interpretation.caption.content': 'bilingual',
+    'feature.interpretation.caption.font_size': 28,
+    'feature.interpretation.caption.lines': 2,
+    'feature.interpretation.caption.preset': 'dark',
+    'feature.interpretation.caption.text_opacity': 100,
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
     'feature.local_model.hardware_acceleration.enabled': true,
@@ -1267,7 +1285,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 406
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

@@ -1,75 +1,102 @@
-import { type FC, useMemo, useRef, useState } from 'react'
+import { type FC, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
 import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
-import { interpretationErrorCodes, type InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import { CaptionEndCard } from './CaptionEndCard'
+import { refusalReason } from './captionErrors'
 import { CaptionFlow } from './CaptionFlow'
-import { CaptionNoticeBar } from './CaptionNoticeBar'
+import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
 import { type CaptionSession, useCaptionSession } from './captionSession'
-import { captionMetrics, DEFAULT_CAPTION_STYLE } from './captionStyle'
+import { captionMetrics, captionStyle } from './captionStyle'
+import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
+import { useCaptionLook } from './useCaptionLook'
 import { useCaptionPlacement } from './useCaptionPlacement'
+import { useToolbarVisible } from './useToolbarVisible'
 import { useWindowMove } from './useWindowMove'
 
 const logger = loggerService.withContext('InterpretationCaption')
 
-const STRIP_HEIGHT = 44
+const STRIP_HEIGHT = 48
+/** Room for the largest menu, beyond the strip. */
+const PANEL_ROOM = 344
+/** A closing menu still fades. */
+const PANEL_CLOSE_MS = 200
 const CARD_WIDTH = 460
+const REFUSAL_MS = 6_000
 
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' }>
 
 const CaptionWindow: FC = () => {
   const session = useCaptionSession()
   if (!session || session.state.phase === 'idle') return null
-  return <CaptionWindowContent session={session} state={session.state} />
+  return <CaptionWindowContent key={session.state.sessionId} session={session} state={session.state} />
 }
 
 const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> = ({ session, state }) => {
   const { t } = useTranslation()
+  const { sessionId } = state
   const ended = state.phase === 'stopped' || state.phase === 'failed'
   const content = useRef<HTMLDivElement>(null)
+  const { panel, setPanel, needsRoom } = useCaptionPanel()
   const placement = useCaptionPlacement(
     content,
-    ended ? { width: CARD_WIDTH, stripHeight: 0 } : { stripHeight: STRIP_HEIGHT }
+    ended ? { width: CARD_WIDTH, stripHeight: 0 } : { stripHeight: STRIP_HEIGHT + (needsRoom ? PANEL_ROOM : 0) }
   )
-  const style = DEFAULT_CAPTION_STYLE
-  const metrics = useMemo(() => captionMetrics(style, placement?.maxCaptionHeight), [style, placement])
+  const controls = useCaptionLook()
+  const { look } = controls
+  const style = useMemo(() => captionStyle(look), [look])
+  const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
+  const toolbar = useToolbarVisible()
   const move = useWindowMove()
-  const [refusal, setRefusal] = useState<{ sessionId: string; reason: InterpretationErrorReason }>()
-  const { sessionId } = state
+  const [refusal, setRefusal] = useRefusal()
+  const message = useCaptionMessage(session, refusal)
 
-  const resume = () => {
-    ipcApi
-      .request('ai.interpretation.session.resume', { sessionId })
-      // Its state changed in the meantime, and this window is about to hear of that.
-      .catch((error: unknown) => logger.warn('Failed to resume the session', error as Error))
-  }
-  const restart = () => {
-    setRefusal(undefined)
-    ipcApi
-      .request('ai.interpretation.session.start', { engineId: state.engine.id, directions: [...state.directions] })
-      .catch((error: unknown) => setRefusal({ sessionId, reason: reasonOf(error) }))
-  }
-  const refused = refusal?.sessionId === sessionId ? refusal.reason : undefined
+  // The focused button went away with the toolbar.
+  useEffect(() => {
+    if (ended && document.hasFocus() && document.activeElement === document.body) content.current?.focus()
+  }, [ended])
+
+  const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
+  const refuse = (error: unknown) => setRefusal(refusalReason(error))
+
+  const strip =
+    toolbar.visible || panel || state.phase === 'paused' ? (
+      <CaptionToolbar
+        session={session}
+        state={state}
+        message={message}
+        look={controls}
+        openPanel={placement && placement.stripHeight > STRIP_HEIGHT ? panel : undefined}
+        onPanelChange={setPanel}
+        panelSide={placement?.stripSide === 'below' ? 'bottom' : 'top'}
+        onPause={() => void ipcApi.request('ai.interpretation.session.pause', { sessionId }).catch(ignore)}
+        onResume={() => void ipcApi.request('ai.interpretation.session.resume', { sessionId }).catch(ignore)}
+        onStop={() => void ipcApi.request('ai.interpretation.session.stop', { sessionId }).catch(ignore)}
+        onDirections={(directions) => {
+          setRefusal(undefined)
+          void ipcApi
+            .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
+            .catch(refuse)
+        }}
+      />
+    ) : (
+      message && <CaptionNoticeBar message={message} />
+    )
 
   return (
     <div
+      {...toolbar.handlers}
       className={cn(
-        'flex h-screen w-screen justify-end',
-        placement?.stripSide === 'below' ? 'flex-col-reverse' : 'flex-col',
+        'flex h-screen w-screen',
+        placement?.stripSide === 'below' ? 'flex-col' : 'flex-col-reverse',
         // Until the main process has made room, the window has the wrong size.
         !placement && 'invisible'
       )}>
-      {!ended && (
-        <div className="flex shrink-0 items-center justify-center px-2" style={{ height: STRIP_HEIGHT }}>
-          <CaptionNoticeBar session={session} onResume={resume} />
-        </div>
-      )}
       <div
         ref={content}
         role="group"
@@ -82,21 +109,64 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         {ended ? (
           <CaptionEndCard
             session={session}
-            problem={refused ?? (state.phase === 'failed' ? state.reason : undefined)}
-            onRestart={restart}
+            problem={refusal ?? (state.phase === 'failed' ? state.reason : undefined)}
+            onRestart={() => {
+              setRefusal(undefined)
+              const input = { engineId: state.engine.id, directions: [...state.directions] }
+              void ipcApi.request('ai.interpretation.session.start', input).catch(refuse)
+            }}
             onClose={() => void ipcApi.request('window.close')}
           />
         ) : (
           <div
             className="rounded-xl"
             style={{ background: style.background, padding: `${metrics.paddingY}px ${metrics.paddingX}px` }}>
-            <CaptionFlow key={sessionId} segments={session.segments} style={style} metrics={metrics} />
+            <CaptionFlow segments={session.segments} style={style} metrics={metrics} />
           </div>
         )}
       </div>
+      {!ended && (
+        <div className="flex shrink-0 items-center justify-center px-2" style={{ height: STRIP_HEIGHT }}>
+          {strip}
+        </div>
+      )}
+      {/* Stays mounted, so that screen readers announce what changes in it. */}
+      <p role="status" className="sr-only">
+        {!ended && message?.text}
+      </p>
       <CompletedTranslation segments={session.segments} />
     </div>
   )
+}
+
+/** The open menu, and whether the window still has to be large enough for one. */
+function useCaptionPanel() {
+  const [panel, setPanel] = useState<CaptionPanel>()
+  const [needsRoom, setNeedsRoom] = useState(false)
+  if (panel && !needsRoom) setNeedsRoom(true)
+
+  useEffect(() => {
+    if (panel) {
+      const close = () => setPanel(undefined)
+      window.addEventListener('blur', close)
+      return () => window.removeEventListener('blur', close)
+    }
+    const timer = setTimeout(() => setNeedsRoom(false), PANEL_CLOSE_MS)
+    return () => clearTimeout(timer)
+  }, [panel])
+
+  return { panel, setPanel, needsRoom }
+}
+
+/** Why the last command was refused, for as long as it takes to read. */
+function useRefusal() {
+  const [refusal, setRefusal] = useState<InterpretationErrorReason>()
+  useEffect(() => {
+    if (!refusal) return
+    const timer = setTimeout(() => setRefusal(undefined), REFUSAL_MS)
+    return () => clearTimeout(timer)
+  }, [refusal])
+  return [refusal, setRefusal] as const
 }
 
 /** Reads each translation out once, when it is complete. The captions themselves change too often for that. */
@@ -107,12 +177,6 @@ const CompletedTranslation: FC<{ segments: readonly CaptionSegment[] }> = ({ seg
       {translation?.settled}
     </p>
   )
-}
-
-function reasonOf(error: unknown): InterpretationErrorReason {
-  const reasons = Object.keys(interpretationErrorCodes) as InterpretationErrorReason[]
-  const code = error instanceof IpcError ? error.code : undefined
-  return reasons.find((reason) => interpretationErrorCodes[reason] === code) ?? 'engine_failed'
 }
 
 export default CaptionWindow

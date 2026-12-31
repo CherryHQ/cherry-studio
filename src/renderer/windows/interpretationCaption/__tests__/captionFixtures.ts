@@ -1,6 +1,8 @@
 import { useEffect, useEffectEvent } from 'react'
 
 import type { CaptionSegment, InterpretationSessionState, InterpretationSnapshot } from '@shared/ai/interpretation'
+import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
+import type { UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
 
 export const SESSION = 'b2a1c6de-0000-4000-8000-000000000001'
 export const CLOCK = { elapsedMs: 0, running: true }
@@ -86,3 +88,24 @@ class CaptionIpc {
 }
 
 export const captionIpc = new CaptionIpc()
+
+/** The preferences as the main process stores them. */
+export const storedPreferences = {
+  values: {} as Partial<UnifiedPreferenceType>,
+  api: {
+    get: async (key: keyof UnifiedPreferenceType) => storedPreferences.read(key),
+    set: async (key: keyof UnifiedPreferenceType, value: unknown) => {
+      Object.assign(storedPreferences.values, { [key]: value })
+      return value
+    },
+    setMultiple: async (updates: Partial<UnifiedPreferenceType>) => {
+      Object.assign(storedPreferences.values, updates)
+      return updates
+    },
+    getMultipleRaw: async (keys: (keyof UnifiedPreferenceType)[]) =>
+      Object.fromEntries(keys.map((key) => [key, storedPreferences.read(key)])),
+    subscribe: async () => {},
+    onChanged: () => () => {}
+  },
+  read: (key: keyof UnifiedPreferenceType) => storedPreferences.values[key] ?? DefaultPreferences.default[key]
+}
