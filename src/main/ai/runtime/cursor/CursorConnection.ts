@@ -100,7 +100,8 @@ export class CursorConnection extends LocalConnection {
       isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
       isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.mode.permissionMode),
       attachedSkills: this.options.attachedSkills,
-      includeSkillBridge: Boolean(this.options.useSkillBridge)
+      includeSkillBridge: Boolean(this.options.useSkillBridge),
+      capabilityTier: 'on-demand'
     })
     this.abort.signal.throwIfAborted()
     const { agent, effort, lease, defaultModel } = await openCursorSession({

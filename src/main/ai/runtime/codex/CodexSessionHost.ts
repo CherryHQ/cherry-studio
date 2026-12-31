@@ -417,7 +417,8 @@ export class CodexSessionHost extends LocalConnection {
         isBrowserReadOnly: () =>
           isHostBrowserControlReadOnly(this.config, selectedPermissionMode(this.localSessionInfo.mode)),
         attachedSkills: this.options.attachedSkills,
-        includeSkillBridge: Boolean(this.options.useSkillBridge)
+        includeSkillBridge: Boolean(this.options.useSkillBridge),
+        capabilityTier: 'on-demand'
       })
       const developerInstructions =
         typeof this.options.systemPrompt === 'string' ? this.options.systemPrompt : this.options.systemPrompt?.text

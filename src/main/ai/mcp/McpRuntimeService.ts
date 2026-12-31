@@ -1308,7 +1308,13 @@ export class McpRuntimeService extends BaseService {
               ...this.resolveInteractionContext(server.id, {
                 sessionId: mount.scope.sessionId,
                 agentId: mount.scope.agentId,
-                requestId: toolCallId
+                requestId: toolCallId,
+                ...(interactionContext?.requestElicitation
+                  ? { requestElicitation: interactionContext.requestElicitation }
+                  : {}),
+                ...(interactionContext?.elicitationCapabilities
+                  ? { elicitationCapabilities: interactionContext.elicitationCapabilities }
+                  : {})
               }),
               roots: mount.roots,
               requestRoots: async () => {
@@ -2056,9 +2062,25 @@ export class McpRuntimeService extends BaseService {
   ): McpInteractionContext | undefined {
     if (!context) return undefined
     if (context.sessionId) {
-      const host = application.get('AgentSessionRuntimeService').getMcpInteractionHost(context.sessionId)
-      if (!host) return undefined
-      context = { ...context, ...host }
+      let host: McpInteractionContext | undefined
+      try {
+        const sessionRuntime = application.get('AgentSessionRuntimeService')
+        host =
+          typeof sessionRuntime?.getMcpInteractionHost === 'function'
+            ? sessionRuntime.getMcpInteractionHost(context.sessionId)
+            : undefined
+      } catch {
+        host = undefined
+      }
+      if (!host) {
+        return context.requestElicitation ? context : undefined
+      }
+      context = {
+        ...context,
+        ...host,
+        ...(context.requestElicitation ? { requestElicitation: context.requestElicitation } : {}),
+        ...(context.elicitationCapabilities ? { elicitationCapabilities: context.elicitationCapabilities } : {})
+      }
     }
     if (!context.windowId || !context.topicId || context.requestElicitation) return context
     const host = context

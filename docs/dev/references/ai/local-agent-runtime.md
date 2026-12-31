@@ -243,7 +243,14 @@ while retaining CLI installations and per-Agent skill choices.
   outer `initialize.instructions` (250 chars/section, 2,000 chars total), forwards `onProgress`
   through a unified `GatewayCallWaitTimer` (50s idle / progress reset / 10m hard ceiling), and runs
   a single unified `tools/call` approval gate (Plan, headless, live `disabledTools`, manual approval
-  using resolved display names).
+  using resolved display names). On-demand runtimes (Codex, ACP, Cursor, and Claude Code
+  when effective `ENABLE_TOOL_SEARCH` disables native tool search) automatically fold catalogs
+  above 10 tools behind `tool_search` and `tool_invoke` (keeping core tools flagged with
+  `_meta['anthropic/alwaysLoad']` and `_meta['antigravity/alwaysLoad']` inline) so catalog churn
+  preserves prompt prefixes and Codex `approvedTools`; `tool_invoke` re-enters the same approval
+  gate. `SessionMcpGateway` also forwards bidirectional `elicitation/create` prompts (pausing the
+  call idle wait timer while waiting for user input) and modern `input_required` continuations
+  with `[<serverName>] ` prefixes.
   `unwrapCherryGatewayToolName` restores canonical `mcp__<domain>__<tool>` identities (mapping
   `redaction` to `app` and supporting `mcp__`, dot, and colon variants) for stored `disabledTools`
   rules and built-in UI cards, with `projectBuiltinToolCall` falling back to

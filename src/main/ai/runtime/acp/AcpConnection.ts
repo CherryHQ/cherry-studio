@@ -1088,7 +1088,8 @@ export class AcpConnection extends LocalConnection {
         includeRedaction: !this.headless,
         attachedSkills: options?.attachedSkills,
         includeSkillBridge: Boolean(options?.useSkillBridge),
-        wireServerName: plannedWireServerName
+        wireServerName: plannedWireServerName,
+        capabilityTier: 'on-demand'
       })
     const tBrowserStart = performance.now()
     if (canShare && preset?.sessionMcp !== 'unsupported') {

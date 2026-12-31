@@ -1537,8 +1537,9 @@ describe('CodexSessionHost loopback proxy protection', () => {
       updateSelectedKnowledgeBaseIds: async () => {},
       dispose: async () => {}
     }
+    const issueGatewayMock = vi.fn(async () => mockLease)
     MockApplicationUtils.setService('ApiGatewayService', {
-      issueSessionMcpGateway: vi.fn(async () => mockLease)
+      issueSessionMcpGateway: issueGatewayMock
     })
     const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
       id: 'a1',
@@ -1590,6 +1591,7 @@ describe('CodexSessionHost loopback proxy protection', () => {
     })
     try {
       await host.start('/repo')
+      expect(issueGatewayMock).toHaveBeenCalledWith(expect.objectContaining({ capabilityTier: 'on-demand' }))
 
       // Removing a tool keeps the session current (no rebuild).
       liveApproved = []
