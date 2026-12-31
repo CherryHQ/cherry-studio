@@ -2,6 +2,10 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.1.4
+
+- Sync the open pull request's base branch to the Git comparison target automatically without overriding a manual selection, and clear the hint once no open pull request remains.
+
 ## 1.1.3
 
 - Pull request badges now show a single status icon. On supported desktops, click a badge to open the pull request in the right panel and see its number and state in the tab. Hover over the badge for check results.
