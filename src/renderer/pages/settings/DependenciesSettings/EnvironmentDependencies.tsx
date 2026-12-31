@@ -138,7 +138,7 @@ const ToolIcon: FC<{ layout: DependencyLayout; available: boolean; tool?: Binary
       className={cn(
         'flex shrink-0 items-center justify-center',
         listLayout ? 'size-8 rounded-lg' : 'size-10 rounded-xl',
-        !listLayout && available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+        !listLayout && available ? 'bg-success-subtle text-success' : 'bg-muted text-muted-foreground'
       )}>
       {icon}
     </div>

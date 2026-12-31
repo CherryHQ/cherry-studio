@@ -539,6 +539,24 @@ describe('EnvironmentDependencies', () => {
     expect(ipcMocks.installTool).toHaveBeenCalledWith({ name: 'mytool' })
   })
 
+  it('paints an installed grid tile in the success family and a missing one in muted tones', async () => {
+    setSnapshots({
+      uv: miseSnapshot('uv', 'uv', '1.0.0'),
+      mytool: { name: 'mytool', availability: { source: 'none' } }
+    })
+    render(<EnvironmentDependencies layout="grid" />)
+    const installedCard = (await screen.findByText('uv')).closest('[role="listitem"]') as HTMLElement
+    const missingCard = (await screen.findByText('mytool')).closest('[role="listitem"]') as HTMLElement
+    const installedTile = installedCard.querySelector('div[aria-hidden="true"].rounded-xl') as HTMLElement
+    const missingTile = missingCard.querySelector('div[aria-hidden="true"].rounded-xl') as HTMLElement
+    // Muted Cherry sits next to the error colour, so an installed tile reads as success, not brand.
+    expect(installedTile.className).toContain('bg-success-subtle')
+    expect(installedTile.className).toContain('text-success')
+    expect(installedTile.className).not.toContain('primary')
+    expect(missingTile.className).toContain('bg-muted')
+    expect(missingTile.className).toContain('text-muted-foreground')
+  })
+
   it('excludes Code CLI snapshots from the dependency grid', async () => {
     setSnapshots({
       claude: miseSnapshot('claude', 'claude'),
