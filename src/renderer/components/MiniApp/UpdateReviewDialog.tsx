@@ -44,12 +44,12 @@ export const UpdateReviewDialog: FC<{
           <DialogTitle className="truncate">
             {t('miniApp.detail.update_available', { version: update.version })}
           </DialogTitle>
-          <p className="truncate text-muted-foreground text-sm">{name}</p>
+          <p className="truncate text-sm text-muted-foreground">{name}</p>
         </DialogHeader>
         <div data-testid="update-consent" className="flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto py-2">
           <UpdateReviewCard update={update} declined={declined} onToggle={toggle} />
           {/* The one thing the user cannot see coming: the swap closes a running instance. */}
-          <p className="text-muted-foreground text-xs">{t('miniApp.detail.update_closes_running')}</p>
+          <p className="text-xs text-muted-foreground">{t('miniApp.detail.update_closes_running')}</p>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onCancel} disabled={busy}>

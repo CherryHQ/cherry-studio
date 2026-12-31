@@ -96,6 +96,8 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `conversation-import:message:<sessionId>:<messageId>` | `importedSessionHistory` | `{ source, sourceOrder, isSetup?: true }` | Backup-retained message provenance. The optional flag identifies source-generated setup, including user-role setup. The transcript keeps historical tool activity visible. Database reads use the existing primary key. |
 | `agentSession:toolMediaBackfill` | `ai/agentSession` (`toolMediaBackfillJobHandler`) | `{ version: number, scanCursor?: string \| null, pendingFailures?: Array<{ messageId: string, sessionId: string, attempts: number }> }` | One-shot startup backfill that externalizes legacy inline tool media to `*_ref`. A present `scanCursor` resumes an interrupted scan; `pendingFailures` retries only failed messages (bounded attempts); bare `{ version: 1 }` records completion. |
 
+`seed:cherryAssistant` is also a done-event key. From version 2 it proves that the library received Cherry Assistant, so a deleted one is not seeded again.
+
 ## Related Source Code
 
 | File                                                  | Purpose                       |

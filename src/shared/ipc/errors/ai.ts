@@ -25,6 +25,10 @@ export const aiErrorCodes = {
   /** A Session restore lost a race with another lifecycle command or referenced a missing row. */
   AI_AGENT_SESSION_NOT_FOUND: 'AI_AGENT_SESSION_NOT_FOUND',
   AI_AGENT_NOT_FOUND: 'AI_AGENT_NOT_FOUND',
+  /** A session entry needs Cherry Assistant and none is active; `ai.agent.assistant.add_back` brings it back. */
+  AI_AGENT_ASSISTANT_MISSING: 'AI_AGENT_ASSISTANT_MISSING',
+  /** Restoring a built-in Agent was refused because another one with its role is already active. */
+  AI_AGENT_BUILTIN_ALREADY_ACTIVE: 'AI_AGENT_BUILTIN_ALREADY_ACTIVE',
   /** A session was requested in a user workspace that no longer exists. */
   AI_AGENT_WORKSPACE_NOT_FOUND: 'AI_AGENT_WORKSPACE_NOT_FOUND',
   /** Creating an empty project targeted a folder path that already exists on disk. */
@@ -88,6 +92,14 @@ export function isAgentSessionNotFoundError(e: unknown): e is IpcError {
 
 export function isAgentNotFoundError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_NOT_FOUND
+}
+
+export function isAgentAssistantMissingError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_ASSISTANT_MISSING
+}
+
+export function isAgentBuiltinAlreadyActiveError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE
 }
 
 export function isAgentWorkspaceNotFoundError(e: unknown): e is IpcError {

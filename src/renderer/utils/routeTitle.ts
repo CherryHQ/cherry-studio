@@ -94,8 +94,8 @@ export function isTopLevelRoute(url: string): boolean {
   return !!parsedUrl && !parsedUrl.search && !parsedUrl.hash && routeTitleKeys[parsedUrl.pathname] !== undefined
 }
 
-/** Routes whose tab title + icon are owned by the page (topic / session name + emoji). */
-const PAGE_TITLED_ROUTE_BASE_PATHS = new Set(['/app/chat', '/app/agents'])
+/** Routes whose tab title and icon are owned by the mounted page. */
+const PAGE_TITLED_ROUTE_BASE_PATHS = new Set(['/app/chat', '/app/agents', '/app/plugins'])
 
 export function isPageTitledRoute(url: string): boolean {
   const pathname = pathnameOf(url)

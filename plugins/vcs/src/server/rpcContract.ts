@@ -154,7 +154,6 @@ const contract = {
     )
   },
   changes: {
-    status: oc.input(WorkspacePathInput).output(rpcType<View<'changes', 'status'>>()),
     turns: oc
       .input(
         WorkspacePathInput.extend({
@@ -169,7 +168,7 @@ const contract = {
     setTargetBranch: oc
       .input(WorkspacePathInput.extend({ sessionId: z.string().min(1), targetBranch: z.string().min(1) }))
       .output(z.object({ branch: z.string(), label: z.string() })),
-    working: oc.input(WorkspacePathInput).output(rpcType<View<'changes', 'working'>>()),
+    suggest: oc.input(WorkspacePathInput.extend({ revision: z.string().length(64) }).strict()).output(z.string()),
     summary: oc
       .input(WorkspacePathInput.extend({ scopeId: z.string().min(1) }))
       .output(rpcType<View<'changes', 'summary'>>()),
@@ -195,8 +194,8 @@ const contract = {
         WorkspacePathInput.extend({
           actionId: z.string().min(1),
           target: z.string().min(1).nullable(),
-          message: z.string().optional(),
-          paths: z.array(z.string().min(1)).min(1).optional()
+          message: z.string().max(16384),
+          revision: z.string().length(64)
         }).strict()
       )
       .output(rpcType<View<'changes', 'execute'>>())

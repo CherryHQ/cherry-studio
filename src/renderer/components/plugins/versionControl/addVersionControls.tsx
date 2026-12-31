@@ -2,8 +2,6 @@ import { defineEvent } from '@cherrystudio/plugin-sdk'
 import type { ExtensionPoint } from '@renderer/types/plugin'
 import {
   agentDiffSourcePoint,
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
   agentWorkspaceInlineStatusSlot,
   agentWorkspaceProvisionerOptionsSlot,
   agentWorkspaceSettingsSlot,
@@ -13,19 +11,15 @@ import type { PluginIconComponent, PluginSvgIcon } from '@renderer/utils/pluginU
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
 import { VcsBranchStatusPill } from './VcsBranchStatusPill'
-import { VcsChangesSection } from './VcsChangesSection'
 import { VcsCloneWorkspaceSource } from './VcsCloneWorkspaceSource'
 import { createVcsDiffSource } from './vcsDiffSource'
 import { VcsProjectSettings } from './VcsProjectSettings'
-import { VcsQuickActions } from './VcsQuickActions'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 export function addVersionControls(
   pluginId: string,
   {
     changeEvent: event,
-    header,
-    summary,
     branch,
     projectSettings,
     options,
@@ -37,20 +31,6 @@ export function addVersionControls(
   add: <T>(point: ExtensionPoint<T>, contribution: T) => void
 ) {
   const changeEvent = event ? defineEvent<{ workspacePath: string }>(pluginId, event) : undefined
-  if (header)
-    add(agentSessionHeaderSlot, {
-      ...header,
-      id: id(header.id),
-      ...artwork(header),
-      component: (props) => <VcsQuickActions key={props.scope.workspacePath} {...props} changeEvent={changeEvent} />
-    })
-  if (summary)
-    add(agentSessionDetailsSlot, {
-      ...summary,
-      id: id(summary.id),
-      ...artwork(summary),
-      component: (props) => <VcsChangesSection key={props.scope.workspacePath} {...props} changeEvent={changeEvent} />
-    })
   if (branch)
     add(agentWorkspaceInlineStatusSlot, {
       ...branch,

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-26-pi-durable-queue.md
-2026-11-26-pi-durable-queue.md: 6928a78688905b65067d509adc50417c3cd6c76e
-2026-11-26-pi-durable-queue.zh.md: e511ca755759b64de69682458248fb6ef3137344
+2026-11-26-pi-durable-queue.md: 4609315a78fad94c59b0ba3ed2b03adc2f0311be
+2026-11-26-pi-durable-queue.zh.md: edc00089b3b1c1eb93f2e279be1d1edd7fcd2d69

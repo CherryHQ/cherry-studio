@@ -38,12 +38,14 @@ export function AgentChannels({
   agentId,
   agentType,
   permissionMode,
+  isCherryAssistant,
   portalContainer,
   presentation = 'settings'
 }: {
   agentId: string
   agentType: AgentType
   permissionMode: AgentPermissionMode
+  isCherryAssistant: boolean
   portalContainer: HTMLElement | null
   presentation?: 'settings' | 'profile'
 }) {
@@ -200,7 +202,11 @@ export function AgentChannels({
                       ? channel.name === title
                         ? null
                         : channel.name
-                      : channelSummary(t, channel, permissionMode)}
+                      : channelSummary(
+                          t,
+                          channel,
+                          AGENT_RUNTIME_CAPABILITIES[agentType].permissionModes.length > 0 ? permissionMode : undefined
+                        )}
                   </div>
                 </div>
                 {isProfile ? (
@@ -297,6 +303,7 @@ export function AgentChannels({
         channel={editingData}
         agentPermissionMode={permissionMode}
         permissionModes={AGENT_RUNTIME_CAPABILITIES[agentType].permissionModes}
+        isCherryAssistant={isCherryAssistant}
         onClose={() => setEditingId(null)}
         onConfigChange={(updates) => editing && update(editing.id, updates)}
         footer={

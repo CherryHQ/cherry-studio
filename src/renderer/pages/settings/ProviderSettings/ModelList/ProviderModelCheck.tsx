@@ -23,7 +23,7 @@ export default function ProviderModelCheck({ onAddModels }: ProviderModelCheckPr
         type="button"
         variant="outline"
         size="sm"
-        className="h-8 rounded-lg border-border-subtle bg-background px-2.5 py-0 text-foreground text-sm leading-5 shadow-none hover:bg-accent/40 hover:text-foreground"
+        className="h-8 rounded-lg border-border-subtle bg-background px-2.5 py-0 text-sm leading-5 text-foreground shadow-none hover:bg-accent/40 hover:text-foreground"
         aria-label={label}
         disabled={(!hasModels && !onAddModels) || health.isModelChecking}
         onClick={() => {

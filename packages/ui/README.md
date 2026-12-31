@@ -430,11 +430,33 @@ The Shadcn-compatible native input primitive.
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
 
+### Composer
+
+Branded lightweight composer shell for comment boxes, reply drafts, and plugin inputs. Composes `Composer`,
+`ComposerHeader`, `ComposerInput`, `ComposerFooter`, `ComposerTools`, and `ComposerSubmit`.
+
+- Owns `--composer-surface`, border radius, focus-visible ring/halo, borderless auto-sizing input padding, and
+  `Cmd/Ctrl+Enter` submission.
+- Supports `size` (`default` | `sm`) and `layout` (`stacked` | `inline`).
+- `ComposerSubmit` renders a circular icon send button when given no children (supply `aria-label`) or a labeled
+  primary button when given children.
+- Keep consumer `className` on `Composer` limited to outer layout positioning (e.g. width/margin); do not restyle
+  its surface, border, radius, or padding.
+
 ### ControlRow and ControlSlot
 
 Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.
 
 - `ControlRow` aligns items to the top (`items-start`) and wraps the `control` prop inside `ControlSlot`, which sets `height: 1lh` (`h-[1lh]`) and centers the control vertically against the first line of text at any control size, font size, or line height.
+
+### Item
+
+List-row primitive (`Item`, `ItemGroup`, `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription`, `ItemActions`,
+`itemVariants`, `itemMediaVariants`).
+
+- Use `size="compact"` (`min-h-7 flex-nowrap gap-2 px-3 py-1 text-[13px] leading-5`) with
+  `<ItemMedia variant="icon-compact">` (`14px` / `1.5` stroke leading icon) for dense desktop rows such as Agent
+  Overview entries, keeping left inset (`12px`) and icon-to-label spacing (`8px`) consistent across sections.
 - By default `ControlRow` renders a `<label>`. Pass `as="div"` when linking explicitly via `id`/`htmlFor` (e.g. with `<Label>` or when the text includes links/buttons).
 - Put typography utilities (`text-*`, `leading-*`) on `ControlRow` rather than only on a child text node so `ControlSlot`'s `1lh` matches line 1 of the label.
 - Use `ControlSlot` directly for additional leading inline items (such as an icon beside a checkbox) or inside `Field orientation="horizontal"`.

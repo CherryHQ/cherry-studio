@@ -2861,4 +2861,116 @@ describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', (
     )
     expect(status()).toMatchObject({ state: 'connected' })
   })
+
+  it('preserves caller requestElicitation and elicitationCapabilities across missing host, desktop host, hosted mount, and forwardRequest timeoutOverride', async () => {
+    const { application } = await import('@application')
+    const service = new McpRuntimeService()
+    const testServer: McpServer = { id: 'srv-elicit', name: 'ElicitServer', isActive: true }
+    const callerElicit = vi.fn(async () => ({ action: 'accept' as const, content: { ok: true } }))
+    const desktopElicit = vi.fn(async () => ({ action: 'decline' as const }))
+    const elicitCaps = { form: {} }
+
+    const callToolSpy = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    const forwardSpy = vi.fn().mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue({
+      callTool: callToolSpy,
+      forwardRequest: forwardSpy,
+      listTools: async () => [{ name: 'test_tool', inputSchema: { type: 'object', properties: {} } }]
+    })
+    getByIdMock.mockReturnValue(testServer)
+
+    const origGet = application.get.bind(application)
+    let sessionHost: Record<string, unknown> | undefined
+    let throwMissing = false
+    const getSpy = vi.spyOn(application, 'get').mockImplementation((key) => {
+      if (key === 'AgentSessionRuntimeService') {
+        if (throwMissing) throw new Error('AgentSessionRuntimeService not registered')
+        return { getMcpInteractionHost: () => sessionHost } as never
+      }
+      return origGet(key)
+    })
+
+    try {
+      // 1a. Missing session interaction host still preserves caller requestElicitation + elicitationCapabilities.
+      sessionHost = undefined
+      await service.callTool({
+        serverId: testServer.id,
+        name: 'test_tool',
+        args: {},
+        interactionContext: { sessionId: 's-1', requestElicitation: callerElicit, elicitationCapabilities: elicitCaps }
+      })
+      expect(callToolSpy.mock.calls.at(-1)?.[2]?.interactionContext).toMatchObject({
+        requestElicitation: callerElicit,
+        elicitationCapabilities: elicitCaps
+      })
+
+      // 1b. Unregistered AgentSessionRuntimeService still preserves caller requestElicitation + elicitationCapabilities.
+      throwMissing = true
+      await service.callTool({
+        serverId: testServer.id,
+        name: 'test_tool',
+        args: {},
+        interactionContext: { sessionId: 's-1', requestElicitation: callerElicit, elicitationCapabilities: elicitCaps }
+      })
+      expect(callToolSpy.mock.calls.at(-1)?.[2]?.interactionContext).toMatchObject({
+        requestElicitation: callerElicit,
+        elicitationCapabilities: elicitCaps
+      })
+      throwMissing = false
+
+      // 2. Existing desktop host must NOT clobber caller-supplied requestElicitation + elicitationCapabilities.
+      sessionHost = { windowId: 'w-1', topicId: 't-1', requestElicitation: desktopElicit }
+      await service.callTool({
+        serverId: testServer.id,
+        name: 'test_tool',
+        args: {},
+        interactionContext: { sessionId: 's-1', requestElicitation: callerElicit, elicitationCapabilities: elicitCaps }
+      })
+      expect(callToolSpy.mock.calls.at(-1)?.[2]?.interactionContext).toMatchObject({
+        windowId: 'w-1',
+        topicId: 't-1',
+        requestElicitation: callerElicit,
+        elicitationCapabilities: elicitCaps
+      })
+
+      // 3. Hosted mount branch preserves caller requestElicitation + elicitationCapabilities.
+      const mount = {
+        serverId: testServer.id,
+        scope: { sessionId: 's-1', agentId: 'a-1', signal: new AbortController().signal },
+        roots: [],
+        current: () => true
+      }
+      await service.callTool({
+        serverId: testServer.id,
+        name: 'test_tool',
+        args: {},
+        audience: 'model',
+        mount: mount as never,
+        interactionContext: { sessionId: 's-1', requestElicitation: callerElicit, elicitationCapabilities: elicitCaps }
+      })
+      expect(callToolSpy.mock.calls.at(-1)?.[2]?.interactionContext).toMatchObject({
+        requestElicitation: callerElicit,
+        elicitationCapabilities: elicitCaps
+      })
+
+      // 4. forwardRequest forwards explicit timeoutOverride to connection.forwardRequest.
+      await service.forwardRequest(
+        testServer.id,
+        'tools/call',
+        { name: 'test_tool', arguments: {} },
+        {
+          signal: new AbortController().signal,
+          capabilities: {},
+          timeoutOverride: { timeoutMs: 123_456, resetTimeoutOnProgress: true, maxTotalTimeoutMs: 234_567 }
+        }
+      )
+      expect(forwardSpy.mock.calls.at(-1)?.[2]).toMatchObject({
+        timeoutMs: 123_456,
+        resetTimeoutOnProgress: true,
+        maxTotalTimeoutMs: 234_567
+      })
+    } finally {
+      getSpy.mockRestore()
+    }
+  })
 })

@@ -468,7 +468,7 @@ describe('TranslateSettingsPanelContent', () => {
     const trigger = screen.getByRole('button', { name: '🌐' })
     trigger.focus()
     await user.keyboard('{Enter}')
-    const option = await screen.findByRole('button', { name: '🇨🇳' })
+    const option = await screen.findByRole('option', { name: '🇨🇳' })
     option.focus()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -476,7 +476,7 @@ describe('TranslateSettingsPanelContent', () => {
     expect(trigger).toHaveFocus()
 
     await user.keyboard('{Enter}')
-    const reopenedOption = await screen.findByRole('button', { name: '🇨🇳' })
+    const reopenedOption = await screen.findByRole('option', { name: '🇨🇳' })
     reopenedOption.focus()
     await user.keyboard('{Enter}')
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
