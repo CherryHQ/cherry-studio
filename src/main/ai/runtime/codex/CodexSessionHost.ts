@@ -200,10 +200,20 @@ function buildCodexCanonicalTool(
   itemId: string,
   name: string,
   rawInput: unknown,
-  options?: { output?: unknown; failed?: boolean; complete?: boolean; liveOutput?: string }
+  options?: {
+    output?: unknown
+    failed?: boolean
+    complete?: boolean
+    liveOutput?: string
+    resolveGatewayToolDisplayInfo?: (
+      wireName: string
+    ) => { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string } | undefined
+  }
 ): CanonicalToolCall | undefined {
   return (
-    projectBuiltinToolCall(name, rawInput, options?.output) ?? projectCodexToolCall(itemId, name, rawInput, options)
+    projectBuiltinToolCall(name, rawInput, options?.output, {
+      resolveGatewayToolDisplayInfo: options?.resolveGatewayToolDisplayInfo
+    }) ?? projectCodexToolCall(itemId, name, rawInput, options)
   )
 }
 
@@ -286,6 +296,8 @@ export class CodexSessionHost extends LocalConnection {
   private session?: CodexSession
   private modelBinding?: { dispose(): Promise<void> }
   private readonly identityTurns: Array<{ readonly turnId: string; readonly hash: string }> = []
+  private readonly skillsTurns: Array<{ readonly turnId: string; readonly hash: string }> = []
+  private readonly approvedGatewayToolNames = new Set<string>()
   private startedFreshThread = false
   private lastRevertedKey?: string
   private readonly options: CodexConnectionOptions
@@ -300,7 +312,17 @@ export class CodexSessionHost extends LocalConnection {
   ) {
     super(sessionId, agentId, config, target, headless, options.profileSignatures)
     this.options = options
-    this.capabilityHost.configureSkills(options.attachedSkills, Boolean(options.useSkillBridge))
+    this.configureSkillsWithPersistence(options.attachedSkills, Boolean(options.useSkillBridge))
+  }
+
+  private resolveGatewayToolDisplayInfo = (wireName: string) =>
+    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+
+  protected override async onGatewayToolsHotReloaded(): Promise<'current' | 'rebuild'> {
+    const lease = this.capabilityHost.lease
+    if (!lease) return 'current'
+    const latest = await lease.listApprovedToolNames()
+    return latest.some((name) => !this.approvedGatewayToolNames.has(name)) ? 'rebuild' : 'current'
   }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
@@ -310,6 +332,8 @@ export class CodexSessionHost extends LocalConnection {
   private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
     const gatewayLease = this.capabilityHost.lease
     const approvedTools = gatewayLease ? await gatewayLease.listApprovedToolNames() : []
+    this.approvedGatewayToolNames.clear()
+    for (const toolName of approvedTools) this.approvedGatewayToolNames.add(toolName)
     const proxy = gatewayLease ? prepareCodexGatewayProxy(launch.env) : undefined
     const effectiveLaunch = proxy ? { ...launch, env: proxy.env } : launch
     const isolated = Boolean(
@@ -416,7 +440,9 @@ export class CodexSessionHost extends LocalConnection {
           approve: async ({ itemId, title, input, options }, approvalSignal) => {
             const tracked = this.codexTools.get(itemId)
             const toolName = resolveCodexApprovalToolName(title, input, tracked?.name)
-            const requested = buildCodexCanonicalTool(itemId, toolName, input)
+            const requested = buildCodexCanonicalTool(itemId, toolName, input, {
+              resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
+            })
             // The approval replaces the whole card, and later chunks only append to it.
             const canonicalTool =
               requested && tracked?.liveOutput
@@ -464,6 +490,7 @@ export class CodexSessionHost extends LocalConnection {
       )
       signal.throwIfAborted()
       this.identityTurns.length = 0
+      this.skillsTurns.length = 0
       this.lastRevertedKey = undefined
       this.startedFreshThread = !this.injectedIdentityHash && !this.capabilityHost.currentDeliveredIdentityHash
       this.publishResumeToken(this.session.id)
@@ -483,6 +510,7 @@ export class CodexSessionHost extends LocalConnection {
       case 'thread-changed':
         this.lastRevertedKey = undefined
         this.identityTurns.length = 0
+        this.skillsTurns.length = 0
         this.startedFreshThread = !event.preservesHistory
         if (this.commandHead) {
           try {
@@ -577,7 +605,9 @@ export class CodexSessionHost extends LocalConnection {
         // Completion repeats this event, and its result can omit the output that already streamed.
         const liveOutput = this.codexTools.get(event.itemId)?.liveOutput ?? ''
         this.codexTools.set(event.itemId, { name: event.name, rawInput, liveOutput })
-        const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input)
+        const canonicalTool = buildCodexCanonicalTool(event.itemId, event.name, event.input, {
+          resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
+        })
         return this.tool(
           event.itemId,
           event.name,
@@ -639,7 +669,8 @@ export class CodexSessionHost extends LocalConnection {
           output: event.output,
           failed: event.failed,
           complete: true,
-          liveOutput: toolState.liveOutput
+          liveOutput: toolState.liveOutput,
+          resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
         })
         if (canonicalTool) {
           const resultOutput = canonicalTool.output ?? event.output
@@ -734,7 +765,8 @@ export class CodexSessionHost extends LocalConnection {
       output: options?.output,
       failed: options?.failed,
       complete: options?.complete,
-      liveOutput: state.liveOutput
+      liveOutput: state.liveOutput,
+      resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
     })
     return buildDynamicToolPart(itemId, state.name, state.rawInput, canonicalTool, {
       output: options?.output,
@@ -757,7 +789,8 @@ export class CodexSessionHost extends LocalConnection {
     }
     for (const [itemId, detached] of this.detachedTools) {
       const canonical = buildCodexCanonicalTool(itemId, detached.state.name, detached.state.rawInput, {
-        liveOutput: detached.state.liveOutput
+        liveOutput: detached.state.liveOutput,
+        resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
       })
       const command =
         isPlainRecord(detached.state.rawInput) && typeof detached.state.rawInput.command === 'string'
@@ -1094,7 +1127,8 @@ export class CodexSessionHost extends LocalConnection {
     const canonicalTool = buildCodexCanonicalTool(scopedId, type, item, {
       output: complete ? item : undefined,
       failed,
-      complete
+      complete,
+      resolveGatewayToolDisplayInfo: this.resolveGatewayToolDisplayInfo
     })
     if (!canonicalTool) return
     this.closeSubagentFlowContent(flow)
@@ -1200,6 +1234,10 @@ export class CodexSessionHost extends LocalConnection {
       this.capabilityHost.expandPrompt(input.message),
       this.capabilityHost.prepareTurnIdentityUpdate()
     ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
+    const prefixBlocks = [identityUpdate?.block, skillsUpdate?.block]
+      .filter((text): text is string => Boolean(text))
+      .map((text) => ({ type: 'text' as const, text }))
     const baseContent = await localContent({ ...input, message: expanded }, session.info.images)
     this.clearSubagentState()
     this.codexTools.clear()
@@ -1208,11 +1246,17 @@ export class CodexSessionHost extends LocalConnection {
     this.lastRevertedKey = undefined
     try {
       await session.send(baseContent, input.message.id, {
-        ...(identityUpdate && {
-          prefixContent: [{ type: 'text' as const, text: identityUpdate.block }],
+        ...(prefixBlocks.length > 0 && {
+          prefixContent: prefixBlocks,
           onPrefixPlaced: (turnId) => {
-            identityUpdate.commit()
-            this.identityTurns.push({ turnId, hash: identityUpdate.hash })
+            if (identityUpdate) {
+              identityUpdate.commit()
+              this.identityTurns.push({ turnId, hash: identityUpdate.hash })
+            }
+            if (skillsUpdate) {
+              skillsUpdate.commit()
+              this.skillsTurns.push({ turnId, hash: skillsUpdate.hash })
+            }
           }
         })
       })
@@ -1247,25 +1291,44 @@ export class CodexSessionHost extends LocalConnection {
     this.clearSubagentState(true)
   }
   private handleThreadReverted(beforeTurnId?: string): void {
-    const currentHash = this.capabilityHost.currentDeliveredIdentityHash ?? this.injectedIdentityHash
-    if (!currentHash) return
-    const revertIndex = beforeTurnId ? this.identityTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
-    let nextHash: string | undefined
-    if (revertIndex >= 0) {
-      this.identityTurns.splice(revertIndex)
-      const surviving = this.identityTurns.at(-1)
-      nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
-    } else {
-      this.identityTurns.length = 0
-      this.startedFreshThread = false
-      nextHash = IDENTITY_RESYNC_SENTINEL
+    const currentIdentityHash = this.capabilityHost.currentDeliveredIdentityHash ?? this.injectedIdentityHash
+    if (currentIdentityHash) {
+      const revertIndex = beforeTurnId ? this.identityTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
+      let nextHash: string | undefined
+      if (revertIndex >= 0) {
+        this.identityTurns.splice(revertIndex)
+        const surviving = this.identityTurns.at(-1)
+        nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
+      } else {
+        this.identityTurns.length = 0
+        this.startedFreshThread = false
+        nextHash = IDENTITY_RESYNC_SENTINEL
+      }
+      this.capabilityHost.syncIdentityState(nextHash)
+      this.setPersistedIdentityHash(nextHash)
     }
-    this.capabilityHost.syncIdentityState(nextHash)
-    this.setPersistedIdentityHash(nextHash)
+    const currentSkillsHash = this.capabilityHost.currentDeliveredSkillsHash ?? this.injectedSkillsHash
+    if (currentSkillsHash) {
+      const revertIndex = beforeTurnId ? this.skillsTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
+      let nextHash: string | undefined
+      if (revertIndex >= 0) {
+        this.skillsTurns.splice(revertIndex)
+        const surviving = this.skillsTurns.at(-1)
+        nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
+      } else {
+        this.skillsTurns.length = 0
+        this.startedFreshThread = false
+        nextHash = IDENTITY_RESYNC_SENTINEL
+      }
+      this.capabilityHost.syncSkillsState(nextHash)
+      this.setPersistedSkillsHash(nextHash)
+    }
   }
 
   protected override dispose() {
     this.identityTurns.length = 0
+    this.skillsTurns.length = 0
+    this.approvedGatewayToolNames.clear()
     this.lastRevertedKey = undefined
     this.clearSubagentState(true)
     this.codexTools.clear()

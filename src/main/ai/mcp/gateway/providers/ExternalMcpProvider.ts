@@ -22,10 +22,16 @@ import { buildExternalGatewayWirePrefix } from '../toolNameMapper'
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayInstructionSection,
   GatewayPreparedCall,
   GatewayToolDescriptor,
   SessionMcpCapabilityProvider
 } from '../types'
+import {
+  DEFAULT_GATEWAY_IDLE_TIMEOUT_MS,
+  DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS,
+  GatewayCallWaitTimer
+} from '../waitTimer'
 
 const logger = loggerService.withContext('ExternalMcpProvider')
 
@@ -238,6 +244,20 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
     }
   }
 
+  getInstructions(): readonly GatewayInstructionSection[] | undefined {
+    const runtime = application.getExisting('McpRuntimeService')
+    if (!runtime || typeof runtime.getConnectedServerInstructions !== 'function') return undefined
+    const bound = this.resolveBoundServers({ bindHosted: false }).sort((a, b) =>
+      a.server.name < b.server.name ? -1 : a.server.name > b.server.name ? 1 : 0
+    )
+    const sections: GatewayInstructionSection[] = []
+    for (const entry of bound) {
+      const text = runtime.getConnectedServerInstructions(entry.server.id)?.text?.trim()
+      if (text) sections.push({ label: entry.server.name, text })
+    }
+    return sections.length > 0 ? sections : undefined
+  }
+
   async callTool(
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
@@ -284,22 +304,43 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
 
     const mcpRuntime = application.get('McpRuntimeService')
     const taskService = application.getExisting('McpTaskService')
+    const idleTimeoutMs = server.timeout ? Math.max(1000, server.timeout * 1000) : DEFAULT_GATEWAY_IDLE_TIMEOUT_MS
+    const maxTotalTimeoutMs = Math.max(DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, idleTimeoutMs)
+    const waitTimer = new GatewayCallWaitTimer({
+      signal: ctx.signal,
+      idleTimeoutMs,
+      maxTotalTimeoutMs,
+      label: `${server.name}:${descriptor.rawToolName}`
+    })
+    const onProgress = (progress: { progress: number; total?: number; message?: string }) => {
+      waitTimer.touch()
+      return ctx.onProgress?.(progress)
+    }
     const call = {
       ...(mount && { mount }),
       name: descriptor.rawToolName,
       args,
       audience: 'model' as const,
-      signal: ctx.signal,
+      signal: waitTimer.signal,
       interactionContext,
-      ...(ctx.onProgress && { onProgress: ctx.onProgress })
+      onProgress,
+      timeoutOverride: {
+        timeoutMs: maxTotalTimeoutMs,
+        resetTimeoutOnProgress: true,
+        maxTotalTimeoutMs
+      }
     }
-    const result = taskService
-      ? await taskService.callToolWithTaskSupport({ serverId, ...call })
-      : await mcpRuntime.callTool({ serverId, ...call })
-    if (mount && !mount.current(descriptor.rawToolName)) {
-      return { isError: true, content: [{ type: 'text', text: 'Hosted MCP mount expired' }] }
+    try {
+      const result = taskService
+        ? await taskService.callToolWithTaskSupport({ serverId, ...call })
+        : await mcpRuntime.callTool({ serverId, ...call })
+      if (mount && !mount.current(descriptor.rawToolName)) {
+        return { isError: true, content: [{ type: 'text', text: 'Hosted MCP mount expired' }] }
+      }
+      return mcpLegacyResult(result)
+    } finally {
+      waitTimer.dispose()
     }
-    return mcpLegacyResult(result)
   }
 
   subscribeChanges(onChanged: () => void): () => void {

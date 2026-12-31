@@ -233,15 +233,23 @@ while retaining CLI installations and per-Agent skill choices.
   docs, accepts only matching `mcp-session` scoped tokens, and operates independently of
   `feature.api_gateway.enabled`. When a session has no active Cherry capabilities, no listener or
   lease is created.
-- `SessionMcpGateway` composes up to five providers (`BuiltinDomainProvider`, `AutomationProvider`,
-  `RedactionProvider` on non-headless ACP sessions, `ExternalMcpProvider`, `SkillsProvider`), enforces a dynamic
+- `SessionMcpGateway` composes up to six providers (`BuiltinDomainProvider`, `AutomationProvider`,
+  `RedactionProvider` on non-headless ACP sessions, `ExternalMcpProvider`, `RemoteMcpSkillsProvider`
+  exposing `list_mcp_skills` / `load_mcp_skill` / `read_mcp_skill_file` on demand when attached
+  external MCP servers publish enabled skills, and `SkillsProvider`), enforces a dynamic
   wire tool name budget (`<= 44` chars on `cherry_studio`, tightened automatically under longer ACP
   `unique-session-mcp` suffixes so `mcp__<wireServerName>__<wireName>` stays `<= 64` chars) with
-  SHA-256 truncation and O(1) reverse display lookup, and runs a single unified `tools/call`
-  approval gate (Plan, headless, live `disabledTools`, manual approval).
+  SHA-256 truncation and O(1) reverse display lookup, aggregates provider `instructions` into the
+  outer `initialize.instructions` (250 chars/section, 2,000 chars total), forwards `onProgress`
+  through a unified `GatewayCallWaitTimer` (50s idle / progress reset / 10m hard ceiling), and runs
+  a single unified `tools/call` approval gate (Plan, headless, live `disabledTools`, manual approval
+  using resolved display names).
   `unwrapCherryGatewayToolName` restores canonical `mcp__<domain>__<tool>` identities (mapping
   `redaction` to `app` and supporting `mcp__`, dot, and colon variants) for stored `disabledTools`
-  rules and built-in UI cards. Codex receives `approvedTools` from the active lease; ACP
+  rules and built-in UI cards, with `projectBuiltinToolCall` falling back to
+  `resolveToolDisplayInfo` for truncated external or suffixed built-in wire names. Codex receives
+  `approvedTools` from the active lease and triggers `'rebuild'` in flat mode if SSE hot-reload
+  introduces a wire tool absent from its startup `approvedTools` set; ACP
   auto-delegation (`isCherryGatewayWireTool` delegating to `@cherrystudio/agent-runtime`) allows
   only `kind === 'other'` tools carrying an explicit prefix for that session's
   `gatewayWireServerName`.
@@ -290,11 +298,11 @@ while retaining CLI installations and per-Agent skill choices.
   `gatewayCapabilitySignature` changes push `notifications/tools/list_changed` when an active
   gateway has an open `GET` SSE or modern `POST subscriptions/listen` subscriber (and the
   deterministic catalog digest changed), and fall back conservatively to `'rebuild'` otherwise.
-  `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes only when a skill bridge
-  is already mounted (`hasSkillBridge`, i.e., skills were attached at connect time) and an active
-  gateway SSE subscriber exists; first skill attach (`0 -> >=1` without an existing skill bridge),
-  missing SSE subscribers, and `native-plugin` runtimes (Claude Code `--plugin-dir`) return
-  `'rebuild'`.
+  `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes (including `0 -> >=1` and
+  `>=1 -> 0` transitions) when `hasSkillBridge` is enabled and an active gateway SSE subscriber
+  exists; dynamic `<attached_skills>` appendices are injected per turn with persisted
+  `injectedSkillsHash` deduplication rather than baked into `systemPrompt`. Missing SSE subscribers
+  and `native-plugin` runtimes (Claude Code `--plugin-dir`) return `'rebuild'`.
 - `LocalAgentMcpBridgeService` is retired and removed; all session-scoped MCP capabilities flow
   through `ApiGatewayService` and `SessionMcpGateway`.
 

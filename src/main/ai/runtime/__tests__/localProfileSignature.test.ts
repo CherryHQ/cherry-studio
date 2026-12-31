@@ -245,6 +245,51 @@ describe('local profile split signatures and D2 hot-reload', () => {
     expect(notifySpy).toHaveBeenCalledTimes(1)
   })
 
+  it('deduplicates turn-injected <attached_skills> updates and emits withdrawal when cleared', async () => {
+    const agent = makeAgent()
+    const target = {
+      kind: 'new' as const,
+      providerId: 'local-backend',
+      model: { kind: 'native-default' as const },
+      sessionModelOverride: false,
+      env: {},
+      encryptedEnv: null
+    }
+    const connection = new TestLocalConnection(
+      'session-skills-turn',
+      agent.id,
+      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      target
+    )
+    const host = connection.getTestCapabilityHost()
+    const committed: string[] = []
+    host.configureSkills([], true, {
+      onCommitHash: (hash) => committed.push(hash)
+    })
+
+    // Empty skills before anything delivered -> silent.
+    expect(host.prepareTurnSkillsUpdate()).toBeUndefined()
+
+    host.refreshSkills([
+      { id: 's1', name: 'Demo', folderName: 'demo', description: 'Demo skill', directory: '/tmp/demo' }
+    ])
+    const first = host.prepareTurnSkillsUpdate()
+    expect(first?.block).toContain('demo')
+    first?.commit()
+    expect(committed).toHaveLength(1)
+
+    // Unchanged skills -> deduplicated.
+    expect(host.prepareTurnSkillsUpdate()).toBeUndefined()
+
+    // Clearing previously delivered skills emits an explicit withdrawal update.
+    host.refreshSkills([])
+    const withdrawal = host.prepareTurnSkillsUpdate()
+    expect(withdrawal?.block).toContain('No Cherry Studio skills are currently attached')
+    withdrawal?.commit()
+    expect(committed).toHaveLength(2)
+    expect(host.prepareTurnSkillsUpdate()).toBeUndefined()
+  })
+
   it('updates live ephemeral KB selection across consecutive turns and rebuilds only when gateway/tools are absent (F3)', async () => {
     const agent = makeAgent({ knowledgeBaseIds: [] })
     vi.spyOn(agentService, 'getAgent').mockReturnValue(agent)

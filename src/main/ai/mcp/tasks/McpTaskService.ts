@@ -37,6 +37,7 @@ import {
 } from '@main/ai/mcp/extensions/tasks'
 import { bindHostedMount, type HostedMount } from '@main/ai/mcp/hostedMount'
 import type { McpToolAudience } from '@main/ai/mcp/mcpAppTool'
+import type { McpTimeoutOverride } from '@main/ai/mcp/McpRuntimeService'
 import { getCherryBuiltinTaskStore } from '@main/ai/mcp/servers/builtinTaskStore'
 import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
@@ -271,6 +272,7 @@ export class McpTaskService extends BaseService {
     signal?: AbortSignal
     onProgress?: (progress: Progress) => void
     interactionContext?: McpInteractionContext
+    timeoutOverride?: McpTimeoutOverride
     fastPathMs?: number
   }): Promise<CallToolResult> {
     const runtime = application.get('McpRuntimeService')

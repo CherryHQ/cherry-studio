@@ -64,11 +64,20 @@ export type GatewayPreparedCall =
     }
   | { readonly error: string }
 
+export interface GatewayInstructionSection {
+  readonly label: string
+  readonly text: string
+}
+
 export interface SessionMcpCapabilityProvider {
   readonly id: string
   /** Return `true` when this provider may expose tools (even if an external catalog is still warming). */
   hasPotentialTools?(): boolean
   listTools(ctx: GatewayEvalContext): Promise<readonly GatewayToolDescriptor[]>
+  /** Optional guidance excerpts aggregated into the outer `cherry_studio` `initialize.instructions`. */
+  getInstructions?(
+    ctx: GatewayEvalContext
+  ): Promise<readonly GatewayInstructionSection[] | undefined> | readonly GatewayInstructionSection[] | undefined
   /** Capture live server/mount identity before approval so consent stays bound to the original target. */
   prepareCall?(
     descriptor: GatewayToolDescriptor,

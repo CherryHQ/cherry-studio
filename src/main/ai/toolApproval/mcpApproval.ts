@@ -321,6 +321,7 @@ export async function approveLocalLeasedMcpTool(
     disabled: () => readonly string[] | undefined
     emit: (request: AgentRuntimeToolApprovalRequest) => void
     verifyBinding?: () => { readonly valid: boolean; readonly reason?: string }
+    displayInfo?: { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string }
   }
 ): Promise<void> {
   const toolName =
@@ -329,6 +330,13 @@ export async function approveLocalLeasedMcpTool(
       : target.kind === 'skills'
         ? buildRawMcpToolName('skills', tool)
         : buildRawMcpToolName(target.wireServerName, tool)
+  const displayToolName =
+    target.kind === 'external' && (options.displayInfo?.serverName || target.serverName)
+      ? buildRawMcpToolName(
+          options.displayInfo?.serverName ?? target.serverName!,
+          options.displayInfo?.toolName ?? tool
+        )
+      : toolName
 
   const review = (): ApprovalDecision => {
     const binding = options.verifyBinding?.()
@@ -410,10 +418,15 @@ export async function approveLocalLeasedMcpTool(
     sessionId,
     {
       toolCallId: randomUUID(),
-      toolName,
+      toolName: displayToolName,
       input,
       presentation: 'message',
-      providerMetadata: { cherry: { transport: 'local-mcp-approval' } }
+      providerMetadata: {
+        cherry: {
+          transport: 'local-mcp-approval',
+          ...(options.displayInfo?.displayName ? { displayName: options.displayInfo.displayName } : {})
+        }
+      }
     },
     signal,
     options.mode,

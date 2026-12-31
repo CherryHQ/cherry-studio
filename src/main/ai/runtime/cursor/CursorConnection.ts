@@ -50,7 +50,7 @@ export class CursorConnection extends LocalConnection {
   ) {
     super(sessionId, agentId, config, target, headless, options.profileSignatures)
     this.options = options
-    this.capabilityHost.configureSkills(options.attachedSkills, Boolean(options.useSkillBridge))
+    this.configureSkillsWithPersistence(options.attachedSkills, Boolean(options.useSkillBridge))
   }
   private get mode() {
     const currentValue = this.localSessionInfo.mode?.currentValue
@@ -175,10 +175,13 @@ export class CursorConnection extends LocalConnection {
       this.capabilityHost.expandPrompt(input.message),
       this.capabilityHost.prepareTurnIdentityUpdate()
     ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
     const message = await withRuntimeSkillPrompt(this.sessionId, expanded)
     const parts = await localContent({ ...input, message }, true)
     const fallbackBlock = this.capabilityHost.fallbackPrompt.peekBlock()
-    const prefix = [fallbackBlock, identityUpdate?.block].filter((text): text is string => Boolean(text)).join('\n\n')
+    const prefix = [fallbackBlock, identityUpdate?.block, skillsUpdate?.block]
+      .filter((text): text is string => Boolean(text))
+      .join('\n\n')
     const bodyText = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
     const prompt = {
       text: prefix ? (bodyText ? `${prefix}\n\n${bodyText}` : prefix) : bodyText,
@@ -205,7 +208,11 @@ export class CursorConnection extends LocalConnection {
           toolStarted: (id, name, args, toolCall) => {
             if (!signal.aborted && !this.tools.has(id)) {
               this.endContent()
-              const canonicalTool = projectBuiltinToolCall(name, args) ?? projectCursorToolCall(toolCall)
+              const canonicalTool =
+                projectBuiltinToolCall(name, args, undefined, {
+                  resolveGatewayToolDisplayInfo: (wireName) =>
+                    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+                }) ?? projectCursorToolCall(toolCall)
               this.tool(id, name, args, false, buildCherryProviderMetadata({ canonicalTool }))
             }
           },
@@ -214,7 +221,10 @@ export class CursorConnection extends LocalConnection {
             const slot = this.tools.get(id)
             if (slot) {
               const rawCanonical =
-                projectBuiltinToolCall(slot.name, slot.input, output) ?? projectCursorToolCall(toolCall)
+                projectBuiltinToolCall(slot.name, slot.input, output, {
+                  resolveGatewayToolDisplayInfo: (wireName) =>
+                    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+                }) ?? projectCursorToolCall(toolCall)
               const canonicalTool = stripCanonicalToolOutput(rawCanonical)
               this.tool(id, slot.name, slot.input, true, buildCherryProviderMetadata({ canonicalTool }))
             }
@@ -280,6 +290,7 @@ export class CursorConnection extends LocalConnection {
           this.commitFallbackSystemPromptHash(this.capabilityHost.fallbackPrompt.consumeCommitHash())
         }
         identityUpdate?.commit()
+        skillsUpdate?.commit()
       }
       const model = completed.model?.id ?? agent.model?.id ?? this.localSessionInfo.activeModel?.id ?? null
       if (completed.usage) {
