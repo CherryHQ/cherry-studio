@@ -2172,7 +2172,7 @@ export class AiService extends BaseService {
 
     const { sdkConfig, credentialReceipt, provider, model, assistant } = await this.resolveTransportFor(
       request,
-      'rerank'
+      ENDPOINT_TYPE.JINA_RERANK
     )
     const usageContext = createCaptureContext({
       provider,

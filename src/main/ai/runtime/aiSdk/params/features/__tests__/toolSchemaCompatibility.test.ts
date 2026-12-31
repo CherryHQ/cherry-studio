@@ -2040,7 +2040,8 @@ describe('toolSchemaCompatibilityFeature', () => {
       type: 'object',
       properties: {
         count: { type: 'integer', enum: [1, 2] },
-        flag: { const: true },
+        // A bare `const` now travels as a required-value note on a plain boolean.
+        flag: { type: 'boolean', description: 'Required value (JSON): true.' },
         values: { type: 'array' }
       },
       additionalProperties: false

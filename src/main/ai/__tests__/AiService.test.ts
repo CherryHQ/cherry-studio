@@ -4301,7 +4301,7 @@ describe('AiService tool approval', () => {
 
     expect((service as unknown as AiServicePrivate).resolveTransportFor).toHaveBeenCalledWith(
       expect.any(Object),
-      'rerank'
+      ENDPOINT_TYPE.JINA_RERANK
     )
 
     expect(mockRerank).toHaveBeenCalledWith(
