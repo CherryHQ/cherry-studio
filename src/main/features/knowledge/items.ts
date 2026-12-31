@@ -71,11 +71,15 @@ export async function classifyKnowledgeItemRestoreSource(
     return toSourceState(await probeKnowledgeFile(baseId, item.data.relativePath))
   }
   if (item.type === 'file') {
-    // A `preparing` file's bytes are not in this base yet; restore copies its original instead.
-    const source =
-      item.status === 'preparing'
-        ? await probeKnowledgeSourcePath(item.data.source)
-        : await probeKnowledgeFile(baseId, item.data.relativePath)
+    // An `idle` (queued) or `preparing` (copy running) file's bytes are not in
+    // this base yet; restore copies its original instead. `idle` is the
+    // awaiting-copy state introduced for batch imports — it bypasses the old
+    // `preparing`-only fallback, so without this it would probe the empty
+    // `raw/` path and be wrongly omitted as missing.
+    if (item.status === 'idle' || item.status === 'preparing') {
+      return toSourceState(await probeKnowledgeSourcePath(item.data.source))
+    }
+    const source = await probeKnowledgeFile(baseId, item.data.relativePath)
     if (source === 'missing' || !item.data.indexedRelativePath) {
       return toSourceState(source)
     }

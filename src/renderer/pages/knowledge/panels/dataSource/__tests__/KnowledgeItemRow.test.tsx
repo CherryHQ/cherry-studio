@@ -231,6 +231,9 @@ vi.mock('react-i18next', () => ({
         'knowledge.data_source.actions.reindex': '重新索引',
         'knowledge.data_source.actions.force_reindex': '强制重新索引',
         'knowledge.data_source.actions.delete': '删除',
+        'knowledge.data_source.actions.cancel': '取消',
+        'knowledge.data_source.status.queued': '排队中',
+        'knowledge.data_source.status.cancelling': '取消中',
         'knowledge.data_source.delete_failed': '删除数据源失败',
         'knowledge.data_source.preview.failed': '预览原文失败',
         'knowledge.data_source.reindex_failed': '数据源重新索引失败',
@@ -1557,7 +1560,13 @@ describe('KnowledgeItemRow', () => {
       fireEvent.contextMenu(screen.getByRole('row'))
 
       expect(screen.queryByRole('button', { name: '查看 Chunks' })).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
+      // Non-terminal rows offer Cancel (deletion cancels the jobs); terminal or
+      // already-cancelling rows offer Delete.
+      if (status === 'idle' || status === 'processing' || status === 'reading' || status === 'embedding') {
+        expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
+      } else {
+        expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
+      }
     }
   )
 
@@ -1710,6 +1719,20 @@ describe('KnowledgeItemRow', () => {
     expect(screen.queryByText(reason)).not.toBeInTheDocument()
   })
 
+  it('shows Cancelling instead of a cached rebuild warning for a deleting directory', () => {
+    mockUseSharedCacheValue.mockImplementation((key) =>
+      key === 'knowledge.item.reindex_blocked.folder-1'
+        ? 'This folder contains individually added documents.'
+        : undefined
+    )
+
+    render(<KnowledgeItemRow item={createDirectoryItem({ id: 'folder-1', status: 'deleting' })} {...defaultHandlers} />)
+
+    expect(screen.getByText('取消中')).toBeVisible()
+    expect(screen.queryByText('失败')).not.toBeInTheDocument()
+    expect(screen.queryByText('此文件夹包含单独添加的文档。')).not.toBeInTheDocument()
+  })
+
   it.each(['completed', 'failed'] as const)('shows reindex for %s items', (status) => {
     render(<KnowledgeItemRow item={createUrlItem({ id: `url-${status}`, status })} {...defaultHandlers} />)
 
@@ -1726,7 +1749,11 @@ describe('KnowledgeItemRow', () => {
       fireEvent.contextMenu(screen.getByRole('row'))
 
       expect(screen.queryByRole('button', { name: '重新索引' })).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
+      if (status === 'deleting') {
+        expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument()
+      } else {
+        expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
+      }
     }
   )
 })
