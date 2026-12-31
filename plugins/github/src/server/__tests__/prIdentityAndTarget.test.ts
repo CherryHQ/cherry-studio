@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import type { SurfaceScope } from '@cherrystudio/plugin-sdk/server'
 import type { VcsProvider, VcsRemoteInfo, VcsTargetBranch } from '@cherrystudio/plugin-vcs/contract'
 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
+import en from '../../locales/en-us.json'
+import zh from '../../locales/zh-cn.json'
+import { pullRequestStatus } from '../../review'
 import { CliCommandError, type CliRunOptions, type CliRunResult, type GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
+import { PullRequestSummarySchema } from '../rpcContract'
+import { createReviewSurfaces } from '../surfaces'
 
 function createMockGh(
   handler: (args: readonly string[], opts?: CliRunOptions) => CliRunResult | Error | Promise<CliRunResult | Error>
@@ -25,6 +31,15 @@ function createMockGh(
 function getArgValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
   return idx >= 0 ? args[idx + 1] : undefined
+}
+
+function projectGhJsonFields(full: Record<string, unknown>, args: readonly string[]): Record<string, unknown> {
+  const fields = (getArgValue(args, '--json') ?? '').split(',').filter(Boolean)
+  const projected: Record<string, unknown> = {}
+  for (const field of fields) {
+    if (field in full) projected[field] = full[field]
+  }
+  return projected
 }
 
 function createFakeVcs(opts?: {
@@ -689,4 +704,319 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
       }
     ])
   })
+
+  it('returns conflict fields matching the upstream head branch for both linked worktree by-number paths', async () => {
+    const headCommitSha = '4242424242424242424242424242424242424242'
+    const prFixture: Record<string, unknown> = {
+      number: 42,
+      title: 'Conflicted upstream PR',
+      state: 'OPEN',
+      isDraft: false,
+      mergeable: 'CONFLICTING',
+      mergeStateStatus: 'DIRTY',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+      headRefName: 'fix/conflict',
+      headRefOid: headCommitSha,
+      baseRefName: 'main',
+      reviewDecision: null,
+      statusCheckRollup: []
+    }
+    const remotes = [
+      { name: 'origin', url: 'git@github.com:alice-fork/cherry-studio.git' },
+      { name: 'upstream', url: 'git@github.com:CherryHQ/cherry-studio.git' }
+    ]
+
+    const readStatus = async (vcs: VcsProvider, gqlNodes: readonly Record<string, unknown>[]) => {
+      const { runner, calls } = createMockGh((args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+        if (args[0] === 'auth') return { stdout: 'Logged in to github.com account alice\n', stderr: '' }
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: gqlNodes } } } }), stderr: '' }
+        }
+        if (args[0] === 'pr' && args[1] === 'view' && args[2] === '42') {
+          const repoSpec = getArgValue(args, '-R')
+          if (repoSpec === 'github.com/CherryHQ/cherry-studio') {
+            return { stdout: JSON.stringify(projectGhJsonFields(prFixture, args)), stderr: '' }
+          }
+          return new CliCommandError('gh', args, 1, '', 'GraphQL: Could not resolve to a PullRequest')
+        }
+        return { stdout: '', stderr: '' }
+      })
+      const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+      const status = await adapter.getWorkspaceStatus('/repo', { force: true })
+      return { status, calls }
+    }
+
+    const headResult = await readStatus(
+      createFakeVcs({
+        branch: 'fix/conflict',
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'git@github.com:CherryHQ/cherry-studio.git' }]
+      }),
+      [{ ...prFixture, headRepositoryOwner: { login: 'CherryHQ' }, commits: { nodes: [] } }]
+    )
+    expect(headResult.status.pr?.mergeable).toBe('CONFLICTING')
+    expect(headResult.status.pr?.mergeStateStatus).toBe('DIRTY')
+
+    const provisionedResult = await readStatus(
+      createFakeVcs({
+        branch: 'pr/42-upstream',
+        isLinkedWorktree: true,
+        fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+        remotes
+      }),
+      []
+    )
+    const fallbackResult = await readStatus(
+      createFakeVcs({
+        branch: 'pr/42-upstream-fix',
+        isLinkedWorktree: true,
+        remotes,
+        commits: [{ sha: headCommitSha, shortSha: '4242424', subject: 'conflicted fix' }]
+      }),
+      []
+    )
+
+    for (const result of [provisionedResult, fallbackResult]) {
+      const viewCall = result.calls.find(
+        (c) =>
+          c.args[0] === 'pr' &&
+          c.args[1] === 'view' &&
+          getArgValue(c.args, '-R') === 'github.com/CherryHQ/cherry-studio'
+      )
+      expect(viewCall).toBeDefined()
+      const requestedFields = (getArgValue(viewCall!.args, '--json') ?? '').split(',')
+      expect(requestedFields).toContain('mergeable')
+      expect(requestedFields).toContain('mergeStateStatus')
+      expect(requestedFields).not.toContain('isInMergeQueue')
+
+      const parsed = PullRequestSummarySchema.parse(result.status.pr)
+      expect(parsed.mergeable).toBe(headResult.status.pr?.mergeable)
+      expect(parsed.mergeStateStatus).toBe(headResult.status.pr?.mergeStateStatus)
+    }
+  })
+
+  it('shows the same conflict badge and panel tab on head branch, linked worktree first open, and rebuilt service reopen', async () => {
+    const prFixture: Record<string, unknown> = {
+      number: 42,
+      title: 'Conflicted upstream PR',
+      state: 'OPEN',
+      isDraft: false,
+      mergeable: 'CONFLICTING',
+      mergeStateStatus: 'DIRTY',
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+      headRefName: 'fix/conflict',
+      headRefOid: '42'.repeat(20),
+      baseRefName: 'main',
+      reviewDecision: null,
+      statusCheckRollup: []
+    }
+    const remotes = [
+      { name: 'origin', url: 'git@github.com:alice-fork/cherry-studio.git' },
+      { name: 'upstream', url: 'git@github.com:CherryHQ/cherry-studio.git' }
+    ]
+    const scope: SurfaceScope = {
+      sessionId: 'sess-42',
+      workspacePath: '/repo',
+      workspaceId: 'w',
+      environmentId: null,
+      locale: 'en-us'
+    }
+    const signal = new AbortController().signal
+
+    const readSurface = async (opts: {
+      readonly vcs: VcsProvider
+      readonly gqlNodes: readonly Record<string, unknown>[]
+      readonly boundPrs: readonly { host: string; owner: string; repo: string; number: number }[]
+    }) => {
+      const { runner } = createMockGh((args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+        if (args[0] === 'auth') return { stdout: 'Logged in to github.com account alice\n', stderr: '' }
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: opts.gqlNodes } } } }),
+            stderr: ''
+          }
+        }
+        if (args[0] === 'pr' && args[1] === 'view' && args[2] === '42') {
+          return { stdout: JSON.stringify(projectGhJsonFields(prFixture, args)), stderr: '' }
+        }
+        return { stdout: '', stderr: '' }
+      })
+      const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => opts.vcs })
+      const surfaces = createReviewSurfaces(adapter, async () => [...opts.boundPrs], { 'en-us': en, 'zh-cn': zh })
+      return surfaces.read(scope, signal, {
+        signal,
+        changed: vi.fn(),
+        demand: ['badge'],
+        supportsBadgeAction: true
+      })
+    }
+
+    const headSurface = await readSurface({
+      vcs: createFakeVcs({
+        branch: 'fix/conflict',
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'git@github.com:CherryHQ/cherry-studio.git' }]
+      }),
+      gqlNodes: [{ ...prFixture, headRepositoryOwner: { login: 'CherryHQ' }, commits: { nodes: [] } }],
+      boundPrs: []
+    })
+
+    const worktreeVcs = createFakeVcs({
+      branch: 'pr/42-upstream',
+      isLinkedWorktree: true,
+      fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+      remotes
+    })
+    const firstOpen = await readSurface({
+      vcs: worktreeVcs,
+      gqlNodes: [],
+      boundPrs: []
+    })
+    const reopened = await readSurface({
+      vcs: worktreeVcs,
+      gqlNodes: [],
+      boundPrs: [{ host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio', number: 42 }]
+    })
+
+    const expectedTab = {
+      label: '#42 · ' + en['pr.primary.conflicts'],
+      icon: { symbol: 'pull-request', tone: 'error' }
+    }
+    for (const surface of [headSurface, firstOpen, reopened]) {
+      expect(surface.badge?.icon).toEqual({ symbol: 'pull-request', tone: 'error' })
+      expect(surface.badge?.label).toContain(en['pr.primary.conflicts'])
+      expect(surface.actions[0]?.tab).toEqual(expectedTab)
+    }
+  })
+
+  it.each([
+    [
+      'open clean',
+      { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' },
+      'inbox.state_filter.OPEN',
+      'pull-request',
+      'success'
+    ],
+    [
+      'open blocked',
+      { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED' },
+      'inbox.state_filter.OPEN',
+      'pull-request',
+      'success'
+    ],
+    [
+      'open behind',
+      { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND' },
+      'inbox.state_filter.OPEN',
+      'pull-request',
+      'success'
+    ],
+    [
+      'open unknown',
+      { state: 'OPEN', isDraft: false, mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' },
+      'inbox.state_filter.OPEN',
+      'pull-request',
+      'success'
+    ],
+    [
+      'open null conflict fields',
+      { state: 'OPEN', isDraft: false, mergeable: null, mergeStateStatus: null },
+      'inbox.state_filter.OPEN',
+      'pull-request',
+      'success'
+    ],
+    [
+      'draft with conflict',
+      { state: 'OPEN', isDraft: true, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' },
+      'pr.state.draft',
+      'git-pull-request-draft',
+      'muted'
+    ],
+    [
+      'merged with conflict fields',
+      { state: 'MERGED', isDraft: false, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' },
+      'pr.state.merged',
+      'git-merge',
+      'done'
+    ],
+    [
+      'closed with conflict fields',
+      { state: 'CLOSED', isDraft: false, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' },
+      'pr.state.closed',
+      'git-pull-request-closed',
+      'error'
+    ]
+  ] as const)(
+    'preserves non-conflict status on linked worktree for %s',
+    async (_caseName, overrides, expectedLabelKey, expectedSymbol, expectedTone) => {
+      const prFixture: Record<string, unknown> = {
+        number: 42,
+        title: 'Status parity PR',
+        url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
+        headRefName: 'fix/status',
+        headRefOid: '42'.repeat(20),
+        baseRefName: 'main',
+        reviewDecision: null,
+        statusCheckRollup: [],
+        ...overrides
+      }
+      const vcs = createFakeVcs({
+        branch: 'pr/42-upstream',
+        isLinkedWorktree: true,
+        fetchSource: { remote: 'upstream', ref: 'refs/pull/42/head' },
+        remotes: [
+          { name: 'origin', url: 'git@github.com:alice-fork/cherry-studio.git' },
+          { name: 'upstream', url: 'git@github.com:CherryHQ/cherry-studio.git' }
+        ]
+      })
+      const { runner } = createMockGh((args) => {
+        if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+        if (args[0] === 'auth') return { stdout: 'Logged in to github.com account alice\n', stderr: '' }
+        if (args[0] === 'pr' && args[1] === 'view' && args[2] === '42') {
+          return { stdout: JSON.stringify(projectGhJsonFields(prFixture, args)), stderr: '' }
+        }
+        return { stdout: '', stderr: '' }
+      })
+
+      const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+      const status = await adapter.getWorkspaceStatus('/repo', { force: true })
+      const parsed = PullRequestSummarySchema.parse(status.pr)
+      if (overrides.mergeable === null) {
+        expect(parsed.mergeable).toBeUndefined()
+      }
+      if (overrides.mergeStateStatus === null) {
+        expect(parsed.mergeStateStatus).toBeUndefined()
+      }
+      expect(pullRequestStatus(parsed)).toEqual({
+        labelKey: expectedLabelKey,
+        icon: { symbol: expectedSymbol, tone: expectedTone }
+      })
+
+      const surfaces = createReviewSurfaces(adapter, async () => [], { 'en-us': en, 'zh-cn': zh })
+      const surface = await surfaces.read(
+        {
+          sessionId: 'sess-42',
+          workspacePath: '/repo',
+          workspaceId: 'w',
+          environmentId: null,
+          locale: 'en-us'
+        },
+        new AbortController().signal,
+        {
+          signal: new AbortController().signal,
+          changed: vi.fn(),
+          demand: ['badge'],
+          supportsBadgeAction: true
+        }
+      )
+      expect(surface.badge?.icon).toEqual({ symbol: expectedSymbol, tone: expectedTone })
+      expect(surface.badge?.label).not.toContain(en['pr.primary.conflicts'])
+      expect(surface.actions[0]?.tab).toEqual({
+        label: '#42 · ' + en[expectedLabelKey],
+        icon: { symbol: expectedSymbol, tone: expectedTone }
+      })
+    }
+  )
 })

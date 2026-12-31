@@ -3475,7 +3475,7 @@ export function createGhCliGitHubAdapter(
                   '-R',
                   formatRepoSpec(entry.info),
                   '--json',
-                  'number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,statusCheckRollup'
+                  'number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup'
                 ],
                 { cwd: repo.root, host: candidateHost, signal }
               )
@@ -3501,6 +3501,8 @@ export function createGhCliGitHubAdapter(
               title: raw.title ?? '',
               state: normalizePrState(raw.state),
               isDraft: Boolean(raw.isDraft),
+              mergeable: raw.mergeable ?? undefined,
+              mergeStateStatus: raw.mergeStateStatus ?? undefined,
               url: raw.url!,
               headRefName: raw.headRefName!,
               baseRefName: raw.baseRefName!,
