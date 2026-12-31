@@ -72,6 +72,7 @@ import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 import { defaultLanguage as fallbackSampleCatalog } from '@shared/utils/languages'
 
+import { DictationAutoSendSettings } from './DictationAutoSendSettings'
 import { DictationShortcutSettings } from './DictationShortcutSettings'
 
 type ModelStatus = 'unsupported' | 'not_installed' | 'installing' | 'ready' | 'failed' | 'loading'
@@ -1117,6 +1118,8 @@ function VoiceSettings() {
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <DictationShortcutSettings disabled={recognitionOff} />
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <DictationAutoSendSettings disabled={recognitionOff} />
         {canOpenMicrophoneSettings ? (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />

@@ -381,7 +381,9 @@ describe('voice admission coordination through the renderer coordinators', () =>
         captureCurrent: () => null,
         insert: () => 'unavailable',
         insertIntoCurrent: () => 'unavailable',
-        preview: () => 'unavailable'
+        preview: () => 'unavailable',
+        captureDraft: () => null,
+        submit: () => undefined
       },
       mediaDevices: { getUserMedia },
       createMediaRecorder: () => fakeRecorder(),
@@ -427,7 +429,9 @@ describe('voice admission coordination through the renderer coordinators', () =>
         captureCurrent: () => null,
         insert: () => 'unavailable',
         insertIntoCurrent: () => 'unavailable',
-        preview: () => 'unavailable'
+        preview: () => 'unavailable',
+        captureDraft: () => null,
+        submit: () => undefined
       },
       mediaDevices: {
         getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }) as unknown as MediaStream)

@@ -2800,7 +2800,7 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
+          voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId, autoSend: true }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}

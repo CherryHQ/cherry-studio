@@ -104,7 +104,7 @@ export function useDictationMouseHold(): void {
           finish()
           return
         }
-        run = dictationService.startScoped()
+        run = dictationService.startScoped({ autoSend: false })
         void run.result.catch(() => undefined)
         unsubscribe = dictationService.subscribe(() => {
           const phase = dictationService.getSnapshot().phase

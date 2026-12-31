@@ -5,6 +5,7 @@ import type { TranscriptRevision, SpeechPcmChunk } from '@shared/ai/voice'
 import { voiceErrorCodes, type VoiceErrorReason } from '@shared/ipc/errors/voice'
 
 import { createAudioSpectrum, type AudioSpectrum } from './audioSpectrum'
+import { clampAutoSendSilence, DictationAutoSend } from './DictationAutoSend'
 import { microphoneErrorReason } from './microphoneDevices'
 import { PcmCapture } from './PcmCapture'
 import {
@@ -25,8 +26,12 @@ import {
   type VoiceTranscriptPreview
 } from './VoiceTargetManager'
 
+const logger = loggerService.withContext('DictationService')
+
 const RECORDING_MIME_TYPE = 'audio/webm;codecs=opus'
 const MAX_RECORDING_DURATION_MS = 300_000
+/** A recogniser can answer noise with nothing but punctuation. */
+const HAS_WORDS = /[\p{L}\p{N}]/u
 const ELAPSED_UPDATE_INTERVAL_MS = 1_000
 
 export type DictationPhase =
@@ -51,10 +56,14 @@ export interface DictationSnapshot {
   readonly transcript?: TranscriptRevision
   /** The dictation target is displaying `transcript` itself, so other surfaces need not repeat it. */
   readonly transcriptInTarget?: true
+  /** The message is about to be sent by itself. */
+  readonly autoSendPending?: true
 }
 
 export interface DictationRun {
   readonly result: Promise<void>
+  /** Lets a dictation that began as press-and-hold end and send by itself after all. */
+  allowAutoSend(): void
   stop(): Promise<void>
   cancel(): Promise<void>
 }
@@ -81,6 +90,7 @@ interface DictationVoiceService {
     input: Parameters<typeof voiceService.startStreamingTranscription>[0],
     onRevision: (update: TranscriptRevision) => void
   ): StreamingTranscription
+  detectActivity(sessionId: string, chunk: SpeechPcmChunk): Promise<{ heardSpeech: boolean; silenceMs: number }>
   transcribe(input: TranscriptionInput): VoiceOperation<TranscriptionResult>
   retryTranscription(input: TranscriptionInput): VoiceOperation<TranscriptionResult>
   abortTranscription(operation: Pick<VoiceOperation<unknown>, 'sessionId' | 'requestId'>): Promise<void>
@@ -91,6 +101,8 @@ interface DictationTargetManager {
   captureCurrent(): CapturedVoiceTarget | null
   insert(binding: CapturedVoiceTarget, text: string): VoiceTargetInsertResult
   preview(binding: CapturedVoiceTarget, preview: VoiceTranscriptPreview | null): VoiceTargetPreviewResult
+  captureDraft(binding: CapturedVoiceTarget): string | null
+  submit(binding: CapturedVoiceTarget): void
   insertIntoCurrent(text: string, intent: 'user_recovery'): VoiceTargetInsertResult
 }
 
@@ -125,6 +137,12 @@ interface DictationServiceOptions {
   now?: () => number
 }
 
+interface AutoSendTerms {
+  allowed: boolean
+  /** The draft when the dictation started, or `null` when it cannot be sent by itself. */
+  readonly draft: string | null
+}
+
 interface ActiveDictation {
   readonly generation: number
   readonly runToken: symbol
@@ -132,6 +150,11 @@ interface ActiveDictation {
   readonly target: CapturedVoiceTarget | null
   preferences: ResolvedTranscriptionPreferences
   readonly chunks: Blob[]
+  readonly autoSendTerms: AutoSendTerms
+  autoSend?: DictationAutoSend
+  /** Hears the pauses of a dictation that is recorded rather than streamed. */
+  autoSendCapture?: Pick<PcmCapture, 'cancel'>
+  sendWhenDone?: boolean
   pcm?: Pick<PcmCapture, 'start' | 'stop' | 'cancel'> & { readonly analyser?: AnalyserNode }
   streaming?: StreamingTranscription
   transcript?: TranscriptRevision
@@ -239,17 +262,23 @@ export class DictationService {
     return this.startScoped().result
   }
 
-  startScoped(): DictationRun {
+  /** `autoSend: false` is for press-and-hold, where letting go already says when the dictation ends. */
+  startScoped({ autoSend = true }: { autoSend?: boolean } = {}): DictationRun {
     const target = this.targets.captureCurrent()
+    const autoSendTerms: AutoSendTerms = { allowed: autoSend, draft: target && this.targets.captureDraft(target) }
     const generation = ++this.generation
     const runToken = Symbol('dictation-run')
     this.currentRunToken = runToken
     this.pendingStart = runToken
     this.recovery = undefined
     return {
-      result: this.startRun(runToken, generation, target).finally(() => {
+      result: this.startRun(runToken, generation, target, autoSendTerms).finally(() => {
         if (this.pendingStart === runToken) this.pendingStart = undefined
       }),
+      allowAutoSend: () => {
+        autoSendTerms.allowed = true
+        if (this.active?.runToken === runToken) void this.armAutoSend(this.active)
+      },
       stop: () =>
         this.currentRunToken !== runToken
           ? Promise.resolve()
@@ -260,7 +289,12 @@ export class DictationService {
     }
   }
 
-  private async startRun(runToken: symbol, generation: number, target: CapturedVoiceTarget | null): Promise<void> {
+  private async startRun(
+    runToken: symbol,
+    generation: number,
+    target: CapturedVoiceTarget | null,
+    autoSendTerms: AutoSendTerms
+  ): Promise<void> {
     if (await this.cleanupActive()) return
     if (!this.isRunCurrent(runToken, generation)) return
     let preferences: ResolvedTranscriptionPreferences | null
@@ -307,7 +341,8 @@ export class DictationService {
         sessionId: admission.sessionId,
         target,
         preferences,
-        chunks: []
+        chunks: [],
+        autoSendTerms
       }
       this.active = active
       await admission.result
@@ -393,6 +428,7 @@ export class DictationService {
       active.spectrum = createAudioSpectrum(stream)
       this.startTimers(active)
       this.publish('recording')
+      void this.armAutoSend(active)
     } catch (error) {
       const cleanupError = await this.cleanupSession(active)
       if (cleanupError) return
@@ -405,6 +441,7 @@ export class DictationService {
   stop(): Promise<void> {
     const active = this.active
     if (!active) return Promise.resolve()
+    this.disarmAutoSend(active)
     if (active.streaming) {
       if (!active.stopTask) active.stopTask = this.finishStreaming(active)
       return active.stopTask
@@ -493,7 +530,10 @@ export class DictationService {
       await operation.ready
       if (!this.isCurrent(active)) return
       const capture = this.createPcmCapture(
-        (chunk) => operation.write(chunk),
+        (chunk) => {
+          void active.autoSend?.listen(chunk)
+          return operation.write(chunk)
+        },
         (error) => {
           if (this.isCurrent(active)) void this.failStreaming(active, error)
         },
@@ -510,6 +550,7 @@ export class DictationService {
       active.startedAt = this.now()
       this.startTimers(active)
       this.publish('recording')
+      void this.armAutoSend(active)
     } catch (error) {
       if (this.isCurrent(active)) await this.failStreaming(active, error)
     }
@@ -590,6 +631,9 @@ export class DictationService {
     } catch (error) {
       if (!this.isCurrent(active)) return
       active.transcription = undefined
+      // A retry happens on the user's own time, so its text is theirs to send.
+      active.sendWhenDone = false
+      this.disarmAutoSend(active)
       const category = errorCategory(error, 'transcription_failed')
       if (category === 'no_speech') {
         const cleanupError = await this.cleanupSession(active)
@@ -605,11 +649,13 @@ export class DictationService {
   private async complete(active: ActiveDictation, text: string): Promise<void> {
     let inserted: VoiceTargetInsertResult = 'unavailable'
     this.clearPreview(active)
+    const send = active.sendWhenDone && HAS_WORDS.test(text) && this.isDraftUntouched(active)
     try {
       if (active.target) inserted = this.targets.insert(active.target, text)
     } catch {
       inserted = 'unavailable'
     }
+    if (send && active.target && inserted === 'inserted') this.targets.submit(active.target)
     if (inserted === 'unavailable') {
       this.recovery = { runToken: active.runToken, generation: active.generation, text }
     }
@@ -674,6 +720,8 @@ export class DictationService {
     publishFailure = true,
     { abandonPendingCapture = false }: { abandonPendingCapture?: boolean } = {}
   ): Promise<DictationErrorCategory | undefined> {
+    active.sendWhenDone = false
+    this.disarmAutoSend(active)
     this.clearTimers(active)
     this.clearPreview(active)
     this.stopRecorder(active)
@@ -716,6 +764,57 @@ export class DictationService {
     } finally {
       this.clearRecordingData(active)
     }
+  }
+
+  private async armAutoSend(active: ActiveDictation): Promise<void> {
+    if (!active.autoSendTerms.allowed || active.autoSendTerms.draft === null) return
+    try {
+      const [enabled, silenceMs] = await Promise.all([
+        preferenceService.get('feature.voice.dictation.auto_send_enabled'),
+        preferenceService.get('feature.voice.dictation.auto_send_silence_ms')
+      ])
+      if (!enabled || active.autoSend || !this.isCurrent(active) || this.snapshot.phase !== 'recording') return
+      const autoSend = new DictationAutoSend({
+        silenceMs: clampAutoSendSilence(silenceMs),
+        detect: (chunk) => this.voice.detectActivity(active.sessionId, chunk),
+        isDraftUntouched: () => this.isDraftUntouched(active),
+        onPendingChange: () => {
+          if (this.isCurrent(active)) this.publish(this.snapshot.phase, this.elapsed(active))
+        },
+        onSilence: () => {
+          if (!this.isCurrent(active) || this.snapshot.phase !== 'recording') return
+          active.sendWhenDone = true
+          void this.stop()
+        }
+      })
+      active.autoSend = autoSend
+      const { stream } = active
+      if (!stream) return
+      const capture = this.createPcmCapture(
+        (chunk) => autoSend.listen(chunk),
+        () => this.disarmAutoSend(active),
+        () => this.disarmAutoSend(active)
+      )
+      active.autoSendCapture = capture
+      // A copy of the open microphone stream: the recording keeps its own tracks.
+      await capture.start({ getUserMedia: async () => stream.clone() }, null)
+    } catch (error) {
+      logger.warn('Automatic sending is unavailable for this dictation', { error })
+      this.disarmAutoSend(active)
+    }
+  }
+
+  /** Once the pause has ended the dictation, its notice stays until the message is sent. */
+  private disarmAutoSend(active: ActiveDictation): void {
+    if (!active.sendWhenDone) active.autoSend?.close()
+    const capture = active.autoSendCapture
+    active.autoSendCapture = undefined
+    void capture?.cancel().catch((error: unknown) => logger.warn('Could not close pause detection', { error }))
+  }
+
+  private isDraftUntouched(active: ActiveDictation): boolean {
+    const { draft } = active.autoSendTerms
+    return draft !== null && active.target !== null && this.targets.captureDraft(active.target) === draft
   }
 
   private showPreview(active: ActiveDictation, update: TranscriptRevision): void {
@@ -785,11 +884,7 @@ export class DictationService {
   }
 
   private stopActiveTracks(active: ActiveDictation): void {
-    void active.spectrum
-      ?.dispose()
-      .catch((error) =>
-        loggerService.withContext('DictationService').warn('Could not close dictation spectrum', { error })
-      )
+    void active.spectrum?.dispose().catch((error) => logger.warn('Could not close dictation spectrum', { error }))
     active.spectrum = undefined
     if (!active.stream) return
     this.stopTracks(active.stream)
@@ -821,6 +916,8 @@ export class DictationService {
         return
       }
       active.interrupted = true
+      active.sendWhenDone = false
+      this.disarmAutoSend(active)
       if (active.fileEntryId || active.transcription) return
       void this.stop()
     }
@@ -889,6 +986,8 @@ export class DictationService {
           transcript: this.active.transcript,
           ...(this.active.previewShown && { transcriptInTarget: true as const })
         }),
+      ...(['recording', 'stopping', 'transcribing'].includes(phase) &&
+        this.active?.autoSend?.pending && { autoSendPending: true as const }),
       ...(retryAvailable && { retryAvailable }),
       ...(error && { error })
     })

@@ -96,14 +96,16 @@ function Harness({
   onSend = () => undefined,
   focusOnActions = false,
   editable,
+  editingState,
   voiceTarget
 }: {
   initialText?: string
   markdownLivePreview?: boolean
   suggestion?: string
-  onSend?: () => void
+  onSend?: ComposerSurfaceProps['onSendDraft']
   focusOnActions?: boolean
   editable?: boolean
+  editingState?: ComposerSurfaceProps['editingState']
   voiceTarget?: ComposerSurfaceProps['voiceTarget']
 }) {
   const [text, setText] = useState(initialText)
@@ -120,6 +122,7 @@ function Harness({
       <output aria-label="Stored draft">{text}</output>
       <ComposerSurface
         editable={editable}
+        editingState={editingState}
         voiceTarget={voiceTarget}
         markdownLivePreview={markdownLivePreview}
         text={text}
@@ -359,4 +362,61 @@ it('removes a revoked dictation word while the composer is read-only', async () 
 
   expect(editor?.textContent).toBe('draft')
   expect(screen.getByLabelText('Stored draft').textContent).toBe('draft')
+})
+
+async function mountRichEditor(container: HTMLElement) {
+  releaseRuntime()
+  await act(() => vi.dynamicImportSettled())
+  await waitFor(() =>
+    expect(container.querySelector('[data-ui~="part:composer-input"] [contenteditable="true"]')).toBeInTheDocument()
+  )
+}
+
+it.each(['fallback', 'rich editor'])('sends the text a dictation has just put into the %s', async (input) => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const onSend = vi.fn()
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  const { container } = render(<Harness onSend={onSend} voiceTarget={voiceTarget} />)
+  if (input === 'rich editor') {
+    screen.getByRole('textbox', { name: 'Painting prompt' }).focus()
+    await mountRichEditor(container)
+  }
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  const empty = voiceTargetManager.captureDraft(binding)
+  expect(empty).not.toBeNull()
+
+  // Sending is disabled while the draft is empty, so the composer has to take in the text first.
+  act(() => {
+    expect(voiceTargetManager.insert(binding, 'buy milk')).toBe('inserted')
+    voiceTargetManager.submit(binding)
+  })
+
+  await waitFor(() => expect(onSend).toHaveBeenCalledOnce())
+  expect(onSend.mock.calls[0][0]).toMatchObject({ text: 'buy milk', tokens: [] })
+  expect(voiceTargetManager.captureDraft(binding)).not.toBe(empty)
+})
+
+it.each([
+  ['the composer does not offer it', { voiceTarget: { targetId: 'composer', sourceEntityId: 'topic' } }],
+  ['the composer is read-only', { editable: false }],
+  ['an earlier message is being edited', { editingState: { messageId: 'message', onCancel: () => undefined } }]
+])('offers no draft to send by itself when %s', async (_reason, props) => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  const voiceTarget = { targetId: 'composer', sourceEntityId: 'topic', autoSend: true }
+  render(<Harness initialText="draft" voiceTarget={voiceTarget} {...props} />)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  expect(voiceTargetManager.captureDraft(voiceTargetManager.captureCurrent()!)).toBeNull()
+})
+
+it('offers no draft to send by itself while an IME is composing', async () => {
+  const { voiceTargetManager } = await import('@renderer/services/voice')
+  render(<Harness voiceTarget={{ targetId: 'composer', sourceEntityId: 'topic', autoSend: true }} />)
+  act(() => void voiceTargetManager.markCurrent('composer'))
+  const binding = voiceTargetManager.captureCurrent()!
+  const input = screen.getByRole('textbox', { name: 'Painting prompt' })
+  fireEvent.compositionStart(input)
+  expect(voiceTargetManager.captureDraft(binding)).toBeNull()
+  fireEvent.compositionEnd(input)
+  expect(voiceTargetManager.captureDraft(binding)).not.toBeNull()
 })

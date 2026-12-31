@@ -1473,6 +1473,20 @@
       "description": "Optional advertised remote connection endpoint; null uses the active local listener addresses."
     },
     {
+      "targetKey": "feature.voice.dictation.auto_send_enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Send a dictated message by itself once the speaker has stopped for long enough"
+    },
+    {
+      "targetKey": "feature.voice.dictation.auto_send_silence_ms",
+      "type": "number",
+      "defaultValue": 1500,
+      "status": "classified",
+      "description": "Silence after speech that ends the dictation and sends the message, from 1000 to 5000 ms"
+    },
+    {
       "targetKey": "feature.voice.dictation.mouse_hold_enabled",
       "type": "boolean",
       "defaultValue": true,

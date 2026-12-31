@@ -80,7 +80,7 @@ export function useDictationShortcuts(): void {
         snapshot.recoveryAvailable
       )
         return
-      const run = dictationService.startScoped()
+      const run = dictationService.startScoped({ autoSend: mode === 'toggle' })
       owned = { run, mode, ready: false }
       void run.result
         .catch(() => undefined)
@@ -116,8 +116,10 @@ export function useDictationShortcuts(): void {
       clearTimer()
       if (matches(toggle) && (owned || activateFocusedTarget())) {
         consume(event)
-        if (owned?.mode === 'hold') owned.mode = 'toggle'
-        else if (owned) stopOwned()
+        if (owned?.mode === 'hold') {
+          owned.mode = 'toggle'
+          owned.run.allowAutoSend()
+        } else if (owned) stopOwned()
         else start('toggle')
         return
       }

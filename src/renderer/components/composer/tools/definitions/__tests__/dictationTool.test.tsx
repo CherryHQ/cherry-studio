@@ -205,6 +205,17 @@ describe('dictationTool', () => {
     expect(mocks.cancel).toHaveBeenCalledOnce()
   })
 
+  it('announces that the message is about to be sent in place of the elapsed time', async () => {
+    renderRuntime()
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false, autoSendPending: true }
+      mocks.listener?.()
+    })
+    expect(await screen.findByText(enUS['chat.input.dictation.auto_send_pending'])).toBeVisible()
+    expect(screen.queryByText('3 s')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop recording' })).toBeEnabled()
+  })
+
   it('closes the previous tooltip at recording start and shows only the stop label after a fresh hover', async () => {
     const user = userEvent.setup()
     renderMinimalDictationButton()

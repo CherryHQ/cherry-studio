@@ -69,6 +69,7 @@ const voice = vi.hoisted(() => {
 
 vi.mock('@renderer/services/voice', async () => ({
   VoiceDomainError: (await import('@renderer/services/voice/VoiceService')).VoiceDomainError,
+  ...(await import('@renderer/services/voice/DictationAutoSend')),
   getDefaultVoiceLanguage: (await import('@renderer/services/voice/voiceLanguage')).getDefaultVoiceLanguage,
   enumerateMicrophones: voice.enumerateMicrophones,
   subscribeMicrophoneChanges: () => () => undefined,

@@ -523,6 +523,12 @@ export class VoiceService {
     }
   }
 
+  detectActivity(sessionId: string, chunk: SpeechPcmChunk): Promise<OutputFor<'ai.voice.activity.detect'>> {
+    return this.invoke(() =>
+      this.ipc.request('ai.voice.activity.detect', { sessionId, ...chunk, samples: new Float32Array(chunk.samples) })
+    )
+  }
+
   transcribe(input: TranscriptionInput): VoiceOperation<OutputFor<'ai.transcription.generate'>> {
     const { requestId = this.createId(), ...payload } = input
     return {

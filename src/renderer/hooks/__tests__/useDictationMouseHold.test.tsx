@@ -42,7 +42,12 @@ describe('mouse hold dictation', () => {
       replaceRange: () => true
     })
     vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false })
-    vi.spyOn(dictationService, 'startScoped').mockReturnValue({ result: Promise.resolve(), stop, cancel })
+    vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      allowAutoSend: () => undefined,
+      stop,
+      cancel
+    })
     stop.mockClear()
     cancel.mockClear()
   })
@@ -76,7 +81,7 @@ describe('mouse hold dictation', () => {
     void act(() => vi.advanceTimersByTime(799))
     expect(dictationService.startScoped).not.toHaveBeenCalled()
     void act(() => vi.advanceTimersByTime(1))
-    expect(dictationService.startScoped).toHaveBeenCalledOnce()
+    expect(dictationService.startScoped).toHaveBeenCalledExactlyOnceWith({ autoSend: false })
     expect(voiceTargetManager.captureCurrent()?.targetId).toBe('input')
     pointer(window, 'pointerup', { buttons: 0 })
     expect(stop).toHaveBeenCalledOnce()
@@ -258,7 +263,12 @@ describe('mouse hold dictation', () => {
   })
 
   it('releases a starting run immediately and cancels its own run on unmount', () => {
-    vi.mocked(dictationService.startScoped).mockReturnValue({ result: new Promise(() => {}), stop, cancel })
+    vi.mocked(dictationService.startScoped).mockReturnValue({
+      result: new Promise(() => {}),
+      allowAutoSend: () => undefined,
+      stop,
+      cancel
+    })
     const host = render(<Host />)
     const input = screen.getByRole('textbox')
     input.focus()

@@ -656,6 +656,10 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.voice.auto_read.enabled': boolean
     // target-key-definitions/complex/complex
+    'feature.voice.dictation.auto_send_enabled': boolean
+    // target-key-definitions/complex/complex
+    'feature.voice.dictation.auto_send_silence_ms': number
+    // target-key-definitions/complex/complex
     'feature.voice.dictation.hold_shortcut': string
     // target-key-definitions/complex/complex
     'feature.voice.dictation.mouse_hold_enabled': boolean
@@ -1151,6 +1155,8 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.translate.top_p': 1,
     'feature.voice.auto_read.disclosure_confirmed': false,
     'feature.voice.auto_read.enabled': false,
+    'feature.voice.dictation.auto_send_enabled': false,
+    'feature.voice.dictation.auto_send_silence_ms': 1500,
     'feature.voice.dictation.hold_shortcut': 'AltLeft',
     'feature.voice.dictation.mouse_hold_enabled': true,
     'feature.voice.dictation.toggle_shortcut': 'AltLeft+ControlLeft',
@@ -1267,7 +1273,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 402
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

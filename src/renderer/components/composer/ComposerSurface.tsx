@@ -5,6 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState
 } from 'react'
@@ -108,8 +109,9 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   onTextChangeRef.current = props.onTextChange
 
   const fallbackVoiceAdapterRef = useRef<
-    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange' | 'setDictationPreview'> | undefined
+    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange' | 'setDictationPreview' | 'submit'> | undefined
   >(undefined)
+  const submitFallbackRef = useRef<() => void>(() => undefined)
   if (!fallbackVoiceAdapterRef.current) {
     fallbackVoiceAdapterRef.current = {
       captureReplaceRange: () => {
@@ -137,7 +139,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         intentRef.current.preservePlainText = true
         onTextChangeRef.current(nextText)
         return true
-      }
+      },
+      submit: () => submitFallbackRef.current()
     }
   }
   const voiceInputAdapterRef = useRef(fallbackVoiceAdapterRef.current)
@@ -146,6 +149,30 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   }, [])
   const voiceTargetId = props.voiceTarget?.targetId
   const voiceSourceEntityId = props.voiceTarget?.sourceEntityId
+  const autoSend = props.voiceTarget?.autoSend === true
+  const composingRef = useRef(false)
+  const onCompositionChange = props.onCompositionChange
+  const handleCompositionChange = useCallback(
+    (composing: boolean) => {
+      composingRef.current = composing
+      onCompositionChange?.(composing)
+    },
+    [onCompositionChange]
+  )
+  const draftSourceRef = useRef(props)
+  useLayoutEffect(() => {
+    draftSourceRef.current = props
+  }, [props])
+  const captureDraft = useCallback(() => {
+    const { draftTokens, editingFollowup, editingState, editable, text, tokens } = draftSourceRef.current
+    if (composingRef.current || editable === false || editingState || editingFollowup) return null
+    return JSON.stringify([text, draftTokens?.map(({ id }) => id) ?? [], tokens.map(({ id }) => id)])
+  }, [])
+  const [submitRequest, setSubmitRequest] = useState(0)
+  // Dictation inserts the text and asks to send at once; the composer must know the new text first.
+  useEffect(() => {
+    if (submitRequest) voiceInputAdapterRef.current.submit?.()
+  }, [submitRequest])
   const markVoiceTargetCurrent = useCallback(() => {
     if (voiceTargetId) voiceTargetManager.markCurrent(voiceTargetId)
   }, [voiceTargetId])
@@ -162,9 +189,15 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       setPreview: (preview) =>
         // Empty text is a revoked transcript: like null, it only removes what is already shown.
         (!preview?.text || editableRef.current !== false) &&
-        (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false)
+        (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false),
+      ...(autoSend && {
+        submission: {
+          captureDraft,
+          submit: () => setSubmitRequest((request) => request + 1)
+        }
+      })
     })
-  }, [voiceSourceEntityId, voiceTargetId])
+  }, [autoSend, captureDraft, voiceSourceEntityId, voiceTargetId])
 
   useEffect(() => {
     sendBlockedReasonRef.current = props.sendBlockedReason
@@ -193,6 +226,14 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     }),
     [props.draftTokens, props.text, props.tokens]
   )
+
+  const { onSendDraft, sendDisabled } = props
+  useLayoutEffect(() => {
+    submitFallbackRef.current = () => {
+      if (sendDisabled) showBlockedSendReason()
+      else void onSendDraft(getFallbackDraft())
+    }
+  }, [getFallbackDraft, onSendDraft, sendDisabled, showBlockedSendReason])
 
   // The fallback cannot rebase token offsets, render the editing header, grow beyond its fixed
   // two-line box, or represent structural variants, so hand those states to the runtime instead.
@@ -296,6 +337,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         initialTextSelection={selectionRef.current}
         deferredIntent={intentRef.current}
         onInputAdapterChange={handleInputAdapterChange}
+        onCompositionChange={handleCompositionChange}
         onFocusTargetChange={props.focusOnTabActivation || onFocusTargetChange ? handleFocusTargetChange : undefined}
         onVoiceTargetInteraction={markVoiceTargetCurrent}
       />
@@ -428,7 +470,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
-              props.onCompositionChange?.(true)
+              handleCompositionChange(true)
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -437,7 +479,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               const input = event.currentTarget
               selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
               if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
-              props.onCompositionChange?.(false)
+              handleCompositionChange(false)
               setIsComposing(false)
             }}
             onKeyDown={(event) => {
