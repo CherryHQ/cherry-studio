@@ -6,13 +6,13 @@ English | [中文](2026-12-29-recognition-language-preparation.zh.md)
 
 ## Problem
 
-On macOS 26 or later, Apple System ASR needs a speech asset for each recognition language. Cherry Studio installs one only when the user opens Settings → Voice, opens the Language dropdown and picks a "Download" entry. A new user who leaves every voice setting at its default therefore clicks Dictation and gets a failure, because nothing has installed the asset for their own language.
+On macOS 26 or later, Apple System ASR needs a speech asset for each recognition language. On `main`, Cherry Studio installs one only when the user opens Settings → Voice, opens the Language dropdown and picks a "Download" entry. A new user who leaves every voice setting at its default therefore clicks Dictation and gets a failure, because nothing has installed the asset for their own language.
 
-[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) asks for two things: install the asset when the user clicks Dictation, and prepare it in the background before first use. [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) handles the click: it installs the missing asset when dictation starts, then records. This Spec covers the second half.
+[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) asks for two things: install the asset when the user clicks Dictation, and prepare it in the background before first use. [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) handles the click: it installs the missing asset when dictation starts, then records. With it the first dictation no longer fails, but it waits for the download. This Spec covers the second half, which removes that wait.
 
 ## Current behavior and evidence
 
-- `VoiceSettings.tsx` is the only caller of `voiceService.installTranscriptionAsset`. No startup, onboarding or model-download flow calls it.
+- `voiceService.installTranscriptionAsset` has two callers on the base branch: the Language dropdown in `VoiceSettings.tsx`, and `DictationService` when dictation starts with a missing asset (PR #31088). No startup, onboarding or model-download flow calls it.
 - `VoiceSessionService.installAsset` runs the installation as a voice session. While it runs, read-aloud is refused as `busy`, and starting a recording closes the session and aborts the installation.
 - Only Apple System ASR on macOS 26 or later declares `VoiceResourceOperation.InstallLocale`. FunASR Nano and Qwen3-ASR are single multilingual models with no per-language asset. Windows System ASR and Apple System ASR on macOS 13–25 use language resources the operating system manages.
 - The [native helper](../../../../native/system-speech/README.md) installs an asset only for an explicit `install_asr_assets` request with `confirmDownload: true`. `capabilities` and `transcribe` never install.
@@ -31,9 +31,9 @@ A request flows from the settings to a recognition target, to a status check, an
 
 | Concern | Owner | Boundary |
 | --- | --- | --- |
-| Recognition target input | `VoiceService.readTranscriptionPreferenceInput` in the renderer | The same input dictation sends; preferences plus the interface language |
+| Recognition target input | `VoiceService.readTranscriptionPreferenceInput` in the renderer | The same input dictation sends; preferences plus the interface language. The IpcApi route accepts any model and locale, so following the preference, including Off, is the renderer's responsibility |
 | When to ask | `useRecognitionLanguagePreparation`, mounted only in the main window | Decides timing; never decides what to install |
-| Whether to install, deduplication, state | `VoiceSessionService.prepareTranscriptionLocale` in the main process | Resolves the target itself, so the renderer cannot request an arbitrary locale |
+| Whether to install, deduplication, state | `VoiceSessionService.prepareTranscriptionLocale` in the main process | Resolves the input to a supported model, checks that its locale asset can be installed, and deduplicates installations; it does not compare the request with the saved preference |
 | Installation | The Apple adapter and the native helper's `install_asr_assets` | Unchanged |
 | Preparation state | `VoiceSessionService` writes the shared cache key `feature.voice.recognition.locale_preparations` | Session-only; renderers read it |
 | Display and Retry | The Language row in Voice settings | Reads the state; Retry sends the same request as the hook |
@@ -69,7 +69,7 @@ Triggers, all in the main window: the first idle moment after onboarding complet
 - **A silent download of one language is acceptable.** The maintainers asked for preparation before first use. Revisit if users report bandwidth or disk concerns; the fallback is to wait for the first sign of voice use.
 - **Indeterminate progress is enough.** The helper returns one response per request, so the page shows "downloading" without a percentage. Revisit if installations are slow enough that users need one.
 - **The main window exists whenever preparation matters.** Revisit if dictation is commonly used with only the Quick Assistant window open.
-- **Users rarely exceed Apple's reserved-locale limit.** `AssetInventory.maximumReservedLocales` caps the locales one application may keep. Revisit if switching languages produces failures. The limit is five, and the helper never releases a locale (found in PR #31088). A preparation reserves only the resolved locale, which the first dictation would reserve anyway.
+- **Users rarely exceed Apple's reserved-locale limit.** `AssetInventory.maximumReservedLocales` caps the locales one application may keep. Revisit if switching languages produces failures. The limit depends on the device (five on the Mac used to verify PR #31088), and the helper never releases a locale. A preparation reserves only the resolved locale, which the first dictation would reserve anyway.
 
 ## Alternatives considered
 

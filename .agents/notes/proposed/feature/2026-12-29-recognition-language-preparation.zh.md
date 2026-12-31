@@ -6,13 +6,13 @@ Status: proposed
 
 ## Problem
 
-在 macOS 26 及以上版本，Apple 系统语音识别需要为每种识别语言安装语音资源。Cherry Studio 只有在用户打开「设置 → 语音」、展开语言下拉并点击某个「下载」项时才会安装。因此，所有语音设置都保持默认的新用户点击听写后会直接失败，因为没有任何流程为其自身语言安装过资源。
+在 macOS 26 及以上版本，Apple 系统语音识别需要为每种识别语言安装语音资源。在 `main` 上，Cherry Studio 只有在用户打开「设置 → 语音」、展开语言下拉并点击某个「下载」项时才会安装。因此，所有语音设置都保持默认的新用户点击听写后会直接失败，因为没有任何流程为其自身语言安装过资源。
 
-[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。本 Spec 负责后一半。
+[Issue #30975](https://github.com/CherryHQ/cherry-studio/issues/30975) 提出了两点：用户点击听写时安装资源，以及在首次使用前于后台准备好资源。点击时安装由 [PR #31088](https://github.com/CherryHQ/cherry-studio/pull/31088) 处理：听写开始时安装缺失的资源，随后录音。有了它，第一次听写不再失败，但需要等待下载。本 Spec 负责后一半，用来消除这段等待。
 
 ## Current behavior and evidence
 
-- `VoiceSettings.tsx` 是 `voiceService.installTranscriptionAsset` 的唯一调用方。启动、新手引导和模型下载流程都不会调用它。
+- 在基线分支上，`voiceService.installTranscriptionAsset` 有两个调用方：`VoiceSettings.tsx` 中的语言下拉，以及听写开始时发现资源缺失的 `DictationService`（PR #31088）。启动、新手引导和模型下载流程都不会调用它。
 - `VoiceSessionService.installAsset` 以语音会话的形式执行安装。安装期间朗读会被拒绝并返回 `busy`，而开始录音会关闭该会话并中止安装。
 - 只有 macOS 26 及以上版本的 Apple 系统语音识别声明了 `VoiceResourceOperation.InstallLocale`。FunASR Nano 和 Qwen3-ASR 是单个多语言模型，没有按语言划分的资源。Windows 系统语音识别以及 macOS 13–25 上的 Apple 系统语音识别使用由操作系统管理的语言资源。
 - [原生助手](../../../../native/system-speech/README.md)只在收到带有 `confirmDownload: true` 的显式 `install_asr_assets` 请求时安装资源。`capabilities` 和 `transcribe` 从不安装。
@@ -31,9 +31,9 @@ Status: proposed
 
 | 关注点 | 所有者 | 边界 |
 | --- | --- | --- |
-| 识别目标的输入 | 渲染进程中的 `VoiceService.readTranscriptionPreferenceInput` | 与听写发送的输入相同：偏好设置加上界面语言 |
+| 识别目标的输入 | 渲染进程中的 `VoiceService.readTranscriptionPreferenceInput` | 与听写发送的输入相同：偏好设置加上界面语言。IpcApi 路由接受任意模型和语言区域，因此遵循偏好设置（包括关闭识别）是渲染进程的责任 |
 | 何时发起 | 仅挂载在主窗口的 `useRecognitionLanguagePreparation` | 只决定时机，不决定安装什么 |
-| 是否安装、去重、状态 | 主进程中的 `VoiceSessionService.prepareTranscriptionLocale` | 自行解析目标，因此渲染进程无法请求任意语言区域 |
+| 是否安装、去重、状态 | 主进程中的 `VoiceSessionService.prepareTranscriptionLocale` | 将输入解析为受支持的模型，检查其语言资源能否安装，并对安装去重；不会将请求与已保存的偏好设置比对 |
 | 安装 | Apple 适配器和原生助手的 `install_asr_assets` | 不变 |
 | 准备状态 | `VoiceSessionService` 写入共享缓存键 `feature.voice.recognition.locale_preparations` | 仅在本次运行期间有效；渲染进程只读 |
 | 显示与重试 | 语音设置中的语言行 | 读取状态；重试发送与该 hook 相同的请求 |
@@ -69,7 +69,7 @@ Status: proposed
 - **静默下载一种语言是可以接受的。** 维护者要求在首次使用前完成准备。如果用户反馈流量或磁盘方面的顾虑，则重新评估；退路是等到出现第一个使用语音的迹象再准备。
 - **不带百分比的进度已经足够。** 助手对每个请求只返回一次响应，因此页面只显示「下载中」而没有百分比。如果安装慢到用户需要百分比，则重新评估。
 - **需要准备时主窗口总是存在。** 如果经常只打开快捷助手窗口使用听写，则重新评估。
-- **用户很少超出 Apple 的保留语言区域上限。** `AssetInventory.maximumReservedLocales` 限制了单个应用可保留的语言区域数量。如果切换语言导致失败，则重新评估。上限为 5 个，且助手从不释放语言区域（由 PR #31088 发现）。一次准备只保留解析出的那一个语言区域，也就是第一次听写本来就要保留的那个。
+- **用户很少超出 Apple 的保留语言区域上限。** `AssetInventory.maximumReservedLocales` 限制了单个应用可保留的语言区域数量。如果切换语言导致失败，则重新评估。上限取决于设备（在验证 PR #31088 的 Mac 上为 5 个），且助手从不释放语言区域。一次准备只保留解析出的那一个语言区域，也就是第一次听写本来就要保留的那个。
 
 ## Alternatives considered
 
