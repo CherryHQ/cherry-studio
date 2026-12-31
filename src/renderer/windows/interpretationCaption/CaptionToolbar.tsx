@@ -1,4 +1,15 @@
-import { ALargeSmall, Captions, Cloud, Languages, Laptop, type LucideIcon, Pause, Play, Square } from 'lucide-react'
+import {
+  ALargeSmall,
+  Captions,
+  Cloud,
+  Languages,
+  Laptop,
+  type LucideIcon,
+  Pause,
+  Play,
+  ScrollText,
+  Square
+} from 'lucide-react'
 import { type ComponentProps, type FC, type KeyboardEvent, type ReactElement, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -49,6 +60,8 @@ interface CaptionToolbarProps {
   readonly panelSide: 'top' | 'bottom'
   /** Someone reached the toolbar, so a tooltip may follow. */
   readonly onReach: () => void
+  readonly transcriptOpen: boolean
+  readonly onTranscript: () => void
   readonly onPause: () => void
   readonly onResume: () => void
   readonly onStop: () => void
@@ -169,6 +182,15 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
           <CaptionStylePanel {...look} />
         </PopoverContent>
       </Popover>
+      <Hint label={t('interpretation.caption.transcript.title')} {...hint}>
+        <ToolButton
+          icon={ScrollText}
+          label={t('interpretation.caption.transcript.title')}
+          className={cn(props.transcriptOpen && 'bg-accent')}
+          aria-expanded={props.transcriptOpen}
+          onClick={props.onTranscript}
+        />
+      </Hint>
     </div>
   )
 }

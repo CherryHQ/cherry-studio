@@ -55,6 +55,10 @@ long, and `captionNotice.ts` what is said about the state.
 readable. `CaptionToolbar.tsx` offers the commands that fit the current state. A new command belongs there; one
 that opens a panel also needs a `CaptionPanel` value, so that the window grows before the panel opens.
 
+`CaptionTranscript.tsx` lists the finished utterances and the gaps of the session; `transcript.ts` puts them in
+order and turns them into plain text. Unlike a menu it stays open while people work in other windows, and after the
+session has ended. Nothing is stored: the next session replaces it.
+
 ## Supply audio
 
 Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and

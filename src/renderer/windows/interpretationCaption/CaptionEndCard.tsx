@@ -13,12 +13,21 @@ interface CaptionEndCardProps {
   readonly session: InterpretationSnapshot
   /** Why the session failed, or why another one could not start. */
   readonly problem?: InterpretationErrorReason
+  readonly transcriptOpen: boolean
+  readonly onTranscript: () => void
   readonly onRestart: () => void
   readonly onClose: () => void
 }
 
 /** Takes the place of the captions once the session has ended. */
-export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRestart, onClose }) => {
+export const CaptionEndCard: FC<CaptionEndCardProps> = ({
+  session,
+  problem,
+  transcriptOpen,
+  onTranscript,
+  onRestart,
+  onClose
+}) => {
   const { t } = useTranslation()
   const Icon = problem ? TriangleAlert : CircleCheck
   const failed = session.state.phase === 'failed'
@@ -39,6 +48,11 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRe
               })}
         </p>
       </div>
+      {(session.segments.length > 0 || session.gaps.length > 0) && (
+        <Button size="sm" variant="outline" aria-expanded={transcriptOpen} onClick={onTranscript}>
+          {t('interpretation.caption.transcript.title')}
+        </Button>
+      )}
       <Button size="sm" onClick={onRestart}>
         {t('interpretation.caption.action.restart')}
       </Button>

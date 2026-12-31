@@ -276,6 +276,151 @@ describe('CaptionWindow', () => {
     })
   })
 
+  describe('transcript', () => {
+    const panel = () => screen.queryByRole('region', { name: 'Transcript' })
+    const opener = () => screen.getByRole('button', { name: 'Transcript' })
+    const entries = () =>
+      within(panel()!)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    const clipboard = () => vi.spyOn(navigator.clipboard, 'writeText')
+    const conversation = {
+      segments: [
+        segment('a', 1, 'Welcome.', { speaker: LIN, translation: zh('欢迎。'), final: true, startMs: 1_000 }),
+        segment('b', 1, 'Thanks.', { speaker: GUEST, translation: zh('谢谢。'), final: true, startMs: 65_000 }),
+        segment('c', 1, 'And now', { speaker: LIN, startMs: 70_000 })
+      ],
+      gaps: [{ fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }]
+    }
+
+    it('lists what is finished, with time and speaker, and marks where something is missing', async () => {
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      expect(opener()).toHaveAttribute('aria-expanded', 'true')
+      expect(entries()).toEqual([
+        '00:01 LinWelcome.欢迎。',
+        '00:30 The connection was lost. 5 s have no captions.',
+        '01:05 Speaker 2Thanks.谢谢。'
+      ])
+
+      await send({
+        type: 'segment',
+        segment: segment('c', 2, 'And now?', {
+          speaker: LIN,
+          translation: zh('现在呢？'),
+          final: true,
+          startMs: 70_000
+        })
+      })
+      expect(entries().at(-1)).toBe('01:10 LinAnd now?现在呢？')
+    })
+
+    it('says that nothing is finished yet, and has nothing to copy', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Wel')] }))
+      await userEvent.click(opener())
+      expect(screen.getByText('Finished sentences appear here.')).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Copy transcript' })).toBeDisabled()
+    })
+
+    it('follows its end, but stays where someone reads further up', async () => {
+      const resized: ((entries: []) => void)[] = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private readonly callback: (entries: []) => void) {
+            resized.push(callback)
+          }
+          observe() {
+            this.callback([])
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      )
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      const list = panel()!.querySelector<HTMLElement>('[tabindex="0"]')!
+      Object.defineProperty(list, 'clientHeight', { value: 200 })
+      const growTo = (scrollHeight: number) => {
+        Object.defineProperty(list, 'scrollHeight', { configurable: true, value: scrollHeight })
+        act(() => resized.forEach((callback) => callback([])))
+      }
+      const scrollTo = (top: number) => {
+        list.scrollTop = top
+        fireEvent.scroll(list)
+      }
+      growTo(1_000)
+      expect(list.scrollTop).toBe(1_000)
+
+      scrollTo(300)
+      growTo(1_200)
+      expect(list.scrollTop).toBe(300)
+
+      scrollTo(1_000)
+      growTo(1_400)
+      expect(list.scrollTop).toBe(1_400)
+    })
+
+    it('copies all of it as plain text, whatever the captions show', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      const user = userEvent.setup()
+      const write = clipboard()
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(write.mock.calls).toEqual([
+        [
+          '00:01 Lin\nWelcome.\n欢迎。\n\n00:30 The connection was lost. 5 s have no captions.\n\n01:05 Speaker 2\nThanks.\n谢谢。'
+        ]
+      ])
+      expect(await screen.findByText('Copied')).toBeVisible()
+    })
+
+    it('says when copying failed', async () => {
+      const user = userEvent.setup()
+      clipboard().mockRejectedValue(new Error('no clipboard'))
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(await screen.findByText('Copy failed')).toBeVisible()
+      expect(screen.queryByText('Copied')).not.toBeInTheDocument()
+    })
+
+    it('stays open with the toolbar while people work in other windows, and through the end', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.pointer({ target: document.body })
+      act(() => opener().blur())
+      fireEvent.blur(window)
+      // Longer than the toolbar introduces itself.
+      await act(() => vi.advanceTimersByTimeAsync(5_100))
+      expect(panel()).toBeVisible()
+      expect(screen.getByRole('toolbar')).toBeVisible()
+
+      await send({ type: 'state', state: stateOf('stopped'), clock: { elapsedMs: 71_000, running: false } })
+      expect(panel()).toBeVisible()
+      // Nothing is left to finish, so what was said last belongs to it too.
+      expect(entries().at(-1)).toBe('01:10 LinAnd now')
+    })
+
+    it('opens from the closing card, and hands the focus back when it closes', async () => {
+      await open(snapshot('stopped', conversation))
+      await userEvent.click(opener())
+      expect(entries()).toHaveLength(4)
+      act(() => screen.getByRole('button', { name: 'Copy transcript' }).focus())
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).not.toBeInTheDocument()
+      expect(opener()).toHaveFocus()
+    })
+
+    it('is not offered after a session in which nothing was said', async () => {
+      await open(snapshot('stopped'))
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+    })
+  })
+
   describe('toolbar', () => {
     const toolbar = () => screen.queryByRole('toolbar', { name: 'Interpretation controls' })
     const button = (name: string | RegExp) => within(toolbar()!).getByRole('button', { name })
@@ -342,7 +487,14 @@ describe('CaptionWindow', () => {
       ['stopping', ['Pause', 'Stop', 'Languages']]
     ] as const)('offers only what is possible while %s', async (phase, disabled) => {
       await open(snapshot(phase, { state: phase === 'paused' ? { reason: 'user' } : {} }))
-      const names = [phase === 'paused' ? 'Continue' : 'Pause', 'Stop', 'Languages', 'Text to show', 'Text style']
+      const names = [
+        phase === 'paused' ? 'Continue' : 'Pause',
+        'Stop',
+        'Languages',
+        'Text to show',
+        'Text style',
+        'Transcript'
+      ]
       const buttons = within(toolbar()!).getAllByRole('button')
       expect(buttons.map((element) => element.getAttribute('aria-label')?.split(':')[0])).toEqual(names)
       expect(names.filter((_, index) => (buttons[index] as HTMLButtonElement).disabled)).toEqual(disabled)
@@ -394,7 +546,7 @@ describe('CaptionWindow', () => {
       await userEvent.keyboard('{ArrowRight}')
       expect(button('Stop')).toHaveFocus()
       await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
-      expect(button('Text style')).toHaveFocus()
+      expect(button('Transcript')).toHaveFocus()
       expect(captionIpc.requestsTo('ai.interpretation.caption_window.move_by')).toEqual([])
     })
 

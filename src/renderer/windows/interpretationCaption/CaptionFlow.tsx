@@ -11,8 +11,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
-import type { CaptionSegment, CaptionSpeaker } from '@shared/ai/interpretation'
+import type { CaptionSegment } from '@shared/ai/interpretation'
 
+import { type ListedSpeaker, listSpeakers, speakerName } from './captionSpeakers'
 import {
   advanceStage,
   type CaptionSide,
@@ -152,28 +153,11 @@ const SpeakerLabel: FC<Pick<CaptionGroupProps, 'speaker' | 'style' | 'metrics'>>
             aria-hidden="true"
             className={cn('size-1.5 shrink-0 rounded-full', SPEAKER_DOTS[(speaker.number - 1) % SPEAKER_DOTS.length])}
           />
-          <span className="truncate">
-            {!speaker.name
-              ? t('interpretation.caption.speaker', { number: speaker.number })
-              : speaker.match === 'unsure'
-                ? t('interpretation.caption.speaker_unsure', { name: speaker.name })
-                : speaker.name}
-          </span>
+          <span className="truncate">{speakerName(t, speaker)}</span>
         </>
       )}
     </div>
   )
-}
-
-type ListedSpeaker = CaptionSpeaker & { readonly number: number }
-
-/** Speakers in the order they were first heard, with what is known about each by now. */
-function listSpeakers(segments: readonly CaptionSegment[]): ReadonlyMap<string, ListedSpeaker> {
-  const speakers = new Map<string, ListedSpeaker>()
-  for (const { speaker } of segments) {
-    if (speaker) speakers.set(speaker.id, { ...speaker, number: speakers.get(speaker.id)?.number ?? speakers.size + 1 })
-  }
-  return speakers
 }
 
 function textStyle(side: CaptionSide, style: CaptionStyle, metrics: CaptionMetrics): CSSProperties {

@@ -1,8 +1,10 @@
+import type { TFunction } from 'i18next'
 import { LoaderCircle, type LucideIcon, Mic, MicOff, Pause, TriangleAlert } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@renderer/utils/style'
+import type { InterpretationGap } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import { ERROR_KEYS } from './captionErrors'
@@ -51,13 +53,15 @@ export function useCaptionMessage(
       return { icon: notice.heard === 'no-signal' ? MicOff : Mic, text: t(QUIET_KEYS[notice.heard]) }
     case 'paused':
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
-    case 'gap': {
-      const seconds = Math.max(1, Math.round((notice.gap.toMs - notice.gap.fromMs) / 1000))
-      return { icon: TriangleAlert, text: t(GAP_KEYS[notice.gap.reason], { seconds }) }
-    }
+    case 'gap':
+      return { icon: TriangleAlert, text: gapText(t, notice.gap) }
     default:
       return { icon: LoaderCircle, text: t(PHASE_KEYS[notice.type]) }
   }
+}
+
+export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
+  return t(GAP_KEYS[reason], { seconds: Math.max(1, Math.round((toMs - fromMs) / 1000)) })
 }
 
 export const CaptionMessageIcon: FC<{ icon: LucideIcon }> = ({ icon: Icon }) => (
