@@ -396,6 +396,18 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         }
       })
     }, [props])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface: once per target, not again when another composer closes.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
 
     mocks.surfaceProps = props
     const inputAdapter = {
@@ -1097,7 +1109,10 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
   })
 
-  it('shows a failed dictation above the input and retries into the same composer', async () => {
+  it.each([
+    ['', false],
+    [' after editing a message was cancelled', true]
+  ])('shows a failed dictation above the input and retries into the same composer%s', async (_, afterEditing) => {
     mocks.optionalQuickPanel = { isVisible: false, symbol: '', updateList: vi.fn() }
     const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
       phase: 'failed',
@@ -1105,22 +1120,36 @@ describe('AgentComposer', () => {
       elapsedMs: 0,
       recoveryAvailable: false
     })
-    const markCurrent = vi.spyOn(voiceTargetManager, 'markCurrent').mockReturnValue(true)
     const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
       result: Promise.resolve(),
       stop: async () => {},
       cancel: async () => {}
     })
-    onTestFinished(() => [snapshot, markCurrent, start].forEach((spy) => spy.mockRestore()))
-    render(
+    onTestFinished(() => [snapshot, start].forEach((spy) => spy.mockRestore()))
+    const composer = (launchOptions?: ComponentProps<typeof AgentComposer>['launchOptions']) => (
       <AgentComposer
         agentId="agent-1"
         sessionId="session-1"
         sendMessage={mocks.sendMessage}
         stop={mocks.stop}
         isStreaming={false}
+        launchOptions={launchOptions}
       />
     )
+    // The session composer stays mounted under the one that edits a message.
+    const view = render(<>{composer()}</>)
+    if (afterEditing) {
+      view.rerender(
+        <>
+          {composer()}
+          {composer({
+            initialDraft: { text: 'Earlier message', tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          })}
+        </>
+      )
+      view.rerender(<>{composer()}</>)
+    }
 
     const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
     const notice = within(container).getByRole('status')
@@ -1128,8 +1157,8 @@ describe('AgentComposer', () => {
 
     await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
 
-    expect(markCurrent).toHaveBeenCalledWith(mocks.surfaceProps?.voiceTarget?.targetId)
     expect(start).toHaveBeenCalledOnce()
+    expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'session-1' })
   })
 
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {

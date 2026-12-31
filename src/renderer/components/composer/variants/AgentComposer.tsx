@@ -2767,7 +2767,10 @@ const AgentComposerInner = ({
         : undefined,
     [belowControls, slotRenderBelowControls]
   )
-  const voiceTargetId = `composer:session:${sessionId}`
+  // The session composer stays mounted while another one edits a message, so each needs its own target.
+  const voiceTargetId = launchOptions?.editing
+    ? `composer:session:${sessionId}:edit:${launchOptions.editing.messageId}`
+    : `composer:session:${sessionId}`
 
   return (
     <ComposerToolDerivedStateProvider
