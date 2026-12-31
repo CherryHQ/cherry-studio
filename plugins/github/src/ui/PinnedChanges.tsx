@@ -16,8 +16,11 @@ export function PinnedChanges({ model }: { model: ReviewModel }) {
   const [pending, setPending] = useState(false)
   const start = Math.min(anchor?.line ?? 0, extent),
     end = Math.max(anchor?.line ?? 0, extent)
+  const files = model.files ?? []
+  const comparison =
+    model.baseRefOid && model.headRefOid ? { baseRefOid: model.baseRefOid, headRefOid: model.headRefOid, files } : null
   const selection = anchor && { file: anchor.file, side: anchor.side, start, end }
-  const size = selection ? quotePreview(model, model, selection)?.length : undefined
+  const size = selection && comparison ? quotePreview(model, comparison, selection)?.length : undefined
   const valid = size !== undefined && size <= previewLimit
   const quote = async () => {
     if (!selection || !valid) return
@@ -45,7 +48,7 @@ export function PinnedChanges({ model }: { model: ReviewModel }) {
           {t('inbox.code.quote')}
         </Button>
       </div>
-      {model.files.map(({ path, lines }, file) => (
+      {files.map(({ path, lines }, file) => (
         <details key={file} open className="mb-2 overflow-hidden rounded-lg border">
           <summary className="cursor-pointer break-all bg-muted px-2 py-1.5 font-mono text-xs">
             {path.trim() === path ? path : JSON.stringify(path)}

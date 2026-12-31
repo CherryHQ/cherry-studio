@@ -13,18 +13,40 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUI from '@cherrystudio/ui'
 
-import type { AccountPullRequestDetail, PrMergeMethod } from '../../server/rpcContract'
+import type {
+  AccountPullRequestChecks,
+  AccountPullRequestDetail,
+  AccountPullRequestFiles,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
+  PrMergeMethod
+} from '../../server/rpcContract'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
-import { reviewModel } from './reviewModel'
+import { makePrDetail, reviewModel, toPrChecks, toPrFiles, toPrOverview, toPrTimeline } from './reviewModel'
 
 const mockMerge = vi.fn()
 const mockNotify = vi.fn()
 const refresh = vi.fn(async () => {})
 const pageInvalidationListeners = new Set<() => void>()
 const mockRpcClient = {
-  inbox: { review: vi.fn(), comment: vi.fn(), merge: mockMerge, replyThread: vi.fn(), resolveThread: vi.fn() },
+  inbox: {
+    review: vi.fn(),
+    comment: vi.fn(),
+    merge: mockMerge,
+    replyThread: vi.fn(),
+    resolveThread: vi.fn(),
+    diff: vi.fn()
+  },
   list: { release: vi.fn(async () => null) },
-  pr: { artifacts: vi.fn(), artifactCredential: vi.fn(), checkLog: vi.fn() },
+  pr: {
+    overview: vi.fn(),
+    timeline: vi.fn(),
+    checks: vi.fn(),
+    files: vi.fn(),
+    artifacts: vi.fn(),
+    artifactCredential: vi.fn(),
+    checkLog: vi.fn()
+  },
   agent: { autofix: vi.fn(), address: vi.fn() }
 }
 vi.mock('../pageApi', () => ({
@@ -41,7 +63,8 @@ vi.mock('../pageApi', () => ({
 }))
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
-  const { Composer, ComposerFooter, ComposerInput, ComposerSubmit } = await importOriginal<typeof CherryUI>()
+  const { Avatar, AvatarFallback, AvatarImage, Composer, ComposerFooter, ComposerInput, ComposerSubmit } =
+    await importOriginal<typeof CherryUI>()
   const Button = ({
     children,
     type = 'button',
@@ -121,6 +144,9 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 
   return {
+    Avatar,
+    AvatarFallback,
+    AvatarImage,
     Badge,
     Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
     Skeleton: () => <div />,
@@ -534,5 +560,99 @@ describe('GitHubPrRightPanel', () => {
     expect(draft().value).toBe('local comment')
     expect(review().value).toBe('local review')
     expect(screen.queryByTestId('mock-dialog')).toBeNull()
+  })
+
+  it('renders instant seed header in shell mode, loads overview and timeline in parallel, and defers checks and diff until opened', async () => {
+    const overviewDef = Promise.withResolvers<AccountPullRequestOverview>()
+    const timelineDef = Promise.withResolvers<AccountPullRequestTimeline>()
+    const checksDef = Promise.withResolvers<AccountPullRequestChecks>()
+    const filesDef = Promise.withResolvers<AccountPullRequestFiles>()
+    const diffDef = Promise.withResolvers<{ diff: string; truncated: boolean; commitOid?: string }>()
+
+    mockRpcClient.pr.overview.mockReturnValueOnce(overviewDef.promise)
+    mockRpcClient.pr.timeline.mockReturnValueOnce(timelineDef.promise)
+    mockRpcClient.pr.checks.mockReturnValueOnce(checksDef.promise)
+    mockRpcClient.pr.files.mockReturnValueOnce(filesDef.promise)
+    mockRpcClient.inbox.diff.mockReturnValueOnce(diffDef.promise)
+
+    const shellModel = {
+      host: 'github.com',
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      number: 77,
+      seed: {
+        title: 'Seeded PR title',
+        state: 'OPEN' as const,
+        isDraft: false,
+        author: 'alice',
+        headRefName: 'feat/progressive',
+        baseRefName: 'main',
+        additions: 12,
+        deletions: 3,
+        changedFiles: 2
+      }
+    }
+
+    render(<GitHubPrRightPanel model={shellModel} loadData={refresh} loading={false} />)
+
+    // Hero header from seed is visible immediately before any slice resolves.
+    expect(screen.getByText('Seeded PR title')).toBeTruthy()
+    expect(screen.getByText('#77')).toBeTruthy()
+    expect(mockRpcClient.pr.overview).toHaveBeenCalledTimes(1)
+    expect(mockRpcClient.pr.timeline).toHaveBeenCalledTimes(1)
+    expect(mockRpcClient.pr.checks).not.toHaveBeenCalled()
+    expect(mockRpcClient.pr.files).not.toHaveBeenCalled()
+    expect(mockRpcClient.inbox.diff).not.toHaveBeenCalled()
+
+    const full = makePrDetail(77, {
+      host: 'github.com',
+      title: 'Authoritative PR title',
+      body: 'Body ready before timeline',
+      baseRefOid: 'b'.repeat(40),
+      headRefOid: 'a'.repeat(40),
+      comments: [
+        {
+          id: 'c1',
+          author: 'bob',
+          authorAvatarUrl: null,
+          body: 'Late timeline comment',
+          createdAt: '2026-12-03T00:00:00Z'
+        }
+      ]
+    })
+
+    // Overview resolves while timeline is still pending -> body renders immediately.
+    await act(async () => {
+      overviewDef.resolve(toPrOverview(full))
+    })
+    await waitFor(() => expect(screen.getByText('Body ready before timeline')).toBeTruthy())
+    expect(screen.queryByText('Late timeline comment')).toBeNull()
+
+    await act(async () => {
+      timelineDef.resolve(toPrTimeline(full))
+    })
+    await waitFor(() => expect(screen.getByText('Late timeline comment')).toBeTruthy())
+
+    // Opening checks tab lazily fetches pr.checks.
+    fireEvent.click(screen.getByText('pr.tabs.checks'))
+    expect(mockRpcClient.pr.checks).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      checksDef.resolve(toPrChecks(full))
+    })
+    await waitFor(() => expect(screen.getByText('ci')).toBeTruthy())
+
+    // Opening code tab lazily fetches inbox.diff + pr.files.
+    fireEvent.click(screen.getByText('inbox.tabs.code'))
+    expect(mockRpcClient.inbox.diff).toHaveBeenCalledTimes(1)
+    expect(mockRpcClient.pr.files).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      diffDef.resolve({
+        diff: 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-old\n+new',
+        truncated: false,
+        commitOid: 'a'.repeat(40)
+      })
+      filesDef.resolve(toPrFiles(full))
+    })
+    await waitFor(() => expect(screen.getByText('src/a.ts')).toBeTruthy())
   })
 })

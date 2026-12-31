@@ -11,7 +11,7 @@ import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from 
 import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import en from '../../locales/en-us.json'
 import zh from '../../locales/zh-cn.json'
-import { makePrDetail } from '../../ui/__tests__/reviewModel'
+import { makePrDetail, toPrOverview, toPrTimeline } from '../../ui/__tests__/reviewModel'
 import type { GitHubAdapter } from '../githubAdapter'
 import { readGitHub, type GitHubReader } from '../githubQueries'
 import { pageAgent } from '../pageAgent'
@@ -68,6 +68,7 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
   const file = { diff: '@@ -1 +1 @@', truncated: false, commitOid: detail.headRefOid }
   const getRepoPullRequestDetail = vi.fn(async (_owner: string, _repo: string, _number: number) => detail)
   const getRepoPullRequestDiff = vi.fn(async () => file)
+  const peekPullRequestSeed = vi.fn(() => undefined)
   const runStackedAction = vi.fn()
   const getAuthStatus = vi.fn(async (_signal: AbortSignal, _force?: boolean, _host?: string) => auth)
   const getPrArtifactCredential = vi.fn(async (_host?: string, _signal?: AbortSignal) => 'first-login')
@@ -77,7 +78,8 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
     getPrArtifactCredential,
     getWorkspaceStatus: workspace,
     getRepoPullRequestDetail,
-    getRepoPullRequestDiff
+    getRepoPullRequestDiff,
+    peekPullRequestSeed
   } as unknown as GitHubAdapter
   const bound = vi.fn(async (): Promise<GitHubItemTarget[]> => [])
   const surfaces = createReviewSurfaces(adapter, bound, { 'en-us': en, 'zh-cn': zh })
@@ -92,6 +94,7 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
     workspace,
     getRepoPullRequestDetail,
     getRepoPullRequestDiff,
+    peekPullRequestSeed,
     detail,
     file,
     pass: () => {
@@ -306,22 +309,26 @@ it('rejects an unknown page destination even for a valid review target', async (
   expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
 })
 
-it('reads only the selected pull request and rejects a different repository, head or unpinned diff', async () => {
-  const { surfaces, getRepoPullRequestDetail, getRepoPullRequestDiff, file, detail } = fixture()
-  const reader = { signal: new AbortController().signal, changed: vi.fn() }
-  const page = () => surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected }, signal, reader)
-  expect(await page()).toMatchObject({ number: 42, headRefOid: detail.headRefOid, files: [] })
-  expect(getRepoPullRequestDetail).toHaveBeenCalledWith('CherryHQ', 'studio', 42, signal, false, 'github.com', reader)
-  expect(getRepoPullRequestDiff).toHaveBeenCalledWith('CherryHQ', 'studio', 42, undefined, signal, false, {
-    baseRefOid: detail.baseRefOid,
-    headRefOid: detail.headRefOid,
-    pinnedHost: 'github.com'
+it('returns the detail shell immediately from readPage with cached seed and without fetching detail or diff', async () => {
+  const { surfaces, getRepoPullRequestDetail, getRepoPullRequestDiff, peekPullRequestSeed } = fixture()
+  peekPullRequestSeed.mockReturnValueOnce({
+    title: 'Use snapshots',
+    state: 'OPEN',
+    isDraft: false
   })
-  file.commitOid = 'b'.repeat(40)
-  await expect(page()).rejects.toThrow()
-  detail.repo = 'other'
-  await expect(page()).rejects.toThrow()
-  expect(getRepoPullRequestDiff).toHaveBeenCalledTimes(2)
+  const reader = { signal: new AbortController().signal, changed: vi.fn() }
+  const page = await surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected }, signal, reader)
+  expect(page).toMatchObject({
+    host: 'github.com',
+    owner: 'CherryHQ',
+    repo: 'studio',
+    number: 42,
+    seed: { title: 'Use snapshots', state: 'OPEN', isDraft: false }
+  })
+  expect(page).not.toHaveProperty('pullRequest')
+  expect(page).not.toHaveProperty('files')
+  expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
+  expect(getRepoPullRequestDiff).not.toHaveBeenCalled()
 })
 
 it('opens detail page for a non-default enterprise badge using the enterprise host and account', async () => {
@@ -334,7 +341,7 @@ it('opens detail page for a non-default enterprise badge using the enterprise ho
     getPrArtifactCredential,
     getRepoPullRequestDetail,
     getRepoPullRequestDiff,
-    detail
+    peekPullRequestSeed
   } = fixture()
   getAuthStatus.mockImplementation(async (_signal, _force, host) =>
     host === enterpriseHost ? { ...auth, host: enterpriseHost, username: 'alice-ent' } : auth
@@ -361,11 +368,6 @@ it('opens detail page for a non-default enterprise badge using the enterprise ho
       }
     }
   })
-  getRepoPullRequestDetail.mockResolvedValue({
-    ...detail,
-    host: enterpriseHost,
-    viewerLogin: 'alice-ent'
-  } as typeof detail)
 
   const reading = await surfaces.read(scope, signal, {
     signal,
@@ -391,37 +393,40 @@ it('opens detail page for a non-default enterprise badge using the enterprise ho
     signal,
     reader
   )
-  expect(getRepoPullRequestDetail).toHaveBeenCalledWith(
-    repo.owner,
-    repo.repo,
-    42,
-    signal,
-    false,
-    enterpriseHost,
-    reader
-  )
-  expect(getRepoPullRequestDiff).toHaveBeenCalledWith(repo.owner, repo.repo, 42, undefined, signal, false, {
-    baseRefOid: detail.baseRefOid,
-    headRefOid: detail.headRefOid,
-    pinnedHost: enterpriseHost
-  })
+  expect(peekPullRequestSeed).toHaveBeenCalledWith(repo.owner, repo.repo, 42, enterpriseHost)
+  expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
+  expect(getRepoPullRequestDiff).not.toHaveBeenCalled()
   expect(model).toMatchObject({
     host: enterpriseHost,
-    number: 42,
-    headRefOid: detail.headRefOid
+    owner: repo.owner,
+    repo: repo.repo,
+    number: 42
   })
 })
 
-it('refuses both a selection from another viewer and a different viewer in the detail response', async () => {
-  const { surfaces, auth, getRepoPullRequestDetail, getRepoPullRequestDiff, detail } = fixture()
+it('refuses both a selection from another viewer and a different viewer in the overview slice response', async () => {
+  const { adapter, surfaces, auth, getRepoPullRequestDetail } = fixture()
   const page = () => surfaces.readPage!({ route: 'detail', scope, locale: 'en-us', target: selected }, signal)
   auth.username = 'bob'
   await expect(page()).rejects.toThrow('Invalid page')
   expect(getRepoPullRequestDetail).not.toHaveBeenCalled()
+
   auth.username = 'alice'
-  Object.assign(detail, { viewerLogin: 'bob' })
-  await expect(page()).rejects.toThrow('Pull request changed')
-  expect(getRepoPullRequestDiff).not.toHaveBeenCalled()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const rpc = implement(githubRpcContract)
+  const router = {
+    pr: {
+      overview: rpc.pr.overview.handler(() => toPrOverview(makePrDetail(42, { ...repo, viewerLogin: 'bob' })))
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
+  const model = await pages.readPage(request, signal)
+  await expect(
+    pages.queryPage(request, model, { method: 'pr.overview', input: { ...repo, number: 42 } }, signal)
+  ).rejects.toThrow('GitHub detail changed')
+  server.dispose()
 })
 
 it('merges only the current account’s session bindings and keeps action references stable when the branch changes', async () => {
@@ -482,7 +487,7 @@ it('keeps a failed rollup visible when every fetched check on a saved PR passed'
     en['pr.checks.state.failure']
   )
   const page = await surfaces.readPage!({ route: 'detail', scope, target: selected, locale: 'en-us' }, signal)
-  expect(page).toMatchObject({ pullRequest: { checksSummary: { state: 'FAILURE', total: 1001, truncated: true } } })
+  expect(page).toMatchObject({ host: repo.host, owner: repo.owner, repo: repo.repo, number: 42 })
 })
 it('keeps the current review actionable when a saved PR disappears, but rejects a complete outage', async () => {
   const { surfaces, bound, getRepoPullRequestDetail } = fixture()
@@ -500,75 +505,138 @@ it('keeps the current review actionable when a saved PR disappears, but rejects 
   await expect(surfaces.read(scope, cancelled.signal)).rejects.toThrow('Session closed')
 })
 
-it('quotes only displayed lines on one side of the issued patch, including the original path on rename', async () => {
-  const { surfaces, file, detail } = fixture()
-  file.diff = [
-    'diff --git a/before.ts b/after.ts',
-    'similarity index 88%',
-    'rename from before.ts',
-    'rename to after.ts',
-    '--- a/before.ts',
-    '+++ b/after.ts',
-    '@@ -5,2 +8,2 @@',
-    '-old',
-    '+new',
-    ' end',
-    '@@ -80 +90 @@',
-    '-deleted',
-    '+inserted'
-  ].join('\n')
+function detailQuotePage(
+  diffState: { diff: string; truncated: boolean; commitOid?: string },
+  oids = { baseRefOid: 'b'.repeat(40), headRefOid: 'a'.repeat(40) }
+) {
+  const { adapter, surfaces } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const rpc = implement(githubRpcContract)
+  const router = {
+    pr: {
+      overview: rpc.pr.overview.handler(() => toPrOverview(makePrDetail(42, { ...repo, ...oids })))
+    },
+    inbox: {
+      diff: rpc.inbox.diff.handler(() => ({ ...diffState }))
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
   const request = { route: 'detail', scope, locale: 'en-us', target: selected }
-  const model = await surfaces.readPage!(request, signal)
-  detail.headRefOid = 'c'.repeat(40)
-  const quote = (side: string, start: number, end: number) =>
-    surfaces.preparePageAction!(request, model, { file: 0, side, start, end }, signal)
-  const id = 'github.com/CherryHQ/studio#42 ' + 'b'.repeat(40) + '...' + 'a'.repeat(40)
-  expect(await quote('left', 5, 6)).toEqual({ kind: 'quote', preview: id + ' "before.ts" LEFT L5–6\nold\nend' })
-  expect(await quote('right', 8, 9)).toEqual({ kind: 'quote', preview: id + ' "after.ts" RIGHT L8–9\nnew\nend' })
-  await expect(quote('right', 9, 90)).rejects.toThrow()
-  await expect(quote('left', 8, 8)).rejects.toThrow()
-  await expect(
-    surfaces.preparePageAction!(request, model, { file: 0, side: 'right', start: 8, end: 8, text: 'forged' }, signal)
-  ).rejects.toThrow()
+  return { pages, request, server, oids }
+}
+
+it('quotes only displayed lines on one side of the lazily loaded patch, supports optional comment, and rejects unverified or stale comparisons', async () => {
+  const file = {
+    diff: [
+      'diff --git a/before.ts b/after.ts',
+      'similarity index 88%',
+      'rename from before.ts',
+      'rename to after.ts',
+      '--- a/before.ts',
+      '+++ b/after.ts',
+      '@@ -5,2 +8,2 @@',
+      '-old',
+      '+new',
+      ' end',
+      '@@ -80 +90 @@',
+      '-deleted',
+      '+inserted'
+    ].join('\n'),
+    truncated: false,
+    commitOid: 'a'.repeat(40)
+  }
+  const { pages, request, server, oids } = detailQuotePage(file)
+  try {
+    const model = await pages.readPage(request, signal)
+    // Quoting before inbox.diff loads must fail.
+    await expect(
+      pages.preparePageAction(request, model, { file: 0, side: 'right', start: 8, end: 8 }, signal)
+    ).rejects.toThrow()
+
+    await pages.queryPage(request, model, { method: 'pr.overview', input: { ...repo, number: 42 } }, signal)
+    await pages.queryPage(request, model, { method: 'inbox.diff', input: { ...repo, number: 42, ...oids } }, signal)
+    const quote = (side: string, start: number, end: number, comment?: string) =>
+      pages.preparePageAction(
+        request,
+        model,
+        { file: 0, side, start, end, ...(comment !== undefined ? { comment } : {}) },
+        signal
+      )
+    const id = 'github.com/CherryHQ/studio#42 ' + 'b'.repeat(40) + '...' + 'a'.repeat(40)
+    expect(await quote('left', 5, 6)).toEqual({ kind: 'quote', preview: id + ' "before.ts" LEFT L5–6\nold\nend' })
+    expect(await quote('right', 8, 9)).toEqual({ kind: 'quote', preview: id + ' "after.ts" RIGHT L8–9\nnew\nend' })
+    expect(await quote('right', 8, 9, '  Please check this branch  ')).toEqual({
+      kind: 'quote',
+      preview: id + ' "after.ts" RIGHT L8–9\nnew\nend\n\nPlease check this branch'
+    })
+    await expect(quote('right', 9, 90)).rejects.toThrow()
+    await expect(quote('left', 8, 8)).rejects.toThrow()
+    await expect(
+      pages.preparePageAction(request, model, { file: 0, side: 'right', start: 8, end: 8, text: 'forged' }, signal)
+    ).rejects.toThrow()
+
+    // If a subsequent diff response reports a mismatched commitOid, clear stored comparison so quotes fail.
+    file.commitOid = 'c'.repeat(40)
+    await pages.queryPage(request, model, { method: 'inbox.diff', input: { ...repo, number: 42, ...oids } }, signal)
+    await expect(quote('right', 8, 8)).rejects.toThrow()
+  } finally {
+    server.dispose()
+  }
 })
 
 it('quotes complete lines from a truncated comparison but refuses its partial last line', async () => {
-  const { surfaces, file } = fixture()
-  file.truncated = true
-  file.diff = '--- a/file\n+++ b/file\n@@ -0,0 +1,2 @@\n+whole\n+frag'
-  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
-  const model = await surfaces.readPage!(request, signal)
-  const quote = (n: number) =>
-    surfaces.preparePageAction!(request, model, { file: 0, side: 'right', start: n, end: n }, signal)
-  expect((await quote(1)).preview).toContain('\nwhole')
-  await expect(quote(2)).rejects.toThrow()
-  expect(reviewFiles(file.diff + '\n', true).files[0].lines.at(-1)?.right).toBe(2)
-  expect(reviewFiles(file.diff).files[0].lines.at(-1)?.right).toBe(2)
+  const file = {
+    truncated: true,
+    diff: '--- a/file\n+++ b/file\n@@ -0,0 +1,2 @@\n+whole\n+frag',
+    commitOid: 'a'.repeat(40)
+  }
+  const { pages, request, server, oids } = detailQuotePage(file)
+  try {
+    const model = await pages.readPage(request, signal)
+    await pages.queryPage(request, model, { method: 'inbox.diff', input: { ...repo, number: 42, ...oids } }, signal)
+    const quote = (n: number) =>
+      pages.preparePageAction(request, model, { file: 0, side: 'right', start: n, end: n }, signal)
+    expect((await quote(1)).preview).toContain('\nwhole')
+    await expect(quote(2)).rejects.toThrow()
+    expect(reviewFiles(file.diff + '\n', true).files[0].lines.at(-1)?.right).toBe(2)
+    expect(reviewFiles(file.diff).files[0].lines.at(-1)?.right).toBe(2)
+  } finally {
+    server.dispose()
+  }
 })
 
 it('preserves whitespace in the old and new paths when attributing a quote', async () => {
-  const { surfaces, file } = fixture()
-  file.diff = [
-    'diff --git a/file b/file',
-    '--- a/file',
-    '+++ b/file',
-    '@@ -1 +1 @@',
-    '-a',
-    '+b',
-    'diff --git a/file  b/file  ',
-    '--- a/file \t',
-    '+++ b/file  \t',
-    '@@ -1 +1 @@',
-    '-x',
-    '+y'
-  ].join('\n')
-  const request = { route: 'detail', scope, locale: 'en-us', target: selected }
-  const model = await surfaces.readPage!(request, signal)
-  const quote = (file: number, side: string) =>
-    surfaces.preparePageAction!(request, model, { file, side, start: 1, end: 1 }, signal)
-  expect((await quote(0, 'left')).preview).toContain('"file" LEFT L1–1\na')
-  expect((await quote(1, 'left')).preview).toContain('"file " LEFT L1–1\nx')
-  expect((await quote(1, 'right')).preview).toContain('"file  " RIGHT L1–1\ny')
+  const file = {
+    truncated: false,
+    commitOid: 'a'.repeat(40),
+    diff: [
+      'diff --git a/file b/file',
+      '--- a/file',
+      '+++ b/file',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'diff --git a/file  b/file  ',
+      '--- a/file \t',
+      '+++ b/file  \t',
+      '@@ -1 +1 @@',
+      '-x',
+      '+y'
+    ].join('\n')
+  }
+  const { pages, request, server, oids } = detailQuotePage(file)
+  try {
+    const model = await pages.readPage(request, signal)
+    await pages.queryPage(request, model, { method: 'inbox.diff', input: { ...repo, number: 42, ...oids } }, signal)
+    const quote = (fileIndex: number, side: string) =>
+      pages.preparePageAction(request, model, { file: fileIndex, side, start: 1, end: 1 }, signal)
+    expect((await quote(0, 'left')).preview).toContain('"file" LEFT L1–1\na')
+    expect((await quote(1, 'left')).preview).toContain('"file " LEFT L1–1\nx')
+    expect((await quote(1, 'right')).preview).toContain('"file  " RIGHT L1–1\ny')
+  } finally {
+    server.dispose()
+  }
 })
 
 it('shows rename, mode and binary metadata without assigning line numbers to it', () => {
@@ -735,20 +803,33 @@ it('uses the manifest Worker ID as the summary contribution ID', async () => {
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 it('only loads avatars returned to this page and shares duplicate requests without forwarding credentials', async () => {
-  const { adapter, surfaces, detail } = fixture()
+  const { adapter, surfaces } = fixture()
   const server = pluginServerFixture()
   const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
-  const pages = githubPages(surfaces, {}, adapter, ctx)
-  const request = { route: 'detail', scope, target: selected, locale: 'en-us' }
   const avatar = 'https://avatars.githubusercontent.com/u/42?v=4'
   const unknown = 'https://avatars.githubusercontent.com/u/73'
   const other = 'https://avatars.githubusercontent.com.example.com/u/42'
   const untrusted = 'https://other.example.com/avatar.png'
-  Object.assign(detail, {
+  const prFixture = makePrDetail(42, {
+    ...repo,
     authorAvatarUrl: avatar,
-    reviews: [{ authorAvatarUrl: other }, { authorAvatarUrl: untrusted }]
+    reviews: [
+      { id: 'r1', author: 'bob', authorAvatarUrl: other, state: 'COMMENTED', body: '', submittedAt: '' },
+      { id: 'r2', author: 'carol', authorAvatarUrl: untrusted, state: 'COMMENTED', body: '', submittedAt: '' }
+    ]
   })
+  const rpc = implement(githubRpcContract)
+  const router = {
+    pr: {
+      overview: rpc.pr.overview.handler(() => toPrOverview(prFixture)),
+      timeline: rpc.pr.timeline.handler(() => toPrTimeline(prFixture))
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
+  const request = { route: 'detail', scope, target: selected, locale: 'en-us' }
   const model = await pages.readPage(request, signal)
+  await pages.queryPage(request, model, { method: 'pr.overview', input: { ...repo, number: 42 } }, signal)
+  await pages.queryPage(request, model, { method: 'pr.timeline', input: { ...repo, number: 42 } }, signal)
   const load = vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation(
@@ -770,10 +851,9 @@ it('only loads avatars returned to this page and shares duplicate requests witho
 })
 
 it('keeps enterprise avatars scoped to the selected host and isolates failed, oversized and non-image responses', async () => {
-  const { adapter, surfaces, detail, auth } = fixture()
+  const { adapter, surfaces, auth } = fixture()
   const server = pluginServerFixture()
   const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
-  const pages = githubPages(surfaces, {}, adapter, ctx)
   const host = 'git.example.org'
   const target = { ...selected, host, account: host + '::alice' }
   const request = { route: 'detail', scope, target, locale: 'en-us' }
@@ -788,8 +868,32 @@ it('keeps enterprise avatars scoped to the selected host and isolates failed, ov
     'http://git.example.org/avatars/u/48'
   ]
   auth.host = host
-  Object.assign(detail, { host, reviews: urls.map((authorAvatarUrl) => ({ authorAvatarUrl })) })
+  const prFixture = makePrDetail(42, {
+    ...repo,
+    host,
+    reviews: urls.map((authorAvatarUrl, i) => ({
+      id: 'r' + i,
+      author: 'u' + i,
+      authorAvatarUrl,
+      state: 'COMMENTED' as const,
+      body: '',
+      submittedAt: ''
+    }))
+  })
+  const rpc = implement(githubRpcContract)
+  const router = {
+    pr: {
+      timeline: rpc.pr.timeline.handler(() => toPrTimeline(prFixture))
+    }
+  }
+  const pages = githubPages(surfaces, router, adapter, ctx)
   const model = await pages.readPage(request, signal)
+  await pages.queryPage(
+    request,
+    model,
+    { method: 'pr.timeline', input: { host, owner: repo.owner, repo: repo.repo, number: 42 } },
+    signal
+  )
   const headers = { 'content-type': 'image/png' }
   const load = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
     if (String(url) === urls[1]) throw new Error('Offline')

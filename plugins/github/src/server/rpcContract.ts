@@ -338,6 +338,127 @@ export const PrCommitSummarySchema = z.object({
 })
 export type PrCommitSummary = z.infer<typeof PrCommitSummarySchema>
 
+export const PrChecksSummarySchema = z.object({
+  state: ChecksStateSchema,
+  total: z.number().int().nonnegative(),
+  passed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  truncated: z.boolean().optional()
+})
+export type PrChecksSummary = z.infer<typeof PrChecksSummarySchema>
+
+export const PrDetailSeedSchema = z.object({
+  title: z.string(),
+  state: PullRequestStateSchema,
+  isDraft: z.boolean(),
+  isInMergeQueue: z.boolean().optional(),
+  url: z.string().optional(),
+  headRefName: z.string().optional(),
+  baseRefName: z.string().optional(),
+  author: z.string().optional(),
+  authorAvatarUrl: z.string().nullable().optional(),
+  updatedAt: z.string().optional(),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+  changedFiles: z.number().int().nonnegative().optional(),
+  mergeable: z.string().optional(),
+  mergeStateStatus: z.string().optional(),
+  reviewDecision: ReviewDecisionSchema.optional(),
+  labels: z.array(PrLabelSchema).optional(),
+  checksSummary: PrChecksSummarySchema.optional()
+})
+export type PrDetailSeed = z.infer<typeof PrDetailSeedSchema>
+
+export const AccountPullRequestOverviewSchema = z.object({
+  host: z.string().optional(),
+  owner: z.string(),
+  repo: z.string(),
+  nameWithOwner: z.string(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string(),
+  state: PullRequestStateSchema,
+  isDraft: z.boolean(),
+  isInMergeQueue: z.boolean().optional(),
+  url: z.string(),
+  headRefName: z.string(),
+  baseRefName: z.string(),
+  author: z.string(),
+  authorAvatarUrl: z.string().nullable(),
+  updatedAt: z.string(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  changedFiles: z.number().int().nonnegative(),
+  mergeable: z.string(),
+  mergeStateStatus: z.string(),
+  reviewDecision: ReviewDecisionSchema,
+  labels: z.array(PrLabelSchema),
+  reviewers: z.array(PrReviewerSchema),
+  requestedReviewers: z.array(PrReviewerSchema).default([]),
+  checksSummary: PrChecksSummarySchema.optional(),
+  commentsCount: z.number().int().nonnegative().default(0),
+  reviewsCount: z.number().int().nonnegative().default(0),
+  reviewThreadsCount: z.number().int().nonnegative().default(0),
+  unresolvedReviewThreadsCount: z.number().int().nonnegative().default(0),
+  commitsCount: z.number().int().nonnegative().default(0),
+  id: z.string().default(''),
+  baseRefOid: z.string().default(''),
+  headRefOid: z.string().default(''),
+  headRefExists: z.boolean().default(true),
+  isCrossRepository: z.boolean().default(false),
+  viewerLogin: z.string().nullable().default(null),
+  viewerCanWrite: z.boolean().default(false),
+  viewerIsAdmin: z.boolean().optional(),
+  viewerCanUpdate: z.boolean().default(false),
+  viewerCanUpdateBranch: z.boolean().default(false),
+  viewerCanEnableAutoMerge: z.boolean().default(false),
+  viewerCanDisableAutoMerge: z.boolean().default(false),
+  autoMerge: z
+    .object({
+      method: PrMergeMethodSchema.nullable(),
+      enabledBy: z.string().nullable()
+    })
+    .nullable()
+    .default(null),
+  allowedMergeMethods: z.array(PrMergeMethodSchema).default(['merge', 'squash', 'rebase'])
+})
+export type AccountPullRequestOverview = z.infer<typeof AccountPullRequestOverviewSchema>
+
+export const AccountPullRequestTimelineSchema = z.object({
+  host: z.string().optional(),
+  owner: z.string(),
+  repo: z.string(),
+  number: z.number().int().positive(),
+  viewerLogin: z.string().nullable().optional(),
+  commits: z.array(PrCommitSummarySchema),
+  reviews: z.array(PullRequestReviewSchema),
+  comments: z.array(PullRequestCommentSchema),
+  reviewThreads: z.array(PullRequestReviewThreadSchema)
+})
+export type AccountPullRequestTimeline = z.infer<typeof AccountPullRequestTimelineSchema>
+
+export const AccountPullRequestChecksSchema = z.object({
+  host: z.string().optional(),
+  owner: z.string(),
+  repo: z.string(),
+  number: z.number().int().positive(),
+  checks: z.array(PullRequestCheckSchema),
+  checksSummary: PrChecksSummarySchema.optional()
+})
+export type AccountPullRequestChecks = z.infer<typeof AccountPullRequestChecksSchema>
+
+export const AccountPullRequestFilesSchema = z.object({
+  host: z.string().optional(),
+  owner: z.string(),
+  repo: z.string(),
+  number: z.number().int().positive(),
+  baseRefOid: z.string(),
+  headRefOid: z.string(),
+  files: z.array(PrChangedFileSchema)
+})
+export type AccountPullRequestFiles = z.infer<typeof AccountPullRequestFilesSchema>
+
 export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   owner: z.string(),
   repo: z.string(),
@@ -347,16 +468,7 @@ export const AccountPullRequestDetailSchema = PullRequestDetailSchema.extend({
   labels: z.array(PrLabelSchema),
   reviewers: z.array(PrReviewerSchema),
   requestedReviewers: z.array(PrReviewerSchema).default([]),
-  checksSummary: z
-    .object({
-      state: ChecksStateSchema,
-      total: z.number().int().nonnegative(),
-      passed: z.number().int().nonnegative(),
-      failed: z.number().int().nonnegative(),
-      pending: z.number().int().nonnegative(),
-      truncated: z.boolean().optional()
-    })
-    .optional(),
+  checksSummary: PrChecksSummarySchema.optional(),
   files: z.array(PrChangedFileSchema),
   commits: z.array(PrCommitSummarySchema).default([]),
   id: z.string().default(''),
@@ -481,6 +593,21 @@ export const AccountIssueDetailSchema = z.object({
 })
 export type AccountIssueDetail = z.infer<typeof AccountIssueDetailSchema>
 
+export const AccountIssueOverviewSchema = AccountIssueDetailSchema.extend({
+  commentsCount: z.number().int().nonnegative(),
+  commentsHasNextPage: z.boolean(),
+  commentsEndCursor: z.string().nullable()
+})
+export type AccountIssueOverview = z.infer<typeof AccountIssueOverviewSchema>
+
+export const AccountIssueCommentsPageSchema = z.object({
+  comments: z.array(IssueCommentSchema),
+  totalCount: z.number().int().nonnegative(),
+  hasNextPage: z.boolean(),
+  endCursor: z.string().nullable()
+})
+export type AccountIssueCommentsPage = z.infer<typeof AccountIssueCommentsPageSchema>
+
 export const AccountRepoItemSchema = z.object({
   owner: z.string(),
   repo: z.string(),
@@ -554,6 +681,10 @@ export const githubRpcContract = {
         })
       )
       .output(PullRequestDetailSchema.nullable()),
+    overview: oc.input(inboxDetailInput).output(AccountPullRequestOverviewSchema.nullable()),
+    timeline: oc.input(inboxDetailInput).output(AccountPullRequestTimelineSchema.nullable()),
+    checks: oc.input(inboxDetailInput).output(AccountPullRequestChecksSchema.nullable()),
+    files: oc.input(inboxDetailInput).output(AccountPullRequestFilesSchema.nullable()),
     artifactCredential: oc.input(z.object({ host: z.string().min(1) })).output(z.string()),
     artifacts: oc.input(PrArtifactsInputSchema).output(PrArtifactsResultSchema),
     checkLog: oc
@@ -684,6 +815,7 @@ export const githubRpcContract = {
     diff: oc
       .input(
         z.strictObject({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -978,6 +1110,26 @@ export const githubRpcContract = {
         })
       )
       .output(AccountIssueDetailSchema.nullable()),
+    overview: oc
+      .input(
+        z.strictObject({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive()
+        })
+      )
+      .output(AccountIssueOverviewSchema.nullable()),
+    comments: oc
+      .input(
+        z.strictObject({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          number: z.number().int().positive(),
+          after: z.string().min(1).optional(),
+          limit: z.number().int().min(1).max(100).optional()
+        })
+      )
+      .output(AccountIssueCommentsPageSchema),
     comment: oc
       .input(
         z.object({

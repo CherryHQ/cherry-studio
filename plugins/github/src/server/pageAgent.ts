@@ -9,12 +9,19 @@ import type { GitHubAdapter } from './githubAdapter'
 import type { GitHubCall } from './pageContract'
 import type { AccountPullRequestDetail } from './rpcContract'
 
-type Queries = Extract<GitHubCall, { method: 'agent.session' | 'agent.list' | 'agent.workspaces' }>
+type Queries = Extract<GitHubCall, { method: 'agent.sessions' | 'agent.session' | 'agent.list' | 'agent.workspaces' }>
 type Commands = Exclude<Extract<GitHubCall, { method: `agent.${string}` }>, Queries>
-const sessionPrefix = (account: string, pr: AccountPullRequestDetail) =>
+type AgentPrTarget = { owner: string; repo: string; number: number }
+export interface AgentPrContext extends AgentPrTarget {
+  title?: string
+  headRefName?: string
+  headRefOid?: string
+  reviewThreads: AccountPullRequestDetail['reviewThreads']
+  checks: AccountPullRequestDetail['checks']
+}
+const sessionPrefix = (account: string, pr: AgentPrTarget) =>
   'pr.session.' + JSON.stringify([account, pr.owner, pr.repo, pr.number]) + '.'
-const keyFor = (account: string, pr: AccountPullRequestDetail) =>
-  account + '\0' + pr.owner + '/' + pr.repo + '#' + pr.number
+const keyFor = (account: string, pr: AgentPrTarget) => account + '\0' + pr.owner + '/' + pr.repo + '#' + pr.number
 
 export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
   async function readSession(key: string, id: string) {
@@ -26,7 +33,7 @@ export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
     }
     return null
   }
-  async function sessions(account: string, pr: AccountPullRequestDetail) {
+  async function sessions(account: string, pr: AgentPrTarget) {
     const prefix = sessionPrefix(account, pr)
     const links = await ctx.storage.kv.list(prefix)
     const ids = [...links]
@@ -39,12 +46,13 @@ export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
       return check.status === 'rejected' || check.value !== null
     })
   }
-  async function linked(account: string, pr: AccountPullRequestDetail, id: string) {
+  async function linked(account: string, pr: AgentPrTarget, id: string) {
     const key = sessionPrefix(account, pr) + id
     if ((await ctx.storage.kv.get(key))?.value !== id) throw new Error('Unlinked session')
     return readSession(key, id)
   }
-  async function query(account: string, pr: AccountPullRequestDetail, { method, input }: Queries) {
+  async function query(account: string, pr: AgentPrTarget, { method, input }: Queries) {
+    if (method === 'agent.sessions') return sessions(account, pr)
     if (method === 'agent.list') return ctx.api.agent.list()
     if (method === 'agent.workspaces') return ctx.api.workspace.list()
     if (method === 'agent.session') return linked(account, pr, input.id)
@@ -53,13 +61,15 @@ export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
   async function prepare(
     account: string,
     host: string,
-    pr: AccountPullRequestDetail,
+    pr: AgentPrContext,
     { method, input }: Commands,
     labels: Record<string, string>,
     sessionId: string | undefined,
     signal: AbortSignal
   ): Promise<SurfacePageAction> {
-    const { owner, repo, number, title, headRefName, headRefOid } = pr
+    const { owner, repo, number, headRefOid } = pr
+    const title = pr.title ?? '#' + number
+    const headRefName = pr.headRefName ?? ''
     const issue = host + '/' + owner + '/' + repo + '#' + number
     const key = keyFor(account, pr)
     const conversation = (id: string): PageWindowAction => ({
@@ -124,7 +134,7 @@ export function pageAgent(ctx: ServerPluginContext, adapter: GitHubAdapter) {
       const [agents, workspaces] = await Promise.all([ctx.api.agent.list(), ctx.api.workspace.list()])
       const agent = agents.find((agent) => agent.id === agentId)
       const workspace = workspaces.find((workspace) => workspace.id === workspaceId)
-      if (!workspace || !agent || (worktree && (!expected || expected !== headRefOid)))
+      if (!workspace || !agent || (worktree && (!headRefName || !expected || expected !== headRefOid)))
         throw new Error('Wrong Agent target')
       const branch = buildPrWorktreeBranchName(number, headRefName)
       const preview = [

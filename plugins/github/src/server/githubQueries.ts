@@ -15,7 +15,13 @@ const capacity = {
   inbox: inboxPageLimit,
   issues: 20,
   pr: 50,
+  prOverview: 50,
+  prTimeline: 50,
+  prChecks: 50,
+  prFiles: 30,
   issue: 50,
+  issueOverview: 50,
+  issueComments: 50,
   summary: 50,
   files: 30,
   reports: 10,
@@ -67,11 +73,20 @@ export function affectsItem(resource: Resource, result: unknown, kind: 'pr' | 'i
     )
   }
   if (host !== resource.host || (name && repository && name !== repository)) return false
-  if (kind === 'issue') return projection === 'issues' || (projection === 'issue' && number === target.number)
+  if (kind === 'issue')
+    return (
+      projection === 'issues' ||
+      ((projection === 'issue' || projection === 'issueOverview' || projection === 'issueComments') &&
+        number === target.number)
+    )
   if (projection === 'inbox') return true
   if (target.number && number !== target.number) return false
   return (
     projection === 'pr' ||
+    projection === 'prOverview' ||
+    projection === 'prTimeline' ||
+    projection === 'prChecks' ||
+    projection === 'prFiles' ||
     projection === 'summary' ||
     projection === 'node' ||
     (projection === 'files' && resource.revision === 'all')

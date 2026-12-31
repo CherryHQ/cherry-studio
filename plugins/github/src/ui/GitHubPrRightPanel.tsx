@@ -33,6 +33,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   Separator,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
@@ -40,9 +41,17 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
-import { summarizeChecks } from '../review'
+import { reviewFiles, reviewRowLimit, summarizeChecks } from '../review'
 import type { ReviewModel } from '../server/pageContract'
-import type { PrMergeMethod, PullRequestCheck, PullRequestReviewThread } from '../server/rpcContract'
+import type {
+  AccountPullRequestChecks,
+  AccountPullRequestFiles,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
+  PrMergeMethod,
+  PullRequestCheck,
+  PullRequestReviewThread
+} from '../server/rpcContract'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
 import { CheckStateIcon, PrStateBadge } from './githubVisuals'
@@ -51,6 +60,7 @@ import { usePageInvalidation, useGitHubClient, usePluginTranslation, useWindow }
 import { PinnedChanges } from './PinnedChanges'
 import { canBypassMergeRequirements, resolveMergeBlock, CHECK_STATE_LABEL_KEYS } from './prReviewLogic'
 import { PrTab } from './PrTab'
+import { composePrDetail } from './reviewView'
 
 const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
   squash: 'pr.merge.squash',
@@ -159,9 +169,12 @@ export function GitHubPrRightPanel({
   loading: boolean
   loadData: () => Promise<void>
 }) {
-  const { host, owner, repo, pullRequest: detail } = model
-  const verifiedRepoTarget = { host, owner, repo }
+  const { host, owner, repo, number, seed } = model
+  const hasPreloadedDetail = Boolean(model.pullRequest)
+  const verifiedRepoTarget = useMemo(() => ({ host, owner, repo }), [host, owner, repo])
   const { t } = usePluginTranslation()
+  const tRef = useRef(t)
+  tRef.current = t
   const client = useGitHubClient()
   const windowApi = useWindow()
   const notify = useCallback(
@@ -174,6 +187,8 @@ export function GitHubPrRightPanel({
     },
     [windowApi]
   )
+  const notifyRef = useRef(notify)
+  notifyRef.current = notify
   const openExternalUrl = useCallback(
     (url: string) => {
       void windowApi?.openExternalUrl(url).catch(() => {})
@@ -181,6 +196,21 @@ export function GitHubPrRightPanel({
     [windowApi]
   )
   const [tab, setTab] = useState<'overview' | 'checks' | 'reviews' | 'files' | 'artifacts'>('overview')
+  const [overviewSlice, setOverviewSlice] = useState<AccountPullRequestOverview | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(!hasPreloadedDetail)
+  const [overviewError, setOverviewError] = useState<string | null>(null)
+  const [timelineSlice, setTimelineSlice] = useState<AccountPullRequestTimeline | null>(null)
+  const [timelineLoading, setTimelineLoading] = useState(!hasPreloadedDetail)
+  const [timelineError, setTimelineError] = useState<string | null>(null)
+  const [checksSlice, setChecksSlice] = useState<AccountPullRequestChecks | null>(null)
+  const [checksLoading, setChecksLoading] = useState(false)
+  const [checksLoaded, setChecksLoaded] = useState(hasPreloadedDetail)
+  const [filesSlice, setFilesSlice] = useState<AccountPullRequestFiles | null>(null)
+  const [diffModel, setDiffModel] = useState<ReviewModel | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [diffRevisionLoaded, setDiffRevisionLoaded] = useState<string | null>(null)
+  const sliceSeqRef = useRef({ overview: 0, timeline: 0, checks: 0, diff: 0 })
+
   const [draftsByPrKey, setDraftsByPrKey] = useState<Record<string, PrRightPanelDraft>>({})
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [deleteBranchOnMerge, setDeleteBranchOnMerge] = useState(true)
@@ -191,11 +221,176 @@ export function GitHubPrRightPanel({
   } | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
+  const loadOverviewSlice = useCallback(async () => {
+    if (hasPreloadedDetail) return
+    const seq = ++sliceSeqRef.current.overview
+    setOverviewLoading(true)
+    setOverviewError(null)
+    try {
+      const next = await client.pr.overview({ host, owner, repo, number })
+      if (sliceSeqRef.current.overview !== seq) return
+      if (!next) throw new Error(tRef.current('inbox.detail_unavailable'))
+      setOverviewSlice(next)
+    } catch (err) {
+      if (sliceSeqRef.current.overview !== seq) return
+      setOverviewError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (sliceSeqRef.current.overview === seq) setOverviewLoading(false)
+    }
+  }, [client, hasPreloadedDetail, host, number, owner, repo])
+
+  const loadTimelineSlice = useCallback(async () => {
+    if (hasPreloadedDetail) return
+    const seq = ++sliceSeqRef.current.timeline
+    setTimelineLoading(true)
+    setTimelineError(null)
+    try {
+      const next = await client.pr.timeline({ host, owner, repo, number })
+      if (sliceSeqRef.current.timeline !== seq) return
+      setTimelineSlice(next)
+    } catch (err) {
+      if (sliceSeqRef.current.timeline !== seq) return
+      setTimelineError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (sliceSeqRef.current.timeline === seq) setTimelineLoading(false)
+    }
+  }, [client, hasPreloadedDetail, host, number, owner, repo])
+
+  const loadChecksSlice = useCallback(async () => {
+    if (hasPreloadedDetail) return
+    const seq = ++sliceSeqRef.current.checks
+    setChecksLoading(true)
+    try {
+      const next = await client.pr.checks({ host, owner, repo, number })
+      if (sliceSeqRef.current.checks !== seq) return
+      setChecksSlice(next)
+      setChecksLoaded(true)
+    } catch (err) {
+      if (sliceSeqRef.current.checks !== seq) return
+      notifyRef.current({
+        level: 'error',
+        title: tRef.current('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      if (sliceSeqRef.current.checks === seq) setChecksLoading(false)
+    }
+  }, [client, hasPreloadedDetail, host, number, owner, repo])
+
+  const loadDiffAndFilesSlice = useCallback(
+    async (baseRefOid: string, headRefOid: string) => {
+      if (hasPreloadedDetail) return
+      const seq = ++sliceSeqRef.current.diff
+      const rev = `${baseRefOid}...${headRefOid}`
+      setDiffLoading(true)
+      try {
+        const [diffRes, filesRes] = await Promise.all([
+          client.inbox.diff({ host, owner, repo, number, baseRefOid, headRefOid }),
+          client.pr.files({ host, owner, repo, number })
+        ])
+        if (sliceSeqRef.current.diff !== seq) return
+        const { files, clipped } = reviewFiles(diffRes.diff, diffRes.truncated)
+        setFilesSlice(filesRes)
+        setDiffModel({
+          ...model,
+          baseRefOid,
+          headRefOid,
+          files,
+          truncated: diffRes.truncated,
+          rowLimit: clipped ? reviewRowLimit : undefined
+        })
+        setDiffRevisionLoaded(rev)
+      } catch (err) {
+        if (sliceSeqRef.current.diff !== seq) return
+        notifyRef.current({
+          level: 'error',
+          title: tRef.current('toast.action_failed'),
+          description: err instanceof Error ? err.message : String(err)
+        })
+      } finally {
+        if (sliceSeqRef.current.diff === seq) setDiffLoading(false)
+      }
+    },
+    [client, hasPreloadedDetail, host, model, number, owner, repo]
+  )
+
+  useEffect(() => {
+    if (hasPreloadedDetail) return
+    const seqs = sliceSeqRef.current
+    setOverviewSlice(null)
+    setTimelineSlice(null)
+    setChecksSlice(null)
+    setChecksLoaded(false)
+    setFilesSlice(null)
+    setDiffModel(null)
+    setDiffRevisionLoaded(null)
+    void loadOverviewSlice()
+    void loadTimelineSlice()
+    return () => {
+      seqs.overview += 1
+      seqs.timeline += 1
+      seqs.checks += 1
+      seqs.diff += 1
+      for (const part of ['overview', 'timeline', 'checks', 'files'] as const) {
+        void client.list.release({ owner, repo, number, part }).catch(() => {})
+      }
+    }
+  }, [client, hasPreloadedDetail, host, loadOverviewSlice, loadTimelineSlice, number, owner, repo])
+
+  useEffect(() => {
+    if (hasPreloadedDetail) return
+    if (tab === 'checks' && !checksLoaded && !checksLoading) {
+      void loadChecksSlice()
+    }
+  }, [checksLoaded, checksLoading, hasPreloadedDetail, loadChecksSlice, tab])
+
+  const detail = useMemo(() => {
+    if (model.pullRequest) return model.pullRequest
+    if (!overviewSlice) return null
+    return composePrDetail(overviewSlice, timelineSlice, checksSlice, filesSlice)
+  }, [checksSlice, filesSlice, model.pullRequest, overviewSlice, timelineSlice])
+
+  useEffect(() => {
+    if (hasPreloadedDetail || tab !== 'files') return
+    const baseRefOid = overviewSlice?.baseRefOid
+    const headRefOid = overviewSlice?.headRefOid
+    if (!baseRefOid || !headRefOid) return
+    const rev = `${baseRefOid}...${headRefOid}`
+    if (diffRevisionLoaded === rev || diffLoading) return
+    void loadDiffAndFilesSlice(baseRefOid, headRefOid)
+  }, [diffLoading, diffRevisionLoaded, hasPreloadedDetail, loadDiffAndFilesSlice, overviewSlice, tab])
+
+  const refreshActiveData = useCallback(async () => {
+    if (hasPreloadedDetail) {
+      await loadData()
+      return
+    }
+    const tasks: Promise<unknown>[] = [loadOverviewSlice(), loadTimelineSlice()]
+    if (tab === 'checks' || checksLoaded) tasks.push(loadChecksSlice())
+    if ((tab === 'files' || diffRevisionLoaded) && overviewSlice?.baseRefOid && overviewSlice?.headRefOid) {
+      tasks.push(loadDiffAndFilesSlice(overviewSlice.baseRefOid, overviewSlice.headRefOid))
+    }
+    await Promise.all(tasks)
+  }, [
+    checksLoaded,
+    diffRevisionLoaded,
+    hasPreloadedDetail,
+    loadChecksSlice,
+    loadData,
+    loadDiffAndFilesSlice,
+    loadOverviewSlice,
+    loadTimelineSlice,
+    overviewSlice?.baseRefOid,
+    overviewSlice?.headRefOid,
+    tab
+  ])
+
   const onRefreshClick = usePageInvalidation(() => {
-    if (!submitting) void loadData()
+    if (!submitting) void refreshActiveData()
   })
 
-  const canWritePr = !loading && !submitting
+  const refreshing = loading || overviewLoading
+  const canWritePr = !loading && !overviewLoading && !submitting && Boolean(detail)
 
   // Checks log expansion state
   const [expandedLogs, setExpandedLogs] = useState<
@@ -205,7 +400,7 @@ export function GitHubPrRightPanel({
   // Reviews filter
   const [showResolvedThreads, setShowResolvedThreads] = useState(false)
 
-  const activePrDraftKey = JSON.stringify([host, owner, repo, detail.number, detail.viewerLogin])
+  const activePrDraftKey = JSON.stringify([host, owner, repo, number, detail?.viewerLogin ?? ''])
   const activeDraft = draftsByPrKey[activePrDraftKey] ?? EMPTY_PR_DRAFT
   const newComment = activeDraft.comment
   const reviewBody = activeDraft.reviewBody
@@ -244,7 +439,7 @@ export function GitHubPrRightPanel({
       await client.inbox.review({
         ...verifiedRepoTarget,
         number: detail.number,
-        commitId: model.headRefOid,
+        commitId: detail.headRefOid || model.headRefOid,
         event,
         body: submittedBody
       })
@@ -258,7 +453,7 @@ export function GitHubPrRightPanel({
         })
       }
       setReviewPopoverOpen(false)
-      await loadData()
+      await refreshActiveData()
     } catch (err) {
       notify({
         level: 'error',
@@ -286,7 +481,7 @@ export function GitHubPrRightPanel({
         })
       }
       notify({ level: 'success', title: t('toast.comment_posted') })
-      await loadData()
+      await refreshActiveData()
     } catch (err) {
       notify({
         level: 'error',
@@ -328,7 +523,7 @@ export function GitHubPrRightPanel({
       } else {
         notify({ level: 'success', title: t('toast.pr_merged', { number: detail.number }) })
       }
-      await loadData()
+      await refreshActiveData()
     } catch (err) {
       notify({
         level: 'error',
@@ -405,7 +600,7 @@ export function GitHubPrRightPanel({
           }
         })
       }
-      await loadData()
+      await refreshActiveData()
     } catch (err) {
       notify({
         level: 'error',
@@ -427,7 +622,7 @@ export function GitHubPrRightPanel({
         resolved: !thread.isResolved
       })
 
-      await loadData()
+      await refreshActiveData()
     } catch (err) {
       notify({
         level: 'error',
@@ -453,22 +648,36 @@ export function GitHubPrRightPanel({
   const mergeBlockReason = mergeBlock ? t(mergeBlock.reasonKey) : null
   const mergeBypassAvailable = useMemo(() => (detail ? canBypassMergeRequirements(detail) : false), [detail])
 
-  const supportsArtifacts = detail.host === 'github.com'
-  const unresolvedCount = detail.reviewThreads.filter((thread) => !thread.isResolved).length
+  const headerTitle = detail?.title ?? seed?.title ?? `${owner}/${repo} #${number}`
+  const headerAuthor = detail?.author ?? seed?.author
+  const headerUrl = detail?.url ?? seed?.url ?? `https://${host}/${owner}/${repo}/pull/${number}`
+  const headerHeadRef = detail?.headRefName ?? seed?.headRefName
+  const headerBaseRef = detail?.baseRefName ?? seed?.baseRefName
+  const headerAdditions = detail?.additions ?? seed?.additions
+  const headerDeletions = detail?.deletions ?? seed?.deletions
+  const headerChangedFiles = detail?.changedFiles ?? seed?.changedFiles
+  const headerStatus = detail ?? seed
+  const supportsArtifacts = (detail?.host ?? host) === 'github.com'
+  const unresolvedCount = detail
+    ? timelineSlice || hasPreloadedDetail
+      ? detail.reviewThreads.filter((thread) => !thread.isResolved).length
+      : (overviewSlice?.unresolvedReviewThreadsCount ?? 0)
+    : 0
   const {
     failed: failedCheckCount,
     total: totalChecks,
     overallState
-  } = summarizeChecks(detail.checks, detail.checksSummary)
+  } = summarizeChecks(detail?.checks ?? [], detail?.checksSummary ?? seed?.checksSummary)
+  const pinnedModel = hasPreloadedDetail ? model : diffModel
 
   return (
     <div data-testid="github-pr-panel" className="flex h-full flex-col overflow-hidden">
       {/* PR Header */}
       <div className="space-y-2 border-b border-border-subtle px-4 py-3">
         <div className="flex items-center gap-1.5">
-          <PrStateBadge pr={detail} t={t} />
-          <span className="text-xs text-muted-foreground tabular-nums">#{detail.number}</span>
-          <span className="min-w-0 truncate text-xs text-muted-foreground">@{detail.author}</span>
+          {headerStatus ? <PrStateBadge pr={headerStatus} t={t} /> : <Skeleton className="h-5 w-14 rounded-full" />}
+          <span className="text-xs text-muted-foreground tabular-nums">#{number}</span>
+          {headerAuthor && <span className="min-w-0 truncate text-xs text-muted-foreground">@{headerAuthor}</span>}
           <div className="ms-auto flex shrink-0 items-center gap-0.5">
             <Tooltip content={t('common.refresh')}>
               <Button
@@ -477,9 +686,9 @@ export function GitHubPrRightPanel({
                 size="icon-sm"
                 aria-label={t('common.refresh')}
                 className="text-muted-foreground"
-                disabled={loading}
+                disabled={refreshing}
                 onClick={onRefreshClick}>
-                <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                <RefreshCw className={refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} />
               </Button>
             </Tooltip>
             <Tooltip content={t('pr.open_in_browser')} asChild>
@@ -489,34 +698,42 @@ export function GitHubPrRightPanel({
                 size="icon-sm"
                 aria-label={t('pr.open_in_browser')}
                 className="text-muted-foreground"
-                onClick={() => openExternalUrl(detail.url)}>
+                onClick={() => openExternalUrl(headerUrl)}>
                 <ExternalLink className="size-3.5" />
               </Button>
             </Tooltip>
           </div>
         </div>
 
-        <h2 title={detail.title} className="line-clamp-3 text-sm leading-snug font-semibold text-foreground">
-          {detail.title}
+        <h2 title={headerTitle} className="line-clamp-3 text-sm leading-snug font-semibold text-foreground">
+          {headerTitle}
         </h2>
 
         <div className="space-y-1.5 text-[11px] text-muted-foreground">
-          <div
-            title={`${detail.headRefName} → ${detail.baseRefName}`}
-            className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded bg-muted px-1.5 py-0.5 font-mono">
-            <span className="min-w-0 truncate text-foreground">{detail.headRefName}</span>
-            <span className="shrink-0">→</span>
-            <span className="min-w-0 shrink-[3] truncate">{detail.baseRefName}</span>
-          </div>
-          <div className="flex items-center gap-1.5 tabular-nums">
-            <span className="text-success">+{detail.additions}</span>
-            <span className="text-error">−{detail.deletions}</span>
-            <span>· {t('pr.changed_files', { count: detail.changedFiles })}</span>
-          </div>
+          {headerHeadRef && headerBaseRef ? (
+            <div
+              title={`${headerHeadRef} → ${headerBaseRef}`}
+              className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded bg-muted px-1.5 py-0.5 font-mono">
+              <span className="min-w-0 truncate text-foreground">{headerHeadRef}</span>
+              <span className="shrink-0">→</span>
+              <span className="min-w-0 shrink-[3] truncate">{headerBaseRef}</span>
+            </div>
+          ) : (
+            <Skeleton className="h-5 w-48 rounded" />
+          )}
+          {headerAdditions !== undefined && headerDeletions !== undefined && headerChangedFiles !== undefined ? (
+            <div className="flex items-center gap-1.5 tabular-nums">
+              <span className="text-success">+{headerAdditions}</span>
+              <span className="text-error">−{headerDeletions}</span>
+              <span>· {t('pr.changed_files', { count: headerChangedFiles })}</span>
+            </div>
+          ) : (
+            <Skeleton className="h-4 w-32 rounded" />
+          )}
         </div>
 
         {/* Review & Merge Toolbar */}
-        {detail.state === 'OPEN' && (
+        {detail?.state === 'OPEN' && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <Popover open={reviewPopoverOpen} onOpenChange={setReviewPopoverOpen}>
               <PopoverTrigger asChild>
@@ -654,10 +871,20 @@ export function GitHubPrRightPanel({
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
           <TabsContent value="files" className="min-w-0 p-3">
-            <PinnedChanges model={model} key={model.baseRefOid + model.headRefOid} />
+            {pinnedModel ? (
+              <PinnedChanges
+                model={pinnedModel}
+                key={(pinnedModel.baseRefOid ?? '') + (pinnedModel.headRefOid ?? '')}
+              />
+            ) : (
+              <div className="space-y-2" role="status" aria-label={t('common.loading')}>
+                <Skeleton className="h-8 w-full rounded-md" />
+                <Skeleton className="h-32 w-full rounded-md" />
+              </div>
+            )}
           </TabsContent>
           <TabsContent value="artifacts" forceMount className="data-[state=inactive]:hidden min-w-0 p-4">
-            {supportsArtifacts && (
+            {supportsArtifacts && detail && (
               <Activity mode={tab === 'artifacts' ? 'visible' : 'hidden'}>
                 <GitHubPrArtifactsTab key={detail.url} detail={detail} onOpenUrl={openExternalUrl} />
               </Activity>
@@ -666,201 +893,247 @@ export function GitHubPrRightPanel({
           <TabsContent
             value="overview"
             className="min-w-0 space-y-4 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
-            {detail.body.trim() ? (
+            {!detail ? (
+              overviewError ? (
+                <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                  <p className="text-muted-foreground">{overviewError}</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void loadOverviewSlice()}>
+                    {t('common.retry')}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-2.5" role="status" aria-label={t('common.loading')}>
+                  <Skeleton className="h-4 w-5/6 rounded" />
+                  <Skeleton className="h-4 w-full rounded" />
+                  <Skeleton className="h-4 w-2/3 rounded" />
+                </div>
+              )
+            ) : detail.body.trim() ? (
               <CollapsibleMarkdown key={detail.number} content={detail.body} onOpenUrl={openExternalUrl} t={t} />
             ) : (
               <p className="text-xs text-muted-foreground">{t('pr.overview.empty_body')}</p>
             )}
 
-            {detail.reviews.length > 0 && (
+            {timelineError ? (
+              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                <p className="text-muted-foreground">{timelineError}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void loadTimelineSlice()}>
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : timelineLoading && !timelineSlice && !hasPreloadedDetail ? (
               <div className="space-y-2">
-                <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.reviews_heading')}</h4>
-                <div className="space-y-1.5">
-                  {detail.reviews.map((review) => (
-                    <div
-                      key={review.id}
-                      className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
-                      <CommentHeader
-                        author={review.author}
-                        avatarUrl={review.authorAvatarUrl}
-                        isBot={review.isBot}
-                        createdAt={review.submittedAt ?? ''}
-                        extra={<ReviewStateBadge state={review.state} t={t} />}
-                        onOpenUrl={openExternalUrl}
-                        t={t}
-                      />
-                      {review.body.trim() && <IssueMarkdownBody content={review.body} onOpenUrl={openExternalUrl} />}
-                    </div>
-                  ))}
-                </div>
+                <Skeleton className="h-4 w-24 rounded" />
+                <Skeleton className="h-14 w-full rounded-lg" />
               </div>
-            )}
+            ) : (
+              <>
+                {detail && detail.reviews.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.reviews_heading')}</h4>
+                    <div className="space-y-1.5">
+                      {detail.reviews.map((review) => (
+                        <div
+                          key={review.id}
+                          className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
+                          <CommentHeader
+                            author={review.author}
+                            avatarUrl={review.authorAvatarUrl}
+                            isBot={review.isBot}
+                            createdAt={review.submittedAt ?? ''}
+                            extra={<ReviewStateBadge state={review.state} t={t} />}
+                            onOpenUrl={openExternalUrl}
+                            t={t}
+                          />
+                          {review.body.trim() && (
+                            <IssueMarkdownBody content={review.body} onOpenUrl={openExternalUrl} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-            <div className="space-y-2">
-              <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.comments_heading')}</h4>
-              {detail.comments.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</p>
-              ) : (
                 <div className="space-y-2">
-                  {detail.comments.map((comment) => (
-                    <div
-                      key={comment.id}
-                      className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
-                      <CommentHeader
-                        author={comment.author}
-                        avatarUrl={comment.authorAvatarUrl}
-                        isBot={comment.isBot}
-                        createdAt={comment.createdAt}
-                        url={comment.url}
-                        onOpenUrl={openExternalUrl}
-                        t={t}
-                      />
-                      <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
+                  <h4 className="text-xs font-medium text-muted-foreground">{t('pr.overview.comments_heading')}</h4>
+                  {!detail || detail.comments.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">{t('pr.overview.no_comments')}</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {detail.comments.map((comment) => (
+                        <div
+                          key={comment.id}
+                          className="space-y-1.5 rounded-lg border border-border-subtle bg-card px-3 py-2.5 text-xs">
+                          <CommentHeader
+                            author={comment.author}
+                            avatarUrl={comment.authorAvatarUrl}
+                            isBot={comment.isBot}
+                            createdAt={comment.createdAt}
+                            url={comment.url}
+                            onOpenUrl={openExternalUrl}
+                            t={t}
+                          />
+                          <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+                  )}
 
-              <div className="pt-1">
-                <Composer
-                  size="sm"
-                  disabled={!canWritePr}
-                  canSubmit={!submitting && Boolean(newComment.trim())}
-                  onSubmit={() => void handleAddComment()}>
-                  <ComposerInput
-                    rows={2}
-                    value={newComment}
-                    onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
-                    placeholder={t('pr.overview.add_comment_placeholder')}
-                  />
-                  <ComposerFooter>
-                    <Tooltip content={t('pr.overview.post_comment')} asChild>
-                      <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
-                    </Tooltip>
-                  </ComposerFooter>
-                </Composer>
-              </div>
-            </div>
+                  <div className="pt-1">
+                    <Composer
+                      size="sm"
+                      disabled={!canWritePr}
+                      canSubmit={!submitting && Boolean(newComment.trim())}
+                      onSubmit={() => void handleAddComment()}>
+                      <ComposerInput
+                        rows={2}
+                        value={newComment}
+                        onChange={(e) => updateActiveDraft((prev) => ({ ...prev, comment: e.target.value }))}
+                        placeholder={t('pr.overview.add_comment_placeholder')}
+                      />
+                      <ComposerFooter>
+                        <Tooltip content={t('pr.overview.post_comment')} asChild>
+                          <ComposerSubmit aria-label={t('pr.overview.post_comment')} />
+                        </Tooltip>
+                      </ComposerFooter>
+                    </Composer>
+                  </div>
+                </div>
+              </>
+            )}
           </TabsContent>
 
           <TabsContent
             value="checks"
             className="space-y-2 p-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150">
-            {(detail.checksSummary?.truncated || totalChecks > detail.checks.length) && (
-              <div role="status" className="text-xs text-muted-foreground">
-                {overallState !== 'NONE' && (
-                  <div className="flex items-center gap-1 text-foreground">
-                    <CheckStateIcon state={overallState} />
-                    {failedCheckCount > 0
-                      ? t('details.pr.checks_failed', { count: failedCheckCount })
-                      : t(CHECK_STATE_LABEL_KEYS[overallState])}
-                  </div>
-                )}
-                {t('pr.checks.truncated_hint', { loaded: detail.checks.length, total: totalChecks })}
+            {checksLoading && !checksSlice && !hasPreloadedDetail ? (
+              <div className="space-y-2" role="status" aria-label={t('common.loading')}>
+                <Skeleton className="h-10 w-full rounded-lg" />
+                <Skeleton className="h-10 w-full rounded-lg" />
               </div>
-            )}
-            {totalChecks === 0 ? (
-              <p className="text-xs text-muted-foreground">{t('pr.checks.empty')}</p>
             ) : (
-              detail.checks.map((check) => {
-                const failed = check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
-                const logEntry = expandedLogs[check.id]
-                return (
-                  <div key={check.id} className="rounded-lg border border-border-subtle bg-card p-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <CheckStateIcon state={check.normalizedState} />
-                        <span className="truncate font-medium text-foreground">{check.name}</span>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {failed && check.runId && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-6 px-1.5 text-[11px]"
-                            onClick={() => void handleToggleCheckLog(check)}>
-                            <ChevronRight
-                              className={`size-3 motion-safe:transition-transform motion-safe:duration-150 ${logEntry ? 'rotate-90' : ''}`}
-                            />
-                            <span>{t('pr.checks.view_log')}</span>
-                          </Button>
-                        )}
-                        {failed && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-6 gap-1 px-2 text-[11px]"
-                            onClick={() => void handleAutofixCheck(check)}>
-                            <Sparkles className="size-3" />
-                            <span>{t('pr.checks.autofix')}</span>
-                          </Button>
-                        )}
-                        {check.detailsUrl && (
-                          <Tooltip content={t('pr.open_in_browser')} asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={t('pr.open_in_browser')}
-                              className="size-6 text-muted-foreground"
-                              onClick={() => openExternalUrl(check.detailsUrl!)}>
-                              <ExternalLink className="size-3" />
-                            </Button>
-                          </Tooltip>
-                        )}
-                      </div>
-                    </div>
-
-                    {logEntry && (
-                      <div className="mt-2 rounded bg-muted p-2 font-mono text-[11px] text-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-150">
-                        {logEntry.loading ? (
-                          <div className="flex items-center gap-1.5 text-muted-foreground">
-                            <Loader2 className="size-3 animate-spin" />
-                            <span>{t('common.loading')}</span>
-                          </div>
-                        ) : logEntry.error ? (
-                          <p className="text-error">{logEntry.error}</p>
-                        ) : (
-                          <>
-                            {logEntry.scope === 'run' && (
-                              <p className="mb-1 text-[10px] text-muted-foreground">
-                                {t('pr.checks.run_log_fallback')}
-                              </p>
-                            )}
-                            <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all">
-                              {logEntry.log || t('pr.checks.empty_log')}
-                            </pre>
-                          </>
-                        )}
+              <>
+                {(detail?.checksSummary?.truncated || totalChecks > (detail?.checks.length ?? 0)) && (
+                  <div role="status" className="text-xs text-muted-foreground">
+                    {overallState !== 'NONE' && (
+                      <div className="flex items-center gap-1 text-foreground">
+                        <CheckStateIcon state={overallState} />
+                        {failedCheckCount > 0
+                          ? t('details.pr.checks_failed', { count: failedCheckCount })
+                          : t(CHECK_STATE_LABEL_KEYS[overallState])}
                       </div>
                     )}
+                    {t('pr.checks.truncated_hint', { loaded: detail?.checks.length ?? 0, total: totalChecks })}
                   </div>
-                )
-              })
+                )}
+                {totalChecks === 0 ? (
+                  <p className="text-xs text-muted-foreground">{t('pr.checks.empty')}</p>
+                ) : (
+                  (detail?.checks ?? []).map((check) => {
+                    const failed = check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED'
+                    const logEntry = expandedLogs[check.id]
+                    return (
+                      <div key={check.id} className="rounded-lg border border-border-subtle bg-card p-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <CheckStateIcon state={check.normalizedState} />
+                            <span className="truncate font-medium text-foreground">{check.name}</span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {failed && check.runId && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-6 px-1.5 text-[11px]"
+                                onClick={() => void handleToggleCheckLog(check)}>
+                                <ChevronRight
+                                  className={`size-3 motion-safe:transition-transform motion-safe:duration-150 ${logEntry ? 'rotate-90' : ''}`}
+                                />
+                                <span>{t('pr.checks.view_log')}</span>
+                              </Button>
+                            )}
+                            {failed && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-6 gap-1 px-2 text-[11px]"
+                                onClick={() => void handleAutofixCheck(check)}>
+                                <Sparkles className="size-3" />
+                                <span>{t('pr.checks.autofix')}</span>
+                              </Button>
+                            )}
+                            {check.detailsUrl && (
+                              <Tooltip content={t('pr.open_in_browser')} asChild>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={t('pr.open_in_browser')}
+                                  className="size-6 text-muted-foreground"
+                                  onClick={() => openExternalUrl(check.detailsUrl!)}>
+                                  <ExternalLink className="size-3" />
+                                </Button>
+                              </Tooltip>
+                            )}
+                          </div>
+                        </div>
+
+                        {logEntry && (
+                          <div className="mt-2 rounded bg-muted p-2 font-mono text-[11px] text-foreground motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-150">
+                            {logEntry.loading ? (
+                              <div className="flex items-center gap-1.5 text-muted-foreground">
+                                <Loader2 className="size-3 animate-spin" />
+                                <span>{t('common.loading')}</span>
+                              </div>
+                            ) : logEntry.error ? (
+                              <p className="text-error">{logEntry.error}</p>
+                            ) : (
+                              <>
+                                {logEntry.scope === 'run' && (
+                                  <p className="mb-1 text-[10px] text-muted-foreground">
+                                    {t('pr.checks.run_log_fallback')}
+                                  </p>
+                                )}
+                                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all">
+                                  {logEntry.log || t('pr.checks.empty_log')}
+                                </pre>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </>
             )}
           </TabsContent>
 
           <TabsContent value="reviews" className="space-y-3 p-4">
-            {detail.reviewThreadsError ? (
+            {detail?.reviewThreadsError ? (
               <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
                 <p className="font-medium text-foreground">{t('pr.reviews.load_error')}</p>
                 <p className="text-muted-foreground">{detail.reviewThreadsError}</p>
-                <Button type="button" variant="outline" size="sm" disabled={loading} onClick={onRefreshClick}>
-                  <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
+                <Button type="button" variant="outline" size="sm" disabled={refreshing} onClick={onRefreshClick}>
+                  <RefreshCw className={refreshing ? 'size-3.5 animate-spin' : 'size-3.5'} />
                   <span>{t('common.retry')}</span>
                 </Button>
               </div>
+            ) : timelineLoading && !timelineSlice && !hasPreloadedDetail ? (
+              <div className="space-y-2" role="status" aria-label={t('common.loading')}>
+                <Skeleton className="h-16 w-full rounded-lg" />
+              </div>
             ) : (
               <>
-                {detail.reviewThreadsTruncated && (
+                {detail?.reviewThreadsTruncated && (
                   <p className="rounded-md bg-muted/60 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                     {t('pr.reviews.truncated')}
                   </p>
                 )}
 
-                {detail.reviewThreads.length > 0 && (
+                {detail && detail.reviewThreads.length > 0 && (
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
                     <span>
                       {t('pr.reviews.summary', {
@@ -890,7 +1163,7 @@ export function GitHubPrRightPanel({
                           type="button"
                           title={thread.line ? `${thread.path}:${thread.line}` : thread.path}
                           className="flex w-full min-w-0 items-center gap-1.5 text-left font-mono text-[11px] text-primary hover:underline"
-                          onClick={() => openExternalUrl(thread.comments[0]?.url ?? detail.url)}>
+                          onClick={() => openExternalUrl(thread.comments[0]?.url ?? headerUrl)}>
                           <FileCode2 className="size-3.5 shrink-0" />
                           <span className="truncate">
                             {thread.line ? `${thread.path}:${thread.line}` : thread.path}
@@ -970,7 +1243,7 @@ export function GitHubPrRightPanel({
         }}>
         <DialogContent size="sm">
           <DialogHeader>
-            <DialogTitle>{t('pr.merge.confirm_title', { number: detail.number })}</DialogTitle>
+            <DialogTitle>{t('pr.merge.confirm_title', { number })}</DialogTitle>
             {activePendingMerge && (
               <DialogDescription>
                 {t(MERGE_METHOD_LABEL_KEYS[activePendingMerge.method])}

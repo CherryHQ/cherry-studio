@@ -7244,4 +7244,308 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('loads PR and Issue slices independently, peeks cached seeds synchronously, and paginates issue comments by cursor', async () => {
+    const server = pluginServerFixture()
+    try {
+      const queries: string[] = []
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/usr/local/bin/gh'),
+        runGh: vi.fn(async (args: readonly string[]): Promise<CliRunResult> => {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[0] === 'auth' && args[1] === 'status') {
+            return { stdout: 'github.com\n  ✓ Logged in to github.com account alice (keyring)', stderr: '' }
+          }
+          if (args[0] === 'api' && args[1] === 'graphql') {
+            const queryArg = args.find((a) => a.startsWith('query=')) ?? ''
+            queries.push(queryArg)
+            if (queryArg.includes('PrOverview(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    viewer: { login: 'alice' },
+                    repository: {
+                      nameWithOwner: 'CherryHQ/studio',
+                      mergeCommitAllowed: true,
+                      squashMergeAllowed: true,
+                      rebaseMergeAllowed: true,
+                      pullRequest: {
+                        id: 'PR_99',
+                        number: 99,
+                        title: 'Sliced PR',
+                        body: 'Overview body',
+                        state: 'OPEN',
+                        isDraft: false,
+                        url: 'https://github.com/CherryHQ/studio/pull/99',
+                        headRefName: 'feat/slice',
+                        baseRefName: 'main',
+                        baseRefOid: 'b'.repeat(40),
+                        headRefOid: 'a'.repeat(40),
+                        headRef: { name: 'feat/slice' },
+                        isCrossRepository: false,
+                        updatedAt: '2026-12-10T00:00:00Z',
+                        additions: 10,
+                        deletions: 2,
+                        changedFiles: 1,
+                        mergeable: 'MERGEABLE',
+                        mergeStateStatus: 'CLEAN',
+                        reviewDecision: 'APPROVED',
+                        viewerCanUpdate: true,
+                        viewerCanUpdateBranch: false,
+                        viewerCanEnableAutoMerge: false,
+                        viewerCanDisableAutoMerge: false,
+                        autoMergeRequest: null,
+                        author: { login: 'alice', avatarUrl: null },
+                        labels: { nodes: [] },
+                        reviewRequests: { nodes: [] },
+                        latestReviews: { nodes: [] },
+                        commits: {
+                          totalCount: 1,
+                          nodes: [
+                            {
+                              commit: {
+                                statusCheckRollup: {
+                                  state: 'SUCCESS',
+                                  contexts: {
+                                    totalCount: 2,
+                                    checkRunCountsByState: [{ state: 'SUCCESS', count: 2 }],
+                                    statusContextCountsByState: []
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        comments: { totalCount: 3 },
+                        reviews: { totalCount: 1 },
+                        reviewThreads: { totalCount: 0, nodes: [] }
+                      },
+                      viewerPermission: 'ADMIN'
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+            if (queryArg.includes('PrTimeline(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    viewer: { login: 'alice' },
+                    repository: {
+                      pullRequest: {
+                        number: 99,
+                        commitList: { nodes: [] },
+                        reviews: { nodes: [] },
+                        comments: {
+                          nodes: [
+                            {
+                              id: 'C_1',
+                              body: 'Timeline comment',
+                              createdAt: '2026-12-10T01:00:00Z',
+                              url: 'https://github.com/CherryHQ/studio/pull/99#issuecomment-1',
+                              author: { login: 'bob', avatarUrl: null, __typename: 'User' },
+                              reactionGroups: []
+                            }
+                          ]
+                        },
+                        reviewThreads: { nodes: [] }
+                      }
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+            if (queryArg.includes('PrChecks(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    repository: {
+                      pullRequest: {
+                        number: 99,
+                        commits: {
+                          nodes: [
+                            {
+                              commit: {
+                                statusCheckRollup: {
+                                  state: 'SUCCESS',
+                                  contexts: {
+                                    totalCount: 1,
+                                    pageInfo: { hasNextPage: false, endCursor: null },
+                                    nodes: [
+                                      {
+                                        __typename: 'CheckRun',
+                                        name: 'unit-tests',
+                                        status: 'COMPLETED',
+                                        conclusion: 'SUCCESS',
+                                        detailsUrl: 'https://github.com/CherryHQ/studio/actions/runs/1/job/2',
+                                        checkSuite: { workflowRun: { databaseId: 1, workflow: { name: 'CI' } } }
+                                      }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+            if (queryArg.includes('PrFiles(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    repository: {
+                      pullRequest: {
+                        number: 99,
+                        baseRefOid: 'b'.repeat(40),
+                        headRefOid: 'a'.repeat(40),
+                        files: {
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          nodes: [
+                            {
+                              path: 'src/index.ts',
+                              additions: 10,
+                              deletions: 2,
+                              changeType: 'MODIFIED',
+                              viewerViewedState: 'VIEWED'
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+            if (queryArg.includes('IssueOverview(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    repository: {
+                      nameWithOwner: 'CherryHQ/studio',
+                      issue: {
+                        number: 12,
+                        title: 'Paginated issue',
+                        body: 'Issue body text',
+                        url: 'https://github.com/CherryHQ/studio/issues/12',
+                        state: 'OPEN',
+                        stateReason: null,
+                        createdAt: '2026-12-01T00:00:00Z',
+                        updatedAt: '2026-12-02T00:00:00Z',
+                        author: { login: 'alice', avatarUrl: null },
+                        assignees: { nodes: [] },
+                        labels: { nodes: [] },
+                        comments: {
+                          totalCount: 105,
+                          pageInfo: { hasNextPage: true, endCursor: 'CUR_1' },
+                          nodes: [
+                            {
+                              id: 'IC_1',
+                              body: 'First inline comment',
+                              createdAt: '2026-12-02T01:00:00Z',
+                              url: 'https://github.com/CherryHQ/studio/issues/12#issuecomment-1',
+                              author: { login: 'alice', avatarUrl: null }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+            if (queryArg.includes('IssueCommentsPage(')) {
+              return {
+                stdout: JSON.stringify({
+                  data: {
+                    repository: {
+                      nameWithOwner: 'CherryHQ/studio',
+                      issue: {
+                        comments: {
+                          totalCount: 105,
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          nodes: [
+                            {
+                              id: 'IC_2',
+                              body: 'Cursor page comment',
+                              createdAt: '2026-12-02T02:00:00Z',
+                              url: 'https://github.com/CherryHQ/studio/issues/12#issuecomment-2',
+                              author: { login: 'bob', avatarUrl: null }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }),
+                stderr: ''
+              }
+            }
+          }
+          return { stdout: '{}', stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => null,
+        server
+      })
+
+      expect(adapter.peekPullRequestSeed!('CherryHQ', 'studio', 99, 'github.com')).toBeUndefined()
+
+      const overview = await adapter.getRepoPullRequestOverview!('CherryHQ', 'studio', 99)
+      expect(overview).toMatchObject({
+        title: 'Sliced PR',
+        body: 'Overview body',
+        checksSummary: { state: 'SUCCESS', total: 2, passed: 2, failed: 0, pending: 0 },
+        commentsCount: 3
+      })
+      // Synchronous seed peek hits the cached prOverview query with zero extra CLI calls.
+      expect(adapter.peekPullRequestSeed!('CherryHQ', 'studio', 99, 'github.com')).toMatchObject({
+        title: 'Sliced PR',
+        state: 'OPEN',
+        checksSummary: { total: 2, passed: 2 }
+      })
+
+      const [timeline, checks, files] = await Promise.all([
+        adapter.getRepoPullRequestTimeline!('CherryHQ', 'studio', 99),
+        adapter.getRepoPullRequestChecks!('CherryHQ', 'studio', 99),
+        adapter.getRepoPullRequestFiles!('CherryHQ', 'studio', 99)
+      ])
+      expect(timeline?.comments).toHaveLength(1)
+      expect(checks?.checks[0]?.name).toBe('unit-tests')
+      expect(files?.files[0]).toMatchObject({ path: 'src/index.ts', viewerViewedState: 'VIEWED' })
+
+      const issueOverview = await adapter.getRepoIssueOverview!('CherryHQ', 'studio', 12)
+      expect(issueOverview).toMatchObject({
+        title: 'Paginated issue',
+        commentsCount: 105,
+        commentsHasNextPage: true,
+        commentsEndCursor: 'CUR_1'
+      })
+      const nextComments = await adapter.getRepoIssueComments!('CherryHQ', 'studio', 12, { after: 'CUR_1' })
+      expect(nextComments).toMatchObject({
+        totalCount: 105,
+        hasNextPage: false,
+        endCursor: null,
+        comments: [expect.objectContaining({ id: 'IC_2', body: 'Cursor page comment' })]
+      })
+      expect(queries.some((q) => q.includes('PrOverview('))).toBe(true)
+      expect(queries.some((q) => q.includes('PrTimeline('))).toBe(true)
+      expect(queries.some((q) => q.includes('PrChecks('))).toBe(true)
+      expect(queries.some((q) => q.includes('PrFiles('))).toBe(true)
+      expect(queries.some((q) => q.includes('IssueOverview('))).toBe(true)
+      expect(queries.some((q) => q.includes('IssueCommentsPage('))).toBe(true)
+    } finally {
+      server.dispose()
+    }
+  })
 })

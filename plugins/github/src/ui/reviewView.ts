@@ -1,8 +1,35 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import { reviewKey } from '../review'
-import type { GhAuthStatus } from '../server/rpcContract'
+import type {
+  AccountPullRequestChecks,
+  AccountPullRequestDetail,
+  AccountPullRequestFiles,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
+  GhAuthStatus
+} from '../server/rpcContract'
 export { reviewKey }
+
+export function composePrDetail(
+  overview: AccountPullRequestOverview,
+  timeline?: AccountPullRequestTimeline | null,
+  checks?: AccountPullRequestChecks | null,
+  files?: AccountPullRequestFiles | null
+): AccountPullRequestDetail {
+  return {
+    ...overview,
+    baseRefOid: files?.baseRefOid || overview.baseRefOid,
+    headRefOid: files?.headRefOid || overview.headRefOid,
+    commits: timeline?.commits ?? [],
+    reviews: timeline?.reviews ?? [],
+    comments: timeline?.comments ?? [],
+    reviewThreads: timeline?.reviewThreads ?? [],
+    checks: checks?.checks ?? [],
+    checksSummary: checks?.checksSummary ?? overview.checksSummary,
+    files: files?.files ?? []
+  }
+}
 
 export function parseAccountKeyToAuth(account: string | null | undefined): GhAuthStatus | null {
   if (!account) return null

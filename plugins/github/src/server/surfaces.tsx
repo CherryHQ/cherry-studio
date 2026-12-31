@@ -26,7 +26,7 @@ import type { ReviewSummaryProps } from '../reviewSummary'
 import { githubSlots } from '../slots'
 import type { GitHubAdapter } from './githubAdapter'
 import type { GitHubModel } from './pageContract'
-import { quoteReview, reviewFiles, reviewRowLimit } from './reviewDraft'
+import { quoteReview } from './reviewDraft'
 import {
   type ExpectedGitHubRepo,
   ExpectedGitHubRepoSchema,
@@ -460,29 +460,11 @@ export function createReviewSurfaces(
       const viewer = selected.host === configured.host ? account : logins.get(selected.host)?.account
       if (route !== 'detail' || viewer !== issued) throw new Error('Invalid page')
       const { host, owner, repo, number } = selected
-      const pullRequest = await detail(selected, issued, signal, reader)
-      const { baseRefOid, headRefOid } = pullRequest
-      if (!headRefOid || !baseRefOid) throw new Error('Missing comparison')
-      const { commitOid, diff, truncated } = await adapter.getRepoPullRequestDiff(
-        owner,
-        repo,
-        number,
-        undefined,
-        signal,
-        false,
-        { baseRefOid, headRefOid, pinnedHost: host }
-      )
-      if (commitOid !== headRefOid) throw new Error('Comparison advanced')
-      const { files, clipped } = reviewFiles(diff, truncated)
+      const seed = adapter.peekPullRequestSeed?.(owner, repo, number, host)
       return {
         labels,
         ...selected,
-        pullRequest: { ...pullRequest, host },
-        baseRefOid,
-        headRefOid,
-        files,
-        truncated,
-        rowLimit: clipped ? reviewRowLimit : undefined
+        ...(seed ? { seed } : {})
       }
     },
     async preparePageAction({ route, target, scope, locale }, model, intent) {

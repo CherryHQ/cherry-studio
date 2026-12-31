@@ -11,6 +11,7 @@ import {
   Layers,
   LayoutList,
   Link2,
+  Loader2,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
@@ -54,9 +55,9 @@ import {
 import { getGitHubIdentityKey, sessionOverviewPrKey } from '../review'
 import type { ListView } from '../server/listView'
 import type {
-  AccountIssueDetail,
   AccountIssueItem,
   AccountIssueList,
+  AccountIssueOverview,
   AccountIssueScope,
   AccountIssueSort,
   AccountIssueStateFilter,
@@ -193,8 +194,9 @@ export function GitHubIssuesPage() {
   // Multi-tab detail state
   const [openTabs, setOpenTabs] = useState<readonly IssueTabRef[]>([])
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [detailsByKey, setDetailsByKey] = useState<Record<string, AccountIssueDetail>>({})
+  const [detailsByKey, setDetailsByKey] = useState<Record<string, AccountIssueOverview>>({})
   const [loadingDetailKey, setLoadingDetailKey] = useState<string | null>(null)
+  const [loadingMoreCommentsKey, setLoadingMoreCommentsKey] = useState<string | null>(null)
   const [descriptionOpen, setDescriptionOpen] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [commentDraftsByKey, setCommentDraftsByKey] = useState<Record<string, string>>({})
@@ -341,10 +343,10 @@ export function GitHubIssuesPage() {
         activeIdentityRef.current === tab.identityKey && detailLoadSeqByKeyRef.current.get(tab.key) === seq
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await client.issues.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
-        if (!detail) throw new Error(t('issues.detail_unavailable'))
+        const overview = await client.issues.overview({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!overview) throw new Error(t('issues.detail_unavailable'))
         if (!current()) return
-        setDetailsByKey((prev) => ({ ...prev, [tab.key]: detail }))
+        setDetailsByKey((prev) => ({ ...prev, [tab.key]: overview }))
       } catch (err) {
         if (!current()) return
         notify({
@@ -357,6 +359,54 @@ export function GitHubIssuesPage() {
       }
     },
     [client, notify, t]
+  )
+
+  const handleLoadMoreComments = useCallback(
+    async (tab: IssueTabRef) => {
+      const existing = detailsByKey[tab.key]
+      if (!existing || !existing.commentsHasNextPage || !existing.commentsEndCursor) return
+      if (loadingMoreCommentsKey === tab.key) return
+      const targetIdentity = tab.identityKey
+      const seq = detailLoadSeqByKeyRef.current.get(tab.key)
+      setLoadingMoreCommentsKey(tab.key)
+      try {
+        const page = await client.issues.comments({
+          owner: tab.owner,
+          repo: tab.repo,
+          number: tab.number,
+          after: existing.commentsEndCursor
+        })
+        if (activeIdentityRef.current !== targetIdentity) return
+        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
+        setDetailsByKey((prev) => {
+          const cur = prev[tab.key]
+          if (!cur) return prev
+          const seen = new Set(cur.comments.map((c) => c.id))
+          const appended = page.comments.filter((c) => !seen.has(c.id))
+          return {
+            ...prev,
+            [tab.key]: {
+              ...cur,
+              comments: [...cur.comments, ...appended],
+              commentsCount: Math.max(page.totalCount, cur.comments.length + appended.length),
+              commentsHasNextPage: page.hasNextPage,
+              commentsEndCursor: page.endCursor
+            }
+          }
+        })
+      } catch (err) {
+        if (activeIdentityRef.current === targetIdentity) {
+          notify({
+            level: 'error',
+            title: t('toast.action_failed'),
+            description: err instanceof Error ? err.message : String(err)
+          })
+        }
+      } finally {
+        setLoadingMoreCommentsKey((cur) => (cur === tab.key ? null : cur))
+      }
+    },
+    [client, detailsByKey, loadingMoreCommentsKey, notify, t]
   )
 
   const prefetchIssue = useIntentPrefetch<AccountIssueItem>((item) => {
@@ -391,7 +441,7 @@ export function GitHubIssuesPage() {
     void loadDetail(activeTab)
     return () => {
       const { owner, repo, number } = activeTab
-      void client.list.release({ part: 'detail', owner, repo, number }).catch(() => {})
+      void client.list.release({ part: 'overview', owner, repo, number }).catch(() => {})
     }
   }, [activeTab, client, loadDetail])
 
@@ -1252,12 +1302,16 @@ export function GitHubIssuesPage() {
               </div>
 
               {/* Comments */}
-              {activeDetail.comments.length > 0 && (
+              {(activeDetail.comments.length > 0 || activeDetail.commentsCount > 0) && (
                 <>
                   <Separator />
                   <div className="space-y-3">
                     <h3 className="text-xs font-medium text-muted-foreground">
-                      {t('pr.overview.comments_heading')} ({activeDetail.comments.length})
+                      {t('pr.overview.comments_heading')} (
+                      {activeDetail.commentsHasNextPage
+                        ? `${activeDetail.comments.length} / ${activeDetail.commentsCount}`
+                        : activeDetail.commentsCount}
+                      )
                     </h3>
                     {activeDetail.comments.map((comment) => (
                       <div
@@ -1273,6 +1327,20 @@ export function GitHubIssuesPage() {
                         <IssueMarkdownBody content={comment.body} onOpenUrl={openExternalUrl} />
                       </div>
                     ))}
+                    {activeDetail.commentsHasNextPage && activeDetail.commentsEndCursor && (
+                      <div className="flex justify-center pt-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 gap-1.5 px-3 text-xs"
+                          disabled={loadingMoreCommentsKey === activeTab.key}
+                          onClick={() => void handleLoadMoreComments(activeTab)}>
+                          {loadingMoreCommentsKey === activeTab.key && <Loader2 className="size-3 animate-spin" />}
+                          <span>{t('inbox.load_more')}</span>
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </>
               )}

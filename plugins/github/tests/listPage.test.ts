@@ -6,7 +6,16 @@ import { parsePageCall } from '@cherrystudio/plugin-sdk/server'
 
 import labels from '../src/locales/en-us.json'
 import { pageContract } from '../src/server/pageContract'
-import { makeIssueDetail, makePrDetail, makePrItem } from '../src/ui/__tests__/reviewModel'
+import {
+  makeIssueDetail,
+  makePrDetail,
+  makePrItem,
+  toIssueOverview,
+  toPrChecks,
+  toPrFiles,
+  toPrOverview,
+  toPrTimeline
+} from '../src/ui/__tests__/reviewModel'
 import { openPage } from './pageFixture'
 
 const title = '🐈 + storage & sync'
@@ -19,8 +28,14 @@ it('accepts page reads but rejects a cache override even for an untyped caller',
     'inbox.list': { query: 'widgets' },
     'inbox.detail': target,
     'inbox.diff': target,
+    'pr.overview': target,
+    'pr.timeline': target,
+    'pr.checks': target,
+    'pr.files': target,
     'issues.list': { query: 'bug' },
     'issues.detail': target,
+    'issues.overview': target,
+    'issues.comments': target,
     'pr.artifacts': { ...target, host: 'github.com', credential: 'current' }
   }
   for (const [method, input] of Object.entries(queries)) {
@@ -53,9 +68,24 @@ function listPage(
         }
       case 'inbox.detail':
         return { ...makePrDetail(input.number), linkedSessionIds: links() }
+      case 'pr.overview':
+        return toPrOverview(makePrDetail(input.number))
+      case 'pr.timeline':
+        return toPrTimeline(makePrDetail(input.number))
+      case 'pr.checks':
+        return toPrChecks(makePrDetail(input.number))
+      case 'pr.files':
+        return toPrFiles(makePrDetail(input.number))
+      case 'agent.sessions':
+        return links()
       case 'issues.detail':
         return makeIssueDetail(input.number)
+      case 'issues.overview':
+        return toIssueOverview(makeIssueDetail(input.number))
+      case 'issues.comments':
+        return { comments: [], totalCount: 0, hasNextPage: false, endCursor: null }
       case 'list.view':
+      case 'list.release':
         return null
       default:
         throw new Error('Unexpected query: ' + method)

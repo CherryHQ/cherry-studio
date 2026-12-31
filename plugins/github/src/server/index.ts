@@ -64,6 +64,50 @@ export const definition = {
             force: input.force
           })
         ),
+        overview: os.pr.overview.handler(({ input, context }) =>
+          adapter.getRepoPullRequestOverview!(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            input.host,
+            context.reader
+          )
+        ),
+        timeline: os.pr.timeline.handler(({ input, context }) =>
+          adapter.getRepoPullRequestTimeline!(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            input.host,
+            context.reader
+          )
+        ),
+        checks: os.pr.checks.handler(({ input, context }) =>
+          adapter.getRepoPullRequestChecks!(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            input.host,
+            context.reader
+          )
+        ),
+        files: os.pr.files.handler(({ input, context }) =>
+          adapter.getRepoPullRequestFiles!(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            input.host,
+            context.reader
+          )
+        ),
         artifactCredential: os.pr.artifactCredential.handler(({ input, context }) =>
           adapter.getPrArtifactCredential(input.host, context.signal)
         ),
@@ -209,7 +253,11 @@ export const definition = {
             input.commitOid,
             context.signal,
             undefined,
-            { baseRefOid: input.baseRefOid, headRefOid: input.headRefOid }
+            {
+              baseRefOid: input.baseRefOid,
+              headRefOid: input.headRefOid,
+              ...(input.host && input.baseRefOid && input.headRefOid ? { pinnedHost: input.host } : {})
+            }
           )
         ),
         review: os.inbox.review.handler(async ({ input, context }) => {
@@ -475,6 +523,26 @@ export const definition = {
         ),
         detail: os.issues.detail.handler(({ input, context }) =>
           adapter.getRepoIssueDetail(input.owner, input.repo, input.number, context.signal, undefined, context.reader)
+        ),
+        overview: os.issues.overview.handler(({ input, context }) =>
+          adapter.getRepoIssueOverview!(
+            input.owner,
+            input.repo,
+            input.number,
+            context.signal,
+            undefined,
+            context.reader
+          )
+        ),
+        comments: os.issues.comments.handler(({ input, context }) =>
+          adapter.getRepoIssueComments!(
+            input.owner,
+            input.repo,
+            input.number,
+            { after: input.after, limit: input.limit },
+            context.signal,
+            context.reader
+          )
         ),
         comment: os.issues.comment.handler(async ({ input, context }) => {
           await adapter.addRepoIssueComment(input.owner, input.repo, input.number, input.body, context.signal)
