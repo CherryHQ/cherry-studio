@@ -62,6 +62,7 @@ See `config.json` for the changeset configuration:
 | Package | Description |
 | --- | --- |
 | `@cherrystudio/web-search` | Portable web-search protocols and optional content utilities |
+| `@cherrystudio/plugin-cli` | Standalone plugin scaffolding, packaging and author releases |
 | `@cherrystudio/plugin-sdk` | Server, Worker and isolated page APIs for plugin authors |
 | `@cherrystudio/provider-registry` | Cross-platform provider/model catalogs, schemas, and lookup |
 | `@cherrystudio/ai-core` | Unified AI Provider Interface |
