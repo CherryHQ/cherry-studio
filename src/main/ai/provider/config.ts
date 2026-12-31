@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { formatPrivateKey, hasProviderConfig, type StringKeys } from '@cherrystudio/ai-core/provider'
+import { usesAnthropicMessagesSdk } from '@cherrystudio/model-runtime/route'
 import {
   buildPortableAiHubMixConfig,
   buildPortableCherryinConfig,
@@ -14,10 +14,13 @@ import {
   buildPortableOpenResponsesConfig,
   deriveImageBaseURL,
   formatAzureBaseURL,
+  formatPrivateKey,
+  hasProviderConfig,
   IMAGE_EXTENSION_PRESETS,
   isOfficialAzureOpenAIBaseURL,
   type PortableBuilderContext,
-  resolveRoutedBaseUrl
+  resolveRoutedBaseUrl,
+  type StringKeys
 } from '@cherrystudio/model-runtime/runtime'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { providerService, type ResolvedProviderApiKey } from '@main/data/services/ProviderService'
@@ -26,15 +29,11 @@ import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
-import {
-  resolveAihubmixChatFamily,
-  resolveAihubmixChatRoute,
-  resolveDmxapiChatFamily
-} from '@shared/data/presets/gatewayChatRouting'
+import { resolveAihubmixChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
-import type { EndpointType, Model } from '@shared/data/types/model'
+import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isGenerateImageModel } from '@shared/utils/model'
@@ -434,7 +433,10 @@ export async function resolveProviderAiSdkConfig(
     : isResponsesEndpoint
       ? withResponsesSseNormalizer(baseFetch)
       : baseFetch
-  const bodyLimit = usesAnthropicMessages(config.providerId, model, endpointType)
+  const bodyLimit = usesAnthropicMessagesSdk(config.providerId, {
+    endpointType,
+    sdkConfig: { modelId: resolveWireModelId(model, endpointType) }
+  })
     ? upstreamBodyLimit(provider)
     : declaredUpstreamBodyLimit(provider)
   config.providerSettings.fetch =
@@ -443,24 +445,6 @@ export async function resolveProviderAiSdkConfig(
   return {
     config,
     credentialReceipt: resolved.credentialReceipt
-  }
-}
-
-function usesAnthropicMessages(providerId: AppProviderId, model: Model, endpointType?: EndpointType): boolean {
-  switch (providerId) {
-    case 'anthropic':
-    case 'azure-anthropic':
-    case 'google-vertex-anthropic':
-      return true
-    case 'aihubmix':
-      return resolveAihubmixChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
-    case 'dmxapi':
-      return resolveDmxapiChatFamily(resolveWireModelId(model, endpointType)) === 'anthropic'
-    case 'cherryin':
-    case 'newapi':
-      return endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-    default:
-      return false
   }
 }
 

@@ -4,16 +4,16 @@
  * `AppProviderSettingsMap`, and `appProviderIds` lookup.
  */
 
-import type { RuntimeConfig } from '@cherrystudio/ai-core/core'
-import type {
-  ExtensionConfigToIdResolutionMap,
-  ExtensionToSettingsMap,
-  ExtractProviderIds,
-  ProviderExtensionConfig,
-  StringKeys,
-  UnionToIntersection
-} from '@cherrystudio/ai-core/provider'
-import { coreExtensions } from '@cherrystudio/ai-core/provider'
+import {
+  coreExtensions,
+  type ExtensionConfigToIdResolutionMap,
+  type ExtensionToSettingsMap,
+  type ExtractProviderIds,
+  type ProviderExtensionConfig,
+  type RuntimeConfig,
+  type StringKeys,
+  type UnionToIntersection
+} from '@cherrystudio/model-runtime/runtime'
 
 import { extensions } from '../provider/extensions'
 

@@ -94,7 +94,11 @@ export { transformLmStudioRequestBody } from './wire/lmstudio'
 export { applyReasoningModelMaxTokensConversion, isOpenAIReasoningModelId } from './wire/reasoningModelTransform'
 export { withReasoningParamFallback } from './wire/reasoningParamFallback'
 export { withRequestBodyLimitGuard } from './wire/requestBodyLimitGuard'
-export { withSseKeepaliveFilter } from './wire/sseKeepaliveFilter'
+export {
+  getSseKeepaliveResponseMeta,
+  type SseKeepaliveResponseMeta,
+  withSseKeepaliveFilter
+} from './wire/sseKeepaliveFilter'
 export {
   getReplayEndpoint,
   getReplayRouteId,

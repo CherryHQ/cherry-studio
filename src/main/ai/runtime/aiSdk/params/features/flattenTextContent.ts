@@ -1,33 +1,10 @@
-import type { LanguageModelMiddleware } from 'ai'
-
-import { definePlugin } from '@cherrystudio/ai-core'
+import { createFlattenTextContentMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import type { RequestFeature } from '../feature'
 
-/**
- * Chat Completions routes behind some gateways validate `content` as a plain string.
- * The adapter only emits a string for a single text part, so collapse text-only user
- * messages (e.g. injected knowledge-base / skill parts) into one text part.
- */
-export function createFlattenTextContentMiddleware(): LanguageModelMiddleware {
-  return {
-    specificationVersion: 'v3',
-
-    transformParams: async ({ params }) => {
-      if (!Array.isArray(params.prompt)) return params
-      return {
-        ...params,
-        prompt: params.prompt.map((message) => {
-          if (message.role !== 'user' || message.content.length < 2) return message
-          if (!message.content.every((part) => part.type === 'text')) return message
-          const text = message.content.map((part) => (part as { text: string }).text).join('\n\n')
-          return { ...message, content: [{ type: 'text' as const, text }] }
-        })
-      }
-    }
-  }
-}
+export { createFlattenTextContentMiddleware }
 
 const createFlattenTextContentPlugin = () =>
   definePlugin({

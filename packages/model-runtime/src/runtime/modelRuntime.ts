@@ -317,7 +317,7 @@ export function createModelRuntime(host: UnifiedModelRuntimeHost = {}): ModelRun
     const stableFetch = fetchPool.getStableFetch(routeFetchKey, wireFetch)
 
     const providerSettings: Record<string, unknown> = {
-      baseURL: route.baseURL,
+      ...(route.adapterId === 'open-responses' ? { url: route.baseURL, name: 'openai' } : { baseURL: route.baseURL }),
       apiKey: credential.apiKey ?? '',
       headers: {
         ...host.defaultHeaders,

@@ -1,5 +1,8 @@
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
-import { assemblePortableSdkConfig, resolvePortableReplayRouteId } from '@cherrystudio/model-runtime/runtime'
+import {
+  assemblePortableSdkConfig,
+  resolvePortableReplayRouteId,
+  type StringKeys
+} from '@cherrystudio/model-runtime/runtime'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 

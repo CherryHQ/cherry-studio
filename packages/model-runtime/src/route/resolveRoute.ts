@@ -455,7 +455,15 @@ export function resolveRoute(
     adapterId = 'github-copilot-openai-compatible'
   } else if (provider.id === 'openai-codex' || provider.presetProviderId === 'openai-codex') {
     adapterId = 'openai'
+    finalBaseURL = (
+      getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://chatgpt.com/backend-api/codex'
+    ).replace(/\/+$/, '')
     conversationHeader = CODEX_TOPIC_HEADER
+  } else if (provider.id === 'grok-cli' || provider.presetProviderId === 'grok-cli') {
+    adapterId = 'openai'
+    finalBaseURL = (
+      getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES) || 'https://cli-chat-proxy.grok.com/v1'
+    ).replace(/\/+$/, '')
   } else if (isOllamaProvider(provider)) {
     adapterId = 'ollama'
   } else if (isAzureOpenAIProvider(provider) || baseAdapterId === 'azure' || baseAdapterId === 'azure-responses') {
@@ -497,6 +505,9 @@ export function resolveRoute(
           ? formatApiHost(host, true, 'v1beta')
           : formatApiHost(host, true)
     }
+  } else if (baseAdapterId === 'open-responses') {
+    adapterId = 'open-responses'
+    finalBaseURL = `${routed.baseURL.replace(/\/+$/, '')}/responses`
   } else if (isGenerateImageModel(model)) {
     const imagePreset = ROUTE_IMAGE_EXTENSION_PRESETS.find((preset) => matchesPreset(provider, preset))
     if (

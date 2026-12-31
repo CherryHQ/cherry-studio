@@ -1,6 +1,3 @@
-import type { FetchFunction } from '@ai-sdk/provider-utils'
-import { Agent } from 'undici'
-
 import {
   createPpioTransport as createPortablePpioTransport,
   DEFAULT_PPIO_BASE_URL,
@@ -15,15 +12,7 @@ import {
   type PpioTransportSettings
 } from '@cherrystudio/model-runtime/providers'
 import { DEFAULT_TIMEOUT } from '@main/ai/constants'
-
-const REQUEST_DISPATCHER_TIMEOUT_MS = 15 * 60 * 1000
-const longRunningDispatcher = new Agent({
-  headersTimeout: REQUEST_DISPATCHER_TIMEOUT_MS,
-  bodyTimeout: REQUEST_DISPATCHER_TIMEOUT_MS
-})
-
-const desktopDefaultFetch: FetchFunction = (url, init) =>
-  globalThis.fetch(url, { ...init, dispatcher: longRunningDispatcher } as RequestInit)
+import { desktopLongRunningFetch } from '@main/ai/runtimeHost/longRunningFetch'
 
 export {
   DEFAULT_PPIO_BASE_URL,
@@ -41,7 +30,7 @@ export {
 export function createPpioTransport(settings: PpioTransportSettings): PpioTransport {
   return createPortablePpioTransport({
     ...settings,
-    fetch: settings.fetch ?? desktopDefaultFetch,
+    fetch: settings.fetch ?? desktopLongRunningFetch,
     defaultTimeoutMs: settings.defaultTimeoutMs ?? DEFAULT_TIMEOUT
   })
 }

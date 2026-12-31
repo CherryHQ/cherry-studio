@@ -5,13 +5,14 @@ import path from 'node:path'
 
 import { Document, isMap, isSeq, parseDocument, type YAMLError } from 'yaml'
 
+import { resolveEffectiveEndpoint } from '@cherrystudio/model-runtime/route'
+import { formatApiHost, withoutTrailingApiVersion } from '@cherrystudio/model-runtime/wire'
 import { atomicWriteFile } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
 import { ENDPOINT_TYPE, type EndpointType, MODALITY, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { DeepSeekHarnessAgentPreset } from '@shared/types/codeCli'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
-import { formatApiHost, withoutTrailingApiVersion } from '@shared/utils/api'
 
 export type DeepSeekHarnessMode = 'direct' | 'gateway'
 export type DeepSeekHarnessProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-completions'
@@ -550,20 +551,22 @@ export function resolveDeepSeekHarnessEndpoint(
     Boolean(endpoint && DIRECT_ENDPOINTS.includes(endpoint as (typeof DIRECT_ENDPOINTS)[number]))
   const hasBaseUrl = (endpoint: EndpointType): boolean => Boolean(provider.endpointConfigs?.[endpoint]?.baseUrl)
   const declaredModelEndpoints = model.endpointTypes?.length ? model.endpointTypes.filter(isSupported) : undefined
-  const endpoint = declaredModelEndpoints
+  const preferred = declaredModelEndpoints
     ? declaredModelEndpoints.find(hasBaseUrl)
-    : isSupported(provider.defaultChatEndpoint) && hasBaseUrl(provider.defaultChatEndpoint)
-      ? provider.defaultChatEndpoint
-      : DIRECT_ENDPOINTS.find(hasBaseUrl)
+    : (() => {
+        const resolved = resolveEffectiveEndpoint(provider, model)
+        if (isSupported(resolved.endpointType) && hasBaseUrl(resolved.endpointType)) return resolved.endpointType
+        return DIRECT_ENDPOINTS.find(hasBaseUrl)
+      })()
 
-  if (!endpoint) throw new Error(`Provider ${provider.id} has no DeepSeek Harness compatible endpoint`)
-  const rawBaseUrl = provider.endpointConfigs?.[endpoint]?.baseUrl
-  if (!rawBaseUrl) throw new Error(`Provider ${provider.id} has no API host configured for ${endpoint}`)
+  if (!preferred) throw new Error(`Provider ${provider.id} has no DeepSeek Harness compatible endpoint`)
+  const { baseUrl: rawBaseUrl } = resolveEffectiveEndpoint(provider, model, preferred)
+  if (!rawBaseUrl) throw new Error(`Provider ${provider.id} has no API host configured for ${preferred}`)
   const baseUrl =
-    endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+    preferred === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
       ? withoutTrailingApiVersion(formatApiHost(rawBaseUrl, false))
       : formatApiHost(rawBaseUrl)
-  return { endpoint, protocol: PROTOCOL_BY_ENDPOINT[endpoint], baseUrl }
+  return { endpoint: preferred, protocol: PROTOCOL_BY_ENDPOINT[preferred], baseUrl }
 }
 
 export function createDeepSeekHarnessDirectIdentity(

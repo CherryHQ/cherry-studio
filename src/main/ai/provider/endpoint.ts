@@ -8,7 +8,7 @@ import {
   resolveProviderOptionsKey,
   resolveProviderVariant as resolvePortableProviderVariant,
   resolveWireModelId
-} from '@cherrystudio/model-runtime/wire'
+} from '@cherrystudio/model-runtime/route'
 import type { EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 

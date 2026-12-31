@@ -19,7 +19,12 @@ const isOpenAILLM = (modelId: string): boolean => {
 
 const isOpenAIChatCompletionOnly = (modelId: string): boolean => {
   const id = modelId.toLowerCase()
-  return id.includes('search-preview') || id.includes('audio')
+  return (
+    id.includes('gpt-4o-search-preview') ||
+    id.includes('gpt-4o-mini-search-preview') ||
+    id.includes('o1-mini') ||
+    id.includes('o1-preview')
+  )
 }
 
 export function resolveAihubmixChatFamily(modelId: string): AihubmixChatFamily {
@@ -66,9 +71,9 @@ const DMXAPI_FAMILIES: Array<{
   family: Exclude<DmxapiChatFamily, 'openai-compat'>
   match: (modelId: string) => boolean
 }> = [
-  { family: 'anthropic', match: (id) => /^claude-/i.test(id) },
-  { family: 'gemini', match: (id) => /^gemini-/i.test(id) },
-  { family: 'openai', match: (id) => /^(gpt-|o[134](-|$)|chatgpt-)/i.test(id) }
+  { family: 'anthropic', match: (id) => /claude/i.test(id) },
+  { family: 'gemini', match: (id) => /^gemini-/i.test(id) && !/(image|imagen|tts|audio|embedding)/i.test(id) },
+  { family: 'openai', match: (id) => /^(gpt-|o\d)/i.test(id) && !/(image|dall-e)/i.test(id) }
 ]
 
 export function resolveDmxapiChatFamily(modelId: string): DmxapiChatFamily {
