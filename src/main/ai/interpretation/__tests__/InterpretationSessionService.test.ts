@@ -136,6 +136,7 @@ describe('InterpretationSessionService', () => {
 
   it.each([
     ['needs-download', 'model_required'],
+    ['installing', 'model_installing'],
     ['needs-key', 'key_required'],
     ['unsupported', 'unsupported']
   ] as const)('refuses an engine that is %s without starting another one', async (status, reason) => {

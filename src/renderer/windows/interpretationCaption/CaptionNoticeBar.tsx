@@ -34,7 +34,9 @@ const PAUSED_KEYS = {
 } as const
 const GAP_KEYS = {
   'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
-  'direction-change': 'interpretation.caption.notice.gap_direction_change'
+  'direction-change': 'interpretation.caption.notice.gap_direction_change',
+  'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
+  'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const
 
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */

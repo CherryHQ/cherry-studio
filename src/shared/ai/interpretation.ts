@@ -17,7 +17,8 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly name: string
 }
 
-export type InterpretationEngineStatus = 'ready' | 'needs-download' | 'needs-key' | 'unsupported'
+/** `installing` means that waiting is enough; `needs-download` that something still has to be installed. */
+export type InterpretationEngineStatus = 'ready' | 'needs-download' | 'installing' | 'needs-key' | 'unsupported'
 
 export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly languages: readonly InterpretationDirection[]
@@ -72,11 +73,11 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
-/** A stretch of session time that has no captions. */
+/** A stretch of session time that has no captions, or no translation when the reason is `not-translated`. */
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  readonly reason: 'connection-lost' | 'direction-change'
+  readonly reason: 'connection-lost' | 'direction-change' | 'not-recognized' | 'not-translated'
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */

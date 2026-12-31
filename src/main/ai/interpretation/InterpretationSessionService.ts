@@ -44,6 +44,7 @@ const FRAMES_PER_MS = 16
 const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting', 'stopping']
 const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, InterpretationErrorReason> = {
   'needs-download': 'model_required',
+  installing: 'model_installing',
   'needs-key': 'key_required',
   unsupported: 'unsupported'
 }

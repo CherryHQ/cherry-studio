@@ -201,11 +201,15 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
-    it('tells for a while how much is missing after a connection gap', async () => {
+    it.each([
+      ['connection-lost', 'The connection was lost. 5 s have no captions.'],
+      ['not-recognized', 'Some speech was not recognized. 5 s have no captions.'],
+      ['not-translated', '5 s of speech were not translated.']
+    ] as const)('tells for a while how much is missing and why: %s', async (reason, text) => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
-      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
-      expect(status()).toBe('The connection was lost. 5 s have no captions.')
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason } })
+      expect(status()).toBe(text)
       await act(() => vi.advanceTimersByTimeAsync(6_100))
       expect(status()).toBe('')
     })
@@ -230,6 +234,15 @@ describe('CaptionWindow', () => {
         { engineId: 'engine', directions: [{ source: 'en', target: 'zh' }] }
       ])
       expect(screen.getByRole('alert')).toHaveTextContent('Another recording or interpretation is still running.')
+    })
+
+    it.each([
+      ['model_installing', 'The local model is still being installed.'],
+      ['insufficient_memory', 'There is not enough free memory for the local models.']
+    ] as const)('says why the local models cannot start: %s', async (reason, text) => {
+      await open(snapshot('starting'))
+      await send({ type: 'state', state: stateOf('failed', { reason }), clock: CLOCK })
+      expect(screen.getByRole('alert')).toHaveTextContent(text)
     })
 
     it('sums up a stopped session and closes the window', async () => {
