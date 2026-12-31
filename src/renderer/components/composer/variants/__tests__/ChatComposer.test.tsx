@@ -9958,6 +9958,4 @@ describe('ChatComposer', () => {
     })
     expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
   })
-
-
 })
