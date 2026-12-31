@@ -277,6 +277,7 @@ export class McpTaskService extends BaseService {
     onProgress?: (progress: Progress) => void
     interactionContext?: McpInteractionContext
     timeoutOverride?: McpTimeoutOverride
+    onDesktopElicitation?: () => () => void
     fastPathMs?: number
   }): Promise<CallToolResult> {
     const runtime = application.get('McpRuntimeService')
