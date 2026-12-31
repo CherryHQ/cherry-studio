@@ -165,43 +165,10 @@ async function openPage({
         unread: unread.map((taskId) => ({ taskId, count: 1 })),
         running: running.map((taskId) => ({ taskId }))
       } as never
-    if (path === '/agent-sessions/recent-session' && !availability.recent)
-      throw DataApiErrorFactory.notFound('Session', 'recent-session')
-    if (path === '/agent-sessions/older-session' && legacy) {
-      if (legacy === 'error') throw new Error('transport timeout')
-      throw DataApiErrorFactory.notFound('Session', 'older-session')
-    }
     if (path.startsWith('/agent-sessions/'))
       return {
         id: path.split('/').at(-1),
         name: path.endsWith('older-session') ? 'Older report' : 'Recent report'
-      } as never
-    if (path === '/jobs/one-time-skipped') {
-      return {
-        id: 'one-time-skipped',
-        status: 'completed',
-        output: { kind: 'skipped', result: skippedOneTimeResult },
-        error: null,
-        type: 'agent.task',
-        scheduleId: 'completed-0',
-        metadata: {},
-        startedAt: '2026-01-01T00:00:00Z'
-      } as never
-    }
-    if (path === '/jobs/older' || path === '/jobs/recent' || path === '/jobs/outside')
-      return {
-        id: path.split('/').at(-1),
-        status:
-          path === '/jobs/recent' ? 'completed' : legacy === 'pending' || legacy === 'delayed' ? legacy : 'failed',
-        output: path === '/jobs/recent' ? outputs.recent : legacy === 'empty' ? null : outputs.older,
-        error: legacy === 'empty' ? null : { message: 'failure sentinel\nsecond line' },
-        type: 'agent.task',
-        scheduleId: 'completed-0',
-        metadata:
-          path !== '/jobs/recent' && (legacy === 'unlinked' || legacy === 'empty')
-            ? {}
-            : { sessionId: path === '/jobs/recent' ? 'recent-session' : 'older-session' },
-        startedAt: '2026-01-01T00:00:00Z'
       } as never
     throw new Error(`Unexpected read: ${path}`)
   })

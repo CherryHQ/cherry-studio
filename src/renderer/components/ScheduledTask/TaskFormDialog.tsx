@@ -35,7 +35,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch,
   Textarea
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
@@ -929,7 +928,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                 // A path or command carried across a type change was never typed as that kind of
                 // guard: drop it, and only restore the original value when returning to its own type.
                 setGuardType(nextType)
-                setGuardValue(guardValueForTypeChange(initialDraftRef.current?.guard, nextType))
+                setGuardValue(guardValueForTypeChange(initialDraft?.guard, nextType))
               }}
               onValueChange={setGuardValue}
             />
