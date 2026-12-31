@@ -55,6 +55,28 @@ Bob -> Alice: Second page
     expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
   })
 
+  it('renders both pages when newpage is indented with a non-breaking space', async () => {
+    const result = await renderInWorker(
+      '@startuml\nAlice -> Bob: First page\n\u00A0newpage\nBob -> Alice: Second page\n@enduml'
+    )
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
+  it.each([
+    ['/// @unpause', 'newpage\nBob -> Alice: Second page\n@enduml'],
+    ['/// @unpause', '/// newpage\n/// Bob -> Alice: Second page\n/// @enduml'],
+    ['/// @unpause', '/// @enduml\n@startuml\nBob -> Alice: Second page\n@enduml'],
+    ['<!-- @unpause -->', 'newpage\nBob -> Alice: Second page\n@enduml']
+  ])('renders both outputs after comment-prefixed %s', async (unpauseLine, tail) => {
+    const result = await renderInWorker(`@startuml
+Alice -> Bob: First page
+@pause
+/' ignored source text
+${unpauseLine}
+${tail}`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
   it.each(["/'\n@startuml draft\n'/", '@startuml draft'])('keeps the rendered diagram before %j', async (tail) => {
     const result = await renderInWorker(`@startuml\nAlice -> Bob: active\n@end\n${tail}`)
     expect(result).toEqual({ svgs: [expect.stringContaining('active')] })

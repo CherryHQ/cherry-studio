@@ -41,6 +41,28 @@ describe('splitPlantUmlPages', () => {
     expect(splitPlantUmlPages(source)).toEqual(['@startuml\nA\n@enduml', '@startuml\nB\n@enduml'])
   })
 
+  it('splits pages when newpage is indented with Unicode whitespace', () => {
+    const source = '@startuml\nA\n\u00A0newpage\nB\n@enduml'
+    expect(splitPlantUmlPages(source)).toEqual(['@startuml\nA\n@enduml', '@startuml\nB\n@enduml'])
+  })
+
+  it('strips a comment prefix activated by @unpause when splitting pages', () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: First page',
+      '@pause',
+      "/' ignored",
+      '/// @unpause',
+      '/// newpage',
+      '/// Bob -> Alice: Second page',
+      '/// @enduml'
+    ].join('\n')
+    expect(splitPlantUmlPages(source)).toEqual([
+      "@startuml\nAlice -> Bob: First page\n@pause\n/' ignored\n/// @unpause\n@enduml",
+      '@startuml\nBob -> Alice: Second page\n@enduml'
+    ])
+  })
+
   it('drops empty pages from consecutive or trailing separators', () => {
     const source = '@startuml\nA\nnewpage\nnewpage\n@enduml'
     expect(splitPlantUmlPages(source)).toEqual(['@startuml\nA\n@enduml'])
