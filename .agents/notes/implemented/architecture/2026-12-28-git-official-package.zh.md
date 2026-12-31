@@ -6,6 +6,8 @@ Status: implemented
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)替换开发阶段的 SDK 下限。Git 仍负责仓库操作和工作树保留。
 
+[退役内置插件迁移决策](2026-12-31-retired-builtin-official-migration.md)会为从 `v2.2.12` 升级且曾启用 `builtin.vcs` 的配置在启动时自动下载、验签、安装并启用 `cherry.git`，其余配置仍需在「发现」页手动安装。
+
 ## 问题
 
 过去修复内置 Git 提供方需要发布桌面端。只移走服务端，克隆表单和分支选择器就会指向不存在的提供方。同时删除两处注册，用户又会失去审阅智能体每轮变更和管理已有工作树的入口。
@@ -46,6 +48,10 @@ flowchart TD
   Disabled -->|Enable and validate| Active[Publish server and controls]
   Active --> Pick[Select a branch in the session]
   Pick --> RPC[Call the owning provider]
+  Active --> Row[Git comparison and actions]
+  Row -->|Review| Diff[Native comparison]
+  Row -->|Commit| Draft[Editable message from quick model or user]
+  Draft -->|Confirm local revision| RPC
   RPC --> Refresh[Refresh branch and changes]
   Active -->|Disable| Disabled
   Active -->|Uninstall| Idle
@@ -68,9 +74,11 @@ flowchart TD
 
 [Git](../../../../plugins/vcs/plugin.json) 以 `cherry.git` 的身份交付，归档 `@cherrystudio/official-git` 只含服务端入口。复用[分发契约](2026-12-18-official-plugin-distribution-and-server.md)和[宿主发布机制](2026-12-28-plugin-host-extensions.md)。宿主 SDK 1.0.0 已包含版本控制插槽。保留已有的 [Git 操作](../feature/2026-12-03-git-github-plugins.md)和[共享差异面板](2026-12-15-host-diff-surface.md)。
 
-[插件包](../../../../plugins/vcs/src/server/surfaces.ts)按需声明控件，提供 ID、顺序、标签和可见性。插件服务端[决定分支和工作树选项](../../../../plugins/vcs/src/server/controls.ts)、[校验和执行操作](../../../../plugins/vcs/src/server/actions.ts)，并[管理差异范围](../../../../plugins/vcs/src/server/diffScopes.ts)。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)通过[共享契约](../../../../packages/protocol/src/domain/versionControl.ts)将已发布的入口绑定到原生控件，概览和文件列表在同一工作区共享一次状态查询，展示插件提供的动作，回传所选 ID 和原始目标。Git 在写入前重新核对目标，区分本地提交成功和推送失败。只有声明的事件会使相应视图失效。宿主不导入 Git 代码，也不拼装 Git 命令或差异范围 ID。
+[插件包](../../../../plugins/vcs/src/server/surfaces.ts)声明控件、顺序和可见性。服务端[决定分支和工作树选项](../../../../plugins/vcs/src/server/controls.ts)、[核验并执行操作](../../../../plugins/vcs/src/server/actions.ts)，并[管理差异范围](../../../../plugins/vcs/src/server/diffScopes.ts)。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)通过[共享契约](../../../../packages/protocol/src/domain/versionControl.ts)提供原生分支选择、克隆、设置和差异查看控件。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)将原先的变更区块和快捷操作合并到 [Git 编排的一行摘要](../../../../plugins/vcs/src/server/changesSummary.tsx)。比较基准和统计对应原生差异视图。选择提交后，快速模型仅根据本地改动的相对路径、类型和行数生成可编辑建议。用户确认后，Git 重新核对工作树并提交全部本地改动。推送失败保留已提交的版本，重试只执行推送。安装、工作树归属和其他入口保持原有契约。
 
 这项决策取代 Git 内置例外和改名为 `builtin.vcs.git` 的计划。[迁移 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) 只将 `builtin.vcs` 且供应器为 `worktree` 的环境转给 `cherry.git`。任一 ID 的归属有冲突时都跳过迁移。环境 ID、路径、状态、会话关联、存储根目录和私有数据保持不变。恢复[分叉日志](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)时也会做相同的归属检查。插件激活后，宿主验证保存的状态和目录身份，再用当前供应器重试待处理的回滚。用户需主动安装并启用 Git。旧开关或快捷入口不会为新包授权。
 

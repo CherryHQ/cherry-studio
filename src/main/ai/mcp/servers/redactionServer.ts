@@ -9,14 +9,23 @@ import { REDACTION_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { approveLocalRedaction } from '@main/ai/toolApproval/mcpApproval'
 import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
-import type { LocalAgentLeaseInput } from '../LocalAgentMcpBridgeService'
 import { registerRedactionTools } from './registerRedactionTools'
+
+export interface RedactionControllerInput {
+  sessionId: string
+  agentId: string
+  permissionMode: () => AgentPermissionMode | undefined
+  signal: AbortSignal
+  turnSignal?: () => AbortSignal
+  skipApproval?: boolean
+}
 
 export function redactionLeaseTools({
   sessionId,
   agentId
-}: Pick<LocalAgentLeaseInput, 'sessionId' | 'agentId'>): ReadonlySet<string> {
+}: Pick<RedactionControllerInput, 'sessionId' | 'agentId'>): ReadonlySet<string> {
   const agent = agentService.getAgent(agentId)
   if (
     agent?.type !== 'local' ||
@@ -34,7 +43,7 @@ export function redactionLeaseTools({
   )
 }
 
-export function createRedactionController(input: LocalAgentLeaseInput) {
+export function createRedactionController(input: RedactionControllerInput) {
   const { agentId, sessionId, permissionMode } = input
   const runtime = application.get('AgentSessionRuntimeService')
   let turn = new AbortController()
@@ -51,10 +60,9 @@ export function createRedactionController(input: LocalAgentLeaseInput) {
   return {
     createServer() {
       const server = new McpServer({ name: 'cherry_redaction', version: '1.0.0' })
-      // The stateless bridge creates a fresh server per request. Share one lookup across a tools/list.
-      let scope: ReadonlySet<string> | undefined
+      // Evaluate live scope per check so long-lived gateway leases reflect tool enable/disable toggles.
       const allowed = (name: string) =>
-        !input.signal.aborted && !turn.signal.aborted && (scope ??= redactionLeaseTools(input)).has(name)
+        !input.signal.aborted && !turn.signal.aborted && redactionLeaseTools(input).has(name)
       registerRedactionTools(server, async (tool, args, signal) => {
         const signals = [input.signal, turn.signal, signal]
         if (input.turnSignal) signals.push(input.turnSignal())
@@ -65,18 +73,19 @@ export function createRedactionController(input: LocalAgentLeaseInput) {
             throw new Error('Redaction requires an active local session')
         }
         check()
-        await approveLocalRedaction(
-          sessionId,
-          tool,
-          args,
-          request,
-          permissionMode,
-          () => runtime.getInteractionState(sessionId),
-          () => agentService.getAgent(agentId)?.disabledTools,
-          (approval) => runtime.presentLocalToolApproval(sessionId, approval)
-        )
+        if (!input.skipApproval) {
+          await approveLocalRedaction(
+            sessionId,
+            tool,
+            args,
+            request,
+            permissionMode,
+            () => runtime.getInteractionState(sessionId),
+            () => agentService.getAgent(agentId)?.disabledTools,
+            (approval) => runtime.presentLocalToolApproval(sessionId, approval)
+          )
+        }
         return () => {
-          scope = undefined
           check()
         }
       })

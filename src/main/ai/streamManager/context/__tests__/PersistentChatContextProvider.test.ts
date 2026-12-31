@@ -1300,3 +1300,119 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     expect(topicService.getById('topic-1').activeNodeId).toBe(beforeActiveNodeId)
   })
 })
+
+describe('PersistentChatContextProvider — prepareAssistantRetry', () => {
+  const dbh = setupTestDatabase()
+  const provider = new PersistentChatContextProvider()
+
+  beforeEach(async () => {
+    aiStreamManager.awaitExecutionRetry.mockReset()
+    aiStreamManager.awaitExecutionRetry.mockResolvedValue({ mode: 'start' })
+
+    const [providerKey, modelKey] = generateOrderKeySequence(2)
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
+    await dbh.db.insert(userModelTable).values({
+      id: MODEL_ID,
+      providerId: 'openai',
+      modelId: 'gpt-4o',
+      presetModelId: 'gpt-4o',
+      name: 'GPT-4o',
+      isEnabled: true,
+      isHidden: false,
+      orderKey: modelKey
+    })
+
+    await dbh.db.insert(topicTable).values({ id: 'topic-1', activeNodeId: 'a1', orderKey: 'a0' })
+    await dbh.db.insert(messageTable).values(
+      withRoot('topic-1', [
+        {
+          id: 'u1',
+          parentId: null,
+          topicId: 'topic-1',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'first question' }] },
+          status: 'success',
+          siblingsGroupId: 0,
+          createdAt: 100,
+          updatedAt: 100
+        },
+        {
+          id: 'a1',
+          parentId: 'u1',
+          topicId: 'topic-1',
+          role: 'assistant',
+          data: {
+            parts: [{ type: 'data-error', data: { message: 'first failure' } }],
+            turnOptions: { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+          },
+          status: 'error',
+          siblingsGroupId: 1,
+          modelId: MODEL_ID,
+          createdAt: 200,
+          updatedAt: 200
+        }
+      ])
+    )
+  })
+
+  it('persists and returns the resolved turnOptions in reservedMessages when retrying a failed assistant reply', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'regenerate-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'u1',
+        retryMessageId: 'a1',
+        mentionedModelIds: [MODEL_ID],
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.reasoningEffort).toBe('high')
+    expect(prepared.models[0].request.serviceTier).toBe('standard')
+    expect(prepared.models[0].request.fastMode).toBe(false)
+    expect(prepared.reservedMessages?.[0]?.metadata?.turnOptions).toEqual({
+      reasoningEffort: 'high',
+      serviceTier: 'standard',
+      fastMode: false
+    })
+    expect(messageService.getById('a1').data.turnOptions).toEqual({
+      reasoningEffort: 'high',
+      serviceTier: 'standard',
+      fastMode: false
+    })
+  })
+
+  it('inherits stored turnOptions into reservedMessages and SQLite when retry request omits them', async () => {
+    const prepared = await provider.prepareDispatch(
+      makeSubscriber(),
+      {
+        trigger: 'regenerate-message',
+        topicId: 'topic-1',
+        parentAnchorId: 'u1',
+        retryMessageId: 'a1',
+        mentionedModelIds: [MODEL_ID]
+      },
+      { hasLiveStream: false }
+    )
+
+    expect(prepared.models[0].request.reasoningEffort).toBe('low')
+    expect(prepared.models[0].request.serviceTier).toBe('flex')
+    expect(prepared.models[0].request.fastMode).toBe(true)
+    expect(prepared.reservedMessages?.[0]?.metadata?.turnOptions).toEqual({
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+    expect(messageService.getById('a1').data.turnOptions).toEqual({
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      fastMode: true
+    })
+  })
+})

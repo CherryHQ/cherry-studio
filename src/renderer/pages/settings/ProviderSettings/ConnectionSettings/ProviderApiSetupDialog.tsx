@@ -581,8 +581,8 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
               <DialogTitle className="flex min-w-0 items-baseline gap-2">
                 {providerDisplayName ? (
                   <>
-                    <span className="min-w-0 truncate font-normal text-base">{providerDisplayName}</span>
-                    <span className="shrink-0 font-normal text-muted-foreground text-sm">· {setupStepTitle}</span>
+                    <span className="min-w-0 truncate text-base font-normal">{providerDisplayName}</span>
+                    <span className="shrink-0 text-sm font-normal text-muted-foreground">· {setupStepTitle}</span>
                   </>
                 ) : (
                   setupStepTitle
@@ -622,7 +622,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                     }>
                     <button
                       type="button"
-                      className="-translate-y-1/2 absolute top-1/2 right-2 flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
+                      className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground"
                       aria-label={
                         showApiKey ? t('settings.provider.api_key.hide_key') : t('settings.provider.api_key.show_key')
                       }
@@ -652,7 +652,7 @@ export default function ProviderApiSetupDialog({ providerId, initialStep, onClos
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex min-h-12 flex-1 items-center justify-center gap-2 text-muted-foreground text-sm">
+                  className="flex min-h-12 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
                   <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden />
                   {t('common.loading')}
                 </div>
@@ -888,7 +888,7 @@ function VerificationProgressRow({
           <div
             role={status === 'error' ? 'alert' : undefined}
             className={cn(
-              'mt-1 break-words text-xs leading-5',
+              'mt-1 text-xs leading-5 break-words',
               status === 'error' ? 'text-error' : 'text-muted-foreground'
             )}>
             {description}
@@ -904,7 +904,7 @@ function SetupErrorMessage({ message, className }: { message: string; className?
     <div
       role="alert"
       className={cn(
-        'flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-destructive text-xs leading-5',
+        'flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive',
         className
       )}>
       <AlertCircle size={15} className="mt-0.5 shrink-0" />

@@ -34,4 +34,18 @@ describe('builtinToolAdapter', () => {
     expect(projectBuiltinToolCall('custom_tool', {})).toBeUndefined()
     expect(projectPiCanonicalToolCall('custom_tool', {})).toMatchObject({ kind: 'generic', category: 'other' })
   })
+
+  it('projects cherry_studio gateway-wrapped built-in tools to canonical UI cards', () => {
+    expect(projectBuiltinToolCall('mcp__cherry_studio__knowledge__kb_search', { query: 'roadmap' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:kb_search'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio_ab12__automation__js', { code: '1+1' })).toMatchObject({
+      kind: 'custom',
+      customType: 'cherry:automation_repl'
+    })
+    expect(projectBuiltinToolCall('mcp__cherry_studio__web_search__web_search', { query: 'cherry' })).toMatchObject({
+      kind: 'web_search'
+    })
+  })
 })

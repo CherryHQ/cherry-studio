@@ -183,10 +183,10 @@ export function Sidebar({
         onClick={handleDismiss}>
         <div
           className={cn(
-            'shell-navigation fixed top-0 bottom-0 left-0 flex w-43.5 select-none flex-col rounded-r-[12px] bg-sidebar shadow-lg shadow-black/15 backdrop-blur-2xl backdrop-saturate-150 dark:shadow-black/25 motion-reduce:animate-none',
+            'shell-navigation fixed top-0 bottom-0 left-0 flex w-43.5 flex-col rounded-r-[12px] bg-sidebar shadow-lg shadow-black/15 backdrop-blur-2xl backdrop-saturate-150 select-none motion-reduce:animate-none dark:shadow-black/25',
             floatingOpen
               ? 'animate-in slide-in-from-left-2'
-              : 'animate-out fill-mode-forwards fade-out-0 slide-out-to-left-full',
+              : 'animate-out fade-out-0 fill-mode-forwards slide-out-to-left-full',
             '[-webkit-app-region:no-drag]',
             (isMac && !isFullscreen) || hasLeadingWindowControls
               ? 'pt-[env(titlebar-area-height)]'
@@ -214,7 +214,7 @@ export function Sidebar({
                   onSearchClick?.()
                   handleDismiss()
                 }}
-                className="flex cursor-pointer items-center gap-2 rounded-md bg-sidebar-accent/50 px-2.5 py-1.5 text-muted-foreground text-xs transition-colors [-webkit-app-region:no-drag] hover:bg-accent">
+                className="flex cursor-pointer items-center gap-2 rounded-md bg-sidebar-accent/50 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors [-webkit-app-region:no-drag] hover:bg-accent">
                 <Search size={13} />
                 <span>{searchLabel}</span>
               </Button>
@@ -265,7 +265,7 @@ export function Sidebar({
       ref={sidebarRef}
       style={{ width: getSidebarDisplayWidthCss(width) }}
       className={cn(
-        'shell-navigation group/sidebar relative z-20 flex h-full shrink-0 select-none flex-col',
+        'shell-navigation group/sidebar relative z-20 flex h-full shrink-0 flex-col select-none',
         windowDragClassName,
         isMacTransparentWindow ? 'bg-transparent' : 'shell-navigation-surface'
       )}>
@@ -278,7 +278,7 @@ export function Sidebar({
               variant="ghost"
               aria-label={searchLabel}
               onClick={onSearchClick}
-              className="flex cursor-pointer items-center gap-2 rounded-md bg-sidebar-accent px-2.5 py-1.5 text-muted-foreground text-xs transition-colors [-webkit-app-region:no-drag] hover:bg-accent">
+              className="flex cursor-pointer items-center gap-2 rounded-md bg-sidebar-accent px-2.5 py-1.5 text-xs text-muted-foreground transition-colors [-webkit-app-region:no-drag] hover:bg-accent">
               <Search size={13} />
               <span>{searchLabel}</span>
             </Button>

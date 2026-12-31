@@ -3,7 +3,8 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { Header } from 'tar'
 import { describe, expect, it } from 'vitest'
 
-import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '../package/official/archive'
+import { maxArchiveBytes, readOfficialArchive, readCommunityArchive } from '@cherrystudio/agent-plugin-format/archive'
+
 import { capabilityDigest } from '../package/official/trust'
 import { npmFixture, packFixture } from './npmFixture'
 
@@ -63,7 +64,7 @@ describe('official npm package', () => {
     const missing = new Map(files)
     missing.delete(server)
     expect(() => packFixture(missing)).toThrow('Missing declared entry')
-    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Undeclared entry')
+    expect(() => packFixture(new Map(files).set(ui, source))).toThrow('Invalid package path')
     expect(() => packFixture(new Map(files).set(server, Buffer.from([0, 1])))).toThrow('Binary payload')
   })
 
@@ -140,11 +141,11 @@ describe('official Worker package', () => {
       npmFixture(archive({ workers: { protocol: 1, summary: { ...entry, id: 'other' } } }))
     )
     expect(capabilityDigest(renamed)).not.toBe(capabilityDigest(pkg))
-    const community = npmFixture(archive({}, 'alice.example'), {
+    const community = npmFixture(archive({}, 'alice.example').set(server, Buffer.from('export default {}')), {
       name: '@alice/cherry-plugin-example',
       version: '1.2.3'
     })
-    expect(() => readCommunityArchive(community)).toThrow(/extension/)
+    expect(readCommunityArchive(community).manifest.extension).toEqual(pkg.manifest.extension)
     for (const change of [
       { workers: undefined },
       { hostAccess: [] },

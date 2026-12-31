@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-zcode-acp
 
+## 0.2.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.4
+
 ## 0.2.3
 
 ### Patch Changes

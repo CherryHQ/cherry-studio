@@ -49,9 +49,9 @@ flowchart TD
   Server -->|approved button contents| Host
   Host --> Check
   Check --> UI[Cherry controls via GenUiRenderer]
-  UI -->|local click| Local[Host checks current event]
-  Local -->|event ID| Root
-  UI -->|business click| Select[Host validates current selection]
+  UI -->|local click or field edit| Local[Host checks current event]
+  Local -->|event ID and edited value if present| Root
+  UI -->|bound action| Select[Host validates current binding]
   UI -->|chat message| Reply[Chat checks submission]
 ```
 
@@ -105,7 +105,8 @@ Worker 可按[布局规则](2026-12-30-gen-ui-layout-composition.md)在已绑定
 | 作者输入 | 宿主接纳的表示与效果 |
 | --- | --- |
 | `onClick` | Worker 在临时表中发送按钮 ID 与 `eventId`。该按钮不带业务引用或消息。用户实际激活控件后，宿主只向 Worker 回送限定在当前视图的事件。React 可以据此提交下一帧。 |
-| `actionRef` | 按钮 ID、无障碍标签和完整引用必须与当前插槽降级文档中的同一个已绑定按钮一致。宿主恢复省略的内容，只有按顺序保留全部获批叶节点时才接受重新分组。只有用户激活控件才能进入 `plugin.surface.select`，由主进程解析目标。 |
+| `onChange` | 原生控件将字符串或已选值数组交给当前字段的回调。只有提交已绑定的操作才会把获准的值发给主进程。 |
+| `actionRef` | 按钮 ID、无障碍标签和完整引用必须与当前插槽降级文档中的同一个已绑定按钮一致。宿主恢复省略的内容，只有按顺序保留全部获批叶节点时才接受重新分组。只有用户激活控件才能进入 `plugin.surface.invoke`，由主进程解析目标。 |
 | `message` | 聊天校验字段并提交用户消息。插件帧拒绝这种效果。聊天拒绝插件引用与事件表。 |
 
 宿主将每帧和每个事件绑定到 `mountId`、`revision` 以及在该版本内单调递增的 `frame`，根据通道确定归属。用户操作时，宿主检查对应帧是否仍在显示。Worker 在调用闭包前也要核对当前事件处理表。
@@ -114,7 +115,9 @@ Worker 可按[布局规则](2026-12-30-gen-ui-layout-composition.md)在已绑定
 
 ## 兼容性与迁移
 
-静态文档与降级文档继续使用现有服务端 JSX 导入源。只有需要自定义交互的视图才启用 Worker 入口。现有字段、标签页和排序继续由原来的组件管理。首个新增回调为 `Button.onClick`。本次不引入受控字段回调、通用服务端命令或模型编写的程序。临时帧不写入历史，也不扩展模型工具的输入结构。
+[插件插槽交互](2026-12-31-plugin-slot-interactions.md)定义受控编辑和绑定表单提交。宿主在等待新帧及切回静态文档时保留用户编辑。聊天文档沿用已有行为。
+
+静态文档和降级视图使用服务端 JSX 入口。需要自定义交互时启用 Worker。临时事件不进入历史记录或模型工具的 schema。
 
 ## 后果
 

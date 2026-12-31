@@ -2,6 +2,15 @@ import * as z from 'zod'
 
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+export const anthropicInlineImageSchema = z.object({
+  type: z.literal('image'),
+  source: z.object({
+    type: z.literal('base64'),
+    media_type: z.string().startsWith('image/'),
+    data: z.string().min(1)
+  })
+})
+
 declare const persistedMessagePartsBrand: unique symbol
 
 /**

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
-import { BUILTIN_PLUGIN_TOOL_CATALOG, BUILTIN_PLUGIN_TOOL_GROUPS } from '@shared/ai/builtinPluginTools'
+import {
+  BUILTIN_PLUGIN_SKILL_REQUIREMENTS,
+  BUILTIN_PLUGIN_TOOL_CATALOG,
+  BUILTIN_PLUGIN_TOOL_GROUPS,
+  isBuiltinSkillAllowedByTools
+} from '@shared/ai/builtinPluginTools'
 
 import { builtinAgentPlugins, builtinToolDefaults } from '../builtinPluginCatalog'
+import { allowsBuiltinSkill } from '../builtinPluginState'
 
 describe('builtin plugin tool catalog', () => {
   it('lists each configurable tool once under its runtime owner', () => {
@@ -34,5 +40,30 @@ describe('builtin plugin tool catalog', () => {
         preference: group.preference
       }))
     ).toEqual(manifestGroups)
+  })
+
+  it('keeps wizard builtin skill requirements in parity with Main plugin manifests and allowsBuiltinSkill', () => {
+    for (const plugin of builtinAgentPlugins) {
+      if (!plugin.mcpServers.length) continue
+      for (const skillName of plugin.skills) {
+        expect(BUILTIN_PLUGIN_SKILL_REQUIREMENTS[skillName.toLowerCase()], skillName).toBeDefined()
+      }
+    }
+
+    const cases = [
+      { folderName: 'cherry-schedules', disabled: [] },
+      { folderName: 'cherry-schedules', disabled: ['mcp__schedules__cron'] },
+      { folderName: 'cherry-notifications', disabled: ['mcp__schedules__notify'] },
+      { folderName: 'cherry-browser', disabled: ['cherry-browser'] },
+      { folderName: 'cherry-computer', disabled: ['cherry-computer'] },
+      { folderName: 'office-transform', disabled: ['mcp__files__to_markdown'] },
+      { folderName: 'skill-creator', disabled: ['mcp__extensions__search_skills', 'mcp__extensions__install_skill'] }
+    ]
+    for (const { folderName, disabled } of cases) {
+      const skill = { source: 'builtin' as const, folderName, namespace: null }
+      expect(isBuiltinSkillAllowedByTools(skill, disabled), `${folderName} (${disabled.join(',')})`).toBe(
+        allowsBuiltinSkill(skill, disabled)
+      )
+    }
   })
 })

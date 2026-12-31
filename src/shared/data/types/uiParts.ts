@@ -57,12 +57,13 @@ export type ErrorPartData = Partial<SerializedError> & {
 }
 
 /** Translation data — replaces TranslationBlock */
-export interface TranslationPartData {
-  content: string
-  targetLanguage: string
-  sourceLanguage?: string
-  sourceBlockId?: string
-}
+export const TranslationPartDataSchema = z.strictObject({
+  content: z.string(),
+  targetLanguage: z.string(),
+  sourceLanguage: z.string().optional(),
+  sourceBlockId: z.string().optional()
+})
+export type TranslationPartData = z.infer<typeof TranslationPartDataSchema>
 
 /** Video data — replaces VideoBlock */
 export interface VideoPartData {
@@ -637,6 +638,16 @@ export function isBlankUserTurn(input: {
   parts: readonly unknown[] | undefined
 }): boolean {
   return input.role === 'user' && input.status === 'success' && (input.parts?.length ?? 0) === 0
+}
+
+/** Replace only the inline translation, keeping edits made while the translation was streaming. */
+export function withTranslationPart(
+  parts: readonly CherryMessagePart[] | undefined,
+  translation: TranslationPartData | null
+): CherryMessagePart[] {
+  const content: CherryMessagePart[] = (parts ?? []).filter((part) => part.type !== 'data-translation')
+  if (translation) content.push({ type: 'data-translation', data: translation })
+  return content
 }
 
 /** Replace the aggregate knowledge scope part while preserving every content part. */

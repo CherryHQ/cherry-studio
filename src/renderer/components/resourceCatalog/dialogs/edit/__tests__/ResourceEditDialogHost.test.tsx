@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
-import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
+import { OPEN_MAIN_ROUTE_EVENT, openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 
 import { ResourceEditDialogHost } from '../ResourceEditDialogHost'
@@ -77,17 +77,30 @@ vi.mock('../AgentEditDialog', async () => {
     AgentEditDialog: ({
       open,
       onOpenChange,
+      onCloseImmediate,
       resource
     }: {
       open: boolean
       onOpenChange: (open: boolean) => void
-      resource: { id: string } | null
+      onCloseImmediate?: () => void
+      resource: { id: string; configuration?: { local_profile?: boolean } } | null
     }) =>
       resource ? (
         <div data-testid="agent-edit-dialog" data-open={open}>
           <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
               <DialogTitle>Edit agent</DialogTitle>
+              {resource.configuration?.local_profile ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onCloseImmediate) onCloseImmediate()
+                    else onOpenChange(false)
+                    openRoute('/settings/local-agents', { id: resource.id })
+                  }}>
+                  Runtime settings
+                </button>
+              ) : null}
               <button type="button" onClick={() => onOpenChange(false)}>
                 close
               </button>
@@ -99,9 +112,11 @@ vi.mock('../AgentEditDialog', async () => {
 })
 
 describe('ResourceEditDialogHost', () => {
-  it('consumes a local agent edit request before hiding the workspace so Back stays in the workspace', () => {
+  it('clears a local agent edit target synchronously before Runtime settings hides the workspace via Activity', () => {
     vi.useFakeTimers()
-    mocks.useAgent.mockReturnValue({ agent: { id: 'local-1', type: 'local' } })
+    mocks.useAgent.mockReturnValue({
+      agent: { id: 'custom-1', type: 'local', configuration: { local_profile: true } }
+    })
 
     function Workspace() {
       const [settings, setSettings] = useState(false)
@@ -122,7 +137,7 @@ describe('ResourceEditDialogHost', () => {
             </button>
           )}
           <Activity mode={settings ? 'hidden' : 'visible'}>
-            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'local-1' })}>
+            <button type="button" onClick={() => setTarget({ kind: 'agent', id: 'custom-1' })}>
               Edit local agent
             </button>
             <span>{target ? 'Pending edit' : 'No pending edit'}</span>
@@ -134,11 +149,21 @@ describe('ResourceEditDialogHost', () => {
 
     render(<Workspace />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit local agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Runtime settings' }))
     fireEvent.click(screen.getByRole('button', { name: 'Back to workspace' }))
 
     expect(screen.queryByRole('button', { name: 'Back to workspace' })).not.toBeInTheDocument()
     expect(screen.getByText('No pending edit')).toBeVisible()
     expect(screen.queryByTestId('agent-edit-dialog')).not.toBeInTheDocument()
+  })
+
+  it('opens the edit dialog for a base local agent without a runtime settings jump button', () => {
+    mocks.useAgent.mockReturnValue({ agent: { id: 'local-1', type: 'local' } })
+
+    render(<ResourceEditDialogHost target={{ kind: 'agent', id: 'local-1' }} onOpenChange={mocks.onOpenChange} />)
+
+    expect(screen.getByTestId('agent-edit-dialog')).toHaveAttribute('data-open', 'true')
+    expect(screen.queryByRole('button', { name: 'Runtime settings' })).not.toBeInTheDocument()
   })
 
   afterEach(() => {

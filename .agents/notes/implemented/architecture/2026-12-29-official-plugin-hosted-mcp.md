@@ -10,7 +10,7 @@ A user installs GitHub, adds its review server to Agent A and asks for PR 42 in 
 
 ## Current behavior and evidence
 
-The [official manifest](../../../../src/main/features/plugins/__tests__/officialManifest.test.ts) rejects `contributes.mcpServers`. The [community preview](../../../../src/main/features/plugins/package/community.ts) only inspects server keys. The [Server SDK](../../../../packages/plugin-sdk/src/server/index.ts) lets the verified plugin register a factory during setup. The [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) publishes it after the installation commits.
+The [official manifest](../../../../src/main/features/plugins/__tests__/officialManifest.test.ts) rejects `contributes.mcpServers`. The [community preview](../../../../packages/agent-plugin-format/src/community.ts) reports static entries and access requests. It cannot enumerate dynamic registrations. The [Server SDK](../../../../packages/plugin-sdk/src/server/index.ts) lets the verified plugin register a factory during setup. The [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) publishes it after the installation commits.
 
 [Agent bridge assembly](../../../../src/main/ai/runtime/agentMcpServers.ts) resolves selected servers through a [live mount](../../../../src/main/ai/mcp/hostedMount.ts). Ordinary chats and unselected Agents cannot acquire it. A [hosted connection](../../../../src/main/ai/mcp/hostedMcp.ts) can therefore serve two workspaces without relying on an open page or a shared current session.
 

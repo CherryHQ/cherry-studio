@@ -24,7 +24,6 @@ import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
 import { RedactionInferenceService } from '@main/ai/localModel'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
-import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
@@ -181,7 +180,6 @@ export const services = {
   LocalAgentInstallService,
   LocalAgentOverlayService,
   LocalAgentAuthService,
-  LocalAgentMcpBridgeService,
   FileManager,
   FileEditService,
   FileSaveStreamService,
