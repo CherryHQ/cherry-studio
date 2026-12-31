@@ -158,7 +158,7 @@ export const MiniAppArtifactActions: FC<Props> = ({ handle, topicId }) => {
             <DialogHeader>
               <DialogTitle>{t('miniApp.authoring.launchpad_title')}</DialogTitle>
             </DialogHeader>
-            <p className="text-muted-foreground text-sm">{t('miniApp.authoring.launchpad_hint')}</p>
+            <p className="text-sm text-muted-foreground">{t('miniApp.authoring.launchpad_hint')}</p>
             <DialogFooter>
               <Button variant="outline" disabled={launchpadBusy} onClick={() => void answerLaunchpad('dismiss')}>
                 {t('miniApp.authoring.launchpad_not_now')}

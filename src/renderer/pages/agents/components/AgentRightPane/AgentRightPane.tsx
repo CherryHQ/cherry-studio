@@ -3292,6 +3292,9 @@ const AGENT_MINIAPP_PREVIEW_PANE_CAPABILITY = {
     instanceKey: `session:${scope.meta.sessionId ?? ''}:mini-app-previews`,
     title: scope.previewsTitle,
     readiness: scope.meta.sessionId ? ('ready' as const) : ('unavailable' as const),
+    canMaximize: true
+  })
+} satisfies RightPanelCapability<AgentRightPanelScope>
 const AGENT_CHANGES_PANE_CAPABILITY = {
   component: AgentChangesRightPanel,
   resolve: (scope: AgentRightPanelScope) => ({
