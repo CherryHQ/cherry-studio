@@ -7,9 +7,11 @@ import { appStateTable } from '@data/db/schemas/appState'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentAvatarFileRefTable, assistantAvatarFileRefTable } from '@data/db/schemas/fileRelations'
+import { loadBuiltinAgentSeedDefaults } from '@data/db/seeding/builtinAgentSeedDefaults'
 import { seeders } from '@data/db/seeding/seederRegistry'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
-import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
+import { agentService } from '@data/services/AgentService'
+import { BUILTIN_AGENT_ROLE, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 describe('DefaultAvatarUpgradeSeeder', () => {
@@ -64,7 +66,10 @@ describe('DefaultAvatarUpgradeSeeder', () => {
 
   it('upgrades the stock toolbox only for the trusted support agent and preserves user choices', () => {
     const runner = new SeedRunner(dbh.db)
-    runner.runAll(seeders.filter((seed) => seed.name === 'cherrySupport'))
+    const supportDefaults = loadBuiltinAgentSeedDefaults(BUILTIN_AGENT_ROLE.SUPPORT)
+    dbh.db.transaction((tx) => {
+      agentService.createBuiltinAgentTx(tx, { ...supportDefaults, builtinRole: BUILTIN_AGENT_ROLE.SUPPORT }, null)
+    })
     const supportId = eq(agentTable.id, CHERRY_SUPPORT_AGENT_ID)
     const read = () => dbh.db.select().from(agentTable).where(supportId).get()!
     const support = read()
