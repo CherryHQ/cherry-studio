@@ -74,7 +74,7 @@ export default defineServerPlugin({
     const refs = createGitRefReader(git, ctx.query, lifetime.signal, engines)
     const shadowStore = new ShadowCheckpointStore(git, {
       checkpointsRoot: path.join(ctx.paths.data, 'checkpoints'),
-      shadowIndexRoot: path.join(ctx.paths.cache, 'vcs', 'shadow-indexes')
+      shadowIndexRoot: path.join(ctx.paths.cache || path.join(ctx.paths.data, 'cache'), 'vcs', 'shadow-indexes')
     })
     const provider = createGitVcsProvider(git, {
       tempDir: path.join(ctx.paths.data, 'tmp'),
