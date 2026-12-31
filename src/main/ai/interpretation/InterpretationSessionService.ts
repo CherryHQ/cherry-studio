@@ -358,10 +358,11 @@ export class InterpretationSessionService extends BaseService {
       info.languages.some((language) => language.source === source && language.target === target)
     )
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
-    const { name } = info
+    const { name, demo } = info
+    const identity = { id: engine.id, name, ...(demo && { demo }) }
     return info.kind === 'cloud'
-      ? { id: engine.id, name, kind: info.kind, service: info.service }
-      : { id: engine.id, name, kind: info.kind }
+      ? { ...identity, kind: info.kind, service: info.service }
+      : { ...identity, kind: info.kind }
   }
 
   private async launch(session: Session): Promise<void> {

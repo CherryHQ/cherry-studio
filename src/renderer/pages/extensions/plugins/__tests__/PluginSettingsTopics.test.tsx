@@ -1,17 +1,8 @@
-import {
-  type AnyRoute,
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  Outlet,
-  RouterProvider
-} from '@tanstack/react-router'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Type } from 'lucide-react'
 import { type ReactElement, useEffect, useEffectEvent, useState } from 'react'
-import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
@@ -19,9 +10,7 @@ import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/servic
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 
-import { Route as LayoutRoute } from '../../../../routes/app/marketplace'
-import { Route as PluginRoute } from '../../../../routes/app/marketplace/plugins.$pluginId'
-import { Route as TopicRoute } from '../../../../routes/app/marketplace/plugins.$pluginId.$topicId'
+import { openAt } from './pluginPages'
 
 const { request, listeners } = vi.hoisted(() => ({
   request: vi.fn(),
@@ -94,25 +83,6 @@ async function report(next: Partial<typeof state> = {}) {
     await uiPluginRegistry.sync(summary(), false, loadSurfaces)
     for (const listener of listeners.get('plugin.state_changed') ?? []) listener(summary())
   })
-}
-
-function openAt(...addresses: string[]) {
-  const root = createRootRoute({ component: Outlet })
-  const attach = (route: unknown, path: string, parent: () => AnyRoute) =>
-    (route as AnyRoute).update({ id: path, path, getParentRoute: parent } as never)
-  const layout = attach(LayoutRoute, '/app/marketplace', () => root)
-  const plugin = attach(PluginRoute, '/plugins/$pluginId', () => layout)
-  const topic = attach(TopicRoute, '/$topicId', () => plugin)
-  const router = createRouter({
-    routeTree: root.addChildren([layout.addChildren([plugin.addChildren([topic])])]),
-    history: createMemoryHistory({ initialEntries: addresses })
-  })
-  render(
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-      <RouterProvider router={router as never} />
-    </SWRConfig>
-  )
-  return { router, address: () => router.state.location.pathname }
 }
 
 const heading = (name: string) => screen.findByRole('heading', { level: 1, name })

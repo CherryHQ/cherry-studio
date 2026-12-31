@@ -1,19 +1,19 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ChevronRight, Cloud, Laptop, Play, Square, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Cloud, Laptop, Play, Square } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, SegmentedControl } from '@cherrystudio/ui'
-import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { engineName } from '@renderer/components/interpretation/engineName'
+import { directionsOf } from '@renderer/components/interpretation/languagePair'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 
 import { CaptionPreview } from './CaptionPreview'
-import { engineName } from './engineName'
-import { canInterpret, directionsOf } from './interpreterSetup'
+import { canInterpret } from './interpreterSetup'
 import { LanguagePairPicker } from './LanguagePairPicker'
-import { problemKey } from './problemText'
+import { ProblemNotice } from './ProblemNotice'
 import {
   type InterpreterSession,
   type InterpreterSetup,
@@ -127,17 +127,15 @@ export function EngineSummary({ id, engine }: { readonly id?: string; readonly e
   )
 }
 
-function StartBar({ setup: { engine, problem }, session: { active, refusal, start, stop } }: PanelProps) {
+function StartBar({ setup, session }: PanelProps) {
   const { t } = useTranslation()
-  const error = refusal ? ERROR_KEYS[refusal] : !active && problem ? problemKey(problem) : undefined
+  const { engine, problem } = setup
+  const { active, refusal, start, stop } = session
 
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-      {error ? (
-        <p role="alert" className="flex min-w-0 items-center gap-2 text-sm">
-          <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
-          {t(error)}
-        </p>
+      {refusal || (problem && !active) ? (
+        <ProblemNotice setup={setup} session={session} />
       ) : (
         engine && (
           <p className="min-w-0 text-sm text-muted-foreground">

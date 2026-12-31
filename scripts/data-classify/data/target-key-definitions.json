@@ -2118,6 +2118,13 @@
       "description": "Own colour of the translation in the interpretation captions as #rrggbb, or empty for the colour of the preset"
     },
     {
+      "targetKey": "feature.interpretation.caption.width",
+      "type": "number",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Width of the interpretation captions in percent of the display. Without one, they are as wide as is easy to read"
+    },
+    {
       "targetKey": "feature.interpretation.engine",
       "type": "string",
       "defaultValue": null,

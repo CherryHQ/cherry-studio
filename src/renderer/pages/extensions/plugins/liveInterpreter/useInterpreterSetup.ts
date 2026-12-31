@@ -5,12 +5,13 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { directionsOf, pairOf } from '@renderer/components/interpretation/languagePair'
 import { ipcApi } from '@renderer/ipc'
 import type { InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-import { chosenEngine, directionsOf, pairOf, setupProblem } from './interpreterSetup'
+import { chosenEngine, setupProblem } from './interpreterSetup'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
 const ENGINES = 'ai.interpretation.engine.list'

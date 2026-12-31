@@ -1,3 +1,4 @@
+import { directionsOf } from '@renderer/components/interpretation/languagePair'
 import type { InterpretationDirection, InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
@@ -26,15 +27,6 @@ export function chosenEngine(
   return local.find(({ status }) => status === 'ready') ?? local[0]
 }
 
-export function directionsOf({ first, second, twoWay }: InterpretationLanguagePair): InterpretationDirection[] {
-  const there = { source: first, target: second }
-  return twoWay ? [there, { source: second, target: first }] : [there]
-}
-
-export function pairOf([{ source, target }, back]: readonly InterpretationDirection[]): InterpretationLanguagePair {
-  return { first: source, second: target, twoWay: back !== undefined }
-}
-
 export function canInterpret(
   { languages }: InterpretationEngineInfo,
   directions: readonly InterpretationDirection[]
@@ -42,6 +34,16 @@ export function canInterpret(
   return directions.every(({ source, target }) =>
     languages.some((language) => language.source === source && language.target === target)
   )
+}
+
+/** What the engine itself still needs. */
+export function engineProblem({ status }: InterpretationEngineInfo): SetupProblem | undefined {
+  return status === 'ready' ? undefined : NOT_READY[status]
+}
+
+/** Every language it hears or translates into. */
+export function engineLanguages({ languages }: InterpretationEngineInfo): string[] {
+  return [...new Set(languages.flatMap(({ source, target }) => [source, target]))]
 }
 
 /** Why a session cannot start with these settings. */
@@ -53,8 +55,7 @@ export function setupProblem(
   if (!engines.length) return 'no_engine'
   const engine = chosenEngine(engines, engineId)
   if (!engine) return engineId === null ? 'engine_not_chosen' : 'engine_not_found'
-  if (engine.status !== 'ready') return NOT_READY[engine.status]
-  return canInterpret(engine, directionsOf(pair)) ? undefined : 'language_unsupported'
+  return engineProblem(engine) ?? (canInterpret(engine, directionsOf(pair)) ? undefined : 'language_unsupported')
 }
 
 export type LanguageSide = 'first' | 'second'

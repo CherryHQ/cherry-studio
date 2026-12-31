@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next'
 
+import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
+import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 
-import { engineName } from './engineName'
 import { useLanguageName } from './LanguagePairPicker'
 import { problemKey } from './problemText'
 import { useInterpreterSetup } from './useInterpreterSetup'
@@ -30,11 +31,7 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
       ...(problem && { attention: t(problemKey(problem)) })
     },
     captions: {
-      label: [
-        t(`interpretation.caption.style.preset_${look.preset}`),
-        t(`interpretation.caption.content.${look.content}`),
-        look.size
-      ].join(' · ')
+      label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')
     }
   })
 }

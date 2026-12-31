@@ -63,6 +63,7 @@ export function CaptionBox({ look, pair, scale }: CaptionBoxProps) {
 
 const ROOM = 152
 
+/** The captions over an empty background, for the first page. */
 export function CaptionPreview({ look, pair }: Omit<CaptionBoxProps, 'scale'>) {
   const { t } = useTranslation()
   const { height, paddingY } = captionMetrics(look)

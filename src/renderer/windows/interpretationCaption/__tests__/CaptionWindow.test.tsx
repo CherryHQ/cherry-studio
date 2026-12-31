@@ -780,6 +780,14 @@ describe('CaptionWindow', () => {
         expect(captionIpc.requestsTo('ai.interpretation.session.set_directions')).toEqual([
           { sessionId: SESSION, directions: [{ source: 'ja', target: 'zh' }] }
         ])
+        // The next session starts with them.
+        await waitFor(() =>
+          expect(storedPreferences.read('feature.interpretation.languages')).toEqual({
+            first: 'ja',
+            second: 'zh',
+            twoWay: false
+          })
+        )
       })
 
       it('swaps the two languages, but only when the engine can', async () => {
@@ -833,6 +841,7 @@ describe('CaptionWindow', () => {
       await user.click(button(/^Languages/))
       await user.click(await screen.findByRole('button', { name: 'Swap' }))
       expect(status()).toBe(i18n.t('interpretation.error.language_unsupported'))
+      expect(storedPreferences.read('feature.interpretation.languages')).toMatchObject({ first: 'zh', second: 'en' })
       expect(groups()).toEqual(['Hi'])
       await act(() => vi.advanceTimersByTimeAsync(6_100))
       expect(status()).toBe('')

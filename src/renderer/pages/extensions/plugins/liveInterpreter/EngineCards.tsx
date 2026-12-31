@@ -1,0 +1,125 @@
+import { Cloud, Languages, Laptop, Lock, TriangleAlert, Wifi } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { engineName } from '@renderer/components/interpretation/engineName'
+import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
+
+import { engineLanguages, engineProblem } from './interpreterSetup'
+import { useLanguageName } from './LanguagePairPicker'
+import { problemKey } from './problemText'
+import { SettingPanel } from './Setting'
+import type { InterpreterSetup } from './useInterpreterSetup'
+
+const SHOWN_LANGUAGES = 3
+
+/** The engines side by side, with what tells them apart. */
+export function EngineCards({ setup: { engines, engine, chooseEngine } }: { readonly setup: InterpreterSetup }) {
+  const { t } = useTranslation()
+  if (!engines) return null
+
+  return (
+    <SettingPanel title={t('interpretation.settings.engine')} hint={t('interpretation.settings.engine_hint')}>
+      {engines.length ? (
+        <div className="grid gap-3 @2xl/settings:grid-cols-2">
+          {engines.map((info) => (
+            <EngineCard
+              key={info.id}
+              engine={info}
+              checked={info.id === engine?.id}
+              onChoose={() => chooseEngine(info.id)}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="flex h-16 items-center rounded-lg border border-dashed border-border px-3 text-sm text-muted-foreground">
+          {t('interpretation.settings.no_engine')}
+        </p>
+      )}
+    </SettingPanel>
+  )
+}
+
+interface CardProps {
+  readonly engine: InterpretationEngineInfo
+  readonly checked: boolean
+  readonly onChoose: () => void
+}
+
+function EngineCard({ engine, checked, onChoose }: CardProps) {
+  const { t } = useTranslation()
+  const Icon = engine.kind === 'cloud' ? Cloud : Laptop
+  const problem = engineProblem(engine)
+  return (
+    <label className="group relative cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60">
+      <input
+        type="radio"
+        name="interpreter-engine"
+        className="peer sr-only"
+        aria-label={engineName(engine, t)}
+        checked={checked}
+        disabled={problem === 'unsupported'}
+        onChange={onChoose}
+      />
+      <span className="block h-full rounded-lg border border-border-subtle p-3 outline-1 -outline-offset-1 outline-transparent peer-checked:border-foreground peer-checked:outline-foreground peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50">
+        <span className="mb-2 flex items-center gap-2 text-sm font-medium">
+          <Icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
+          <span className="min-w-0 truncate">{engineName(engine, t)}</span>
+          <span
+            aria-hidden
+            className="ml-auto flex size-4 shrink-0 items-center justify-center rounded-full border border-border group-has-checked:border-foreground">
+            <span className="size-2 rounded-full bg-foreground opacity-0 group-has-checked:opacity-100" />
+          </span>
+        </span>
+        <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
+          <EnginePrivacy engine={engine} />
+        </Fact>
+        <Fact icon={Wifi} name={t('interpretation.settings.network')}>
+          {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
+        </Fact>
+        <Fact icon={Languages} name={t('interpretation.settings.languages')}>
+          <EngineLanguages engine={engine} />
+        </Fact>
+        {problem && (
+          <span className="mt-1 flex items-center gap-2 text-xs leading-6">
+            <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+            {t(problemKey(problem))}
+          </span>
+        )}
+      </span>
+    </label>
+  )
+}
+
+function EnginePrivacy({ engine }: { readonly engine: InterpretationEngineInfo }) {
+  const { t } = useTranslation()
+  if (engine.demo) return t('interpretation.settings.demo_privacy')
+  return engine.kind === 'cloud'
+    ? t('interpretation.caption.audio.cloud', { service: engine.service })
+    : t('interpretation.caption.audio.local')
+}
+
+function EngineLanguages({ engine }: { readonly engine: InterpretationEngineInfo }) {
+  const { t, i18n } = useTranslation()
+  const nameOf = useLanguageName()
+  const languages = engineLanguages(engine)
+  if (languages.length > SHOWN_LANGUAGES)
+    return t('interpretation.settings.language_count', { count: languages.length })
+  return new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(languages.map(nameOf))
+}
+
+interface FactProps {
+  readonly icon: typeof Lock
+  readonly name: string
+  readonly children: ReactNode
+}
+
+function Fact({ icon: Icon, name, children }: FactProps) {
+  return (
+    <span className="grid grid-cols-[1rem_4.5rem_minmax(0,1fr)] items-start gap-2 text-xs leading-6">
+      <Icon aria-hidden className="mt-1.5 size-3.5 text-muted-foreground" strokeWidth={1.75} />
+      <span className="truncate text-muted-foreground">{name}</span>
+      <span>{children}</span>
+    </span>
+  )
+}

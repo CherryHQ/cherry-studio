@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService, Emitter } from '@main/core/lifecycle'
+import type { CaptionPlace } from '@shared/ai/interpretation'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
@@ -66,6 +67,7 @@ describe('InterpretationCaptionWindowService', () => {
   let displays: Rectangle[]
   let cursor: { x: number; y: number }
   let placed: unknown[]
+  let told: CaptionPlace[]
   const displayEvents = new EventEmitter()
 
   beforeEach(async () => {
@@ -75,6 +77,7 @@ describe('InterpretationCaptionWindowService', () => {
     displays = [LAPTOP]
     cursor = { x: 700, y: 400 }
     placed = []
+    told = []
     manager = new FakeWindowManager()
     const nearest = ({ x, y }: { x: number; y: number }) => {
       const distance = (area: Rectangle) =>
@@ -93,7 +96,9 @@ describe('InterpretationCaptionWindowService', () => {
       WindowManager: () => manager,
       InterpretationSessionService: () => sessions,
       IpcApiService: () => ({
-        broadcast: () => {},
+        broadcast: (name: string, payload: CaptionPlace) => {
+          if (name === 'ai.interpretation.caption_window.place_changed') told.push(payload)
+        },
         send: (id: string, name: string, payload: unknown) => placed.push([id, name, payload])
       })
     })
@@ -308,6 +313,51 @@ describe('InterpretationCaptionWindowService', () => {
       expect(window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
       captions.passClicks(WINDOW, false)
       expect(window.setIgnoreMouseEvents.mock.lastCall?.[0]).toBe(false)
+    })
+
+    describe('chosen in the settings', () => {
+      const HALF = { box: { x: 16, y: 16, width: 720, height: 100 }, width: 50 }
+
+      it('is where the next session opens, at the chosen share of its display', async () => {
+        expect(captions.getPlace()).toMatchObject({ workArea: LAPTOP, width: null, moved: false })
+        const place = await captions.setPlace(HALF)
+        expect(place).toEqual({ workArea: LAPTOP, anchor: HALF.box, width: 50, moved: true })
+        expect(captions.getPlace()).toEqual(place)
+
+        const window = await running()
+        stripAndBox(100)
+        expect(window.bounds).toEqual({ x: 16, y: 16, width: 720, height: 144 })
+      })
+
+      it('moves the open window at once and returns to the display with the pointer', async () => {
+        displays = [LAPTOP, PROJECTOR]
+        const window = await running()
+        stripAndBox(100)
+        await captions.setPlace({ ...HALF, box: { ...HALF.box, x: 2000, width: 960 } })
+        expect(window.bounds).toEqual({ x: 2000, y: 16, width: 960, height: 144 })
+        expect(placed.at(-1)).toMatchObject([WINDOW, 'ai.interpretation.caption_window.placed', { stripSide: 'below' }])
+
+        expect(await captions.setPlace({ box: null, width: null })).toMatchObject({ workArea: LAPTOP, moved: false })
+        expect(window.bounds).toEqual({ x: 259, y: 900 - 16 - 100 - 44, width: 922, height: 144 })
+        expect(application.get('CacheService').getPersist('interpretation.caption_box')).toBeNull()
+      })
+
+      it('stays inside the display', async () => {
+        const { anchor } = await captions.setPlace({ box: { x: 1300, y: 850, width: 720, height: 100 }, width: 100 })
+        expect(anchor).toEqual({ x: 0, y: 800, width: 1440, height: 100 })
+      })
+
+      it('tells every window where the captions went, also when someone drags them', async () => {
+        await running()
+        stripAndBox(100)
+        await captions.setPlace(HALF)
+        captions.moveBy(WINDOW, { x: 30, y: 0 })
+        captions.drag(WINDOW, 'start')
+        cursor = { x: cursor.x + 20, y: cursor.y }
+        captions.drag(WINDOW, 'move')
+        captions.drag(WINDOW, 'end')
+        expect(told.map(({ anchor }) => anchor.x)).toEqual([16, 46, 66])
+      })
     })
 
     it('ignores every window but its own', async () => {
