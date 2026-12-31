@@ -1,7 +1,8 @@
 import * as z from 'zod'
 
 import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
-import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, type GenUiInput, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -381,3 +382,92 @@ export const workspaceProgress = z.strictObject({
   percent: z.number().min(0).max(100).optional(),
   logLines: z.array(progressLine).max(256).optional()
 })
+
+// Compile-time bidirectional contract checks against @cherrystudio/protocol/plugin/surfaces.
+// Any field added, removed, or changed on either side fails typecheck (including optional fields).
+type JsonValue = z.infer<ReturnType<typeof z.json>>
+type HostIconSymbol = z.infer<typeof genUiIconSymbol>
+type DeepMutable<T> = T extends GenUiInput | ((...args: never[]) => unknown)
+  ? T
+  : T extends readonly (infer U)[]
+    ? DeepMutable<U>[]
+    : T extends object
+      ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+      : T
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+type AssertAssignable<Actual, Expected> = Actual extends Expected ? true : false
+
+type WithHostIcon<T> = Omit<T, 'icon'> & { icon?: HostIconSymbol }
+type WithJsonDefault<T> = Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+type HostSurfaceIcon = Omit<SurfaceProtocol.SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
+type HostSurfacePageTab = Omit<SurfaceProtocol.SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
+type HostSurfaceAction = Omit<SurfaceProtocol.SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
+type HostSurfaceSnapshotData = Omit<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>, 'badge'> & {
+  badge?: Omit<NonNullable<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>['badge']>, 'icon'> & {
+    icon?: HostSurfaceIcon
+  }
+}
+type HostSurfaceDeclarationInput = DeepMutable<
+  Omit<
+    SurfaceProtocol.SurfaceDeclaration,
+    'versionControl' | 'launchpad' | 'panel' | 'settings' | 'badge' | 'summary' | 'workspace' | 'header'
+  > & {
+    versionControl?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>, 'clone'> & {
+      clone?: WithHostIcon<NonNullable<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>['clone']>>
+    }
+    launchpad?: readonly WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['launchpad']>[number]>[]
+    panel?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['panel']>>
+    settings?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>, 'schema'> & {
+      schema: readonly WithJsonDefault<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>['schema'][number]>[]
+    }
+    badge?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['badge']>>
+    summary?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['summary']>>
+    workspace?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['workspace']>>
+    header?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['header']>>
+  }
+>
+
+export type SurfaceContractChecks = [
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceDeclaration>>, HostSurfaceDeclarationInput>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfaceDeclaration>, SurfaceProtocol.SurfaceDeclaration>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceIcon>>, DeepMutable<HostSurfaceIcon>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfaceIcon>, SurfaceProtocol.SurfaceIcon>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfacePageTab>>, DeepMutable<HostSurfacePageTab>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfacePageTab>, SurfaceProtocol.SurfacePageTab>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceScope>>, DeepMutable<SurfaceProtocol.SurfaceScope>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceScope>>, DeepMutable<SurfaceProtocol.SurfaceScope>>>,
+  AssertTrue<
+    IsExact<DeepMutable<z.output<typeof surfaceStatus>>, DeepMutable<SurfaceProtocol.SurfaceStatusData<GenUiInput>>>
+  >,
+  AssertTrue<IsExact<z.output<typeof surfaceDemand>[number], SurfaceProtocol.SurfaceSlot>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceValues>>, DeepMutable<SurfaceProtocol.SurfaceValues>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof commandResult>>, DeepMutable<SurfaceProtocol.SurfaceCommandResult>>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfacePageAction>>, DeepMutable<HostSurfaceAction>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfacePageAction>, SurfaceProtocol.SurfaceAction>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceHostAction>>, DeepMutable<SurfaceProtocol.SurfaceHostAction>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceHostAction>>, DeepMutable<SurfaceProtocol.SurfaceHostAction>>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceCommand>>, DeepMutable<SurfaceProtocol.SurfaceCommandMetadata>>>,
+  AssertTrue<
+    IsExact<DeepMutable<z.output<typeof surfaceCommand>>, DeepMutable<SurfaceProtocol.SurfaceCommandMetadata>>
+  >,
+  AssertTrue<
+    IsExact<
+      DeepMutable<Omit<z.output<typeof surfaceReading>, 'revision' | 'bindings' | 'selectedTab'>>,
+      DeepMutable<HostSurfaceSnapshotData>
+    >
+  >,
+  AssertTrue<
+    AssertAssignable<
+      Omit<z.output<typeof surfaceReading>, 'revision' | 'bindings' | 'selectedTab'>,
+      SurfaceProtocol.SurfaceSnapshotData<GenUiInput>
+    >
+  >,
+  AssertTrue<
+    IsExact<
+      DeepMutable<Omit<z.output<typeof workspaceChoice>, 'token'>>,
+      DeepMutable<SurfaceProtocol.SurfaceWorkspaceChoiceData>
+    >
+  >,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof workspaceProgress>>, DeepMutable<SurfaceProtocol.WorkspaceProgress>>>
+]
