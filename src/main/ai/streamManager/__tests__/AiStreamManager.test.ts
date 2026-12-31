@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 
+import type { Span } from '@opentelemetry/api'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
 import Database from 'better-sqlite3'
@@ -5229,15 +5230,28 @@ describe('AiStreamManager', () => {
       vi.useRealTimers()
       mockStreamText.mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
       const listener = new FakeListener('l:a')
-      startSingle(mgr, {
+      const span = { setAttribute: vi.fn(), setStatus: vi.fn(), recordException: vi.fn(), end: vi.fn() }
+      mgr.send({
         topicId: 'a',
-        modelId: 'provider-a::model-a',
-        request: { ...req('a'), messageId: 'assistant-resume', messages: [resumedAssistant()] },
+        models: [
+          {
+            modelId: 'provider-a::model-a',
+            request: { ...req('a'), messageId: 'assistant-resume', messages: [resumedAssistant()] },
+            compactionAnchors: [{ id: 'fold', data: { phase: 'turn-start', status: 'done' } }],
+            rootSpan: span as unknown as Span
+          }
+        ],
         listeners: [listener]
       })
 
       await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
-      expect(listener.errorResults[0].finalMessage?.parts).toEqual(resumedAssistant().parts)
+      expect(listener.errorResults[0].finalMessage?.parts).toEqual([
+        expect.objectContaining({ type: 'data-compaction-anchor', id: 'fold' }),
+        ...resumedAssistant().parts
+      ])
+      expect(span.end).toHaveBeenCalledOnce()
+      expect(span.setAttribute).not.toHaveBeenCalledWith('outputs', expect.anything())
+      expect(span.setAttribute).not.toHaveBeenCalledWith('cs.tool_calls', expect.anything())
     })
   })
 

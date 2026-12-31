@@ -404,8 +404,14 @@ function ensureTerminalFinalMessage(exec: StreamExecution): CherryUIMessage {
 }
 
 function projectInitialAnchors(projection: TopicMessageProjection, exec: StreamExecution) {
-  if (exec.compactionAnchors?.length)
+  if (!exec.compactionAnchors?.length) return
+  // Keep the resumed reply visible without reporting it as output of the new turn.
+  if (exec.resumedMessage && !exec.finalMessage) {
+    exec.resumedMessage = withCompactionAnchors(exec.resumedMessage, exec)
+    projection.accumulate(exec.modelId, exec.attemptId, exec.resumedMessage)
+  } else {
     projection.accumulate(exec.modelId, exec.attemptId, ensureTerminalFinalMessage(exec))
+  }
 }
 
 function toolNameFromApprovalChunk(chunk: UIMessageChunk): string | undefined {
