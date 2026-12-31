@@ -27,6 +27,13 @@ export function hasAnthropicThinkingCredential(metadata: SharedV3ProviderMetadat
   return typeof anthropic?.signature === 'string' || typeof anthropic?.redactedData === 'string'
 }
 
+export function hasSignedAnthropicThinking(message: LanguageModelV3Message): boolean {
+  return (
+    message.role === 'assistant' &&
+    message.content.some((part) => part.type === 'reasoning' && hasAnthropicThinkingCredential(part.providerOptions))
+  )
+}
+
 export function omitCompactedAnthropicThinking<T extends LanguageModelV3Message | ModelMessage>(messages: T[]): T[] {
   return messages.flatMap<T>((message) => {
     if (message.role !== 'assistant' || typeof message.content === 'string') return [message]
