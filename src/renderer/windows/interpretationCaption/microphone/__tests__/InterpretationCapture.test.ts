@@ -169,4 +169,18 @@ describe('InterpretationCapture', () => {
     expect(h.tracks[0].stop).toHaveBeenCalledOnce()
     expect(h.events).toEqual([])
   })
+
+  it('notices a system default that changed while the device was opening', async () => {
+    const h = createHarness(null)
+    const pending = Promise.withResolvers<MediaStream>()
+    h.getUserMedia.mockReturnValueOnce(pending.promise)
+    const started = h.capture.start()
+    await vi.waitFor(() => expect(h.getUserMedia).toHaveBeenCalledOnce())
+    h.setDefault({ deviceId: 'headset', label: 'Headset' })
+    pending.resolve({ getTracks: () => h.tracks } as unknown as MediaStream)
+    await started
+
+    expect(h.events).toEqual([{ type: 'default-changed' }])
+    expect(h.tracks[0].stop).toHaveBeenCalledOnce()
+  })
 })

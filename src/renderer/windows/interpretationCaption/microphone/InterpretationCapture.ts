@@ -105,6 +105,15 @@ export class InterpretationCapture {
         return
       }
 
+      if (this.deviceId === null) {
+        // Before opening, which can take seconds: a default that changes meanwhile has to be noticed.
+        this.currentDefault = await this.resolveDefaultMicrophone()
+        if (this.closed) return
+        this.unsubscribeDevices = this.subscribeDevices(() => {
+          void this.handleDeviceChange()
+        })
+      }
+
       const audio: MediaTrackConstraints = {
         ...(this.deviceId !== null && { deviceId: { exact: this.deviceId } }),
         autoGainControl: false,
@@ -118,18 +127,17 @@ export class InterpretationCapture {
       }
       this.stream = stream
 
-      if (this.deviceId === null) {
-        this.currentDefault = await this.resolveDefaultMicrophone()
-        if (this.closed) return
-        this.unsubscribeDevices = this.subscribeDevices(() => {
-          void this.handleDeviceChange()
-        })
-      }
-
       for (const track of stream.getTracks()) {
         track.onended = () => {
           void this.handleTrackEnded()
         }
+      }
+
+      if (this.deviceId === null) {
+        // Without permission the system names no default until the device has opened.
+        if (this.currentDefault) await this.handleDeviceChange()
+        else this.currentDefault = await this.resolveDefaultMicrophone()
+        if (this.closed) return
       }
 
       const node = this.createWorkletNode(context)
