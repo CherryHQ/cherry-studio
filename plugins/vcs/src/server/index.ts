@@ -38,6 +38,7 @@ import {
 } from './projectSettings'
 import { switchBranch, formatRefDisplayName } from './refs'
 import { RepoEngineRegistry } from './repoEngine'
+import { RepoHealthAndMaintenance } from './repoMaintenance'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
@@ -56,9 +57,16 @@ export default defineServerPlugin({
     })
     const activeCloneDirs = new Set<string>()
     const lifetime = new AbortController()
-    const engines = new RepoEngineRegistry(git)
+    const engines = new RepoEngineRegistry(git, {
+      onRepoResolved: (repo, engine) => maintenance.schedule(repo, engine)
+    })
+    const maintenance = new RepoHealthAndMaintenance(git, engines, {
+      getMode: async () => (await getSettings()).gitAutoIndexMaintenance,
+      logger: ctx.logger
+    })
     ctx.onDispose(() => {
       lifetime.abort()
+      maintenance.dispose()
       engines.dispose()
       activeCloneDirs.clear()
     })

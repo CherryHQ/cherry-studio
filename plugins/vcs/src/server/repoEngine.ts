@@ -888,6 +888,7 @@ export interface RepoEngineRegistryOptions {
   readonly maxRepoReads?: number
   readonly maxGlobalReads?: number
   readonly idleEvictMs?: number
+  readonly onRepoResolved?: (repo: GitRepo, engine: RepoEngine) => void
 }
 
 interface CachedRepoEntry {
@@ -906,6 +907,7 @@ export class RepoEngineRegistry {
   private readonly repoPathCache = new Map<string, CachedRepoEntry>()
   private readonly maxRepoReads: number
   private readonly idleEvictMs: number
+  private readonly onRepoResolved?: (repo: GitRepo, engine: RepoEngine) => void
   private readonly sweepTimer: ReturnType<typeof setInterval> | null
   private capabilitiesPromise: Promise<GitCapabilities> | null = null
   private disposed = false
@@ -916,6 +918,7 @@ export class RepoEngineRegistry {
   ) {
     this.maxRepoReads = opts?.maxRepoReads ?? DEFAULT_MAX_REPO_READS
     this.idleEvictMs = opts?.idleEvictMs ?? DEFAULT_IDLE_EVICT_MS
+    this.onRepoResolved = opts?.onRepoResolved
     this.globalReads = new GlobalReadSemaphore(opts?.maxGlobalReads ?? DEFAULT_MAX_GLOBAL_READS)
     if (this.idleEvictMs > 0) {
       this.sweepTimer = setInterval(() => this.evictIdleEngines(), Math.min(this.idleEvictMs, 60_000))
@@ -981,6 +984,7 @@ export class RepoEngineRegistry {
     const repo = await this.resolveRepo(cwd, signal)
     if (!repo) return null
     const engine = await this.getEngineForRepo(repo)
+    this.onRepoResolved?.(repo, engine)
     return { repo, engine }
   }
 
