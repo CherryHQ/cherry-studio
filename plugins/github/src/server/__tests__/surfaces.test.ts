@@ -41,7 +41,7 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
     version: null,
     binaryPath: 'gh'
   }
-  const workspace = vi.fn(async () => ({
+  const workspace = vi.fn(async (_path?: string, _opts?: { authForHost?: (host: string) => Promise<unknown> }) => ({
     ...repo,
     isGitHubRepo: true,
     ghInstalled: true,
@@ -69,8 +69,8 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
   const getRepoPullRequestDetail = vi.fn(async (_owner: string, _repo: string, _number: number) => detail)
   const getRepoPullRequestDiff = vi.fn(async () => file)
   const runStackedAction = vi.fn()
-  const getAuthStatus = vi.fn(async (_signal: AbortSignal, _force?: boolean) => auth)
-  const getPrArtifactCredential = vi.fn(async () => 'first-login')
+  const getAuthStatus = vi.fn(async (_signal: AbortSignal, _force?: boolean, _host?: string) => auth)
+  const getPrArtifactCredential = vi.fn(async (_host?: string, _signal?: AbortSignal) => 'first-login')
   const adapter = {
     runStackedAction,
     getAuthStatus,
@@ -281,6 +281,94 @@ it('reads only the selected pull request and rejects a different repository, hea
   detail.repo = 'other'
   await expect(page()).rejects.toThrow()
   expect(getRepoPullRequestDiff).toHaveBeenCalledTimes(2)
+})
+
+it('opens detail page for a non-default enterprise badge using the enterprise host and account', async () => {
+  const enterpriseHost = 'tenant.ghe.com'
+  const {
+    surfaces,
+    auth,
+    workspace,
+    getAuthStatus,
+    getPrArtifactCredential,
+    getRepoPullRequestDetail,
+    getRepoPullRequestDiff,
+    detail
+  } = fixture()
+  getAuthStatus.mockImplementation(async (_signal, _force, host) =>
+    host === enterpriseHost ? { ...auth, host: enterpriseHost, username: 'alice-ent' } : auth
+  )
+  getPrArtifactCredential.mockImplementation(async (host) =>
+    host === enterpriseHost ? 'enterprise-login' : 'first-login'
+  )
+  workspace.mockImplementation(async (_path, opts) => {
+    await opts?.authForHost?.(enterpriseHost)
+    return {
+      host: enterpriseHost,
+      owner: repo.owner,
+      repo: repo.repo,
+      isGitHubRepo: true,
+      ghInstalled: true,
+      ghAuthenticated: true,
+      pr: {
+        number: 42,
+        state: 'OPEN',
+        title: 'Enterprise PR',
+        checksFailed: 0,
+        checksPending: 0,
+        checksPassed: 1
+      }
+    }
+  })
+  getRepoPullRequestDetail.mockResolvedValue({
+    ...detail,
+    host: enterpriseHost,
+    viewerLogin: 'alice-ent'
+  } as typeof detail)
+
+  const reading = await surfaces.read(scope, signal, {
+    signal,
+    changed: vi.fn(),
+    demand: ['badge'],
+    supportsBadgeAction: true
+  })
+  const badgeAction = reading.actions.find((action) => action.ref === reading.badge?.actionRef)
+  expect(badgeAction).toMatchObject({
+    route: 'detail',
+    target: {
+      host: enterpriseHost,
+      owner: repo.owner,
+      repo: repo.repo,
+      number: 42,
+      account: `${enterpriseHost}::alice-ent`
+    }
+  })
+
+  const reader = { signal: new AbortController().signal, changed: vi.fn() }
+  const model = await surfaces.readPage!(
+    { route: 'detail', scope, locale: 'en-us', target: badgeAction!.target },
+    signal,
+    reader
+  )
+  expect(getRepoPullRequestDetail).toHaveBeenCalledWith(
+    repo.owner,
+    repo.repo,
+    42,
+    signal,
+    false,
+    enterpriseHost,
+    reader
+  )
+  expect(getRepoPullRequestDiff).toHaveBeenCalledWith(repo.owner, repo.repo, 42, undefined, signal, false, {
+    baseRefOid: detail.baseRefOid,
+    headRefOid: detail.headRefOid,
+    pinnedHost: enterpriseHost
+  })
+  expect(model).toMatchObject({
+    host: enterpriseHost,
+    number: 42,
+    headRefOid: detail.headRefOid
+  })
 })
 
 it('refuses both a selection from another viewer and a different viewer in the detail response', async () => {
