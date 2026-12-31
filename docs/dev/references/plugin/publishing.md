@@ -63,7 +63,7 @@ my-plugin/
 
 Discover reads the display name, description, author, license, keywords and links from `plugin.json` at the release commit. Set `engines` and `hostAccess` under `extensions.com.cherryai.studio` to show requirements and requested access before download. The read-only preview cannot load an entry point, grant access or establish official status.
 
-For a logo, keep an optional SVG of up to 32 KiB at `src/assets/icon.svg` and copy it to `com.cherryai.studio/assets/icon.svg` in the build. Discover reads the official plugin’s logo from the release’s source commit. A missing or unreadable image falls back to the generic plugin icon.
+For a logo, keep an optional SVG of up to 32 KiB at `src/assets/icon.svg` and copy it to `com.cherryai.studio/assets/icon.svg` in the build. Discover reads the official plugin’s logo from the release’s source commit. Git and GitHub use icons shipped with the app. A missing or unreadable image falls back to the generic plugin icon.
 
 Start each README with a plain `# Title` (up to 80 characters), a blank line and a short introduction (up to 280 characters). Include prerequisites and a first task below it. Link the two language editions. Use a maximum of 32 KiB per README and 256 KiB per changelog.
 
@@ -127,9 +127,9 @@ Run `renew` before the 30-day expiry. For `revoke` or `floor`, supply `plugin_id
 
 ## Verify an update
 
-Open **Discover → Plugins**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the signed catalog and lists compatible releases. Each official plugin carries an **Official** badge. Search by name, ID or summary. Select **README** or **Release history** to read about that version online. Select the card to preview its manifest. Select **Download** to fetch and verify the package. Review the plugin name, version and permissions, then select **Install**. Cancelling discards the preview. The server first runs when you enable the plugin in **Plugins**.
+Open **Discover → Plugins**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the signed catalog and lists compatible releases next to MCP servers. Search by name, ID or summary. Select a row to preview its manifest, where **README** and **Release history** open that version's pages online. Select **Install** to fetch and verify the package. Review the plugin name, version and permissions, then select **Install**. Cancelling discards the preview. The server first runs when you enable the plugin in **Plugins**.
 
-For an installed plugin, select **Check for updates** in its settings or reopen **Discover → Plugins**. The host offers the highest compatible newer version, even if the plugin is disabled. Compare the versions and size before choosing **Download**. Review added, removed and disabled permissions and when the update can take effect. Accept any additions before choosing **Update**. Turning off a permission keeps it off across updates. If the installation or permissions change in another window, reopen the preview.
+For an installed plugin, select **Check for updates** in its settings, or select **Update** in its menu under **Discover → Plugins**. The host offers the highest compatible newer version, even if the plugin is disabled. In the settings, compare the versions and size before choosing **Download**. Review added, removed and disabled permissions and when the update can take effect. Accept any additions before choosing **Update**. Turning off a permission keeps it off across updates. If the installation or permissions change in another window, reopen the preview.
 
 **Update pending** keeps the current eligible version in place. Save edits, close plugin pages and finish or cancel active work, then select **Retry**. Live replacement requires approval for both archives and a host that can track all running work. Otherwise restart Cherry Studio. Toggling a running plugin off and on cannot bypass this check. Updating a disabled plugin leaves it disabled until you enable it.
 
