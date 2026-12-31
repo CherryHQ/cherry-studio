@@ -42,9 +42,11 @@ interface Result {
   /** Every printed object, merged; the names used below occur once per run. */
   facts: Record<string, any>
   rows: any[][]
-  /** The lines between BEGIN and END, which the user sees. */
+  /** Every line that is not JSON. The model copies all of them, so the user sees them. */
   shown: string[]
 }
+
+const isJson = (line: string) => /^[{[]/.test(line)
 
 function run(args: string[], runtimeArgs: string[] = []): Result {
   const home = path.join(root, 'home')
@@ -63,9 +65,8 @@ function run(args: string[], runtimeArgs: string[] = []): Result {
     }
   })
   const printed = stdout.split('\n').filter(Boolean)
-  const [begin, end] = [printed.indexOf('BEGIN'), printed.indexOf('END')]
-  const shown = printed.slice(begin + 1, Math.max(end, 0))
-  const lines = printed.filter((_, index) => begin < 0 || index < begin || index > end).map((line) => JSON.parse(line))
+  const shown = printed.filter((line) => !isJson(line))
+  const lines = printed.filter(isJson).map((line) => JSON.parse(line))
   return {
     status,
     text: stdout + stderr,
@@ -564,7 +565,7 @@ describe('the result that the user sees', () => {
     put('文本/a.txt', 'came later')
     const applied = run(['apply', '--plan', plan])
     expect(path.dirname(applied.facts.list)).toBe(workspace)
-    expect(applied.facts.next.now).toMatch(/^Deliver the file in `list`\. Copy everything between BEGIN and END /)
+    expect(applied.facts.next.now).toMatch(/^Deliver the file in `list`\. Copy the text between the two JSON lines /)
     expect(applied.shown).toEqual([
       '已把 2 个文件移到 2 个子文件夹。没有删除或覆盖任何文件。',
       '**没有动的文件（1 个）**',
@@ -577,6 +578,32 @@ describe('the result that the user sees', () => {
     expect(run(['undo', '--plan', plan]).shown).toEqual([
       '已把 2 个文件放回原处。没有删除或覆盖任何文件。',
       '有 1 个子文件夹没有移除，里面可能还有别的文件。'
+    ])
+  })
+
+  // Models copied the two lines that once marked this text, so users read them in the reply.
+  it('stands between two JSON lines in every command, and nothing else is printed around it', () => {
+    put('a.txt')
+    const planned = tidy(byType('Texts', 'txt'))
+    const results = [planned, ...['apply', 'status', 'undo'].map((name) => run([name, '--plan', planned.facts.plan]))]
+    const { sheet, next } = run(['sheet']).facts
+    const row = { file: 'a.pdf', date: '2026-03-01', item: 'Paper', total: 1, tax: 0 }
+    fs.writeFileSync(next.write_rows_to, JSON.stringify({ lang: 'en', files: ['a.pdf'], rows: [row] }))
+    results.push(run(['sheet', '--id', sheet]))
+
+    const firstLines = results.map(({ text }) => {
+      const [facts, first, ...rest] = text.split('\n\n')
+      expect(JSON.parse(facts)).toMatchObject({ ok: true })
+      expect(JSON.parse(rest.at(-1) ?? '')).toEqual({ next: expect.objectContaining({ now: expect.any(String) }) })
+      expect([first, ...rest.slice(0, -1)].filter(isJson)).toEqual([])
+      return first
+    })
+    expect(firstLines).toEqual([
+      'Files to move: 1. Subfolders: 1. Nothing is deleted or overwritten, and it can be undone.',
+      'Files moved: 1. Subfolders: 1. Nothing was deleted or overwritten.',
+      'Files in this plan: 1. Done: 1. Put back: 0. Not done yet: 0.',
+      'Files put back: 1. Nothing was deleted or overwritten.',
+      'The sheet is ready. Invoices: 1. Total: 1.00. Tax: 0.00.'
     ])
   })
 
