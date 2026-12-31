@@ -427,4 +427,53 @@ describe('AuditConsoleSection', () => {
     await user.click(screen.getByRole('button', { name: 'common.reset' }))
     expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
   })
+
+  it('shows local agent logos and preset labels alongside custom agent names without duplicating identical names', async () => {
+    mockDataApiService.get.mockImplementation(async (endpoint) => {
+      if (endpoint === '/redaction/requests') {
+        return [
+          {
+            ...request,
+            id: 'req-local-custom',
+            sourceType: 'agent',
+            sourceName: '测试',
+            sourceAgentType: 'local',
+            sourceAgentPresetId: 'opencode'
+          },
+          {
+            ...request,
+            id: 'req-local-same',
+            sourceType: 'agent',
+            sourceName: 'OpenCode',
+            sourceAgentType: 'local',
+            sourceAgentPresetId: 'opencode'
+          },
+          {
+            ...request,
+            id: 'req-cherry-agent',
+            sourceType: 'agent',
+            sourceName: 'Reviewer',
+            sourceAgentType: 'claude-code',
+            sourceAgentAvatar: '🤖'
+          }
+        ]
+      }
+      return []
+    })
+
+    openConsole()
+
+    const customBtn = await screen.findByRole('button', { name: /测试/ })
+    expect(customBtn.querySelector('[data-slot="cli-icon"]')).toBeInTheDocument()
+    expect(within(customBtn).getByText('(OpenCode)')).toBeInTheDocument()
+
+    const sameBtn = screen.getAllByRole('button', { name: /OpenCode/ }).find((btn) => btn !== customBtn)!
+    expect(sameBtn).toBeDefined()
+    expect(sameBtn.querySelector('[data-slot="cli-icon"]')).toBeInTheDocument()
+    expect(within(sameBtn).queryByText('(OpenCode)')).not.toBeInTheDocument()
+
+    const cherryBtn = screen.getByRole('button', { name: /Reviewer/ })
+    expect(cherryBtn.querySelector('[data-slot="cli-icon"]')).not.toBeInTheDocument()
+    expect(within(cherryBtn).getByText('Reviewer')).toBeInTheDocument()
+  })
 })

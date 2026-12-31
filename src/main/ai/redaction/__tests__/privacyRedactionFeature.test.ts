@@ -9,14 +9,16 @@ import { application } from '@application'
 import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
 import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
 
-const { mockAuditEnqueue, mockBroadcastLive } = vi.hoisted(() => ({
+const { mockAuditEnqueue, mockBroadcastLive, mockResolveAgentAttribution } = vi.hoisted(() => ({
   mockAuditEnqueue: vi.fn(),
-  mockBroadcastLive: vi.fn()
+  mockBroadcastLive: vi.fn(),
+  mockResolveAgentAttribution: vi.fn<() => unknown>(() => null)
 }))
 
 vi.mock('@data/services/RedactionAuditService', () => ({
   redactionAuditService: {
     enqueueRequestAudit: mockAuditEnqueue,
+    resolveAgentSourceAttribution: mockResolveAgentAttribution,
     revealOriginalByHash: vi.fn(() => null),
     clearAll: vi.fn(() => 0)
   }
@@ -1010,5 +1012,42 @@ describe('privacyRedactionFeature', () => {
       // consume stream
     }
     expect(mockAuditEnqueue.mock.calls.at(-1)?.[0].unrestoredCount).toBe(0)
+  })
+
+  it('populates agent attribution metadata on live events and falls back to Agent when unavailable', async () => {
+    MockApplicationUtils.setService('PreferenceService', { get: () => enabled })
+    mockResolveAgentAttribution.mockReturnValueOnce({
+      agentId: 'agent-1',
+      name: '测试',
+      agentType: 'local',
+      presetId: 'opencode'
+    })
+    const scope = {
+      request: {
+        conversation: { id: 'agent-session:sess-1', topicId: 'agent-session:sess-1' },
+        usageContext: { agentSessionId: 'sess-1' }
+      },
+      provider: { id: 'openai', presetProviderId: 'openai', name: 'OpenAI' },
+      model: { id: 'gpt-4o' },
+      sdkConfig: { providerSettings: { baseURL: 'https://api.openai.com/v1' } }
+    } as never
+    const context: { middlewares?: LanguageModelMiddleware[] } = {}
+    await privacyRedactionFeature.contributeModelAdapters!(scope)[0].configureContext!(context as never)
+    const middleware = context.middlewares![0]
+    const transformed = await middleware.transformParams!({ params: message('alice@example.com') } as never)
+    await middleware.wrapGenerate!({ params: transformed, doGenerate: async () => ({ content: [] }) } as never)
+
+    expect(mockResolveAgentAttribution).toHaveBeenCalledWith('sess-1')
+    expect(mockAuditEnqueue.mock.calls.at(-1)?.[0]).toMatchObject({
+      sourceType: 'agent',
+      sourceName: '测试'
+    })
+    expect(mockBroadcastLive.mock.calls.at(-1)?.[0]).toMatchObject({
+      sourceType: 'agent',
+      sourceName: '测试',
+      sourceAgentId: 'agent-1',
+      sourceAgentType: 'local',
+      sourceAgentPresetId: 'opencode'
+    })
   })
 })

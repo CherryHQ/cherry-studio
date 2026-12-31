@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { redactionHandlers as dataHandlers } from '@data/api/handlers/redaction'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { redactionRequestAuditTable, redactionValueHitTable } from '@data/db/schemas/redactionAudit'
 import {
   redactionAuditService,
@@ -551,5 +555,76 @@ describe('RedactionAuditService', () => {
     }
 
     expect(redactionAuditService.revealOriginalByHash(pending)).toBe('pending@example.com')
+  })
+
+  it('enriches legacy Agent audit rows with the resolved agent name and local preset metadata', () => {
+    const now = Date.now()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-1', name: 'Workspace', path: '/tmp/ws-1', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-opencode',
+        type: 'local',
+        name: '测试',
+        instructions: '',
+        configuration: {},
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'ap-1', presetId: 'opencode' }).run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({
+        agentId: 'agent-opencode',
+        providerId: 'ap-1',
+        enabled: true,
+        model: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'sess-opencode',
+        agentId: 'agent-opencode',
+        workspaceId: 'ws-1',
+        name: 'Session 1',
+        orderKey: 'a0'
+      })
+      .run()
+
+    const inserted = redactionAuditService.recordRequestAudit({
+      ...sample(now),
+      requestId: 'req-agent-1',
+      sessionId: 'sess-opencode',
+      sourceType: 'agent',
+      sourceName: 'Agent'
+    })
+
+    expect(redactionAuditService.resolveAgentSourceAttribution('agent-session:sess-opencode')).toMatchObject({
+      agentId: 'agent-opencode',
+      name: '测试',
+      agentType: 'local',
+      presetId: 'opencode'
+    })
+
+    const listed = redactionAuditService.listRequests()
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({
+      id: inserted.id,
+      sourceName: '测试',
+      sourceAgentId: 'agent-opencode',
+      sourceAgentType: 'local',
+      sourceAgentPresetId: 'opencode'
+    })
+
+    expect(redactionAuditService.listRequests({}, 'OpenCode').map((row) => row.id)).toEqual([inserted.id])
+    expect(redactionAuditService.getRequestDetail(inserted.id)?.request).toMatchObject({
+      sourceName: '测试',
+      sourceAgentPresetId: 'opencode'
+    })
+    expect(redactionAuditService.getOverviewStats(30, now).sources[0]?.sourceName).toBe('测试')
   })
 })

@@ -3,6 +3,9 @@ import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import {
   type InsertRedactionValueHitRow,
   redactionRequestAuditTable,
@@ -10,6 +13,8 @@ import {
   redactionValueHitTable
 } from '@data/db/schemas/redactionAudit'
 import { loggerService } from '@logger'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
 import { DEFAULT_REDACTION_SETTINGS, RedactionDegradedReasonSchema } from '@shared/data/types/redaction'
 import type {
   RedactionAuditRecord,
@@ -26,6 +31,7 @@ import type {
   RedactionTimelineBucket,
   RedactionValueHitRecord
 } from '@shared/data/types/redaction'
+import { DEFAULT_CHERRY_IP_OUTFIT, deriveCherryIpAvatar, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 import { maskValuePreview } from './redactionPreview'
 import { decryptRedactionOriginal, encryptRedactionOriginal } from './redactionValueCrypto'
@@ -70,6 +76,29 @@ export interface RedactionQueryFilter {
   offset?: number
 }
 
+const UNTOUCHED_DEFAULT_AGENT_AVATAR = tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
+
+export interface AgentSourceAttribution {
+  agentId: string
+  name: string
+  agentType: string
+  presetId?: string
+  avatar?: string
+}
+
+function resolveAgentAvatar(agentId: string, configuration: unknown): string | undefined {
+  const config = configuration && typeof configuration === 'object' ? (configuration as Record<string, unknown>) : null
+  const stored = typeof config?.avatar === 'string' ? config.avatar.trim() : ''
+  const isBuiltin = Boolean(config?.builtin_role)
+  const untouched = !stored || stored === UNTOUCHED_DEFAULT_AGENT_AVATAR
+  if (untouched && !isBuiltin) return deriveCherryIpAvatar(agentId)
+  return stored || undefined
+}
+
+function normalizeAgentSessionId(sessionId: string): string {
+  return isAgentSessionTopic(sessionId) ? extractAgentSessionId(sessionId) : sessionId
+}
+
 // Older audit rows can contain exception messages. Keep them out of all DataApi responses.
 const storedReason = RedactionDegradedReasonSchema.nullable().catch('scan_failed')
 
@@ -94,6 +123,63 @@ function toAuditRecord(row: RedactionRequestAuditRow): RedactionAuditRecord {
     localModelHits: row.localModelHits,
     createdAt: row.createdAt
   }
+}
+
+function resolveAgentSourceAttributionBySessionIds(sessionIds: readonly string[]): Map<string, AgentSourceAttribution> {
+  const normalized = [...new Set(sessionIds.map(normalizeAgentSessionId).filter(Boolean))]
+  const result = new Map<string, AgentSourceAttribution>()
+  if (normalized.length === 0) return result
+
+  const db = application.get('DbService').getDb()
+  for (const batch of chunk(normalized, SEARCH_BATCH_SIZE)) {
+    const rows = db
+      .select({
+        sessionId: agentSessionTable.id,
+        agentId: agentTable.id,
+        name: agentTable.name,
+        agentType: agentTable.type,
+        configuration: agentTable.configuration,
+        presetId: agentProviderTable.presetId
+      })
+      .from(agentSessionTable)
+      .innerJoin(agentTable, eq(agentSessionTable.agentId, agentTable.id))
+      .leftJoin(agentProviderBindingTable, eq(agentProviderBindingTable.agentId, agentTable.id))
+      .leftJoin(agentProviderTable, eq(agentProviderTable.id, agentProviderBindingTable.providerId))
+      .where(inArray(agentSessionTable.id, batch))
+      .all()
+
+    for (const row of rows) {
+      result.set(row.sessionId, {
+        agentId: row.agentId,
+        name: row.name,
+        agentType: row.agentType,
+        ...(row.presetId ? { presetId: row.presetId } : {}),
+        ...(row.agentType !== 'local' ? { avatar: resolveAgentAvatar(row.agentId, row.configuration) } : {})
+      })
+    }
+  }
+
+  return result
+}
+
+function enrichAuditRecords(rows: readonly RedactionRequestAuditRow[]): RedactionAuditRecord[] {
+  const agentSessionIds = rows.filter((row) => row.sourceType === 'agent').map((row) => row.sessionId)
+  const attributions = resolveAgentSourceAttributionBySessionIds(agentSessionIds)
+  return rows.map((row) => {
+    const record = toAuditRecord(row)
+    if (row.sourceType !== 'agent') return record
+    const info = attributions.get(normalizeAgentSessionId(row.sessionId))
+    if (!info) return record
+    const resolvedName = row.sourceName === 'Agent' && info.name.trim() ? info.name.trim() : row.sourceName
+    return {
+      ...record,
+      sourceName: resolvedName,
+      sourceAgentId: info.agentId,
+      sourceAgentType: info.agentType,
+      ...(info.presetId ? { sourceAgentPresetId: info.presetId } : {}),
+      ...(info.avatar ? { sourceAgentAvatar: info.avatar } : {})
+    }
+  })
 }
 
 function formatDayKey(ts: number): string {
@@ -283,6 +369,15 @@ export class RedactionAuditService {
     })
   }
 
+  resolveAgentSourceAttribution(sessionId: string): AgentSourceAttribution | null {
+    try {
+      if (!application.isReady()) return null
+      return resolveAgentSourceAttributionBySessionIds([sessionId]).get(normalizeAgentSessionId(sessionId)) ?? null
+    } catch {
+      return null
+    }
+  }
+
   getOverviewStats(days: RedactionRetentionDays = 30, now = Date.now()): RedactionOverviewStats {
     const cutoff = windowStart(days, now)
     const db = application.get('DbService').getDb()
@@ -292,6 +387,10 @@ export class RedactionAuditService {
       .from(redactionRequestAuditTable)
       .where(between(redactionRequestAuditTable.createdAt, cutoff, now))
       .all()
+
+    const attributions = resolveAgentSourceAttributionBySessionIds(
+      requests.filter((row) => row.sourceType === 'agent' && row.sourceName === 'Agent').map((row) => row.sessionId)
+    )
 
     const distinctHashes = db
       .select({ valueHash: redactionValueHitTable.valueHash })
@@ -315,6 +414,12 @@ export class RedactionAuditService {
     let localModelHits = 0
 
     for (const row of requests) {
+      const info =
+        row.sourceType === 'agent' && row.sourceName === 'Agent'
+          ? attributions.get(normalizeAgentSessionId(row.sessionId))
+          : undefined
+      const sourceName = info?.name.trim() ? info.name.trim() : row.sourceName
+
       redactedCount += row.redactedCount
       restoredCount += row.restoredCount
       unrestoredCount += row.unrestoredCount
@@ -330,10 +435,10 @@ export class RedactionAuditService {
         bucket.redactedCount += row.redactedCount
       }
 
-      const sourceKey = `${row.sourceType}:${row.sourceName}`
+      const sourceKey = `${row.sourceType}:${sourceName}`
       const source = sourceMap.get(sourceKey) ?? {
         sourceType: row.sourceType,
-        sourceName: row.sourceName,
+        sourceName,
         checkedRequestCount: 0,
         redactedRequestCount: 0,
         redactedCount: 0,
@@ -347,9 +452,9 @@ export class RedactionAuditService {
       }
       sourceMap.set(sourceKey, source)
 
-      const flowKey = `${row.sourceName}=>${row.providerId}`
+      const flowKey = `${sourceName}=>${row.providerId}`
       const edge = flowMap.get(flowKey) ?? {
-        sourceName: row.sourceName,
+        sourceName,
         providerId: row.providerId,
         providerName: row.providerName,
         redactedCount: 0,
@@ -402,12 +507,13 @@ export class RedactionAuditService {
       .orderBy(...ordering.orderBy)
     const needle = search?.trim().toLowerCase()
     if (!needle)
-      return requests
-        .where(and(...conditions))
-        .limit(limit)
-        .offset(offset)
-        .all()
-        .map(toAuditRecord)
+      return enrichAuditRecords(
+        requests
+          .where(and(...conditions))
+          .limit(limit)
+          .offset(offset)
+          .all()
+      )
 
     // Scan only search and ordering fields, then read full records for the matching page.
     function* batches() {
@@ -417,6 +523,8 @@ export class RedactionAuditService {
           .select({
             id: request.id,
             createdAt: request.createdAt,
+            sessionId: request.sessionId,
+            sourceType: request.sourceType,
             sourceName: request.sourceName,
             providerName: request.providerName,
             modelId: request.modelId
@@ -427,7 +535,14 @@ export class RedactionAuditService {
           .limit(SEARCH_BATCH_SIZE)
           .all()
         if (!rows.length) return
-        yield rows
+        const attributions = resolveAgentSourceAttributionBySessionIds(
+          rows.filter((row) => row.sourceType === 'agent').map((row) => row.sessionId)
+        )
+        yield rows.map((row) => {
+          const info = row.sourceType === 'agent' ? attributions.get(normalizeAgentSessionId(row.sessionId)) : undefined
+          const presetName = info?.presetId ? getLocalAgentPreset(info.presetId)?.name : undefined
+          return { ...row, resolvedAgentName: info?.name, resolvedPresetName: presetName }
+        })
         if (rows.length < SEARCH_BATCH_SIZE) return
         const last = rows[rows.length - 1]
         after = ordering.where({ key: last.createdAt, id: last.id })
@@ -442,11 +557,13 @@ export class RedactionAuditService {
       column: 'requestAuditId',
       conditions: [between(redactionValueHitTable.createdAt, cutoff, now)],
       matchesMetadata: (row) =>
-        [row.sourceName, row.providerName, row.modelId].some((field) => field.toLowerCase().includes(needle))
+        [row.sourceName, row.resolvedAgentName, row.resolvedPresetName, row.providerName, row.modelId].some((field) =>
+          field?.toLowerCase().includes(needle)
+        )
     })
     if (!page.length) return []
     const ids = page.map((row) => row.id)
-    return requests.where(inArray(request.id, ids)).all().map(toAuditRecord)
+    return enrichAuditRecords(requests.where(inArray(request.id, ids)).all())
   }
 
   getRequestDetail(id: string): { request: RedactionAuditRecord; hits: RedactionValueHitRecord[] } | null {
@@ -481,7 +598,7 @@ export class RedactionAuditService {
         })
       )
 
-    return { request: toAuditRecord(row), hits }
+    return { request: enrichAuditRecords([row])[0], hits }
   }
 
   listDistinctValues(filter: RedactionQueryFilter = {}, search?: string): RedactionDistinctValueItem[] {
@@ -545,6 +662,8 @@ export class RedactionAuditService {
         canReveal: sql<boolean>`${hit.encryptedOriginal} is not null`.mapWith(Boolean),
         layer: hit.layer,
         category: hit.category,
+        sessionId: request.sessionId,
+        sourceType: request.sourceType,
         sourceName: request.sourceName,
         providerName: request.providerName
       })
@@ -561,6 +680,9 @@ export class RedactionAuditService {
       )
       .orderBy(desc(hit.createdAt), desc(hit.id))
       .all()
+    const attributions = resolveAgentSourceAttributionBySessionIds(
+      details.filter((row) => row.sourceType === 'agent' && row.sourceName === 'Agent').map((row) => row.sessionId)
+    )
     const byHash = Map.groupBy(details, (row) => row.valueHash)
     return page.map((group) => {
       const rows = byHash.get(group.valueHash)!
@@ -571,7 +693,15 @@ export class RedactionAuditService {
         canReveal: rows.some((row) => row.canReveal),
         layer,
         category,
-        sources: [...new Set(rows.map((row) => row.sourceName))],
+        sources: [
+          ...new Set(
+            rows.map((row) => {
+              if (row.sourceType !== 'agent' || row.sourceName !== 'Agent') return row.sourceName
+              const info = attributions.get(normalizeAgentSessionId(row.sessionId))
+              return info?.name.trim() ? info.name.trim() : row.sourceName
+            })
+          )
+        ],
         providers: [...new Set(rows.map((row) => row.providerName))]
       }
     })
