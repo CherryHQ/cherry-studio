@@ -49,7 +49,6 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
       { id: 'c', name: 'Planner', type: 'pi-durable', orderKey: 'a2' },
       { id: 'd', name: 'Reviewer', type: 'claude-code', orderKey: 'a3', configuration: { builtin_role: 'support' } },
       { id: 'e', name: 'Advisor', type: 'pi-durable', orderKey: 'a31', configuration: { builtin_role: 'assistant' } },
-      { id: 'f', name: 'Medic', type: 'pi-durable', orderKey: 'a32', configuration: { builtin_role: 'doctor' } },
       { id: 'legacy', name: 'Unavailable', type: 'legacy', orderKey: 'a4' }
     ],
     refetch: async () => undefined
@@ -221,7 +220,7 @@ it('shows available agents in their saved order and resumes their latest convers
       .getAllByRole('button')
       .filter((button) => button instanceof HTMLButtonElement && button.hasAttribute('aria-pressed'))
       .map((button) => button.getAttribute('aria-label'))
-  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer', 'Advisor', 'Medic'])
+  ).toEqual(['Writer', 'Researcher', 'Planner', 'Reviewer', 'Advisor'])
   await user.click(getAgentButton('Writer'))
   await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest'))
   await user.click(getAgentButton('Planner'))
@@ -328,16 +327,15 @@ it.each(['cancel', 'archive'] as const)(
 )
 
 it.each([
-  { role: 'support', name: 'Reviewer', deletable: true },
-  { role: 'assistant', name: 'Advisor', deletable: true },
-  { role: 'doctor', name: 'Medic', deletable: false }
-])('offers Archive for the built-in $role: $deletable', async ({ name, deletable }) => {
+  { role: 'support', name: 'Reviewer' },
+  { role: 'assistant', name: 'Advisor' }
+])('offers Archive for the built-in $role', async ({ name }) => {
   const user = userEvent.setup()
   const { t } = getI18n()
   render(<Harness loadLatestSession={async () => null} />)
   await user.pointer({ keys: '[MouseRight]', target: getAgentButton(name) })
   expect(screen.getByRole('menuitem', { name: t('agent.edit.title') })).toBeVisible()
-  expect(screen.queryAllByRole('menuitem', { name: t('common.archive') })).toHaveLength(deletable ? 1 : 0)
+  expect(screen.getByRole('menuitem', { name: t('common.archive') })).toBeVisible()
 })
 
 it('does not create another conversation while a switch is waiting for the target history', async () => {

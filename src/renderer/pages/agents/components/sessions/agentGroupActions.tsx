@@ -20,7 +20,6 @@ export interface AgentGroupActionContext {
   agentId: string
   isLocalAgent: boolean
   assistantIconType: AssistantIconType
-  deleteSessionsOnly?: boolean
   deleteAgentDisabled?: boolean
   onEdit: (agentId: string) => void
   onArchiveSessions: (agentId: string) => void | Promise<void>
@@ -105,8 +104,7 @@ const items: ActionDescriptor<AgentGroupActionContext>[] = [
   buildResourceEntityMenuActionDescriptor({
     id: 'agent-group.archive-agent',
     commandId: 'agent-group.archive-agent',
-    availability: ({ deleteAgentDisabled, deleteSessionsOnly }) => ({
-      visible: !deleteSessionsOnly,
+    availability: ({ deleteAgentDisabled }) => ({
       enabled: !deleteAgentDisabled
     }),
     label: ({ t }) => t('common.archive'),

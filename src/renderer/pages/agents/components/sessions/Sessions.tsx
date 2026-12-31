@@ -129,7 +129,6 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isDeletableAgentRole } from '@shared/ai/builtinAgent'
 import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
@@ -1043,19 +1042,14 @@ const Sessions = ({
       if (permanent && agentPermanentDeleteLockRef.current) return
 
       const agent = agentById.get(agentId)
-      if (
-        permanent &&
-        (!agent ||
-          !isDeletableAgentRole(agent.configuration?.builtin_role) ||
-          agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)
-      ) {
+      if (permanent && (!agent || agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)) {
         return
       }
 
       const performDelete = async (deleteSessions: boolean) => {
         if (permanent) {
           const liveAgent = agentByIdRef.current.get(agentId)
-          if (!liveAgent || !isDeletableAgentRole(liveAgent.configuration?.builtin_role)) {
+          if (!liveAgent) {
             await refreshAgentResources()
             throw new Error(t('recycle_bin.delete.stale'))
           }
@@ -1268,8 +1262,7 @@ const Sessions = ({
     (agentId: string | undefined) => {
       if (!agentId || deletingAgentId !== null || agentPermanentDeleteLockRef.current) return false
       const agent = agentById.get(agentId)
-      if (!agent || !isDeletableAgentRole(agent.configuration?.builtin_role)) return false
-      return true
+      return !!agent
     },
     [agentById, deletingAgentId]
   )
@@ -1768,7 +1761,6 @@ const Sessions = ({
               isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
-              deleteSessionsOnly={!isDeletableAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
               pinDisabled={isAgentPinActionDisabled}
               pinned={agentPinnedIdSet.has(agentGroupId)}
               onArchiveSessions={handleArchiveSessions}
@@ -2002,7 +1994,6 @@ const Sessions = ({
           isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
-          deleteSessionsOnly: !isDeletableAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
           onArchiveSessions: handleArchiveSessions,
           onDeleteAgent: handleDeleteAgent,
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,

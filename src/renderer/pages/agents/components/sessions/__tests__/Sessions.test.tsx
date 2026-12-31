@@ -5061,9 +5061,9 @@ describe('Sessions', () => {
   })
 
   it.each([
-    { builtinRole: 'doctor', name: 'Cherry Doctor' },
-    { builtinRole: 'role-from-a-newer-version', name: 'Unknown built-in' }
-  ])('deletes only sessions from the $name group, which is not deletable', async ({ builtinRole, name }) => {
+    { builtinRole: 'assistant', name: 'Cherry Assistant' },
+    { builtinRole: 'support', name: 'Cherry Support' }
+  ])('archives all conversations from the $name group with batch undo', async ({ builtinRole, name }) => {
     const onActiveAgentDeleted = vi.fn()
     preferenceMocks.values.set('agent.session.display_mode', 'agent')
     agentDataMocks.useAgents.mockReturnValue({
@@ -5093,8 +5093,8 @@ describe('Sessions', () => {
       .getAllByRole('menuitem', { name: 'Archive all conversations' })
       .find((button) => button.getAttribute('data-slot') === 'dropdown-menu-item')
     expect(deleteSessionsMenuItem).toBeDefined()
-    expect(screen.queryByRole('menuitem', { name: 'Archive' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: /Delete Permanently/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Archive' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: /Delete Permanently/ })).toBeVisible()
 
     fireEvent.click(deleteSessionsMenuItem as HTMLElement)
 

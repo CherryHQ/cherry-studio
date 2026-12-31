@@ -35,12 +35,7 @@ import { clearSingleFileRefTx, insertSingleFileRefTx } from '@data/services/util
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
-import {
-  BUILTIN_AGENT_ROLE,
-  type BuiltinAgentRole,
-  CHERRY_SUPPORT_AGENT_ID,
-  isDeletableAgentRole
-} from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { type LocalAgentLaunchSettings, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
@@ -1765,7 +1760,14 @@ export class AgentService {
    */
   assertDeletable(id: string): void {
     const role = getBuiltinRole(this.findAgentRow(id)?.configuration)
-    if (isDeletableAgentRole(role)) return
+    if (
+      role === undefined ||
+      role === null ||
+      role === BUILTIN_AGENT_ROLE.ASSISTANT ||
+      role === BUILTIN_AGENT_ROLE.SUPPORT
+    ) {
+      return
+    }
     throw DataApiErrorFactory.invalidOperation('delete agent', `Built-in role ${String(role)} cannot be deleted`)
   }
 
