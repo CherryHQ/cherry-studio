@@ -43,11 +43,11 @@ export function SourceIcon({
   className?: string
 }) {
   if (source === 'agent') {
-    if (agentPresetId || agentType === 'local') {
-      return <LocalAgentIcon presetId={agentPresetId} size={size} className={className} />
-    }
     if (agentAvatar) {
       return <AgentAvatarGlyph avatar={agentAvatar} size={size} className={className} />
+    }
+    if (agentPresetId || agentType === 'local') {
+      return <LocalAgentIcon presetId={agentPresetId} size={size} className={className} />
     }
   }
   const Icon = source === 'gateway' ? Globe : source === 'agent' ? Bot : MessageSquare

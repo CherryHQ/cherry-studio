@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-30-redaction-overview-source-attribution.md
-2026-12-30-redaction-overview-source-attribution.md: 78b567191634ce4cb2db452f9014e95d2e09d9b1
-2026-12-30-redaction-overview-source-attribution.zh.md: 679d7a6581e14c9fda3a19b83029a1ae72b2d2c6
+2026-12-30-redaction-overview-source-attribution.md: c3933171d05292471fc7b3af98b2f9b8eb2385a1
+2026-12-30-redaction-overview-source-attribution.zh.md: a78dad75d8828a8091f27483bf0f1b252234a65b

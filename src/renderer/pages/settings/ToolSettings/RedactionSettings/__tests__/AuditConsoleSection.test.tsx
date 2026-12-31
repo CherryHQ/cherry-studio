@@ -534,4 +534,32 @@ describe('AuditConsoleSection', () => {
     expect(screen.getByText('Builder')).toBeInTheDocument()
     expect(screen.queryByText('Cherry Chat')).not.toBeInTheDocument()
   })
+
+  it('renders custom local profile avatars ahead of the base CLI logo while keeping preset hint', async () => {
+    mockDataApiService.get.mockImplementation(async (endpoint) => {
+      if (endpoint === '/redaction/requests') {
+        return [
+          {
+            ...request,
+            id: 'req-custom-local-profile',
+            sourceType: 'agent',
+            sourceName: 'Custom OpenCode',
+            sourceAgentType: 'local',
+            sourceAgentPresetId: 'opencode',
+            sourceAgentAvatar: 'cherry-file://custom-local-avatar'
+          }
+        ]
+      }
+      return []
+    })
+
+    openConsole()
+
+    const btn = await screen.findByRole('button', { name: /Custom OpenCode/ })
+    const img = btn.querySelector('img')
+    expect(img).toBeInTheDocument()
+    expect(img).toHaveAttribute('src', 'cherry-file://custom-local-avatar')
+    expect(btn.querySelector('[data-slot="cli-icon"]')).not.toBeInTheDocument()
+    expect(within(btn).getByText('(OpenCode)')).toBeInTheDocument()
+  })
 })

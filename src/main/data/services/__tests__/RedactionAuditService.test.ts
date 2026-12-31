@@ -751,4 +751,183 @@ describe('RedactionAuditService', () => {
     expect(redactionAuditService.listRequests()[0]?.sourceAgentAvatar).toBe(expectedUrl)
     expect(redactionAuditService.getRequestDetail(inserted.id)?.request.sourceAgentAvatar).toBe(expectedUrl)
   })
+
+  it('resolves renamed agent display names unconditionally and groups summaries by sourceAgentId', () => {
+    const now = Date.now()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-rename', name: 'Workspace', path: '/tmp/ws-rename', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-rename',
+        type: 'local',
+        name: 'Old Name',
+        instructions: '',
+        configuration: {},
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'ap-rename', presetId: 'opencode' }).run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values({
+        agentId: 'agent-rename',
+        providerId: 'ap-rename',
+        enabled: true,
+        model: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'sess-rename',
+        agentId: 'agent-rename',
+        workspaceId: 'ws-rename',
+        name: 'Rename session',
+        orderKey: 'a0'
+      })
+      .run()
+
+    const before = redactionAuditService.recordRequestAudit({
+      ...sample(now - 2000),
+      requestId: 'before-rename',
+      sessionId: 'sess-rename',
+      sourceType: 'agent',
+      sourceName: 'Old Name',
+      sourceAgentId: 'agent-rename'
+    })
+
+    dbh.db.update(agentTable).set({ name: 'Renamed Agent' }).where(eq(agentTable.id, 'agent-rename')).run()
+
+    redactionAuditService.recordRequestAudit({
+      ...sample(now - 1000),
+      requestId: 'after-rename',
+      sessionId: 'sess-rename',
+      sourceType: 'agent',
+      sourceName: 'Renamed Agent',
+      sourceAgentId: 'agent-rename'
+    })
+
+    expect(redactionAuditService.listRequests().map((row) => row.sourceName)).toEqual([
+      'Renamed Agent',
+      'Renamed Agent'
+    ])
+    expect(redactionAuditService.getRequestDetail(before.id)?.request.sourceName).toBe('Renamed Agent')
+
+    const overview = redactionAuditService.getOverviewStats(30, now)
+    expect(overview.sources).toHaveLength(1)
+    expect(overview.sources[0]).toMatchObject({
+      sourceName: 'Renamed Agent',
+      checkedRequestCount: 2,
+      redactedCount: 2
+    })
+    expect(overview.flowEdges).toHaveLength(1)
+    expect(overview.flowEdges[0]).toMatchObject({ sourceName: 'Renamed Agent', requestCount: 2 })
+
+    expect(redactionAuditService.listDistinctValues().map((v) => v.sources)).toEqual([['Renamed Agent']])
+    expect(redactionAuditService.listRequests({}, 'Renamed Agent')).toHaveLength(2)
+    expect(redactionAuditService.listRequests({}, 'Old Name')).toEqual([])
+
+    // Deleting the agent falls back to each row's stored request-time name while keeping sourceAgentId.
+    dbh.db.delete(agentTable).where(eq(agentTable.id, 'agent-rename')).run()
+    const afterDelete = redactionAuditService.listRequests()
+    expect(afterDelete.map((row) => ({ name: row.sourceName, id: row.sourceAgentId }))).toEqual([
+      { name: 'Renamed Agent', id: 'agent-rename' },
+      { name: 'Old Name', id: 'agent-rename' }
+    ])
+  })
+
+  it('keeps CLI icon fallback for base local agents and resolves avatars for custom local profiles', () => {
+    const now = Date.now()
+    dbh.db
+      .insert(agentTable)
+      .values([
+        {
+          id: 'agent-base-local',
+          type: 'local',
+          name: 'OpenCode',
+          instructions: '',
+          configuration: { avatar: '🦊' },
+          orderKey: 'a0'
+        },
+        {
+          id: 'agent-custom-local',
+          type: 'local',
+          name: 'Custom Profile',
+          instructions: '',
+          configuration: { local_profile: true, avatar: 'cherry-ip:fox:emerald' },
+          orderKey: 'a1'
+        }
+      ])
+      .run()
+    dbh.db.insert(agentProviderTable).values({ id: 'ap-local-shared', presetId: 'opencode' }).run()
+    dbh.db
+      .insert(agentProviderBindingTable)
+      .values([
+        {
+          agentId: 'agent-base-local',
+          providerId: 'ap-local-shared',
+          enabled: true,
+          model: { kind: 'native-default' }
+        },
+        {
+          agentId: 'agent-custom-local',
+          providerId: 'ap-local-shared',
+          enabled: true,
+          model: { kind: 'native-default' }
+        }
+      ])
+      .run()
+
+    const baseRow = redactionAuditService.recordRequestAudit({
+      ...sample(now - 2000),
+      requestId: 'req-base-local',
+      sessionId: 'sess-base',
+      sourceType: 'agent',
+      sourceName: 'OpenCode',
+      sourceAgentId: 'agent-base-local'
+    })
+    const customRow = redactionAuditService.recordRequestAudit({
+      ...sample(now - 1000),
+      requestId: 'req-custom-local',
+      sessionId: 'sess-custom',
+      sourceType: 'agent',
+      sourceName: 'Custom Profile',
+      sourceAgentId: 'agent-custom-local'
+    })
+
+    const listed = redactionAuditService.listRequests()
+    expect(listed.find((row) => row.id === baseRow.id)?.sourceAgentAvatar).toBeUndefined()
+    expect(listed.find((row) => row.id === baseRow.id)?.sourceAgentPresetId).toBe('opencode')
+    expect(listed.find((row) => row.id === customRow.id)).toMatchObject({
+      sourceAgentAvatar: 'cherry-ip:fox:emerald',
+      sourceAgentPresetId: 'opencode'
+    })
+
+    // Uploaded image takes precedence for custom local profiles as well.
+    dbh.db
+      .insert(fileEntryTable)
+      .values({
+        id: 'file-custom-local',
+        origin: 'internal',
+        name: 'custom',
+        ext: 'webp',
+        size: 128,
+        cleanupPolicy: 'manual'
+      })
+      .run()
+    dbh.db
+      .insert(agentAvatarFileRefTable)
+      .values({
+        id: 'ref-custom-local',
+        fileEntryId: 'file-custom-local',
+        sourceId: 'agent-custom-local'
+      })
+      .run()
+    expect(redactionAuditService.getRequestDetail(customRow.id)?.request.sourceAgentAvatar).toBe(
+      application.get('FileManager').getUrl('file-custom-local')
+    )
+  })
 })

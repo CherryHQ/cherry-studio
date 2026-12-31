@@ -88,6 +88,12 @@ export interface AgentSourceAttribution {
   avatar?: string
 }
 
+function isBaseLocalAgentRow(agentType: string, configuration: unknown): boolean {
+  if (agentType !== 'local') return false
+  const config = configuration && typeof configuration === 'object' ? (configuration as Record<string, unknown>) : null
+  return config?.local_profile !== true
+}
+
 function resolveAgentAvatar(agentId: string, configuration: unknown, avatarFileId?: string | null): string | undefined {
   if (avatarFileId) {
     try {
@@ -167,7 +173,7 @@ function resolveAgentSourceAttributionByAgentIds(
         name: row.name,
         agentType: row.agentType,
         ...(row.presetId ? { presetId: row.presetId } : {}),
-        ...(row.agentType !== 'local'
+        ...(!isBaseLocalAgentRow(row.agentType, row.configuration)
           ? { avatar: resolveAgentAvatar(row.agentId, row.configuration, row.avatarFileId) }
           : {})
       })
@@ -185,7 +191,7 @@ function enrichAuditRecords(rows: readonly RedactionRequestAuditRow[]): Redactio
     if (row.sourceType !== 'agent' || !row.sourceAgentId) return record
     const info = attributions.get(row.sourceAgentId)
     if (!info) return record
-    const resolvedName = row.sourceName === 'Agent' && info.name.trim() ? info.name.trim() : row.sourceName
+    const resolvedName = info.name.trim() || row.sourceName
     return {
       ...record,
       sourceName: resolvedName,
@@ -409,12 +415,11 @@ export class RedactionAuditService {
       .select()
       .from(redactionRequestAuditTable)
       .where(between(redactionRequestAuditTable.createdAt, cutoff, now))
+      .orderBy(desc(redactionRequestAuditTable.createdAt), desc(redactionRequestAuditTable.id))
       .all()
 
     const attributions = resolveAgentSourceAttributionByAgentIds(
-      requests
-        .filter((row) => row.sourceType === 'agent' && row.sourceName === 'Agent' && row.sourceAgentId)
-        .map((row) => row.sourceAgentId)
+      requests.filter((row) => row.sourceType === 'agent' && row.sourceAgentId).map((row) => row.sourceAgentId)
     )
 
     const distinctHashes = db
@@ -439,11 +444,12 @@ export class RedactionAuditService {
     let localModelHits = 0
 
     for (const row of requests) {
-      const info =
-        row.sourceType === 'agent' && row.sourceName === 'Agent' && row.sourceAgentId
-          ? attributions.get(row.sourceAgentId)
-          : undefined
-      const sourceName = info?.name.trim() ? info.name.trim() : row.sourceName
+      const info = row.sourceType === 'agent' && row.sourceAgentId ? attributions.get(row.sourceAgentId) : undefined
+      const sourceName = info?.name.trim() || row.sourceName
+      const sourceIdentity =
+        row.sourceType === 'agent' && row.sourceAgentId
+          ? `agent:${row.sourceAgentId}`
+          : `${row.sourceType}:${sourceName}`
 
       redactedCount += row.redactedCount
       restoredCount += row.restoredCount
@@ -460,8 +466,7 @@ export class RedactionAuditService {
         bucket.redactedCount += row.redactedCount
       }
 
-      const sourceKey = `${row.sourceType}:${sourceName}`
-      const source = sourceMap.get(sourceKey) ?? {
+      const source = sourceMap.get(sourceIdentity) ?? {
         sourceType: row.sourceType,
         sourceName,
         checkedRequestCount: 0,
@@ -475,9 +480,9 @@ export class RedactionAuditService {
       if (row.ruleHits > 0 && row.secretHits === 0 && row.localModelHits === 0) {
         source.ruleOnlyCount += 1
       }
-      sourceMap.set(sourceKey, source)
+      sourceMap.set(sourceIdentity, source)
 
-      const flowKey = `${sourceName}=>${row.providerId}`
+      const flowKey = `${sourceIdentity}=>${row.providerId}`
       const edge = flowMap.get(flowKey) ?? {
         sourceName,
         providerId: row.providerId,
@@ -565,9 +570,9 @@ export class RedactionAuditService {
         )
         yield rows.map((row) => {
           const info = row.sourceType === 'agent' && row.sourceAgentId ? attributions.get(row.sourceAgentId) : undefined
+          const displaySourceName = info?.name.trim() || row.sourceName
           const presetName = info?.presetId ? getLocalAgentPreset(info.presetId)?.name : undefined
-          const resolvedAgentName = row.sourceName === 'Agent' ? info?.name : undefined
-          return { ...row, resolvedAgentName, resolvedPresetName: presetName }
+          return { ...row, displaySourceName, resolvedPresetName: presetName }
         })
         if (rows.length < SEARCH_BATCH_SIZE) return
         const last = rows[rows.length - 1]
@@ -583,7 +588,7 @@ export class RedactionAuditService {
       column: 'requestAuditId',
       conditions: [between(redactionValueHitTable.createdAt, cutoff, now)],
       matchesMetadata: (row) =>
-        [row.sourceName, row.resolvedAgentName, row.resolvedPresetName, row.providerName, row.modelId].some((field) =>
+        [row.displaySourceName, row.resolvedPresetName, row.providerName, row.modelId].some((field) =>
           field?.toLowerCase().includes(needle)
         )
     })
@@ -707,9 +712,7 @@ export class RedactionAuditService {
       .orderBy(desc(hit.createdAt), desc(hit.id))
       .all()
     const attributions = resolveAgentSourceAttributionByAgentIds(
-      details
-        .filter((row) => row.sourceType === 'agent' && row.sourceName === 'Agent' && row.sourceAgentId)
-        .map((row) => row.sourceAgentId)
+      details.filter((row) => row.sourceType === 'agent' && row.sourceAgentId).map((row) => row.sourceAgentId)
     )
     const byHash = Map.groupBy(details, (row) => row.valueHash)
     return page.map((group) => {
@@ -724,9 +727,9 @@ export class RedactionAuditService {
         sources: [
           ...new Set(
             rows.map((row) => {
-              if (row.sourceType !== 'agent' || row.sourceName !== 'Agent' || !row.sourceAgentId) return row.sourceName
+              if (row.sourceType !== 'agent' || !row.sourceAgentId) return row.sourceName
               const info = attributions.get(row.sourceAgentId)
-              return info?.name.trim() ? info.name.trim() : row.sourceName
+              return info?.name.trim() || row.sourceName
             })
           )
         ],
