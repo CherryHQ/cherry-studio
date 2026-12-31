@@ -973,9 +973,10 @@ export class PersistentChatContextProvider implements ChatContextProvider {
     const compressionWindowActive =
       contextSettings.compressWindow != null &&
       isValidCompressionWindow(contextSettings.maxMessages, contextSettings.compressWindow)
-    const rawMsgs = omitEmptyPausedTurns(
-      compressionWindowActive ? pathAfterClear : applyMaxMessagesWindow(pathAfterClear, contextSettings.maxMessages)
-    )
+    const boundedPath = compressionWindowActive
+      ? pathAfterClear
+      : applyMaxMessagesWindow(pathAfterClear, contextSettings.maxMessages)
+    const rawMsgs = omitEmptyPausedTurns(boundedPath)
     // Capability state from the RAW path: compaction folds file parts and tool
     // outputs out of the served view, so scanning served messages downstream
     // would silently drop read_file for folded attachments (finding #2) and
@@ -1008,7 +1009,17 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       collectRetainedContext(window.map((row) => ({ parts: row.parts }) as UIMessage))
 
     const on = contextSettings.enabled && contextSettings.compress.enabled && Boolean(compressionModel)
-    const compressionWindow = splitCompressionWindow(rows, contextSettings.maxMessages, contextSettings.compressWindow)
+    // Round boundaries come from the raw path. Dropping an unanswered stopped
+    // turn first would shift earlier rounds into the window and bring their
+    // content and file capabilities back into the request (finding #1).
+    const compressionSplit = compressionWindowActive
+      ? splitCompressionWindow(boundedPath, contextSettings.maxMessages, contextSettings.compressWindow)
+      : null
+    const compressionWindow = compressionSplit && {
+      window: omitEmptyPausedTurns(compressionSplit.window).map((m) => this.toRow(m)),
+      middle: omitEmptyPausedTurns(compressionSplit.middle).map((m) => this.toRow(m)),
+      recent: omitEmptyPausedTurns(compressionSplit.recent).map((m) => this.toRow(m))
+    }
     if (compressionWindow) {
       const fallback = () => ({
         clearContextMarkerId,

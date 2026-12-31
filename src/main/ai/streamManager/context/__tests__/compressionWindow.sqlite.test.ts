@@ -79,4 +79,67 @@ describe('compression window with production SQLite history', () => {
     expect(JSON.stringify(result.messages)).not.toMatch(/u0_ORIGINAL|OLD_SUMMARY_WITH_EXCLUDED_CONTENT/)
     if (outcome === 'success') expect(JSON.stringify(result.messages)).toContain('MIDDLE_SUMMARY')
   })
+
+  // Regression for a stopped turn shifting the round boundaries: omitting the
+  // unanswered turn must not pull an earlier round into the window.
+  type StoppedChain = ReadonlyArray<readonly [string, 'user' | 'assistant', 'success' | 'paused']>
+
+  async function serveWithStoppedTurns(topicId: string, chain: StoppedChain) {
+    const activeNodeId = chain[chain.length - 1][0]
+    dbh.db.insert(topicTable).values({ id: topicId, activeNodeId, orderKey: chain[0][0] }).run()
+    dbh.db
+      .insert(messageTable)
+      .values(
+        withRoot(
+          topicId,
+          chain.map(([id, role, status], index) => ({
+            id,
+            topicId,
+            parentId: index ? chain[index - 1][0] : null,
+            role,
+            data: {
+              parts:
+                status === 'paused'
+                  ? [{ type: 'step-start' as const }]
+                  : [{ type: 'text' as const, text: id + '_ORIGINAL' }]
+            },
+            status,
+            siblingsGroupId: 0,
+            createdAt: index,
+            updatedAt: index,
+            compactionSummary: null
+          }))
+        )
+      )
+      .run()
+    return new PersistentChatContextProvider()['resolveCompactedHistory'](activeNodeId, topicId, [model], undefined)
+  }
+
+  it('does not refill an earlier round past a stopped turn', async () => {
+    const result = await serveWithStoppedTurns('topic-stopped-once', [
+      ['s0', 'user', 'success'],
+      ['s0a', 'assistant', 'success'],
+      ['s1', 'user', 'success'],
+      ['s1a', 'assistant', 'paused'],
+      ['s2', 'user', 'success']
+    ])
+    expect(result.messages.map((message) => message.id)).toEqual(['s2'])
+    expect(summarize).not.toHaveBeenCalled()
+    expect(JSON.stringify(result.messages)).not.toMatch(/s0_ORIGINAL|s0a_ORIGINAL/)
+  })
+
+  it('does not refill an earlier round past repeated stopped turns', async () => {
+    const result = await serveWithStoppedTurns('topic-stopped-twice', [
+      ['t0', 'user', 'success'],
+      ['t0a', 'assistant', 'success'],
+      ['t1', 'user', 'success'],
+      ['t1a', 'assistant', 'paused'],
+      ['t2', 'user', 'success'],
+      ['t2a', 'assistant', 'paused'],
+      ['t3', 'user', 'success']
+    ])
+    expect(result.messages.map((message) => message.id)).toEqual(['t3'])
+    expect(summarize).not.toHaveBeenCalled()
+    expect(JSON.stringify(result.messages)).not.toMatch(/t0_ORIGINAL|t0a_ORIGINAL/)
+  })
 })
