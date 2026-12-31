@@ -44,6 +44,7 @@ import type { TopicMessageContentSearchItem } from '@shared/data/api/schemas/sea
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { chatMessageRoles } from '@shared/data/types/file'
 import {
+  type AssistantTurnOptions,
   type BranchMessage,
   type BranchMessagesResponse,
   type CherryMessagePart,
@@ -1685,7 +1686,7 @@ export class MessageService {
    * descendant compaction/context anchors are cleared so later turns cannot reuse context derived
    * from the failed attempt.
    */
-  resetAssistantForRetry(id: string): Message {
+  resetAssistantForRetry(id: string, options?: { turnOptions?: AssistantTurnOptions }): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
       const row = this.getAddressableMessageRowTx(tx, id)
       if (row.role !== 'assistant') {
@@ -1705,10 +1706,11 @@ export class MessageService {
         delete stats.timeCompletionMs
         delete stats.timeThinkingMs
       }
+      const turnOptions = options?.turnOptions ?? row.data?.turnOptions
       const data: MessageData = {
         parts: [],
         ...(row.data?.modelSelection ? { modelSelection: row.data.modelSelection } : {}),
-        ...(row.data?.turnOptions ? { turnOptions: row.data.turnOptions } : {})
+        ...(turnOptions ? { turnOptions } : {})
       }
       const descendantIds = this.getDescendantIdsTx(tx, id)
       this.clearContextAnchorsTx(tx, descendantIds)
