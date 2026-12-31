@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
+import { PassThrough } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 
 import {
@@ -2977,3 +2978,280 @@ it.each(['unanswered', 'rejected'] as const)(
   },
   15000
 )
+
+it.each(['process-first', 'source-first'] as const)(
+  'surfaces one actual process failure independently of SDK close wording: %s',
+  async (order) => {
+    const test = await desktop()
+    const wire = wireProcess()
+    const stderr = new PassThrough()
+    wire.process.stdin.removeAllListeners('finish')
+    Object.assign(wire.process, { kill: () => true })
+    class TestProcessManager extends ClaudeCodeProcessManager {}
+    const manager = new TestProcessManager()
+    Object.assign(manager, { spawnProcess: () => Object.assign(wire.process, { stderr, pid: 123 }) })
+    ports.spawn.mockImplementation((options: SpawnOptions, diagnostics: ClaudeCodeProcessDiagnostics) =>
+      manager.spawn(options, diagnostics)
+    )
+    cleanups.push(async () => {
+      wire.exit()
+    })
+    const connection = await test.connect()
+    await connection.send(test.input('Process failure test'))
+    if (order === 'source-first') {
+      wire.fail(new Error('opaque native source failure'))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    stderr.write('native loader unavailable; api_key=sk-ant-private')
+    wire.process.emit('exit', 7, null)
+    stderr.end()
+    await expect.poll(() => test.events.filter((event) => event.type === 'error').length).toBe(1)
+    const error = test.events.find((event) => event.type === 'error')!
+    expect(error).toMatchObject({
+      type: 'error',
+      error: {
+        name: 'ClaudeCodeProcessExitError',
+        processExitCode: 7
+      }
+    })
+    wire.exit()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(test.events.filter((event) => event.type === 'error')).toHaveLength(1)
+  }
+)
+
+// Root events are accepted inside the observation callback, whose only awaited step is control
+// handling. Holding result controls (every root) keeps delivered batches "in flight", so a process
+// failure and a user close can race it exactly as a slow accept used to.
+function holdResultControls(connection: unknown, options: { throwAfter?: boolean } = {}) {
+  const access = connection as {
+    handleControl(control: { type: string }, contextId: string): Promise<unknown>
+  }
+  const original = access.handleControl
+  const paused = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  access.handleControl = async function (this: unknown, control, contextId) {
+    if (control.type === 'result') {
+      paused.resolve()
+      await resume.promise
+      if (options.throwAfter) throw new Error('Projection failed after process failure')
+    }
+    return original.call(this, control, contextId)
+  }
+  return {
+    paused,
+    resume,
+    restore: () => {
+      delete (access as { handleControl?: unknown }).handleControl
+    }
+  }
+}
+function successResult(sessionId: string, userMessageUuid: string) {
+  return {
+    type: 'result',
+    subtype: 'success',
+    uuid: randomUUID(),
+    session_id: sessionId,
+    user_message_uuid: userMessageUuid,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: false,
+    num_turns: 1,
+    result: 'Last accepted answer',
+    stop_reason: 'end_turn',
+    total_cost_usd: 0,
+    modelUsage: {},
+    permission_denials: [],
+    usage: {
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+      iterations: [],
+      server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
+      service_tier: 'standard',
+      inference_geo: 'us',
+      speed: 'standard'
+    }
+  } as never
+}
+
+it.each([
+  { ends: true, mode: 'normal' },
+  { ends: false, mode: 'normal' },
+  { ends: true, mode: 'two-roots' },
+  { ends: false, mode: 'two-roots' },
+  { ends: true, mode: 'throw' },
+  { ends: false, mode: 'throw' }
+])('delivers accepted projections before one process-failure terminal: %j', async ({ ends, mode }) => {
+  const test = await desktop()
+  const wire = wireProcess()
+  const stderr = new PassThrough()
+  wire.process.stdin.removeAllListeners('finish')
+  Object.assign(wire.process, { kill: () => true })
+  class TestProcessManager extends ClaudeCodeProcessManager {}
+  const manager = new TestProcessManager()
+  Object.assign(manager, { spawnProcess: () => Object.assign(wire.process, { stderr, pid: 123 }) })
+  ports.spawn.mockImplementation((options: SpawnOptions, diagnostics: ClaudeCodeProcessDiagnostics) =>
+    manager.spawn(options, diagnostics)
+  )
+  const connection = await test.connect()
+  if (mode === 'two-roots') {
+    const access = connection as unknown as {
+      handle: ClaudeThreadHandle
+      observeRoot(handle: ClaudeThreadHandle): Promise<void>
+    }
+    // Same root handle observed twice reproduces the two closing root callbacks
+    // retained after a session switch, without mocking feed drain semantics.
+    await access.observeRoot(access.handle)
+  }
+  const hold = holdResultControls(connection, { throwAfter: mode === 'throw' })
+  const { paused, resume } = hold
+  try {
+    await connection.send(test.input('Final output race'))
+    await expect.poll(() => wire.inputs.length).toBe(1)
+    const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
+    wire.send(
+      assistantMessage(context.nativeThreadId!, [{ type: 'text', text: 'Last accepted answer', citations: null }])
+    )
+    wire.send(successResult(context.nativeThreadId!, wire.inputs[0].uuid!))
+    await paused.promise
+    stderr.write('native process failed')
+    wire.process.emit('exit', 7, null)
+    stderr.end()
+    if (ends) wire.exit()
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    expect(test.events.filter((event) => event.type === 'error')).toHaveLength(0)
+    resume.resolve()
+    await expect.poll(() => test.events.filter((event) => event.type === 'error').length).toBe(1)
+    const projection = test.events.findIndex(
+      (event) => event.type === 'message-projection' && JSON.stringify(event).includes('Last accepted answer')
+    )
+    const failure = test.events.findIndex((event) => event.type === 'error')
+    if (mode !== 'throw') {
+      expect(projection).toBeGreaterThanOrEqual(0)
+      expect(projection).toBeLessThan(failure)
+    }
+    expect(test.events[failure]).toMatchObject({
+      type: 'error',
+      error: { name: 'ClaudeCodeProcessExitError', processExitCode: 7 }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(test.events.filter((event) => event.type === 'error')).toHaveLength(1)
+  } finally {
+    resume.resolve()
+    hold.restore()
+    wire.exit()
+  }
+})
+
+async function gateWire() {
+  const test = await desktop()
+  const wire = wireProcess()
+  const stderr = new PassThrough()
+  wire.process.stdin.removeAllListeners('finish')
+  Object.assign(wire.process, { kill: () => true })
+  class GateManager extends ClaudeCodeProcessManager {}
+  const manager = new GateManager()
+  Object.assign(manager, { spawnProcess: () => Object.assign(wire.process, { stderr, pid: 123 }) })
+  ports.spawn.mockImplementation((options: SpawnOptions, diagnostics: ClaudeCodeProcessDiagnostics) =>
+    manager.spawn(options, diagnostics)
+  )
+  const connection = await test.connect()
+  cleanups.push(async () => {
+    wire.exit()
+  })
+  const gateInput = test.input('Gate failure')
+  await connection.send(gateInput)
+  await expect.poll(() => wire.inputs.length).toBe(1)
+  const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
+  const fail = () => {
+    wire.process.emit('exit', 7, null)
+    stderr.end()
+  }
+  const pause = () => {
+    const hold = holdResultControls(connection)
+    return { paused: hold.paused, resume: hold.resume, spy: { mockRestore: hold.restore } }
+  }
+  return { test, wire, connection, context, anchor: gateInput.message.id, fail, pause }
+}
+const gateDelay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+it('publishes an accepted autonomous reply when exit is recorded before its start control runs', async () => {
+  const g = await gateWire()
+  g.wire.send(successResult(g.context.nativeThreadId!, g.wire.inputs[0].uuid!))
+  await g.test.wait('turn-complete')
+  const access = g.connection as unknown as {
+    handleControl(control: { type: string; state?: string }, contextId: string): Promise<unknown>
+  }
+  const original = access.handleControl
+  const paused = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  access.handleControl = async function (control, contextId) {
+    if (control.type === 'autonomous-turn-state' && control.state === 'started') {
+      paused.resolve()
+      await resume.promise
+    }
+    return original.call(this, control, contextId)
+  }
+  try {
+    g.wire.send(
+      assistantMessage(g.context.nativeThreadId!, [
+        { type: 'text', text: 'Accepted autonomous reply', citations: null }
+      ])
+    )
+    await paused.promise
+    g.fail()
+    await gateDelay(20)
+    resume.resolve()
+    await expect.poll(() => g.test.events.filter((event) => event.type === 'error').length).toBe(1)
+    const projection = g.test.events.findIndex(
+      (event) => event.type === 'message-projection' && JSON.stringify(event).includes('Accepted autonomous reply')
+    )
+    const failure = g.test.events.findIndex((event) => event.type === 'error')
+    expect(projection).toBeGreaterThanOrEqual(0)
+    expect(projection).toBeLessThan(failure)
+    expect(g.test.events[failure]).toMatchObject({
+      type: 'error',
+      error: { name: 'ClaudeCodeProcessExitError', processExitCode: 7 }
+    })
+  } finally {
+    resume.resolve()
+    delete (access as { handleControl?: unknown }).handleControl
+    g.wire.exit()
+  }
+})
+
+it('terminates a placed model-backed slash reply exactly once when the process exits before its result', async () => {
+  const g = await gateWire()
+  g.wire.send(successResult(g.context.nativeThreadId!, g.wire.inputs[0].uuid!))
+  await g.test.wait('turn-complete')
+  g.test.events.length = 0
+  const requestId = randomUUID()
+  const command = (
+    g.connection as unknown as {
+      runSlashCommand(name: string, args: string, requestId: string, branchHead: string): Promise<unknown>
+    }
+  ).runSlashCommand('review', '', requestId, g.anchor)
+  const commandResult = command.catch((error) => error)
+  await expect.poll(() => g.wire.inputs.length).toBe(2)
+  g.wire.send({
+    type: 'system',
+    subtype: 'status',
+    status: 'requesting',
+    session_id: g.context.nativeThreadId!,
+    uuid: randomUUID(),
+    user_message_uuid: requestId
+  } as never)
+  await g.test.wait('autonomous-turn-state', (event) => event.state === 'started')
+  g.fail()
+  g.wire.exit()
+  await expect.poll(() => g.test.events.filter((event) => event.type === 'error').length).toBe(1)
+  expect(g.test.events.find((event) => event.type === 'error')).toMatchObject({
+    type: 'error',
+    error: { name: 'ClaudeCodeProcessExitError', processExitCode: 7 }
+  })
+  expect(await commandResult).toBeInstanceOf(Error)
+  await gateDelay(350)
+  expect(g.test.events.filter((event) => event.type === 'error' || event.type === 'turn-complete')).toHaveLength(1)
+}, 10000)

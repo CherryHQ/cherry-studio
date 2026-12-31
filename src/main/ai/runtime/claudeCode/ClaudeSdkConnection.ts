@@ -81,6 +81,7 @@ import {
   isClaudeCodeProcessFailure,
   type ClaudeCodeProcessDiagnostics
 } from './processExitDiagnostics'
+import type { ProcessFailureReporter } from './ProcessFailureReporter'
 import { resolveClaudeConfigDirectory } from './queryOptions'
 import { type ClaudeRefusalAttribution, readRefusalOriginalModel } from './refusalPresentation'
 import { expandClaudeSkillChips } from './skillChips'
@@ -125,6 +126,10 @@ export abstract class ClaudeSdkConnection<
   private readonly observationEnds: Promise<void>[] = []
   private nativeError?: unknown
   protected processDiagnostics?: ClaudeCodeProcessDiagnostics
+  protected processFailure?: ProcessFailureReporter
+  protected pendingProcessFailure?: { error: unknown }
+  protected failureDelivery?: Promise<void>
+  private readonly sourceEnded = Promise.withResolvers<void>()
   protected parkedQuery?: ConsumedWarmQuery
   private readonly rootContexts = new Map<string, ReturnType<typeof contexts.context>>()
   protected context?: ReturnType<typeof prepareClaudeBranch>
@@ -232,6 +237,7 @@ export abstract class ClaudeSdkConnection<
     )
     if (started.status !== 'confirmed') throw new Error(started.error.message)
     this.parkedQuery = undefined
+    this.processFailure?.assertAvailable()
     return this
   }
 
@@ -265,10 +271,16 @@ export abstract class ClaudeSdkConnection<
     })
     const operation = this.handle?.claude.input?.followUp
     if (!operation) throw new Error('Claude follow-up is unavailable')
+    const undoActivity = this.processFailure?.beginTurn()
+    // The in-flight window is covered by pendingSubmissions; leaving runActive set here would
+    // strand the connection as busy after a rejected submission.
     this.pendingSubmissions++
     let result: Awaited<ReturnType<typeof operation.submit>>
     try {
       result = await operation.submit({ inputId: draft.inputId, content: sdkMessage.message.content })
+    } catch (error) {
+      undoActivity?.()
+      throw error
     } finally {
       this.pendingSubmissions--
     }
@@ -283,6 +295,7 @@ export abstract class ClaudeSdkConnection<
       }
       return
     }
+    undoActivity?.()
     throw new Error(result.error?.message ?? result.status)
   }
 
@@ -393,7 +406,15 @@ export abstract class ClaudeSdkConnection<
             return reject('cancelled-before-dispatch', 'Claude stopped before dispatching the input')
           if (!canSteer()) return reject('closed', 'Claude session is unavailable')
           this.promptSuggestion.clear()
-          return steer.submit({ inputId, content: sdkMessage.message.content })
+          const undoActivity = this.processFailure?.beginTurn()
+          try {
+            const result = await steer.submit({ inputId, content: sdkMessage.message.content })
+            if (result.status !== 'acknowledged') undoActivity?.()
+            return result
+          } catch (error) {
+            undoActivity?.()
+            throw error
+          }
         }
       }
     }
@@ -494,6 +515,7 @@ export abstract class ClaudeSdkConnection<
     this.closing = true
     this.pendingAdmissionContextId = undefined
     this.slashCommand?.receipt.reject(new Error('Claude closed before confirming the command'))
+    this.processFailure?.close()
     if (this.parkedQuery) {
       await this.parkedQuery.warmQuery[Symbol.asyncDispose]()
       await this.parkedQuery.processDiagnostics.exited
@@ -521,6 +543,28 @@ export abstract class ClaudeSdkConnection<
     } finally {
       this.hasPendingBackgroundResults = false
       this.eventQueue.close()
+    }
+  }
+
+  protected async deliverProcessFailure(): Promise<void> {
+    // A descendant may keep stdout open after the process dies. Wait briefly for
+    // source completion, then drain root deliveries already accepted by the feed.
+    // Run outside observer callbacks so two closing roots cannot drain each other.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.sourceEnded.promise,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 250)
+        })
+      ])
+      await Promise.all(this.observations.map((observation) => observation.drain().catch(() => {})))
+      if (this.closing || !this.pendingProcessFailure) return
+      this.eventQueue.push({ type: 'error', error: this.pendingProcessFailure.error })
+      this.pendingProcessFailure = undefined
+      this.eventQueue.close()
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -616,8 +660,10 @@ export abstract class ClaudeSdkConnection<
               if (event.contextUsage) this.eventQueue.push({ type: 'context-usage', result: event.contextUsage })
               if (this.contextId) for (const child of event.subagents ?? []) this.discoverChild(child)
             }
-            if (event.type === 'closed' && event.reason !== 'shutdown' && !this.closing)
-              terminal.push(this.unexpectedClose(batch, event.reason, metadata))
+            if (event.type === 'closed' && event.reason !== 'shutdown' && !this.closing) {
+              const closed = await this.unexpectedClose(batch, event.reason, metadata)
+              if (closed) terminal.push(closed)
+            }
             if (recovery) continue
             if (isLivePartInput(event)) {
               if (batch.live?.includes(event.ref.id)) this.currentSources.add(event.ref.id)
@@ -665,7 +711,10 @@ export abstract class ClaudeSdkConnection<
             }
             if (result) terminal.push(result)
           }
-          for (const event of terminal) this.eventQueue.push(event)
+          for (const event of terminal) {
+            if (!this.pendingProcessFailure || (event.type !== 'turn-complete' && event.type !== 'error'))
+              this.eventQueue.push(event)
+          }
           if (command && nativeResult?.type === 'result') {
             if (command.opened) this.eventQueue.push({ type: 'autonomous-turn-state', state: 'finished' })
             if (nativeResult.subtype !== 'success' || nativeResult.is_error) {
@@ -677,8 +726,10 @@ export abstract class ClaudeSdkConnection<
           }
           if (batch.events.some((event) => event.type === 'closed'))
             command?.receipt.reject(new Error('Claude closed before confirming the command'))
-          if (batch.events.some((event) => event.type === 'closed' && event.reason !== 'shutdown') && !this.closing)
-            this.eventQueue.close()
+          if (batch.events.some((event) => event.type === 'closed' && event.reason !== 'shutdown') && !this.closing) {
+            this.sourceEnded.resolve()
+            if (!this.pendingProcessFailure) this.eventQueue.close()
+          }
         } catch (error) {
           this.slashCommand?.receipt.reject(error)
           logAiFailure(logger, 'Claude projection failed', error, 'agent.claude.adapt', {
@@ -688,7 +739,7 @@ export abstract class ClaudeSdkConnection<
             outcome: 'failed',
             runtime: 'claude-code'
           })
-          this.eventQueue.push({ type: 'error', error })
+          if (!this.pendingProcessFailure) this.eventQueue.push({ type: 'error', error })
         } finally {
           if (batch.events.some((event) => event.type === 'closed')) end()
         }
@@ -717,6 +768,7 @@ export abstract class ClaudeSdkConnection<
       }
       if (event.input.facts.includes('placed') && !event.input.facts.includes('locally-handled')) {
         command.opened = true
+        this.processFailure?.beginAcceptedTurn()
         this.eventQueue.push({
           type: 'autonomous-turn-state',
           state: 'started',
@@ -728,11 +780,11 @@ export abstract class ClaudeSdkConnection<
     }
   }
 
-  private unexpectedClose(
+  private async unexpectedClose(
     batch: ClaudeObservation,
     reason: string,
     metadata: ClaudeMessageMetadata
-  ): AgentRuntimeEvent {
+  ): Promise<AgentRuntimeEvent | undefined> {
     const error = this.nativeError ?? new Error(`Claude observation ended: ${reason}`)
     const surfaced =
       isClaudeCodeProcessFailure(error, this.processDiagnostics) && this.processDiagnostics
@@ -745,21 +797,27 @@ export abstract class ClaudeSdkConnection<
       const visible = projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], metadata.decorate)
       for (const part of visible.parts) if (part.type === 'text') bufferedChars += part.text.length
     }
-    const salvaged =
-      !this.hasPendingBackgroundResults &&
-      canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
-    logAiFailure(
-      logger,
-      'Claude Code query failed',
-      surfaced,
-      'agent.claude.prompt',
-      classifyClaudeFailure(error, {
-        recovered: salvaged,
-        cancelled: batch.state?.aborted,
-        process: this.processDiagnostics
-      })
-    )
-    return salvaged ? { type: 'turn-complete' } : { type: 'error', error: surfaced }
+    let terminal: AgentRuntimeEvent | undefined
+    const classify = () => {
+      const salvaged =
+        !this.hasPendingBackgroundResults &&
+        canSalvageClaudeOutput(surfaced, bufferedChars, batch.state?.aborted === true)
+      logAiFailure(
+        logger,
+        'Claude Code query failed',
+        surfaced,
+        'agent.claude.prompt',
+        classifyClaudeFailure(error, {
+          recovered: salvaged,
+          cancelled: batch.state?.aborted,
+          process: this.processDiagnostics
+        })
+      )
+      terminal = salvaged ? { type: 'turn-complete' } : { type: 'error', error: surfaced }
+    }
+    if (this.processFailure) await this.processFailure.sourceClosed(error, batch.state?.aborted === true, classify)
+    else classify()
+    return terminal
   }
 
   private async handleControl(control: ClaudeControl, contextId: string): Promise<AgentRuntimeEvent | undefined> {
@@ -781,6 +839,7 @@ export abstract class ClaudeSdkConnection<
       this.currentSources.clear()
     } else if (control.type === 'autonomous-turn-state' && control.state === 'started') {
       this.lastRefusalOriginalModel = undefined
+      this.processFailure?.beginAcceptedTurn()
       this.runActive = true
       this.currentSources.clear()
     } else if (control.type === 'session') {
@@ -834,6 +893,7 @@ export abstract class ClaudeSdkConnection<
       if (control.failure && !failure) logger.warn('Claude Code ended a turn without structured output')
       if (control.terminal || failure) this.runActive = false
       if (failure) {
+        this.processFailure?.completeTurn()
         this.pendingAdmissionContextId = undefined
         const refusalOriginalModel = this.lastRefusalOriginalModel
         this.lastRefusalOriginalModel = undefined
@@ -848,6 +908,7 @@ export abstract class ClaudeSdkConnection<
       }
       this.lastRefusalOriginalModel = undefined
       if (!control.terminal) return
+      this.processFailure?.completeTurn()
       this.updateResumeToken(control.sessionId)
       const checkpoint = ClaudeForkCheckpointSchema.safeParse({
         runtime: 'claude-code',
