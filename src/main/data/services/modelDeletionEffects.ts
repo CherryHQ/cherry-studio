@@ -13,13 +13,16 @@ const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
 const COMPRESS_MODEL_PREFERENCE_KEY = 'chat.context_settings.compress.model_id' as const
 
-/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
+/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate / compression). */
 export function getUserDefaultModelIds(): Set<string> {
   const preferenceService = application.get('PreferenceService')
   const ids = [
     preferenceService.get('chat.default_model_id'),
     preferenceService.get('feature.quick_assistant.model_id'),
-    preferenceService.get('feature.translate.model_id')
+    preferenceService.get('feature.translate.model_id'),
+    // A saved compression model that disappears leaves the setting pointing at nothing: the selector falls back
+    // to "follow current model" while the runtime keeps resolving the stale id and skips compression.
+    preferenceService.get(COMPRESS_MODEL_PREFERENCE_KEY)
   ].filter((id): id is string => typeof id === 'string' && id.length > 0)
   return new Set(ids)
 }
