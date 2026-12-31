@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type * as z from 'zod'
 
-import type * as SurfaceProtocol from '@cherrystudio/protocol/domain/plugin-surfaces'
+import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 import {
   type SurfaceContractChecks,
   commandResult,

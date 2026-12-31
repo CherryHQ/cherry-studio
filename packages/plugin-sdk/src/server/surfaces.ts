@@ -13,7 +13,7 @@ import type {
   SurfaceValues,
   SurfaceWorkspaceChoiceData,
   WorkspaceProgress
-} from '@cherrystudio/protocol/domain/plugin-surfaces'
+} from '@cherrystudio/protocol/plugin/surfaces'
 
 import type { PluginEventToken } from '../shared'
 

@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
-import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
-import type { PageWindowAction } from '@cherrystudio/protocol/domain/plugin-surfaces'
+import type { PluginEventMeta } from '@cherrystudio/protocol/plugin/event'
+import type { PageWindowAction } from '@cherrystudio/protocol/plugin/surfaces'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {

@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import { collectGenUiIssues, type GenUiInput, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
-import type * as SurfaceProtocol from '@cherrystudio/protocol/domain/plugin-surfaces'
+import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -369,7 +369,7 @@ export const workspaceProgress = z.strictObject({
   logLines: z.array(progressLine).max(256).optional()
 })
 
-// Compile-time bidirectional contract checks against @cherrystudio/protocol/domain/plugin-surfaces.
+// Compile-time bidirectional contract checks against @cherrystudio/protocol/plugin/surfaces.
 // Any field added, removed, or changed on either side fails typecheck (including optional fields).
 type JsonValue = z.infer<ReturnType<typeof z.json>>
 type HostIconSymbol = z.infer<typeof genUiIconSymbol>

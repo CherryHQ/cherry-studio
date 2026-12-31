@@ -18,17 +18,13 @@
       "types": "./src/domain/mcp.ts",
       "default": "./src/domain/mcp.ts"
     },
-    "./domain/plugin-event": {
-      "types": "./src/domain/pluginEvent.ts",
-      "default": "./src/domain/pluginEvent.ts"
+    "./plugin/event": {
+      "types": "./src/plugin/event.ts",
+      "default": "./src/plugin/event.ts"
     },
-    "./domain/plugin-slots": {
-      "types": "./src/domain/pluginSlots.ts",
-      "default": "./src/domain/pluginSlots.ts"
-    },
-    "./domain/plugin-surfaces": {
-      "types": "./src/domain/pluginSurfaces.ts",
-      "default": "./src/domain/pluginSurfaces.ts"
+    "./plugin/surfaces": {
+      "types": "./src/plugin/surfaces.ts",
+      "default": "./src/plugin/surfaces.ts"
     },
     "./ui/diff": {
       "types": "./src/ui/diff.ts",

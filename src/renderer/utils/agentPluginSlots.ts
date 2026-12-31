@@ -7,7 +7,7 @@ import type {
   LabeledSlot,
   PanelSlot,
   WorkspaceSourceSlot
-} from '@cherrystudio/protocol/domain/plugin-slots'
+} from '@cherrystudio/protocol/plugin/surfaces'
 import type {
   DiffFileContent,
   DiffFileFullContents,
