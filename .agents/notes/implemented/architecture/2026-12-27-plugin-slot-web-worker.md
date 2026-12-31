@@ -6,6 +6,8 @@ English | [中文](2026-12-27-plugin-slot-web-worker.zh.md)
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) lets production verify a publisher’s approval for each archive. The exact digest check, separate Worker permission and static fallback still apply.
 
+The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) would bind Workers to the enabled official package and retire both the user switch and the publisher’s separate Worker approval. The slot contract and failure fallback still apply.
+
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension. Separate execution approval still applies.
 
 ## Problem

@@ -6,6 +6,8 @@ Status: implemented
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)让正式版验证发布方对每个归档的审批。精确摘要校验、独立的 Worker 权限与静态回退规则仍然适用。
 
+[更新交付提案](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md)拟让 Worker 随已启用的官方包运行，取消用户开关和发布方的 Worker 单独审批。插槽契约和故障回退仍然适用。
+
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。独立执行审批仍然适用。
 
 ## 问题
