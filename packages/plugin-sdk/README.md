@@ -24,9 +24,23 @@ exports a React entry for the desktop to import. The GitHub Worker bundles React
 
 ### Where controls come from
 
-Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub summary](../../plugins/github/src/worker/ReviewSummary.tsx) uses `ui.Button` from `./gen-ui/worker`. The [host](../../src/renderer/components/plugins/PluginSurface.tsx) renders its document with the workspace build of `@cherrystudio/ui/gen-ui`. [Git](../../plugins/vcs/src/server/surfaces.ts) requests [version control components](../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) that the desktop already implements.
+Register a surface with `ctx.registerSurfaces` during Server setup. A [GitHub summary](../../plugins/github/src/worker/ReviewSummary.tsx) uses `ui.Button` from `./gen-ui/worker`. The [host](../../src/renderer/components/plugins/PluginSurface.tsx) renders its document with the workspace build of `@cherrystudio/ui/gen-ui`. [Git](../../plugins/vcs/src/server/surfaces.ts) publishes its own changes summary. The desktop provides [native controls](../../src/renderer/components/plugins/versionControl/addVersionControls.tsx) for branch selection, cloning, settings and diffs.
 
-The provider publishes its event names with the slots. `changes.status` returns the current target and available actions. The native form sends the selected ID, original target and any user input to `changes.execute`. Check that the action still applies before writing. Return a partial result when a local change succeeded but synchronization failed. Both controls use typed RPC. The [Git Server](../../plugins/vcs/src/server/index.ts) shares concurrent status reads and invalidates the affected checkout before notifying its controls, even after a partial write. The host owns file selection, the commit draft and navigation to the diff.
+The [Git summary](../../plugins/vcs/src/server/changesSummary.tsx) uses `summaryInline` to render a single row. Its optional `hint: { actionRef, content }` gives one button a read-only preview on hover and focus. The menu remains an independent target. The comparison opens in the native diff viewer. Choosing Commit opens a host dialog and calls `changes.suggest` once. The user can edit the result or enter a message manually. Only confirmation calls `changes.execute`, which checks the branch and local revision again. A partial result includes the completed revision. Retry the push alone.
+
+## Generate text and images
+
+Declare the needed `hostAccess` grant in an official package, then call the Server API in response to a user action.
+
+| Grant | Server call | Result |
+| --- | --- | --- |
+| `model.generate` | `await ctx.model.generateText({ model: 'default', prompt, system, signal })` | Text from the default chat model |
+| `model.generate` | `await ctx.model.generateText({ model: 'quick', prompt, signal })` | Text from the quick model, or default chat when the quick preference is unset |
+| `model.image.generate` | `await ctx.model.generateImage({ prompt, signal })` | A list of `{ mimeType, base64 }` images from the default painting model |
+
+The host owns credentials and model selection. Keep the prompt within 16,384 characters and the optional system instruction within 4,096. Send only the information the user intends to share. A plugin can run one generation at a time. Image results contain up to four PNG, JPEG, WebP, GIF or AVIF images and 16 MiB in total. Each must decode within 67,108,864 pixels, counting all frames. They carry no durable file references.
+
+Pass the call’s abort signal. Handle a missing model, denied access or provider failure locally. Discard a late reply after the user edits or dismisses a suggestion. A suggestion never authorizes a write.
 
 ## Share reads and save snapshots
 
@@ -130,7 +144,7 @@ Text and Badge accept one string child or their explicit `text` or `label` prop.
 Keep the full accessible name in `Button.label`. Group Text, Icon and Badge inside the button
 using auto-height layouts. Put independent controls beside it. Use `Scroll` to bound a list,
 `Popover` to disclose details and `Menu` for a list of labeled buttons. The host manages focus,
-Escape and local field values. Worker views take no DOM classes, CSS or input change callbacks.
+Escape and local field values. Use typed layout props and Worker field callbacks. DOM classes and CSS belong in a page.
 
 Call `genUi` before publishing to validate structure and props.
 A reference identifies a requested action only within a live host binding. Copying the
@@ -161,7 +175,7 @@ The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, se
 workspace source by itself. Set `labelKey` to a translation key or a literal if there is no language bundle.
 
 For a panel or launchpad, ship one `com.cherryai.studio/apps/index.html` with its own CSS.
-Declare a `panel` for a summary action or a fixed `header.route`. Declare each `launchpad`
+Declare a `panel` for a page selection or a fixed `header.route`. Declare each `launchpad`
 entry separately. The entry's `id` identifies the shortcut. Its `route` tells the plugin which
 view to show in the same document. For example, [GitHub](../../plugins/github/src/server/surfaces.tsx)
 opens `inbox` and `issues` from two shortcuts and `detail` from a selected review.
@@ -217,12 +231,40 @@ mountView(Summary)
 as its static counterpart. Omit children to reuse the entire static layout. To regroup the
 content, keep each leaf's ID, type, value and status in the original order. The host rejects
 the frame if any fact changes and checks the binding again on selection. A refresh preserves
-state on the same mount. Reopening a collapsed section starts fresh.
+local state on the same mount. Reopening a section creates a new Worker. The host restores compatible
+unsent fields for the same target. It releases stale handlers and never repeats an action.
 
 Bundle the adapter with a matching React and `react-reconciler` pair. Do not import the server JSX
 runtime, window components or host clients in this entry. See the
 [packaging and approval requirements](../../docs/dev/references/plugin/README.md#interactive-plugin-slots)
 before opting in. Without approval the user still sees the server document.
+
+## Bind a slot form to an operation
+
+Use `read(scope, signal, reader)` to publish the slots in `reader.demand`. Subscribe before loading
+data, stop observing on `reader.signal` and pass the separate request `signal` to cancellable work.
+Call `reader.changed()` after invalidating the affected queries. [Git](../../plugins/vcs/src/server/changesReader.ts)
+shares status and file reads with native controls. A badge by itself needs neither.
+
+Give each business button a unique `actionRef`. Return a matching entry in `actions`.
+
+- A page action supplies `ref`, `route` and `target`. Only page selection needs a panel.
+- A host action uses `kind: 'host'`. For a registered diff source, bind `openDiffReview` to the source and scope.
+  Supply `filePath` only to focus a specific file. Use `openCommitDialog` in a summary to review the whole checkout.
+- A command uses `kind: 'command'`, `ref`, an opaque `form` identity for the target and a list of `fields`.
+  Change the identity when the checkout or branch changes. In `prepare(values, signal)`, check the
+  live target without writing. Return the async operation that performs the write after the host
+  checks authority again. Invalidate queries even after a partial write. Report `success`, `failure`,
+  `partial` with the completed revision, or `unknown` if the outcome needs a fresh read.
+
+A [static row](../../plugins/vcs/src/server/changesSummary.tsx) can use native controls without a Worker or a page.
+In a Worker, initialize React state from
+`useViewForm().values`. Use `value` and `onChange` together on `Input`, `Select`, `RadioGroup` or
+`CheckboxGroup`. Only checkboxes take a string array. Field changes stay local. Preserve each
+command field's ID, name, label, type, options and defaults in the static and live versions.
+The host submits only the declared fields, including defaults and cleared values. It locks the form
+while `useViewForm().pending` is true. A Worker may also disable a button. On failure, retain the
+draft. After a partial commit and push, retry the push alone.
 
 ## Call the host from a trusted plugin
 

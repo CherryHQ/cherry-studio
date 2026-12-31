@@ -87,7 +87,7 @@ A model exemption applies to a full `providerId::modelId` pair. A model with the
 
 ## Agent controls
 
-Interactive desktop agents use the built-in App component. Pi can load the tools with `tool_search` and the query `redaction`. Compatible [ACP sessions](./local-agent-runtime.md) get a dedicated `cherry_redaction` server. Both paths work while Settings is closed.
+Interactive desktop agents use the built-in App component. Pi can load the tools with `tool_search` and the query `redaction`. Compatible [ACP sessions](./local-agent-runtime.md) receive the redaction tools (`redaction__*`) through the unified `cherry_studio` Session MCP Gateway (`includeRedaction: true`). Both paths work while Settings is closed.
 
 - `redaction_status` reports switches, local model readiness, failure policy, retention and exception counts.
 - `redaction_overview` returns numeric counters for 7 or 30 days, capped at the configured retention period. It includes the effective window.

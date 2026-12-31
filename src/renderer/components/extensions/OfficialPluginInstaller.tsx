@@ -16,6 +16,7 @@ export const updateTimingLabel = {
 } as const
 
 type Props = ({ onlyPlugin: string; release?: never } | { release: OfficialPluginRelease; onlyPlugin?: never }) & {
+  displayName: string
   installing: boolean
   setInstalling: (value: boolean) => void
   onCancel: () => void
@@ -27,6 +28,7 @@ function cancelPreview(previewId: string) {
 }
 
 export function OfficialPluginInstaller({
+  displayName,
   installing,
   setInstalling,
   onCancel,
@@ -87,6 +89,7 @@ export function OfficialPluginInstaller({
     setAttempt((n) => n + 1)
   }
 
+  const name = preview?.displayName || displayName
   const update = preview?.update
   const needsConsent = !!update?.added.length && !accepted
   async function install() {
@@ -104,12 +107,12 @@ export function OfficialPluginInstaller({
         if (result.runtimeState === 'faulted') toast.error({ title: t('extensions.install.official.update.fault') })
         else if (result.version === preview.version && result.runtimeState === 'active')
           toast.success({
-            title: t('extensions.install.official.update.success', { name: preview.pluginId, version: preview.version })
+            title: t('extensions.install.official.update.success', { name, version: preview.version })
           })
         else toast.warning({ title: t('extensions.install.official.update.pending', { version: preview.version }) })
       } else {
         await ipcApi.request('plugin.official.confirm', { previewId, capabilityDigest })
-        toast.success({ title: t('settings.plugins.installSuccess', { name: preview.pluginId }) })
+        toast.success({ title: t('settings.plugins.installSuccess', { name }) })
       }
       onInstalled()
     } catch {
@@ -128,7 +131,7 @@ export function OfficialPluginInstaller({
       ) : preview ? (
         <>
           <div>
-            <p className="font-medium wrap-anywhere">{preview.pluginId}</p>
+            <p className="font-medium wrap-anywhere">{name}</p>
             <p className="text-xs wrap-anywhere text-muted-foreground">
               {update && update.base.version + ' → '}
               {preview.version}
@@ -197,7 +200,7 @@ export function OfficialPluginInstaller({
           {releases.map((release) => (
             <li key={release.pluginId} className="flex items-center justify-between gap-3 py-2">
               <div className="min-w-0 wrap-anywhere">
-                <p className="font-medium">{release.pluginId}</p>
+                <p className="font-medium">{displayName}</p>
                 <p className="text-xs text-muted-foreground">
                   {release.base && release.base.version + ' → '}
                   {release.version} · {formatFileSize(release.tarballLength)}

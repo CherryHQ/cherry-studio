@@ -43,6 +43,8 @@ The npm and catalog jobs each check the public key against the [host pin](../../
 
 Declare required desktop and SDK ranges and `hostAccess` in `extensions.com.cherryai.studio`. The CLI and host validate these offline, including whether each range admits a version. The official extension accepts the canonical `schema-v1.<minor>.<patch>` tag URL. Keep optional metadata in sibling namespaces. Register actions and providers in `setup(ctx)`. Changing an action or page within existing APIs needs only a plugin release. A new host API or slot needs a supporting desktop and an appropriate minimum version.
 
+Declare `model.generate` in `hostAccess` for default or quick text generation. Image generation requires its own `model.image.generate` grant. Call the [Server model API](../../../../packages/plugin-sdk/README.md#generate-text-and-images) only after a user action. Publish `schema-v1.3.0` before the first package that requests either grant. Adding a grant to an existing installation requires consent.
+
 For official plugins, [Preview builds](../../../../.github/workflows/preview-release.yml) use the base desktop version to check `engines.cherry` during discovery, download and installation. For example, `2.2.12-preview-72357f3` checks as `2.2.12`. Other prerelease versions keep their full version string.
 
 ## Prepare the plugin page
@@ -94,9 +96,9 @@ bash scripts/official-plugins/trial.sh --verify
 
 The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects bundled Git or GitHub implementations. The [replay](../../../../scripts/official-plugins/trialCheck.mjs) installs GitHub first, verifies remote reads with Git absent, then installs Git. For each plugin, it cancels a download preview, confirms installation and separately enables the disabled package. It uses a local repository, fixture `gh` and a loopback model. The approved command writes one fixture record across crash recovery and restart.
 
-Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks that one pull request appears once. With two pull requests, it checks mouse and keyboard filtering, focus, the badge count and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
+Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks that one pull request appears once. With two pull requests, it checks mouse and keyboard filtering, focus, the badge count and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` builds a separate fixture without a Worker declaration or module. Use it to check the server fallback.
 
-The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, the keyboard preview and native diffs. A local model fixture supplies one suggestion. The trial checks that only confirmation writes the edited message and that data clearing and uninstall preserve the worktree. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 
 ## Release order
 
@@ -111,11 +113,11 @@ An npm mirror may return 404 briefly after a successful publish. Wait for propag
 
 If npm succeeded but the signing environment rejected the old pull request ref, run **Publish official plugin** on `main` with `operation=recover`. Set `value` to the full merge SHA of the original version PR. Leave `plugin_id` and `approvals` blank. After approval, the workflow verifies that merge in the history of `main`, rebuilds its releases and checks them against the current manifests and public npm bytes. Recovery cannot publish to npm. A missing or mismatched archive stops signing.
 
-## Approve Worker execution and live updates
+## Approve live updates
 
-A new archive starts without execution approvals. Use `operation=renew` to change them after review. Set `approvals` to the complete JSON array of decisions. Each entry needs `pluginId`, `version`, the full npm `integrity` value from the signed release, and two independent booleans. Set `worker` to allow the reviewed slot code and `live` to allow switching without restarting. Include both the current and target versions for a live switch. Verify that the plugin drains its work and releases its resources before granting this option.
+Review Worker code with the rest of the package. Once a user enables the verified package, Cherry can start its declared Workers. To approve replacement in a running process, first verify that the plugin drains its work and releases its resources. Use `operation=renew` and set `approvals` to the complete JSON array of decisions. Each entry needs `pluginId`, `version`, the full npm `integrity` value from the signed release and a boolean `live`. Set `live` to `true` for both the current and target archives to allow a live switch.
 
-Leave the input blank to carry forward eligible decisions. Use `[]` to clear them all. Revocation and minimum version changes drop ineligible entries. The release job signs `approvals.json` separately for the new catalog sequence and publishes both files in one commit. Verify the anonymous readback of both files. A missing, expired or mismatched approval leaves the static slot and restart path available to otherwise eligible releases.
+Leave the input blank to carry forward eligible decisions. Use `[]` to clear them all. Revocation and minimum version changes drop ineligible entries. The release job signs `approvals.json` separately for the new catalog sequence and publishes both files in one commit. Verify the anonymous readback of both files. If live approval is missing, expired or mismatched, the current Worker stays active and an otherwise eligible update waits for a clean start.
 
 ## Renewals and revocations
 
@@ -123,7 +125,7 @@ Run `renew` before the 30-day expiry. For `revoke` or `floor`, supply `plugin_id
 
 ## Verify an update
 
-Open **Discover → Plugins**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the signed catalog and lists compatible releases. Each official plugin carries an **Official** badge. Search by name, ID or summary. Select **README** or **Release history** to read about that version online. Select the card to preview its manifest. Select **Download** to fetch and verify the package. Review the plugin ID and permissions, then select **Install**. Cancelling discards the preview. The server first runs when you enable the plugin in **Plugins**.
+Open **Discover → Plugins**. The [manager](../../../../src/main/features/plugins/PluginManagerService.ts) verifies the signed catalog and lists compatible releases. Each official plugin carries an **Official** badge. Search by name, ID or summary. Select **README** or **Release history** to read about that version online. Select the card to preview its manifest. Select **Download** to fetch and verify the package. Review the plugin name, version and permissions, then select **Install**. Cancelling discards the preview. The server first runs when you enable the plugin in **Plugins**.
 
 For an installed plugin, select **Check for updates** in its settings or reopen **Discover → Plugins**. The host offers the highest compatible newer version, even if the plugin is disabled. Compare the versions and size before choosing **Download**. Review added, removed and disabled permissions and when the update can take effect. Accept any additions before choosing **Update**. Turning off a permission keeps it off across updates. If the installation or permissions change in another window, reopen the preview.
 
@@ -131,6 +133,6 @@ For an installed plugin, select **Check for updates** in its settings or reopen 
 
 If the catalog is unavailable at startup, the host can resume an already enabled version from the last signed catalog even after it expires. The host rechecks the installed archive, known revocations and the minimum safe version. Installation, re-enabling and updates require a current catalog. An approved update waits for a later restart if the enabled version resumes offline with an expired catalog.
 
-After the [packaged trial setup](publishing.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The trial measures the change in row padding in both windows. The final update needs a restart. Its summary stays static until the matching approval arrives. Git keeps its original version throughout.
+After the [packaged trial setup](publishing.md#run-the-packaged-github-trial), run `bash scripts/official-plugins/trial.sh --updates` to replay signed fixture releases on the same build. Two windows skip an incompatible version, wait for an open review or clone, and switch the page and Worker together. The trial measures the change in row padding in both windows. The final update needs a restart. The new Worker starts on restart and keeps running when the delayed live approval arrives. Git keeps its original version throughout.
 
 The same trial mounts GitHub's `review` server on one Agent and reads PR 42 with the page closed. It holds a read open to check that an update waits. After the switch the same mount discovers `read_pull_request` in place of `get_pull_request`. On restart, the restored `get_pull_request` stays disabled and the fixture records no replay. The rename exists only in the signed test releases.
