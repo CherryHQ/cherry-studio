@@ -29,8 +29,11 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import MiniAppArtifactActions from '../../frame/MiniAppArtifactActions'
-import { useOptionalMessageListActions, useOptionalMessageListTopicId } from '../../MessageListProvider'
-import { useMessageTurnDiff, useOptionalMessageListActions } from '../../MessageListProvider'
+import {
+  useMessageTurnDiff,
+  useOptionalMessageListActions,
+  useOptionalMessageListTopicId
+} from '../../MessageListProvider'
 import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView } from '../model/toolCallView'
 import {

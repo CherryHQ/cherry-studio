@@ -754,7 +754,6 @@ vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
 
 import type * as TabHooks from '@renderer/hooks/tab'
 import { TabIdContext, useTabSelfVisuals } from '@renderer/hooks/tab'
-import { useTabSelfVisuals } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import { handOffAgentDraft, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
