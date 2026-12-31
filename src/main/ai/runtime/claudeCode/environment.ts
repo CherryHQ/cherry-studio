@@ -128,7 +128,10 @@ export function normalizeToolSearchEnvValue(raw: unknown): string | undefined {
   return undefined
 }
 
-function findEnvKeyCaseInsensitive(obj: Record<string, unknown> | undefined, targetUpper: string): string | undefined {
+export function findEnvKeyCaseInsensitive(
+  obj: Record<string, unknown> | undefined,
+  targetUpper: string
+): string | undefined {
   if (!obj || typeof obj !== 'object') return undefined
   return Object.keys(obj).find((key) => key.toUpperCase() === targetUpper)
 }

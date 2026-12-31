@@ -1,6 +1,6 @@
 import { createContext, type ReactElement } from 'react'
 import Reconciler from 'react-reconciler'
-import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants'
+import { ConcurrentRoot, DefaultEventPriority } from 'react-reconciler/constants.js'
 
 interface Children {
   nodes: Widget[]
@@ -8,7 +8,13 @@ interface Children {
 
 export interface Widget extends Children {
   type: string
-  props: { id?: string; children?: unknown; onClick?: () => void }
+  props: {
+    id?: string
+    children?: unknown
+    onClick?: () => void
+    onChange?: (value: string | string[]) => void
+    value?: string | string[]
+  }
 }
 
 function remove(parent: Children, child: Widget) {
@@ -113,7 +119,7 @@ export function createRoot(commit: (nodes: Widget[]) => void) {
       renderer.updateContainerSync(view, root, null, null)
       renderer.flushSyncWork()
     },
-    click(handler: () => void) {
+    dispatch(handler: () => void) {
       renderer.flushSyncFromReconciler(handler)
     }
   }

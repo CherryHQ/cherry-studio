@@ -267,7 +267,7 @@ export function WebviewNavigation({
   return (
     <div
       data-right-pane-header
-      className="flex h-8.75 shrink-0 items-center gap-2 border-border border-b-[0.5px] bg-background px-2 dark:[[data-workbench-group]_&]:bg-transparent group-data-[transparent=true]/right-pane:bg-transparent">
+      className="flex h-8.75 shrink-0 items-center gap-2 border-b-[0.5px] border-border bg-background px-2 group-data-[transparent=true]/right-pane:bg-transparent dark:[[data-workbench-group]_&]:bg-transparent">
       <div className="flex shrink-0 items-center gap-0.5">
         <Button
           type="button"
@@ -408,13 +408,13 @@ export function WebviewNavigation({
                 </Avatar>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">{visit.title || visit.url}</span>
-                  <span className="block truncate text-muted-foreground text-xs">{visit.url}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{visit.url}</span>
                 </span>
               </Button>
             ))}
           </div>
           {!suggestions.length && (
-            <p role="status" className="px-3 py-4 text-muted-foreground text-sm">
+            <p role="status" className="px-3 py-4 text-sm text-muted-foreground">
               {t(
                 historyError
                   ? 'settings.browser.error'
@@ -461,5 +461,5 @@ export function WebviewNavigation({
 
 const navigationButtonClassName = cn(
   'rounded text-muted-foreground! shadow-none active:scale-95',
-  'hover:text-foreground! focus-visible:text-foreground! disabled:cursor-default disabled:active:scale-100 disabled:hover:bg-transparent'
+  'hover:text-foreground! focus-visible:text-foreground! disabled:cursor-default disabled:hover:bg-transparent disabled:active:scale-100'
 )

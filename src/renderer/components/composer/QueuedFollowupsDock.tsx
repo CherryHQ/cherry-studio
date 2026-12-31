@@ -84,7 +84,7 @@ function QueuedFollowupRow({
       <span
         aria-hidden
         data-dragging={dragging ? 'true' : 'false'}
-        className="text-muted-foreground flex shrink-0 cursor-grab items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 data-[dragging=true]:opacity-100">
+        className="flex shrink-0 cursor-grab items-center justify-center text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 data-[dragging=true]:opacity-100">
         <GripVertical className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
@@ -92,7 +92,7 @@ function QueuedFollowupRow({
         <DraftTokenChips item={item} hasText={Boolean(previewText)} />
       </div>
       {item.editing && <Badge variant="secondary">{t('chat.input.followup_queue.editing')}</Badge>}
-      <div className="text-muted-foreground flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         {onSteer ? (
           <Tooltip
             placement="top"
@@ -120,7 +120,7 @@ function QueuedFollowupRow({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="size-7 shadow-none text-muted-foreground"
+            className="size-7 text-muted-foreground shadow-none"
             aria-label={t('chat.input.followup_queue.edit')}
             onClick={() => onEdit(item.id)}>
             <Pencil className="size-4" />
@@ -130,7 +130,7 @@ function QueuedFollowupRow({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="size-7 shadow-none text-muted-foreground"
+          className="size-7 text-muted-foreground shadow-none"
           aria-label={t('chat.input.followup_queue.remove')}
           onClick={() => onRemove(item.id)}>
           <X className="size-4" />
@@ -230,7 +230,7 @@ export function QueuedFollowupsDock({
           type="button"
           variant="ghost"
           size="sm"
-          className="text-muted-foreground h-6 min-h-0 flex-1 justify-start gap-1 px-0 text-xs font-normal shadow-none transition-colors hover:bg-transparent"
+          className="h-6 min-h-0 flex-1 justify-start gap-1 px-0 text-xs font-normal text-muted-foreground shadow-none transition-colors hover:bg-transparent"
           aria-expanded={isExpanded}
           aria-controls={listId}
           onClick={(event) => {

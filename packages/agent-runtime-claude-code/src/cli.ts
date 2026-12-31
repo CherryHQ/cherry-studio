@@ -28,6 +28,7 @@ export const claudeCli = {
   },
   modelSupport: { endpoints: ['anthropic-messages'] },
   launchBinding: { kind: 'claude-settings' },
+  skillMount: { mode: 'native-plugin' },
   id: 'claude',
   windowsShell: { variable: 'CLAUDE_CODE_GIT_BASH_PATH', allowSh: false },
   cliLogin: [

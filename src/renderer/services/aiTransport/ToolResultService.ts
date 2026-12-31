@@ -35,7 +35,8 @@ function key(ref: DeferredToolResultRef, options: AiToolResultReadOptions): stri
     ref.topicId,
     ref.partId ?? [ref.messageId, ref.toolCallId],
     options.purpose,
-    options.purpose === 'text-range' ? (options.cursor ?? 0) : 0
+    options.purpose === 'text-range' ? (options.cursor ?? 0) : 0,
+    options.purpose === 'full' && options.allowExcerpt === false
   ])
 }
 

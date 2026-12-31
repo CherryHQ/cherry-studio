@@ -87,7 +87,7 @@ export function WorkspaceIconPicker({ value, onChange, disabled, portalContainer
         align="start"
         className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto p-0">
         <div className="flex items-center justify-between gap-2 px-3 pt-3">
-          <span className="font-medium text-foreground text-sm">{t('agent.workspace.create.icon_aria')}</span>
+          <span className="text-sm font-medium text-foreground">{t('agent.workspace.create.icon_aria')}</span>
           {value ? (
             <Tooltip content={t('agent.workspace.create.icon_reset')}>
               <Button

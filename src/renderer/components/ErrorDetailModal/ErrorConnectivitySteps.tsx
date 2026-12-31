@@ -48,6 +48,8 @@ function withoutCoveredNavigates(row: DoctorRow, covered: ReadonlySet<DoctorNavi
 
 interface ErrorConnectivityStepsProps {
   readonly controller: DoctorController
+  /** Checks that do not apply, such as the chat probe for an image-only model. They are omitted, not shown as skipped. */
+  readonly omittedCheckIds?: readonly DoctorCheckId[]
 }
 
 type ConnectivityStepStatus = DoctorController['viewModel']['rows'][number]['status']
@@ -116,10 +118,10 @@ const STATUS_BADGE_CLASS = {
   muted: ''
 } as const
 
-export function ErrorConnectivitySteps({ controller }: ErrorConnectivityStepsProps) {
+export function ErrorConnectivitySteps({ controller, omittedCheckIds }: ErrorConnectivityStepsProps) {
   const { t } = useTranslation()
   const { interaction } = controller.session
-  const steps = resolveConnectivitySteps(controller)
+  const steps = resolveConnectivitySteps(controller).filter((step) => !omittedCheckIds?.includes(step.id))
   const activeIds = new Set(controller.viewModel.activeCheckIds)
   const rowById = new Map(controller.viewModel.rows.map((row) => [row.id, row]))
   const coveredNavigates = actionRequiredNavigateTargets(controller.viewModel.rows)
@@ -136,7 +138,7 @@ export function ErrorConnectivitySteps({ controller }: ErrorConnectivityStepsPro
             <AccordionTrigger className="rounded-none py-3 font-normal hover:bg-transparent focus:bg-transparent focus-visible:bg-transparent">
               <span className="flex min-w-0 items-center gap-2">
                 {activeIds.has(step.id) ? (
-                  <Loader2 className="text-muted-foreground size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
+                  <Loader2 className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" aria-hidden />
                 ) : null}
                 <span className="min-w-0 truncate text-xs font-medium">{t(doctorCheckTitleKey(step.id))}</span>
                 <Badge variant="outline" className={`shrink-0 text-xs font-normal ${STATUS_BADGE_CLASS[tone]}`}>
@@ -145,7 +147,7 @@ export function ErrorConnectivitySteps({ controller }: ErrorConnectivityStepsPro
               </span>
             </AccordionTrigger>
             <AccordionContent className="space-y-2 pb-3">
-              <p className="min-w-0 break-words text-muted-foreground text-xs">{detail}</p>
+              <p className="min-w-0 text-xs break-words text-muted-foreground">{detail}</p>
               {step.pending ? (
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button

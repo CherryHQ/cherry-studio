@@ -14,13 +14,15 @@ The [first-release contract](../simplification/2026-12-28-official-plugin-contra
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
+The [retired built-in migration decision](2026-12-31-retired-builtin-official-migration.md) automatically downloads, verifies, installs and enables `cherry.git` and `cherry.github` on startup for profiles upgrading from `v2.2.12` with `builtin.vcs` or `builtin.github` enabled. Fresh profiles and profiles where they were disabled still require explicit installation from Discover.
+
 ## Problem
 
 The first packaged GitHub build showed a puzzle piece above Git in Create project. The sidebar showed a PR badge before the user opted in. The independent package must preserve the intended layout without requiring the desktop to ship a second GitHub implementation.
 
 ## Current behavior and evidence
 
-The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
+The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../packages/agent-plugin-format/src/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../packages/agent-plugin-format/src/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
 
 | Probe | Result |
 | --- | --- |
@@ -90,7 +92,7 @@ A GitHub glyph in GenUI would leave ordering and settings broken. Mapping built-
 
 ### Share the existing slot contract
 
-Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
+Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/plugin/surfaces.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
 
 The server registers one group. The window attaches host-owned renderers to existing tokens. Only data crosses IPC. The following subset uses the package logo by default.
 
@@ -106,7 +108,7 @@ ctx.registerSurfaces({
 })
 ```
 
-The server supplies the repository choices. A single scoped read feeds the badge, header and summary, including the fallback for a separately [approved Worker](2026-12-27-plugin-slot-web-worker.md). A refresh changes content only. The host checks `scope.workspacePath` before offering this panel or its overview shortcut. With no valid selection, the overview shortcut opens the summary. Only a bound selection opens a PR detail page.
+The server supplies the repository choices. A single scoped read feeds the badge, header and summary, including the fallback for a [declared Worker](2026-12-27-plugin-slot-web-worker.md). A refresh changes content only. The host checks `scope.workspacePath` before offering this panel or its overview shortcut. With no valid selection, the overview shortcut opens the summary. Only a bound selection opens a PR detail page.
 
 ### Slot defaults and package assets
 
@@ -126,7 +128,7 @@ Pins, badge choices and overview layout stay scoped to their original plugin and
 
 Opening the [official catalog](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
 
-Users see an Official badge, version and size before downloading. The permission review shows the verified plugin ID before installation. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
+Users see an Official badge, version and size before downloading. The permission review and success notification use the display name from the verified package, then the catalog name, and finally the plugin ID. The host binds consent to the verified identity regardless of the displayed name. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Enabling the verified plugin also enables its declared Workers. The renderer cannot select a key, an arbitrary URL or an executable.
 
 ## Consequences
 
@@ -137,10 +139,10 @@ Both plugins need compatible signed releases in the public catalog before deskto
 The [desktop replay](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1) uses a temporary signing key, local catalog, fixture CLI and a fresh profile. It proves the install and activation paths, not public availability.
 
 - AC1 — `SurfacePublication.test.ts` publishes a badge, summary, settings section or workspace source independently with no HTML, refuses navigation and rejects a missing required document.
-- AC2 — `build.test.ts` and `PluginSurfaceSlots.test.tsx` check packaged artwork and per-entry fallback. In the [desktop comparisons](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1) Git appears first, GitHub shows its logo and the disabled entry retains its identity. Both server and approved Worker runs used the same slot IDs.
+- AC2 — `build.test.ts` and `PluginSurfaceSlots.test.tsx` check packaged artwork and per-entry fallback. In the [desktop comparisons](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1) Git appears first, GitHub shows its logo and the disabled entry retains its identity. Both server and Worker runs used the same slot IDs.
 - AC3 — `PluginSurfaceSlots.test.tsx` checks badge defaults, panel title, workspace availability and independent overview order. With no selection the panel probe showed the summary and opened zero pages. Opting in showed PR 42 with two failed checks from the shared reading.
 - AC4 — The trial build rejects desktop imports of GitHub. `PluginRegistryService.test.ts` checks the registered servers and separate repository and worktree roots. A fresh profile shows Git without GitHub. Preferences stay with the original owner.
 - AC5 — GitHub's `surfaces.test.ts` distinguishes missing CLI, signed out and temporary errors. Recheck after login showed the private repository and avatar. `WorkspaceSelector.test.tsx` preserves a manual icon and `PluginSurfaceSlots.test.tsx` drops a choice on account reset.
-- AC6 — The host opens pages through explicit placements and rejects implicit ones. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
+- AC6 — The host opens pages through explicit placements and rejects implicit ones. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and Worker activation. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) for the Worker and its fallback.
 - AC7 — `PluginManagerService.test.ts` rejects cancelled, expired and cross-window previews. The [installer trace](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1) showed only catalog requests before Download. Install left the switch off until explicit enablement.
 - AC8 — Incompatible releases were filtered before download. Missing and invalid catalogs offered no package. Retry loaded the restored signed fixture. Disable and restart did not restore GitHub.
