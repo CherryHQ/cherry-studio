@@ -661,6 +661,37 @@ describe('remote agent session management (#30655)', () => {
     })
   })
 
+  it('keeps remote history and catalog in sync after a desktop branch switch', async () => {
+    const parentId = agentSessionMessageService.captureHead(sessionId)
+    const [original, edited] = ['original', 'edited'].map((text) =>
+      agentSessionMessageService.saveMessage({
+        sessionId,
+        parentId,
+        message: { id: randomUUID(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+    )
+    const { checkpoint } = await subscribeAndActivate(sessionId)
+    const { catalogEpoch, catalogRevision } = await call('agent.catalog.sync', {})
+    const list = (historyRevision: string) => call('agent.messages.list', { sessionId, historyRevision })
+    expect((await list(checkpoint.historyRevision)).items).toMatchObject([{ messageId: original.id }])
+    notifications.length = 0
+
+    agentSessionMessageService.selectBranch(sessionId, edited.id)
+    await tick()
+
+    const committed = notifications
+      .filter((n: any) => n.method === 'agent.events')
+      .flatMap((n: any) => (n.params as AgentEventBatch).events)
+      .find((event) => event.kind === 'history.committed')
+    expect((await list(committed?.payload.historyRevision ?? checkpoint.historyRevision)).items).toMatchObject([
+      { messageId: edited.id }
+    ])
+    expect(await call('agent.catalog.sync', { catalogEpoch, sinceRevision: catalogRevision })).toMatchObject({
+      changed: true,
+      changedSessionIds: [sessionId]
+    })
+  })
+
   it('preserves historyRevision and valid history paging across remote renames and metadata updates', async () => {
     const saved = agentSessionMessageService.saveMessage({
       sessionId,

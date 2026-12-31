@@ -255,7 +255,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     [togglePlugin]
   )
 
-  const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const truePlugins = useMemo(
+    () => catalog.filter(isTruePlugin).sort((left, right) => Number(left.builtin) - Number(right.builtin)),
+    [catalog]
+  )
   const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
   const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')
@@ -359,7 +362,7 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
 
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
-        className="-mt-[3px] min-h-0 flex-1"
+        className="extensions-page-scroll -mt-[3px] min-h-0 flex-1"
         viewportProps={{ ref: setScrollElement }}
         contentProps={{ className: 'pt-[3px]' }}>
         <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>

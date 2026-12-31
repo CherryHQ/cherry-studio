@@ -6,6 +6,7 @@ import { AutomationProvider } from './providers/AutomationProvider'
 import { BuiltinDomainProvider } from './providers/BuiltinDomainProvider'
 import { ExternalMcpProvider } from './providers/ExternalMcpProvider'
 import { RedactionProvider } from './providers/RedactionProvider'
+import { RemoteMcpSkillsProvider } from './providers/RemoteMcpSkillsProvider'
 import { SkillsProvider } from './providers/SkillsProvider'
 import { SessionMcpGateway } from './SessionMcpGateway'
 import {
@@ -67,6 +68,10 @@ function buildDefaultProviders(input: IssueSessionMcpGatewayInput): SessionMcpCa
 
   providers.push(
     new ExternalMcpProvider({
+      sessionId: input.sessionId,
+      agentId: input.agentId
+    }),
+    new RemoteMcpSkillsProvider({
       sessionId: input.sessionId,
       agentId: input.agentId
     })
@@ -147,7 +152,9 @@ export class InternalMcpGatewayRegistry {
       turnSignal: input.turnSignal,
       permissionMode: input.permissionMode ?? (() => undefined),
       providers,
-      wireServerName: input.wireServerName
+      wireServerName: input.wireServerName,
+      capabilityTier: input.capabilityTier,
+      metaToolThreshold: input.metaToolThreshold
     })
 
     let disposePromise: Promise<void> | undefined

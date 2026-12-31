@@ -6,7 +6,7 @@ import { assertValidPluginId, type VcsCommitReview } from '@cherrystudio/plugin-
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
-import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import { useAgentSessionActions, useAgentSessionScope } from '@renderer/hooks/plugins/agentScope'
 import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { ExtensionPoint, PluginExtension } from '@renderer/types/plugin'
 import {
@@ -41,14 +41,21 @@ function useSurfaceAction(
   openCommit?: (review: VcsCommitReview) => void
 ) {
   const { openRightPanel, openDiffReview } = useAgentSessionActions()
+  const session = useAgentSessionScope()
   const source = useSurfaceScope(scope, views.pluginId)
+  const selected =
+    session?.sessionId === scope.sessionId &&
+    session.workspaceId === scope.workspaceId &&
+    session.workspacePath === scope.workspacePath &&
+    session.environment?.id === scope.environment?.id
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
+    if (!selected) return
     active.current = source
     return () => {
       active.current = undefined
     }
-  }, [source])
+  }, [source, selected])
   return async (gesture?: SurfaceGesture) => {
     if (
       gesture &&
@@ -177,7 +184,21 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       order: badge.order,
       defaultVisible: badge.defaultVisible,
       ...artwork(badge),
-      component: ({ scope }) => <SurfaceBadge scope={scope} views={views} />
+      component: panelId
+        ? function PanelBadge({ scope, onSelectSession }) {
+            const open = useSurfaceAction(views, scope, panelId)
+            return (
+              <SurfaceBadge
+                scope={scope}
+                views={views}
+                onActivate={(gesture) => {
+                  onSelectSession?.()
+                  return open(gesture)
+                }}
+              />
+            )
+          }
+        : ({ scope }) => <SurfaceBadge scope={scope} views={views} />
     })
   if (summary)
     add(agentSessionDetailsSlot, {
@@ -185,21 +206,36 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labelKey: summary.labelKey,
       order: summary.order,
       defaultVisible: summary.defaultVisible,
+      ...(vcs?.diff ? { replacesSection: 'changes' as const } : undefined),
       ...artwork(summary),
       component: vcs?.diff
-        ? function VersionControlSummary({ scope, renderSection }) {
+        ? function VersionControlSummary({ scope, renderSection, fallback }) {
             const { openDialog, dialog } = useCommitDialog(scope)
             const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
             return (
               <>
-                <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+                <SurfaceContent
+                  scope={scope}
+                  views={views}
+                  renderSection={renderSection}
+                  open={open}
+                  fallback={fallback}
+                />
                 {dialog}
               </>
             )
           }
-        : function Summary({ scope, renderSection }) {
+        : function Summary({ scope, renderSection, fallback }) {
             const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
-            return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+            return (
+              <SurfaceContent
+                scope={scope}
+                views={views}
+                renderSection={renderSection}
+                open={open}
+                fallback={fallback}
+              />
+            )
           }
     })
   if (header) {
@@ -244,6 +280,17 @@ export function createSurfaceModule(pluginId: string, generation: number, source
                 scope.environment?.id,
                 scope.workspacePath
               ]),
+              tab: {
+                subscribe: views.onTab,
+                getSnapshot: () =>
+                  views.tab({
+                    sessionId: scope.sessionId,
+                    workspaceId: scope.workspaceId,
+                    workspacePath: scope.workspacePath,
+                    environmentId: scope.environment?.id ?? null,
+                    locale: defaultLanguage
+                  })
+              },
               readiness: 'ready',
               canMaximize: true
             },

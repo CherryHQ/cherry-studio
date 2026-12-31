@@ -27,7 +27,7 @@ import {
   readCommunityArchive,
   validateFiles
 } from '@cherrystudio/agent-plugin-format/archive'
-import { parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
+import { assertCapabilityEngines, parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
 
 type Archive = ReturnType<typeof readCommunityArchive>
 
@@ -61,6 +61,7 @@ function writePackFile(path: string, data: string | Buffer) {
 
 async function pack(files: Map<string, Buffer>, policy: PackagePolicy) {
   const manifest = validateFiles(files, policy.parse)
+  assertCapabilityEngines(manifest.extension)
   const metadata = policy.metadata(manifest)
   const cwd = mkdtempSync(join(tmpdir(), 'cherry-npm-'))
   try {
@@ -157,5 +158,6 @@ export function describeArchive(
 
 export function verifyPackage(path: string, policy: PackagePolicy, integrity?: string) {
   const archive = withInventory(policy.inspect(readRegularFile(path, maxTarballBytes), integrity))
+  assertCapabilityEngines(archive.manifest.extension)
   return describeArchive(archive, policy.metadata(archive.manifest).name)
 }

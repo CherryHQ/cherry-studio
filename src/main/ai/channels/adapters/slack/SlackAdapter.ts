@@ -68,6 +68,7 @@ type SlackMessageEvent = {
   type: 'message'
   subtype?: string
   channel: string
+  thread_ts?: string
   user?: string
   text?: string
   files?: SlackFile[]
@@ -91,6 +92,14 @@ type SlackSocketEnvelope = {
   retry_reason?: string
 }
 
+function conversationKey(chatId: string, threadTs?: string): string {
+  return threadTs ? `${chatId}:${threadTs}` : chatId
+}
+
+function replyThread(opts?: SendMessageOptions): string | undefined {
+  return opts?.replyInThread && typeof opts.replyToMessageId === 'string' ? opts.replyToMessageId : undefined
+}
+
 // ─── Streaming Controller ─────────────────────────────────────
 
 /**
@@ -108,7 +117,8 @@ class SlackStreamingController {
     private readonly channelId: string,
     private readonly apiRequest: SlackAdapter['apiRequest'],
     private readonly postRemaining: (chunks: string[]) => Promise<void>,
-    private readonly log: Record<string, (msg: string, meta?: Record<string, unknown>) => void>
+    private readonly log: Record<string, (msg: string, meta?: Record<string, unknown>) => void>,
+    private readonly threadTs?: string
   ) {
     this.flush = new FlushController(() => this.performFlush())
   }
@@ -179,6 +189,7 @@ class SlackStreamingController {
     try {
       const data = await this.apiRequest('chat.postMessage', {
         channel: this.channelId,
+        thread_ts: this.threadTs,
         text: this.previewText() || '...'
       })
       this.messageTs = (data as { ts?: string }).ts ?? null
@@ -232,7 +243,7 @@ class SlackAdapter extends ChannelAdapter {
   private readonly userNameCache = new Map<string, string>()
 
   private readonly streamingControllers = new Map<string, SlackStreamingController>()
-  /** Track the latest incoming message ts per chatId for reaction acknowledgment */
+  /** Track the latest incoming message ts per conversation for reaction acknowledgment. */
   private readonly pendingReactions = new Map<string, string>()
   private readonly seenEnvelopeIds = new Map<string, number>()
   private readonly seenMessageKeys = new Map<string, number>()
@@ -453,9 +464,13 @@ class SlackAdapter extends ChannelAdapter {
       this.recordSeen(this.seenMessageKeys, messageKey)
     }
 
-    using delivery = this.reserveInbound(chatId)
+    // Slack replies target the parent timestamp. A parent can itself carry thread_ts equal to ts.
+    const threadTs = event.thread_ts !== event.ts ? event.thread_ts : undefined
+    const key = conversationKey(chatId, threadTs)
+    const thread = threadTs ? { conversationId: key, messageId: threadTs, replyInThread: true } : {}
+    using delivery = this.reserveInbound(key)
     // Add 👀 reaction to acknowledge receipt
-    await this.addReaction(chatId, event.ts)
+    await this.addReaction(chatId, event.ts, key)
 
     const userId = event.user ?? ''
     const userName = await this.resolveUserName(userId)
@@ -486,12 +501,12 @@ class SlackAdapter extends ChannelAdapter {
     const cmd = getSlashCommandName(token.replace(/(?:@\w+|\?)$/, ''))
     if (cmd) {
       if (cmd === 'whoami') {
-        await this.sendWhoami(chatId)
+        await this.sendWhoami(chatId, threadTs)
         return
       }
       if (delivery.previous) await delivery.previous
       if (this.shouldStop) return
-      this.emit('command', { chatId, userId, userName, command: cmd })
+      this.emit('command', { chatId, ...thread, userId, userName, command: cmd })
     } else {
       // Download images (with bot token auth for private files)
       let images: ImageAttachment[] | undefined
@@ -513,7 +528,7 @@ class SlackAdapter extends ChannelAdapter {
       if (!text && !images && !files) return
       if (delivery.previous) await delivery.previous
       if (this.shouldStop) return
-      this.emit('message', { chatId, userId, userName, text, images, files })
+      this.emit('message', { chatId, ...thread, userId, userName, text, images, files })
     }
   }
 
@@ -651,7 +666,7 @@ class SlackAdapter extends ChannelAdapter {
     }
   }
 
-  private async sendWhoami(chatId: string): Promise<void> {
+  private async sendWhoami(chatId: string, threadTs?: string): Promise<void> {
     const message = [
       `*Chat Info*`,
       ``,
@@ -666,7 +681,7 @@ class SlackAdapter extends ChannelAdapter {
     ].join('\n')
 
     try {
-      await this.sendMessage(chatId, message)
+      await this.sendMessage(chatId, message, { replyToMessageId: threadTs, replyInThread: !!threadTs })
     } catch (err) {
       this.log.error('Failed to send whoami', {
         chatId,
@@ -677,20 +692,20 @@ class SlackAdapter extends ChannelAdapter {
 
   // ─── Message Sending (Web API) ──────────────────────────────
 
-  // oxlint-disable-next-line no-unused-vars -- abstract method signature
-  async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.removeReaction(chatId)
-
-    await this.postChunks(chatId, splitMarkdownMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH))
+  async sendMessage(chatId: string, text: string, opts?: SendMessageOptions): Promise<void> {
+    const threadTs = replyThread(opts)
+    await this.removeReaction(chatId, conversationKey(chatId, threadTs))
+    await this.postChunks(chatId, splitMarkdownMessage(toSlackMarkdown(text), SLACK_MAX_LENGTH), threadTs)
   }
 
-  private async postChunks(chatId: string, chunks: string[], continuing = false): Promise<void> {
+  private async postChunks(chatId: string, chunks: string[], threadTs?: string, continuing = false): Promise<void> {
     for (let i = 0; i < chunks.length; i++) {
       if (continuing || i > 0) {
         await new Promise((resolve) => setTimeout(resolve, continuing ? SLACK_STREAM_THROTTLE_MS : 100))
       }
       await this.apiRequest('chat.postMessage', {
         channel: chatId,
+        thread_ts: threadTs,
         text: chunks[i]
       })
     }
@@ -704,57 +719,62 @@ class SlackAdapter extends ChannelAdapter {
 
   // ─── Streaming ─────────────────────────────────────────────
 
-  override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
-    let controller = this.streamingControllers.get(chatId)
+  override async onTextUpdate(chatId: string, fullText: string, opts?: SendMessageOptions): Promise<void> {
+    const threadTs = replyThread(opts)
+    const key = conversationKey(chatId, threadTs)
+    let controller = this.streamingControllers.get(key)
     if (!controller || controller.completed) {
       controller = new SlackStreamingController(
         chatId,
         this.apiRequest.bind(this),
-        (chunks) => this.postChunks(chatId, chunks, true),
-        this.log
+        (chunks) => this.postChunks(chatId, chunks, threadTs, true),
+        this.log,
+        threadTs
       )
-      this.streamingControllers.set(chatId, controller)
+      this.streamingControllers.set(key, controller)
     }
     await controller.onText(fullText)
   }
 
-  override async onStreamComplete(chatId: string, finalText: string): Promise<boolean> {
-    const controller = this.streamingControllers.get(chatId)
+  override async onStreamComplete(chatId: string, finalText: string, opts?: SendMessageOptions): Promise<boolean> {
+    const key = conversationKey(chatId, replyThread(opts))
+    const controller = this.streamingControllers.get(key)
     if (!controller) return false
     try {
-      await this.removeReaction(chatId)
+      await this.removeReaction(chatId, key)
       return await controller.complete(finalText)
     } finally {
-      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(key) === controller) this.streamingControllers.delete(key)
     }
   }
 
-  override async onStreamError(chatId: string, error: string, _opts?: SendMessageOptions): Promise<boolean> {
-    const controller = this.streamingControllers.get(chatId)
+  override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
+    const key = conversationKey(chatId, replyThread(opts))
+    const controller = this.streamingControllers.get(key)
     if (!controller) return false
     try {
-      await this.removeReaction(chatId)
+      await this.removeReaction(chatId, key)
       return await controller.error(error)
     } finally {
-      if (this.streamingControllers.get(chatId) === controller) this.streamingControllers.delete(chatId)
+      if (this.streamingControllers.get(key) === controller) this.streamingControllers.delete(key)
     }
   }
 
   // ─── Reaction Acknowledgment ────────────────────────────────
 
-  private async addReaction(chatId: string, ts: string): Promise<void> {
+  private async addReaction(chatId: string, ts: string, key: string): Promise<void> {
     try {
       await this.apiRequest('reactions.add', { channel: chatId, name: 'eyes', timestamp: ts })
-      this.pendingReactions.set(chatId, ts)
+      this.pendingReactions.set(key, ts)
     } catch {
       // Best-effort — don't fail message handling if reaction fails
     }
   }
 
-  private async removeReaction(chatId: string): Promise<void> {
-    const ts = this.pendingReactions.get(chatId)
+  private async removeReaction(chatId: string, key: string): Promise<void> {
+    const ts = this.pendingReactions.get(key)
     if (!ts) return
-    this.pendingReactions.delete(chatId)
+    this.pendingReactions.delete(key)
     try {
       await this.apiRequest('reactions.remove', { channel: chatId, name: 'eyes', timestamp: ts })
     } catch {

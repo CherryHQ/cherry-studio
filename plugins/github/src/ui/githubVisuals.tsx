@@ -13,8 +13,9 @@ import {
 } from 'lucide-react'
 import { type MouseEvent, type ReactNode, useEffect, useState } from 'react'
 
-import { Avatar, AvatarFallback, AvatarImage, Button, Tooltip } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, AvatarImage, Badge, Button, Tooltip } from '@cherrystudio/ui'
 
+import { pullRequestStatus, type PullRequestStatus } from '../review'
 import type { PullRequestCheck } from '../server/rpcContract'
 import { useGitHubPage } from './pageApi'
 
@@ -78,19 +79,42 @@ export function GitHubDetailTab({
   )
 }
 
-export function PrStateIcon({
-  state,
-  isDraft,
-  className = ICON_CLASS
-}: {
-  readonly state: string
-  readonly isDraft: boolean
-  readonly className?: string
-}) {
-  if (state === 'MERGED') return <GitMerge className={`${className} ${MERGED_TEXT_CLASS}`} />
-  if (state === 'CLOSED') return <GitPullRequestClosed className={`${className} text-error`} />
-  if (isDraft) return <GitPullRequestDraft className={`${className} text-muted-foreground`} />
-  return <GitPullRequest className={`${className} text-success`} />
+const prIcons = {
+  'git-merge': GitMerge,
+  'git-pull-request-closed': GitPullRequestClosed,
+  'git-pull-request-draft': GitPullRequestDraft,
+  'pull-request': GitPullRequest
+}
+const prText = {
+  done: MERGED_TEXT_CLASS,
+  error: 'text-error',
+  muted: 'text-muted-foreground',
+  warning: 'text-warning-subtle-foreground',
+  success: 'text-success'
+}
+const prBadges = {
+  done: MERGED_BADGE_CLASS,
+  error: 'border-error-border bg-error-subtle text-error-subtle-foreground',
+  muted: 'border-border bg-muted text-muted-foreground',
+  warning: 'border-warning-border bg-warning-subtle text-warning-subtle-foreground',
+  success: 'border-success-border bg-success-subtle text-success-subtle-foreground'
+}
+
+export function PrStateIcon({ pr }: { readonly pr: PullRequestStatus }) {
+  const { icon } = pullRequestStatus(pr)
+  const Icon = prIcons[icon.symbol]
+  return <Icon className={`${ICON_CLASS} lucide-custom ${prText[icon.tone]}`} />
+}
+
+export function PrStateBadge({ pr, t }: { readonly pr: PullRequestStatus; readonly t: (key: string) => string }) {
+  const { icon, labelKey } = pullRequestStatus(pr)
+  const Icon = prIcons[icon.symbol]
+  return (
+    <Badge variant="outline" className={`gap-1 ${prBadges[icon.tone]}`}>
+      <Icon className="size-3 shrink-0" />
+      {t(labelKey)}
+    </Badge>
+  )
 }
 
 export function IssueStateIcon({

@@ -106,12 +106,12 @@ it('rejects unpinned development keys and duplicate JSON fields', async () => {
   )
 })
 
-it('retains immutable releases, monotonic floors and revocations beyond checkpoint expiry', async () => {
+it('retains immutable releases, monotonic floors and revocations regardless of expiresAt', async () => {
   const latest = await signed()
   expect(await verifyCatalog(latest, key, latest)).toEqual(current)
-  const expired = await signed({ expiresAt: 1 })
-  await expect(verifyCatalog(expired, key)).rejects.toThrow('Expired')
-  await expect(verifyCatalog(latest, key, expired)).rejects.toThrow('conflict')
+  const past = await signed({ expiresAt: 1 })
+  expect(await verifyCatalog(past, key)).toMatchObject({ sequence: 5, expiresAt: 1 })
+  await expect(verifyCatalog(latest, key, past)).rejects.toThrow('conflict')
   await expect(verifyCatalog(latest, key, await signed({ sequence: 6 }))).rejects.toThrow('rollback')
   for (const releases of [
     [],
@@ -119,7 +119,7 @@ it('retains immutable releases, monotonic floors and revocations beyond checkpoi
     [{ ...release, sourceSha: 'b'.repeat(40) }],
     [{ ...release, tarballLength: release.tarballLength + 1 }]
   ]) {
-    await expect(verifyCatalog(await signed({ sequence: 6, releases }), key, expired)).rejects.toThrow('replaced')
+    await expect(verifyCatalog(await signed({ sequence: 6, releases }), key, past)).rejects.toThrow('replaced')
   }
   for (const policy of [
     { minimumSafeVersions: { [pluginId]: '2.0.0' } },

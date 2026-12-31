@@ -977,7 +977,7 @@ describe('KnowledgeService', () => {
     })
 
     // The source base never received the bytes, so the original is what gets probed and copied.
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original)
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original, 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual([['restored-kb', original, 'report.pdf']])
   })

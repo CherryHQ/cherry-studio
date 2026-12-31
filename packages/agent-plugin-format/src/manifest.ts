@@ -5,10 +5,12 @@ import semver from 'semver'
 import {
   communityFieldsSchema,
   extensionSchema,
+  hostAccessMinSdk,
   namespace,
   type PluginExtension,
   type ManifestFields,
   officialFieldsSchema,
+  type RequestedAccess,
   rootSchema
 } from './extension'
 
@@ -28,7 +30,49 @@ export function isReleaseVersion(version: string) {
 export function isEngineRange(range: string) {
   if (!semver.validRange(range)) return false
   // A contradictory alternative can hide a higher satisfiable minimum in minVersion(range).
-  return range.split('||').some((clause) => semver.minVersion(clause) !== null)
+  return minSatisfiableVersion(range) !== null
+}
+
+export function minSatisfiableVersion(range: string): semver.SemVer | null {
+  if (!semver.validRange(range)) return null
+  let lowest: semver.SemVer | null = null
+  for (const clause of range.split('||')) {
+    const candidate = semver.minVersion(clause)
+    if (candidate && (!lowest || semver.lt(candidate, lowest))) lowest = candidate
+  }
+  return lowest
+}
+
+export function requiredSdkVersion(extension: Pick<PluginExtension, 'hostAccess'>): {
+  version: string
+  capabilities: RequestedAccess[]
+} {
+  let highest = '1.0.0'
+  let capabilities: RequestedAccess[] = []
+  for (const access of extension.hostAccess) {
+    const required = hostAccessMinSdk[access]
+    if (semver.gt(required, highest)) {
+      highest = required
+      capabilities = [access]
+    } else if (required === highest && required !== '1.0.0') {
+      capabilities.push(access)
+    }
+  }
+  return { version: highest, capabilities }
+}
+
+/** Reject manifests whose engines.sdk allows hosts older than their requested capabilities. */
+export function assertCapabilityEngines(extension: Pick<PluginExtension, 'engines' | 'hostAccess'>) {
+  const { version, capabilities } = requiredSdkVersion(extension)
+  if (version === '1.0.0') return
+  const floor = minSatisfiableVersion(extension.engines.sdk)
+  if (!floor || semver.lt(floor, version)) {
+    throw new ManifestError(
+      'compatibility',
+      extensionPath + '/engines/sdk',
+      `engines.sdk must require at least ${version} for hostAccess: ${capabilities.join(', ')}`
+    )
+  }
 }
 
 export class ManifestError extends Error {

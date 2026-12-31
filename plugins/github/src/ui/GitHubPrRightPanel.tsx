@@ -12,7 +12,6 @@ import {
 import { Activity, useCallback, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  Badge,
   Button,
   Checkbox,
   Composer,
@@ -43,10 +42,10 @@ import {
 
 import { summarizeChecks } from '../review'
 import type { ReviewModel } from '../server/pageContract'
-import type { PrMergeMethod, PullRequestCheck, PullRequestDetail, PullRequestReviewThread } from '../server/rpcContract'
+import type { PrMergeMethod, PullRequestCheck, PullRequestReviewThread } from '../server/rpcContract'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
 import { CommentHeader, ReviewStateBadge } from './GitHubPrConversation'
-import { CheckStateIcon, MERGED_BADGE_CLASS, PrStateIcon } from './githubVisuals'
+import { CheckStateIcon, PrStateBadge } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { usePageInvalidation, useGitHubClient, usePluginTranslation, useWindow } from './pageApi'
 import { PinnedChanges } from './PinnedChanges'
@@ -71,37 +70,6 @@ const EMPTY_PR_DRAFT: PrRightPanelDraft = {
   comment: '',
   reviewBody: '',
   replyDrafts: {}
-}
-
-function PrStateBadge({
-  state,
-  isDraft,
-  t
-}: {
-  readonly state: PullRequestDetail['state']
-  readonly isDraft: boolean
-  readonly t: (key: string) => string
-}) {
-  const cls = isDraft
-    ? 'border-border bg-muted text-muted-foreground'
-    : state === 'MERGED'
-      ? MERGED_BADGE_CLASS
-      : state === 'CLOSED'
-        ? 'border-error-border bg-error-subtle text-error-subtle-foreground'
-        : 'border-success-border bg-success-subtle text-success-subtle-foreground'
-  const label = isDraft
-    ? t('pr.state.draft')
-    : state === 'MERGED'
-      ? t('pr.state.merged')
-      : state === 'CLOSED'
-        ? t('pr.state.closed')
-        : t('inbox.state_filter.OPEN')
-  return (
-    <Badge variant="outline" className={`gap-1 ${cls}`}>
-      <PrStateIcon state={state} isDraft={isDraft} className="size-3 shrink-0" />
-      {label}
-    </Badge>
-  )
 }
 
 function TabCount({
@@ -498,7 +466,7 @@ export function GitHubPrRightPanel({
       {/* PR Header */}
       <div className="space-y-2 border-b border-border-subtle px-4 py-3">
         <div className="flex items-center gap-1.5">
-          <PrStateBadge state={detail.state} isDraft={detail.isDraft} t={t} />
+          <PrStateBadge pr={detail} t={t} />
           <span className="text-xs text-muted-foreground tabular-nums">#{detail.number}</span>
           <span className="min-w-0 truncate text-xs text-muted-foreground">@{detail.author}</span>
           <div className="ms-auto flex shrink-0 items-center gap-0.5">

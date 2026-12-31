@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError } from '@cherrystudio/plugin-sdk'
-import type { SlotContributionBase } from '@cherrystudio/protocol/domain/plugin-slots'
+import type { SlotContributionBase } from '@cherrystudio/protocol/plugin/surfaces'
 import type { DiffFileSummary } from '@cherrystudio/protocol/ui/diff'
 import { getPluginContextKey } from '@renderer/hooks/plugins/pluginScope'
 import { type AgentDiffSourceContribution, agentDiffSourcePoint } from '@renderer/utils/agentPluginSlots'

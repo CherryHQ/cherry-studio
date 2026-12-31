@@ -98,7 +98,9 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
     if (!this.connection) {
       return { isError: true, content: [{ type: 'text', text: 'Browser automation is unavailable' }] }
     }
-    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal)
+    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal, {
+      onProgress: ctx.onProgress
+    })
   }
 
   async dispose(): Promise<void> {
