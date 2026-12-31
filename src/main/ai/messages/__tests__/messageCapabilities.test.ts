@@ -322,6 +322,67 @@ describe('normalizeUnformattedToolMediaOutputs', () => {
     })
   })
 
+  it.each([false, true])('removes only embedded resource metadata (wrapped=%s)', (wrapped) => {
+    const body = '{"_meta":{"business":"keep body"}}'
+    const resource = {
+      type: 'resource',
+      _meta: { viewOnly: 'block-private' },
+      annotations: { audience: ['assistant'] },
+      custom: { _meta: { business: 'keep field' } },
+      resource: {
+        uri: 'inventory://item',
+        mimeType: 'text/plain',
+        text: body,
+        _meta: { viewOnly: 'resource-private' },
+        custom: { _meta: { business: 'keep resource field' } }
+      }
+    }
+    const block = wrapped ? { type: 'content', content: resource, custom: 'keep wrapper' } : resource
+    const input = { ...envelope, content: [imageRef, block] }
+    const original = JSON.stringify(input)
+    const output = normalize(input)
+    if (output.type !== 'text') throw new Error('Expected text output')
+    const lines = output.value.split('\n')
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toBe('[Image: image/png — the model cannot see this content]')
+    const expectedResource = {
+      type: 'resource',
+      annotations: resource.annotations,
+      custom: resource.custom,
+      resource: {
+        uri: 'inventory://item',
+        mimeType: 'text/plain',
+        text: body,
+        custom: resource.resource.custom
+      }
+    }
+    expect(JSON.parse(lines[1])).toEqual(
+      wrapped ? { type: 'content', content: expectedResource, custom: 'keep wrapper' } : expectedResource
+    )
+    expect(JSON.parse(lines[2])).toEqual({ inventoryId: 'INV-123' })
+    expect(JSON.stringify(input)).toBe(original)
+  })
+
+  it('preserves unknown blocks and wrappers without resource metadata', () => {
+    const blocks = [
+      { type: 'other', _meta: { business: 'keep' } },
+      { type: 'resource', resource: { text: 'missing uri' }, _meta: { business: 'keep' } },
+      {
+        type: 'content',
+        custom: { _meta: { business: 'keep wrapper' } },
+        content: { type: 'resource', resource: { uri: 'inventory://item', text: '' }, custom: 'keep block' }
+      }
+    ]
+    const output = normalize({ content: [imageRef, ...blocks] })
+    if (output.type !== 'text') throw new Error('Expected text output')
+    expect(
+      output.value
+        .split('\n')
+        .slice(1)
+        .map((line) => JSON.parse(line))
+    ).toEqual(blocks)
+  })
+
   it.each([
     { block: { ...ref, type: 'audio_ref', mimeType: 'audio/mpeg' }, label: 'Audio: audio/mpeg' },
     { block: { ...ref, type: 'video_ref', mimeType: 'video/mp4' }, label: 'Video: video/mp4' },

@@ -8,6 +8,7 @@ import {
   aiUsageRecordService,
   type RecordAiInvocationInput
 } from '@data/services/AiUsageRecordService'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import {
   CHERRYIN_GEMINI_MODALITY_VERSION,
   getCherryInOneHourCacheWriteMultiplier
@@ -172,7 +173,9 @@ export function createLanguageUsageMiddleware(
         new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
           transform(part, controller) {
             const now = performance.now()
-            if (semanticOutput(part) && firstTokenAt === undefined) firstTokenAt = now
+            // Local engines emit buffered tool calls at finish. Without a streamed delta, use the full invocation duration.
+            const bufferedToolCall = context.providerId === LOCAL_LLM_PROVIDER_ID && part.type === 'tool-call'
+            if (firstTokenAt === undefined && !bufferedToolCall && semanticOutput(part)) firstTokenAt = now
             if (
               (part.type === 'reasoning-start' || part.type === 'reasoning-delta') &&
               thinkingStartedAt === undefined

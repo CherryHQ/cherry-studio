@@ -1,16 +1,21 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { afterAll, beforeAll, beforeEach } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
 import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import type { DbType, ISeeder } from '@data/db/types'
+import { OsKeyStore } from '@data/vault/OsKeyStore'
+import type { VaultService } from '@data/vault/VaultService'
+import { BaseService } from '@main/core/lifecycle'
 
 import { copyMigrationPrefix, resolveMigrationsPath } from './internal/migrationsPath'
 import { truncateAll } from './internal/truncate'
@@ -22,6 +27,7 @@ export interface TestDatabaseOptions {
   beforeMigration?: string
   /** Use the same WAL journal mode as the production database. */
   wal?: boolean
+  vault?: boolean
 }
 
 export interface TestDatabaseHandle {
@@ -73,6 +79,7 @@ export function setupTestDatabase(options: TestDatabaseOptions = {}): TestDataba
   let sqlite: Database.Database | null = null
   let db: DbType | null = null
   let tempDir: string | null = null
+  let vault: VaultService | undefined
 
   beforeAll(async () => {
     if (activeHarnessCount > 0) {
@@ -121,11 +128,43 @@ export function setupTestDatabase(options: TestDatabaseOptions = {}): TestDataba
     MockMainDbServiceUtils.setIsReady(true)
   })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     if (!db || !sqlite) {
       throw new Error('Test database not initialised — setupTestDatabase() beforeAll did not run')
     }
     truncateAll(db, sqlite)
+    if (options.vault) {
+      // Replace the OS boundary; all vault encryption and persistence use production code.
+      const sealed = new Map<string, string>()
+      const store = new OsKeyStore('darwin', {
+        getSelectedStorageBackend: () => 'unknown',
+        isEncryptionAvailable: () => true,
+        isAsyncEncryptionAvailable: async () => true,
+        encryptStringAsync: async (value) => {
+          const key = randomBytes(32)
+          sealed.set(key.toString('hex'), value)
+          return key
+        },
+        decryptStringAsync: async (key) => {
+          const result = sealed.get(key.toString('hex'))
+          if (result === undefined) throw new Error('Vault key slot is not on this test machine')
+          return { result, shouldReEncrypt: false }
+        }
+      })
+      BaseService.resetInstances()
+      const { VaultService } = await import('@data/vault/VaultService')
+      vault = new VaultService(store)
+      MockApplicationUtils.setService('VaultService', vault)
+      await vault._doInit()
+    }
+  })
+
+  afterEach(async () => {
+    if (vault) {
+      await vault._doStop()
+      MockApplicationUtils.clearService('VaultService')
+      vault = undefined
+    }
   })
 
   afterAll(async () => {

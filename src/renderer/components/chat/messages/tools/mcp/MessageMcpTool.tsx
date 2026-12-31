@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef, FC } from 'react'
 import { memo, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTaskDetail, McpTaskStatus } from '@cherrystudio/protocol/domain/mcp'
 import { Button, CircularProgress, Flex, Tooltip } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useDataChange, useQuery } from '@data/hooks/useDataApi'
@@ -13,9 +14,10 @@ import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { useToolResult } from '@renderer/hooks/useToolResult'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type { DeferredToolOutput, DeferredToolResultRef } from '@shared/ai/transport'
-import type { McpTaskDetail, McpTaskStatus } from '@shared/types/mcpTasks'
 
+import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import {
   useMessageRenderConfig,
   useOptionalMessageListActions,
@@ -70,14 +72,16 @@ function detachedTaskLabelKey(status: McpTaskStatus): string {
 
 const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) => {
   const { t } = useTranslation()
+  const topicId = useOptionalMessageListTopicId()
+  const sessionId = topicId && isAgentSessionTopic(topicId) ? extractAgentSessionId(topicId) : undefined
   const { data: detail, refetch } = useQuery('/mcp-tasks/:id', {
-    params: { id: initial.taskId }
+    params: { id: initial.taskId },
+    query: sessionId ? { sessionId } : undefined
   })
   useDataChange('/mcp-tasks/:id', () => void refetch(), {
     routeParams: { id: initial.taskId }
   })
   const host = use(McpComposerContext)
-  const topicId = useOptionalMessageListTopicId()
   const [reviewDetail, setReviewDetail] = useState<McpTaskDetail | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -88,7 +92,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   const openRespond = async () => {
     setBusy(true)
     try {
-      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`)
+      const fresh = await dataApiService.get(`/mcp-tasks/${initial.taskId}`, { query: { sessionId } })
       if (!fresh || fresh.status !== 'input_required' || fresh.id !== initial.taskId) return
       if (host && fresh.topicId && fresh.questionDigest) {
         if (fresh.topicId === topicId) host.requestTask(fresh)
@@ -105,7 +109,7 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   const cancelTask = async () => {
     setBusy(true)
     try {
-      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId })
+      await ipcApi.request('mcp.task.cancel', { taskId: initial.taskId, sessionId })
       void refetch()
     } catch (error) {
       logger.warn('Failed to cancel detached MCP task', error as Error)
@@ -155,7 +159,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const [progress, setProgress] = useState<number>(0)
   const [taskStatusMessage, setTaskStatusMessage] = useState<string | null>(null)
   const { setTimeoutTimer } = useTimer()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const copyText = actions?.copyText
   const notifyError = actions?.notifyError
   const subscribeToolProgress = actions?.subscribeToolProgress
@@ -228,6 +232,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     }
   }
 
+  const compactPreview = use(CompactLivePreviewContext)
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'
@@ -241,7 +246,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         variant="light"
         chevron="always"
         disclosureKey={`mcp:${id}`}
-        defaultExpanded={isStreaming}
+        defaultExpanded={!compactPreview && isStreaming}
         approval={deniedApproval}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
@@ -602,7 +607,7 @@ const ExpandedToolResponseContent: FC<{
       {showResponse && responseText !== undefined && (
         <ResponseSection>
           <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
-          <div className="whitespace-pre-wrap wrap-break-word text-xs leading-normal text-foreground">
+          <div className="text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
             {responseText}
           </div>
         </ResponseSection>
@@ -616,7 +621,7 @@ const ExpandedToolResponseContent: FC<{
               <MarkdownContainer className="markdown" dangerouslySetInnerHTML={{ __html: renderedResponse.content }} />
             )}
             {renderedResponse?.kind === 'plain' && (
-              <pre className="m-0 whitespace-pre-wrap wrap-break-word font-(family-name:--code-font-family) text-xs leading-normal text-foreground">
+              <pre className="m-0 font-(family-name:--code-font-family) text-xs leading-normal wrap-break-word whitespace-pre-wrap text-foreground">
                 {renderedResponse.content}
               </pre>
             )}
@@ -684,7 +689,7 @@ const ActionButton = ({ className, type = 'button', ...props }: ComponentPropsWi
   <button
     type={type}
     className={[
-      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-all duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
+      'flex h-5 cursor-pointer items-center justify-center rounded border-none bg-transparent px-1 text-[11px] text-muted-foreground opacity-70 transition-[color,background-color,opacity] duration-200 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:bg-accent focus-visible:text-foreground focus-visible:opacity-100',
       className
     ]
       .filter(Boolean)

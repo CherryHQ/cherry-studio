@@ -1,6 +1,8 @@
 import { type CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { CHERRY_CUSTOM_TOOL_TYPE } from '@shared/ai/tools/cherryToolIdentity'
 import { isPlainRecord } from '@shared/utils/type'
 
+import { isCodemodeToolName } from '../meta/metaToolNames'
 import { getCanonicalCoreDisplayToolName } from '../model/projectToolCall'
 import {
   type AgentToolPresentersMap,
@@ -14,6 +16,7 @@ import type { ToolStatus } from '../shared/GenericTools'
 import { AgentTool } from './AgentTool'
 import { BashOutputTool } from './BashOutputTool'
 import { BashTool } from './BashTool'
+import { CodemodeTool } from './CodemodeTool'
 import { EditTool } from './EditTool'
 import { ExitPlanModeTool } from './ExitPlanModeTool'
 import { presentGenericTool } from './GenericTool'
@@ -111,12 +114,12 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'write':
-      return resolveAgentToolPresentation(
-        AgentToolsType.Write,
-        { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
-        effectiveOutput as ToolOutputMap['Write'],
-        options.hasError
-      )
+      return WriteTool({
+        input: { file_path: canonical.filePath ?? '', content: canonical.content ?? '' },
+        output: effectiveOutput as ToolOutputMap['Write'],
+        status: options.status,
+        hasError: options.hasError
+      })
     case 'edit': {
       const hunks =
         canonical.oldString === undefined && canonical.newString === undefined && canonical.hunks?.length
@@ -310,6 +313,18 @@ export function resolveCanonicalToolPresentation(
         toolCallId: options.toolCallId
       })
     case 'custom':
+      if (canonical.customType === 'pi:codemode') {
+        return CodemodeTool({ input: canonical.payload, output: effectiveOutput, hasError: options.hasError })
+      }
+      if (canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.META) {
+        const payload = canonical.payload
+        if (isPlainRecord(payload)) {
+          const metaToolName = typeof payload.toolName === 'string' ? payload.toolName : undefined
+          if (isCodemodeToolName(metaToolName)) {
+            return CodemodeTool({ input: payload.input, output: effectiveOutput, hasError: options.hasError })
+          }
+        }
+      }
       if (canonical.customType === 'claude:workflow') {
         return resolveAgentToolPresentation(
           AgentToolsType.Workflow,

@@ -58,6 +58,26 @@ it('keeps the section hidden while the first lookup is pending and after it repo
   expect(screen.queryByRole('region', { name: 'Subscription quota' })).not.toBeInTheDocument()
 })
 
+it('keeps the grouped low quota hover subtle without dimming the warning treatment', async () => {
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({
+    status: 'available',
+    readAt: 1,
+    windows: [
+      { id: 'low', groupLabel: 'Model A', label: 'Five hours', durationMinutes: 300, usedRatio: 0.95 },
+      { id: 'warning', groupLabel: 'Model A', label: 'Weekly', durationMinutes: 10080, usedRatio: 0.82 }
+    ]
+  })
+  renderUsage(<AgentSubscriptionUsage agentId="quota-contrast" />)
+  await expandUsage()
+
+  const low = await screen.findByText('5%')
+  expect(low).toHaveClass('text-error')
+  expect(low.closest('[tabindex="0"]')).toHaveClass('hover:bg-muted/40')
+  const warning = screen.getByText('18%')
+  expect(warning).toHaveClass('text-warning')
+  expect(warning.closest('[tabindex="0"]')).toHaveClass('hover:bg-muted')
+})
+
 it('shows the model group once and labels each quota bar by its period', async () => {
   vi.spyOn(ipcApi, 'request').mockResolvedValue({
     status: 'available',

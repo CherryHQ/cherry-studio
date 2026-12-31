@@ -14,7 +14,7 @@ interface SessionTargetLinkProps {
 
 export function SessionTargetLink({ label, sessionId, conversationType = 'agent' }: SessionTargetLinkProps) {
   const { t } = useTranslation()
-  const navigate = useOptionalMessageListActions()?.navigateToRoute
+  const navigate = useOptionalMessageListActions('tool')?.navigateToRoute
   if (!sessionId?.trim() || !navigate) {
     return (
       <OverflowTitle title={label}>

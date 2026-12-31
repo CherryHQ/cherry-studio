@@ -14,6 +14,7 @@ import {
   DEFAULT_CHERRY_IP_OUTFIT,
   deriveCherryIpAvatar,
   isCherryIpAvatar,
+  isCherryIpCustomColor,
   isCherryIpRigSettled,
   parseCherryIpAvatar,
   parseCherryIpAvatarColor,
@@ -95,6 +96,27 @@ describe('@cherrystudio/cherry-avatar (platform-independent)', () => {
       for (const avatar of avatars) counts.set(avatar, (counts.get(avatar) ?? 0) + 1)
       expect(Math.max(...counts.values())).toBeLessThanOrEqual(ids.length * 0.05)
     }
+  })
+
+  it('tags a custom body color as a slug that older clients read as the default color', () => {
+    expect(tagCherryIpAvatar('whale', '#FF8800')).toBe('cherry-ip:whale:hex-ff8800')
+    expect(parseCherryIpAvatarSpec('cherry-ip:whale:hex-ff8800')).toEqual({ outfit: 'whale', color: '#ff8800' })
+    expect(isCherryIpCustomColor('#ff8800')).toBe(true)
+    expect(isCherryIpCustomColor('#ff88')).toBe(false)
+    // A malformed hex segment is still a slug, so it degrades like any unknown color.
+    expect(parseCherryIpAvatarSpec('cherry-ip:whale:hex-zz')).toEqual({ outfit: 'whale', color: 'cherry' })
+  })
+
+  it('derives a readable palette from a custom body color', () => {
+    const orange = resolveCherryIpPalette('#ff8800', false)
+    expect(orange.body).toBe('#ff8800')
+    expect(orange.eye).toBe('#FFFFFF')
+    expect(orange.prop).toBe('#ffa640')
+    expect(orange.blush).toBe('#ffc480')
+    // A pale body gets dark eyes so they stay visible.
+    expect(resolveCherryIpPalette('#fff3c4', false).eye).toBe('#18181B')
+    // A near-black body flips to light in dark mode, like ink.
+    expect(resolveCherryIpPalette('#101010', true)).toMatchObject({ body: '#F3F4F6', eye: '#101010' })
   })
 
   it('adapts ink palette for dark mode', () => {

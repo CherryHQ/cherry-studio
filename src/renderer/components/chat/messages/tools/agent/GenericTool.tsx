@@ -4,8 +4,10 @@ import { useTranslation } from 'react-i18next'
 
 import type { GenericToolCall, ToolContentBlock } from '@cherrystudio/agent-runtime/tools'
 import { Button, ScrollArea } from '@cherrystudio/ui'
-import { technical, StreamText } from '@renderer/components/StreamText'
-import { builtinToolLabelKey, isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
+import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
+import { PI_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
+import { isKnownCherryMcpServer } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { tryFileUrlToPath } from '@shared/utils/file'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
@@ -27,6 +29,10 @@ const LazyToolAudioBlock = lazy(async () => {
   const module = await import('./ToolAudioBlock')
   return { default: module.ToolAudioBlock }
 })
+
+const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
+  PI_BUILTIN_TOOLS.map((tool) => [tool.name, tool.category])
+)
 
 type GenericToolProps = {
   tool: GenericToolCall
@@ -201,7 +207,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
         <ScrollArea
           className="max-h-64 rounded-md border border-border-subtle bg-background-subtle"
           contentProps={{ className: 'p-2.5' }}>
-          <pre className="selectable whitespace-pre-wrap break-words font-sans text-xs leading-5 text-foreground">
+          <pre className="selectable font-sans text-xs leading-5 break-words whitespace-pre-wrap text-foreground">
             <ToolText text={normalized} />
           </pre>
         </ScrollArea>
@@ -228,7 +234,7 @@ function StructuredValueSection({ title, value }: { title?: string; value: unkno
       <ScrollArea
         className="max-h-64 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
         contentProps={{ className: 'p-2.5' }}>
-        <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+        <pre className="selectable break-words whitespace-pre-wrap text-foreground">
           <ToolText text={formatPrettyJson(normalized)} />
         </pre>
       </ScrollArea>
@@ -295,7 +301,7 @@ function GenericArgsView({ args, title }: { args: unknown; title: string }) {
           <ScrollArea
             className="max-h-48 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2.5' }}>
-            <pre className="selectable whitespace-pre-wrap break-words text-foreground">
+            <pre className="selectable break-words whitespace-pre-wrap text-foreground">
               <ToolText text={typeof value === 'string' ? value : formatPrettyJson(value)} />
             </pre>
           </ScrollArea>
@@ -309,7 +315,7 @@ function ToolMarkdownBlock({ text }: { text: string }) {
   const id = useId()
   const live = useIsStreaming()
   return (
-    <StreamText source={text} live={live} settings={technical} markdown>
+    <StreamText source={text} live={live} settings={sourceCode} markdown>
       {(shown, busy) => (
         <ChatMarkdown block={{ id, content: shown, status: busy ? 'streaming' : 'success' }} linkifyFilePaths />
       )}
@@ -351,7 +357,7 @@ function ToolMediaBlock({ content }: { content: unknown }) {
         )}
         {'text' in resource && typeof resource.text === 'string' && (
           <ScrollArea className="max-h-64 rounded-md bg-muted" contentProps={{ className: 'p-2' }}>
-            <pre className="whitespace-pre-wrap break-all text-xs">{resource.text}</pre>
+            <pre className="text-xs break-all whitespace-pre-wrap">{resource.text}</pre>
           </ScrollArea>
         )}
         {'blob' in resource && typeof resource.blob === 'string' && (
@@ -381,19 +387,21 @@ function GenericToolHeader({
 }) {
   const { t } = useTranslation()
   const parsed = parseFunctionCallToolName(tool.name)
-  const name =
-    parsed && isKnownCherryMcpServer(parsed.serverPart) ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
+  const isExternalMcp = Boolean(parsed && !isKnownCherryMcpServer(parsed.serverPart))
+  const name = parsed && !isExternalMcp ? parsed.toolPart : tool.name?.replace(/^builtin_/, '')
   const labelKey = tool.name ? GENERIC_TOOL_LABEL_KEYS.get(tool.name) : undefined
+  const builtinKey = !isExternalMcp && name ? getBuiltinToolLabelKey(name) : undefined
   const title = labelKey
     ? t(labelKey)
-    : name && (tool.title === name || tool.title === tool.name)
-      ? t(builtinToolLabelKey(name), { defaultValue: labelText })
+    : builtinKey && (tool.title === name || tool.title === tool.name)
+      ? t(builtinKey, { defaultValue: labelText })
       : labelText
-  const Icon = genericCategoryIcon(tool.category)
+  const category = (name && PI_TOOL_CATEGORIES.get(name)) || tool.category
+  const Icon = genericCategoryIcon(category)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate font-medium text-foreground">{title}</span>
+      <span className="truncate font-normal text-muted-foreground">{title}</span>
       {preview && <span className="truncate font-normal text-muted-foreground">{preview}</span>}
     </span>
   )
@@ -471,7 +479,7 @@ function GenericToolBlockView({
         <ScrollArea
           className="max-h-60 rounded-md border border-border-subtle bg-background-subtle font-mono text-xs"
           contentProps={{ className: 'p-2.5' }}>
-          <pre className="selectable whitespace-pre-wrap break-words text-foreground">{block.code}</pre>
+          <pre className="selectable break-words whitespace-pre-wrap text-foreground">{block.code}</pre>
         </ScrollArea>
       )
     case 'diff': {
@@ -536,7 +544,7 @@ function GenericToolDetails({
   toolCallId
 }: GenericToolProps & { command?: { key: string; command: string } }) {
   const { t } = useTranslation()
-  const messageListActions = useOptionalMessageListActions()
+  const messageListActions = useOptionalMessageListActions('tool')
 
   const argsEntries = getFilteredArgEntries(tool.args, command?.key)
   const filteredArgs =

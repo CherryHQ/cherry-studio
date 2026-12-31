@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 
-import { technical, StreamText } from '@renderer/components/StreamText'
+import { sourceCode, StreamText } from '@renderer/components/StreamText'
 
 import { useTerminalReading } from '../../blocks/MessagePartsContext'
 import { useIsStreaming } from '../shared/GenericTools'
@@ -24,7 +24,7 @@ export function LazyTerminalOutput({ preserveReading, ...props }: LazyTerminalOu
   const reading = useTerminalReading(preserveReading)
   return (
     <Suspense fallback={null}>
-      <StreamText initialLength={reading?.shown} live={live} source={props.content} settings={technical}>
+      <StreamText initialLength={reading?.shown} live={live} source={props.content} settings={sourceCode}>
         {(shown, busy) => (
           <LazyTerminalOutputView {...props} reading={reading} content={shown} streaming={busy && !props.commandMode} />
         )}

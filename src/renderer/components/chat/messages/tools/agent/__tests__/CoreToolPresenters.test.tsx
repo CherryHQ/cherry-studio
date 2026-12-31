@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
+import { CompactLivePreviewContext } from '../../../hooks/useMessageDisclosureState'
 import { AgentToolsType } from '../../shared/agentToolTypes'
 import { AgentToolCallCard } from '../AgentToolCallCard'
 import { GlobTool } from '../GlobTool'
@@ -74,12 +76,27 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.queryByTestId('tool-command-preview')).not.toBeInTheDocument()
   })
 
+  it('leaves no nested actions wrapper for a settled shell task action', () => {
+    render(
+      <AgentToolCallCard
+        toolCallId="shell-task"
+        toolName={AgentToolsType.Bash}
+        toolTaskId="task-1"
+        input={{ command: 'echo ok' }}
+        status="done"
+      />
+    )
+    const trigger = screen.getByRole('button')
+    const siblings = [...(trigger.parentElement?.children ?? [])].filter((element) => element !== trigger)
+    expect(siblings).toHaveLength(1)
+    expect(siblings[0]).toBeEmptyDOMElement()
+  })
+
   it('shows the first line when collapsed and preserves the exact multiline input on expand', async () => {
     const user = userEvent.setup()
     const command = 'echo "two  spaces"\necho done'
     render(<AgentToolCallCard toolName={AgentToolsType.Bash} input={{ command }} status="done" />)
     expect(screen.getByTestId('tool-command-preview').textContent).toBe('echo "two  spaces"…')
-    expect(screen.getByText('message.tools.status.success')).toBeVisible()
     await user.click(screen.getByRole('button'))
     expect(screen.getByTestId('collapse-content-Bash').textContent).toBe(command)
   })
@@ -156,6 +173,45 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     await user.click(screen.getByRole('button'))
     rerender(shell(log + 'next'))
     expect(screen.getByText(/next/)).toBeVisible()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a streaming Bash command single-line without the 6-line preview inside CompactLivePreviewContext', () => {
+    render(
+      <CompactLivePreviewContext value={true}>
+        <AgentToolCallCard
+          toolCallId="compact-live"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'pnpm test:renderer' }}
+          output={'line 1\nline 2\nline 3\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </CompactLivePreviewContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('pnpm test:renderer')
+    expect(screen.queryByText(/last preview line/)).toBeNull()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
+  })
+
+  it('keeps a background Bash row single-line outside compact previews', () => {
+    render(
+      <BackgroundShellContext value={new Set(['background-shell'])}>
+        <AgentToolCallCard
+          toolCallId="background-shell"
+          toolName={AgentToolsType.Bash}
+          input={{ command: 'git log -n 2 -S omit' }}
+          output={'line 1\nline 2\nlast preview line\n'}
+          status="invoking"
+          isStreaming
+        />
+      </BackgroundShellContext>
+    )
+
+    expect(screen.getByTestId('tool-command-preview')).toHaveTextContent('git log -n 2 -S omit')
+    expect(screen.getByText('message.tools.agent_background')).toBeVisible()
+    expect(screen.queryByText(/last preview line/)).toBeNull()
     expect(screen.queryByTestId('terminal-output')).toBeNull()
   })
 
@@ -245,7 +301,7 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     const readLink = screen.getByTestId('clickable-file-path')
     expect(readLink).toHaveAttribute('data-path', '/src/range.ts')
     expect(readLink).toHaveAttribute('data-line', '15')
-    expect(readLink).toHaveTextContent('/src/range.ts')
+    expect(readLink).toHaveTextContent(/^range\.ts$/)
 
     rerender(
       <AgentToolCallCard
@@ -256,6 +312,18 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
       />
     )
     expect(screen.getByText('replace_all')).toBeInTheDocument()
+
+    rerender(
+      <AgentToolCallCard
+        toolCallId="notebook-edit"
+        toolName={AgentToolsType.NotebookEdit}
+        input={{ notebook_path: '/workspace/notebooks/analysis.ipynb', new_source: 'print(1)' }}
+        status="done"
+      />
+    )
+    const notebookLink = screen.getByTestId('clickable-file-path')
+    expect(notebookLink).toHaveAttribute('data-path', '/workspace/notebooks/analysis.ipynb')
+    expect(notebookLink).toHaveTextContent(/^analysis\.ipynb$/)
 
     rerender(
       <AgentToolCallCard
@@ -413,4 +481,102 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(links[1]).toHaveAttribute('data-path', '/repo/src/main.ts')
     expect(screen.getByText('message.tools.truncated')).toBeInTheDocument()
   })
+
+  it('renders codemode rows in the agent timeline with lazy code and output details', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="codemode-native"
+        toolName="codemode"
+        input={{ description: 'Count source files', code: 'const n = 42\nreturn n' }}
+        output={{ result: { count: 42 }, logs: ['scanned'] }}
+        status="done"
+      />
+    )
+
+    expect(screen.getByText('Count source files')).toBeInTheDocument()
+    expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('const n = 42')
+    expect(screen.getByText('scanned')).toBeInTheDocument()
+    expect(screen.getByText(/"count": 42/)).toBeInTheDocument()
+  })
+
+  it('renders canonical pi:codemode payloads with a string result', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="codemode-canonical"
+        toolName="codemode"
+        canonicalTool={{
+          kind: 'custom',
+          customType: 'pi:codemode',
+          payload: { code: 'text(42)' },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Codemode', category: 'shell' }
+        }}
+        output={'Script completed\n42'}
+        status="done"
+      />
+    )
+
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('text(42)')
+    expect(screen.getByText(/Script completed/)).toBeInTheDocument()
+  })
+})
+
+it('routes cherry session search and read through their dedicated presenters', async () => {
+  const user = userEvent.setup()
+  const { unmount } = render(
+    <AgentToolCallCard
+      toolCallId="search-session"
+      toolName="session_search"
+      isCherrySessionTool
+      input={{ query: '新增' }}
+      output={{
+        sessions: [{ sessionId: 'session-found', sessionName: 'Named session' }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('新增')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.queryByText(/'sessions'/)).not.toBeInTheDocument()
+  unmount()
+
+  render(
+    <AgentToolCallCard
+      toolCallId="read-session"
+      toolName="session_read"
+      isCherrySessionTool
+      input={{ session_id: 'session-found', message_id: 'message-1' }}
+      output={{
+        source: 'agent',
+        sessionId: 'session-found',
+        sessionName: 'Named session',
+        messages: [{ id: 'message-1', role: 'user', data: { parts: [{ type: 'text', text: 'Read me' }] } }]
+      }}
+      status="done"
+    />
+  )
+  expect(screen.getByText('Named session')).toBeInTheDocument()
+  expect(screen.getByText('message-1')).toBeInTheDocument()
+  await user.click(screen.getByRole('button'))
+  expect(screen.getByText('Read me')).toBeInTheDocument()
+  expect(screen.queryByText('session_id')).not.toBeInTheDocument()
+})
+
+it('links one Pi edit to its changed lines and leaves multiple or failed edits unanchored', () => {
+  const entry = { oldString: 'keep\nold\nend', newString: 'keep\nnew\nmore\nend', newStartLine: 6 }
+  const call = { kind: 'multi_edit' as const, filePath: '/repo/settings.ts', edits: [entry] }
+  const { rerender } = render(<>{resolveCanonicalToolPresentation(call)?.headerLink}</>)
+  const link = screen.getByTestId('clickable-file-path')
+  expect(link).toHaveTextContent(/^settings.ts$/)
+  expect(link).toHaveAttribute('data-line', '7')
+  rerender(<>{resolveCanonicalToolPresentation({ ...call, edits: [entry, entry] })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
+  rerender(<>{resolveCanonicalToolPresentation(call, { hasError: true })?.headerLink}</>)
+  expect(link).toHaveAttribute('data-line', '')
 })

@@ -39,15 +39,34 @@ export function StreamFollow({
       }
       el.scrollTop = bottom
     }
-    const size = new ResizeObserver(follow)
+    let frame: number | null = null
+    const cancelScheduledFollow = () => {
+      if (frame === null) return
+      cancelAnimationFrame(frame)
+      frame = null
+    }
+    const flushFollow = () => {
+      cancelScheduledFollow()
+      follow()
+    }
+    const scheduleFollow = () => {
+      if (frame !== null) return
+      // Streaming text mutates several times per frame; measure and scroll once.
+      frame = requestAnimationFrame(() => {
+        frame = null
+        follow()
+      })
+    }
+    const size = new ResizeObserver(flushFollow)
     size.observe(el)
     if (el.firstElementChild) size.observe(el.firstElementChild)
-    const changes = new MutationObserver(follow)
+    const changes = new MutationObserver(scheduleFollow)
     changes.observe(el, { childList: true, subtree: true, characterData: true })
     el.addEventListener('scroll', scroll)
     el.addEventListener('load', follow, true)
     follow()
     return () => {
+      cancelScheduledFollow()
       size.disconnect()
       changes.disconnect()
       el.removeEventListener('scroll', scroll)

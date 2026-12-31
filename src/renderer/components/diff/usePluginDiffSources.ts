@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 
-import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   uiPluginRegistry,
   type RegisteredExtension,
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
 
 export function usePluginDiffSources(
   registry: UiPluginRegistry = uiPluginRegistry
@@ -14,7 +14,7 @@ export function usePluginDiffSources(
   const snapshot = useUiPluginRegistrySnapshot(registry)
 
   return useMemo(() => {
-    void snapshot.version
+    snapshot.version
     return [...registry.getExtensions(agentDiffSourcePoint)].sort((a, b) => {
       const orderDiff = (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
       return orderDiff !== 0 ? orderDiff : a.contribution.id.localeCompare(b.contribution.id)

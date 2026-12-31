@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DragEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,6 +11,7 @@ import type * as CherryStudioUI from '@cherrystudio/ui'
 import { SIDEBAR_ICON_WIDTH } from '@renderer/components/Sidebar'
 import type * as CommandHooks from '@renderer/hooks/command'
 import { useDrag } from '@renderer/hooks/useDrag'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { MIN_WINDOW_HEIGHT, SECOND_MIN_WINDOW_WIDTH } from '@shared/utils/window'
 
 vi.mock('@cherrystudio/ui', async () => vi.importActual<typeof CherryStudioUI>('@cherrystudio/ui'))
@@ -111,7 +113,9 @@ vi.mock('../../../hooks/tab', async () => {
 })
 
 vi.mock('../../app/Sidebar', () => ({
-  default: () => <aside data-testid="sidebar" />
+  default: ({ alignContentWithTabs }: { alignContentWithTabs?: boolean }) => (
+    <aside data-testid="sidebar" data-align-content-with-tabs={alignContentWithTabs || undefined} />
+  )
 }))
 
 vi.mock('../../GlobalSearch/globalSearchGroups', () => ({
@@ -146,11 +150,11 @@ vi.mock('../TabRouter', () => ({
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { AppShell } from '@renderer/windows/main/AppShell'
 
-function ShellWithCommands() {
+function ShellWithCommands({ minimal = false } = {}) {
   return (
     <CommandContextKeyProvider>
       <CommandProvider>
-        <AppShell />
+        <AppShell minimalMode={minimal ? { isHome: true, returnHome: vi.fn() } : undefined} />
         <button type="button">Command target</button>
       </CommandProvider>
     </CommandContextKeyProvider>
@@ -169,6 +173,7 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   MockUseCacheUtils.resetMocks()
+  MockUsePreferenceUtils.resetMocks()
   mocks.commandHandlers.clear()
   mocks.ipcHandlers.clear()
   mocks.ipcRequest.mockResolvedValue(false)
@@ -189,7 +194,29 @@ afterEach(() => {
 })
 
 describe('AppShell', () => {
+  it.each(['Windows', 'Linux'])('aligns the sidebar inset with the floating tab inset on %s', (os) => {
+    mocks.platformState.isLinux = os === 'Linux'
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
+    const { container, rerender } = render(<AppShell />)
+    const workspaceNavigation = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
+    const [back, forward] = within(workspaceNavigation).getAllByRole('button')
+    const sidebar = screen.getByTestId('sidebar')
+    const sidebarSpacer = sidebar.previousElementSibling
+    expect(sidebarSpacer).toHaveAttribute('aria-hidden', 'true')
+    expect(sidebarSpacer).toHaveClass('h-(--app-top-chrome-height)')
+
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', false)
+    rerender(<AppShell />)
+
+    expect(back).not.toBeInTheDocument()
+    expect(forward).not.toBeInTheDocument()
+    expect(container.firstElementChild).not.toHaveAttribute('data-workspace-navigation')
+    expect(sidebarSpacer).not.toBeInTheDocument()
+    expect(sidebar).toHaveAttribute('data-align-content-with-tabs', 'true')
+  })
+
   it.each(['Windows', 'Linux'])('hides workspace navigation with the sidebar on %s and keeps its history', (os) => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isLinux = os === 'Linux'
     const { container, rerender } = render(<AppShell />)
     const getControls = () => container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')
@@ -213,6 +240,7 @@ describe('AppShell', () => {
   })
 
   it('moves back and forward through workspace pages and truncates history after a new visit', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     const original = mocks.tabs[0]
     const { container, rerender } = render(<AppShell />)
     const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
@@ -244,6 +272,7 @@ describe('AppShell', () => {
   })
 
   it('revisits open tabs and skips a closed tab', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     const original = mocks.tabs[0]
     const { container, rerender } = render(<AppShell />)
     const controls = container.querySelector<HTMLElement>('[data-ui="app.workspace-navigation"]')!
@@ -266,6 +295,7 @@ describe('AppShell', () => {
   })
 
   it('places workspace navigation after leading Linux window controls', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isLinux = true
     const overlay = Object.assign(new EventTarget(), {
       visible: true,
@@ -273,10 +303,17 @@ describe('AppShell', () => {
     })
     Object.defineProperty(navigator, 'windowControlsOverlay', { configurable: true, value: overlay })
     try {
-      const { container } = render(<AppShell />)
+      const { container, rerender } = render(<AppShell />)
       expect(container.firstElementChild).toHaveClass('[--workspace-navigation-offset:env(titlebar-area-x,0px)]')
       expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeInTheDocument()
       expect(mocks.tabBarProps).toHaveProperty('hasWorkspaceNavigation', true)
+
+      MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', false)
+      rerender(<AppShell />)
+      expect(container.querySelector('[data-ui="app.workspace-navigation"]')).toBeNull()
+      expect(screen.getByTestId('sidebar').previousElementSibling).toBe(
+        screen.getByTestId('macos-traffic-light-spacer')
+      )
     } finally {
       Reflect.deleteProperty(navigator, 'windowControlsOverlay')
     }
@@ -431,6 +468,7 @@ describe('AppShell', () => {
   })
 
   it('uses the native titlebar area for the macOS traffic-light drag region', () => {
+    MockUsePreferenceUtils.setPreferenceValue('ui.tabs.connected', true)
     mocks.platformState.isMac = true
     const { container } = render(<AppShell />)
     expect(container.firstElementChild?.matches('[data-ui~="app.shell"]')).toBe(true)
@@ -544,6 +582,184 @@ describe('AppShell', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
   })
 
+  it('only switches to numbered tabs when the tab bar is available', () => {
+    mocks.tabs = [...mocks.tabs, { id: 'tab2', isDormant: false, title: 'Tab 2', type: 'route', url: '/app/files' }]
+    const { rerender } = render(<ShellWithCommands minimal />)
+    const pressSecondTab = () =>
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Command target' }), {
+        key: '2',
+        code: 'Digit2',
+        altKey: true
+      })
+    pressSecondTab()
+    expect(mocks.setActiveTab).not.toHaveBeenCalled()
+    rerender(<ShellWithCommands />)
+    pressSecondTab()
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
+  })
+
+  it('uses the full window height and left edge for notifications only in minimal mode', () => {
+    const { container, rerender } = render(<AppShell />)
+    const viewport = container.querySelector<HTMLElement>('[data-notification-viewport]')!
+    const sidebarOffset = viewport.style.left
+    expect(sidebarOffset).toContain('--notification-left')
+    const { top, bottom } = viewport.style
+    expect(top).toContain('--app-top-chrome-height')
+    expect(bottom).toBe('6px')
+
+    rerender(<AppShell minimalMode={{ isHome: true, returnHome: vi.fn() }} />)
+
+    expect(viewport.style.top).toBe('0px')
+    expect(viewport.style.bottom).toBe('0px')
+    expect(viewport.style.left).toBe('0px')
+
+    rerender(<AppShell />)
+    expect(viewport.style.left).toBe(sidebarOffset)
+    expect(viewport.style.top).toBe(top)
+    expect(viewport.style.bottom).toBe(bottom)
+  })
+
+  it('returns home without closing tabs in minimal mode and restores normal close behavior', () => {
+    const returnHome = vi.fn()
+    mocks.tabs.push({ id: 'files', type: 'route', url: '/app/files', title: 'Files', isDormant: false })
+    mocks.activeTabId = 'files'
+    const { rerender } = render(<AppShell minimalMode={{ isHome: false, returnHome }} />)
+
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(returnHome).toHaveBeenCalledTimes(1)
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+    expect(mocks.commandHandlers.get('tab.next')?.options?.enabled).toBe(false)
+    expect(mocks.commandHandlers.get('tab.prev')?.options?.enabled).toBe(false)
+
+    mocks.activeTabId = 'home'
+    rerender(<AppShell minimalMode={{ isHome: true, returnHome }} />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(returnHome).toHaveBeenCalledTimes(1)
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+
+    rerender(<AppShell />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(mocks.closeTab).toHaveBeenCalledWith('home')
+    expect(mocks.commandHandlers.get('tab.next')?.options?.enabled).toBe(true)
+  })
+
+  it('keeps the active feature until detach succeeds and chooses the minimal home as survivor', () => {
+    mocks.tabs = [...mocks.tabs, { id: 'notes', title: 'Notes', url: '/app/notes', type: 'route', isDormant: false }]
+    mocks.activeTabId = 'notes'
+    const returnHome = vi.fn()
+    render(
+      <AppShell
+        minimalMode={{ isHome: false, homeTabId: 'home', returnHome }}
+        minimalToolbar={(detach) => (
+          <button type="button" onClick={() => detach('notes')}>
+            Detach
+          </button>
+        )}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Detach' }))
+    expect(mocks.detachTab).toHaveBeenCalledWith('notes', 'home')
+    expect(mocks.setActiveTab).not.toHaveBeenCalled()
+    expect(returnHome).not.toHaveBeenCalled()
+  })
+
+  it('returns through all settings before leaving the minimal overview', () => {
+    const shell = <AppShell minimalMode={{ isHome: false, returnHome: vi.fn() }} />
+    const { rerender } = render(shell)
+    const visit = (url: string) => {
+      mocks.tabs = [
+        ...mocks.tabs.slice(0, 1),
+        { id: 'settings', title: 'Settings', url, type: 'route', isDormant: false }
+      ]
+      mocks.activeTabId = 'settings'
+      rerender(<AppShell minimalMode={{ isHome: false, returnHome: vi.fn() }} />)
+    }
+    const opened: string[] = []
+    const track = (event: Event) => {
+      event.preventDefault()
+      opened.push((event as OpenMainRouteEvent).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, track)
+    try {
+      visit('/settings')
+      visit('/settings/search')
+      visit('/settings/general')
+      mocks.commandHandlers.get('tab.close')?.handler()
+      expect(opened).toEqual(['/settings/search'])
+      visit('/settings/search')
+      mocks.commandHandlers.get('tab.close')?.handler()
+      expect(opened).toEqual(['/settings/search', '/settings'])
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, track)
+    }
+  })
+
+  it('returns from a directly opened settings detail to the previous workspace tab', () => {
+    const notes = { id: 'notes', type: 'route' as const, url: '/app/notes', title: 'Notes', isDormant: false }
+    const settings = {
+      id: 'settings',
+      type: 'route' as const,
+      url: '/settings/local-agents',
+      title: 'Settings',
+      isDormant: false
+    }
+    const returnHome = vi.fn()
+    const shell = () => (
+      <AppShell
+        minimalMode={{ isHome: false, returnHome }}
+        minimalToolbar={(_, goBack) => (
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+        )}
+      />
+    )
+    mocks.tabs = [...mocks.tabs, notes, settings]
+    mocks.activeTabId = notes.id
+    const { rerender } = render(shell())
+    mocks.activeTabId = settings.id
+    rerender(shell())
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(mocks.setActiveTab).toHaveBeenCalledWith(notes.id)
+    mocks.setActiveTab.mockClear()
+    mocks.commandHandlers.get('tab.close')?.handler()
+    expect(mocks.setActiveTab).toHaveBeenCalledWith(notes.id)
+    expect(returnHome).not.toHaveBeenCalled()
+  })
+
+  it('returns to the settings overview when the detail was opened from there', () => {
+    const settings = { id: 'settings', type: 'route' as const, url: '/settings', title: 'Settings', isDormant: false }
+    const returnHome = vi.fn()
+    const shell = () => (
+      <AppShell
+        minimalMode={{ isHome: false, returnHome }}
+        minimalToolbar={(_, goBack) => (
+          <button type="button" onClick={goBack}>
+            Back
+          </button>
+        )}
+      />
+    )
+    mocks.tabs = [...mocks.tabs, settings]
+    mocks.activeTabId = settings.id
+    const { rerender } = render(shell())
+    mocks.tabs = mocks.tabs.map((tab) => (tab.id === settings.id ? { ...tab, url: '/settings/provider' } : tab))
+    rerender(shell())
+    const opened: string[] = []
+    const trackRoute = (event: Event) => {
+      event.preventDefault()
+      opened.push((event as OpenMainRouteEvent).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, trackRoute)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+      expect(opened).toEqual(['/settings'])
+      expect(returnHome).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, trackRoute)
+    }
+  })
+
   it('closes the active tab from the tab-close shortcut', () => {
     mocks.platformState.isMac = true
     mocks.tabs = [...mocks.tabs, { id: 'tab2', isDormant: false, title: 'Tab 2', type: 'route', url: '/app/files' }]
@@ -554,6 +770,16 @@ describe('AppShell', () => {
 
     expect(mocks.closeTab).toHaveBeenCalledWith('tab2')
     expect(mocks.ipcRequest).not.toHaveBeenCalledWith('window.close')
+  })
+
+  it('protects the minimal home when it is the only remaining tab', () => {
+    const returnHome = vi.fn()
+    render(<AppShell minimalMode={{ isHome: true, returnHome }} />)
+    mocks.commandHandlers.get('tab.close')?.handler()
+
+    expect(mocks.closeTab).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('window.close')
+    expect(returnHome).not.toHaveBeenCalled()
   })
 
   it('closes the main window from the shortcut when the last tab is open on macOS', () => {

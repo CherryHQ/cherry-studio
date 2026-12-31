@@ -28,8 +28,9 @@ type McpPermissionTableProps<T extends PermissionEntry> = Pick<
   nameLabel: string
   enableLabel: string
   disabled?: boolean
-  getSettings: (entry: T) => Record<Field, boolean>
+  getSettings: (entry: T) => Record<Field, boolean> & { alwaysAsk?: boolean }
   onChange: (entry: T, field: Field, checked: boolean) => void
+  hideResetTooltip?: boolean
   onReset?: (entry: T, field: Field) => void
 }
 
@@ -40,6 +41,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
   getSettings,
   onChange,
   onReset,
+  hideResetTooltip,
   ...tableProps
 }: McpPermissionTableProps<T>) {
   const { t } = useTranslation()
@@ -48,6 +50,8 @@ export default function McpPermissionTable<T extends PermissionEntry>({
   const control = (entry: T, field: Field) => {
     const settings = getSettings(entry)
     const auto = field === 'autoApprove'
+    if (auto && settings.alwaysAsk)
+      return <span className="text-xs text-muted-foreground">{t('agent.toolPermission.title')}</span>
     const label = (auto ? autoLabel : enableLabel) + ': ' + permissionEntryLabel(entry)
     const toggle = (
       <Switch
@@ -75,7 +79,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
         ) : (
           toggle
         )}
-        <Tooltip content={resetLabel} asChild>
+        <Tooltip content={resetLabel} isDisabled={hideResetTooltip} asChild>
           <Button
             className="absolute left-1/2 ml-5 size-6 text-muted-foreground"
             variant="ghost"
@@ -99,7 +103,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
         return (
           <ColFlex className="min-w-0 gap-1 overflow-hidden">
             <Flex className="min-w-0 items-center gap-1">
-              <span className="truncate text-foreground text-sm" title={entry.name}>
+              <span className="truncate text-sm text-foreground" title={entry.name}>
                 {title || entry.name}
               </span>
               {title && title !== entry.name && (
@@ -108,7 +112,7 @@ export default function McpPermissionTable<T extends PermissionEntry>({
               <InfoTooltip content={`ID: ${entry.id}`} />
             </Flex>
             {entry.description && (
-              <p className="m-0 line-clamp-1 w-full min-w-0 max-w-full overflow-hidden text-[13px] text-muted-foreground leading-5">
+              <p className="m-0 line-clamp-1 w-full max-w-full min-w-0 overflow-hidden text-[13px] leading-5 text-muted-foreground">
                 {entry.description}
               </p>
             )}

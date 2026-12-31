@@ -7,7 +7,13 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
 import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
-import { fetchResolvedProviderModels, resolveCreateModelEndpointTypes, toCreateModelDto } from '../modelSync'
+import {
+  fetchResolvedProviderModels,
+  PROVIDER_REASONING_LOOKUP_TIMEOUT_MS,
+  resolveCreateModelEndpointTypes,
+  resolveProviderReasoningForManualAdd,
+  toCreateModelDto
+} from '../modelSync'
 
 const { dataApiGetMock } = vi.hoisted(() => ({ dataApiGetMock: vi.fn() }))
 
@@ -31,6 +37,42 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it('prefers provider reasoning over an id-heuristic guess for an unregistered model', async () => {
+    const providerReasoning = {
+      controls: [{ kind: 'effort' as const, values: ['max', 'high'] as const }],
+      selectableEfforts: ['max', 'high'] as const
+    }
+    listModelsMock.mockResolvedValueOnce({
+      models: [
+        {
+          id: 'openrouter::stealth/crouton-alpha',
+          providerId: 'openrouter',
+          apiModelId: 'stealth/crouton-alpha',
+          name: 'stealth/crouton-alpha',
+          reasoning: providerReasoning
+        }
+      ]
+    })
+    dataApiGetMock.mockResolvedValueOnce([
+      {
+        id: 'openrouter::stealth/crouton-alpha',
+        providerId: 'openrouter',
+        apiModelId: 'stealth/crouton-alpha',
+        name: 'stealth/crouton-alpha',
+        reasoning: {
+          controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
+          selectableEfforts: ['low', 'medium', 'high']
+        }
+      }
+    ])
+
+    const {
+      models: [model]
+    } = await fetchResolvedProviderModels('openrouter')
+
+    expect(model.reasoning).toEqual(providerReasoning)
+  })
+
   it('separates NVIDIA embeddings from text in the sync drawer after catalog enrichment', async () => {
     const nemotronIds = ['nvidia/nemotron-3.5-embed-1b', 'nvidia/nemotron-3.5-embed-8b']
     const embeddingIds = [
@@ -335,6 +377,53 @@ describe('toCreateModelDto', () => {
     expect(dto.capabilities).toEqual([MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL])
   })
 
+  it('carries only intrinsic controls in providerReasoning and omits it when a preset matches', () => {
+    const controls = [
+      {
+        kind: 'effort' as const,
+        values: ['max', 'xhigh', 'high'] as ('max' | 'xhigh' | 'high')[],
+        default: 'max' as const
+      }
+    ]
+    const customDto = toCreateModelDto('openrouter', {
+      id: 'openrouter::stealth/crouton-alpha',
+      providerId: 'openrouter',
+      apiModelId: 'stealth/crouton-alpha',
+      name: 'stealth/crouton-alpha',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [...controls],
+        selectableEfforts: ['max', 'xhigh', 'high'],
+        defaultEffort: 'max'
+      },
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+
+    expect(customDto.providerReasoning).toEqual({ controls })
+    expect(customDto.providerReasoning).not.toHaveProperty('defaultEffort')
+    expect(customDto.providerReasoning).not.toHaveProperty('selectableEfforts')
+
+    const presetDto = toCreateModelDto('openrouter', {
+      id: 'openrouter::anthropic/claude-sonnet-4.5',
+      providerId: 'openrouter',
+      apiModelId: 'anthropic/claude-sonnet-4.5',
+      presetModelId: 'claude-sonnet-4.5',
+      name: 'Claude Sonnet 4.5',
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [...controls],
+        selectableEfforts: ['max', 'xhigh', 'high'],
+        defaultEffort: 'max'
+      },
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false
+    })
+    expect(presetDto).not.toHaveProperty('providerReasoning')
+  })
+
   it('persists a discovered context window so the runtime can send num_ctx', () => {
     // Ollama's window is read from /api/show at listing time, not supplied by the registry;
     // dropping it here leaves the stored row without one and num_ctx is never sent (#18643).
@@ -404,5 +493,65 @@ it('preserves fetched Poe routing through registry enrichment and the create DTO
     providerId: 'poe',
     modelId: row.apiModelId,
     endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+  })
+})
+
+describe('resolveProviderReasoningForManualAdd', () => {
+  const providerControls = [
+    { kind: 'effort' as const, values: ['max', 'xhigh', 'high'] as const, default: 'max' as const }
+  ]
+  const openRouter = { id: 'openrouter', presetProviderId: 'openrouter' }
+
+  it('skips network and registry calls entirely for non-OpenRouter providers', async () => {
+    const reasonings = await resolveProviderReasoningForManualAdd({ id: 'ollama', presetProviderId: 'ollama' }, [
+      'custom-thinker'
+    ])
+
+    expect(reasonings.size).toBe(0)
+    expect(dataApiGetMock).not.toHaveBeenCalled()
+    expect(listModelsMock).not.toHaveBeenCalled()
+  })
+
+  it('extracts intrinsic controls for an unregistered OpenRouter model and skips preset hits', async () => {
+    dataApiGetMock.mockResolvedValue([
+      {
+        id: 'openrouter::anthropic/claude-sonnet-4.5',
+        apiModelId: 'anthropic/claude-sonnet-4.5',
+        presetModelId: 'claude-sonnet-4.5'
+      }
+    ])
+    listModelsMock.mockResolvedValue({
+      models: [
+        {
+          id: 'openrouter::stealth/crouton-alpha',
+          apiModelId: 'stealth/crouton-alpha',
+          reasoning: { controls: providerControls, selectableEfforts: ['max', 'xhigh', 'high'], defaultEffort: 'max' }
+        }
+      ]
+    })
+
+    const reasonings = await resolveProviderReasoningForManualAdd(openRouter, [
+      'stealth/crouton-alpha',
+      'anthropic/claude-sonnet-4.5'
+    ])
+
+    expect(reasonings.get('stealth/crouton-alpha')).toEqual({ controls: providerControls })
+    expect(reasonings.has('anthropic/claude-sonnet-4.5')).toBe(false)
+  })
+
+  it('releases a manual add when the OpenRouter catalog times out', async () => {
+    const warnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
+    dataApiGetMock.mockResolvedValue([])
+    listModelsMock.mockReturnValue(new Promise(() => {}))
+
+    vi.useFakeTimers()
+    try {
+      const pending = resolveProviderReasoningForManualAdd(openRouter, ['stealth/crouton-alpha'])
+      await vi.advanceTimersByTimeAsync(PROVIDER_REASONING_LOOKUP_TIMEOUT_MS + 1)
+      await expect(pending).resolves.toEqual(new Map())
+    } finally {
+      vi.useRealTimers()
+      warnSpy.mockRestore()
+    }
   })
 })

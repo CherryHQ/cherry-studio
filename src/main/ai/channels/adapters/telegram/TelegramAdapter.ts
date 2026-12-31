@@ -11,10 +11,16 @@ import {
   MAX_FILE_SIZE_BYTES
 } from '@main/utils/downloadAsBase64'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { formatChannelError, splitMessage } from '../../utils'
 
 const TELEGRAM_MAX_LENGTH = 4096
+const TELEGRAM_MAX_DRAFT_ID = 0x7fff_ffff
 const TELEGRAM_LONG_POLL_TIMEOUT_SECONDS = 30
 const TELEGRAM_GET_UPDATES_TIMEOUT_MS = 45_000
 type GrammyAbortSignal = NonNullable<Parameters<ApiCallFn>[2]>
@@ -27,6 +33,14 @@ type GrammyAbortSignal = NonNullable<Parameters<ApiCallFn>[2]>
  * is always within budget.
  */
 const TELEGRAM_MARKDOWN_CHUNK_BUDGET = 3200
+
+function truncateDraftText(text: string): string {
+  if (text.length <= TELEGRAM_MAX_LENGTH) return text
+  let end = TELEGRAM_MAX_LENGTH - 1
+  const lastCode = text.charCodeAt(end - 1)
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1
+  return `${text.slice(0, end)}…`
+}
 
 const withGetUpdatesTimeout: Transformer = async (prev, method, payload, signal) => {
   if (method !== 'getUpdates') return prev(method, payload, signal)
@@ -92,23 +106,12 @@ class TelegramAdapter extends ChannelAdapter {
   private pollingPromise: Promise<void> | null = null
   private readonly botToken: string
   private readonly allowedChatIds: string[]
+  private readonly activeDraftIds = new Map<string, number>()
+  private nextDraftId = 1
 
-  // Long-polling reconnect with backoff. grammY rethrows fatal polling errors (401/409) out of
-  // `bot.start()`; without this a recoverable 409/Conflict left the bot permanently down.
-  // Mirrors the WebSocket adapters (Slack/Discord/QQ).
   private shouldStop = false
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private stabilityTimer: ReturnType<typeof setTimeout> | null = null
   private resumePromise: Promise<void> | null = null
   private pollingGeneration = 0
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 50
-  // Long polling has no "ready" event (a fatal 409 surfaces *after* `markConnected`), so
-  // resetting the backoff budget on connect would let a persistent failure loop forever and
-  // never hit the cap. Instead reset only after the bot has polled cleanly for this window —
-  // so transient failures spread over the adapter's lifetime don't monotonically exhaust it.
-  private readonly stabilityResetMs = 60_000
 
   constructor(config: ChannelAdapterConfig<'telegram'>) {
     super(config)
@@ -122,21 +125,12 @@ class TelegramAdapter extends ChannelAdapter {
     return !!this.botToken
   }
 
-  protected override async performConnect(_signal: AbortSignal): Promise<void> {
+  protected override async performConnect(signal: AbortSignal): Promise<void> {
     if (!this.botToken) {
       throw new Error('Telegram bot token is required')
     }
     this.shouldStop = false
-    this.reconnectAttempts = 0
-    await this.startBot()
-  }
-
-  private async startBot(existingBot?: Bot): Promise<void> {
-    if (existingBot) {
-      this.bot = existingBot
-      this.startPolling(existingBot)
-      return
-    }
+    signal.throwIfAborted()
 
     const bot = new Bot(this.botToken, {
       client: {
@@ -251,18 +245,25 @@ class TelegramAdapter extends ChannelAdapter {
     // Register bot commands with Telegram before marking the bot active so teardown
     // does not emit "Telegram bot stopped" when initial setup fails.
     try {
-      await bot.api.setMyCommands([
-        { command: 'new', description: 'Start a new conversation' },
-        { command: 'compact', description: 'Compact conversation history' },
-        { command: 'help', description: 'Show help information' },
-        { command: 'whoami', description: 'Show the current chat ID' }
-      ])
+      await bot.api.setMyCommands(
+        [
+          { command: 'new', description: 'Start a new conversation' },
+          { command: 'compact', description: 'Compact conversation history' },
+          { command: 'help', description: 'Show help information' },
+          { command: 'whoami', description: 'Show the current chat ID' }
+        ],
+        undefined,
+        signal as unknown as GrammyAbortSignal
+      )
     } catch (err) {
-      this.log.error('Telegram setMyCommands failed', { ...formatChannelError(err) })
+      if (signal.aborted) return
+      const details = formatChannelError(err)
+      this.log.error('Telegram setMyCommands failed', { ...details })
+      if (details.statusCode === 401) throw new ChannelAuthError(details.error)
       throw err
     }
 
-    if (this.shouldStop) return
+    if (this.shouldStop || signal.aborted) return
     this.bot = bot
 
     // Error handler — err is a BotError wrapping the original cause in err.error
@@ -284,7 +285,6 @@ class TelegramAdapter extends ChannelAdapter {
             return
           this.markConnected()
           this.log.info('Telegram bot polling started')
-          this.startStabilityTimer(bot, generation)
         }
       })
       .catch((err) => {
@@ -292,24 +292,14 @@ class TelegramAdapter extends ChannelAdapter {
           return
         this.pollingBot = null
         const details = formatChannelError(err)
-        this.clearStabilityTimer()
-        this.markDisconnected(details.error)
         this.log.error('Polling stopped', { ...details })
-        this.scheduleReconnect()
+        this.markDisconnected(details.error, details.statusCode === 401 ? 'manual' : 'resume')
       })
   }
 
-  private startStabilityTimer(bot: Bot, generation: number): void {
-    this.clearStabilityTimer()
-    this.stabilityTimer = setTimeout(() => {
-      this.stabilityTimer = null
-      if (!this.shouldStop && this.bot === bot && this.pollingBot === bot && this.pollingGeneration === generation)
-        this.reconnectAttempts = 0
-    }, this.stabilityResetMs)
-  }
-
-  override handleSystemResume(): void {
-    if (this.shouldStop || !this.pollingBot || this.resumePromise) return
+  override handleSystemResume(): boolean {
+    if (this.resumePromise) return true
+    if (this.shouldStop || !this.pollingBot) return false
 
     const bot = this.pollingBot
     const resume = this.restartPollingAfterResume(bot)
@@ -317,14 +307,13 @@ class TelegramAdapter extends ChannelAdapter {
     void resume.finally(() => {
       if (this.resumePromise === resume) this.resumePromise = null
     })
+    return true
   }
 
   private async restartPollingAfterResume(bot: Bot): Promise<void> {
     const polling = this.pollingPromise
     this.pollingGeneration++
     this.pollingBot = null
-    this.clearReconnectTimer()
-    this.clearStabilityTimer()
     this.markDisconnected('System resumed; restarting Telegram polling')
     try {
       await bot.stop()
@@ -335,53 +324,14 @@ class TelegramAdapter extends ChannelAdapter {
     // grammY stop() does not wait for middleware or the old polling loop to finish.
     await polling
     if (this.shouldStop || this.bot !== bot) return
-    await this.startBot(bot)
-  }
-
-  private clearStabilityTimer(): void {
-    if (this.stabilityTimer) {
-      clearTimeout(this.stabilityTimer)
-      this.stabilityTimer = null
-    }
-  }
-
-  private scheduleReconnect(): void {
-    if (this.shouldStop || this.reconnectTimer) return
-
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.log.error('Telegram max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-    this.log.info(`Telegram reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (this.shouldStop) return
-      this.startBot().catch((err) => {
-        const details = formatChannelError(err)
-        this.markDisconnected(details.error)
-        this.log.error('Telegram reconnect failed', { ...details })
-        this.scheduleReconnect()
-      })
-    }, delay)
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
+    this.startPolling(bot)
   }
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
     this.pollingGeneration++
     this.pollingBot = null
-    this.clearReconnectTimer()
-    this.clearStabilityTimer()
+    this.activeDraftIds.clear()
     if (this.bot) {
       await this.bot.stop()
       this.bot = null
@@ -487,11 +437,34 @@ class TelegramAdapter extends ChannelAdapter {
     this.log.info('Sent file', { chatId, filename: file.filename, size: file.size })
   }
 
+  private getOrCreateDraftId(chatId: string): number {
+    const existing = this.activeDraftIds.get(chatId)
+    if (existing !== undefined) return existing
+    const draftId = this.nextDraftId
+    this.nextDraftId = draftId >= TELEGRAM_MAX_DRAFT_ID ? 1 : draftId + 1
+    this.activeDraftIds.set(chatId, draftId)
+    return draftId
+  }
+
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
     if (!this.bot) return
-    // Telegram's sendMessageDraft edits the message in-place. The bot library
-    // handles its own throttle internally.
-    await this.bot.api.sendMessageDraft(Number(chatId), 0, fullText)
+    // Telegram's sendMessageDraft only supports private chats (positive integer chat_id),
+    // requires a non-zero draft_id reused across updates of the same stream, and caps text at 4096 chars.
+    const numericChatId = Number(chatId)
+    if (!Number.isSafeInteger(numericChatId) || numericChatId <= 0) return
+    if (fullText.trim().length === 0) return
+    const draftId = this.getOrCreateDraftId(chatId)
+    await this.bot.api.sendMessageDraft(numericChatId, draftId, truncateDraftText(fullText))
+  }
+
+  override async onStreamComplete(chatId: string): Promise<boolean> {
+    this.activeDraftIds.delete(chatId)
+    return false
+  }
+
+  override async onStreamError(chatId: string): Promise<boolean> {
+    this.activeDraftIds.delete(chatId)
+    return false
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {

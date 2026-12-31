@@ -6,7 +6,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory()
 })
 
-const { readImageMaxRetries, readRetryPolicy } = await import('../retryPolicy')
+const { readImageMaxRetries, readRetryPolicy, resolveModelRetryPolicy } = await import('../retryPolicy')
 
 describe('readRetryPolicy', () => {
   beforeEach(() => {
@@ -50,5 +50,31 @@ describe('readImageMaxRetries', () => {
     MockMainPreferenceServiceUtils.setPreferenceValue('image.retry.max_attempts', configured)
 
     expect(readImageMaxRetries()).toBe(expected)
+  })
+})
+
+describe('resolveModelRetryPolicy (caller fallbacks)', () => {
+  const configured = {
+    enabled: false,
+    maxAttempts: 3,
+    backoffEnabled: true,
+    fallbackModelIds: ['anthropic::claude-sonnet-4-6' as const]
+  }
+
+  it('keeps fallbackModelIds empty for ordinary caller-owned requests', () => {
+    const resolved = resolveModelRetryPolicy(configured, { owner: 'caller', maxRetries: 0 })
+    expect(resolved.retryPolicy.enabled).toBe(false)
+    expect(resolved.retryPolicy.fallbackModelIds).toEqual([])
+  })
+
+  it('preserves configured fallback models and enables retry when allowFallbacks is set', () => {
+    const resolved = resolveModelRetryPolicy(configured, {
+      owner: 'caller',
+      maxRetries: 1,
+      allowFallbacks: true
+    })
+    expect(resolved.retryPolicy.enabled).toBe(true)
+    expect(resolved.retryPolicy.maxAttempts).toBe(1)
+    expect(resolved.retryPolicy.fallbackModelIds).toEqual(['anthropic::claude-sonnet-4-6'])
   })
 })

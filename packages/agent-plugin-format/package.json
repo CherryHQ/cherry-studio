@@ -1,0 +1,29 @@
+{
+  "name": "@cherrystudio/agent-plugin-format",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./archive": "./src/archive.ts",
+    "./community": "./src/community.ts",
+    "./extension": "./src/extension.ts",
+    "./listing": "./src/listing.ts",
+    "./manifest": "./src/manifest.ts",
+    "./schema": "./src/schema.ts",
+    "./server": "./src/server.ts",
+    "./workerSlots": "./src/workerSlots.ts"
+  },
+  "dependencies": {
+    "@cherrystudio/plugin-sdk": "workspace:*",
+    "acorn": "8.15.0",
+    "ajv": "8.20.0",
+    "jsonc-parser": "^3.3.1",
+    "semver": "7.7.1",
+    "tar": "7.5.21",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.4",
+    "@types/semver": "^7.7.1"
+  }
+}

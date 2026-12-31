@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-22-agent-random-default-avatar.md
-2026-12-22-agent-random-default-avatar.md: f157fe657f46d61497d1d703de9aa34daca57e2c
-2026-12-22-agent-random-default-avatar.zh.md: e0019bfcbdae503a95bf55984afcb5cef1a9ebca

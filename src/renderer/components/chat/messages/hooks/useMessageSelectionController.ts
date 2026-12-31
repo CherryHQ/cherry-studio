@@ -29,7 +29,7 @@ interface UseMessageSelectionControllerParams {
   messages: MessageListItem[]
   partsByMessageId: MessagePartRows
   deleteMessage?: MessageListActions['deleteMessage']
-  canDeleteMessage?: MessageListActions['canDeleteMessage']
+  canDeleteMessage?: (message: MessageListItem) => boolean
   saveTextFile?: MessageListActions['saveTextFile']
   copyRichContent?: MessageListActions['copyRichContent']
   /**

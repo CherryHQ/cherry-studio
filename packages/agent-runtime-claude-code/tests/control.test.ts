@@ -894,3 +894,25 @@ describe('Claude native lifecycle', () => {
     expect(f.state.isTurnActive).toBe(false)
   })
 })
+
+describe('Claude refusal stop reason forwarding', () => {
+  it('preserves stop_reason refusal on ClaudeResultFailure', () => {
+    const f = fixture()
+    f.state.beginTurn()
+    f.accept(
+      f.result({
+        is_error: true,
+        stop_reason: 'refusal',
+        result: "API Error: cherryin:google/gemini-3.6-flash[1m] can't help with this. Start a new session to continue."
+      })
+    )
+    const event = f.events.find((entry) => entry.type === 'result')
+    expect(event).toMatchObject({
+      type: 'result',
+      stopReason: 'refusal',
+      failure: {
+        stopReason: 'refusal'
+      }
+    })
+  })
+})

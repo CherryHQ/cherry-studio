@@ -6,17 +6,20 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
+import type * as RowMenus from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
 import { commandService, menuRegistryService } from '@renderer/services/command'
+import { AGENT_SESSION_READINESS_CACHE_KEY } from '@shared/ai/agentSessionReadiness'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
-vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () => ({
+vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', async (importOriginal) => ({
+  ...(await importOriginal<typeof RowMenus>()),
   ResourceListActionContextMenu: ({
     children,
     binding: { target, contributions, location }
@@ -146,14 +149,14 @@ describe('SessionItem', () => {
     )
 
     const { rerender } = render(row())
-    expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
+    expect(screen.getByText('message.tools.status.error')).toBeInTheDocument()
 
     rerender(row('⌘3'))
     expect(screen.getByText('⌘3')).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: 'message.tools.status.error' })).not.toBeInTheDocument()
+    expect(screen.queryByText('message.tools.status.error')).not.toBeInTheDocument()
 
     rerender(row())
-    expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
+    expect(screen.getByText('message.tools.status.error')).toBeInTheDocument()
   })
 
   it("ends a bound conversation's row with its task status, marking it unread, unless the stream needs attention", () => {
@@ -224,7 +227,7 @@ describe('SessionItem', () => {
       markSeen: vi.fn()
     })
     rerender(row())
-    expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
+    expect(screen.getByText('message.tools.status.error')).toBeInTheDocument()
     expect(screen.queryByTestId('scheduled-task-conversation-status')).not.toBeInTheDocument()
   })
 
@@ -251,14 +254,12 @@ describe('SessionItem', () => {
     return onDelete
   }
 
-  it.each([false, true])('keeps pin inline and archives only from the menu (pinned=%s)', async (pinned) => {
+  it.each([false, true])('offers no inline pin or archive action (pinned=%s)', async (pinned) => {
     const user = userEvent.setup()
     const onDelete = renderArchiveRow(pinned)
 
     expect(screen.queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: pinned ? 'agent.session.unpin.title' : 'agent.session.pin.title' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common.more' })).toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
 
     expect(onDelete).toHaveBeenCalledWith('session-a')
@@ -482,6 +483,17 @@ describe('SessionItem', () => {
       expect(within(row).getByText('agent.session.group.status.needs_you')).toBeVisible()
     } finally {
       MockUseCacheUtils.setSharedCacheValue(key, [])
+    }
+  })
+
+  it('shows the pending approval badge from readiness without a live stream', () => {
+    const key = AGENT_SESSION_READINESS_CACHE_KEY('session-a')
+    MockUseCacheUtils.setSharedCacheValue(key, { busy: true, reason: 'pending_approval' })
+    try {
+      const { row } = renderSessionRow(false)
+      expect(within(row).getByTestId('agent-session-awaiting-approval-badge')).toBeVisible()
+    } finally {
+      MockUseCacheUtils.deleteSharedCacheValue(key)
     }
   })
 
@@ -709,7 +721,7 @@ describe('SessionItem', () => {
     expect(screen.queryByRole('img', { name: 'agent.session.group.status.done' })).not.toBeInTheDocument()
   })
 
-  it('hides the trailing agent icon on hover only when the pin action is shown', () => {
+  it('keeps the trailing agent icon visible on hover while expanding the pin action in-flow before it', () => {
     const Provider = ResourceList.Provider<AgentSessionEntity>
     const agent = { avatarSrc: 'data:image/png;base64,AAAA', configuration: { avatar: 'cherry-ip:sprout' } }
 
@@ -731,7 +743,16 @@ describe('SessionItem', () => {
       </Provider>
     )
 
-    expect(screen.getByTestId('agent-session-agent-icon')).toHaveClass('group-hover:hidden')
+    const baseLayer = screen
+      .getByTestId('agent-session-agent-icon')
+      .closest('[data-resource-list-trailing-slot-layer="base"]')
+    expect(baseLayer).not.toHaveClass('group-hover:opacity-0')
+    const actionsLayer = screen
+      .getByRole('button', { name: 'common.more' })
+      .closest('[data-resource-list-trailing-slot-layer="actions"]')
+    expect(actionsLayer).toHaveClass('grid-cols-[0fr]', 'group-hover:grid-cols-[1fr]')
+    expect(actionsLayer).not.toHaveClass('right-full')
+    expect(actionsLayer!.compareDocumentPosition(baseLayer!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 
     rerender(
       <Provider items={[session]} selectedId={session.id}>
@@ -750,6 +771,244 @@ describe('SessionItem', () => {
       </Provider>
     )
 
-    expect(screen.getByTestId('agent-session-agent-icon')).not.toHaveClass('group-hover:hidden')
+    const staticBaseLayer = screen
+      .getByTestId('agent-session-agent-icon')
+      .closest('[data-resource-list-trailing-slot-layer="base"]')
+    expect(staticBaseLayer).not.toHaveClass('group-hover:opacity-0')
+  })
+
+  it('places the menu button directly in the trailing slot when no agent avatar is rendered', () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: undefined,
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const agent = { avatarSrc: 'data:image/png;base64,AAAA', configuration: { avatar: 'cherry-ip:sprout' } }
+
+    const renderRow = (props: Partial<Parameters<typeof SessionItem>[0]> = {}) => (
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            agent={agent}
+            agentIconType="emoji"
+            showAgentAvatar={false}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onTogglePin={vi.fn()}
+            {...props}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const { container, rerender } = render(renderRow())
+    const slot = () => container.querySelector('[data-resource-list-trailing-slot="true"]')
+    const actionsLayer = () =>
+      screen.getByRole('button', { name: 'common.more' }).closest('[data-resource-list-trailing-slot-layer="actions"]')
+
+    expect(slot()).toHaveClass('size-5')
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).toBeNull()
+    expect(actionsLayer()).toHaveClass('inset-0')
+    expect(actionsLayer()).not.toHaveClass('grid-cols-[0fr]')
+
+    statusSpy.mockReturnValue({
+      status: 'streaming',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: true,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    rerender(renderRow())
+
+    const indicator = screen.getByTestId('agent-session-stream-indicator')
+    const baseLayer = indicator.closest('[data-resource-list-trailing-slot-layer="base"]')
+    expect(slot()).toContainElement(indicator)
+    expect(baseLayer).toHaveClass('group-hover:opacity-0')
+    expect(actionsLayer()).toHaveClass('inset-0')
+  })
+
+  it('gives the single trailing slot to the shortcut hint over the stream status and row actions', () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: 'streaming',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: true,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const agent = { avatarSrc: 'data:image/png;base64,AAAA', configuration: { avatar: 'cherry-ip:sprout' } }
+    const row = (shortcutHint?: string) => (
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            shortcutHint={shortcutHint}
+            agent={agent}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onTogglePin={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const { container, rerender } = render(row())
+    const slot = () => container.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(screen.getByTestId('agent-session-stream-indicator')).toBeInTheDocument()
+    expect(slot()).toContainElement(screen.getByTestId('agent-session-agent-icon'))
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).toBeInTheDocument()
+
+    rerender(row('⌘3'))
+    const hintLayer = slot()?.querySelector('[data-resource-list-trailing-slot-layer="hint"]')
+    expect(hintLayer).toHaveTextContent('⌘3')
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="base"]')).not.toBeInTheDocument()
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+
+    rerender(row())
+    expect(screen.getByTestId('agent-session-stream-indicator')).toBeInTheDocument()
+    expect(slot()).toContainElement(screen.getByTestId('agent-session-agent-icon'))
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="hint"]')).not.toBeInTheDocument()
+    expect(slot()?.querySelector('[data-resource-list-trailing-slot-layer="actions"]')).toBeInTheDocument()
+  })
+
+  it('lets the shortcut hint cover the agent icon fallback in the trailing slot', () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: undefined,
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const agent = { avatarSrc: 'data:image/png;base64,AAAA', configuration: { avatar: 'cherry-ip:sprout' } }
+    const row = (shortcutHint?: string) => (
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            shortcutHint={shortcutHint}
+            agent={agent}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+            onTogglePin={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const { rerender } = render(row())
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+
+    rerender(row('⌘1'))
+    expect(screen.queryByTestId('agent-session-agent-icon')).not.toBeInTheDocument()
+    expect(screen.getByText('⌘1')).toBeInTheDocument()
+
+    rerender(row())
+    expect(screen.getByTestId('agent-session-agent-icon')).toBeInTheDocument()
+    expect(screen.queryByText('⌘1')).not.toBeInTheDocument()
+  })
+
+  it('shows the session status on the agent avatar and exposes details on hover', async () => {
+    const user = userEvent.setup()
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    render(
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            agent={{ configuration: { avatar: 'cherry-ip:sprout' } }}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const slot = screen.getByTestId('agent-session-avatar-slot')
+    expect(slot.querySelector('[data-cherry-ip-state="error"]')).not.toBeNull()
+    const indicator = within(slot).getByRole('img', { name: 'message.tools.status.error' })
+    expect(indicator).toHaveAttribute('data-testid', 'agent-session-stream-indicator')
+    expect(indicator).toHaveTextContent('message.tools.status.error')
+
+    await user.hover(slot)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('message.tools.status.error')
+  })
+
+  it('keeps the inline status before the avatar when the avatar cannot animate its state', () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    statusSpy.mockReturnValue({
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const { container } = render(
+      <Provider items={[session]} selectedId={session.id}>
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            agent={{ configuration: { avatar: '🤖' } }}
+            agentIconType="emoji"
+            showAgentAvatar
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const indicator = screen.getByTestId('agent-session-stream-indicator')
+    const slot = container.querySelector('[data-resource-list-trailing-slot="true"]')
+    expect(indicator).toHaveTextContent('message.tools.status.error')
+    expect(screen.getByTestId('agent-session-agent-icon').querySelector('[data-cherry-ip-state]')).toBeNull()
+    expect(slot).not.toBeNull()
+    expect(indicator.compareDocumentPosition(slot!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   })
 })

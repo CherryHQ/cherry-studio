@@ -735,7 +735,7 @@ describe('McpEventSubscriptionService', () => {
 
     // #2: Session readonly_notify watch on pi-durable falls back to default (with autoApproveHeadlessTools: false),
     // while claude-code receives 'plan' to enforce hard read-only guards.
-    const sessWatch = await h.service.createSubscription({
+    await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
       sessionId: 'sess-rw',
@@ -755,7 +755,6 @@ describe('McpEventSubscriptionService', () => {
     })
     expect(h.deliveries[0].content).not.toContain('/tmp/before.ts')
     expect(h.service.listSubscriptions({ sessionId: 'sess-rw' })[0]?.status).toBe('completed')
-    void sessWatch
 
     dbh.db
       .insert(agentTable)
@@ -1262,6 +1261,19 @@ describe('McpEventSubscriptionService', () => {
     )
   })
 
+  it.each(['locked', 'unavailable'])('preserves active watches while the vault is %s', async (status) => {
+    const h = setupHarness()
+    await h.start()
+    const watch = await h.service.createSubscription(externalWatch)
+    const read = () => dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()
+    const before = read()
+    h.setServerKey('unavailable')
+    MockApplicationUtils.setService('VaultService', { status, canAccessSecrets: false })
+    h.service.recoverActiveSubscriptions()
+    expect(read()).toEqual(before)
+    mcpServerService.update('srv-ext', { description: `Updated while ${status}` })
+    expect(read()).toEqual(before)
+  })
   it('pauses a saved watch when the server identity changed before recovery', async () => {
     const h = setupHarness()
     await h.start()
@@ -1576,5 +1588,57 @@ describe('McpEventSubscriptionService', () => {
     const afterPaused = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()!
     expect((afterPaused.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
     hold.dispose()
+  })
+
+  it('notifies affected sessions post-commit on subscription deletion and invalid-session recovery', async () => {
+    const publisher = internalEventRegistry.registerEvent({
+      name: 'test.internal_signal',
+      delivery: ['push']
+    })
+    onTestFinished(() => publisher.dispose())
+
+    const h = setupHarness()
+    await h.start()
+
+    const standing = await h.service.createSubscription({
+      scope: 'agent',
+      agentId: 'agent-1',
+      serverId: CHERRY_INTERNAL_EVENTS_SERVER_ID,
+      eventName: 'test.internal_signal',
+      lifecycle: 'persistent',
+      debounceMs: 30,
+      instruction: 'Notify session on unbind/delete',
+      reuseSession: true
+    })
+
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'notify-ev-1', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 1 } }
+    ])
+    await h.service.flushBatch(standing.id)
+
+    const firstSticky = agentSessionService.getByTaskScheduleId(standing.id)
+    expect(firstSticky?.id).toBeTruthy()
+
+    const updatedEvents: Array<{ sessionId: string; messagesChanged?: boolean }> = []
+    const sub = agentSessionService.onSessionUpdated((event) => updatedEvents.push(event))
+    onTestFinished(() => sub.dispose())
+
+    // 1. Invalid-session recovery clears the old binding and emits a non-message session update for it.
+    startRunMock.mockResolvedValueOnce({ mode: 'not-started', reason: 'session-invalid' })
+    h.service.ingestOccurrences(standing.id, [
+      { eventId: 'notify-ev-2', name: 'test.internal_signal', timestamp: new Date().toISOString(), data: { n: 2 } }
+    ])
+    await h.service.flushBatch(standing.id)
+
+    expect(updatedEvents).toContainEqual({ sessionId: firstSticky!.id, messagesChanged: false })
+
+    const reboundSticky = agentSessionService.getByTaskScheduleId(standing.id)
+    expect(reboundSticky?.id).toBeTruthy()
+    expect(reboundSticky?.id).not.toBe(firstSticky!.id)
+
+    // 2. Deleting the standing subscription emits a post-commit non-message session update for the bound session.
+    updatedEvents.length = 0
+    expect(h.service.deleteSubscription(standing.id)).toBe(true)
+    expect(updatedEvents).toContainEqual({ sessionId: reboundSticky!.id, messagesChanged: false })
   })
 })

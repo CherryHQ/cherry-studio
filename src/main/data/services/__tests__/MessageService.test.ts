@@ -5,6 +5,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { messageHandlers } from '@data/api/handlers/messages'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
@@ -15,6 +16,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -496,6 +498,43 @@ describe('MessageService', () => {
     }
   })
 
+  it('records the model a Cherry Cloud Auto turn answered on, keeping the Auto name from the turn start', async () => {
+    const rootId = await seedTopicWithRoot('topic-auto')
+    const autoSnapshot = {
+      id: 'assistant-1',
+      name: 'Helper',
+      model: { id: 'auto', name: 'Default', provider: 'cherryai-subscription' }
+    }
+    const answered = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+    const failed = messageService.create('topic-auto', {
+      parentId: rootId,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] },
+      messageSnapshot: autoSnapshot
+    })
+
+    messageService.finalizeAssistantMessage(answered.id, {
+      data: mainText('done'),
+      status: 'success',
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    // Every attempt failed, so no model answered.
+    messageService.finalizeAssistantMessage(failed.id, { data: mainText('failed'), status: 'error' })
+
+    expect(messageService.getById(answered.id).messageSnapshot).toEqual({
+      ...autoSnapshot,
+      answeredModel: { id: 'glm-4.6', name: 'GLM 4.6', provider: 'cherryai-subscription' }
+    })
+    expect(messageService.getById(failed.id).messageSnapshot).toEqual(autoSnapshot)
+  })
+
   /**
    * Build a small message tree with a multi-model siblings group.
    *
@@ -643,6 +682,40 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1')?.updatedAt).toBe(Date.parse(before.updatedAt))
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
+    })
+
+    it('updates turnOptions when provided and preserves existing turnOptions when omitted', async () => {
+      await seedMultiModelTree()
+      const initialTurnOptions = { reasoningEffort: 'low' as const, serviceTier: 'flex' as const, fastMode: true }
+      const nextTurnOptions = { reasoningEffort: 'high' as const, serviceTier: 'standard' as const, fastMode: false }
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: {
+            parts: [{ type: 'data-error', data: { message: 'failed' } }],
+            modelSelection: 'explicit',
+            turnOptions: initialTurnOptions
+          },
+          status: 'error'
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const preserved = messageService.resetAssistantForRetry('m-a1')
+      expect(preserved.data).toMatchObject({ modelSelection: 'explicit', turnOptions: initialTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: initialTurnOptions
+      })
+
+      dbh.db.update(messageTable).set({ status: 'error' }).where(eq(messageTable.id, 'm-a1')).run()
+
+      const overridden = messageService.resetAssistantForRetry('m-a1', { turnOptions: nextTurnOptions })
+      expect(overridden.data).toMatchObject({ modelSelection: 'explicit', turnOptions: nextTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: nextTurnOptions
+      })
     })
   })
 
@@ -984,7 +1057,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values({ ...sibling, id: 'm-a3', createdAt: 220 })
@@ -1004,7 +1076,6 @@ describe('MessageService', () => {
       await seedMultiModelTree()
       const source = dbh.db.select().from(messageTable).where(eq(messageTable.id, 'm-a1')).get()!
       const { ftsRowid: _ftsRowid, ...sibling } = source
-      void _ftsRowid
       dbh.db
         .insert(messageTable)
         .values([
@@ -1296,6 +1367,69 @@ describe('MessageService', () => {
   })
 
   describe('search', () => {
+    it('finds code in a fenced example by component name', async () => {
+      const message = messageService.create('topic-code', {
+        parentId: await seedTopicWithRoot('topic-code'),
+        role: 'user',
+        data: partsText('```tsx\n<CheckoutForm />\n```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'CheckoutForm' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<CheckoutForm />') }
+      ])
+    })
+
+    it('finds code in a quoted fenced example by component name', async () => {
+      const message = messageService.create('topic-quoted-code', {
+        parentId: await seedTopicWithRoot('topic-quoted-code'),
+        role: 'user',
+        data: partsText('> ```jsx\n> <MCV_QuotedCheckout />\n> ```'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_QuotedCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_QuotedCheckout />') }
+      ])
+    })
+
+    it('finds code in a fenced example with a longer closing fence', async () => {
+      const message = messageService.create('topic-long-fence-code', {
+        parentId: await seedTopicWithRoot('topic-long-fence-code'),
+        role: 'user',
+        data: partsText('```jsx\n<MCV_LongFenceCheckout />\n````'),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q: 'MCV_LongFenceCheckout' }).items).toMatchObject([
+        { messageId: message.id, snippet: expect.stringContaining('<MCV_LongFenceCheckout />') }
+      ])
+    })
+
+    it.each([
+      {
+        label: 'bare JSX tag via search_regexp path',
+        topicId: 'topic-raw-bare-underscore',
+        text: 'Render <MCV_RawCheckout /> here.',
+        q: 'MCV_RawCheckout'
+      },
+      {
+        label: 'bare JSX tag via FTS MATCH path',
+        topicId: 'topic-raw-bare-tag',
+        text: 'Render <RawCheckoutTag /> here.',
+        q: 'RawCheckoutTag'
+      }
+    ])('retains raw-only matches for $label', async ({ topicId, text, q }) => {
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id }])
+    })
+
     it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
       const topicId = 'topic-unicode'
       const text = 'Москва — столица России.'
@@ -2049,6 +2183,31 @@ describe('MessageService', () => {
     })
   })
 
+  it('keeps a saved edit when an inline translation finishes or is removed', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000fa08'
+    await seedTopicWithRoot('topic-translation')
+    await seedFileEntry(fileId)
+    const data = partsWithPersistedToolOutput(fileId)
+    const { id } = messageService.create('topic-translation', { role: 'assistant', status: 'success', data })
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    messageService.update(id, { translation: { ...translation, content: '' } })
+    const parts = messageService.getById(id).data.parts!
+    const edited = { type: 'text' as const, text: 'Edited' }
+    messageService.update(id, { data: { parts: [edited, ...parts.slice(1)] } })
+
+    const route = messageHandlers['/messages/:id']
+    const reply = await route.PATCH({ params: { id }, query: undefined, body: { translation } })
+    const translated = { type: 'data-translation', data: translation }
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1], translated])
+    expect(reply).toMatchObject({
+      data: { parts: [edited, { output: { $deferredToolResult: { messageId: id } } }, translated] }
+    })
+
+    await route.PATCH({ params: { id }, query: undefined, body: { translation: null } })
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1]])
+    expect(dbh.db.select().from(chatMessageFileRefTable).all()).toMatchObject([{ sourceId: id, fileEntryId: fileId }])
+  })
+
   describe('update — parent validation', () => {
     it('rejects a self-parent without persisting any part of the patch', async () => {
       const rootId = await seedTopicWithRoot('topic-parent')
@@ -2304,6 +2463,26 @@ describe('MessageService', () => {
       expect(refs[0]).toMatchObject({ fileEntryId: fileId, sourceId: message.id, role: 'attachment' })
     })
 
+    it('preserves tool results when an edit echoes their previews, including repeated call IDs', async () => {
+      const topicId = 'topic-edit-tool-previews'
+      const files = ['019606a0-0000-7000-8000-00000000fa08', '019606a0-0000-7000-8000-00000000fa09']
+      await seedTopicWithRoot(topicId)
+      for (const file of files) await seedFileEntry(file)
+      const tools = files.map((file) => partsWithPersistedToolOutput(file).parts![1])
+      const { id } = messageService.create(topicId, { role: 'assistant', status: 'success', data: { parts: tools } })
+
+      const previews = projectMessagePartsForRenderer(tools, topicId, id)
+      expect(previews[0]).toMatchObject({ output: { $deferredToolResult: { messageId: id } } })
+      const text = { type: 'text' as const, text: 'Edited answer' }
+      const body = { data: { parts: [text, ...previews] } }
+      const reply = await messageHandlers['/messages/:id'].PATCH({ params: { id }, query: undefined, body })
+
+      expect(messageService.getById(id).data.parts).toEqual([text, ...tools])
+      expect(reply).toMatchObject(body)
+      const refs = dbh.db.select().from(chatMessageFileRefTable).where(eq(chatMessageFileRefTable.sourceId, id)).all()
+      expect(refs.map((ref) => ref.fileEntryId).sort()).toEqual(files)
+    })
+
     it('writes a tool_output ref for a persisted tool-output envelope', async () => {
       const topicId = 'topic-ref-tool-output'
       const fileId = '019606a0-0000-7000-8000-00000000fa08'
@@ -2553,6 +2732,128 @@ describe('MessageService', () => {
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
+    })
+
+    it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {
+      const [providerKey, modelKey] = generateOrderKeySequence(2)
+      const disabledModelId = createUniqueModelId('aimock', 'gpt-4o-mini')
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock', name: 'aimock', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(userModelTable).values({
+        id: disabledModelId,
+        providerId: 'aimock',
+        modelId: 'gpt-4o-mini',
+        presetModelId: 'gpt-4o-mini',
+        name: 'gpt-4o-mini',
+        orderKey: modelKey
+      })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-sibling',
+        name: 'Disabled Sibling',
+        activeNodeId: 'a-disabled',
+        orderKey: 'a0'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-sibling', [
+          {
+            id: 'u-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-sibling',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-disabled',
+            parentId: 'u-disabled',
+            topicId: 'topic-disabled-sibling',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: disabledModelId,
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      const beforeRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+
+      expect(() => messageService.createSibling('u-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
+
+      const afterRows = await dbh.db
+        .select()
+        .from(messageTable)
+        .where(eq(messageTable.topicId, 'topic-disabled-sibling'))
+      expect(afterRows.map((row) => row.id)).toEqual(beforeRows.map((row) => row.id))
+      expect(afterRows.find((row) => row.id === 'u-disabled')?.siblingsGroupId).toBe(0)
+      const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-disabled-sibling')).limit(1)
+      expect(topic.activeNodeId).toBe('a-disabled')
+    })
+
+    it('falls back to messageSnapshot.model when assistant modelId FK was nulled by model deletion (#29970)', async () => {
+      const [providerKey] = generateOrderKeySequence(1)
+      await dbh.db
+        .insert(userProviderTable)
+        .values({ providerId: 'aimock-deleted', name: 'aimock-deleted', isEnabled: false, orderKey: providerKey })
+      await dbh.db.insert(topicTable).values({
+        id: 'topic-disabled-snapshot',
+        name: 'Disabled Snapshot',
+        activeNodeId: 'a-snapshot-disabled',
+        orderKey: 'a1'
+      })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-disabled-snapshot', [
+          {
+            id: 'u-snapshot-disabled',
+            parentId: null,
+            topicId: 'topic-disabled-snapshot',
+            role: 'user',
+            data: mainText('original prompt'),
+            status: 'success',
+            siblingsGroupId: 0,
+            createdAt: 100,
+            updatedAt: 100
+          },
+          {
+            id: 'a-snapshot-disabled',
+            parentId: 'u-snapshot-disabled',
+            topicId: 'topic-disabled-snapshot',
+            role: 'assistant',
+            data: mainText('original answer'),
+            status: 'success',
+            modelId: null,
+            messageSnapshot: {
+              id: 'assistant-snap',
+              name: 'Assistant',
+              model: { id: 'deleted-model', name: 'Deleted Model', provider: 'aimock-deleted' }
+            },
+            siblingsGroupId: 0,
+            createdAt: 200,
+            updatedAt: 200
+          }
+        ])
+      )
+
+      expect(() => messageService.createSibling('u-snapshot-disabled', mainText('edited prompt'))).toThrow(
+        expect.objectContaining({
+          code: ErrorCode.INVALID_OPERATION,
+          message: expect.stringContaining('PROVIDER_DISABLED')
+        })
+      )
     })
   })
 
@@ -4574,6 +4875,20 @@ describe('MessageService', () => {
       expect(duplicate?.appliedApprovalIds).toEqual([])
       expect(duplicate?.alreadySettledApprovalIds).toEqual(['ap-a'])
       expect(stateOf(duplicate?.parts, 'ap-a')).toBe('approval-responded')
+    })
+
+    it('reverts only the specified applied approval decisions back to approval-requested', async () => {
+      await seedAnchorWithTwoApprovals()
+      messageService.applyToolApprovalDecisions('anchor', [
+        { approvalId: 'ap-a', approved: true },
+        { approvalId: 'ap-b', approved: false }
+      ])
+
+      expect(messageService.revertToolApprovalDecisions('anchor', ['ap-a'])).toBe(true)
+
+      const reverted = messageService.getById('anchor')
+      expect(stateOf(reverted.data.parts, 'ap-a')).toBe('approval-requested')
+      expect(stateOf(reverted.data.parts, 'ap-b')).toBe('approval-responded')
     })
   })
 

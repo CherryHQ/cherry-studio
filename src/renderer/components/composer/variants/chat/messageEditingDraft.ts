@@ -151,7 +151,7 @@ export function replaceEditedMessageParts(
   if (!span) return editedParts
 
   const isKept = (part: CherryMessagePart) =>
-    part.type !== 'file' && part.type !== 'data-translation' && !isDroppedOnEdit(part)
+    part.type !== 'file' && part.type !== 'data-translation' && part.type !== 'data-handoff' && !isDroppedOnEdit(part)
   const prefix = originalParts.slice(0, span.start).filter(isKept)
   const suffix = originalParts.slice(span.end + 1).filter(isKept)
   const hiddenInsideSpan = originalParts
@@ -254,11 +254,8 @@ function createEditableAttachment(
     fileTokenSourceId,
     name,
     origin_name: name,
-    // The stored part carries a `file://` URL, not a filesystem path. Leave the
-    // path absent rather than smuggling a URL through a path-typed field: the
-    // edit flow re-sends the original part verbatim, so nothing downstream
-    // needs it.
-    path: undefined,
+    // A stopped message can return to the ordinary draft without an editing session to supply the original file.
+    prePublishedPart: part,
     previewUrl: url,
     size: tokenPayload?.size ?? 0,
     ext,

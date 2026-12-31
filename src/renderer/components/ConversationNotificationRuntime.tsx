@@ -92,7 +92,15 @@ export function ConversationNotificationRuntime(): null {
   useIpcOn('notification.conversation', (notification) => {
     if (activeTab && findConversationTab([activeTab], notification.meta)) return
 
-    toast.warning({
+    const showToast =
+      notification.type === 'error'
+        ? toast.error
+        : notification.type === 'warning'
+          ? toast.warning
+          : notification.type === 'success'
+            ? toast.success
+            : toast.info
+    showToast({
       key: notification.id,
       title: notificationPreview(notification.title, true),
       description: notificationPreview(notification.message),
@@ -102,7 +110,8 @@ export function ConversationNotificationRuntime(): null {
         void ipcApi
           .request('navigation.focus_or_open_conversation', {
             target: notification.meta,
-            title: notification.conversationName
+            title: notification.conversationName,
+            ...(notification.messageId ? { messageId: notification.messageId } : {})
           })
           .catch((error) => logger.error('Failed to open conversation from notification', error as Error))
       }

@@ -1,5 +1,5 @@
 import { type CanonicalToolCall, type ToolContentBlock, ToolEditEntrySchema } from '@cherrystudio/agent-runtime/tools'
-import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/protocol/ui/diff'
 import { getEditLineStats } from '@renderer/utils/diffStats'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'
@@ -113,6 +113,11 @@ function extractEditPayloads(
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
       if (!filePath) return []
+      if (canonical.hunks?.length) {
+        return [
+          { filePath, changeKind: 'modified', hunks: canonical.hunks.map(toDiffHunk), fullContent: canonical.content }
+        ]
+      }
       if (!canonical.created || canonical.content === undefined)
         return [{ filePath, changeKind: 'modified', hunks: [], partial: true, fullContent: canonical.content }]
       return [

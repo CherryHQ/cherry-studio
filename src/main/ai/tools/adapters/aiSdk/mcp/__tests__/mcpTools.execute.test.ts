@@ -5,7 +5,7 @@ import type { UIMessage } from 'ai'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { createToolInvokeTool } from '@main/ai/tools/adapters/aiSdk/meta/toolInvoke'
-import type { McpAppReference } from '@shared/types/mcpApp'
+import type { McpAppReference } from '@shared/ai/mcpApp'
 
 import { createMcpJsonSchemaValidator } from '../../mcpSchema'
 import { ToolRegistry } from '../../registry'
@@ -24,7 +24,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@main/data/services/McpServerService', () => ({
-  mcpServerService: { list, getById }
+  mcpServerService: { list, getById, getByIdWithSecrets: getById }
 }))
 
 // Import AFTER vi.mock so the mocks bind correctly.
@@ -227,8 +227,8 @@ describe('mcpTools execute wrapper', () => {
       getById.mockReturnValue({ ...activeServer('s1'), toolSettings: { t: change } })
       callTool.mockResolvedValue({ content: [{ type: 'text', text: 'unexpected execution' }] })
       const options = { toolCallId: 'stale-call', messages: [] }
-      await expect(execute({}, options)).rejects.toThrow(/disabled|approval changed/)
-      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/requires user approval/)
+      await expect(execute({}, options)).rejects.toThrow(/disabled|approval/)
+      await expect(invoke.execute!({ name, params: {} }, options)).rejects.toThrow(/disabled|approval/)
       expect(callTool).not.toHaveBeenCalled()
     }
   )

@@ -75,9 +75,7 @@ function LauncherToolTile({
   const { t } = useTranslation()
   const quickKey = getWorkbenchLauncherQuickKey(tool.id)
   const globalShortcut = useWorkbenchShortcutLabel(getWorkbenchToolCommandId(tool.id))
-  const accessibleLabel = tool.warningLabel ? `${tool.label} — ${tool.warningLabel}` : tool.label
-  const tooltipBaseLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
-  const tooltipLabel = tool.warningLabel ? `${tooltipBaseLabel} — ${tool.warningLabel}` : tooltipBaseLabel
+  const tooltipLabel = tool.id === 'terminal' ? t('terminal.new_terminal') : tool.label
   const tooltipContent = globalShortcut ? (
     <span className="inline-flex items-center">
       <TooltipLabelWithShortcut label={tooltipLabel} shortcutLabel={globalShortcut} />
@@ -99,7 +97,7 @@ function LauncherToolTile({
           <button
             type="button"
             data-testid={`workbench-tool-tile-${tool.id}`}
-            aria-label={accessibleLabel}
+            aria-label={tool.label}
             aria-keyshortcuts={quickKey ?? undefined}
             className={cn(
               'group relative flex w-full flex-col items-center justify-start gap-1 rounded-lg px-2 py-2 text-center transition-colors',
@@ -114,19 +112,8 @@ function LauncherToolTile({
                 {t('agent.workbench.new_badge')}
               </Badge>
             )}
-            {tool.hasWarning && (
-              <span
-                aria-hidden="true"
-                data-testid={`workbench-tile-${tool.id}-warning`}
-                className="absolute top-1.5 right-1.5 size-2 rounded-full bg-warning"
-              />
-            )}
             <div className="relative flex size-10 items-center justify-center rounded-xl bg-muted/65 text-foreground transition-colors group-hover:bg-accent">
-              <WorkbenchToolIcon
-                icon={tool.icon}
-                pluginId={tool.descriptor.pluginId}
-                className={cn('size-5', tool.hasWarning && 'text-warning')}
-              />
+              <WorkbenchToolIcon icon={tool.icon} pluginId={tool.descriptor.pluginId} className="size-5" />
               {quickKey && showQuickKey && (
                 <Kbd
                   aria-hidden="true"

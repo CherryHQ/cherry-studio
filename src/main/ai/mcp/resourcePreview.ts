@@ -7,19 +7,12 @@
  */
 
 import { application } from '@application'
-import type { McpResource } from '@shared/types/mcp'
+import type { McpResource } from '@cherrystudio/protocol/domain/mcp'
+import type { OutputFor } from '@shared/ipc/types'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import type { McpInteractionContext } from './connections/McpConnection'
-
-export interface McpResourcePreview {
-  /** Text content, capped at the requested length. Empty for a binary resource. */
-  text: string
-  /** Full length of the text content, so the caller can tell it was capped. */
-  totalChars: number
-  mimeType?: string
-  /** True when the resource carries blob content — there is no text form to inline. */
-  isBinary: boolean
-}
+import type { HostedMount } from './hostedMount'
 
 export async function readMcpResourcePreview({
   serverId,
@@ -27,6 +20,7 @@ export async function readMcpResourcePreview({
   maxChars,
   signal,
   refresh,
+  mount,
   interactionContext
 }: {
   serverId: string
@@ -34,18 +28,19 @@ export async function readMcpResourcePreview({
   maxChars: number
   signal?: AbortSignal
   refresh?: boolean
+  mount?: HostedMount
   interactionContext?: McpInteractionContext
-}): Promise<McpResourcePreview> {
+}): Promise<OutputFor<'mcp.server.read_resource_preview'>> {
   const { contents } = await application
     .get('McpRuntimeService')
-    .getResource({ serverId, uri, signal, interactionContext, cacheMode: refresh ? 'refresh' : 'use' })
+    .getResource({ serverId, uri, signal, mount, interactionContext, cacheMode: refresh ? 'refresh' : 'use' })
   const text = contents
     .map((content: McpResource) => content.text ?? '')
     .filter(Boolean)
     .join('\n')
 
   return {
-    text: text.slice(0, maxChars),
+    text: text.slice(0, clampSurrogateBoundary(text, maxChars)),
     totalChars: text.length,
     mimeType: contents[0]?.mimeType,
     isBinary: !text && contents.some((content: McpResource) => !!content.blob)

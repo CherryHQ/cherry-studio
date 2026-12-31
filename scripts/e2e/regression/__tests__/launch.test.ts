@@ -20,9 +20,14 @@ import { ensureRunDirectories, getRunPaths } from '../paths'
 
 beforeEach(() => vi.clearAllMocks())
 
-it.each(['macos', 'windows'] as const)(
-  'isolates the %s profile and launches Node directly to retain process-group ownership',
-  async (platform) => {
+it.each([
+  ['macos', 'clean'],
+  ['macos', 'authenticated'],
+  ['windows', 'clean'],
+  ['windows', 'authenticated']
+] as const)(
+  'isolates the %s %s profile and launches Node directly to retain process-group ownership',
+  async (platform, profile) => {
     const directory = mkdtempSync(join(tmpdir(), 'cherry-prepared-launch-'))
     const paths = getRunPaths(directory)
     ensureRunDirectories(paths)
@@ -50,7 +55,7 @@ it.each(['macos', 'windows'] as const)(
       const record = await launchApp(paths, {
         mode: 'branch',
         platform,
-        profile: 'authenticated',
+        profile,
         targetRoot: directory,
         runKey: 'prepared',
         restartCount: 1,
@@ -72,8 +77,8 @@ it.each(['macos', 'windows'] as const)(
         '--disable-backgrounding-occluded-windows'
       ])
       expect(options.detached).toBe(true)
-      expect(options.env.CS_DEV_PROFILE_ROOT).toBe(join(paths.profiles, 'authenticated'))
-      const isolatedHome = join(paths.profiles, 'authenticated', 'home')
+      expect(options.env.CS_DEV_PROFILE_ROOT).toBe(join(paths.profiles, profile))
+      const isolatedHome = join(paths.profiles, profile, 'home')
       expect(options.env.HOME).toBe(isolatedHome)
       expect(options.env.USERPROFILE).toBe(isolatedHome)
       expect(options.env.TEMP).toBe(join(isolatedHome, 'temp'))
@@ -96,7 +101,6 @@ it.each(['macos', 'windows'] as const)(
       expect(process.env.CODEX_HOME).toBe('/unrelated/developer-CODEX_HOME')
       expect(process.env.USERPROFILE).toBe('/unrelated/developer-USERPROFILE')
       expect(process.env.npm_config_cache).toBe('/unrelated/npm-cache')
-      expect(options.env.CS_DEV_USER_DATA_SUFFIX).toBe('Regression-prepared-authenticated')
       // The app writes CLI provider config against `sys.home`; it must point into the run directory
       // so CLI provider configuration cannot rewrite the machine owner's real credentials.
       expect(options.env.XDG_CONFIG_HOME).toBe(join(isolatedHome, '.config'))
@@ -114,7 +118,7 @@ it.each(['macos', 'windows'] as const)(
       expect(record).toMatchObject({
         electronPid: 42001,
         restartCount: 1,
-        profile: 'authenticated',
+        profile,
         targetUrl: 'http://localhost:5173/windows/main/index.html'
       })
     } finally {

@@ -110,6 +110,15 @@ export const processorRegistry = {
       )
     }
   },
+  minicpm: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {
+      image_to_text: lazyHandler('background', async () =>
+        import('./minicpm/imageToText/handler').then(({ minicpmImageToTextHandler }) => minicpmImageToTextHandler)
+      )
+    }
+  },
   mistral: {
     runtime: 'remote',
     isSupported: () => true,
@@ -121,6 +130,17 @@ export const processorRegistry = {
       ),
       image_to_text: lazyHandler('background', async () =>
         import('./mistral/imageToText/handler').then(({ mistralImageToTextHandler }) => mistralImageToTextHandler)
+      )
+    }
+  },
+  jina: {
+    runtime: 'remote',
+    isSupported: () => true,
+    capabilities: {
+      document_to_markdown: lazyHandler('background', async () =>
+        import('./jina/documentToMarkdown/handler').then(
+          ({ jinaDocumentToMarkdownHandler }) => jinaDocumentToMarkdownHandler
+        )
       )
     }
   },

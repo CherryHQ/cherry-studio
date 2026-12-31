@@ -19,7 +19,6 @@ import {
   type ModelLabels
 } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
 import { getPermissionModeCards } from '@renderer/utils/agent'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 
 import type { ResourceCreateWizardFormValues } from '../types'
 import { CreateAvatarPicker } from './CreateAvatarPicker'
@@ -37,7 +36,6 @@ type ModelFieldProps = {
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   onSettingsNavigate?: (navigate: () => void) => void
-  description?: string
 }
 
 /** Model picker shared by the basic step and the auto-create entry; owns its label state. */
@@ -47,7 +45,6 @@ export function CreateModelField({
   modelFilter,
   isModelDisabled,
   onSettingsNavigate,
-  description,
   includeAgentOnlyModels = false,
   labelClassName = 'font-medium'
 }: ModelFieldProps & { includeAgentOnlyModels?: boolean; labelClassName?: string }) {
@@ -67,7 +64,6 @@ export function CreateModelField({
       modelLabels={modelLabels}
       setModelLabels={setModelLabels}
       onSettingsNavigate={onSettingsNavigate}
-      description={description}
       triggerClassName="h-9 rounded-md border border-input bg-transparent px-3 hover:bg-accent/50 aria-expanded:bg-accent/50"
     />
   )
@@ -96,10 +92,6 @@ function AgentRuntimeModelFields({
   const agentType = useWatch({ control: form.control, name: 'agentType' })
   const agentName = useWatch({ control: form.control, name: 'name' })
   const permissionModeCards = getPermissionModeCards(agentType)
-  const runtimeCaps = AGENT_RUNTIME_CAPABILITIES[agentType]
-  const runtimeHint = t('library.config.agent.field.model.runtime_hint', {
-    runtime: t(runtimeCaps.labelKey, runtimeCaps.labelFallback)
-  })
 
   return (
     <>
@@ -128,7 +120,6 @@ function AgentRuntimeModelFields({
         modelFilter={modelFilter}
         isModelDisabled={isModelDisabled}
         onSettingsNavigate={onSettingsNavigate}
-        description={runtimeHint}
         includeAgentOnlyModels
       />
     </>

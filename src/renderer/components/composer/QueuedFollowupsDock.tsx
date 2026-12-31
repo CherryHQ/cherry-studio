@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronRight, GripVertical, Pause, Pencil, Play, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, GripVertical, MessagesSquare, Pause, Pencil, Play, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,6 +10,7 @@ import { isComposerInputTokenKind } from '@renderer/utils/composerTokenPolicy'
 import { cn } from '@renderer/utils/style'
 
 import { excludeComposerDraftTokens } from './composerDraft'
+import type { QueuedSessionDeliveryItem } from './queuedSessionDeliveries'
 import type { FollowupQueueItem } from './useFollowupQueue'
 
 const QUEUE_EASE = [0.23, 1, 0.32, 1] as const
@@ -17,6 +18,8 @@ const QUEUE_CSS_EASE = `cubic-bezier(${QUEUE_EASE.join(',')})`
 
 interface QueuedFollowupsDockProps {
   items: FollowupQueueItem[]
+  deliveries?: readonly QueuedSessionDeliveryItem[]
+  onOpenDelivery?: (delivery: QueuedSessionDeliveryItem) => void
   paused?: boolean
   onTogglePause?: () => void
   onSteer?: (id: string) => void
@@ -81,7 +84,7 @@ function QueuedFollowupRow({
       <span
         aria-hidden
         data-dragging={dragging ? 'true' : 'false'}
-        className="text-muted-foreground flex shrink-0 cursor-grab items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 data-[dragging=true]:opacity-100">
+        className="flex shrink-0 cursor-grab items-center justify-center text-muted-foreground opacity-0 transition-opacity duration-150 group-hover:opacity-100 data-[dragging=true]:opacity-100">
         <GripVertical className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
@@ -89,7 +92,7 @@ function QueuedFollowupRow({
         <DraftTokenChips item={item} hasText={Boolean(previewText)} />
       </div>
       {item.editing && <Badge variant="secondary">{t('chat.input.followup_queue.editing')}</Badge>}
-      <div className="text-muted-foreground flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         {onSteer ? (
           <Tooltip
             placement="top"
@@ -117,7 +120,7 @@ function QueuedFollowupRow({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="size-7 shadow-none text-muted-foreground"
+            className="size-7 text-muted-foreground shadow-none"
             aria-label={t('chat.input.followup_queue.edit')}
             onClick={() => onEdit(item.id)}>
             <Pencil className="size-4" />
@@ -127,7 +130,7 @@ function QueuedFollowupRow({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="size-7 shadow-none text-muted-foreground"
+          className="size-7 text-muted-foreground shadow-none"
           aria-label={t('chat.input.followup_queue.remove')}
           onClick={() => onRemove(item.id)}>
           <X className="size-4" />
@@ -137,12 +140,53 @@ function QueuedFollowupRow({
   )
 }
 
+function QueuedDeliveryRow({
+  delivery,
+  onOpen
+}: {
+  delivery: QueuedSessionDeliveryItem
+  onOpen?: (delivery: QueuedSessionDeliveryItem) => void
+}) {
+  const { t } = useTranslation()
+  const senderLabel = t('agent.session_delivery.from', {
+    agent: delivery.senderAgentName,
+    session: delivery.senderSessionName
+  })
+  const labelClassName = 'min-w-0 max-w-[55%] shrink-0 truncate text-left text-sm font-normal text-foreground'
+  return (
+    <div
+      data-testid="queued-session-delivery"
+      className="flex min-w-0 items-center gap-1.5 rounded-[12px] bg-muted/40 px-2 py-1.5">
+      <MessagesSquare aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      {onOpen ? (
+        <button
+          type="button"
+          title={t('message.tools.sessionCreate.open')}
+          className={cn(
+            labelClassName,
+            'transition-colors hover:text-link hover:underline focus-visible:text-link focus-visible:underline focus-visible:outline-hidden'
+          )}
+          onClick={() => onOpen(delivery)}>
+          {senderLabel}
+        </button>
+      ) : (
+        <span className={labelClassName}>{senderLabel}</span>
+      )}
+      {delivery.previewText ? (
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{delivery.previewText}</span>
+      ) : null}
+    </div>
+  )
+}
+
 /**
- * Dock above the input listing queued follow-up drafts (queue mode). Items are drag-reorderable;
- * each can be steered into the running turn, edited back into the composer, or removed. Local queues can pause auto-drain. Renders via `ComposerSurface.queueContent`.
+ * Dock above the input listing queued follow-up drafts and accepted cross-Session deliveries.
+ * Follow-ups are drag-reorderable and editable; deliveries are read-only rows from their sender Session.
  */
 export function QueuedFollowupsDock({
   items,
+  deliveries,
+  onOpenDelivery,
   paused,
   onTogglePause,
   onSteer,
@@ -162,7 +206,9 @@ export function QueuedFollowupsDock({
     duration: shouldAnimate ? 0.2 : 0,
     ease: QUEUE_EASE
   }
-  if (items.length === 0) return null
+  const deliveryItems = deliveries ?? []
+  const totalCount = items.length + deliveryItems.length
+  if (totalCount === 0) return null
 
   return (
     <motion.div
@@ -184,14 +230,14 @@ export function QueuedFollowupsDock({
           type="button"
           variant="ghost"
           size="sm"
-          className="text-muted-foreground h-6 min-h-0 flex-1 justify-start gap-1 px-0 text-xs font-normal shadow-none transition-colors hover:bg-transparent"
+          className="h-6 min-h-0 flex-1 justify-start gap-1 px-0 text-xs font-normal text-muted-foreground shadow-none transition-colors hover:bg-transparent"
           aria-expanded={isExpanded}
           aria-controls={listId}
           onClick={(event) => {
             setShouldAnimate(event.detail > 0 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
             setIsExpanded((value) => !value)
           }}>
-          {t('chat.input.followup_queue.title', { count: items.length })}
+          {t('chat.input.followup_queue.title', { count: totalCount })}
           <span
             aria-hidden
             className="inline-flex"
@@ -204,7 +250,7 @@ export function QueuedFollowupsDock({
             <ChevronRight className="size-3.5" />
           </span>
         </Button>
-        {onTogglePause ? (
+        {items.length > 0 && onTogglePause ? (
           <Tooltip
             placement="top"
             content={paused ? t('chat.input.followup_queue.resume') : t('chat.input.followup_queue.pause')}>
@@ -242,32 +288,39 @@ export function QueuedFollowupsDock({
               transitionDuration: `${transition.duration}s`,
               transitionTimingFunction: QUEUE_CSS_EASE
             }}>
-            <ReorderableList
-              items={items}
-              getId={(item) => item.id}
-              onReorder={onReorder}
-              onDragStateChange={
-                onDragStart &&
-                ((dragging) => {
-                  if (dragging) onDragStart()
-                })
-              }
-              direction="vertical"
-              gap={4}
-              // The row wrapper is the keyboard drag stop; match the row's rounded-[12px] so its halo does too.
-              itemStyle={{ borderRadius: 12 }}
-              renderItem={(item, _index, { dragging }) => (
-                <QueuedFollowupRow
-                  item={item}
-                  dragging={dragging}
-                  onSteer={onSteer}
-                  onEdit={onEdit}
-                  onRemove={onRemove}
-                  isSteerDisabled={isSteerDisabled}
-                  steerDisabledReason={steerDisabledReason}
+            <div className="flex flex-col gap-1">
+              {items.length > 0 ? (
+                <ReorderableList
+                  items={items}
+                  getId={(item) => item.id}
+                  onReorder={onReorder}
+                  onDragStateChange={
+                    onDragStart &&
+                    ((dragging) => {
+                      if (dragging) onDragStart()
+                    })
+                  }
+                  direction="vertical"
+                  gap={4}
+                  // The row wrapper is the keyboard drag stop; match the row's rounded-[12px] so its halo does too.
+                  itemStyle={{ borderRadius: 12 }}
+                  renderItem={(item, _index, { dragging }) => (
+                    <QueuedFollowupRow
+                      item={item}
+                      dragging={dragging}
+                      onSteer={onSteer}
+                      onEdit={onEdit}
+                      onRemove={onRemove}
+                      isSteerDisabled={isSteerDisabled}
+                      steerDisabledReason={steerDisabledReason}
+                    />
+                  )}
                 />
-              )}
-            />
+              ) : null}
+              {deliveryItems.map((delivery) => (
+                <QueuedDeliveryRow key={delivery.id} delivery={delivery} onOpen={onOpenDelivery} />
+              ))}
+            </div>
           </ScrollArea>
         </motion.div>
       </motion.div>

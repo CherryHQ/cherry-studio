@@ -7,11 +7,21 @@ import { resolveInstallRecipe, resolveCliInstallRecipe } from '../installRecipe'
 const registry = (id: string, distribution: unknown) => ({ agents: [{ id, distribution }] })
 
 describe('system agent install recipes', () => {
-  it('uses official Kiro, Trae and Vibe installers without requiring registry entries', () => {
+  it('uses official Kiro, Maki, Trae and Vibe installers without requiring registry entries', () => {
     expect(resolveInstallRecipe('kiro', undefined, 'darwin')).toMatchObject({
       manager: 'script',
       command: 'bash',
       args: ['-o', 'pipefail', '-c', 'curl -fsSL https://cli.kiro.dev/install | bash']
+    })
+    expect(resolveInstallRecipe('maki', undefined, 'linux')).toMatchObject({
+      manager: 'script',
+      command: 'bash',
+      args: ['-o', 'pipefail', '-c', 'curl -fsSL https://maki.sh/install.sh | sh']
+    })
+    expect(resolveInstallRecipe('maki', undefined, 'win32')).toMatchObject({
+      manager: 'script',
+      command: 'powershell.exe',
+      args: expect.arrayContaining(["$ErrorActionPreference = 'Stop'; irm https://maki.sh/install.ps1 | iex"])
     })
     expect(resolveInstallRecipe('trae', undefined, 'linux')).toMatchObject({
       manager: 'script',
@@ -219,5 +229,31 @@ describe('system agent install recipes', () => {
     })
     expect(resolveInstallRecipe('junie', manifest, 'win32', 'x64')).toMatchObject({ cmd: './agent.exe' })
     expect(resolveInstallRecipe('junie', manifest, 'linux', 'x64')).toBeUndefined()
+  })
+
+  it('accepts HTTPS binary archives regardless of scheme casing', () => {
+    const manifestWithArchive = (archive: string) => ({
+      agents: [
+        {
+          id: 'junie',
+          version: '1.2.3',
+          distribution: {
+            binary: {
+              'darwin-aarch64': { archive, cmd: './bin/agent' }
+            }
+          }
+        }
+      ]
+    })
+    expect(
+      resolveInstallRecipe('junie', manifestWithArchive('HTTPS://example.com/arm.zip'), 'darwin', 'arm64')
+    ).toMatchObject({
+      manager: 'binary',
+      archive: 'HTTPS://example.com/arm.zip',
+      cmd: './bin/agent'
+    })
+    expect(() =>
+      resolveInstallRecipe('junie', manifestWithArchive('HTTP://example.com/arm.zip'), 'darwin', 'arm64')
+    ).toThrow()
   })
 })

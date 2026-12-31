@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { terminalResourceId, type TerminalCleanup, type TerminalLaunch } from '../../contracts'
 import { ManagedProcess } from '../ManagedProcess'
@@ -189,6 +189,34 @@ describe.runIf(process.platform === 'win32')('ManagedProcess Windows scopes', { 
   const env = Object.fromEntries(Object.entries(process.env).filter((p): p is [string, string] => p[1] !== undefined))
   const command = { file: process.execPath, args: ['-e', 'process.exit(31)'], cwd: root, env, shell: 'other' as const }
   const pipe = { ...command, kind: 'pipe' as const, stdin: '' }
+
+  it('does not send a redundant graceful stop after root exit but keeps force escalation', async () => {
+    vi.useFakeTimers()
+    const item = resource(pipe)
+    const managed = item.process as unknown as {
+      rootExited: boolean
+      empty: boolean
+      startPromise?: Promise<void>
+      socket?: { write: (data: string) => boolean }
+    }
+    const write = vi.fn(() => true)
+    managed.rootExited = true
+    managed.empty = false
+    managed.startPromise = Promise.resolve()
+    managed.socket = { write }
+    try {
+      const closing = item.process.close()
+      expect(write).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(write).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(write).toHaveBeenCalledExactlyOnceWith('K')
+      await vi.advanceTimersByTimeAsync(2_000)
+      await expect(closing).resolves.toBe('unconfirmed')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it.each(['pipe', 'pty'] as const)(
     'keeps exit and empty when stop races a short %s',

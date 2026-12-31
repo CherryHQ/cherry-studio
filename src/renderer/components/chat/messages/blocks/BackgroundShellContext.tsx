@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { createContext, type ReactNode, use, useCallback, useMemo, useState } from 'react'
+import { createContext, type ReactNode, use, useCallback, useMemo } from 'react'
 
 import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useProjectedToolParts } from '@renderer/hooks/agent/useAgentToolParts'
@@ -7,65 +7,43 @@ import { messagePartsAt, type MessagePartRows } from '@renderer/utils/message/me
 import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { useOptionalMessageListGenerating } from '../MessageListProvider'
 import { readCachedCherryCallMeta } from '../tools/model/cherryMetaCache'
-import { PlaceholderShimmerText } from './PlaceholderShimmerText'
+import { SubagentStatusContext } from './SubagentStatusContext'
 
 const empty = new Set<string>()
 export const BackgroundShellContext = createContext<ReadonlySet<string>>(empty)
-const VisibleShellContext = createContext<string | undefined>(undefined)
-const TrackShellContext = createContext<(id: string, visible: boolean) => void>(() => {})
 
-export function BackgroundActivityProvider({ children }: { children: ReactNode }) {
-  const linked = use(BackgroundShellContext)
-  const [visible, setVisible] = useState(empty)
-  const track = useCallback((id: string, shown: boolean) => {
-    setVisible((current) => {
-      if (current.has(id) === shown) return current
-      const next = new Set(current)
-      if (shown) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }, [])
-  const owner = Array.from(linked).find((id) => visible.has(id))
-  return (
-    <TrackShellContext value={track}>
-      <VisibleShellContext value={owner}>{children}</VisibleShellContext>
-    </TrackShellContext>
-  )
+export function getShellToolCallId(part: CherryMessagePart): string | undefined {
+  if (!isToolUIPart(part)) return undefined
+  const canonical = readCachedCherryCallMeta(part)?.canonicalTool
+  const isShell = canonical ? canonical.kind === 'shell' : part.type === 'tool-Bash'
+  return isShell ? part.toolCallId : undefined
 }
 
-function ActiveLabel({ children }: { children: ReactNode }) {
-  return useOptionalMessageListGenerating() ? children : <PlaceholderShimmerText>{children}</PlaceholderShimmerText>
-}
-
-export function BackgroundLabel({ id, children }: { id: string; children: ReactNode }) {
-  const track = use(TrackShellContext)
-  const active = use(VisibleShellContext) === id
-  const observe = useCallback(
-    (node: HTMLSpanElement | null) => {
-      if (!node) return
-      const observer =
-        typeof IntersectionObserver === 'undefined'
-          ? null
-          : new IntersectionObserver((entries) => {
-              const latest = entries.at(-1)
-              if (latest && node.isConnected) track(id, latest.isIntersecting)
-            })
-      if (observer) observer.observe(node)
-      else track(id, true)
-      return () => {
-        observer?.disconnect()
-        track(id, false)
-      }
+/**
+ * A shell tool call is background work while its task is in the runtime snapshot or while its
+ * projected transcript carries a task lifecycle event. Both stay out of foreground progress.
+ */
+export function useBackgroundShellChecker(): (toolCallId: string | undefined) => boolean {
+  const shells = use(BackgroundShellContext)
+  const lookupTaskStatus = use(SubagentStatusContext)
+  return useCallback(
+    (toolCallId) => {
+      if (!toolCallId) return false
+      return shells.has(toolCallId) || lookupTaskStatus(toolCallId) !== undefined
     },
-    [id, track]
+    [shells, lookupTaskStatus]
   )
-  return (
-    <span ref={observe} className="shrink-0 text-xs">
-      {active ? <ActiveLabel>{children}</ActiveLabel> : children}
-    </span>
+}
+
+export function useBackgroundShellPartMatcher(): (part: CherryMessagePart) => boolean {
+  const isBackground = useBackgroundShellChecker()
+  return useCallback(
+    (part) => {
+      const toolCallId = getShellToolCallId(part)
+      return !!toolCallId && isBackground(toolCallId)
+    },
+    [isBackground]
   )
 }
 
@@ -108,9 +86,5 @@ export function BackgroundShellProvider({
     }
     return ids
   }, [candidates, messageIds, projected, matches])
-  return (
-    <BackgroundShellContext value={linked}>
-      <BackgroundActivityProvider>{children}</BackgroundActivityProvider>
-    </BackgroundShellContext>
-  )
+  return <BackgroundShellContext value={linked}>{children}</BackgroundShellContext>
 }

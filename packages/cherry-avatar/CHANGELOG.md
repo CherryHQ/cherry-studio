@@ -1,5 +1,11 @@
 # @cherrystudio/cherry-avatar
 
+## 0.3.0
+
+### Minor Changes
+
+- [#29791](https://github.com/CherryHQ/cherry-studio/pull/29791) [`2e42848`](https://github.com/CherryHQ/cherry-studio/commit/2e42848b85bf4b9c11dceb1c621d66e4c0d41b1b) Thanks [@SiinXu](https://github.com/SiinXu)! - Add custom body colors: `tagCherryIpAvatar` and `parseCherryIpAvatarSpec` accept a `#rrggbb` color (tagged as `hex-rrggbb`), and `resolveCherryIpPalette` derives eye, prop and blush tints from it. New exports: `CherryIpColor`, `CherryIpCustomColor`, `isCherryIpCustomColor`, `normalizeCherryIpCustomColor`.
+
 ## 0.2.0
 
 ### Minor Changes

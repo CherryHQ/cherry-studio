@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { advertisedEndpointSchema } from '@cherrystudio/remote-protocol'
 import { loggerService } from '@logger'
+import type { RoutingAttempt } from '@main/ai/routing'
 import type { RecoverableModelTransportFailure } from '@main/ai/runtime/aiSdk'
 import type { InProcessUsageContext } from '@main/ai/types'
 import { createLatestReconciler, type LatestReconciler } from '@main/core/concurrency/latestReconciler'
@@ -19,7 +20,6 @@ import type { OutputFor } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import type { ApiGatewayConfig, ApiGatewayStopOutcome } from '@shared/types/apiGateway'
 import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/apiGateway'
-import { REDACTED } from '@shared/utils/redaction'
 
 import { isGatewayBindPermissionError, mapGatewayBindError } from './bindError'
 import { isValidToken } from './middleware/auth'
@@ -54,7 +54,7 @@ function presentedToken(headers: Headers): string | undefined {
 
 @Injectable('ApiGatewayService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn(['RemoteAccessService'])
+@DependsOn(['RemoteAccessService', 'VaultService'])
 export class ApiGatewayService extends BaseService implements Activatable {
   private apiGateway: ApiGateway | null = null
   private readonly lanMutex = new Mutex()
@@ -121,17 +121,15 @@ export class ApiGatewayService extends BaseService implements Activatable {
     // subscription and IPC handlers below are cleaned up, so nothing calls `request()` anyway.
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange('feature.api_gateway.enabled', (enabled) => {
-        this.desiredEnabled = enabled
+        this.desiredEnabled = enabled && application.getExisting('VaultService')?.canAccessSecrets !== false
         this.reconciler.request()
       })
     )
   }
 
   protected async onReady(): Promise<void> {
-    const config = this.getCurrentConfig()
-    // Never log the raw API key — redact before emitting.
-    logger.info('API gateway config:', { ...config, apiKey: config.apiKey ? REDACTED : null })
-    this.desiredEnabled = config.enabled
+    this.desiredEnabled =
+      application.getExisting('VaultService')?.canAccessSecrets !== false && this.getCurrentConfig().enabled
     this.reconciler.request()
     await this.reconciler.flush()
   }
@@ -493,6 +491,11 @@ export class ApiGatewayService extends BaseService implements Activatable {
   private async startInternalGateway(): Promise<ApiGateway> {
     const { ApiGateway } = await import('./server')
     const endpoint = { host: INTERNAL_GATEWAY_HOST, port: 0 }
+    /**
+     * @quirk internal-gateway-eacces-bind: ephemeral loopback listen can fail EACCES on Windows
+     * @why OS port exclusions can refuse an OS-assigned port while another ephemeral bind succeeds
+     * @revisit Node/OS ephemeral port allocation stops handing out excluded loopback ports
+     */
     const gateway = await retry(
       async () => {
         const candidate = new ApiGateway(endpoint, 'internal')
@@ -578,18 +581,19 @@ export class ApiGatewayService extends BaseService implements Activatable {
     return token ? this.scopedCredentials.get(token) : undefined
   }
 
-  getCurrentConfig(): ApiGatewayConfig {
+  getCurrentConfig(): Omit<ApiGatewayConfig, 'apiKey'> {
     const config = application.get('PreferenceService').getMultiple({
       enabled: 'feature.api_gateway.enabled',
       host: 'feature.api_gateway.host',
-      port: 'feature.api_gateway.port',
-      apiKey: 'feature.api_gateway.api_key'
+      port: 'feature.api_gateway.port'
     })
 
     return config
   }
 
   async ensureValidApiKey(): Promise<string> {
+    const vault = application.getExisting('VaultService')
+    vault?.assertWritable()
     const preferenceService = application.get('PreferenceService')
     let apiKey = preferenceService.get('feature.api_gateway.api_key')
     if (typeof apiKey !== 'string' || apiKey.trim() === '') {
@@ -606,6 +610,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
   }
 
   createAgentObjectTransports(input: {
+    agentContextId?: string
     cacheSessionId?: string
     sessionId: string
     replayRouteId?: string
@@ -617,6 +622,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     traceContext?: InProcessUsageContext['traceContext']
     onRetryEvent?: (event: RetryPartData) => void
     onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+    routingAttempt?: RoutingAttempt
   }) {
     const headers = new Headers()
     for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -629,11 +635,13 @@ export class ApiGatewayService extends BaseService implements Activatable {
       requestHeaders: headers,
       agentContext: {
         agentSessionId: sessionId,
+        agentContextId: input.agentContextId,
         cacheSessionId: input.cacheSessionId,
         replayRouteId: input.replayRouteId,
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
         onRetryEvent: input.onRetryEvent,
         onModelTransportFailure: input.onModelTransportFailure,
+        routingAttempt: input.routingAttempt,
         reasoningEffort: input.reasoningEffort ?? 'default',
         serviceTier: input.serviceTier,
         fastMode: input.fastMode === true,

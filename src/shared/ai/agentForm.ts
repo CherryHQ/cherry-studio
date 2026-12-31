@@ -1,3 +1,4 @@
+import { normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import {
   type AgentPromptOverrides,
@@ -48,8 +49,11 @@ export interface AgentFormState {
   // configuration.* derived fields we edit in the library UI.
   avatar: string
   permissionMode: string
+  bootstrapDisabled: boolean
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
+  /** Stored trigger percentage, or null to inherit the task/default percentage. */
+  autoCompactPct: number | null
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
   languageMode: AgentLanguageMode
   /** Draft label; only meaningful when `languageMode` is custom. */
@@ -120,7 +124,9 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     ),
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
+    bootstrapDisabled: cfg.bootstrap_disabled === true,
     envVarsText: envVarsToText(cfg.env_vars),
+    autoCompactPct: cfg.auto_compact_pct === undefined ? null : normalizeAutoCompactTriggerPct(cfg.auto_compact_pct),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
     promptOverrides: { ...cfg.prompt_overrides }
@@ -234,8 +240,20 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.permission_mode = normalizePermissionMode(next.permissionMode)
     cfgDirty = true
   }
+  if (baseline.bootstrapDisabled !== next.bootstrapDisabled) {
+    cfgPatch.bootstrap_disabled = next.bootstrapDisabled
+    cfgDirty = true
+  }
   if (baseline.envVarsText !== next.envVarsText) {
     cfgPatch.env_vars = envVarsFromText(next.envVarsText)
+    cfgDirty = true
+  }
+  if (baseline.autoCompactPct !== next.autoCompactPct) {
+    // null means inherit: an explicit undefined deletes the stored override in Main's
+    // configuration patch (same convention as configuration.language), so a cleared
+    // field and an explicit percentage persist as distinct states.
+    cfgPatch.auto_compact_pct =
+      next.autoCompactPct === null ? undefined : normalizeAutoCompactTriggerPct(next.autoCompactPct)
     cfgDirty = true
   }
   if (baseline.claudeCodeNativePromptEnabled !== next.claudeCodeNativePromptEnabled) {

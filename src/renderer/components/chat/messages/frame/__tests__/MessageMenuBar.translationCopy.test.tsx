@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -34,14 +35,14 @@ beforeAll(async () => {
 })
 afterEach(cleanup)
 
-function renderReply({ translating = false, processing = false } = {}) {
+function renderReply({ translating = false, processing = false, paused = false } = {}) {
   const message: MessageListItem = {
     id: 'assistant-1',
     role: 'assistant',
     topicId: 'topic-1',
     parentId: null,
     createdAt: '2026-01-01T00:00:00.000Z',
-    status: processing ? 'pending' : 'success'
+    status: processing ? 'pending' : paused ? 'paused' : 'success'
   }
   const original = 'The original reply is complete.'
   const parts: CherryMessagePart[] = [
@@ -51,6 +52,7 @@ function renderReply({ translating = false, processing = false } = {}) {
       : [])
   ]
   const copyText = vi.fn().mockResolvedValue(undefined)
+  const regenerateMessage = vi.fn().mockResolvedValue(undefined)
   const value: MessageListProviderValue = {
     state: {
       topic: { id: 'topic-1', name: 'Translation', messages: [] } as unknown as Topic,
@@ -69,7 +71,7 @@ function renderReply({ translating = false, processing = false } = {}) {
       isMessageTranslating: () => translating,
       translationLanguages: []
     },
-    actions: { copyText, regenerateMessage: vi.fn() },
+    actions: { copyText, regenerateMessage },
     meta: { selectionLayer: false }
   }
   render(
@@ -94,8 +96,26 @@ function renderReply({ translating = false, processing = false } = {}) {
       </div>
     </I18nextProvider>
   )
-  return { copyText, original }
+  return { copyText, original, regenerateMessage }
 }
+
+it('disables only Regenerate during a paused reply retry and allows another attempt after failure', async () => {
+  const user = userEvent.setup()
+  const { regenerateMessage } = renderReply({ paused: true })
+  const pending = Promise.withResolvers<void>()
+  regenerateMessage.mockReturnValueOnce(pending.promise)
+  const retry = screen.getByRole('button', { name: 'Regenerate' })
+
+  await user.dblClick(retry)
+  expect(regenerateMessage).toHaveBeenCalledExactlyOnceWith('assistant-1')
+  expect(retry).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled()
+
+  await act(async () => pending.reject(new Error('offline')))
+  expect(retry).toBeEnabled()
+  await user.click(retry)
+  expect(regenerateMessage).toHaveBeenCalledTimes(2)
+})
 
 describe('Copy during inline translation', () => {
   it('keeps the completed original copyable while translation streams, retaining the regenerate restriction', async () => {

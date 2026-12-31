@@ -1,21 +1,22 @@
 import { lazy, type ReactElement, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { SelectorContentProps, SelectorMountStrategy } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import {
   ResourceCreateWizard,
   type ResourceCreateWizardValues
 } from '@renderer/components/resourceCatalog/dialogs/create'
-import type { SelectorShellMountStrategy, SelectorShellProps } from '@renderer/components/SelectorShell'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { usePins } from '@renderer/hooks/usePins'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail, ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { getAgentAvatarFromConfiguration, getAgentDescriptionForDisplay } from '@renderer/utils/agent'
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
-import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
+import { AGENTS_MAX_LIMIT, AgentTypeSchema } from '@shared/data/api/schemas/agents'
 
 import { ResourceSelectorShell, type ResourceSelectorShellItem } from './ResourceSelectorShell'
 
@@ -35,10 +36,10 @@ type SharedProps = {
   onOpenChange?: (open: boolean) => void
   onDialogCloseAutoFocus?: () => void
   autoSelectOnCreate?: boolean
-  side?: SelectorShellProps['side']
-  align?: SelectorShellProps['align']
-  sideOffset?: SelectorShellProps['sideOffset']
-  mountStrategy?: SelectorShellMountStrategy
+  side?: SelectorContentProps['side']
+  align?: SelectorContentProps['align']
+  sideOffset?: SelectorContentProps['sideOffset']
+  mountStrategy?: SelectorMountStrategy
 }
 
 export type AgentSelectorSingleIdProps = SharedProps & {
@@ -69,6 +70,7 @@ export function AgentSelector(props: AgentSelectorProps) {
     mountStrategy
   } = props
   const { t } = useTranslation()
+  const minimalMode = useIsMinimalHome()
   const [internalOpen, setInternalOpen] = useState(false)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [editDialogTarget, setEditDialogTarget] = useState<ResourceEditDialogTarget | null>(null)
@@ -103,6 +105,7 @@ export function AgentSelector(props: AgentSelectorProps) {
   const items: AgentSelectorItem[] = useMemo(
     () => [
       ...(data?.items ?? [])
+        .filter((agent) => !minimalMode || AgentTypeSchema.safeParse(agent.type).success)
         .filter((agent) => agent.type !== 'local' || agent.localRuntime?.enabled)
         .map((agent) => ({
           id: agent.id,
@@ -114,7 +117,7 @@ export function AgentSelector(props: AgentSelectorProps) {
         })),
       ...(additionalItems ?? [])
     ],
-    [additionalItems, data, t]
+    [additionalItems, data, minimalMode, t]
   )
 
   const handleTogglePin = useCallback(

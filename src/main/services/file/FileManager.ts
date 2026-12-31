@@ -133,7 +133,7 @@ import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { logFailure } from '@main/core/logger/logFailure'
 import { getPathStatus, stat as fsStat } from '@main/utils/file'
-import type { ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
+import type { CleanupPolicy, ContentHash, DanglingState, FileEntry, FileEntryId } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { CreateInternalEntryInput } from '@shared/ipc/schemas/file'
@@ -191,10 +191,9 @@ import {
   runDbSweep,
   runFileSweep
 } from './internal/orphanSweep'
-import { showInFolder as internalShellShowInFolder } from './internal/system/shell'
 import { withTempCopy as internalWithTempCopy } from './internal/system/tempCopy'
 import { runPathMutationExclusive } from './pathMutationLock'
-import { copyFileToClipboard, type DefaultOpenContext, safeOpen } from './system'
+import { copyFileToClipboard, type DefaultOpenContext, safeOpen, showInFolder } from './system'
 import { createContentHashBackfillJobHandler } from './tasks/contentHashBackfillJobHandler'
 import { ensureContentMetadataGeneration } from './tasks/contentMetadataGeneration'
 import { readEditSnapshot as readEditingSnapshot } from './utils/editSnapshot'
@@ -264,7 +263,16 @@ function sweepConsumedItsWindow(report: FileSweepReport): boolean {
 
 // Main consumes the schema-derived transport type so validation and the
 // implementation cannot drift into accepting renderer-supplied metadata.
-export type CreateInternalEntryParams = CreateInternalEntryInput
+// Streams are Main-only and never cross IPC.
+export type CreateInternalEntryStreamParams = {
+  source: 'stream'
+  stream: Readable
+  name: string
+  ext: string | null
+  cleanupPolicy: CleanupPolicy
+  signal?: AbortSignal
+}
+export type CreateInternalEntryParams = CreateInternalEntryInput | CreateInternalEntryStreamParams
 export type EnsureExternalEntryParams = EnsureExternalEntryIpcParams
 
 // ─── Version types ───
@@ -444,11 +452,11 @@ export interface IFileManager {
   /**
    * Create a new Cherry-owned (internal) FileEntry.
    *
-   * `params` is a `source`-discriminated union (`'path' | 'url' | 'base64' | 'bytes'`)
-   * that type-gates which of `name`/`ext` each content source may supply —
-   * fields derivable from the source are **absent** from the branch; only
-   * non-derivable fields (e.g. `name` for base64 / bytes, `ext` for bytes) are
-   * exposed. See `@shared/types/file/ipc.ts` for the full matrix.
+   * `params` is a `source`-discriminated union (`'path' | 'url' | 'base64' | 'bytes'`,
+   * plus Main-only `'stream'`) that type-gates which of `name`/`ext` each content source
+   * may supply — fields derivable from the source are **absent** from the branch; only
+   * non-derivable fields (e.g. `name` for base64 / bytes / stream, `ext` for bytes / stream)
+   * are exposed. See `@shared/types/file/ipc.ts` for the IPC matrix.
    *
    * FileManager resolves the derived fields, writes bytes to
    * `{userData}/Data/Files/{newUuid}.{ext}`, and inserts a fresh DB row. No
@@ -1300,7 +1308,7 @@ export class FileManager extends BaseService implements IFileManager {
 
   async showInFolder(id: FileEntryId): Promise<void> {
     const entry = this.deps.fileEntryService.getById(id)
-    return internalShellShowInFolder(resolvePhysicalPath(entry))
+    return showInFolder(resolvePhysicalPath(entry))
   }
 
   async copyToClipboard(id: FileEntryId): Promise<void> {

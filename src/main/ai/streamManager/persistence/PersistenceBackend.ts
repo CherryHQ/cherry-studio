@@ -33,7 +33,9 @@ function isToolPart(part: CherryMessagePart): boolean {
  * Returns the same array reference when nothing was removed.
  */
 export function stripTransientStatusParts(parts: CherryMessagePart[]): CherryMessagePart[] {
-  const filtered = parts.filter((part) => part.type !== 'data-retry')
+  const filtered = parts.filter(
+    (part) => part.type !== 'data-retry' && part.type !== 'data-prompt-progress' && part.type !== 'data-runtime-status'
+  )
   return filtered.length === parts.length ? parts : filtered
 }
 
@@ -124,8 +126,12 @@ export function dropEmptyContentParts(parts: CherryMessagePart[]): CherryMessage
       (hasAnthropicThinkingCredential(part.providerMetadata) ||
         (Array.isArray(reasoningDetails) && reasoningDetails.length > 0) ||
         Object.values(part.providerMetadata ?? {}).some(
-          ({ reasoningEncryptedContent }) =>
-            typeof reasoningEncryptedContent === 'string' && reasoningEncryptedContent.length > 0
+          (entry) =>
+            entry != null &&
+            typeof entry === 'object' &&
+            ((typeof entry.reasoningEncryptedContent === 'string' && entry.reasoningEncryptedContent.length > 0) ||
+              (typeof entry.itemId === 'string' && entry.itemId.length > 0) ||
+              (entry.rawReasoningContent === true && part.text.length > 0))
         ))
     ) {
       return true

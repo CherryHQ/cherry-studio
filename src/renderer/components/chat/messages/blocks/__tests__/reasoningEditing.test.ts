@@ -121,4 +121,70 @@ describe('hasSignedReasoningMetadata', () => {
   it('ignores parts that are not reasoning', () => {
     expect(hasSignedReasoningMetadata(textPart('answer'))).toBe(false)
   })
+
+  it('treats unsigned DeepSeek Responses and empty-signature Anthropic reasoning as unsigned', () => {
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('ds thought', { providerMetadata: { openai: { itemId: 'rs_1', rawReasoningContent: true } } })
+      )
+    ).toBe(false)
+    expect(
+      hasSignedReasoningMetadata(reasoningPart('ds anthropic', { providerMetadata: { anthropic: { signature: '' } } }))
+    ).toBe(false)
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('encrypted thought', {
+          providerMetadata: { openai: { itemId: 'rs_1', rawReasoningContent: true, reasoningEncryptedContent: 'enc' } }
+        })
+      )
+    ).toBe(true)
+    expect(
+      hasSignedReasoningMetadata(
+        reasoningPart('redacted', { providerMetadata: { anthropic: { signature: '', redactedData: 'blob' } } })
+      )
+    ).toBe(true)
+  })
+
+  it('edits unsigned DeepSeek Responses and Anthropic reasoning in place without downgrading to think text', () => {
+    const responsesEdited = replaceReasoningPartText(
+      [
+        reasoningPart('old', {
+          providerMetadata: {
+            openai: { itemId: 'rs_1', rawReasoningContent: true },
+            cherry: { thinkingMs: 1200 }
+          }
+        })
+      ],
+      0,
+      'edited responses thought'
+    )
+    expect(responsesEdited[0]).toEqual({
+      type: 'reasoning',
+      text: 'edited responses thought',
+      state: 'done',
+      providerMetadata: { cherry: { thinkingMs: 1200 } }
+    })
+
+    const anthropicEdited = replaceReasoningPartText(
+      [
+        reasoningPart('old', {
+          providerMetadata: {
+            anthropic: { signature: '' },
+            cherry: { thinkingMs: 900 }
+          }
+        })
+      ],
+      0,
+      'edited anthropic thought'
+    )
+    expect(anthropicEdited[0]).toEqual({
+      type: 'reasoning',
+      text: 'edited anthropic thought',
+      state: 'done',
+      providerMetadata: {
+        cherry: { thinkingMs: 900 },
+        anthropic: { signature: '' }
+      }
+    })
+  })
 })

@@ -116,13 +116,13 @@ const ErrorDetailItem = ({ className, ...props }: React.HTMLAttributes<HTMLDivEl
 )
 
 const ErrorDetailLabel = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('font-semibold text-[14px] text-foreground', className)} {...props} />
+  <div className={cn('text-[14px] font-semibold text-foreground', className)} {...props} />
 )
 
 const ErrorDetailValue = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'rounded-[4px] border border-border bg-background-subtle p-2 font-[var(--code-font-family)] text-[12px] text-foreground [word-break:break-word]',
+      'rounded-[4px] border border-border bg-background-subtle p-2 text-[12px] font-[var(--code-font-family)] [word-break:break-word] text-foreground',
       className
     )}
     {...props}
@@ -132,7 +132,7 @@ const ErrorDetailValue = ({ className, ...props }: React.HTMLAttributes<HTMLDivE
 const StackTrace = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'rounded-[6px] border border-error-border bg-background-subtle p-3 [&_pre]:m-0 [&_pre]:whitespace-pre-wrap [&_pre]:font-[var(--code-font-family)] [&_pre]:text-[12px] [&_pre]:text-error [&_pre]:leading-[1.4] [&_pre]:[word-break:break-word]',
+      'rounded-[6px] border border-error-border bg-background-subtle p-3 [&_pre]:m-0 [&_pre]:text-[12px] [&_pre]:leading-[1.4] [&_pre]:font-[var(--code-font-family)] [&_pre]:[word-break:break-word] [&_pre]:whitespace-pre-wrap [&_pre]:text-error',
       className
     )}
     {...props}
@@ -141,7 +141,7 @@ const StackTrace = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement
 
 const TruncatedBadge = ({ className, style, ...props }: React.HTMLAttributes<HTMLSpanElement>) => (
   <span
-    className={cn('ml-2 rounded-[4px] px-1.5 py-0.5 font-normal text-[10px] text-warning', className)}
+    className={cn('ml-2 rounded-[4px] px-1.5 py-0.5 text-[10px] font-normal text-warning', className)}
     style={{
       background: 'var(--warning-subtle)',
       ...style
@@ -151,6 +151,9 @@ const TruncatedBadge = ({ className, style, ...props }: React.HTMLAttributes<HTM
 )
 
 // --- Sub-Components ---
+
+const isHttpStatusCode = (statusCode: unknown): statusCode is number =>
+  typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
 
 const BuiltinError = memo(({ error }: { error: SerializedError }) => {
   const { t, i18n } = useTranslation()
@@ -176,15 +179,12 @@ const BuiltinError = memo(({ error }: { error: SerializedError }) => {
           <ErrorDetailValue className="selectable">{error.message}</ErrorDetailValue>
         </ErrorDetailItem>
       )}
-      {typeof error.statusCode === 'number' &&
-        Number.isInteger(error.statusCode) &&
-        error.statusCode >= 100 &&
-        error.statusCode <= 599 && (
-          <ErrorDetailItem>
-            <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
-            <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
-          </ErrorDetailItem>
-        )}
+      {isHttpStatusCode(error.statusCode) && (
+        <ErrorDetailItem>
+          <ErrorDetailLabel>{t('error.statusCode')}:</ErrorDetailLabel>
+          <ErrorDetailValue className="selectable">{error.statusCode}</ErrorDetailValue>
+        </ErrorDetailItem>
+      )}
       {hasDetail && (
         <ErrorDetailItem>
           <ErrorDetailLabel>{t('common.detail')}:</ErrorDetailLabel>
@@ -519,6 +519,11 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
       errorText = safeToString(error)
     }
 
+    // API call errors already include the status in formatAiSdkError.
+    if (isHttpStatusCode(error.statusCode) && !isSerializedAiSdkApiCallError(error)) {
+      errorText += `\n${t('error.statusCode')}: ${error.statusCode}`
+    }
+
     void navigator.clipboard.writeText(errorText)
     toast.success(t('message.copied'))
   }, [error, t])
@@ -580,7 +585,7 @@ const ErrorDetailContent: React.FC<ErrorDetailContentInternalProps> = ({
               onCloseBlockedChange={onDoctorCloseBlockedChange}
             />
           ) : (
-            <p className="text-muted-foreground text-sm">{t('error.diagnostics.context_unavailable')}</p>
+            <p className="text-sm text-muted-foreground">{t('error.diagnostics.context_unavailable')}</p>
           )}
           <ErrorBasicInformation
             viewDetailsButtonRef={viewDetailsButtonRef}

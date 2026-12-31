@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 
@@ -12,8 +13,9 @@ import {
   SessionAutomationsList
 } from '../AgentRightPane/SessionAutomationsSection'
 import { TaskConversationStatus } from '../ScheduledTaskConversation'
-import { formatRunWhen } from '../ScheduledTaskRuns'
 import { RecentRunsView } from '../ScheduledTaskViews'
+
+const runWhen = (iso: string) => createScheduledTaskFormat(i18next.t, i18next.resolvedLanguage).runWhen(iso)
 
 const NOW = new Date('2026-12-16T10:00:00Z').getTime()
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -50,7 +52,8 @@ describe('scheduled task conversation', () => {
     run: { taskId: 'running-task', startedAt: minutesAgo(5) }
   }
   const queued = { task: task('queued-task', 'active', 'conv'), run: { taskId: 'queued-task', startedAt: null } }
-  // A spinning icon signals execution even when the label says the task is queued (#28682).
+  // A static active-dot icon signals execution only once started, never for queued tasks (#28682), without an infinite spinner.
+  const runningIcon = 'svg.lucide-circle-dot'
   const spinner = 'svg[class*="animate-spin"]'
 
   it('relabels the next run from tomorrow to today once midnight passes', () => {
@@ -96,6 +99,7 @@ describe('scheduled task conversation', () => {
     const status = screen.getByTestId('scheduled-task-conversation-status')
     expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
     expect(status).not.toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
+    expect(status.querySelector(runningIcon)).toBeNull()
     expect(status.querySelector(spinner)).toBeNull()
     expect(within(status).getByRole('img', { name: i18next.t('message.tools.status.done') })).toBeVisible()
   })
@@ -113,7 +117,8 @@ describe('scheduled task conversation', () => {
     const { rerender } = render(<TaskConversationStatus bindings={[queued, running]} />)
     const status = screen.getByTestId('scheduled-task-conversation-status')
     expect(status).toHaveTextContent(i18next.t('agent.tasks.runSummary.running'))
-    expect(status.querySelector(spinner)).toBeInTheDocument()
+    expect(status.querySelector(runningIcon)).toBeInTheDocument()
+    expect(status.querySelector(spinner)).toBeNull()
     rerender(<TaskConversationStatus bindings={[{ task: task('idle', 'active', 'conv') }, queued]} />)
     expect(status).toHaveTextContent(i18next.t('scheduledTasks.conversation.queued'))
   })
@@ -156,12 +161,14 @@ describe('scheduled task conversation', () => {
     )
   })
 
-  it('shows a spinner in the expanded list only once execution starts', () => {
+  it('shows a static running indicator in the expanded list only once execution starts', () => {
     const { container, rerender } = render(<SessionAutomationsList scheduledTasks={[queued]} />)
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
+    expect(container.querySelector(runningIcon)).toBeNull()
     expect(container.querySelector(spinner)).toBeNull()
     rerender(<SessionAutomationsList scheduledTasks={[running]} />)
-    expect(container.querySelector(spinner)).toBeInTheDocument()
+    expect(container.querySelector(runningIcon)).toBeInTheDocument()
+    expect(container.querySelector(spinner)).toBeNull()
     expect(
       screen.getByText(
         `${i18next.t('agent.tasks.runSummary.running')} ${i18next.t('scheduledTasks.run.elapsed', { minutes: 5 })}`
@@ -192,9 +199,7 @@ describe('scheduled task conversation', () => {
     expect(screen.getByText(i18next.t('scheduledTasks.missedTime'))).toBeVisible()
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.ended'))).toBeVisible()
     expect(
-      screen.getByText(
-        `${i18next.t('scheduledTasks.detail.nextRun')} ${formatRunWhen('2026-12-17T09:00:00Z', i18next.t)}`
-      )
+      screen.getByText(`${i18next.t('scheduledTasks.detail.nextRun')} ${runWhen('2026-12-17T09:00:00Z')}`)
     ).toBeVisible()
 
     const manageButtons = screen.getAllByRole('button', { name: i18next.t('scheduledTasks.conversation.manage') })
@@ -230,7 +235,7 @@ describe('scheduled task conversation', () => {
       [{ task: task('daily', 'paused', 'conv'), run }, i18next.t('agent.tasks.runSummary.running')],
       [{ task: task('daily', 'missed', 'conv') }, i18next.t('agent.tasks.status.paused')],
       [{ task: task('daily', 'completed', 'conv') }, i18next.t('scheduledTasks.conversation.ended')],
-      [{ task: task('daily', 'active', 'conv') }, formatRunWhen('2026-12-17T09:00:00Z', i18next.t)]
+      [{ task: task('daily', 'active', 'conv') }, runWhen('2026-12-17T09:00:00Z')]
     ] as const
     for (const [binding, text] of cases) {
       const { unmount } = render(<TaskConversationStatus bindings={[binding]} />)
@@ -243,11 +248,8 @@ describe('scheduled task conversation', () => {
   it('ends the row of several tasks with a run in progress, then the soonest run, then a pause, then the end', () => {
     const soon = { ...task('soon', 'active', 'conv'), nextRun: '2026-12-16T12:00:00Z' }
     const cases = [
-      [[task('later', 'active', 'conv'), soon], formatRunWhen('2026-12-16T12:00:00Z', i18next.t)],
-      [
-        [task('paused', 'paused', 'conv'), task('later', 'active', 'conv')],
-        formatRunWhen('2026-12-17T09:00:00Z', i18next.t)
-      ],
+      [[task('later', 'active', 'conv'), soon], runWhen('2026-12-16T12:00:00Z')],
+      [[task('paused', 'paused', 'conv'), task('later', 'active', 'conv')], runWhen('2026-12-17T09:00:00Z')],
       [[task('ended', 'completed', 'conv'), task('paused', 'paused', 'conv')], i18next.t('agent.tasks.status.paused')],
       [[soon, task('busy', 'paused', 'conv')], i18next.t('agent.tasks.runSummary.running'), 'busy']
     ] as const

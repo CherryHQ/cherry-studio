@@ -1,6 +1,8 @@
 import { createContext, type ReactNode, use, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { cn } from '@cherrystudio/ui/lib/utils'
+
 interface FilePreviewToolbarPortalContextValue {
   setTarget: (target: HTMLDivElement | null) => void
   target: HTMLDivElement | null
@@ -15,14 +17,14 @@ export function FilePreviewToolbarPortalProvider({ children }: { children: React
   return <FilePreviewToolbarPortalContext value={value}>{children}</FilePreviewToolbarPortalContext>
 }
 
-export function FilePreviewToolbarPortalHost() {
+export function FilePreviewToolbarPortalHost({ className }: { className?: string }) {
   const context = use(FilePreviewToolbarPortalContext)
 
   return (
     <div
       ref={context?.setTarget}
       data-testid="file-preview-toolbar-host"
-      className="ml-3 flex max-w-[70%] min-w-0 items-center justify-end overflow-x-auto"
+      className={cn('ml-3 flex max-w-[70%] min-w-0 items-center justify-end-safe overflow-x-auto', className)}
     />
   )
 }

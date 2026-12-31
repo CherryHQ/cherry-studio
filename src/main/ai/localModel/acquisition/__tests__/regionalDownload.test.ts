@@ -5,7 +5,9 @@ import path from 'node:path'
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BundleFile, ModelBundle } from '../../catalog/types'
+import type { BundleFile } from '@cherrystudio/provider-registry'
+
+import type { ModelBundle } from '../../installation/modelBundles'
 import { downloadBundleFiles } from '../bundleDownload'
 import { DOWNLOAD_IDLE_TIMEOUT_MS } from '../downloadEngine'
 import { modelSourceOrder } from '../modelSource'
@@ -23,10 +25,10 @@ const FILE: BundleFile = {
 }
 const BUNDLE: ModelBundle = {
   id: 'qwen3-tts-0.6b-customvoice-8bit',
-  capability: 'tts',
+  task: 'tts',
+  runtime: { engine: 'mlx', architecture: 'qwen3-tts' },
   installDirKey: 'feature.tts.qwen3',
-  files: [FILE],
-  requires: ['mlx-node']
+  files: [FILE]
 }
 let installDir: string
 

@@ -13,6 +13,12 @@
  * explicit `type: 'object'` schema with a `properties` map (issue #21957,
  * #25073), preserving `$defs`/`definitions` and `additionalProperties` semantics.
  *
+ * OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages additionally
+ * strip disallowed top-level root keywords (`oneOf`, `anyOf`, `allOf`, `enum`,
+ * `const`, `not`), hoisting branch properties and merged `required` constraints
+ * while keeping constraint summaries in `description` (issue #31195). Nested
+ * schemas, local MCP validators, and native Gemini `anyOf` handling stay intact.
+ *
  * Native Gemini replaces non-string `enum`/`const` with their bare type and
  * expands type arrays because its Schema proto requires concrete types.
  * Incompatible enums keep type-compatible choices, split by primitive type,
@@ -58,15 +64,18 @@ import { application } from '@application'
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
 import {
+  hasMalformedSchemaResourceId,
   hasSchemaResourceId,
   normalizeRootObjectSchema,
   resolveLocalPointer,
   resolveRefTarget,
-  stripIncompatibleSchemaPatterns
+  stripIncompatibleSchemaPatterns,
+  stripTopLevelObjectKeywords
 } from '@main/ai/utils/toolSchema'
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
+import { isPlainRecord } from '@shared/utils/type'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -572,7 +581,79 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     }
     return false
   }
-  return visit(root) === true
+  const SINGLE_SCHEMA_KEYS = [
+    'items',
+    'additionalItems',
+    'additionalProperties',
+    'contains',
+    'propertyNames',
+    'not',
+    'if',
+    'then',
+    'else',
+    'unevaluatedItems',
+    'unevaluatedProperties',
+    'contentSchema'
+  ] as const
+  const SCHEMA_ARRAY_KEYS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'] as const
+  const SCHEMA_MAP_KEYS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'] as const
+
+  const hasMalformedScopedRef = (start: unknown): boolean => {
+    const seenClean = new WeakSet<object>()
+    const seenMalformed = new WeakSet<object>()
+    const stack: Array<{ node: unknown; malformedScope: boolean }> = [{ node: start, malformedScope: false }]
+
+    while (stack.length > 0) {
+      const { node, malformedScope } = stack.pop()!
+      if (typeof node !== 'object' || node === null) continue
+      const record = node as Record<string, unknown>
+      const nextMalformed = malformedScope || (node !== root && hasMalformedSchemaResourceId(record))
+      // Track clean and malformed scope visits separately so a clean visit cannot hide a scoped $ref.
+      const seen = nextMalformed ? seenMalformed : seenClean
+      if (seen.has(node)) continue
+      seen.add(node)
+      if (nextMalformed && typeof record.$ref === 'string') return true
+
+      for (const key of SINGLE_SCHEMA_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        } else if (typeof value === 'object' && value !== null) {
+          stack.push({ node: value, malformedScope: nextMalformed })
+        }
+      }
+      for (const key of SCHEMA_ARRAY_KEYS) {
+        const value = record[key]
+        if (Array.isArray(value)) {
+          for (const item of value) {
+            stack.push({ node: item, malformedScope: nextMalformed })
+          }
+        }
+      }
+      for (const key of SCHEMA_MAP_KEYS) {
+        const value = record[key]
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+          for (const child of Object.values(value)) {
+            stack.push({ node: child, malformedScope: nextMalformed })
+          }
+        }
+      }
+      const dependencies = record.dependencies
+      if (typeof dependencies === 'object' && dependencies !== null && !Array.isArray(dependencies)) {
+        for (const value of Object.values(dependencies)) {
+          if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+            stack.push({ node: value, malformedScope: nextMalformed })
+          }
+        }
+      }
+    }
+    return false
+  }
+  const result = visit(root)
+  // Valid scoped/external refs keep the SDK recursive fallback, but malformed ids scoping a $ref must still be omitted.
+  return result === true || (result === 'recursive' && hasMalformedScopedRef(root))
 }
 
 function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {
@@ -775,10 +856,15 @@ function normalizeToolSchemas(
   const isCherryInChatEndpoint =
     scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS && scope.sdkConfig.providerId === 'cherryin-chat'
   const isResponsesEndpoint = scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES
+  const stripTopLevelKeywords =
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ||
+    scope.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ||
+    scope.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
 
   let changed = false
   const droppedTools: string[] = []
   const describedTools: string[] = []
+  const unrepresentableRootTools: string[] = []
   const transformedTools: NonNullable<LanguageModelV3CallOptions['tools']> = []
   for (const tool of tools) {
     if (tool.type !== 'function') {
@@ -795,7 +881,13 @@ function normalizeToolSchemas(
       droppedReferenceTools.push(tool.name)
       continue
     }
-    let inputSchema: JSONSchema7Definition = normalizeRootObjectSchema(source)
+    let inputSchema: JSONSchema7Definition = stripTopLevelKeywords
+      ? stripTopLevelObjectKeywords(source, {
+          onUnrepresentable: () => {
+            unrepresentableRootTools.push(tool.name)
+          }
+        })
+      : normalizeRootObjectSchema(source)
     if (isGeminiEndpoint && hasIncompatibleGeminiArray(inputSchema)) {
       changed = true
       droppedTools.push(tool.name)
@@ -837,6 +929,11 @@ function normalizeToolSchemas(
       if (described) describedTools.push(tool.name)
     }
     if (isChatGeminiModel) inputSchema = stripKeywords(inputSchema, CHAT_GEMINI_UNSUPPORTED)
+    /**
+     * @quirk responses-tool-strict-false: Explicitly inject strict: false for openai-responses function tools whose strict flag is undefined
+     * @why OpenAI Responses and Azure OpenAI default omitted strict to true, forcing all optional built-in/MCP tool properties to become required
+     * @revisit Re-evaluate only if OpenAI/Azure Responses APIs change default strict mode to false
+     */
     const optOutOfStrict = isResponsesEndpoint && tool.strict === undefined
     if (inputSchema === tool.inputSchema && !optOutOfStrict) transformedTools.push(tool)
     else {
@@ -861,6 +958,12 @@ function normalizeToolSchemas(
       toolNames: describedTools
     })
   }
+  if (unrepresentableRootTools.length > 0) {
+    logger.warn('Collapsed unrepresentable top-level tool schema constraints to empty object schema', {
+      providerId: scope.sdkConfig.providerId,
+      toolNames: unrepresentableRootTools
+    })
+  }
 
   const toolChoice = params.toolChoice
   const resetToolChoice =
@@ -874,6 +977,15 @@ function normalizeToolSchemas(
         ...(resetToolChoice ? { toolChoice: { type: 'auto' as const } } : {})
       }
     : params
+}
+
+function skippedToolLabel(scope: RequestScope, name: string): string {
+  const cherry = scope.registry.getByName(name)?.tool.metadata?.cherry
+  const tool = isPlainRecord(cherry) ? cherry.tool : undefined
+  if (!isPlainRecord(tool) || tool.type !== 'mcp' || typeof tool.name !== 'string' || !tool.name.trim()) {
+    return name
+  }
+  return typeof tool.serverName === 'string' && tool.serverName.trim() ? `${tool.serverName} / ${tool.name}` : tool.name
 }
 
 function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageModelMiddleware {
@@ -891,7 +1003,9 @@ function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageM
               category: 'system',
               kind: 'tool-schema-warning',
               title: t('ai.tool_schema.skipped_title'),
-              message: t('ai.tool_schema.skipped_message', { tools: droppedReferenceTools.join(', ') }),
+              message: t('ai.tool_schema.skipped_message', {
+                tools: droppedReferenceTools.map((name) => skippedToolLabel(scope, name)).join(', ')
+              }),
               createdAt: Date.now()
             },
             { source: 'assistant' }

@@ -10,7 +10,7 @@ vi.mock('@logger', () => ({
 
 const mockNetFetch = vi.fn()
 vi.mock('electron', () => ({
-  app: { getPath: () => '/mock/userData' },
+  app: { getPath: () => '/mock/userData', getLocale: () => 'en-US' },
   net: { fetch: (...args: unknown[]) => mockNetFetch(...args) }
 }))
 
@@ -23,6 +23,7 @@ vi.mock('ws', () => {
 import WebSocket from 'ws'
 
 import { createQqAdapter } from '../qq/QqAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 function mockBinaryResponse(buf: Buffer, contentType = 'image/png'): Response {
   return new Response(new Uint8Array(buf), { status: 200, headers: { 'content-type': contentType } })
@@ -96,6 +97,34 @@ describe('QqAdapter connection lifecycle', () => {
     vi.restoreAllMocks()
   })
 
+  it('replaces a stalled handshake even when the gateway sent HELLO', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const stalled = new FakeWebSocket()
+    vi.mocked(WebSocket)
+      .mockImplementationOnce(function () {
+        return stalled as unknown as WebSocket
+      })
+      .mockImplementation(function () {
+        return new FakeWebSocket() as unknown as WebSocket
+      })
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    stalled.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(stalled.close).toHaveBeenCalledOnce()
+    expect(WebSocket).toHaveBeenCalledTimes(2)
+    expect(adapter.connected).toBe(false)
+  })
+
+  it('stops when the app credentials are rejected during token exchange', async () => {
+    vi.useFakeTimers()
+    mockNetFetch.mockResolvedValue(new Response(null, { status: 401 }))
+    await connectWithRuntime(createAdapter())
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mockNetFetch).toHaveBeenCalledOnce()
+  })
+
   it('aborts a stalled startup request when disconnected', async () => {
     let startupSignal: AbortSignal | undefined
     let rejectStartup!: (error: Error) => void
@@ -129,7 +158,7 @@ describe('QqAdapter connection lifecycle', () => {
     })
 
     const adapter = createAdapter()
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     expect(sockets).toHaveLength(1)
     const ws1 = sockets[0]
 
@@ -176,7 +205,7 @@ describe('QqAdapter connection lifecycle', () => {
     })
 
     const adapter = createAdapter()
-    await adapter.connect()
+    await connectWithRuntime(adapter)
     const ws1 = sockets[0]
 
     ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
@@ -212,6 +241,82 @@ describe('QqAdapter connection lifecycle', () => {
 
     await adapter.disconnect()
   })
+
+  it.each([
+    { rejection: 'INVALID_SESSION', outcome: 'rejected' },
+    { rejection: 'INVALID_SESSION', outcome: 'silent' },
+    { rejection: 'INVALID_SESSION', outcome: 'ready' },
+    { rejection: 4006, outcome: 'ready' },
+    { rejection: 4007, outcome: 'silent' }
+  ])(
+    'identifies once after RESUME fails with $rejection when the new socket is $outcome',
+    async ({ rejection, outcome }) => {
+      vi.useFakeTimers()
+      mockGatewayStartupFetch()
+      const sockets: FakeWebSocket[] = []
+      vi.mocked(WebSocket).mockImplementation(function () {
+        const ws = new FakeWebSocket()
+        sockets.push(ws)
+        return ws as unknown as WebSocket
+      })
+      const hello = Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } }))
+      const invalid = Buffer.from(JSON.stringify({ op: 9 }))
+      const ready = (session: string) =>
+        Buffer.from(
+          JSON.stringify({
+            op: 0,
+            s: 1,
+            t: 'READY',
+            d: { session_id: session, user: { id: '1', username: 'bot' } }
+          })
+        )
+      const adapter = createAdapter()
+      await connectWithRuntime(adapter)
+      sockets[0].emit('message', ready('old'))
+      mockNetFetch.mockRejectedValue(new Error('offline'))
+      sockets[0].emit('close', 4009, Buffer.from('connection expired'))
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      mockGatewayStartupFetch()
+      await vi.advanceTimersToNextTimerAsync()
+      const resume = sockets[1]
+      resume.emit('message', hello)
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(JSON.parse(resume.send.mock.calls[0][0]).op).toBe(6)
+
+      if (typeof rejection === 'number') {
+        resume.emit('close', rejection, Buffer.from('session rejected'))
+      } else {
+        resume.emit('message', invalid)
+        resume.emit('close', 4009, Buffer.from('stale close'))
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(sockets).toHaveLength(3)
+      const fresh = sockets[2]
+      fresh.emit('message', hello)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(JSON.parse(fresh.send.mock.calls[0][0]).op).toBe(2)
+      if (outcome === 'ready') {
+        fresh.emit('message', ready('new'))
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(adapter.connected).toBe(true)
+        expect(sockets).toHaveLength(3)
+        fresh.emit('close', 1006, Buffer.from('dropped'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        // No HELLO or RESUME on this socket. An unsolicited rejection must respect backoff.
+        sockets[3].emit('message', invalid)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(sockets).toHaveLength(4)
+        return
+      }
+      if (outcome === 'rejected') fresh.emit('message', invalid)
+      else await vi.advanceTimersByTimeAsync(5_000)
+      expect(fresh.close).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+      expect(sockets).toHaveLength(3)
+      await vi.advanceTimersToNextTimerAsync()
+      expect(sockets).toHaveLength(4)
+    }
+  )
 
   it('replaces any existing heartbeat interval on repeated OP_HELLO frames', async () => {
     vi.useFakeTimers()
@@ -251,7 +356,7 @@ describe('QqAdapter connection lifecycle', () => {
 
     const adapter1 = createAdapter()
     try {
-      await adapter1.connect()
+      await connectWithRuntime(adapter1)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -307,7 +412,7 @@ describe('QqAdapter connection lifecycle', () => {
     mockGatewayStartupFetch()
     const adapter2 = createAdapter()
     try {
-      await adapter2.connect()
+      await connectWithRuntime(adapter2)
       const ws2 = sockets[1]
       ws2.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws2.emit(
@@ -399,7 +504,8 @@ describe('QqAdapter connection lifecycle', () => {
 
       ws1.readyState = WebSocket.CLOSED
       ws1.emit('close', 1006, Buffer.from('drop'))
-      await vi.advanceTimersByTimeAsync(1_000)
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
 
       expect(staleSignal).toBeInstanceOf(AbortSignal)
       expect(staleSignal!.aborted).toBe(false)
@@ -441,7 +547,8 @@ describe('QqAdapter connection lifecycle', () => {
 
       ws2.readyState = WebSocket.CLOSED
       ws2.emit('close', 1006, Buffer.from('drop-2'))
-      await vi.advanceTimersByTimeAsync(1_000)
+      void adapter.reconnect()
+      await vi.advanceTimersByTimeAsync(0)
 
       expect(signal2).toBeInstanceOf(AbortSignal)
       expect(signal2!.aborted).toBe(false)
@@ -469,7 +576,7 @@ describe('QqAdapter connection lifecycle', () => {
     }
   })
 
-  it('backs off and reaches maxReconnectAttempts after a prior READY without resetting on stale connectedAt, then resets on fresh connect()', async () => {
+  it('continues retrying unavailable gateways and resets after a stable RESUMED', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     mockGatewayStartupFetch()
@@ -487,7 +594,7 @@ describe('QqAdapter connection lifecycle', () => {
     )
 
     try {
-      await adapter.connect()
+      const runtime = await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -518,30 +625,59 @@ describe('QqAdapter connection lifecycle', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(failCount).toBe(2)
 
-      for (let i = 0; i < 100; i++) {
-        await vi.advanceTimersByTimeAsync(60_000)
-      }
-
-      expect(statusEvents).toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
-      expect(vi.getTimerCount()).toBe(0)
-
-      await adapter.disconnect()
+      await vi.advanceTimersByTimeAsync(105 * 60_000)
+      expect(failCount).toBeGreaterThan(9)
+      expect(statusEvents.at(-1)).toEqual({ connected: false, error: 'gateway unavailable' })
 
       mockGatewayStartupFetch()
-      await adapter.connect()
+      runtime.retryNow()
+      await runtime.flush()
       expect(sockets).toHaveLength(2)
       const ws2 = sockets[1]
-
-      statusEvents.length = 0
+      ws2.emit('message', Buffer.from(JSON.stringify({ op: 0, s: 2, t: 'RESUMED', d: {} })))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(adapter.connected).toBe(true)
       ws2.readyState = WebSocket.CLOSED
-      ws2.emit('close', 1006, Buffer.from('drop-before-ready'))
-      expect(statusEvents).not.toContainEqual({ connected: false, error: 'Max reconnect attempts reached' })
-      expect(vi.getTimerCount()).toBe(1)
-
+      ws2.emit('close', 1006, Buffer.from('drop-after-resume'))
       await vi.advanceTimersByTimeAsync(1_000)
       expect(sockets).toHaveLength(3)
     } finally {
       await adapter.disconnect()
+    }
+  })
+
+  it('backs off across rapid resumes and identifies afresh after the third short connection', async () => {
+    vi.useFakeTimers()
+    mockGatewayStartupFetch()
+    const sockets: FakeWebSocket[] = []
+    vi.mocked(WebSocket).mockImplementation(function WebSocketMock() {
+      const ws = new FakeWebSocket()
+      sockets.push(ws)
+      return ws as unknown as WebSocket
+    })
+
+    await connectWithRuntime(createAdapter())
+    for (const [index, delay] of [1_000, 2_000, 4_000, 8_000].entries()) {
+      const socket = sockets[index]
+      socket.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({
+            op: 0,
+            s: index + 1,
+            t: index === 0 || index === 3 ? 'READY' : 'RESUMED',
+            d: { session_id: 'sess-1', user: { id: '1', username: 'bot' } }
+          })
+        )
+      )
+      socket.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(delay * 0.9 - 1)
+      expect(sockets).toHaveLength(index + 1)
+      await vi.advanceTimersByTimeAsync(delay * 0.1 + 1)
+      const next = sockets[index + 1]
+      next.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(JSON.parse(next.send.mock.calls[0][0]).op).toBe(index === 2 ? 2 : 6)
     }
   })
 
@@ -558,7 +694,7 @@ describe('QqAdapter connection lifecycle', () => {
 
     const adapter = createAdapter()
     try {
-      await adapter.connect()
+      await connectWithRuntime(adapter)
       const ws1 = sockets[0]
       ws1.emit('message', Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 30_000 } })))
       ws1.emit(
@@ -610,7 +746,7 @@ describe('QqAdapter.downloadAttachments', () => {
       { url: 'http://169.254.169.254/latest/meta-data/', content_type: 'image/png', filename: 'meta' }
     ])
 
-    expect(result).toEqual({})
+    expect(result).toEqual({ hasDroppedAttachments: true })
     expect(mockNetFetch).not.toHaveBeenCalled()
   })
 
@@ -625,6 +761,27 @@ describe('QqAdapter.downloadAttachments', () => {
 
     expect(result.images).toHaveLength(1)
     expect(mockNetFetch).toHaveBeenCalled()
+  })
+
+  it.each([
+    { kind: 'images', first: PNG_BYTES, second: Buffer.concat([PNG_BYTES, Buffer.from('second')]) },
+    { kind: 'files', first: Buffer.from('first report'), second: Buffer.from('second report') }
+  ])('preserves the order of $kind when the second download finishes first', async ({ kind, first, second }) => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    mockNetFetch
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        return mockBinaryResponse(first)
+      })
+      .mockResolvedValueOnce(mockBinaryResponse(second))
+
+    const result = await adapter.downloadAttachments([
+      { url: 'https://gchat.qpic.cn/first', filename: 'report' },
+      { url: 'https://gchat.qpic.cn/second', filename: 'report' }
+    ])
+
+    expect(result[kind]).toMatchObject([{ data: first.toString('base64') }, { data: second.toString('base64') }])
   })
 
   it('routes a ZIP declared as image/png to files under its sniffed type', async () => {
@@ -655,6 +812,150 @@ describe('QqAdapter.downloadAttachments', () => {
   })
 })
 
+describe('QqAdapter discarded attachment notices', () => {
+  beforeEach(() => mockNetFetch.mockReset())
+  afterEach(() => vi.restoreAllMocks())
+
+  const failedAttachment = { url: 'https://gchat.qpic.cn/failed.png', filename: 'failed.png' }
+  const imageAttachment = { url: 'https://gchat.qpic.cn/ok.png', filename: 'ok.png' }
+  const fileAttachment = { url: 'https://gchat.qpic.cn/ok.txt', filename: 'ok.txt', content_type: 'text/plain' }
+  const attachmentNotice = '⚠️ Some attachments could not be delivered. Please send them again.'
+
+  it.each([
+    { name: 'text with a failed attachment', text: 'keep this text', attachments: [failedAttachment] },
+    { name: 'image with a failed attachment', text: '', attachments: [imageAttachment, failedAttachment] },
+    { name: 'file with a failed attachment', text: '', attachments: [fileAttachment, failedAttachment] },
+    { name: 'several failed attachments', text: 'keep this text', attachments: [failedAttachment, failedAttachment] },
+    {
+      name: 'oversized attachment',
+      text: 'keep this text',
+      attachments: [{ ...failedAttachment, size: 100 * 1024 * 1024 + 1 }]
+    },
+    {
+      name: 'unsafe attachment URL',
+      text: 'keep this text',
+      attachments: [{ ...failedAttachment, url: 'http://169.254.169.254/latest/meta-data/' }]
+    }
+  ])(
+    'warns once and delivers usable content for $name, including duplicate group events',
+    async ({ text, attachments }) => {
+      const adapter = createQqAdapter({
+        channelId: 'ch-qq-1',
+        channelType: 'qq',
+        agentId: 'agent-1',
+        channelConfig: { app_id: 'app', client_secret: 'sec', allowed_chat_ids: [], mention_only: false }
+      }) as any
+      vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+      const incoming: unknown[] = []
+      adapter.on('message', (event: unknown) => incoming.push(event))
+      const posts: unknown[] = []
+      const failedRequests: Array<RequestInit | undefined> = []
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === 'https://api.sgroup.qq.com/v2/groups/g1/messages') {
+          posts.push(JSON.parse(String(init?.body)))
+          return Promise.resolve(mockOkJson())
+        }
+        if (url === imageAttachment.url) return Promise.resolve(mockBinaryResponse(PNG_BYTES))
+        if (url === fileAttachment.url)
+          return Promise.resolve(mockBinaryResponse(Buffer.from('file contents'), 'text/plain'))
+        failedRequests.push(init)
+        return Promise.resolve(new Response(null, { status: 403 }))
+      })
+      const msg = { ...groupMessage('mixed-1', 'g1', text), attachments }
+
+      await Promise.all([
+        adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg),
+        adapter.handleDispatch('GROUP_MESSAGE_CREATE', msg)
+      ])
+
+      expect(posts).toEqual([
+        expect.objectContaining({ msg_id: 'mixed-1', msg_seq: 1, markdown: { content: attachmentNotice } })
+      ])
+      expect(incoming).toEqual([
+        {
+          chatId: 'group:g1',
+          userId: 'm1',
+          userName: 'u',
+          text,
+          messageId: 'mixed-1',
+          images: attachments.some((attachment) => attachment === imageAttachment)
+            ? [{ data: PNG_BYTES.toString('base64'), media_type: 'image/png' }]
+            : undefined,
+          files: attachments.some((attachment) => attachment === fileAttachment)
+            ? [{ filename: 'ok.txt', data: 'ZmlsZSBjb250ZW50cw==', media_type: 'text/plain', size: 13 }]
+            : undefined
+        }
+      ])
+      if (attachments.some((attachment) => attachment === failedAttachment)) {
+        expect(failedRequests).toHaveLength(attachments.filter((att) => att === failedAttachment).length * 2)
+        expect(failedRequests.filter((init) => init?.headers)).toHaveLength(failedRequests.length / 2)
+      } else {
+        expect(failedRequests).toEqual([])
+      }
+    }
+  )
+
+  it('delivers text once even if sending the attachment notice fails', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming: unknown[] = []
+    adapter.on('message', (event: unknown) => incoming.push(event))
+    mockNetFetch.mockImplementation((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.reject(new Error('notice unavailable'))
+      return Promise.resolve(new Response(null, { status: 403 }))
+    })
+    const msg = { ...groupMessage('mixed-2', 'g1', 'keep this text'), attachments: [failedAttachment] }
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg)
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', msg)
+
+    expect(incoming).toEqual([expect.objectContaining({ text: 'keep this text', messageId: 'mixed-2' })])
+    expect(mockNetFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  })
+
+  it('keeps inbound order across group messages without blocking another group', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const download = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(download.promise)
+    const order: string[] = []
+    adapter.on('message', ({ messageId }: { messageId: string }) => order.push(messageId))
+    adapter.on('command', ({ command }: { command: string }) => order.push(command))
+
+    const first = adapter.handleGroupMessage({ ...groupMessage('file'), attachments: [fileAttachment] })
+    const next = adapter.handleGroupMessage(groupMessage('command', 'g1', '/compact'))
+    await adapter.handleGroupMessage(groupMessage('other', 'g2'))
+    download.resolve(mockBinaryResponse(Buffer.from('report'), 'text/plain'))
+    await Promise.all([first, next])
+    expect(order).toEqual(['other', 'file', 'compact'])
+  })
+
+  it('delivers an attachment recovered by the existing unauthenticated retry without warning', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming: unknown[] = []
+    adapter.on('message', (event: unknown) => incoming.push(event))
+    mockNetFetch
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(mockBinaryResponse(PNG_BYTES))
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', {
+      ...groupMessage('recovered', 'g1', ''),
+      attachments: [imageAttachment]
+    })
+
+    expect(incoming).toEqual([
+      expect.objectContaining({
+        images: [{ data: PNG_BYTES.toString('base64'), media_type: 'image/png' }]
+      })
+    ])
+    expect(mockNetFetch.mock.calls).toEqual([
+      [imageAttachment.url, { headers: { Authorization: 'QQBot tok', 'X-Union-Appid': 'app' } }],
+      [imageAttachment.url]
+    ])
+  })
+})
+
 describe('QqAdapter passive reply', () => {
   beforeEach(() => mockNetFetch.mockReset())
   afterEach(() => vi.restoreAllMocks())
@@ -667,6 +968,34 @@ describe('QqAdapter passive reply', () => {
     })
     return bodies
   }
+
+  it('replies to the original message when its only attachment cannot be downloaded', async () => {
+    const adapter = createAdapter()
+    vi.spyOn(adapter, 'getAccessToken').mockResolvedValue('tok')
+    const incoming = vi.fn()
+    adapter.on('message', incoming)
+    const posts: unknown[] = []
+    mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+      if (url === 'https://api.sgroup.qq.com/v2/groups/g1/messages' && init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)))
+        return Promise.resolve(mockOkJson())
+      }
+      return Promise.resolve(new Response(null, { status: 403 }))
+    })
+
+    await adapter.handleDispatch('GROUP_AT_MESSAGE_CREATE', {
+      ...groupMessage('attachment-1', 'g1', ''),
+      attachments: [{ url: 'https://gchat.qpic.cn/a.png', content_type: 'image/png', filename: 'a.png' }]
+    })
+
+    expect(posts).toEqual([
+      expect.objectContaining({
+        msg_id: 'attachment-1',
+        markdown: { content: '⚠️ This message was not delivered. Please try again or check the channel configuration.' }
+      })
+    ])
+    expect(incoming).not.toHaveBeenCalled()
+  })
 
   it('replies to a group message passively with the inbound msg_id and msg_seq', async () => {
     const adapter = createAdapter()

@@ -31,7 +31,7 @@ const MessageGroupModelList: FC<MessageGroupModelListProps> = ({
       const isSelected = message.id === selectMessageId
       const model = getMessageListItemModel(message)
       const modelName = model?.name || model?.id
-      const avatar = <ModelAvatar className={isProcessing ? 'animation-pulse' : ''} model={model} size={20} />
+      const avatar = <ModelAvatar className={isProcessing ? 'ring-2 ring-primary/35' : ''} model={model} size={20} />
       const showName = !isCompact || isSelected
 
       return (

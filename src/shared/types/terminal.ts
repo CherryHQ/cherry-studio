@@ -258,14 +258,19 @@ export interface TerminalSearchProjection {
   highlightsLimited: boolean
   partial: boolean
 }
+/** What a view wants to see. The Host resolves it against the content of the frame it returns. */
 export interface TerminalViewLayout {
   revision: number
-  sourceRevision: number
   geometryEpoch: number
-  spans: { sourceStart: number; count: number; targetStart: number }[]
+  rows: number
+  offset: number
+  /** Keeps one source row at its viewport row; `offset` applies when that row is gone. */
+  anchor: { source: number; target: number } | null
+  leadingRows: number
+  hiddenHeader: string | null
+  expandedBlocks: string[]
 }
 export interface TerminalViewFrame {
-  nativeRevision?: number
   sourceOrigin?: number
   sourceTotal?: number
   sourceContentEnd?: number

@@ -6,8 +6,8 @@ import { Switch } from '@cherrystudio/ui'
 import { requestComposerPrefill } from '@renderer/components/composer/variants/shared/useComposerPrefill'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { SelectableTaskFormDialog } from '@renderer/components/ScheduledTask/SelectableTaskFormDialog'
+import { useScheduledTaskFormat } from '@renderer/components/ScheduledTask/useScheduledTaskFormat'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
@@ -131,6 +131,7 @@ function ScheduledTasksSection({
   onFillComposer?: (text: string) => void
 }) {
   const { t } = useTranslation()
+  const format = useScheduledTaskFormat()
   const { setTaskEnabled } = useSetTaskEnabled()
   const { updateTask } = useUpdateTask()
   const [editingTask, setEditingTask] = useState<ScheduledTaskEntity | null>(null)
@@ -160,9 +161,9 @@ function ScheduledTasksSection({
                 className={cn('size-4 shrink-0', task.enabled ? 'text-muted-foreground' : 'text-foreground-tertiary')}
               />
               <span className="min-w-0">
-                <span className="block truncate text-foreground text-sm">{task.name}</span>
-                <span className="block truncate text-muted-foreground text-xs">
-                  {task.enabled ? getTriggerSummary(task.trigger, t) : t('agent.tasks.status.paused')}
+                <span className="block truncate text-sm text-foreground">{task.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {task.enabled ? format.triggerSummary(task.trigger) : t('agent.tasks.status.paused')}
                 </span>
               </span>
             </button>
@@ -175,7 +176,7 @@ function ScheduledTasksSection({
           </div>
         ))
       ) : (
-        <div className="py-3 text-center text-foreground-tertiary text-xs">{t('chat.profile_pane.tasks.empty')}</div>
+        <div className="py-3 text-center text-xs text-foreground-tertiary">{t('chat.profile_pane.tasks.empty')}</div>
       )}
       {editingTask ? (
         <SelectableTaskFormDialog
@@ -310,9 +311,9 @@ function WorkspaceSection({ workspace, sessionId }: { workspace: AgentProfileWor
     <>
       <span className="min-w-0 flex-1">
         <OverflowTitle title={workspace.path}>
-          <span className="block truncate text-foreground text-sm">{workspace.path}</span>
+          <span className="block truncate text-sm text-foreground">{workspace.path}</span>
         </OverflowTitle>
-        <span className="block text-muted-foreground text-xs">
+        <span className="block text-xs text-muted-foreground">
           {t(running ? 'chat.profile_pane.workspace.running' : 'chat.profile_pane.workspace.idle')}
         </span>
       </span>

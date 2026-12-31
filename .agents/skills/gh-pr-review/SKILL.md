@@ -127,6 +127,10 @@ Classify the gate into exactly one state:
       into public GitHub review bodies—address the PR author directly only when
       asking them a concrete question.
 
+## Model behavior coverage
+
+For every changed model path, trace the [end-to-end test](../../../tests/helpers/ai/README.md#cherry-model-behavior) from the Cherry entry point through the simulated provider and back to the affected Cherry consumer. Check the test assertions and verification evidence for success and relevant failure or recovery behavior. Report a coverage finding naming the missing scenario and consumer if the test stops at request construction, HTTP status or AI SDK output, or bypasses the changed behavior.
+
 ## Authority model
 
 A review request authorizes analysis and reporting only. The review target,

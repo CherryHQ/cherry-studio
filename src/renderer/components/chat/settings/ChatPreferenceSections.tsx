@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Flex,
   InputNumber,
+  SegmentedControl,
   Select,
   SelectContent,
   SelectItem,
@@ -36,12 +37,14 @@ import {
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type {
+  ComposerHistoryRecall,
   ComposerShortcut,
   ContextUsageDisplayFormat,
   HtmlArtifactDefaultView
 } from '@shared/data/preference/preferenceTypes'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
+import MessageStylePreview from './MessageStylePreview'
 import { SettingRowTitleSmall, SettingSwitch } from './settingsPanelPrimitives'
 
 type SelectOption<T extends string = string> = {
@@ -73,6 +76,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [fontSize, setFontSize] = usePreference('chat.message.font_size')
   const [storedSendShortcut, setSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
   const [steerShortcut, setSteerShortcut] = usePreference('chat.input.steer_shortcut')
+  const [historyRecall, setHistoryRecall] = usePreference('chat.input.history_recall')
   const [newlineShortcut, setNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   // Newline and steer are stored as null until the user overrides them; show the effective default.
   const resolvedSendShortcut = resolveSendShortcut(storedSendShortcut)
@@ -89,6 +93,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
   const [keepIntermediateAssistantText, setKeepIntermediateAssistantText] = usePreference(
     'chat.message.keep_intermediate_text'
   )
+  const [expandLiveProcess, setExpandLiveProcess] = usePreference('chat.message.expand_live_process')
   const [userMessageDefaultExpanded, setUserMessageDefaultExpanded] = usePreference(
     'chat.message.user_content.default_expanded'
   )
@@ -102,6 +107,7 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
     'chat.message.render_as_markdown'
   )
   const [scrollToBottomOnSend, setScrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
+  const [showMessageHeader, setShowMessageHeader] = usePreference('chat.message.show_header')
   const [showMessageOutline, setShowMessageOutline] = usePreference('chat.message.show_outline')
   const [codeShowLineNumbers, setCodeShowLineNumbers] = usePreference('chat.code.show_line_numbers')
   const [codeCollapsible, setCodeCollapsible] = usePreference('chat.code.collapsible')
@@ -260,6 +266,33 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             </Select>
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-history-recall" className="scroll-mt-6">
+            <SettingRowTitleSmall hint={t('settings.messages.input.history_recall_hint')}>
+              {t('settings.messages.input.history_recall')}
+            </SettingRowTitleSmall>
+            <Select
+              value={historyRecall}
+              onValueChange={(value) => void setHistoryRecall(value as ComposerHistoryRecall)}>
+              <SelectTrigger size="sm" className="w-[220px] text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="text-sm">
+                <SelectItem className="text-sm" value="arrow">
+                  {t('settings.messages.input.history_recall_arrow')}
+                </SelectItem>
+                <SelectItem className="text-sm" value="ctrl_arrow">
+                  {t('settings.messages.input.history_recall_ctrl_arrow', {
+                    up: getComposerShortcutLabel(['CommandOrControl', 'Up']),
+                    down: getComposerShortcutLabel(['CommandOrControl', 'Down'])
+                  })}
+                </SelectItem>
+                <SelectItem className="text-sm" value="off">
+                  {t('settings.messages.input.history_recall_off')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-spell-check" className="scroll-mt-6">
             <Flex className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 [&_[role=combobox]]:h-8">
               <SettingRowTitleSmall>{t('settings.general.spell_check.label')}</SettingRowTitleSmall>
@@ -403,6 +436,15 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
             />
           </SettingRow>
           <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow id="setting-appearance-expand-live-process" className="scroll-mt-6">
+            <SettingSwitch
+              checked={expandLiveProcess}
+              onCheckedChange={setExpandLiveProcess}
+              label={t('settings.messages.expand_live_process.label')}
+              hint={t('settings.messages.expand_live_process.hint')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-user-message-default-expanded" className="scroll-mt-6">
             <SettingSwitch
               checked={userMessageDefaultExpanded}
@@ -431,19 +473,32 @@ const ChatPreferenceSections: FC<ChatPreferenceSectionsProps> = ({ sectionClassN
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-message-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.style.label')}</SettingRowTitleSmall>
-            <Select value={messageStyle} onValueChange={setMessageStyle}>
-              <SelectTrigger size="sm" className={settingsFlatFieldClassName}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="text-sm">
-                {messageStyleItems.map((item) => (
-                  <SelectItem className="text-sm" key={item.value} value={item.value}>
-                    {item.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SegmentedControl
+              value={messageStyle}
+              onValueChange={setMessageStyle}
+              options={messageStyleItems}
+              aria-label={t('message.message.style.label')}
+              size="sm"
+            />
           </SettingRow>
+          <div className="mt-2 mb-1 rounded-lg border border-border">
+            <MessageStylePreview />
+            <SettingRow
+              id="setting-appearance-show-message-header"
+              className="scroll-mt-6 border-t border-border px-4 py-2.5">
+              <SettingRowTitleSmall
+                className={messageStyle === 'bubble' ? undefined : 'text-muted-foreground'}
+                hint={t('settings.messages.show_header.hint')}>
+                {t('settings.messages.show_header.label')}
+              </SettingRowTitleSmall>
+              <Switch
+                checked={showMessageHeader}
+                disabled={messageStyle !== 'bubble'}
+                onCheckedChange={setShowMessageHeader}
+                aria-label={t('settings.messages.show_header.label')}
+              />
+            </SettingRow>
+          </div>
           <SettingDivider className={settingsFlatDividerClassName} />
           <SettingRow id="setting-appearance-multi-model-style" className="scroll-mt-6">
             <SettingRowTitleSmall>{t('message.message.multi_model_style.label')}</SettingRowTitleSmall>

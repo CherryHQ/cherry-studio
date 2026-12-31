@@ -137,9 +137,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       variant,
       ...props
     }: ComponentProps<'button'> & { loading?: boolean; size?: string; variant?: string }) => {
-      void loading
-      void size
-      void variant
       return (
         <button type="button" {...props}>
           {children}
@@ -192,7 +189,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void
       variant?: string
     }) => {
-      void variant
       return (
         <button type="button" onClick={(event) => onSelect?.(event)} {...props}>
           {children}
@@ -205,9 +201,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
         <span>{children}</span>
       </>
     ),
-    ContextMenuTrigger: ({ asChild, children }: { asChild?: boolean; children?: ReactNode }) => {
+    ContextMenuTrigger: ({ children }: { asChild?: boolean; children?: ReactNode }) => {
       const { setOpen } = React.use(ContextMenuContext)
-      void asChild
       return (
         <span
           onContextMenu={(event) => {
@@ -286,7 +281,6 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onSelect?: (event: React.MouseEvent<HTMLButtonElement>) => void
       variant?: string
     }) => {
-      void variant
       return (
         <button
           type="button"
@@ -370,9 +364,8 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       const { open } = React.use(PopoverContext)
       return open ? <div>{children}</div> : null
     },
-    PopoverTrigger: ({ children, asChild }: { children?: ReactNode; asChild?: boolean }) => {
+    PopoverTrigger: ({ children }: { children?: ReactNode; asChild?: boolean }) => {
       const { open, setOpen } = React.use(PopoverContext)
-      void asChild
 
       return <span onPointerDownCapture={() => setOpen(!open)}>{children}</span>
     },

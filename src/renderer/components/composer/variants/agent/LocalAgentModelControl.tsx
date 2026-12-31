@@ -34,6 +34,7 @@ import { type LocalAgentThoughtControlConfig, useLocalAgentThoughtControl } from
 type LocalAgentModelControlProps = {
   agent: AgentEntity
   info?: LocalAgentSessionInfo | null
+  cachedInfo?: LocalAgentSessionInfo
   connecting?: boolean
   sessionId?: string
   disabled: boolean
@@ -46,6 +47,7 @@ type LocalAgentModelControlProps = {
 export function LocalAgentModelControl({
   agent,
   info,
+  cachedInfo,
   connecting,
   providerId,
   presetId: sessionPresetId,
@@ -69,18 +71,22 @@ export function LocalAgentModelControl({
     false,
     agent
   )
+  const effectiveInfo = info ?? cachedInfo ?? null
   const capabilities = getLocalRuntimeCapabilities(presetId)
   const defersCatalog = isAcpLocalAgentProtocol(presetId)
   const hideCurrentOnly = capabilities.modelPicker?.hideWhenCurrentOnly === true
   const ignoreLiveModels = capabilities.modelPicker?.ignoreLiveModelsInCatalogPicker === true
-  const status = info?.modelSelection
-  const awaitingSession = (defersCatalog || (separateProvider && !info)) && !!sessionId && !status
-  const sessionPicker =
-    !!info && !!status && (separateProvider || (defersCatalog && !(hideCurrentOnly && status === 'current-only')))
-  const awaitingModelOptions = awaitingSession && (connecting === true || !!info)
+  const status = effectiveInfo?.modelSelection
   const catalogModels = (freshCatalog ?? catalog)?.models ?? []
-  const liveModels = ignoreLiveModels ? undefined : info?.models
-  let nativeModels = sessionPicker ? info.models : awaitingSession ? [] : catalogModels
+  const awaitingSession =
+    (defersCatalog || (separateProvider && !effectiveInfo)) && !!sessionId && !status && catalogModels.length === 0
+  const sessionPicker =
+    !!effectiveInfo &&
+    !!status &&
+    (separateProvider || (defersCatalog && !(hideCurrentOnly && status === 'current-only')))
+  const awaitingModelOptions = awaitingSession && (connecting === true || !!effectiveInfo)
+  const liveModels = ignoreLiveModels ? undefined : effectiveInfo?.models
+  let nativeModels = sessionPicker ? effectiveInfo.models : awaitingSession ? [] : catalogModels
   if (!awaitingSession && !sessionPicker && liveModels?.length) {
     const catalogById = new Map(catalogModels.map((model) => [model.id, model]))
     nativeModels = liveModels.map((model) => {
@@ -88,7 +94,11 @@ export function LocalAgentModelControl({
       return entry ? { ...entry, ...model, registryModel: entry.registryModel ?? model.registryModel } : model
     })
   }
-  const selection = useLocalAgentModelSelection(config, nativeModels, sessionPicker ? info.activeModel?.id : undefined)
+  const selection = useLocalAgentModelSelection(
+    config,
+    nativeModels,
+    sessionPicker ? effectiveInfo.activeModel?.id : undefined
+  )
   const sourceModel =
     config?.sourceModelViaGateway && config.sourceModelId ? parseUniqueModelId(config.sourceModelId) : undefined
   const gatewayOption = sourceModel && selection.models.find(({ id }) => id === selection.value)
@@ -102,7 +112,7 @@ export function LocalAgentModelControl({
   const models = selection.models.filter(
     ({ id, source }) => source === 'gateway' || (!awaitingSession && id !== gatewayAlias)
   )
-  const activeModel = sessionPicker || separateProvider ? info?.activeModel : undefined
+  const activeModel = sessionPicker || separateProvider ? effectiveInfo?.activeModel : undefined
   const activeGateway =
     config?.sourceModelViaGateway &&
     config.sourceModelId &&
@@ -126,7 +136,7 @@ export function LocalAgentModelControl({
       : separateProvider
         ? t('local_agents.session_model.current_only')
         : selection.sourceRestrictions?.native
-  const footer = nativeRestriction ?? (info?.resume === false ? t('local_agents.no_resume') : undefined)
+  const footer = nativeRestriction ?? (effectiveInfo?.resume === false ? t('local_agents.no_resume') : undefined)
 
   async function selectModel(modelId?: string) {
     if (disabled || saving) return false
@@ -254,15 +264,7 @@ function ModelControlButton({
         )}>
         {label}
       </span>
-      <ChevronDown
-        size={14}
-        aria-hidden
-        className={cn(
-          'text-muted-foreground',
-          compact && 'group-data-[composer-model-icon-only]/composer:hidden',
-          iconOnly && 'hidden'
-        )}
-      />
+      {!compact && !iconOnly && <ChevronDown size={14} aria-hidden className="text-muted-foreground" />}
     </Button>
   )
 }

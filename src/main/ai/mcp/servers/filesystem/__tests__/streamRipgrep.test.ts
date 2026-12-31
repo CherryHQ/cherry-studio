@@ -66,6 +66,15 @@ describe('streamRipgrep', () => {
     expect(result.stderr).toBe('e'.repeat(8 * 1024))
   })
 
+  it('stops at the last whole character even when later stderr chunks would fit', async () => {
+    // A suffix larger than the pipe buffer forces more data after the cut through the emoji.
+    const script = `process.stderr.write('a' + '😀'.repeat(5000) + 'Z'.repeat(1024 * 1024)); process.exitCode = 2`
+    const rg = await streamRipgrep(['-e', script], { timeoutMs: 10_000 })
+    await collect(rg.lines)
+
+    expect(await rg.result).toMatchObject({ exitCode: 2, stderr: 'a' + '😀'.repeat(4095) })
+  })
+
   it('reports a binary that cannot be started', async () => {
     binaryPath.current = path.join(process.cwd(), 'no-such-ripgrep-binary')
     const rg = await streamRipgrep(['--version'], { timeoutMs: 10_000 })

@@ -322,4 +322,33 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
     const transformed = await middleware.transformParams!({ params, type: 'generate', model: {} as never })
     expect(transformed).toBe(params)
   })
+
+  it('compresses an inline image whose data URL scheme uses mixed case', async () => {
+    const middleware = createCherryInImageCompressionMiddleware('full')
+    const png = await makeTexturedPng(2880, 1800)
+    const originalBase64 = png.toString('base64')
+    const params = {
+      prompt: [
+        {
+          role: 'user' as const,
+          content: [
+            {
+              type: 'file' as const,
+              mediaType: 'image/png',
+              data: `DaTa:image/png;base64,${originalBase64}`
+            }
+          ]
+        }
+      ]
+    }
+    const transformed = await middleware.transformParams!({ params, type: 'generate', model: {} as never })
+    const message = transformed.prompt[0]
+    expect(message.role).toBe('user')
+    if (message.role !== 'user') throw new Error('expected user message')
+    const part = message.content[0]
+    expect(part.type).toBe('file')
+    if (part.type !== 'file') throw new Error('expected file part')
+    expect(part.mediaType).toBe('image/jpeg')
+    expect(part.data).not.toBe(`DaTa:image/png;base64,${originalBase64}`)
+  })
 })

@@ -82,14 +82,15 @@ describe('authorizeNativeTool', () => {
     })
   })
 
-  it('keeps malformed shell calls out of auto-allow and background-allow fast paths', () => {
+  it('keeps malformed shell calls out of auto-allow and headless-allow fast paths', () => {
     expect(authorizeNativeTool({ category: 'shell', hasShellCommand: false }, 'auto', INTERACTIVE)).toEqual({
       kind: 'ask'
     })
     expect(
       authorizeNativeTool({ category: 'shell', hasShellCommand: false }, 'auto', MESSAGE, {
         runtimeClassifiesAuto: true,
-        backgroundAgent: true,
+        headlessTurn: true,
+        subagent: true,
         requireStreamForOrdinaryAsk: true
       })
     ).toEqual({ kind: 'ask' })
@@ -124,7 +125,8 @@ describe('authorizeNativeTool', () => {
       )
     ).toEqual({ kind: 'ask' })
 
-    // Out-of-turn ordinary call blocks on Claude's requireStreamForOrdinaryAsk while backgroundAgent allows it.
+    // Out-of-turn ordinary calls block for the main agent, while a subagent can still ask through
+    // its own message and a headless turn keeps its unattended fast path.
     expect(
       authorizeNativeTool({ category: 'other' }, 'default', MESSAGE, {
         runtimeClassifiesAuto: true,
@@ -134,7 +136,21 @@ describe('authorizeNativeTool', () => {
     expect(
       authorizeNativeTool({ category: 'other' }, 'default', MESSAGE, {
         runtimeClassifiesAuto: true,
-        backgroundAgent: true,
+        subagent: true,
+        requireStreamForOrdinaryAsk: true
+      })
+    ).toEqual({ kind: 'ask' })
+    expect(
+      authorizeNativeTool({ category: 'edit' }, 'default', HEADLESS, {
+        runtimeClassifiesAuto: true,
+        subagent: true,
+        requireStreamForOrdinaryAsk: true
+      })
+    ).toEqual({ kind: 'block', reason: NATIVE_OUT_OF_TURN_BLOCK })
+    expect(
+      authorizeNativeTool({ category: 'other' }, 'default', MESSAGE, {
+        runtimeClassifiesAuto: true,
+        headlessTurn: true,
         requireStreamForOrdinaryAsk: true
       })
     ).toEqual({ kind: 'allow' })

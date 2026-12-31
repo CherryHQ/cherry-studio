@@ -2,6 +2,7 @@
 // Shared by main and renderer; everything here is pure — no runtime state.
 
 import { maskApiKey } from './api'
+import { clampSurrogateBoundary } from './text'
 
 export const REDACTED = '<redacted>'
 
@@ -29,11 +30,8 @@ export function isSensitiveKey(key: string): boolean {
 
 /** Shallow redaction of a flat string map (env vars, headers). */
 export function redactRecord(record: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [key, value] of Object.entries(record)) {
-    out[key] = isSensitiveKey(key) ? REDACTED : value
-  }
-  return out
+  // Object.fromEntries defines own properties, so a parsed "__proto__" key is kept instead of hitting the setter.
+  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, isSensitiveKey(key) ? REDACTED : value]))
 }
 
 const MAX_STRING = 300
@@ -48,7 +46,9 @@ export function redactDeep(value: unknown): unknown {
   const redact = (val: any, seen: WeakSet<object>): any => {
     if (val == null) return val
     if (typeof val === 'string') {
-      return val.length > MAX_STRING ? `${val.slice(0, MAX_STRING)}…<${val.length - MAX_STRING} more>` : val
+      if (val.length <= MAX_STRING) return val
+      const end = clampSurrogateBoundary(val, MAX_STRING)
+      return `${val.slice(0, end)}…<${val.length - end} more>`
     }
     if (typeof val !== 'object') return val
     if (seen.has(val)) return '[Circular]'
@@ -57,11 +57,10 @@ export function redactDeep(value: unknown): unknown {
     if (Array.isArray(val)) {
       result = val.map((v) => redact(v, seen))
     } else {
-      const out: Record<string, any> = {}
-      for (const [k, v] of Object.entries(val)) {
-        out[k] = isSensitiveKey(k) ? REDACTED : redact(v, seen)
-      }
-      result = out
+      // Object.fromEntries defines own properties, so a parsed "__proto__" key is kept instead of hitting the setter.
+      result = Object.fromEntries(
+        Object.entries(val).map(([k, v]) => [k, isSensitiveKey(k) ? REDACTED : redact(v, seen)])
+      )
     }
     // Only ancestors are circular. Removing the node on the way out keeps a
     // shared (DAG) reference redacted on every occurrence instead of misreported.
@@ -148,6 +147,20 @@ export function redactUrlParams(rawUrl: string, extraKeys: readonly string[] = [
   }
 }
 
+const EMBEDDED_HTTP_URL_PATTERN = /\bhttps?:\/\/[^\s"'<>]+/gi
+
+/**
+ * Redact userinfo and sensitive query values of every http(s) URL embedded in free text, so an
+ * opaque `?key=…` credential in a process error does not survive the key=value text pass.
+ */
+export function redactEmbeddedUrls(text: string, extraKeys: readonly string[] = []): string {
+  return text.replace(EMBEDDED_HTTP_URL_PATTERN, (match) => {
+    const trailing = /[.,;:!?)\]}]+$/.exec(match)?.[0] ?? ''
+    const url = trailing ? match.slice(0, -trailing.length) : match
+    return redactUrlParams(url, extraKeys) + trailing
+  })
+}
+
 // Curated alternation (not the bare stems — those over-match English words); ordering
 // and value-alternative rationale lives with the edge-case tests in redaction.test.ts.
 const SECRET_KEY_VALUE_PATTERN =
@@ -210,7 +223,9 @@ const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#@]+:[^\s/\\?#@
 export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   {
     name: 'pem-private-key',
-    re: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g
+    // The footer is optional: a truncated or footerless key still leaks its
+    // whole body — detection anchors on the header alone, so redaction must too.
+    re: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?(?:-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|$)/g
   },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'aws-secret-key', re: /(?<=aws_secret_access_key\s*[=:]\s*)[A-Za-z0-9/+=]{40}/gi },

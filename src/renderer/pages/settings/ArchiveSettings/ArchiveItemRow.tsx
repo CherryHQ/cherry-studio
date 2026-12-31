@@ -102,20 +102,22 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           title={displayName}>
           {displayName}
         </ItemTitle>
-        <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs wrap-anywhere @max-[14rem]/archive-list:col-[1/-2] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:line-clamp-2 @max-[14rem]/archive-list:text-wrap">
-          {item.categoryLabel && <span>{item.categoryLabel} · </span>}
-          {item.parentName && (
-            <span className="truncate @max-[14rem]/archive-list:whitespace-normal" title={item.parentName}>
-              {t('settings.data.trash.owned_by', { name: item.parentName })}
-              {' · '}
+        <ItemDescription className="line-clamp-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs wrap-anywhere @max-[14rem]/archive-list:contents @max-[14rem]/archive-list:text-wrap">
+          <span className="contents @max-[14rem]/archive-list:col-[1/-2] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:line-clamp-2">
+            {item.categoryLabel && <span>{item.categoryLabel} · </span>}
+            {item.parentName && (
+              <span className="truncate @max-[14rem]/archive-list:whitespace-normal" title={item.parentName}>
+                {t('settings.data.trash.owned_by', { name: item.parentName })}
+                {' · '}
+              </span>
+            )}
+            <span title={deletedAtLabel} aria-label={deletedAtLabel}>
+              {deletedTime}
             </span>
-          )}
-          <span title={deletedAtLabel} aria-label={deletedAtLabel}>
-            {deletedTime}
           </span>
           {daysRemaining !== null && (
-            <span>
-              {' · '}
+            <span className="@max-[14rem]/archive-list:col-span-full">
+              <span className="@max-[14rem]/archive-list:hidden">{' · '}</span>
               {daysRemaining === 0
                 ? t('settings.data.trash.days_remaining_expired')
                 : daysRemaining === 'less-than-day'
@@ -125,7 +127,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           )}
         </ItemDescription>
       </ItemContent>
-      <ItemActions className="ms-auto shrink-0 gap-1 @max-[14rem]/archive-list:col-[-2/-1] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:ms-0 @max-[14rem]/archive-list:justify-self-end @max-[14rem]/archive-list:self-center">
+      <ItemActions className="ms-auto shrink-0 gap-1 @max-[14rem]/archive-list:col-[-2/-1] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:ms-0 @max-[14rem]/archive-list:self-center @max-[14rem]/archive-list:justify-self-end">
         <Tooltip title={t('settings.data.trash.restore.label')}>
           <Button
             variant="ghost"

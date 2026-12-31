@@ -1,6 +1,7 @@
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { FileHandle } from '@shared/data/types/file'
 import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
 
 const logger = loggerService.withContext('AgentWorkspaceProvisioningService')
@@ -24,11 +25,18 @@ export interface SessionProvisionProgress {
   readonly value: WorkspaceEnvironmentProgress
 }
 
+export interface ProvisioningPreviewImage {
+  readonly handle?: FileHandle
+  readonly url: string
+}
+
 export interface ProvisioningActivity {
   readonly text: string
   readonly files: readonly string[]
+  readonly images?: readonly ProvisioningPreviewImage[]
   readonly pluginId: string
-  readonly messageId?: string
+  /** Set once the real first turn is visible, so later branch edits keep the marker. */
+  readonly attached?: boolean
   readonly warningKey?: string
   readonly cleanupFailed?: boolean
   readonly logs: readonly string[]
@@ -85,6 +93,7 @@ export function getUserWorkspaceId(
 export class AgentWorkspaceProvisioningService {
   private readonly records = new Map<string, SessionProvisioningRecord>()
   private readonly listenersBySession = new Map<string, Set<() => void>>()
+  private readonly initializedDefaults = new Set<string>()
   private readonly sessionByOperationId = new Map<string, string>()
   private unsubscribeProgress: (() => void) | null = null
 
@@ -108,6 +117,26 @@ export class AgentWorkspaceProvisioningService {
         this.listenersBySession.delete(sessionId)
       }
     }
+  }
+
+  /**
+   * Applies a project's default workspace mode once for each new empty session.
+   * Later user choices (including Current checkout) are never overridden.
+   */
+  initializeDefaultProvision(
+    sessionId: string,
+    workspaceId: string,
+    next: PendingEnvironmentProvision | null
+  ): boolean {
+    const key = `${sessionId}:${workspaceId}`
+    if (this.initializedDefaults.has(key)) return false
+    this.initializedDefaults.add(key)
+    if (!next) return false
+    const existing = this.records.get(sessionId)
+    if (existing && (existing.activeOp || existing.snapshot.activity || existing.snapshot.pendingProvision))
+      return false
+    this.setPendingProvision(sessionId, workspaceId, next)
+    return true
   }
 
   setPendingProvision(sessionId: string, workspaceId: string | null, next: PendingEnvironmentProvision | null): void {
@@ -162,14 +191,18 @@ export class AgentWorkspaceProvisioningService {
     }
 
     const activity = existing.snapshot.activity
-    if (activity?.status === 'completed' && firstMessageId && !activity.messageId) {
+    if (
+      activity?.status === 'completed' &&
+      firstMessageId &&
+      (!activity.attached || activity.text || activity.files.length > 0 || (activity.images?.length ?? 0) > 0)
+    ) {
       existing.snapshot = {
         ...existing.snapshot,
-        activity: { ...activity, messageId: firstMessageId, text: '', files: [] }
+        activity: { ...activity, attached: true, text: '', files: [], images: [] }
       }
       this.notifySession(sessionId)
     }
-    if (activity?.status === 'completed' && activity.messageId && isEmptyConversation) {
+    if (activity?.status === 'completed' && activity.attached && isEmptyConversation) {
       this.updateActivity(sessionId, existing)
     }
 
@@ -278,7 +311,7 @@ export class AgentWorkspaceProvisioningService {
   }
 
   async sendWithProvision(params: {
-    readonly preview?: Pick<ProvisioningActivity, 'text' | 'files'>
+    readonly preview?: Pick<ProvisioningActivity, 'text' | 'files' | 'images'>
 
     readonly session: AgentSessionEntity
     readonly isEmptyConversation: boolean
@@ -424,6 +457,7 @@ export class AgentWorkspaceProvisioningService {
     this.unsubscribeProgress?.()
     this.unsubscribeProgress = null
     this.sessionByOperationId.clear()
+    this.initializedDefaults.clear()
     const affectedSessions = new Set([...this.records.keys(), ...this.listenersBySession.keys()])
     for (const record of this.records.values()) record.decision?.('cancel')
     this.records.clear()

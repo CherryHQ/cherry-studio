@@ -16,6 +16,11 @@
     );
   }
 
+  :is([data-ui~='app.shell'], [data-ui~='app.detached-window']) {
+    --shell-background-solid: oklch(from var(--background) l c h / 1);
+    --shell-minimal-conversation-surface: color-mix(in oklab, var(--shell-background-solid) 60%, var(--sidebar));
+  }
+
   [data-ui~='app.shell'] {
     --shell-content-surface: var(--background);
     --shell-content-inset: 0.375rem;
@@ -30,7 +35,7 @@
     }
 
     .dark &.shell-navigation-surface {
-      --shell-content-surface: oklch(from var(--background) l c h / 1);
+      --shell-content-surface: var(--shell-background-solid);
       --shell-conversation-surface: var(--chat-message-well-solid);
     }
 

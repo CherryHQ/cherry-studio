@@ -8,6 +8,8 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { TabIdContext } from '@renderer/hooks/tab'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import i18n from '@renderer/i18n/resolver'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -24,9 +26,12 @@ const defaultQuery = mockUseQuery.getMockImplementation()!
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
-  default: ({ topBar, center }: { topBar?: ReactNode; center?: ReactNode }) => (
+  default: ({ topBar, topBarCenter, center }: { topBar?: ReactNode; topBarCenter?: ReactNode; center?: ReactNode }) => (
     <>
-      <header>{topBar}</header>
+      <header>
+        {topBar}
+        {topBarCenter}
+      </header>
       <main>{center}</main>
     </>
   )
@@ -42,11 +47,16 @@ vi.mock('../AgentComposerSlot', () => ({
 
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
-    Scope: ({ children }: PropsWithChildren) => <>{children}</>,
+    Scope: ({ children, environment }: PropsWithChildren<{ environment?: { id: string } }>) => (
+      <div data-testid="plugin-pane" data-environment={environment?.id}>
+        {children}
+      </div>
+    ),
     Viewport: () => null,
     BottomViewport: () => null,
     Shortcuts: () => null
   },
+  AgentComposerStatusCapsule: () => null,
   AgentTaskProgressCapsule: () => null,
   useOptionalAgentRightPaneActions: () => undefined,
   useOptionalAgentWorkbench: () => null
@@ -133,6 +143,25 @@ function renderConversation(onSessionWorkspaceChange: (workspaceId: string | nul
   )
 }
 
+function renderMinimalConversation(
+  onSessionWorkspaceChange: (workspaceId: string | null) => void,
+  conversationBootstrap: AgentConversationBootstrap = bootstrap
+) {
+  return render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat
+            conversationBootstrap={conversationBootstrap}
+            onSessionWorkspaceChange={onSessionWorkspaceChange}
+            showResourceListControls={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    </SWRConfig>
+  )
+}
+
 describe('AgentChat top-bar controls', () => {
   beforeEach(async () => {
     HTMLElement.prototype.scrollIntoView = () => {}
@@ -178,6 +207,22 @@ describe('AgentChat top-bar controls', () => {
     expect(screen.getByRole('button', { name: 'My agent' })).toBeEnabled()
   })
 
+  it('always names the agent once while bubble messages hide their headers', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.display_mode', 'agent')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.style', 'bubble')
+    MockUsePreferenceUtils.setPreferenceValue('chat.message.show_header', false)
+    const view = render(<AgentChat conversationBootstrap={bootstrap} sidebarOpen />)
+    const bar = within(screen.getByRole('banner'))
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} sidebarOpen={false} />)
+    expect(bar.getByRole('button', { name: 'My agent' })).toBeEnabled()
+
+    view.rerender(<AgentChat conversationBootstrap={bootstrap} conversationToolbar={<span>Toolbar</span>} />)
+    expect(bar.getByText('Toolbar')).toBeVisible()
+    expect(bar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+  })
+
   it('omits the duplicate project opener once a conversation has messages', () => {
     history.messages = [
       {
@@ -214,6 +259,60 @@ describe('AgentChat top-bar controls', () => {
     expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('external_app.target.open', expect.anything())
   })
 
+  it('allows switching the project directory on a blank session in minimal mode and preserves it on reopen', async () => {
+    const user = userEvent.setup()
+    const onSessionWorkspaceChange = vi.fn()
+    const view = renderMinimalConversation(onSessionWorkspaceChange)
+
+    const topBar = within(screen.getByRole('banner'))
+    expect(topBar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+    expect(topBar.queryByRole('button', { name: workspace.name })).not.toBeInTheDocument()
+
+    const center = within(screen.getByRole('main'))
+    const selectWorkspace = center.getByRole('button', { name: workspace.name })
+    expect(selectWorkspace).toBeEnabled()
+    expect(center.getByTestId('clear-workspace-button')).toBeInTheDocument()
+    await user.click(selectWorkspace)
+
+    const workspaces = await screen.findByRole('listbox')
+    await user.click(within(workspaces).getByRole('option', { name: nextWorkspace.name }))
+
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith(nextWorkspace.id)
+
+    view.unmount()
+    const reopenedBootstrap: AgentConversationBootstrap = {
+      ...bootstrap,
+      session: {
+        ...bootstrap.session!,
+        workspaceId: nextWorkspace.id,
+        workspace: nextWorkspace
+      }
+    }
+    renderMinimalConversation(onSessionWorkspaceChange, reopenedBootstrap)
+
+    const reopenedTopBar = within(screen.getByRole('banner'))
+    expect(reopenedTopBar.queryByRole('button', { name: 'My agent' })).not.toBeInTheDocument()
+    expect(reopenedTopBar.queryByRole('button', { name: nextWorkspace.name })).not.toBeInTheDocument()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: nextWorkspace.name })).toBeEnabled()
+  })
+
+  it('locks the workspace directory after the first message is sent in minimal mode', () => {
+    history.messages = [
+      {
+        id: 'message-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hello' }],
+        metadata: { createdAt: timestamp, status: 'success' }
+      }
+    ]
+    renderMinimalConversation(vi.fn())
+
+    expect(within(screen.getByRole('banner')).queryByText(workspace.name)).not.toBeInTheDocument()
+    const center = within(screen.getByRole('main'))
+    expect(center.queryByText(workspace.name)).not.toBeInTheDocument()
+    expect(center.queryByTestId('clear-workspace-button')).not.toBeInTheDocument()
+  })
+
   it('keeps the selected workspace when switching an empty session to a local agent', async () => {
     const localAgent = {
       id: 'local-agent-1',
@@ -247,7 +346,7 @@ describe('AgentChat top-bar controls', () => {
     expect(onSessionWorkspaceChange).not.toHaveBeenCalled()
   })
 
-  it('shows the bound environment only in the empty conversation composer', () => {
+  it('keeps the workspace name in the composer when bound to an environment', () => {
     const envBootstrap: AgentConversationBootstrap = {
       ...bootstrap,
       session: {
@@ -258,7 +357,7 @@ describe('AgentChat top-bar controls', () => {
           workspaceId: workspace.id,
           pluginId: 'builtin.vcs',
           provisionerId: 'worktree',
-          name: 'My workspace (pr/42)',
+          name: 'pr/42',
           path: '/worktrees/pr-42',
           releasedAt: null,
           createdAt: timestamp,
@@ -278,7 +377,8 @@ describe('AgentChat top-bar controls', () => {
     )
 
     const topBar = within(screen.getByRole('banner'))
+    expect(screen.getByTestId('plugin-pane')).toHaveAttribute('data-environment', 'env-1')
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
-    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace (pr/42)' })).toBeEnabled()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
   })
 })
