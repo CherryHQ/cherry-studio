@@ -25,7 +25,6 @@ import type {
   FileProcessorId,
   FileProcessorOptionEdit,
   FileProcessorOverride,
-  FileProcessorOverrides,
   PreferenceDefaultScopeType,
   PreferenceKeyType,
   UnifiedPreferenceKeyType,
@@ -574,7 +573,7 @@ export class PreferenceService extends BaseService {
     // The base value is read in its renderer projection: credentials stay masked, so untouched
     // secrets are preserved by reference instead of being decrypted and re-encrypted, and an edit
     // still applies while the vault is locked.
-    const current = this.project(key) as FileProcessorOverrides
+    const current = this.project(key)
     const override = current[processorId] ?? {}
     let next: FileProcessorOverride
     if (edit.type === 'apiKeys') {
