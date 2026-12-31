@@ -1,8 +1,9 @@
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import type { ComposerSurfaceActions, ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import { useComposerToolProviderLaunchers } from '@renderer/components/composer/tools/ComposerToolProvider'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
@@ -11,14 +12,16 @@ const mocks = vi.hoisted(() => ({
   surface: null as ComposerSurfaceProps | null,
   renderAsMarkdown: false,
   openSettingsTab: vi.fn(),
-  agents: [] as Array<{
-    id: string
-    name: string
-    type: string
-    model: string | null
-    modelName: string | null
-    configuration: object
-  }>
+  agents: [] as
+    | Array<{
+        id: string
+        name: string
+        type: string
+        model: string | null
+        modelName: string | null
+        configuration: object
+      }>
+    | undefined
 }))
 
 vi.mock('react-i18next', () => ({
@@ -35,7 +38,13 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
   default: function ComposerSurfaceStandIn(props: ComposerSurfaceProps) {
     useComposerToolProviderLaunchers()
     mocks.surface = props
-    return <div>{props.renderLeftControls?.()}</div>
+    const sendButton = <button type="button">send</button>
+    return (
+      <div>
+        {props.renderLeftControls?.()}
+        {props.renderPrimaryAction ? props.renderPrimaryAction(sendButton) : sendButton}
+      </div>
+    )
   }
 }))
 vi.mock('@renderer/hooks/useSelectionAgents', () => ({ useSelectionAgents: () => mocks.agents }))
@@ -66,7 +75,7 @@ const DOCS: AgentWorkspaceEntity = {
 
 function renderBar(props: Partial<Parameters<typeof SelectionAgentComposeBar>[0]> = {}) {
   const onSend = vi.fn()
-  render(
+  const bar = (overrides: typeof props) => (
     <SelectionAgentComposeBar
       selectedText="ubiquity"
       programName="Chrome"
@@ -75,11 +84,13 @@ function renderBar(props: Partial<Parameters<typeof SelectionAgentComposeBar>[0]
       onTextChange={() => undefined}
       sending={false}
       error={null}
+      assistantMissing={false}
       onSend={onSend}
-      {...props}
+      {...overrides}
     />
   )
-  return { onSend }
+  const { rerender } = render(bar(props))
+  return { onSend, rerender: (next: typeof props) => rerender(bar({ ...props, ...next })) }
 }
 
 describe('SelectionAgentComposeBar', () => {
@@ -122,7 +133,7 @@ describe('SelectionAgentComposeBar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
     act(() => void mocks.surface?.onSendDraft(draft))
 
-    expect(onSend).toHaveBeenCalledWith(draft)
+    expect(onSend).toHaveBeenCalledWith(draft, { addAssistant: false })
     expect(screen.queryByText('ubiquity')).not.toBeInTheDocument()
   })
 
@@ -156,11 +167,87 @@ describe('SelectionAgentComposeBar', () => {
     expect(screen.getByText('selection.settings.agent_issue.no_model')).toBeInTheDocument()
   })
 
-  it('keeps sending available while Cherry Assistant is missing, since sending recreates it', () => {
-    mocks.agents = []
-    renderBar()
+  describe('while Cherry Assistant is missing', () => {
+    const addBackButton = () => screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.send' })
+    const holdDraft = (text: string) => {
+      const actions = { focus: vi.fn(), getDraft: () => ({ text, tokens: [] }) } as unknown as ComposerSurfaceActions
+      act(() => mocks.surface?.onActionsChange?.(actions))
+    }
 
-    expect(mocks.surface?.sendDisabled).toBe(false)
+    beforeEach(() => {
+      mocks.agents = []
+    })
+
+    it('says so on the agent label and turns the send button into adding it back and sending', () => {
+      const { onSend } = renderBar()
+      holdDraft('Explain')
+
+      expect(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.title' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'send' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      fireEvent.click(addBackButton())
+
+      const [draft, options] = onSend.mock.calls[0] as [ComposerSerializedDraft, object]
+      expect(options).toEqual({ addAssistant: true })
+      expect(draft.text.endsWith('\nExplain')).toBe(true)
+      expect(draft.tokens[0]).toMatchObject({ kind: 'quote', description: 'ubiquity' })
+    })
+
+    it('moves to that button on Enter instead of adding it back unasked', async () => {
+      const { onSend } = renderBar()
+
+      act(() => void mocks.surface?.onSendDraft({ text: 'Explain', tokens: [] }))
+
+      await waitFor(() => expect(addBackButton()).toHaveFocus())
+      expect(onSend).not.toHaveBeenCalled()
+    })
+
+    it('ignores a held Enter and adds it back on a separate press', async () => {
+      const user = userEvent.setup()
+      const { onSend } = renderBar()
+      holdDraft('Explain')
+      const sendFromEditor = () => act(() => void mocks.surface?.onSendDraft({ text: 'Explain', tokens: [] }))
+      document.body.addEventListener('keydown', sendFromEditor, { once: true })
+
+      await user.keyboard('{Enter>4/}')
+      expect(addBackButton()).toHaveFocus()
+      expect(onSend).not.toHaveBeenCalled()
+
+      await user.keyboard('{Enter}')
+      expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.anything(), { addAssistant: true })
+    })
+
+    it('sends normally again once another agent is bound', () => {
+      const { rerender, onSend } = renderBar()
+      mocks.agents = [{ ...CHERRY, id: 'dev', name: 'Dev', configuration: {} }]
+      rerender({ target: { agentId: 'dev', workspace: { type: 'system' } } })
+
+      expect(screen.getByRole('button', { name: 'Dev' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'send' })).toBeInTheDocument()
+      act(() => void mocks.surface?.onSendDraft({ text: 'Explain', tokens: [] }))
+      expect(onSend).toHaveBeenCalledWith(expect.anything(), { addAssistant: false })
+    })
+
+    it('relies on the failed send until the agents have loaded', () => {
+      mocks.agents = undefined
+      renderBar({ assistantMissing: true })
+
+      expect(addBackButton()).toBeEnabled()
+    })
+
+    it('names the cause and keeps the button when adding it back failed', () => {
+      renderBar({ assistantMissing: true, error: 'restore failed' })
+
+      expect(screen.getByText('restore failed')).toBeInTheDocument()
+      expect(addBackButton()).toBeEnabled()
+    })
+
+    it('does not add it back for a send that the missing work directory would block', () => {
+      renderBar({ target: { agentId: null, workspace: { type: 'user', workspaceId: 'gone' } } })
+
+      expect(screen.getByText('selection.agent.workspace_unavailable_hint')).toBeInTheDocument()
+      expect(addBackButton()).toBeDisabled()
+    })
   })
 
   it('blocks sending when the chosen work directory no longer exists', () => {

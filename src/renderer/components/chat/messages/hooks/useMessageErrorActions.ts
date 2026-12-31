@@ -32,7 +32,7 @@ export function useMessageErrorActions(options: MessageErrorActionOptions): Mess
       const { showErrorDetailPopup } = await import('@renderer/components/ErrorDetailModal')
       const model = getMessageListItemModel(input.message)
       const traceAttemptId = input.error?.traceAttemptId
-      showErrorDetailPopup({
+      void showErrorDetailPopup({
         error: input.error,
         subject: getDoctorSubject(input.message),
         incident: {

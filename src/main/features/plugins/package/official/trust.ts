@@ -89,8 +89,17 @@ export function eligibleApprovals(catalog: Catalog, entries: ExecutionApprovals[
   })
 }
 
+// Older signed checkpoints can carry a Worker flag. Never propagate it into the next signature.
+const signedApprovals = approvals.extend({
+  entries: z.array(
+    approvals.shape.entries.element
+      .extend({ worker: z.boolean().optional() })
+      .transform(({ pluginId, version, integrity, live }) => ({ pluginId, version, integrity, live }))
+  )
+})
+
 export async function verifyApprovals(raw: Uint8Array, key: KeyObject, catalog: Catalog) {
-  const { sequence, entries } = approvals.parse(await authenticate(raw, key, approvalsHeader))
+  const { sequence, entries } = signedApprovals.parse(await authenticate(raw, key, approvalsHeader))
   if (sequence !== catalog.sequence) throw new Error('Stale execution approvals')
   return { sequence, entries: eligibleApprovals(catalog, entries) }
 }
@@ -155,7 +164,6 @@ export function isCatalogExpired(catalog: Catalog) {
 export async function verifyCatalog(raw: Uint8Array, key: KeyObject, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, key)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, key))
-  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 

@@ -401,6 +401,7 @@
   "pr.state.closed": "クローズ",
   "pr.state.draft": "ドラフト",
   "pr.state.merged": "マージ済み",
+  "pr.state.queued": "キュー待ち",
   "pr.tabs.artifacts": "成果物",
   "pr.tabs.checks": "チェック",
   "pr.tabs.overview": "概要",

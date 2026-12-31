@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { createPortal } from 'react-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { InputGroup, InputGroupAddon, InputGroupInput } from '../input-group'
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from '../input-group'
 
 afterEach(cleanup)
 
@@ -54,5 +54,19 @@ describe('InputGroupAddon focus', () => {
     await user.click(screen.getByRole('textbox', { name: 'Popup field' }))
 
     expect(screen.getByRole('textbox', { name: 'Popup field' })).toHaveFocus()
+  })
+
+  it('focuses an associated textarea when its addon is clicked', async () => {
+    const user = userEvent.setup()
+    render(
+      <InputGroup>
+        <InputGroupTextarea aria-label="Comment" />
+        <InputGroupAddon align="block-end">Footer hint</InputGroupAddon>
+      </InputGroup>
+    )
+
+    await user.click(screen.getByText('Footer hint'))
+
+    expect(screen.getByRole('textbox', { name: 'Comment' })).toHaveFocus()
   })
 })

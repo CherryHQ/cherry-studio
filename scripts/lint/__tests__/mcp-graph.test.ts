@@ -269,6 +269,11 @@ it('reviews new and missing approval, dispatch and response edges together', () 
       'bindDispatch callTool callToolOrTask forwardRequest readResource settings.resolveExternal',
     'src/main/ai/mcp/connections/ClientMcpConnection.ts': 'callTool callToolOrTask readResource',
     'src/main/ai/mcp/createMcpBridgeServer.ts': 'callTool callToolWithTaskSupport getResource',
+    'src/main/ai/mcp/gateway/SessionMcpGateway.ts': 'callTool mcpApproval.approveLocalLeasedMcpTool',
+    'src/main/ai/mcp/gateway/providers/BuiltinDomainProvider.ts': 'mcpApproval.isLocalHeadlessBuiltinToolExposed',
+    'src/main/ai/mcp/gateway/providers/ExternalMcpProvider.ts':
+      'callTool callToolWithTaskSupport forwardRequest mcpApproval.isLocalExternalMcpToolVisible',
+    'src/main/ai/mcp/gateway/providers/inProcessMcpProvider.ts': 'callTool',
     'src/main/ai/mcp/hostedMount.ts': 'settings.resolveExternal',
     'src/main/ai/mcp/mcpAppLaunch.ts': 'getResource settings.resolveExternal',
     'src/main/ai/mcp/resourcePreview.ts': 'getResource',
@@ -297,7 +302,7 @@ it('reviews new and missing approval, dispatch and response edges together', () 
     'src/main/ai/toolApproval/mcpAccess.ts':
       'builtinToolAccess resolveMcpSourceSkillAccess settings.resolveExternal toMcpToolAccess',
     'src/main/ai/toolApproval/mcpApproval.ts':
-      'mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation registry.dispatch registry.register resolveMcpSourceSkillAccess toolDecision.authorizeTool',
+      'mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation registry.dispatch registry.register resolveMcpSourceSkillAccess toolDecision.authorizeTool',
     'src/main/ai/toolApproval/piToolGate.ts':
       'mcpAccess.liveExternalToolAccess mcpAccess.sessionToolAccess mcpAccess.watchMcpRevocation nativeDecision.authorizeNativeTool nativeInspection.inspectShellCommand pathContainment.isPathWithinAllowedRoots registry.register toolDecision.authorizeTool',
     'src/main/ai/tools/adapters/aiSdk/builtin/builtinPluginTools.ts': 'chatGate.bindBuiltinChatTool',

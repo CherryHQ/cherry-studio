@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { kbTreeOutputSchema } from '@shared/ai/builtinTools'
+import { KB_SEARCH_NO_MATCHES_PREFIX, kbTreeOutputSchema } from '@shared/ai/builtinTools'
 
 vi.mock('@logger', () => ({
   loggerService: { withContext: () => ({ debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() }) }
@@ -40,6 +40,7 @@ vi.mock('@application', () => ({
 }))
 
 import {
+  KNOWLEDGE_LOOKUP_ERROR_NOTE,
   knowledgeListModelOutput,
   knowledgeManageModelOutput,
   knowledgeReadModelOutput,
@@ -52,10 +53,24 @@ import {
 afterEach(() => vi.restoreAllMocks())
 
 describe('searchKnowledge', () => {
-  it('guides the model to list bases and retry an empty search', () => {
-    expect(knowledgeSearchModelOutput([])).toEqual({
+  it('guides the model to list bases and retry an empty search with query refinement strategies', () => {
+    const result = knowledgeSearchModelOutput([])
+    expect(result.type).toBe('text')
+    const value = result.value as string
+    expect(value.startsWith(`${KB_SEARCH_NO_MATCHES_PREFIX} `)).toBe(true)
+    expect(value).toMatch(/call kb_list first.*retry kb_search/)
+    expect(value).toMatch(
+      /domain-neutral terms.*without domain-specific nouns.*embedding recall clusters by topic domain/
+    )
+    expect(value).toMatch(/alternate access paths.*concept names.*author names.*synonyms/)
+  })
+
+  it('passes non-empty search results through as json and maps lookup errors to the error note', () => {
+    const hits = [{ id: 'abc-1', content: 'matched chunk', score: 0.8 }]
+    expect(knowledgeSearchModelOutput(hits)).toEqual({ type: 'json', value: hits })
+    expect(knowledgeSearchModelOutput({ error: 'vector store down' })).toEqual({
       type: 'text',
-      value: expect.stringMatching(/call kb_list first.*retry kb_search/)
+      value: KNOWLEDGE_LOOKUP_ERROR_NOTE
     })
   })
 

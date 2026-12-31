@@ -6,7 +6,11 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import semver from 'semver'
 
 import { listingFiles, maxReadmeBytes, readIntroduction } from '@cherrystudio/agent-plugin-format/listing'
-import { isReleaseVersion, parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
+import {
+  assertCapabilityEngines,
+  isReleaseVersion,
+  parseCommunityManifest
+} from '@cherrystudio/agent-plugin-format/manifest'
 
 import { readRegularFile } from './archive'
 
@@ -63,7 +67,11 @@ export function validateProject(path: string, parse = parseCommunityManifest) {
   const directory = lstatSync(path).isDirectory()
   const file = directory ? join(path, 'plugin.json') : path
   const bytes = readRegularFile(file, 256 * 1024)
-  const manifest = atFile(file, () => parse(bytes))
+  const manifest = atFile(file, () => {
+    const parsed = parse(bytes)
+    assertCapabilityEngines(parsed.extension)
+    return parsed
+  })
   if (directory) checkListing(path, manifest.version)
   return { manifest, bytes, directory }
 }

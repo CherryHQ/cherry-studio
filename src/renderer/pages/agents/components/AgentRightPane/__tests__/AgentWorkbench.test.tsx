@@ -36,6 +36,7 @@ import type {
   PreferenceKeyType
 } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 vi.unmock('@data/hooks/useCache')
@@ -1281,6 +1282,62 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     await user.click(toggle())
     act(() => uiPluginRegistry.disablePlugin('plugin.draft'))
     expect(draft).not.toBeInTheDocument()
+  })
+
+  it('retains a page label on an inactive tab and clears it immediately when the plugin tab store resets', async () => {
+    const user = userEvent.setup()
+    const tabState = new Map<string, SurfacePageTab | null>()
+    const listeners = new Set<() => void>()
+    const setTabFor = (id: string, tab: SurfacePageTab | null) => {
+      tabState.set(id, tab)
+      for (const notify of listeners) notify()
+    }
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.review',
+        setup(ctx) {
+          for (const id of ['review', 'activity']) {
+            ctx.slots.register(agentRightPanelSlot, {
+              id,
+              icon: Puzzle,
+              whenHidden: 'close',
+              resolve: (scope) => ({
+                instanceKey: scope.sessionId,
+                title: id,
+                readiness: 'ready',
+                tab: {
+                  subscribe: (listener) => {
+                    listeners.add(listener)
+                    return () => listeners.delete(listener)
+                  },
+                  getSnapshot: () => tabState.get(id) ?? null
+                }
+              }),
+              component: function Panel() {
+                return (
+                  <button type="button" onClick={() => setTabFor(id, { label: '#42 · Queued' })}>
+                    Select {id}
+                  </button>
+                )
+              }
+            })
+          }
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    const openReview = () => user.click(screen.getByTestId('workbench-tool-tile-review'))
+    await openReview()
+    await user.click(screen.getByRole('button', { name: 'Select review' }))
+    expect(screen.getByRole('tab', { name: '#42 · Queued' })).toHaveAttribute('aria-selected', 'true')
+    await openLauncherViaPlus(user)
+    await user.click(screen.getByTestId('workbench-tool-tile-activity'))
+    expect(screen.getByRole('tab', { name: 'activity' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '#42 · Queued' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByRole('button', { name: 'Select review' })).toBeNull()
+    act(() => setTabFor('review', null))
+    expect(screen.getByRole('tab', { name: 'review' })).toHaveAttribute('aria-selected', 'false')
   })
 
   it.each(['keep', 'close'] as const)(

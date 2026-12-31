@@ -17,13 +17,15 @@ const errorTranslationKeys: Partial<Record<DictationErrorCategory, string>> = {
   voice_unavailable: 'settings.voice.status.voice_unavailable',
   unsupported: 'settings.voice.status.unsupported',
   asset_required: 'settings.voice.status.asset_required',
+  locale_limit_reached: 'settings.voice.status.locale_limit_reached',
   microphone_permission: 'settings.voice.microphone.denied',
   operation_failed: 'settings.voice.status.operation_failed',
   recording_failed: 'settings.voice.status.recording_failed',
   microphone_unavailable: 'settings.voice.status.microphone_unavailable',
   microphone_unreadable: 'settings.voice.status.microphone_unreadable',
   transcription_failed: 'settings.voice.status.operation_failed',
-  clipboard_failed: 'settings.voice.status.operation_failed'
+  clipboard_failed: 'settings.voice.status.operation_failed',
+  preparation_failed: 'settings.voice.dictation.preparation_failed'
 }
 
 const settingsRecoveryErrors = new Set<DictationErrorCategory>([
@@ -31,6 +33,7 @@ const settingsRecoveryErrors = new Set<DictationErrorCategory>([
   'voice_unavailable',
   'unsupported',
   'asset_required',
+  'locale_limit_reached',
   'microphone_permission',
   'microphone_unavailable',
   'microphone_unreadable'
@@ -105,7 +108,7 @@ const InputBar = ({
         })}`
       : dictation.phase === 'idle'
         ? undefined
-        : t(phaseTranslationKeys[dictation.phase])
+        : t(dictation.preparing ? 'settings.voice.dictation.phase.preparing' : phaseTranslationKeys[dictation.phase])
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
