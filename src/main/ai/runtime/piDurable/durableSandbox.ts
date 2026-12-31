@@ -30,6 +30,8 @@ import { runsInSandbox } from '@main/ai/toolApproval/toolGuards'
 import { isMac, isWin } from '@main/core/platform'
 import { isSameOrInside } from '@main/utils/file'
 
+import { observePiShellStreamChunk } from './piCodingToolWrappers'
+
 const logger = loggerService.withContext('DurableSandbox')
 
 type BashTool = ReturnType<typeof createBashTool>
@@ -190,7 +192,9 @@ export async function prepareDurableSandbox(options: {
     const forward = async (stream: AsyncIterable<Uint8Array>, name: 'stdout' | 'stderr') => {
       const decoder = new TextDecoder()
       const emit = (text: string) => {
-        if (text) execOptions?.onOutput?.(text, context, { stream: name })
+        if (!text) return
+        observePiShellStreamChunk(text, name)
+        execOptions?.onOutput?.(text, context, { stream: name })
       }
       for await (const chunk of stream) {
         emit(decoder.decode(chunk, { stream: true }))

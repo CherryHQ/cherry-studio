@@ -10,7 +10,14 @@ import {
   fauxToolCall,
   type ToolResultMessage
 } from '@earendil-works/pi-ai'
-import { createRegistry, defineExtension, Harness, type ToolExecutionApi } from '@earendil-works/pi-durable'
+import {
+  createRegistry,
+  defineExtension,
+  defineTool,
+  Harness,
+  type EntryRecord,
+  type ToolExecutionApi
+} from '@earendil-works/pi-durable'
 import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
 import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import {
@@ -20,12 +27,16 @@ import {
   createReadTool,
   createWriteTool
 } from '@earendil-works/pi-durable/tools'
+import { obj } from '@earendil-works/pi-schema'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 
 import {
   collapseCarriageReturns,
   countLines,
   formatEditDiffOutput,
+  observePiShellStreamChunk,
   truncateMiddleOutput,
   wrapPiCodingTools,
   wrapPiEditTool,
@@ -34,12 +45,12 @@ import {
   wrapPiWriteTool
 } from './piCodingToolWrappers'
 
-async function runHarnessToolCall(
+async function runHarnessEntries(
   cwd: string,
   tools: ReturnType<typeof wrapPiCodingTools>,
   toolName: string,
   args: Parameters<typeof fauxToolCall>[1]
-): Promise<ToolResultMessage> {
+): Promise<readonly EntryRecord[]> {
   const fake = fauxProvider()
   fake.setResponses([
     fauxAssistantMessage(fauxToolCall(toolName, args), { stopReason: 'toolUse' }),
@@ -68,15 +79,25 @@ async function runHarnessToolCall(
     harness.resume()
     await submission.wait(BACKGROUND_CONTEXT)
     const entries = await conversation.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
-    const toolResult = entries.items
-      .flatMap((entry) => entry.model ?? [])
-      .find((msg): msg is ToolResultMessage => msg.role === 'toolResult')
-    if (!toolResult) throw new Error('Expected a toolResult entry')
-    return toolResult
+    return entries.items
   } finally {
     await harness.close(BACKGROUND_CONTEXT)
     await env.cleanup(BACKGROUND_CONTEXT)
   }
+}
+
+async function runHarnessToolCall(
+  cwd: string,
+  tools: ReturnType<typeof wrapPiCodingTools>,
+  toolName: string,
+  args: Parameters<typeof fauxToolCall>[1]
+): Promise<ToolResultMessage> {
+  const entries = await runHarnessEntries(cwd, tools, toolName, args)
+  const toolResult = entries
+    .flatMap((entry) => entry.model ?? [])
+    .find((msg): msg is ToolResultMessage => msg.role === 'toolResult')
+  if (!toolResult) throw new Error('Expected a toolResult entry')
+  return toolResult
 }
 
 function textOf(message: ToolResultMessage): string {
@@ -221,6 +242,24 @@ describe('piCodingToolWrappers', () => {
       expect(collapseCarriageReturns('100%\r\x1b[K')).toBe('100%')
       expect(collapseCarriageReturns('line1\r\nline2\r\n')).toBe('line1\nline2\n')
       expect(collapseCarriageReturns('a\tb\n你好🚀\n')).toBe('a\tb\n你好🚀\n')
+    })
+
+    it('preserves unterminated payloads followed by merged progress updates or arbitrary CR text', () => {
+      const largeJson = JSON.stringify({ payload: 'x'.repeat(28_000), end: 'TAIL_SENTINEL' })
+      const curlTail = '100 28034  100 28034    0     0  35.5M      0 --:--:-- --:--:-- --:--:-- 29.7M'
+      const mergedLarge = collapseCarriageReturns(
+        `${largeJson}\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\r${curlTail}`
+      )
+      expect(mergedLarge).toContain(largeJson)
+      expect(mergedLarge).toContain(curlTail)
+      expect(mergedLarge).not.toContain('--:--:--     0')
+
+      const shortJson = '{"ok":true,"pct":"50%"}'
+      const mergedShort = collapseCarriageReturns(`${shortJson}\r  0 0 0 0 --:--:--\r${curlTail}`)
+      expect(mergedShort).toBe(`${shortJson}\n${curlTail}`)
+
+      // Ambiguous non-progress CR text on a combined stream is preserved instead of silently erased.
+      expect(collapseCarriageReturns('first payload\rsecond payload')).toBe('first payload\nsecond payload')
     })
   })
 
@@ -437,6 +476,155 @@ describe('piCodingToolWrappers', () => {
       expect(text).toContain(`Full output: ${spillPath}`)
       expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(1500)
       expect(countLines(text)).toBeLessThanOrEqual(20)
+    })
+
+    it('preserves unterminated stdout JSON followed by stderr progress updates for direct and nested calls', async () => {
+      const part1 = `{"head":"START_JSON","pad":"${'a'.repeat(39_970)}`
+      const part2 = `${'b'.repeat(8_030)}","tail":"END_JSON"}`
+      const fullJson = part1 + part2
+      const progressFrame1 = '\r  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0'
+      const progressFrame2 = '\r100 48056  100 48056    0     0  35.5M      0 --:--:-- --:--:-- --:--:-- 29.7M'
+
+      const curlLikeBash = wrapPiShellTool(
+        createBashTool({
+          background: async (_command, options, context) => {
+            observePiShellStreamChunk(part1, 'stdout')
+            options.onOutput?.(part1, context, { stream: 'stdout' })
+            observePiShellStreamChunk(progressFrame1, 'stderr')
+            options.onOutput?.(progressFrame1, context, { stream: 'stderr' })
+            observePiShellStreamChunk(part2, 'stdout')
+            options.onOutput?.(part2, context, { stream: 'stdout' })
+            observePiShellStreamChunk(progressFrame2, 'stderr')
+            options.onOutput?.(progressFrame2, context, { stream: 'stderr' })
+            return { ok: true, value: { exitCode: 0 } }
+          }
+        })
+      )
+
+      const directResult = await runHarnessToolCall(tmpDir, [curlLikeBash], 'bash', {
+        command: 'curl -N http://127.0.0.1/data.json'
+      })
+      expect(directResult.isError).toBe(false)
+      const directText = textOf(directResult)
+      expect(directText).toContain(fullJson)
+      expect(directText).toContain(progressFrame2.slice(1))
+      expect(directText).not.toContain('--:--:--     0')
+
+      // Nested caller (as in codemode) must receive intact SDK structuredOutput without CR loss.
+      const mergedPayload = JSON.stringify({ data: 'z'.repeat(27_000), marker: 'NESTED_COMPLETE' })
+      const mergedCurlBash = wrapPiShellTool(
+        createBashTool({
+          background: async (_command, options, context) => {
+            const combined = `${mergedPayload}${progressFrame1}${progressFrame2}`
+            observePiShellStreamChunk(combined, 'stdout')
+            options.onOutput?.(combined, context, { stream: 'stdout' })
+            return { ok: true, value: { exitCode: 0 } }
+          }
+        })
+      )
+      const nestedCaller = defineTool({
+        name: 'nested_runner',
+        description: 'Calls bash as a nested tool',
+        parameters: obj({}),
+        async execute(_args, api, context) {
+          const nested = await api.executeTool('bash', { command: 'curl -N file:///data.json 2>&1' }, context, {
+            key: 'curl-1'
+          })
+          const value = nested.structuredOutput as { output: string; truncated: boolean; exitCode: number }
+          return {
+            output: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify({
+                  length: value.output.length,
+                  body: value.output.includes(mergedPayload),
+                  truncated: value.truncated,
+                  exitCode: value.exitCode
+                })
+              }
+            ]
+          }
+        }
+      })
+
+      const nestedResult = await runHarnessToolCall(tmpDir, [mergedCurlBash, nestedCaller], 'nested_runner', {})
+      expect(nestedResult.isError).toBe(false)
+      const nestedSummary = JSON.parse(textOf(nestedResult)) as {
+        length: number
+        body: boolean
+        truncated: boolean
+        exitCode: number
+      }
+      expect(nestedSummary).toEqual({
+        length: expect.any(Number),
+        body: true,
+        truncated: false,
+        exitCode: 0
+      })
+      expect(nestedSummary.length).toBeGreaterThanOrEqual(mergedPayload.length)
+    })
+
+    it('projects completed aliased edit, write, and bash calls while preserving original transcript arguments', async () => {
+      fs.writeFileSync(path.join(tmpDir, 'sample.ts'), 'const value = "old"\n', 'utf8')
+      const editEntries = await runHarnessEntries(tmpDir, wrapPiCodingTools([createEditTool()]), 'edit', {
+        filename: 'sample.ts',
+        old_string: '"old"',
+        new_string: '"new"'
+      })
+      const editModels = editEntries.flatMap((entry) => entry.model ?? [])
+      const editCall = editModels
+        .flatMap((msg) => (msg.role === 'assistant' ? msg.content : []))
+        .find((part) => part.type === 'toolCall' && part.name === 'edit')
+      const editResult = editModels.find((msg): msg is ToolResultMessage => msg.role === 'toolResult')
+      expect(editCall?.type).toBe('toolCall')
+      if (!editCall || editCall.type !== 'toolCall' || !editResult) return
+      expect(editCall.arguments).toEqual({ filename: 'sample.ts', old_string: '"old"', new_string: '"new"' })
+      expect(projectPiToolCall(editCall.name, editCall.arguments, editResult)).toMatchObject({
+        kind: 'edit',
+        filePath: 'sample.ts',
+        oldString: 'const value = "old"',
+        newString: 'const value = "new"'
+      })
+
+      const writeEntries = await runHarnessEntries(tmpDir, wrapPiCodingTools([createWriteTool()]), 'write', {
+        filePath: 'created.ts',
+        contents: 'export const x = 1\n'
+      })
+      const writeModels = writeEntries.flatMap((entry) => entry.model ?? [])
+      const writeCall = writeModels
+        .flatMap((msg) => (msg.role === 'assistant' ? msg.content : []))
+        .find((part) => part.type === 'toolCall' && part.name === 'write')
+      const writeResult = writeModels.find((msg): msg is ToolResultMessage => msg.role === 'toolResult')
+      expect(writeCall?.type).toBe('toolCall')
+      if (!writeCall || writeCall.type !== 'toolCall' || !writeResult) return
+      expect(writeCall.arguments).toEqual({ filePath: 'created.ts', contents: 'export const x = 1\n' })
+      expect(projectPiToolCall(writeCall.name, writeCall.arguments, writeResult)).toMatchObject({
+        kind: 'write',
+        filePath: 'created.ts',
+        content: 'export const x = 1\n'
+      })
+
+      const bashTool = wrapPiShellTool(
+        createBashTool({
+          background: async (_command, options, context) => {
+            options.onOutput?.('done\n', context, { stream: 'stdout' })
+            return { ok: true, value: { exitCode: 0 } }
+          }
+        })
+      )
+      const bashEntries = await runHarnessEntries(tmpDir, [bashTool], 'bash', { cmd: 'echo done' })
+      const bashModels = bashEntries.flatMap((entry) => entry.model ?? [])
+      const bashCall = bashModels
+        .flatMap((msg) => (msg.role === 'assistant' ? msg.content : []))
+        .find((part) => part.type === 'toolCall' && part.name === 'bash')
+      const bashResult = bashModels.find((msg): msg is ToolResultMessage => msg.role === 'toolResult')
+      expect(bashCall?.type).toBe('toolCall')
+      if (!bashCall || bashCall.type !== 'toolCall' || !bashResult) return
+      expect(bashCall.arguments).toEqual({ cmd: 'echo done' })
+      expect(projectPiToolCall(bashCall.name, bashCall.arguments, bashResult)).toMatchObject({
+        kind: 'shell',
+        command: 'echo done'
+      })
     })
   })
 })

@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { open, readFile, stat } from 'node:fs/promises'
 
 import type { ToolExecutionApi, ToolRegistration } from '@earendil-works/pi-durable'
+import type { ExecutionEnv, ShellExecOptions } from '@earendil-works/pi-durable/env'
 import type {
   createBashTool,
   createEditTool,
@@ -10,6 +12,16 @@ import type {
   EditToolDetails
 } from '@earendil-works/pi-durable/tools'
 
+import {
+  aliasPiToolArgs,
+  PI_CODING_PATH_ALIASES,
+  PI_EDIT_ENTRY_ARG_ALIASES,
+  PI_READ_ARG_ALIASES,
+  PI_SHELL_ARG_ALIASES,
+  PI_SHELL_BACKGROUND_ARG_ALIASES,
+  PI_WRITE_ARG_ALIASES
+} from '@cherrystudio/agent-runtime-pi-durable/tools'
+
 const DEFAULT_SHELL_MAX_BYTES = 50 * 1024
 const DEFAULT_SHELL_MAX_LINES = 2000
 const MAX_CAPTURE_OVERHEAD_BYTES = 64 * 1024
@@ -17,60 +29,19 @@ const MAX_FULL_SPILL_READ_BYTES = 4 * 1024 * 1024
 const LARGE_SPILL_HEAD_SLICE_BYTES = 256 * 1024
 const LARGE_SPILL_TAIL_SLICE_BYTES = 512 * 1024
 const EDIT_DIFF_SNIPPET_CHARS = 3_000
+const MAX_PROGRESS_FRAME_CHARS = 240
 
 const ESCAPE_SEQUENCE_RE =
   // oxlint-disable-next-line no-control-regex -- intentionally strips ANSI CSI/OSC/ESC sequences
   /\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\x1b[\x20-\x2f]*[\x30-\x7e]/g
-// Matches @earendil-works/chord sanitizeOutput control chars while leaving \t and \n intact (\r is collapsed first).
+// oxlint-disable-next-line no-control-regex -- intentionally matches ANSI erase-line CSI sequences
+const ANSI_ERASE_LINE_RE = /\x1b\[[012]?K/
+// Matches @earendil-works/chord sanitizeOutput control chars while leaving \t and \n intact (\r is handled separately).
 // oxlint-disable-next-line no-control-regex -- intentionally strips non-printable control bytes
 const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\ufff9-\ufffb]/g
-
-const PATH_ALIASES: Record<string, string> = {
-  file_path: 'path',
-  filePath: 'path',
-  filename: 'path',
-  file: 'path',
-  absolute_path: 'path'
-}
-
-const READ_ALIASES: Record<string, string> = {
-  ...PATH_ALIASES,
-  start_line: 'offset',
-  startLine: 'offset',
-  line: 'offset',
-  lines: 'limit',
-  max_lines: 'limit',
-  maxLines: 'limit'
-}
-
-const WRITE_ALIASES: Record<string, string> = {
-  ...PATH_ALIASES,
-  contents: 'content',
-  text: 'content',
-  data: 'content'
-}
-
-const EDIT_ENTRY_ALIASES: Record<string, string> = {
-  old_string: 'oldText',
-  new_string: 'newText',
-  old_str: 'oldText',
-  new_str: 'newText',
-  old: 'oldText',
-  new: 'newText'
-}
-
-const SHELL_BASE_ALIASES: Record<string, string> = {
-  cmd: 'command',
-  script: 'command',
-  timeout_seconds: 'timeout',
-  timeoutSeconds: 'timeout',
-  timeout_sec: 'timeout'
-}
-
-const SHELL_BACKGROUND_ALIASES: Record<string, string> = {
-  runInBackground: 'run_in_background',
-  background: 'run_in_background'
-}
+// Matches common terminal progress indicators (percentages, curl/wget meters, transfer rates, bars, spinners, counters).
+const PROGRESS_LIKE_RE =
+  /(?:\b\d{1,3}(?:\.\d+)?%|\b\d+(?:\.\d+)?\s*(?:[kKmMgGtT]?i?[bB]|it|files?|tests?|ops?)\/s\b|--:--:--|\bETA\b|[[#█▓▒░=]{4,}|^\s*\[\s*\d+\s*\/\s*\d+\s*\]|^\s*[|/\\\-⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s|$))/
 
 const NUMERIC_STRING_RE = /^-?\d+(?:\.\d+)?$/
 const POSITIVE_NUMERIC_STRING_RE = /^\d+(?:\.\d+)?$/
@@ -79,20 +50,22 @@ type ReadTool = ReturnType<typeof createReadTool>
 type WriteTool = ReturnType<typeof createWriteTool>
 type EditTool = ReturnType<typeof createEditTool>
 type ShellTool = ReturnType<typeof createBashTool> | ReturnType<typeof createPowerShellTool>
+export type ShellOutputStream = 'stdout' | 'stderr'
+
+type ShellStreamObserver = (text: string, stream: ShellOutputStream) => void
+
+const shellStreamObserverStorage = new AsyncLocalStorage<ShellStreamObserver>()
+
+/**
+ * Notify an active `wrapPiShellTool` call of a stream-tagged chunk (`stdout` vs `stderr`) before
+ * the SDK merges both streams. No-op outside a wrapped shell execution.
+ */
+export function observePiShellStreamChunk(text: string, stream: ShellOutputStream): void {
+  shellStreamObserverStorage.getStore()?.(text, stream)
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function aliasArgs(args: unknown, map: Record<string, string>): unknown {
-  if (!isPlainRecord(args)) return args
-  const out: Record<string, unknown> = { ...args }
-  for (const [from, to] of Object.entries(map)) {
-    if (!(from in out)) continue
-    if (!(to in out) || out[to] === undefined) out[to] = out[from]
-    delete out[from]
-  }
-  return out
 }
 
 function coerceNumericString(record: Record<string, unknown>, key: string, pattern: RegExp): void {
@@ -137,27 +110,134 @@ function formatByteLimit(bytes: number): string {
   return bytes % 1024 === 0 && bytes >= 1024 ? `${bytes / 1024}KB` : formatByteSize(bytes)
 }
 
+function stripAnsiAndControl(text: string): string {
+  const noAnsi = text.includes('\x1b') ? text.replace(ESCAPE_SEQUENCE_RE, '') : text
+  return noAnsi.replace(CONTROL_CHARS_RE, '')
+}
+
+function sharesProgressPrefix(prev: string, next: string): boolean {
+  const minLen = Math.min(prev.length, next.length)
+  if (minLen < 4) return false
+  let common = 0
+  while (common < minLen && prev.charCodeAt(common) === next.charCodeAt(common)) common++
+  if (common >= 4) return true
+  const prevWord = /^[A-Za-z_]{2,}[\s:[(]/.exec(prev)?.[0]
+  return prevWord !== undefined && next.startsWith(prevWord)
+}
+
+function isCollapsibleProgressFrame(prev: string, next: string, hadAnsiErase: boolean): boolean {
+  if (prev.length > MAX_PROGRESS_FRAME_CHARS) return false
+  if (hadAnsiErase) return true
+  if (sharesProgressPrefix(prev, next)) return true
+  // Never treat a JSON object payload as a progress frame even if its string values contain `%` or `ETA`.
+  if (prev.trimStart().startsWith('{')) return false
+  return PROGRESS_LIKE_RE.test(prev)
+}
+
+function collapseLineCarriageReturns(rawLine: string): string {
+  if (!rawLine.includes('\r')) return stripAnsiAndControl(rawLine)
+  const rawParts = rawLine.split('\r')
+  const kept: string[] = []
+  let current: string | undefined
+  let currentHadErase = false
+
+  for (const rawPart of rawParts) {
+    const partHasErase = ANSI_ERASE_LINE_RE.test(rawPart)
+    const cleaned = stripAnsiAndControl(rawPart)
+    if (cleaned === '') {
+      if (partHasErase) currentHadErase = true
+      continue
+    }
+    if (current === undefined) {
+      current = cleaned
+      currentHadErase = partHasErase
+      continue
+    }
+    if (isCollapsibleProgressFrame(current, cleaned, currentHadErase || partHasErase)) {
+      current = cleaned
+      currentHadErase = partHasErase
+    } else {
+      kept.push(current)
+      current = cleaned
+      currentHadErase = partHasErase
+    }
+  }
+  if (current !== undefined) kept.push(current)
+  return kept.join('\n')
+}
+
 /**
- * Strip ANSI escape sequences and collapse terminal carriage-return progress bars (`\r`), keeping
- * the final overwritten frame of each line while preserving CRLF line breaks.
+ * Strip ANSI escape sequences and safely collapse terminal progress-bar carriage returns (`\r`).
+ * Preserves CRLF line breaks and never discards arbitrary non-progress payloads (such as an
+ * unterminated stdout body followed by a merged stderr progress update).
  */
 export function collapseCarriageReturns(text: string): string {
-  const noAnsi = text.includes('\x1b') ? text.replace(ESCAPE_SEQUENCE_RE, '') : text
-  const normalized = noAnsi.includes('\r')
-    ? noAnsi
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .map((line) => {
-          if (!line.includes('\r')) return line
-          const parts = line.split('\r')
-          for (let i = parts.length - 1; i >= 0; i--) {
-            if (parts[i] !== '') return parts[i]
-          }
-          return ''
-        })
-        .join('\n')
-    : noAnsi
-  return normalized.replace(CONTROL_CHARS_RE, '')
+  if (!text.includes('\r')) return stripAnsiAndControl(text)
+  const lfNormalized = text.replace(/\r\n/g, '\n')
+  if (!lfNormalized.includes('\r')) return stripAnsiAndControl(lfNormalized)
+  return lfNormalized.split('\n').map(collapseLineCarriageReturns).join('\n')
+}
+
+/**
+ * Captures `stdout` and `stderr` chunks with separate unterminated-line buffers so progress updates
+ * on `stderr` never collide with an unterminated response on `stdout`, while completed lines flush
+ * in chronological order.
+ */
+class StreamLineCapture {
+  private readonly completed: string[] = []
+  private readonly pending: Record<ShellOutputStream, string> = { stdout: '', stderr: '' }
+  private totalBytes = 0
+  private overflowed = false
+  private sawData = false
+
+  constructor(private readonly maxBytes: number) {}
+
+  get complete(): boolean {
+    return this.sawData && !this.overflowed
+  }
+
+  push(text: string, stream: ShellOutputStream): void {
+    this.sawData = true
+    if (this.overflowed || text === '') return
+    const bytes = Buffer.byteLength(text, 'utf8')
+    if (this.totalBytes + bytes > this.maxBytes) {
+      this.overflowed = true
+      this.completed.length = 0
+      this.pending.stdout = ''
+      this.pending.stderr = ''
+      return
+    }
+    this.totalBytes += bytes
+    const combined = this.pending[stream] + text
+    const lastNewline = combined.lastIndexOf('\n')
+    if (lastNewline === -1) {
+      this.pending[stream] = combined
+      return
+    }
+    const finished = combined.slice(0, lastNewline + 1)
+    this.pending[stream] = combined.slice(lastNewline + 1)
+    this.completed.push(collapseCarriageReturns(finished))
+  }
+
+  markIncomplete(): void {
+    this.overflowed = true
+    this.completed.length = 0
+    this.pending.stdout = ''
+    this.pending.stderr = ''
+  }
+
+  finish(): string {
+    const parts = [...this.completed]
+    const trailing: string[] = []
+    for (const stream of ['stdout', 'stderr'] as const) {
+      const rem = this.pending[stream]
+      if (!rem) continue
+      const cleaned = collapseCarriageReturns(rem)
+      if (cleaned !== '') trailing.push(cleaned)
+    }
+    if (trailing.length > 0) parts.push(trailing.join('\n'))
+    return parts.join('')
+  }
 }
 
 /** Slice the longest prefix of `text` whose UTF-8 byte length is at most `maxBytes` without splitting code points. */
@@ -418,7 +498,7 @@ export function wrapPiReadTool<T extends ReadTool>(tool: T): T {
   return {
     ...tool,
     prepareArguments(args) {
-      const aliased = aliasArgs(args, READ_ALIASES)
+      const aliased = aliasPiToolArgs(args, PI_READ_ARG_ALIASES)
       if (isPlainRecord(aliased)) {
         coerceNumericString(aliased, 'offset', NUMERIC_STRING_RE)
         coerceNumericString(aliased, 'limit', NUMERIC_STRING_RE)
@@ -439,7 +519,7 @@ export function wrapPiWriteTool<T extends WriteTool>(tool: T): T {
   return {
     ...tool,
     prepareArguments(args) {
-      const aliased = aliasArgs(args, WRITE_ALIASES)
+      const aliased = aliasPiToolArgs(args, PI_WRITE_ARG_ALIASES)
       const prepared = basePrepare ? basePrepare(aliased) : aliased
       return requireArgs(tool.name, prepared, { path: 'string', content: 'string' }, ['path', 'content'])
     },
@@ -472,7 +552,10 @@ export function wrapPiEditTool<T extends EditTool>(tool: T): T {
     description,
     prepareArguments(args) {
       if (!isPlainRecord(args)) return basePrepare ? basePrepare(args) : args
-      const out = aliasArgs(args, { ...PATH_ALIASES, ...EDIT_ENTRY_ALIASES }) as Record<string, unknown>
+      const out = aliasPiToolArgs(args, {
+        ...PI_CODING_PATH_ALIASES,
+        ...PI_EDIT_ENTRY_ARG_ALIASES
+      }) as Record<string, unknown>
       if (typeof out.edits === 'string') {
         try {
           const parsed = JSON.parse(out.edits)
@@ -482,9 +565,9 @@ export function wrapPiEditTool<T extends EditTool>(tool: T): T {
         }
       }
       if (Array.isArray(out.edits)) {
-        out.edits = out.edits.map((entry) => aliasArgs(entry, EDIT_ENTRY_ALIASES))
+        out.edits = out.edits.map((entry) => aliasPiToolArgs(entry, PI_EDIT_ENTRY_ARG_ALIASES))
       } else if (isPlainRecord(out.edits)) {
-        out.edits = aliasArgs(out.edits, EDIT_ENTRY_ALIASES)
+        out.edits = aliasPiToolArgs(out.edits, PI_EDIT_ENTRY_ARG_ALIASES)
       }
       const prepared = basePrepare ? basePrepare(out) : out
       return requireArgs(tool.name, prepared, { path: 'string', edits: 'list of {oldText, newText}' }, [
@@ -523,6 +606,35 @@ function updateShellDescription(description: string, maxLines: number, maxBytes:
   )
 }
 
+function withObservedEnv(env: ExecutionEnv, capture: StreamLineCapture): ExecutionEnv {
+  return new Proxy(env, {
+    get(target, property) {
+      if (property === 'exec') {
+        return (
+          command: string | readonly string[],
+          options: ShellExecOptions | undefined,
+          ctx: Parameters<ExecutionEnv['exec']>[2]
+        ) => {
+          const onOutput = options?.onOutput
+          const wrappedOptions: ShellExecOptions | undefined = onOutput
+            ? {
+                ...options,
+                onOutput: (text, outputCtx, info) => {
+                  if (info.skipped !== undefined) capture.markIncomplete()
+                  else capture.push(text, info.stream)
+                  onOutput(text, outputCtx, info)
+                }
+              }
+            : options
+          return target.exec(command, wrappedOptions, ctx)
+        }
+      }
+      const value = Reflect.get(target, property, target)
+      return typeof value === 'function' ? value.bind(target) : value
+    }
+  })
+}
+
 export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
   const basePrepare = tool.prepareArguments
   const maxBytes = tool.outputLimits?.maxBytes ?? DEFAULT_SHELL_MAX_BYTES
@@ -530,7 +642,7 @@ export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
   const properties = isPlainRecord(tool.parameters.properties) ? tool.parameters.properties : {}
   const hasBackground = 'run_in_background' in properties
   const hasSandboxOverride = 'dangerouslyDisableSandbox' in properties
-  const aliases = hasBackground ? { ...SHELL_BASE_ALIASES, ...SHELL_BACKGROUND_ALIASES } : SHELL_BASE_ALIASES
+  const aliases = hasBackground ? { ...PI_SHELL_ARG_ALIASES, ...PI_SHELL_BACKGROUND_ARG_ALIASES } : PI_SHELL_ARG_ALIASES
   const expectedParams: Record<string, string> = {
     command: 'string',
     timeout: 'seconds',
@@ -542,7 +654,7 @@ export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
     ...tool,
     description: updateShellDescription(tool.description, maxLines, maxBytes),
     prepareArguments(args) {
-      const aliased = aliasArgs(args, aliases)
+      const aliased = aliasPiToolArgs(args, aliases)
       if (isPlainRecord(aliased)) {
         coerceNumericString(aliased, 'timeout', POSITIVE_NUMERIC_STRING_RE)
       }
@@ -550,38 +662,47 @@ export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
       return requireArgs(tool.name, prepared, expectedParams, ['command'])
     },
     async execute(args, api, context) {
+      // Nested/program callers (such as codemode) consume structuredOutput directly; leave SDK output untouched.
+      if (api.caller !== 'model') {
+        return tool.execute(args, api, context)
+      }
+
       const captureLimit = maxBytes + MAX_CAPTURE_OVERHEAD_BYTES
-      let captured = ''
-      let capturedBytes = 0
-      let capturedComplete = true
+      const streamCapture = new StreamLineCapture(captureLimit)
+      let fallbackCaptured = ''
+      let fallbackBytes = 0
+      let fallbackComplete = true
       let sawOutput = false
       let diagnosticSpillPath: string | undefined
 
       const wrappedApi = new Proxy(api, {
         get(target, property) {
+          if (property === 'env') {
+            return target.env ? withObservedEnv(target.env, streamCapture) : target.env
+          }
           if (property === 'output') {
             return (chunk: string | Uint8Array, skipped?: Parameters<ToolExecutionApi['output']>[1]) => {
               sawOutput = true
               if (skipped !== undefined) {
-                capturedComplete = false
+                fallbackComplete = false
+                streamCapture.markIncomplete()
                 return target.output(chunk, skipped)
               }
               if (typeof chunk === 'string') {
-                if (capturedComplete) {
+                if (fallbackComplete) {
                   const bytes = Buffer.byteLength(chunk, 'utf8')
-                  if (capturedBytes + bytes <= captureLimit) {
-                    captured += chunk
-                    capturedBytes += bytes
+                  if (fallbackBytes + bytes <= captureLimit) {
+                    fallbackCaptured += chunk
+                    fallbackBytes += bytes
                   } else {
-                    capturedComplete = false
-                    captured = ''
+                    fallbackComplete = false
+                    fallbackCaptured = ''
                   }
                 }
-                // Collapse intra-chunk carriage returns so live output and timeout partials stay clean.
-                const forwarded = chunk.includes('\r') ? collapseCarriageReturns(chunk) : chunk
-                return target.output(forwarded)
+              } else {
+                fallbackComplete = false
               }
-              capturedComplete = false
+              // Forward chunks unmodified so SDK retainedOutput/structuredOutput stay intact.
               return target.output(chunk)
             }
           }
@@ -597,7 +718,10 @@ export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
         }
       })
 
-      const result = await tool.execute(args, wrappedApi, context)
+      const result = await shellStreamObserverStorage.run(
+        (text, stream) => streamCapture.push(text, stream),
+        () => tool.execute(args, wrappedApi, context)
+      )
       if ('kind' in result || result.output !== undefined) return result
 
       const structured = isPlainRecord(result.structuredOutput) ? result.structuredOutput : undefined
@@ -608,8 +732,10 @@ export function wrapPiShellTool<T extends ShellTool>(tool: T): T {
 
       let shaped = spillPath ? await readShapedSpillFile(spillPath, { maxBytes, maxLines }) : undefined
       if (!shaped) {
-        const rawText = sawOutput && capturedComplete ? captured : api.retainedOutput().text
-        shaped = truncateMiddleOutput(collapseCarriageReturns(rawText), { maxBytes, maxLines, fullPath: spillPath })
+        const cleaned = streamCapture.complete
+          ? streamCapture.finish()
+          : collapseCarriageReturns(sawOutput && fallbackComplete ? fallbackCaptured : api.retainedOutput().text)
+        shaped = truncateMiddleOutput(cleaned, { maxBytes, maxLines, fullPath: spillPath })
       }
 
       return {

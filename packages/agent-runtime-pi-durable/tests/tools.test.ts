@@ -324,4 +324,79 @@ describe('@cherrystudio/agent-runtime-pi-durable/tools', () => {
       ]
     })
   })
+
+  it('projects aliased read, write, edit, and shell arguments with canonical precedence and without mutating input', () => {
+    const readInput = { filename: '/repo/a.ts', start_line: '5', max_lines: '20' }
+    expect(projectPiToolCall('read', readInput)).toMatchObject({
+      kind: 'read',
+      rawName: 'read',
+      filePath: '/repo/a.ts',
+      offset: 5,
+      limit: 20
+    })
+    expect(readInput).toEqual({ filename: '/repo/a.ts', start_line: '5', max_lines: '20' })
+
+    expect(projectPiToolCall('read', { path: '/repo/canonical.ts', filename: '/repo/ignored.ts' })).toMatchObject({
+      kind: 'read',
+      filePath: '/repo/canonical.ts'
+    })
+
+    const writeInput = { filePath: '/repo/b.ts', contents: 'hello\n' }
+    expect(projectPiToolCall('write', writeInput)).toMatchObject({
+      kind: 'write',
+      rawName: 'write',
+      filePath: '/repo/b.ts',
+      content: 'hello\n'
+    })
+    expect(writeInput).toEqual({ filePath: '/repo/b.ts', contents: 'hello\n' })
+
+    const editInput = { filename: '/repo/sample.ts', old_string: 'old', new_string: 'new' }
+    expect(
+      projectPiToolCall('edit', editInput, {
+        details: { patch: '@@ -1,1 +1,1 @@\n-old\n+new\n' }
+      })
+    ).toMatchObject({
+      kind: 'edit',
+      rawName: 'edit',
+      filePath: '/repo/sample.ts',
+      oldString: 'old',
+      newString: 'new'
+    })
+    expect(editInput).toEqual({ filename: '/repo/sample.ts', old_string: 'old', new_string: 'new' })
+
+    expect(
+      projectPiToolCall(
+        'edit',
+        {
+          absolute_path: '/repo/c.ts',
+          edits: [
+            { old_str: 'a', new_str: 'b' },
+            { old: 'c', new: 'd' }
+          ]
+        },
+        { details: { diffTruncated: true } }
+      )
+    ).toMatchObject({
+      kind: 'multi_edit',
+      filePath: '/repo/c.ts',
+      edits: [
+        { oldString: 'a', newString: 'b' },
+        { oldString: 'c', newString: 'd' }
+      ]
+    })
+
+    const bashInput = { cmd: 'echo done', timeout_seconds: '30' }
+    expect(projectPiToolCall('bash', bashInput)).toMatchObject({
+      kind: 'shell',
+      rawName: 'bash',
+      command: 'echo done',
+      timeout: 30
+    })
+    expect(bashInput).toEqual({ cmd: 'echo done', timeout_seconds: '30' })
+
+    expect(projectPiToolCall('bash', { command: 'real', cmd: 'ignored' })).toMatchObject({
+      kind: 'shell',
+      command: 'real'
+    })
+  })
 })
