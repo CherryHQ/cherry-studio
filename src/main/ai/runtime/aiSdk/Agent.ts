@@ -344,11 +344,15 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
         const finished = sawFinish
         // A tool-call round is a valid terminal state for the streaming transport and may carry
         // no text at all; the text/finish checks only constrain model-check style generations.
-        if (
-          !finished ||
-          (finishReason !== 'stop' && finishReason !== 'length' && finishReason !== 'tool-calls') ||
-          (finishReason !== 'tool-calls' && !text.trim())
-        ) {
+        // A content-filtered answer is the provider refusing the body, not a failed transport, and
+        // an empty tool-call round produced nothing at all — neither may pass as a live model.
+        const hasToolCalls = steps.some((step) => step.toolCalls.length > 0)
+        const terminalFinish =
+          finishReason === 'stop' ||
+          finishReason === 'length' ||
+          finishReason === 'content-filter' ||
+          finishReason === 'tool-calls'
+        if (!finished || !terminalFinish || (finishReason === 'tool-calls' ? !hasToolCalls : !text.trim())) {
           throw new InvalidResponseDataError({ message: 'Invalid response from model check', data: undefined })
         }
         return { text, usage, finishReason, rawFinishReason, steps }

@@ -2450,9 +2450,17 @@ export class AiService extends BaseService {
           prompt: 'hi',
           reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
         }
+        // A health check measures one credential against one model: no retries, and no
+        // cross-model fallback, or a working fallback would report a signed-out provider as
+        // reachable and persist it as enabled.
+        const singleShotRequest = {
+          ...textRequest,
+          allowCallerFallbacks: false,
+          requestOptions: { ...textRequest.requestOptions, maxRetries: 0 }
+        }
         probe = model.supportsStreaming
-          ? this.generateTextWithMode(textRequest, [], 'stream')
-          : this.generateText(textRequest)
+          ? this.generateTextWithMode(singleShotRequest, [], 'stream')
+          : this.generateText(singleShotRequest)
       }
 
       await Promise.race([probe, aborted])
