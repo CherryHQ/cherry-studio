@@ -177,6 +177,8 @@ vi.mock('@cherrystudio/ui', async () => {
   const { withManagerProbe } = await import('./__mocks__/dndDriver')
   const { ErrorBoundary, ErrorDetails, ErrorFallback } =
     await import('@cherrystudio/ui/components/primitives/error-boundary')
+  const { DEFAULT_ICON_STROKE_WIDTH, Icon, ICON_SIZES, iconVariants } =
+    await import('@cherrystudio/ui/components/primitives/icon')
   const { formatErrorDetails } = await import('@cherrystudio/ui/utils/error-details')
   const { useImagePreviewTransform } =
     await import('@cherrystudio/ui/components/composites/image-preview/use-image-preview-transform')
@@ -204,6 +206,10 @@ vi.mock('@cherrystudio/ui', async () => {
     })
   }
   return {
+    DEFAULT_ICON_STROKE_WIDTH,
+    Icon,
+    ICON_SIZES,
+    iconVariants,
     KeyboardLayerProvider,
     ErrorBoundary,
     ErrorDetails,
