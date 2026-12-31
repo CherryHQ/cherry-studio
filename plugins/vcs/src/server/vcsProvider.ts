@@ -6,27 +6,47 @@ import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/pl
 import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type {
-  VcsTargetBranch,
-  VcsTargetBranchHintInput,
-  VcsTargetBranchOptions,
-  VcsTargetBranchSource,
   VcsBranch,
+  VcsChangedFile,
   VcsCommit,
   VcsConflictFile,
+  VcsDiffScope,
   VcsHead,
   VcsProvider,
   VcsPushTarget,
   VcsRemoteInfo,
-  VcsStatus
+  VcsStatus,
+  VcsTargetBranch,
+  VcsTargetBranchHintInput,
+  VcsTargetBranchOptions,
+  VcsTargetBranchSource
 } from '../contract'
 import { gitProviderId, parseTargetBranchRef } from '../contract'
-import { checkIgnoredPaths, createDiffRevisionCache, readDiffSummary, readFileDiff, readWorkingRenames } from './diff'
+import {
+  checkIgnoredPaths,
+  createDiffRevisionCache,
+  readDiffSummary,
+  type ReadDiffSummaryOptions,
+  readFileDiff,
+  readWorkingRenames
+} from './diff'
 import type { Git } from './git'
-import { listGitRefs } from './refs'
-import { currentBranch, type GitRepo, readRepo } from './repo'
+import { extractRemoteFetchRefspecs, listGitRefs, resolveTrackingRefForFetchSource } from './refs'
+import { type GitRepo, readHeadFast } from './repo'
+import {
+  type CheckoutStatusSnapshot,
+  REPO_PRIORITY,
+  type RepoConfigSnapshot,
+  type RepoEngine,
+  RepoEngineRegistry
+} from './repoEngine'
 import { captureTreeSnapshot } from './snapshot'
-import { type PorcelainEntry, readPorcelainStatus } from './status'
-import { readBranchBaseRef, readBranchFetchSource } from './worktreeProvisioner'
+import { type PorcelainEntry, readPorcelainStatus, readPorcelainV2Status } from './status'
+import {
+  BRANCH_BASE_REF_CONFIG_KEY,
+  BRANCH_SOURCE_REF_CONFIG_KEY,
+  BRANCH_SOURCE_REMOTE_CONFIG_KEY
+} from './worktreeProvisioner'
 import { createWorktree, listWorktrees, removeWorktree } from './worktrees'
 
 const DEFAULT_COMMIT_LIMIT = 50
@@ -46,10 +66,18 @@ export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
   readonly storage?: PluginStorageHandle
+  readonly engines?: RepoEngineRegistry
   readonly onTargetBranchHintChanged?: (event: TargetBranchHintChangeEvent) => void
 }
 
 export interface GitVcsProvider extends VcsProvider {
+  readonly engines: RepoEngineRegistry
+  getStatusSnapshot(cwd: string, opts?: CallOptions): Promise<CheckoutStatusSnapshot>
+  getDiffSummaryWithHints(
+    cwd: string,
+    scope: VcsDiffScope,
+    opts?: CallOptions & Pick<ReadDiffSummaryOptions, 'untrackedPaths' | 'knownHeadOid' | 'workingSummary'>
+  ): Promise<readonly VcsChangedFile[]>
   setSessionTargetBranch(
     cwd: string,
     sessionId: string,
@@ -111,28 +139,35 @@ async function computeRepoKey(commonDir: string): Promise<string> {
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16)
 }
 
-async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise<readonly VcsRemoteInfo[]> {
-  const namesOutput = await git.run(['remote'], { cwd, signal }).catch(() => '')
-  const rawNames = namesOutput
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
+function extractRemoteNamesFromConfig(config: RepoConfigSnapshot): string[] {
+  const seen = new Set<string>()
+  for (const entry of config.getByPrefixAndSuffix('remote.', '.url')) {
+    const name = entry.key.slice('remote.'.length, -'.url'.length)
+    if (name) seen.add(name)
+  }
+  const rawNames = [...seen]
+  return rawNames.includes('origin') ? ['origin', ...rawNames.filter((name) => name !== 'origin')] : rawNames
+}
 
-  // Always list origin first when present so callers see the primary remote first.
-  const ordered = rawNames.includes('origin') ? ['origin', ...rawNames.filter((name) => name !== 'origin')] : rawNames
+async function listRemotes(
+  git: Git,
+  cwd: string,
+  config: RepoConfigSnapshot,
+  signal?: AbortSignal
+): Promise<readonly VcsRemoteInfo[]> {
+  const ordered = extractRemoteNamesFromConfig(config)
+  if (ordered.length === 0) return []
+  const hasInsteadOf = config.entries.some((entry) => entry.key.startsWith('url.') && entry.key.endsWith('.insteadof'))
 
   const remotes: VcsRemoteInfo[] = []
   for (const name of ordered) {
-    const [resolvedUrl, rawUrl] = await Promise.all([
-      git
-        .run(['remote', 'get-url', name], { cwd, signal })
-        .then((out) => out.trim())
-        .catch(() => ''),
-      git
-        .run(['config', '--local', '--get', `remote.${name}.url`], { cwd, signal })
-        .then((out) => out.trim())
-        .catch(() => '')
-    ])
+    const rawUrl = config.getLocal(`remote.${name}.url`) ?? ''
+    const resolvedUrl = hasInsteadOf
+      ? await git
+          .run(['remote', 'get-url', name], { cwd, signal })
+          .then((out) => out.trim())
+          .catch(() => '')
+      : (config.get(`remote.${name}.url`) ?? '')
     const effectiveUrl = resolvedUrl || rawUrl
     if (effectiveUrl) {
       remotes.push({
@@ -145,36 +180,52 @@ async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise
   return remotes
 }
 
-async function readTracking(
-  git: Git,
-  cwd: string,
-  signal?: AbortSignal
-): Promise<{ readonly upstream: string | null; readonly ahead: number; readonly behind: number }> {
-  const upstreamRef = await git
-    .run(['rev-parse', '--symbolic-full-name', '@{upstream}'], { cwd, signal })
-    .then((out) => out.trim() || null)
-    .catch(() => null)
-  if (!upstreamRef) return { upstream: null, ahead: 0, behind: 0 }
-
-  const prefix = ['refs/remotes/', 'refs/heads/'].find((candidate) => upstreamRef.startsWith(candidate))
-  const upstream = prefix ? upstreamRef.slice(prefix.length) : upstreamRef
-
-  const counts = await git
-    .run(['rev-list', '--left-right', '--count', `${upstreamRef}...HEAD`], { cwd, signal })
-    .catch(() => '')
-  const [behindRaw, aheadRaw] = counts.trim().split(/\s+/)
-  return {
-    upstream,
-    behind: Number.parseInt(behindRaw ?? '0', 10) || 0,
-    ahead: Number.parseInt(aheadRaw ?? '0', 10) || 0
+function resolveUpstreamFromPorcelain(
+  branch: string | null,
+  rawUpstream: string | null,
+  config: RepoConfigSnapshot
+): string | null {
+  if (!rawUpstream) return null
+  if (branch) {
+    const bRemote = config.get(`branch.${branch}.remote`)
+    const bMerge = config.get(`branch.${branch}.merge`)
+    if (bRemote === '.' && bMerge?.startsWith('refs/heads/')) {
+      return bMerge.slice('refs/heads/'.length)
+    }
+    if (bRemote && bRemote !== '.' && bMerge?.startsWith('refs/heads/')) {
+      const fetchSpecs = extractRemoteFetchRefspecs(config)
+      const tracking = resolveTrackingRefForFetchSource(bRemote, bMerge, fetchSpecs)
+      if (tracking?.startsWith('refs/remotes/')) {
+        return tracking.slice('refs/remotes/'.length)
+      }
+    }
   }
+  for (const prefix of ['refs/remotes/', 'refs/heads/']) {
+    if (rawUpstream.startsWith(prefix)) return rawUpstream.slice(prefix.length)
+  }
+  // When a tag shares the tracking ref name (e.g. tag `origin/main`), porcelain v2 emits `remotes/origin/main`.
+  if (rawUpstream.startsWith('remotes/') && !extractRemoteNamesFromConfig(config).includes('remotes')) {
+    return rawUpstream.slice('remotes/'.length)
+  }
+  return rawUpstream
 }
 
-async function readGitConfigValue(git: Git, cwd: string, key: string, signal?: AbortSignal): Promise<string | null> {
-  return git
-    .run(['config', '--get', key], { cwd, signal })
-    .then((out) => out.trim() || null)
-    .catch(() => null)
+function readBranchFetchSourceFromConfig(branch: string, config: RepoConfigSnapshot) {
+  const remote = config.getLocal(`branch.${branch}.${BRANCH_SOURCE_REMOTE_CONFIG_KEY}`)?.trim() ?? ''
+  const ref = config.getLocal(`branch.${branch}.${BRANCH_SOURCE_REF_CONFIG_KEY}`)?.trim() ?? ''
+  if (!remote || !ref) return null
+  return { remote, ref }
+}
+
+function readBranchBaseRefFromConfig(branch: string, config: RepoConfigSnapshot): string | null {
+  const recorded = config.getLocal(`branch.${branch}.${BRANCH_BASE_REF_CONFIG_KEY}`)?.trim() ?? ''
+  if (recorded && (recorded.startsWith('refs/heads/') || recorded.startsWith('refs/remotes/'))) {
+    return recorded
+  }
+  const fetchSource = readBranchFetchSourceFromConfig(branch, config)
+  if (!fetchSource || !fetchSource.ref.startsWith('refs/heads/')) return null
+  const fetchSpecs = extractRemoteFetchRefspecs(config)
+  return resolveTrackingRefForFetchSource(fetchSource.remote, fetchSource.ref, fetchSpecs)
 }
 
 async function resolveCommitOid(git: Git, root: string, ref: string, signal?: AbortSignal): Promise<string | null> {
@@ -269,16 +320,14 @@ async function readPushConfig(
   git: Git,
   root: string,
   branch: string | null,
+  config: RepoConfigSnapshot,
   signal?: AbortSignal
 ): Promise<{ readonly pushTarget: VcsPushTarget | null; readonly pushDefaultRemote: string | null }> {
-  const [rawPushDefaultRemote, rawPushDefaultMode, rawBranchPushRemote, rawBranchRemote, rawBranchMerge] =
-    await Promise.all([
-      readGitConfigValue(git, root, 'remote.pushDefault', signal),
-      readGitConfigValue(git, root, 'push.default', signal),
-      branch ? readGitConfigValue(git, root, `branch.${branch}.pushRemote`, signal) : Promise.resolve(null),
-      branch ? readGitConfigValue(git, root, `branch.${branch}.remote`, signal) : Promise.resolve(null),
-      branch ? readGitConfigValue(git, root, `branch.${branch}.merge`, signal) : Promise.resolve(null)
-    ])
+  const rawPushDefaultRemote = config.get('remote.pushDefault')
+  const rawPushDefaultMode = config.get('push.default')
+  const rawBranchPushRemote = branch ? config.get(`branch.${branch}.pushRemote`) : null
+  const rawBranchRemote = branch ? config.get(`branch.${branch}.remote`) : null
+  const rawBranchMerge = branch ? config.get(`branch.${branch}.merge`) : null
 
   const normalizeRemote = (value: string | null): string | null => {
     if (!value || value === '.') return null
@@ -332,6 +381,7 @@ async function readPushConfig(
 }
 
 export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): GitVcsProvider {
+  const engines = opts.engines ?? new RepoEngineRegistry(git)
   const targetWriteQueues = new Map<string, Promise<unknown>>()
 
   const serializeTargetWrite = <T>(queueKey: string, task: () => Promise<T>): Promise<T> => {
@@ -346,24 +396,18 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
   const classifyTargetRef = async (
     root: string,
     targetRef: string,
+    config: RepoConfigSnapshot,
     signal?: AbortSignal,
     source?: VcsTargetBranchSource
   ): Promise<VcsTargetBranch> => {
-    const [fullRefName, remotesOutput] = await Promise.all([
-      git
-        .run(['rev-parse', '--symbolic-full-name', targetRef], { cwd: root, signal })
-        .then((out) => out.trim() || null)
-        .catch(() => null),
-      git
-        .run(['remote'], { cwd: root, signal })
-        .then((out) =>
-          out
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter(Boolean)
-        )
-        .catch(() => [] as string[])
-    ])
+    const fullRefName =
+      targetRef.startsWith('refs/heads/') || targetRef.startsWith('refs/remotes/')
+        ? targetRef
+        : await git
+            .run(['rev-parse', '--symbolic-full-name', targetRef], { cwd: root, signal })
+            .then((out) => out.trim() || null)
+            .catch(() => null)
+    const remotesOutput = extractRemoteNamesFromConfig(config)
     const parsed = parseTargetBranchRef(targetRef, fullRefName, remotesOutput)
     return source ? { ...parsed, source } : parsed
   }
@@ -403,139 +447,184 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
   const resolveEffectiveTarget = async (
     repo: GitRepo,
+    engine: RepoEngine,
     sessionId: string | undefined,
     signal?: AbortSignal
   ): Promise<VcsTargetBranch | null> => {
     const root = repo.root
-    const [stored, branch] = await Promise.all([
+    const [stored, headInfo, config] = await Promise.all([
       opts.storage && sessionId
         ? computeRepoKey(repo.commonDir).then((repoKey) => readStoredTargetState(sessionId, repoKey))
         : Promise.resolve({ manualTarget: null, inferredTarget: null }),
-      currentBranch(git, root, signal)
+      readHeadFast(git, repo, signal),
+      engine.meta.getConfig(repo, signal)
     ])
-
-    // P1: explicit session selection by the user.
-    if (stored.manualTarget && (await resolveCommitOid(git, root, stored.manualTarget, signal))) {
-      return classifyTargetRef(root, stored.manualTarget, signal, 'manual')
+    const branch = headInfo?.kind === 'branch' ? headInfo.name : null
+    const extraRefs = [stored.manualTarget, stored.inferredTarget?.ref].filter((r): r is string => Boolean(r))
+    const refsFp = await engine.meta.refsFingerprint(repo.gitDir, branch, extraRefs)
+    const canCache = !refsFp.startsWith('missing|') && !config.fingerprint.startsWith('missing|')
+    const slotKey = `${repo.root}\0${sessionId ?? ''}`
+    const cacheKey = `${branch ?? ''}\0${stored.manualTarget ?? ''}\0${stored.inferredTarget?.branch ?? ''}:${stored.inferredTarget?.ref ?? ''}\0${refsFp}\0${config.fingerprint}`
+    if (canCache) {
+      const cached = engine.meta.getCachedTargetBranch<VcsTargetBranch | null>(slotKey, cacheKey)
+      if (cached !== undefined) return cached
     }
 
-    // P2: branch-bound external hint (e.g. an open PR's base branch).
-    if (
-      stored.inferredTarget &&
-      branch &&
-      stored.inferredTarget.branch === branch &&
-      !refMatchesLocalBranch(stored.inferredTarget.ref, branch) &&
-      (await resolveCommitOid(git, root, stored.inferredTarget.ref, signal))
-    ) {
-      return classifyTargetRef(root, stored.inferredTarget.ref, signal, 'inferred')
-    }
-
-    // P3: branch-scoped worktree creation base (excluding PR refs, SHAs, and self-refs).
-    if (branch) {
-      const worktreeBase = await readBranchBaseRef(git, root, branch, signal).catch(() => null)
-      if (
-        worktreeBase &&
-        isSafeTargetBranchRef(worktreeBase) &&
-        !refMatchesLocalBranch(worktreeBase, branch) &&
-        (await resolveCommitOid(git, root, worktreeBase, signal))
-      ) {
-        return classifyTargetRef(root, worktreeBase, signal, 'worktree')
+    const compute = async (): Promise<VcsTargetBranch | null> => {
+      // P1: explicit session selection by the user.
+      if (stored.manualTarget && (await resolveCommitOid(git, root, stored.manualTarget, signal))) {
+        return classifyTargetRef(root, stored.manualTarget, config, signal, 'manual')
       }
+
+      // P2: branch-bound external hint (e.g. an open PR's base branch).
+      if (
+        stored.inferredTarget &&
+        branch &&
+        stored.inferredTarget.branch === branch &&
+        !refMatchesLocalBranch(stored.inferredTarget.ref, branch) &&
+        (await resolveCommitOid(git, root, stored.inferredTarget.ref, signal))
+      ) {
+        return classifyTargetRef(root, stored.inferredTarget.ref, config, signal, 'inferred')
+      }
+
+      // P3: branch-scoped worktree creation base (excluding PR refs, SHAs, and self-refs).
+      if (branch) {
+        const worktreeBase = readBranchBaseRefFromConfig(branch, config)
+        if (
+          worktreeBase &&
+          isSafeTargetBranchRef(worktreeBase) &&
+          !refMatchesLocalBranch(worktreeBase, branch) &&
+          (await resolveCommitOid(git, root, worktreeBase, signal))
+        ) {
+          return classifyTargetRef(root, worktreeBase, config, signal, 'worktree')
+        }
+      }
+
+      // P4 & P5: repository default remote branch, falling back to local default branch.
+      const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
+      if (!defaultRef) return null
+      return classifyTargetRef(root, defaultRef, config, signal, 'default')
     }
 
-    // P4 & P5: repository default remote branch, falling back to local default branch.
-    const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
-    if (!defaultRef) return null
-    return classifyTargetRef(root, defaultRef, signal, 'default')
+    const resolved = await compute()
+    if (canCache) engine.meta.setCachedTargetBranch(slotKey, cacheKey, resolved)
+    return resolved
   }
 
   const revisionCache = createDiffRevisionCache(1500)
-  const repoCache = new Map<string, { repo: GitRepo; expiresAt: number }>()
-  const REPO_CACHE_TTL_MS = 2000
 
-  const invalidateCaches = () => {
+  const invalidateCaches = (cwd?: string) => {
     revisionCache.clear()
-    repoCache.clear()
+    engines.invalidate(cwd)
   }
 
-  const requireRepo = async (cwd: string, callOpts?: CallOptions): Promise<GitRepo> => {
-    const now = Date.now()
-    const cached = repoCache.get(cwd)
-    if (cached && now <= cached.expiresAt) return cached.repo
-    const repo = await readRepo(git, cwd, toSignal(callOpts))
-    if (!repo) {
-      repoCache.delete(cwd)
+  const requireRepoAndEngine = async (
+    cwd: string,
+    callOpts?: CallOptions
+  ): Promise<{ repo: GitRepo; engine: RepoEngine }> => {
+    const resolved = await engines.resolve(cwd, toSignal(callOpts))
+    if (!resolved) {
       throw new PluginError('GIT_NOT_REPO', `Not a Git repository: ${cwd}`, { outcome: 'response-received' })
     }
-    if (repoCache.size >= 64) repoCache.clear()
-    repoCache.set(cwd, { repo, expiresAt: now + REPO_CACHE_TTL_MS })
-    return repo
+    return resolved
   }
 
-  const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> => {
-    const repo = await requireRepo(cwd, callOpts)
-    return repo.root
+  const requireRepo = async (cwd: string, callOpts?: CallOptions): Promise<GitRepo> =>
+    (await requireRepoAndEngine(cwd, callOpts)).repo
+
+  const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> =>
+    (await requireRepo(cwd, callOpts)).root
+
+  const readStatusSnapshot = async (cwd: string, callOpts?: CallOptions): Promise<CheckoutStatusSnapshot> => {
+    const signal = toSignal(callOpts)
+    const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+    const { root } = repo
+    const tracker = engine.tracker(root, repo.gitDir)
+    tracker.setActive(true)
+
+    return engine.scheduler.runSingleFlight(
+      `status:${root}`,
+      REPO_PRIORITY.P1,
+      async (runSignal) => {
+        const [porcelain, config] = await Promise.all([
+          readPorcelainV2Status(git, root, runSignal, { untrackedMode: tracker.preferredUntrackedMode }),
+          engine.meta.getConfig(repo, runSignal)
+        ])
+
+        const branch = porcelain.branch
+        const headOid = porcelain.headOid
+        const entries = porcelain.entries
+        const upstream = resolveUpstreamFromPorcelain(branch, porcelain.rawUpstream, config)
+        const pushConfig = await readPushConfig(git, root, branch, config, runSignal)
+        const fetchSource = repo.isLinkedWorktree && branch ? readBranchFetchSourceFromConfig(branch, config) : null
+
+        const head: VcsHead = branch
+          ? { kind: 'branch', name: branch }
+          : {
+              kind: 'detached',
+              sha: headOid ?? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal: runSignal })).trim()
+            }
+
+        const status: VcsStatus = {
+          head,
+          headOid,
+          fetchSource,
+          upstream,
+          ahead: porcelain.ahead,
+          behind: porcelain.behind,
+          dirtyCount: entries.length,
+          stagedCount: entries.filter((entry) => !entry.untracked && entry.index !== ' ').length,
+          unstagedCount: entries.filter((entry) => !entry.untracked && entry.worktree !== ' ').length,
+          untrackedCount: entries.filter((entry) => entry.untracked).length,
+          hasConflicts: entries.some((entry) => entry.conflicted),
+          pushTarget: pushConfig.pushTarget,
+          pushDefaultRemote: pushConfig.pushDefaultRemote
+        }
+
+        const snapshot: CheckoutStatusSnapshot = {
+          root,
+          status,
+          entries,
+          untrackedPaths: porcelain.untrackedPaths,
+          headOid,
+          capturedAt: Date.now(),
+          generationKey: tracker.generationKey
+        }
+        tracker.recordSnapshot(snapshot)
+        return snapshot
+      },
+      signal
+    )
   }
 
   return {
     id: gitProviderId,
+    engines,
 
     async detectRepository(cwd, callOpts) {
       const signal = toSignal(callOpts)
-      const repo = await readRepo(git, cwd, signal)
-      if (!repo) return null
+      const resolved = await engines.resolve(cwd, signal)
+      if (!resolved) return null
+      const { repo, engine } = resolved
+      const config = await engine.meta.getConfig(repo, signal)
       return {
         root: repo.root,
         commonDir: repo.commonDir,
         isLinkedWorktree: repo.isLinkedWorktree,
-        remotes: await listRemotes(git, repo.root, signal)
+        remotes: await listRemotes(git, repo.root, config, signal)
       }
     },
 
+    getStatusSnapshot: readStatusSnapshot,
+
     async getStatus(cwd, callOpts) {
-      const signal = toSignal(callOpts)
-      const repo = await requireRepo(cwd, callOpts)
-      const { root } = repo
-      const [branch, entries, tracking, headOid] = await Promise.all([
-        currentBranch(git, root, signal),
-        readPorcelainStatus(git, root, signal),
-        readTracking(git, root, signal),
-        git
-          .run(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal })
-          .then((out) => out.trim())
-          .catch(() => undefined)
-      ])
-      const [pushConfig, fetchSource] = await Promise.all([
-        readPushConfig(git, root, branch, signal),
-        repo.isLinkedWorktree && branch ? readBranchFetchSource(git, root, branch, signal) : null
-      ])
-
-      const head: VcsHead = branch
-        ? { kind: 'branch', name: branch }
-        : { kind: 'detached', sha: headOid ?? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
-
-      const status: VcsStatus = {
-        head,
-        headOid,
-        fetchSource,
-        upstream: tracking.upstream,
-        ahead: tracking.ahead,
-        behind: tracking.behind,
-        dirtyCount: entries.length,
-        stagedCount: entries.filter((entry) => !entry.untracked && entry.index !== ' ').length,
-        unstagedCount: entries.filter((entry) => !entry.untracked && entry.worktree !== ' ').length,
-        untrackedCount: entries.filter((entry) => entry.untracked).length,
-        hasConflicts: entries.some((entry) => entry.conflicted),
-        pushTarget: pushConfig.pushTarget,
-        pushDefaultRemote: pushConfig.pushDefaultRemote
-      }
-      return status
+      return (await readStatusSnapshot(cwd, callOpts)).status
     },
 
     async listBranches(cwd, callOpts) {
       const signal = toSignal(callOpts)
       const root = await requireRoot(cwd, callOpts)
-      const { items } = await listGitRefs(git, root, { limit: Number.MAX_SAFE_INTEGER }, signal)
+      const { items } = await listGitRefs(git, root, { limit: Number.MAX_SAFE_INTEGER }, signal, engines)
       const branches: VcsBranch[] = items.map((item) => ({
         name: item.name,
         kind: item.kind,
@@ -548,9 +637,9 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
     async resolveTargetBranch(cwd, callOpts?: VcsTargetBranchOptions) {
       const signal = toSignal(callOpts)
-      const repo = await requireRepo(cwd, callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       const sessionId = callOpts?.sessionId?.trim() || undefined
-      return resolveEffectiveTarget(repo, sessionId, signal)
+      return resolveEffectiveTarget(repo, engine, sessionId, signal)
     },
 
     async setSessionTargetBranch(cwd, sessionId, targetBranch, callOpts) {
@@ -568,10 +657,13 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         })
       }
 
-      const repo = await requireRepo(cwd, callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       const repoKey = await computeRepoKey(repo.commonDir)
       return serializeTargetWrite(`${normalizedSessionId}\0${repoKey}`, async () => {
-        const exists = await resolveCommitOid(git, repo.root, normalizedBranch, signal)
+        const [exists, config] = await Promise.all([
+          resolveCommitOid(git, repo.root, normalizedBranch, signal),
+          engine.meta.getConfig(repo, signal)
+        ])
         if (!exists) {
           throw new PluginError(
             PluginErrorCode.INVALID_ARGUMENT,
@@ -580,7 +672,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
           )
         }
 
-        const classified = await classifyTargetRef(repo.root, normalizedBranch, signal, 'manual')
+        const classified = await classifyTargetRef(repo.root, normalizedBranch, config, signal, 'manual')
         if (opts.storage) {
           const existing = await opts.storage.entity.get<Record<string, unknown>>(
             WORKTREE_ENTITY_TYPE,
@@ -606,10 +698,10 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const normalizedSessionId = sessionId.trim()
       if (!normalizedSessionId || !opts.storage) return null
 
-      const repo = await requireRepo(cwd, callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
       const repoKey = await computeRepoKey(repo.commonDir)
       return serializeTargetWrite(`${normalizedSessionId}\0${repoKey}`, async () => {
-        const previous = await resolveEffectiveTarget(repo, normalizedSessionId, signal)
+        const previous = await resolveEffectiveTarget(repo, engine, normalizedSessionId, signal)
         let nextInferred: { readonly branch: string; readonly ref: string } | undefined
         if (hint) {
           const normalizedBranch = hint.branch.trim()
@@ -668,7 +760,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
           }
         }
 
-        const next = await resolveEffectiveTarget(repo, normalizedSessionId, signal)
+        const next = await resolveEffectiveTarget(repo, engine, normalizedSessionId, signal)
         if (previous?.ref !== next?.ref) {
           invalidateCaches()
           opts.onTargetBranchHintChanged?.({
@@ -683,16 +775,19 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
     async checkoutBranch(cwd, input, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
       assertSafeRef(input.branch, 'branch')
       if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
       const args = input.create ? ['checkout', '-b', input.branch] : ['checkout', input.branch]
       if (input.create && input.baseRef) args.push(input.baseRef)
-      try {
-        await git.run(args, { cwd: root, signal })
-      } finally {
-        invalidateCaches()
-      }
+      await engine.scheduler.runWrite(async (runSignal) => {
+        try {
+          await git.run(args, { cwd: root, signal: runSignal })
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async listCommits(cwd, input, callOpts) {
@@ -732,24 +827,57 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       return commits
     },
 
+    async getDiffSummaryWithHints(cwd, scope, callOpts) {
+      const signal = toSignal(callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      return engine.scheduler.runRead(
+        REPO_PRIORITY.P1,
+        (runSignal) =>
+          readDiffSummary(git, repo.root, scope, {
+            signal: runSignal,
+            tempDir: opts.tempDir,
+            revisionCache,
+            untrackedPaths: callOpts?.untrackedPaths,
+            knownHeadOid: callOpts?.knownHeadOid,
+            workingSummary: callOpts?.workingSummary,
+            resolveMergeBase: (targetBranch) =>
+              engine.meta.getMergeBase(repo, targetBranch, callOpts?.knownHeadOid ?? undefined, runSignal)
+          }),
+        signal
+      )
+    },
+
     async getDiffSummary(cwd, scope, callOpts) {
-      const root = await requireRoot(cwd, callOpts)
-      return readDiffSummary(git, root, scope, {
-        signal: toSignal(callOpts),
-        tempDir: opts.tempDir,
-        revisionCache
-      })
+      const signal = toSignal(callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      return engine.scheduler.runRead(
+        REPO_PRIORITY.P1,
+        (runSignal) =>
+          readDiffSummary(git, repo.root, scope, {
+            signal: runSignal,
+            tempDir: opts.tempDir,
+            revisionCache,
+            resolveMergeBase: (targetBranch) => engine.meta.getMergeBase(repo, targetBranch, undefined, runSignal)
+          }),
+        signal
+      )
     },
 
     async getFileDiff(cwd, scope, filePath, callOpts) {
-      const root = await requireRoot(cwd, callOpts)
-      return readFileDiff(git, root, scope, filePath, {
-        signal: toSignal(callOpts),
-        full: callOpts?.full,
-        tempDir: opts.tempDir,
-        revisionCache,
-        hint: callOpts?.hint
-      })
+      const signal = toSignal(callOpts)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      return engine.scheduler.runRead(
+        REPO_PRIORITY.P1,
+        (runSignal) =>
+          readFileDiff(git, repo.root, scope, filePath, {
+            signal: runSignal,
+            full: callOpts?.full,
+            tempDir: opts.tempDir,
+            revisionCache,
+            hint: callOpts?.hint
+          }),
+        signal
+      )
     },
 
     async checkIgnored(cwd, paths, callOpts) {
@@ -760,146 +888,206 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
     async stage(cwd, paths, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      if (paths.length === 0) {
-        await git.run(['add', '-A'], { cwd: root, signal })
-        invalidateCaches()
-        return
-      }
-      const entries = await readPorcelainStatus(git, root, signal)
-      const entriesByPath = groupPorcelainByPath(entries)
-      const stagedRenameSources = new Set(
-        entries
-          .filter((entry) => entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath))
-          .map((entry) => entry.previousPath!)
-      )
-      const toStage = uniquePaths(paths).filter((filePath) => {
-        if (stagedRenameSources.has(filePath)) return false
-        const pathEntries = entriesByPath.get(filePath)
-        if (
-          pathEntries?.length === 1 &&
-          pathEntries[0].index === 'D' &&
-          pathEntries[0].worktree === ' ' &&
-          !pathEntries[0].untracked
-        ) {
-          return false
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        if (paths.length === 0) {
+          await git.run(['add', '-A'], { cwd: root, signal: runSignal })
+          invalidateCaches(root)
+          return
         }
-        return true
-      })
-      if (toStage.length === 0) return
-      await git.run(['--literal-pathspecs', 'add', '--', ...toStage], { cwd: root, signal })
-      invalidateCaches()
+        const entries = await readPorcelainStatus(git, root, runSignal)
+        const entriesByPath = groupPorcelainByPath(entries)
+        const stagedRenameSources = new Set(
+          entries
+            .filter((entry) => entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath))
+            .map((entry) => entry.previousPath!)
+        )
+        const toStage = uniquePaths(paths).filter((filePath) => {
+          if (stagedRenameSources.has(filePath)) return false
+          const pathEntries = entriesByPath.get(filePath)
+          if (
+            pathEntries?.length === 1 &&
+            pathEntries[0].index === 'D' &&
+            pathEntries[0].worktree === ' ' &&
+            !pathEntries[0].untracked
+          ) {
+            return false
+          }
+          return true
+        })
+        if (toStage.length === 0) return
+        await git.run(['--literal-pathspecs', 'add', '--', ...toStage], { cwd: root, signal: runSignal })
+        invalidateCaches(root)
+      }, signal)
     },
 
     async unstage(cwd, paths, callOpts) {
       if (paths.length === 0) return
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      const wanted = new Set(paths)
-      const entries = await readPorcelainStatus(git, root, signal)
-      const stagedEntries = entries.filter((entry) => !entry.untracked && entry.index !== ' ' && wanted.has(entry.path))
-      const stagedPaths = uniquePaths(
-        stagedEntries.flatMap((entry) =>
-          entry.index === 'R' && entry.previousPath ? [entry.path, entry.previousPath] : [entry.path]
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        const wanted = new Set(paths)
+        const entries = await readPorcelainStatus(git, root, runSignal)
+        const stagedEntries = entries.filter(
+          (entry) => !entry.untracked && entry.index !== ' ' && wanted.has(entry.path)
         )
-      )
-      if (stagedPaths.length === 0) return
+        const stagedPaths = uniquePaths(
+          stagedEntries.flatMap((entry) =>
+            entry.index === 'R' && entry.previousPath ? [entry.path, entry.previousPath] : [entry.path]
+          )
+        )
+        if (stagedPaths.length === 0) return
 
-      if (await hasHead(git, root, signal)) {
-        await git.run(['--literal-pathspecs', 'restore', '--staged', '--', ...stagedPaths], { cwd: root, signal })
-      } else {
-        await git.run(['--literal-pathspecs', 'rm', '--cached', '-f', '--', ...stagedPaths], { cwd: root, signal })
-      }
+        try {
+          if (await hasHead(git, root, runSignal)) {
+            await git.run(['--literal-pathspecs', 'restore', '--staged', '--', ...stagedPaths], {
+              cwd: root,
+              signal: runSignal
+            })
+          } else {
+            await git.run(['--literal-pathspecs', 'rm', '--cached', '-f', '--', ...stagedPaths], {
+              cwd: root,
+              signal: runSignal
+            })
+          }
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async discard(cwd, paths, callOpts) {
       if (paths.length === 0) return
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      const wanted = new Set(paths)
-      const matched = (await readPorcelainStatus(git, root, signal)).filter((entry) => wanted.has(entry.path))
-      if (matched.length === 0) return
-      const conflicted = matched.filter((entry) => entry.conflicted)
-      if (conflicted.length > 0) {
-        throw new PluginError(
-          PluginErrorCode.CONFLICT,
-          `Cannot discard unresolved conflict(s): ${uniquePaths(conflicted.map((entry) => entry.path)).join(', ')}`,
-          { outcome: 'response-received' }
-        )
-      }
-
-      const headExists = await hasHead(git, root, signal)
-      const tracked: string[] = []
-      const added: string[] = []
-      const untracked: string[] = []
-      const headCheckCandidates: string[] = []
-
-      for (const entry of matched) {
-        if (entry.untracked) {
-          untracked.push(entry.path)
-        } else if (!headExists || entry.index === 'A' || entry.worktree === 'A') {
-          added.push(entry.path)
-        } else if (entry.index === 'R' && entry.previousPath) {
-          tracked.push(entry.previousPath)
-          headCheckCandidates.push(entry.path)
-        } else if (entry.index === 'C') {
-          headCheckCandidates.push(entry.path)
-        } else {
-          tracked.push(entry.path)
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        const wanted = new Set(paths)
+        const matched = (await readPorcelainStatus(git, root, runSignal)).filter((entry) => wanted.has(entry.path))
+        if (matched.length === 0) return
+        const conflicted = matched.filter((entry) => entry.conflicted)
+        if (conflicted.length > 0) {
+          throw new PluginError(
+            PluginErrorCode.CONFLICT,
+            `Cannot discard unresolved conflict(s): ${uniquePaths(conflicted.map((entry) => entry.path)).join(', ')}`,
+            { outcome: 'response-received' }
+          )
         }
-      }
 
-      if (headCheckCandidates.length > 0) {
-        const existingInHeadOut = await git.run(
-          ['--literal-pathspecs', 'ls-tree', '-z', '--name-only', 'HEAD', '--', ...headCheckCandidates],
-          { cwd: root, signal }
-        )
-        const existingInHead = new Set(existingInHeadOut.split('\0').filter(Boolean))
-        for (const candidate of headCheckCandidates) {
-          if (existingInHead.has(candidate)) tracked.push(candidate)
-          else added.push(candidate)
+        const headExists = await hasHead(git, root, runSignal)
+        const tracked: string[] = []
+        const added: string[] = []
+        const untracked: string[] = []
+        const headCheckCandidates: string[] = []
+
+        for (const entry of matched) {
+          if (entry.untracked) {
+            untracked.push(entry.path)
+          } else if (!headExists || entry.index === 'A' || entry.worktree === 'A') {
+            added.push(entry.path)
+          } else if (entry.index === 'R' && entry.previousPath) {
+            tracked.push(entry.previousPath)
+            headCheckCandidates.push(entry.path)
+          } else if (entry.index === 'C') {
+            headCheckCandidates.push(entry.path)
+          } else {
+            tracked.push(entry.path)
+          }
         }
-      }
 
-      const uniqueTracked = uniquePaths(tracked)
-      const uniqueAdded = uniquePaths(added)
-      const trackedOrAdded = new Set([...uniqueTracked, ...uniqueAdded])
-      const uniqueUntracked = uniquePaths(untracked).filter((filePath) => !trackedOrAdded.has(filePath))
+        if (headCheckCandidates.length > 0) {
+          const existingInHeadOut = await git.run(
+            ['--literal-pathspecs', 'ls-tree', '-z', '--name-only', 'HEAD', '--', ...headCheckCandidates],
+            { cwd: root, signal: runSignal }
+          )
+          const existingInHead = new Set(existingInHeadOut.split('\0').filter(Boolean))
+          for (const candidate of headCheckCandidates) {
+            if (existingInHead.has(candidate)) tracked.push(candidate)
+            else added.push(candidate)
+          }
+        }
 
-      if (uniqueTracked.length > 0) {
-        await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...uniqueTracked], {
-          cwd: root,
-          signal
-        })
-      }
-      if (uniqueAdded.length > 0) {
-        await git.run(['--literal-pathspecs', 'rm', '-f', '--', ...uniqueAdded], { cwd: root, signal })
-      }
-      if (uniqueUntracked.length > 0) {
-        await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...uniqueUntracked], { cwd: root, signal })
-      }
-      invalidateCaches()
+        const uniqueTracked = uniquePaths(tracked)
+        const uniqueAdded = uniquePaths(added)
+        const trackedOrAdded = new Set([...uniqueTracked, ...uniqueAdded])
+        const uniqueUntracked = uniquePaths(untracked).filter((filePath) => !trackedOrAdded.has(filePath))
+
+        try {
+          if (uniqueTracked.length > 0) {
+            await git.run(['--literal-pathspecs', 'restore', '--staged', '--worktree', '--', ...uniqueTracked], {
+              cwd: root,
+              signal: runSignal
+            })
+          }
+          if (uniqueAdded.length > 0) {
+            await git.run(['--literal-pathspecs', 'rm', '-f', '--', ...uniqueAdded], { cwd: root, signal: runSignal })
+          }
+          if (uniqueUntracked.length > 0) {
+            await git.run(['--literal-pathspecs', 'clean', '-f', '--', ...uniqueUntracked], {
+              cwd: root,
+              signal: runSignal
+            })
+          }
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async commit(cwd, input, callOpts) {
-      invalidateCaches()
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      const message = input.message.trim()
-      const args = ['commit']
-      if (input.amend) args.push('--amend')
-      if (message) args.push('-m', message)
-      else if (input.amend) args.push('--no-edit')
-      else {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Commit message must not be empty', {
-          outcome: 'response-received'
-        })
-      }
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      return engine.scheduler.runWrite(async (runSignal) => {
+        invalidateCaches(root)
+        const message = input.message.trim()
+        const args = ['commit']
+        if (input.amend) args.push('--amend')
+        if (message) args.push('-m', message)
+        else if (input.amend) args.push('--no-edit')
+        else {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Commit message must not be empty', {
+            outcome: 'response-received'
+          })
+        }
 
-      const entries = await readPorcelainStatus(git, root, signal)
-      const requestedPaths = uniquePaths((input.paths ?? []).filter(Boolean))
-      if (requestedPaths.length === 0) {
-        const conflictedPaths = uniquePaths(entries.filter((entry) => entry.conflicted).map((entry) => entry.path))
+        const entries = await readPorcelainStatus(git, root, runSignal)
+        const requestedPaths = uniquePaths((input.paths ?? []).filter(Boolean))
+        if (requestedPaths.length === 0) {
+          const conflictedPaths = uniquePaths(entries.filter((entry) => entry.conflicted).map((entry) => entry.path))
+          if (conflictedPaths.length > 0) {
+            throw new PluginError(
+              PluginErrorCode.CONFLICT,
+              `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
+              { outcome: 'response-received' }
+            )
+          }
+          await git.run(args, { cwd: root, signal: runSignal, timeoutMs: WRITE_TIMEOUT_MS })
+          invalidateCaches(root)
+          return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal: runSignal })).trim() }
+        }
+
+        const entriesByPath = groupPorcelainByPath(entries)
+        const commitPaths = new Set(requestedPaths)
+        const untrackedToTrack: string[] = []
+
+        // The working diff can pair a staged addition with an unstaged deletion that porcelain reports separately.
+        if (entries.some(({ index, worktree }) => index === 'R' || index === 'D' || worktree === 'D')) {
+          for (const { path, previousPath } of await readWorkingRenames(git, root, runSignal)) {
+            if (
+              previousPath &&
+              commitPaths.has(path) &&
+              !entriesByPath.get(previousPath)?.some((entry) => entry.untracked)
+            )
+              commitPaths.add(previousPath)
+          }
+        }
+
+        const conflictedPaths = uniquePaths(
+          [...commitPaths].filter((filePath) => entriesByPath.get(filePath)?.some((entry) => entry.conflicted))
+        )
         if (conflictedPaths.length > 0) {
           throw new PluginError(
             PluginErrorCode.CONFLICT,
@@ -907,129 +1095,119 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
             { outcome: 'response-received' }
           )
         }
-        await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
-        return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
-      }
 
-      const entriesByPath = groupPorcelainByPath(entries)
-      const commitPaths = new Set(requestedPaths)
-      const untrackedToTrack: string[] = []
-
-      // The working diff can pair a staged addition with an unstaged deletion that porcelain reports separately.
-      if (entries.some(({ index, worktree }) => index === 'R' || index === 'D' || worktree === 'D')) {
-        for (const { path, previousPath } of await readWorkingRenames(git, root, signal)) {
-          if (
-            previousPath &&
-            commitPaths.has(path) &&
-            !entriesByPath.get(previousPath)?.some((entry) => entry.untracked)
-          )
-            commitPaths.add(previousPath)
+        for (const filePath of requestedPaths) {
+          const pathEntries = entriesByPath.get(filePath)
+          if (pathEntries?.some((entry) => entry.untracked) && !pathEntries.some((entry) => !entry.untracked)) {
+            untrackedToTrack.push(filePath)
+          }
         }
-      }
 
-      const conflictedPaths = uniquePaths(
-        [...commitPaths].filter((filePath) => entriesByPath.get(filePath)?.some((entry) => entry.conflicted))
-      )
-      if (conflictedPaths.length > 0) {
-        throw new PluginError(
-          PluginErrorCode.CONFLICT,
-          `Cannot commit unresolved conflict(s): ${conflictedPaths.join(', ')}`,
-          { outcome: 'response-received' }
-        )
-      }
-
-      for (const filePath of requestedPaths) {
-        const pathEntries = entriesByPath.get(filePath)
-        if (pathEntries?.some((entry) => entry.untracked) && !pathEntries.some((entry) => !entry.untracked)) {
-          untrackedToTrack.push(filePath)
+        // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
+        const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
+        if (requestedPaths.some((name) => name.includes('\0'))) {
+          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', {
+            outcome: 'response-received'
+          })
         }
-      }
-
-      // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
-      const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
-      if (requestedPaths.some((name) => name.includes('\0'))) {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', { outcome: 'response-received' })
-      }
-      const untracked = untrackedToTrack.join('\0') + '\0'
-      if (untrackedToTrack.length > 0) {
-        await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })
-      }
-
-      try {
-        await git.run(['--literal-pathspecs', ...args, '--only', ...pathspec], {
-          cwd: root,
-          signal,
-          input: [...commitPaths].join('\0') + '\0',
-          timeoutMs: WRITE_TIMEOUT_MS
-        })
-      } catch (err) {
+        const untracked = untrackedToTrack.join('\0') + '\0'
         if (untrackedToTrack.length > 0) {
-          await git
-            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', ...pathspec], {
-              cwd: root,
-              input: untracked
-            })
-            .catch(() => {})
+          await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], {
+            cwd: root,
+            signal: runSignal,
+            input: untracked
+          })
         }
-        throw err
-      }
 
-      invalidateCaches()
-      return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+        try {
+          await git.run(['--literal-pathspecs', ...args, '--only', ...pathspec], {
+            cwd: root,
+            signal: runSignal,
+            input: [...commitPaths].join('\0') + '\0',
+            timeoutMs: WRITE_TIMEOUT_MS
+          })
+        } catch (err) {
+          if (untrackedToTrack.length > 0) {
+            await git
+              .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', ...pathspec], {
+                cwd: root,
+                input: untracked
+              })
+              .catch(() => {})
+          }
+          throw err
+        }
+
+        invalidateCaches(root)
+        return { sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal: runSignal })).trim() }
+      }, signal)
     },
 
     async push(cwd, input, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      const args = ['push']
-      if (input?.forceWithLease) args.push('--force-with-lease')
-      let remote = input?.remote?.trim()
-      const branch = input?.branch?.trim()
-      const remoteBranch = input?.remoteBranch?.trim()
-      if (branch) assertSafeRef(branch, 'branch')
-      if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        const args = ['push']
+        if (input?.forceWithLease) args.push('--force-with-lease')
+        let remote = input?.remote?.trim()
+        const branch = input?.branch?.trim()
+        const remoteBranch = input?.remoteBranch?.trim()
+        if (branch) assertSafeRef(branch, 'branch')
+        if (remoteBranch) assertSafeRef(remoteBranch, 'remote branch')
 
-      if (input?.setUpstream && branch) {
-        if (!remote) remote = await resolvePublishRemote(git, root, branch, signal)
-        if (remote === '.') {
-          throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
-            outcome: 'response-received',
-            data: { reason: 'local_publish_target', labelKey: 'changes.push.local_target' }
-          })
+        if (input?.setUpstream && branch) {
+          if (!remote) remote = await resolvePublishRemote(git, root, branch, runSignal)
+          if (remote === '.') {
+            throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
+              outcome: 'response-received',
+              data: { reason: 'local_publish_target', labelKey: 'changes.push.local_target' }
+            })
+          }
         }
-      }
-      if (remote) assertSafeRef(remote, 'remote')
-      if (remote && branch) {
-        if (input?.setUpstream) args.push('-u')
-        const source = `refs/heads/${branch}`
-        const refspec = remoteBranch && remoteBranch !== branch ? `${source}:refs/heads/${remoteBranch}` : source
-        args.push(remote, refspec)
-      }
-      await git.run(args, { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
+        if (remote) assertSafeRef(remote, 'remote')
+        if (remote && branch) {
+          if (input?.setUpstream) args.push('-u')
+          const source = `refs/heads/${branch}`
+          const refspec = remoteBranch && remoteBranch !== branch ? `${source}:refs/heads/${remoteBranch}` : source
+          args.push(remote, refspec)
+        }
+        try {
+          await git.run(args, { cwd: root, signal: runSignal, timeoutMs: WRITE_TIMEOUT_MS })
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async pull(cwd, input, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      try {
-        await git.run(['pull', input?.rebase ? '--rebase' : '--ff-only'], {
-          cwd: root,
-          signal,
-          timeoutMs: WRITE_TIMEOUT_MS
-        })
-      } finally {
-        invalidateCaches()
-      }
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        try {
+          await git.run(['pull', input?.rebase ? '--rebase' : '--ff-only'], {
+            cwd: root,
+            signal: runSignal,
+            timeoutMs: WRITE_TIMEOUT_MS
+          })
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async fetch(cwd, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
-      try {
-        await git.run(['fetch'], { cwd: root, signal, timeoutMs: WRITE_TIMEOUT_MS })
-      } finally {
-        invalidateCaches()
-      }
+      const { repo, engine } = await requireRepoAndEngine(cwd, callOpts)
+      const root = repo.root
+      await engine.scheduler.runWrite(async (runSignal) => {
+        try {
+          await git.run(['fetch'], { cwd: root, signal: runSignal, timeoutMs: WRITE_TIMEOUT_MS })
+        } finally {
+          invalidateCaches(root)
+        }
+      }, signal)
     },
 
     async listConflicts(cwd, callOpts) {

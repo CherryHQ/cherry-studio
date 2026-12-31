@@ -131,12 +131,20 @@ function makeRevisionCacheKey(root: string, scope: VcsDiffScope): string | null 
   }
 }
 
+interface ResolveRevisionHints {
+  /** Known HEAD commit OID (`null` when unborn); avoids redundant `rev-parse HEAD` checks. */
+  readonly knownHeadOid?: string | null
+  /** Pre-resolved or cached merge-base lookup for `target` scopes. */
+  readonly resolveMergeBase?: (targetBranch: string) => Promise<string>
+}
+
 async function resolveRevision(
   git: Git,
   root: string,
   scope: VcsDiffScope,
   signal?: AbortSignal,
-  revisionCache?: DiffRevisionCache
+  revisionCache?: DiffRevisionCache,
+  hints?: ResolveRevisionHints
 ): Promise<DiffRevision> {
   const cacheKey = revisionCache ? makeRevisionCacheKey(root, scope) : null
   if (cacheKey) {
@@ -146,9 +154,15 @@ async function resolveRevision(
   let resolved: DiffRevision
   switch (scope.kind) {
     case 'working':
-      resolved = (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))
-        ? { subcommand: 'diff', args: ['HEAD'], includesUntracked: true }
-        : { subcommand: 'diff', args: [EMPTY_TREE_OID], includesUntracked: true }
+      if (hints?.knownHeadOid !== undefined) {
+        resolved = hints.knownHeadOid
+          ? { subcommand: 'diff', args: ['HEAD'], includesUntracked: true }
+          : { subcommand: 'diff', args: [EMPTY_TREE_OID], includesUntracked: true }
+      } else {
+        resolved = (await git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal }))
+          ? { subcommand: 'diff', args: ['HEAD'], includesUntracked: true }
+          : { subcommand: 'diff', args: [EMPTY_TREE_OID], includesUntracked: true }
+      }
       break
     case 'staged':
       resolved = { subcommand: 'diff', args: ['--cached'], includesUntracked: false }
@@ -158,10 +172,12 @@ async function resolveRevision(
       break
     case 'target': {
       assertSafeTargetBranch(scope.targetBranch)
-      const mergeBase = await git.run(['merge-base', scope.targetBranch, 'HEAD'], { cwd: root, signal }).then(
-        (out) => out.trim(),
-        () => scope.targetBranch
-      )
+      const mergeBase = hints?.resolveMergeBase
+        ? await hints.resolveMergeBase(scope.targetBranch)
+        : await git.run(['merge-base', scope.targetBranch, 'HEAD'], { cwd: root, signal }).then(
+            (out) => out.trim(),
+            () => scope.targetBranch
+          )
       resolved = { subcommand: 'diff', args: [mergeBase], includesUntracked: true }
       break
     }
@@ -533,6 +549,14 @@ export interface ReadDiffSummaryOptions {
   readonly signal?: AbortSignal
   readonly tempDir?: string
   readonly revisionCache?: DiffRevisionCache
+  /** Pre-scanned untracked paths from a same-generation status snapshot; avoids redundant `ls-files --others`. */
+  readonly untrackedPaths?: readonly string[]
+  /** Known HEAD commit OID (`null` when unborn); avoids redundant `rev-parse HEAD` checks. */
+  readonly knownHeadOid?: string | null
+  /** Cached merge-base resolver for `target` scopes. */
+  readonly resolveMergeBase?: (targetBranch: string) => Promise<string>
+  /** Precomputed `working` summary reused when `target` scope resolves `mergeBase === headOid`. */
+  readonly workingSummary?: readonly VcsChangedFile[]
 }
 
 export interface ReadFileDiffOptions {
@@ -581,10 +605,27 @@ export async function readDiffSummary(
   options?: ReadDiffSummaryOptions
 ): Promise<readonly VcsChangedFile[]> {
   const signal = options?.signal
-  const revision = await resolveRevision(git, root, scope, signal, options?.revisionCache)
+  const revision = await resolveRevision(git, root, scope, signal, options?.revisionCache, {
+    knownHeadOid: options?.knownHeadOid,
+    resolveMergeBase: options?.resolveMergeBase
+  })
+  if (
+    scope.kind === 'target' &&
+    options?.workingSummary !== undefined &&
+    options.knownHeadOid &&
+    revision.subcommand === 'diff' &&
+    revision.args.length === 1 &&
+    revision.args[0] === options.knownHeadOid
+  ) {
+    return options.workingSummary
+  }
   const [combinedOut, rawUntrackedPaths] = await Promise.all([
     git.run(buildArgs(revision, 'raw-numstat'), { cwd: root, signal }),
-    revision.includesUntracked ? readUntrackedPaths(git, root, signal) : Promise.resolve([])
+    revision.includesUntracked
+      ? options?.untrackedPaths !== undefined
+        ? Promise.resolve(options.untrackedPaths)
+        : readUntrackedPaths(git, root, signal)
+      : Promise.resolve([])
   ])
 
   const { rawEntries, stats } = parseRawAndNumstat(combinedOut)

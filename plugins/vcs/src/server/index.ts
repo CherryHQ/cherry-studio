@@ -37,6 +37,7 @@ import {
   writeWorkspaceDefaultMode
 } from './projectSettings'
 import { switchBranch, formatRefDisplayName } from './refs'
+import { RepoEngineRegistry } from './repoEngine'
 import { vcsRpcContract } from './rpcContract'
 import { readVcsSettings, resolveWorktreesRoot } from './settings'
 import { surfaces } from './surfaces'
@@ -55,14 +56,17 @@ export default defineServerPlugin({
     })
     const activeCloneDirs = new Set<string>()
     const lifetime = new AbortController()
+    const engines = new RepoEngineRegistry(git)
     ctx.onDispose(() => {
       lifetime.abort()
+      engines.dispose()
       activeCloneDirs.clear()
     })
-    const refs = createGitRefReader(git, ctx.query, lifetime.signal)
+    const refs = createGitRefReader(git, ctx.query, lifetime.signal, engines)
     const provider = createGitVcsProvider(git, {
       tempDir: path.join(ctx.paths.data, 'tmp'),
       storage: ctx.storage,
+      engines,
       onTargetBranchHintChanged: ({ workspacePath, sessionId, target }) => {
         changes.invalidate(workspacePath)
         if (target) {
@@ -116,7 +120,7 @@ export default defineServerPlugin({
           writeWorkspaceDefaultBase(ctx.storage, workspaceId, defaultBase)
       })
     )
-    ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
+    ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings, engines }))
 
     const turnSnapshots = createTurnSnapshotManager({
       provider,
@@ -138,13 +142,16 @@ export default defineServerPlugin({
         return await operation()
       } finally {
         // A failed push or checkout can still leave committed changes on disk.
+        engines.invalidate(workspacePath)
         refs.invalidate()
         changes.invalidate(workspacePath)
         ctx.events.emit(versionControlEvents.changes, { workspacePath }, { workspacePath }, { source: 'mutation' })
       }
     }
 
-    const diff = createDiffScopes(provider, refs, turnSnapshots)
+    const diff = createDiffScopes(provider, refs, turnSnapshots, {
+      readStatus: (workspacePath, signal) => changes.status(workspacePath, signal)
+    })
     const changes = createChangesReader(ctx.query, provider, diff)
     ctx.registerSurfaces({
       declaration: surfaces,

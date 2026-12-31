@@ -1,7 +1,8 @@
 import { realpath } from 'node:fs/promises'
 
-import type { Git } from './git'
-import { currentHeadRef, readRepo } from './repo'
+import { type Git, GitCommandError } from './git'
+import { currentHeadRef, readHeadFast, readRepo, tryResolveRepoNode } from './repo'
+import { REPO_PRIORITY, type RepoConfigSnapshot, type RepoEngineRegistry } from './repoEngine'
 import type { GitBranchRow, GitRefItem, InspectSwitchResult, ListRefsInput, RefListResult } from './rpcContract'
 import { parseStatus } from './worktreeProvisioner'
 import { listWorktrees } from './worktrees'
@@ -35,13 +36,14 @@ export async function listGitRefs(
   git: Git,
   parentPath: string,
   opts: RefListOptions = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  engines?: RepoEngineRegistry
 ): Promise<RefListResult> {
-  const repo = await readRepo(git, parentPath, signal)
+  const repo = engines ? await engines.resolveRepo(parentPath, signal) : await readRepo(git, parentPath, signal)
   if (!repo) return { items: [], totalCount: 0, currentBranch: null }
 
-  const head = pickerBranchName(git, repo.root, signal)
-  const rows = listCheckoutRefs(git, repo.root, opts, head, signal)
+  const head = readHeadFast(git, repo, signal).then((info) => (info?.kind === 'branch' ? info.name : null))
+  const rows = listCheckoutRefs(git, repo.root, opts, head, signal, engines)
   // Let the picker retry failed pages instead of treating errors as the end of the list.
   if (opts.query || opts.forPicker) return rows
   return rows.catch(async () => ({ items: [], totalCount: 0, currentBranch: await head }))
@@ -89,11 +91,35 @@ function substituteRefspecPattern(pattern: string, capture: string): string | nu
   return `${pattern.slice(0, starIdx)}${capture}${pattern.slice(starIdx + 1)}`
 }
 
+export function extractRemoteFetchRefspecs(config: RepoConfigSnapshot): RemoteFetchRefspec[] {
+  const specs: RemoteFetchRefspec[] = []
+  for (const entry of config.getByPrefixAndSuffix('remote.', '.fetch')) {
+    const rawValue = entry.value.trim()
+    if (!rawValue || rawValue.startsWith('^')) continue
+    const remote = entry.key.slice('remote.'.length, -'.fetch'.length)
+    const spec = rawValue.startsWith('+') ? rawValue.slice(1) : rawValue
+    const colonIdx = spec.indexOf(':')
+    if (!remote || colonIdx <= 0 || colonIdx === spec.length - 1) continue
+    const src = spec.slice(0, colonIdx)
+    const dst = spec.slice(colonIdx + 1)
+    if (src && dst) specs.push({ remote, src, dst })
+  }
+  return specs
+}
+
 export async function readRemoteFetchRefspecs(
   git: Git,
   cwd: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  engines?: RepoEngineRegistry
 ): Promise<RemoteFetchRefspec[]> {
+  if (engines) {
+    const resolved = await engines.resolve(cwd, signal).catch(() => null)
+    if (resolved) {
+      const config = await resolved.engine.meta.getConfig(resolved.repo, signal).catch(() => null)
+      if (config) return extractRemoteFetchRefspecs(config)
+    }
+  }
   const stdout = await git.run(['config', '--get-regexp', '^remote\\..+\\.fetch$'], { cwd, signal }).catch(() => '')
   return parseRemoteFetchRefspecs(stdout)
 }
@@ -139,85 +165,132 @@ export function resolveTrackingRefForFetchSource(
   return branch ? `refs/remotes/${remote}/${branch}` : null
 }
 
+const FOR_EACH_REF_FORMAT_V2 =
+  '%(refname)%09%(refname:lstrip=2)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(HEAD)%09%(worktreepath)'
+const FOR_EACH_REF_FORMAT_LEGACY =
+  '%(refname)%09%(refname:lstrip=2)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)'
+
 /** Use the same HEAD observation for both the branch label and the row markers. */
 export async function listCheckoutRefs(
   git: Git,
   cwd: string,
   opts: RefListOptions,
   head: Promise<string | null>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  engines?: RepoEngineRegistry
 ): Promise<RefListResult> {
-  const [refsStdout, worktrees, originHeadRaw, branch, fetchRefspecs] = await Promise.all([
-    git.run(
-      [
-        'for-each-ref',
-        '--sort=-committerdate',
-        '--format=%(refname)%09%(refname:lstrip=2)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)',
-        'refs/heads',
-        'refs/remotes'
-      ],
-      { cwd, signal }
-    ),
-    listWorktrees(git, cwd, signal).catch(() => []),
-    git.run(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd, signal }).catch(() => ''),
-    head,
-    readRemoteFetchRefspecs(git, cwd, signal)
-  ])
+  const resolved = engines ? await engines.resolve(cwd, signal).catch(() => null) : null
+  const capabilities = engines ? await engines.getGitCapabilities(signal).catch(() => null) : null
+  const tryWorktreePathAtom = capabilities?.supportsWorktreePathFormat ?? true
 
-  const worktreeBranches = new Set(worktrees.flatMap(({ head }) => (head.kind === 'branch' ? [head.name] : [])))
-  const rawItems: Array<{
-    refname: string
-    shortName: string
-    isCurrent: boolean
-    kind: 'local' | 'remote'
-    upstream?: GitRefItem['upstream']
-  }> = []
-  for (const line of refsStdout.split('\n')) {
-    if (!line.trim()) continue
-    const [refname, shortName, symref, remote, ref] = line.split('\t')
-    if (!refname || !shortName) continue
-    if (symref?.trim()) continue
-    const kind = refname.startsWith('refs/remotes/') ? 'remote' : 'local'
-    const upstream =
-      kind === 'local'
-        ? remote && remote !== '.' && ref?.startsWith('refs/heads/')
-          ? { remote, ref }
-          : undefined
-        : resolveFetchSourceForTrackingRef(refname, fetchRefspecs)
-    rawItems.push({
-      refname,
-      shortName,
-      upstream,
-      isCurrent: kind === 'local' && shortName === branch,
-      kind
-    })
+  const runForEachRef = async (): Promise<{ stdout: string; hasWorktreePathColumn: boolean }> => {
+    const execRef = async (format: string) =>
+      git.run(['for-each-ref', '--sort=-committerdate', `--format=${format}`, 'refs/heads', 'refs/remotes'], {
+        cwd,
+        signal
+      })
+
+    if (!tryWorktreePathAtom) {
+      return { stdout: await execRef(FOR_EACH_REF_FORMAT_LEGACY), hasWorktreePathColumn: false }
+    }
+    try {
+      return { stdout: await execRef(FOR_EACH_REF_FORMAT_V2), hasWorktreePathColumn: true }
+    } catch (error) {
+      // Git < 2.23 rejects unknown %(worktreepath) atom with exit code 129.
+      if (error instanceof GitCommandError && error.exitCode === 129 && /worktreepath/i.test(error.stderr)) {
+        return { stdout: await execRef(FOR_EACH_REF_FORMAT_LEGACY), hasWorktreePathColumn: false }
+      }
+      throw error
+    }
   }
 
-  const localNames = new Set(rawItems.filter((item) => item.kind === 'local').map((item) => item.shortName))
-  const defaultBranch = resolveDefaultBranch(originHeadRaw, localNames)
+  const readRefs = async (): Promise<RefListResult> => {
+    const [refScan, branch, fetchRefspecs] = await Promise.all([
+      runForEachRef(),
+      head,
+      readRemoteFetchRefspecs(git, cwd, signal, engines)
+    ])
 
-  const items: GitRefItem[] = rawItems.map((item) => ({
-    ref: item.refname,
-    name: item.shortName,
-    kind: item.kind,
-    upstream: item.upstream,
-    isCurrent: item.isCurrent,
-    isDefault: item.kind === 'local' && defaultBranch !== null && item.shortName === defaultBranch,
-    isWorktree: item.kind === 'local' && !item.isCurrent && worktreeBranches.has(item.shortName)
-  }))
+    let worktreeBranches: Set<string> | null = null
+    if (!refScan.hasWorktreePathColumn) {
+      const worktrees = await listWorktrees(git, cwd, signal).catch(() => [])
+      worktreeBranches = new Set(
+        worktrees.flatMap(({ head: wtHead }) => (wtHead.kind === 'branch' ? [wtHead.name] : []))
+      )
+    }
 
-  // Preserve Git's commit-date order within each priority tier.
-  items.sort((a, b) => refTier(a, opts.forPicker) - refTier(b, opts.forPicker))
+    let originHeadRaw = ''
+    const rawItems: Array<{
+      refname: string
+      shortName: string
+      isCurrent: boolean
+      isWorktree: boolean
+      kind: 'local' | 'remote'
+      upstream?: GitRefItem['upstream']
+    }> = []
 
-  const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
-  const filtered = normalizedQuery ? items.filter((item) => item.name.toLowerCase().includes(normalizedQuery)) : items
-  const limit = opts.limit ?? DEFAULT_REF_LIMIT
+    for (const line of refScan.stdout.split('\n')) {
+      if (!line.trim()) continue
+      const [refname, shortName, symref, remote, ref, headMark, worktreePath] = line.split('\t')
+      if (!refname || !shortName) continue
+      const trimmedSymref = symref?.trim() ?? ''
+      if (trimmedSymref) {
+        if (refname === 'refs/remotes/origin/HEAD') originHeadRaw = trimmedSymref
+        continue
+      }
+      const kind = refname.startsWith('refs/remotes/') ? 'remote' : 'local'
+      const upstream =
+        kind === 'local'
+          ? remote && remote !== '.' && ref?.startsWith('refs/heads/')
+            ? { remote, ref }
+            : undefined
+          : resolveFetchSourceForTrackingRef(refname, fetchRefspecs)
+      const isCurrent = kind === 'local' && (branch !== null ? shortName === branch : headMark === '*')
+      const isWorktree =
+        kind === 'local' &&
+        !isCurrent &&
+        (worktreeBranches !== null ? worktreeBranches.has(shortName) : Boolean(worktreePath?.trim()))
+      rawItems.push({
+        refname,
+        shortName,
+        upstream,
+        isCurrent,
+        isWorktree,
+        kind
+      })
+    }
 
-  return {
-    items: filtered.slice(0, limit),
-    totalCount: filtered.length,
-    currentBranch: branch
+    const localNames = new Set(rawItems.filter((item) => item.kind === 'local').map((item) => item.shortName))
+    const defaultBranch = resolveDefaultBranch(originHeadRaw, localNames)
+
+    const items: GitRefItem[] = rawItems.map((item) => ({
+      ref: item.refname,
+      name: item.shortName,
+      kind: item.kind,
+      upstream: item.upstream,
+      isCurrent: item.isCurrent,
+      isDefault: item.kind === 'local' && defaultBranch !== null && item.shortName === defaultBranch,
+      isWorktree: item.isWorktree
+    }))
+
+    // Preserve Git's commit-date order within each priority tier.
+    items.sort((a, b) => refTier(a, opts.forPicker) - refTier(b, opts.forPicker))
+
+    const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
+    const filtered = normalizedQuery ? items.filter((item) => item.name.toLowerCase().includes(normalizedQuery)) : items
+    const limit = opts.limit ?? DEFAULT_REF_LIMIT
+
+    return {
+      items: filtered.slice(0, limit),
+      totalCount: filtered.length,
+      currentBranch: branch
+    }
   }
+
+  if (resolved) {
+    return resolved.engine.scheduler.runRead(REPO_PRIORITY.P1, () => readRefs(), signal)
+  }
+  return readRefs()
 }
 
 export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): GitBranchRow[] {
@@ -242,13 +315,19 @@ export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): 
   return rows
 }
 
-export async function listBranchPage(git: Git, input: ListRefsInput, signal?: AbortSignal) {
+export async function listBranchPage(
+  git: Git,
+  input: ListRefsInput,
+  signal?: AbortSignal,
+  engines?: RepoEngineRegistry
+) {
   const { parentPath, query, offset = 0, limit = DEFAULT_REF_LIMIT, activeRef } = input
   const { items, currentBranch } = await listGitRefs(
     git,
     parentPath,
     { query, limit: Number.MAX_SAFE_INTEGER, forPicker: true },
-    signal
+    signal,
+    engines
   )
   return branchPage({ items, currentBranch }, limit, offset, activeRef)
 }
@@ -264,12 +343,23 @@ export function branchPage(
 }
 
 export function probeWorkspaceHead(git: Git, workspacePath: string, signal?: AbortSignal) {
-  // A symbolic HEAD also exists in bare repositories and inside .git.
-  const isInWorktree = git.succeeds(['rev-parse', '--show-toplevel'], { cwd: workspacePath, signal })
-  const head = Promise.all([isInWorktree, pickerBranchName(git, workspacePath, signal)]).then(([isValid, branch]) =>
-    isValid ? branch : null
-  )
-  return { isInWorktree, head }
+  const probe = (async () => {
+    const fast = await tryResolveRepoNode(workspacePath)
+    if (fast !== 'fallback') {
+      if (!fast) return { isValid: false, branch: null as string | null }
+      const info = await readHeadFast(git, fast, signal)
+      return { isValid: true, branch: info?.kind === 'branch' ? info.name : null }
+    }
+    // Virtual/mock paths or non-standard layouts fall back to Git CLI checks.
+    const isValid = await git.succeeds(['rev-parse', '--show-toplevel'], { cwd: workspacePath, signal })
+    const branch = isValid ? await pickerBranchName(git, workspacePath, signal) : null
+    return { isValid, branch }
+  })()
+
+  return {
+    isInWorktree: probe.then((r) => r.isValid),
+    head: probe.then((r) => r.branch)
+  }
 }
 
 export async function getWorkspaceCurrentBranch(git: Git, workspacePath: string, signal?: AbortSignal) {

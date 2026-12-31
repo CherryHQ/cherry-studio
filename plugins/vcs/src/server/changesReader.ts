@@ -1,9 +1,11 @@
 import type { VcsScope } from '@cherrystudio/plugin-sdk'
 import { type QueryClient, QueryObserver, type SurfaceSlotReader } from '@cherrystudio/plugin-sdk/server'
 
-import type { VcsChangedFile, VcsProvider, VcsStatus } from '../contract'
+import type { VcsChangedFile, VcsStatus } from '../contract'
 import { availableStatus, comparisonScope, type createDiffScopes, VCS_WORKING_SCOPE_ID } from './diffScopes'
 import { normalizeWorkspaceKeyPath } from './repo'
+import type { CheckoutStatusSnapshot } from './repoEngine'
+import type { GitVcsProvider } from './vcsProvider'
 
 export interface ChangesOverview {
   status: VcsStatus
@@ -17,7 +19,7 @@ const checkoutKey = (path: string) => ['changes', normalizeWorkspaceKeyPath(path
 /** The summary and native controls share in-flight work. A later focus may follow an external edit. */
 export function createChangesReader(
   client: QueryClient,
-  provider: VcsProvider,
+  provider: Pick<GitVcsProvider, 'getStatus' | 'getStatusSnapshot' | 'getDiffSummary' | 'getDiffSummaryWithHints'>,
   diff: ReturnType<typeof createDiffScopes>
 ) {
   async function read<T>(
@@ -45,20 +47,31 @@ export function createChangesReader(
       release()
     }
   }
-  const files = (path: string, signal: AbortSignal, scopeId: string) =>
-    read(path, scopeId, signal, (child) => diff.files(path, scopeId, child))
+  const statusSnapshot = (path: string, signal: AbortSignal): Promise<CheckoutStatusSnapshot> =>
+    read(path, 'status', signal, (child) => provider.getStatusSnapshot(path, { signal: child }))
+  const files = (
+    path: string,
+    signal: AbortSignal,
+    scopeId: string,
+    hints?: {
+      readonly untrackedPaths?: readonly string[]
+      readonly knownHeadOid?: string | null
+      readonly workingSummary?: readonly VcsChangedFile[]
+    }
+  ) => read(path, scopeId, signal, (child) => diff.files(path, scopeId, child, hints))
   async function overview(path: string, sessionId: string, signal: AbortSignal): Promise<ChangesOverview | undefined> {
-    const status = await read(path, 'status', signal, (child) => provider.getStatus(path, { signal: child })).catch(
-      (error) => availableStatus(error, signal)
-    )
-    if (!status) return
+    const snapshot = await statusSnapshot(path, signal).catch((error) => availableStatus(error, signal))
+    if (!snapshot) return
+    const { status, untrackedPaths, headOid } = snapshot
     const ref = await read(path, 'base:' + sessionId, signal, (child) => diff.targetRef(path, sessionId, child))
     const comparison = comparisonScope(status, ref)
     const target = comparison && comparison.id.length <= 256 ? comparison : undefined
-    const [working, compared] = await Promise.all([
-      status.dirtyCount ? files(path, signal, VCS_WORKING_SCOPE_ID) : [],
-      target ? files(path, signal, target.id).catch(() => undefined) : undefined
-    ])
+    const sharedHints = { untrackedPaths, knownHeadOid: headOid ?? null }
+    // Compute working first when both are needed so `target` can reuse `working` if mergeBase === headOid.
+    const working = status.dirtyCount ? await files(path, signal, VCS_WORKING_SCOPE_ID, sharedHints) : []
+    const compared = target
+      ? await files(path, signal, target.id, { ...sharedHints, workingSummary: working }).catch(() => undefined)
+      : undefined
     signal.throwIfAborted()
     return { status, working, files: compared ?? working, comparison: compared ? target : undefined }
   }
@@ -79,6 +92,8 @@ export function createChangesReader(
     reader.signal.addEventListener('abort', unsubscribe, { once: true })
   }
   return {
+    status: (path: string, signal: AbortSignal) => statusSnapshot(path, signal).then((snap) => snap.status),
+    statusSnapshot,
     overview,
     files,
     watch,

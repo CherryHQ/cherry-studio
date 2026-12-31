@@ -481,7 +481,7 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
         .filter((entry) => entry.event === 'start')
         .map((entry) => entry.argv as string[])
       return {
-        status: commands.filter((args) => args.includes('--porcelain=v1')).length,
+        status: commands.filter((args) => args.some((arg) => arg.startsWith('--porcelain='))).length,
         working: commands.filter((args) => args.includes('--numstat')).length
       }
     }
@@ -495,7 +495,8 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     expect(await counts()).toEqual({ status: 0, working: 0 })
     const before = await readControls()
     expect(review(before[0])).toEqual(review(before[1]))
-    expect(await counts()).toEqual({ status: 1, working: 2 })
+    // `feat/current` shares merge-base with `main`, so `target` reuses `working` instead of diffing twice.
+    expect(await counts()).toEqual({ status: 1, working: 1 })
     const commit = review(before[0], 'commit-push')
     const outcome = await call(['changes', 'execute'], { ...commit, message: 'saved' })
     expect(outcome).toMatchObject({ kind: 'partial', revision: sh(repo, 'rev-parse', 'HEAD') })
