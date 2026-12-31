@@ -85,9 +85,9 @@ describe('ConversationNavigationService', () => {
     const services = {
       WindowManager: { getWindowInfosByType: mocks.getWindowInfosByType },
       CacheService: { getShared: () => 'agent-session:session-1/context/selected' },
-      ComposerFollowupQueueService: { isSending: (id: string) => id === 'topic-1' },
+      ComposerFollowupQueueService: { isSending: (id: string): boolean => id === 'topic-1' },
       AiStreamManager: {
-        isDispatchLocked: (id: string) => id === 'agent-session:session-1',
+        isDispatchLocked: (id: string): boolean => id === 'agent-session:session-1',
         hasUnsettledTopicWork: () => false
       }
     }
