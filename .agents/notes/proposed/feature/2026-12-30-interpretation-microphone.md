@@ -47,6 +47,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 - A session uses the microphone that was selected. When it is unavailable the session pauses; it never moves to another one by itself. A session that follows the system default moves with it.
 - Lost audio is always reported as a gap, and session frames never go backwards.
 - The engine receives continuous audio, silence included.
+- Every engine gets the microphone unless it declares that it does not use one, so a real engine cannot lose its sound by an omission.
 - Audio that waits is limited. Beyond the limit audio is dropped and reported, and the session goes on.
 - Capture sets no limit on session length.
 - Audio of a capture that was replaced or ended is refused.
@@ -107,7 +108,7 @@ The settings page, the levels of several microphones, system sound, recordings a
 
 ## Compatibility and migration
 
-Two preferences are added with defaults. No stored data changes. Dictation captures as before. Scripted engines open the microphone as well, because every session does.
+Two preferences are added with defaults. No stored data changes. Dictation captures as before. Scripted engines, which make up their captions, never open the microphone.
 
 ## Acceptance criteria
 
