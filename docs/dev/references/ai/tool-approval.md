@@ -357,7 +357,8 @@ rewritten request and a restart leave it on. The state is the `newUserGuide:prog
 While it is on, every call asks unless it is on a fixed list:
 
 - tools whose result holds no file contents, such as the to-do list, a question to the user and starting a
-  subagent. The calls that a subagent or code mode makes pass the gate one by one;
+  subagent. The calls that a subagent or code mode makes pass the gate one by one. `vcc_recall` is not one of
+  them, because it can return what an earlier allowed call read;
 - one recognized call of the `cherry-file-tasks` script;
 - `write` for the plan that the script asks for, if this conversation wrote that file or it does not exist
   yet. A file anywhere else could change what a later call of the script runs, and a request of another
