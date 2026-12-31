@@ -217,3 +217,61 @@ it('opens the exact comparison without a file and keeps the preview read-only', 
   read.mockResolvedValue({ ...row, summaryInline: { hint: { actionRef: 'missing', content: hint } } })
   await expect(load()).rejects.toThrow()
 })
+
+it('validates structured summaryRow bindings, drops invalid hints without breaking controls, and rejects undeclared refs', async () => {
+  const { publication, read, load, snapshot } = fixture()
+  const request = { type: 'openDiffReview', sourceId: 'example', scopeId: 'base' } as const
+  const hint = { elements: [{ type: 'Text', id: 'total', props: { text: 'Total +3' } }] } satisfies NonNullable<
+    SurfaceSnapshot['summary']
+  >
+  const run = vi.fn(async () => ({ status: 'success' as const, message: 'Pushed' }))
+  const rowSnapshot = {
+    actions: [
+      { kind: 'host', ref: 'open', request },
+      { kind: 'command', ref: 'push', form: 'rev-1', fields: [], prepare: async () => run }
+    ],
+    summaryRow: {
+      icon: { symbol: 'file-diff', tone: 'muted' },
+      title: 'Changes',
+      subtitle: 'vs main',
+      trailing: [{ text: '+3', tone: 'success' }],
+      actionRef: 'open',
+      hint,
+      menu: { label: 'Git actions', items: [{ id: 'push', label: 'Push', actionRef: 'push' }] }
+    }
+  } satisfies SurfaceSnapshot
+
+  read.mockResolvedValue(rowSnapshot)
+  const current = await load()
+  expect(current.summaryRow?.title).toBe('Changes')
+  expect(current.summaryRow?.hint?.elements[0]).toMatchObject(hint.elements[0])
+  expect(await publication.invoke(owner, { slot: 'summary', ref: 'open', revision: current.revision }, signal)).toEqual(
+    { kind: 'host', request }
+  )
+  expect(
+    await publication.invoke(
+      owner,
+      { slot: 'summary', ref: 'push', revision: current.revision, form: { id: 'rev-1', values: {} } },
+      signal
+    )
+  ).toEqual({ kind: 'command', result: { status: 'success', message: 'Pushed' } })
+  expect(run).toHaveBeenCalledOnce()
+
+  // Invalid interactive hint is dropped cleanly while keeping the structured row and bindings usable.
+  read.mockResolvedValue({
+    ...rowSnapshot,
+    summaryRow: {
+      ...rowSnapshot.summaryRow,
+      hint: { elements: [{ type: 'Button', id: 'bad', props: { label: 'Bad', actionRef: 'open' } }] }
+    }
+  })
+  const degraded = await load()
+  expect(degraded.summaryRow?.hint).toBeUndefined()
+  expect(degraded.summaryRow?.actionRef).toBe('open')
+
+  // Reject mutually exclusive summary + summaryRow and unbound refs.
+  read.mockResolvedValue({ ...snapshot, summaryRow: rowSnapshot.summaryRow })
+  await expect(load()).rejects.toThrow()
+  read.mockResolvedValue({ ...rowSnapshot, actions: [] })
+  await expect(load()).rejects.toThrow()
+})

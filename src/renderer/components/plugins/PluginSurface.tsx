@@ -1,17 +1,42 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { Ellipsis } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
 import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
-import { Badge, Button } from '@cherrystudio/ui'
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  ItemMedia,
+  itemVariants,
+  NormalTooltip
+} from '@cherrystudio/ui'
 import { useWindow } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
-import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/services/SurfaceViews'
+import { formKey, type SurfaceReading, type SurfaceViews, type SurfaceGesture } from '@renderer/services/SurfaceViews'
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
-import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+import type {
+  PublishedDeclaration,
+  SurfaceBindingInfo,
+  SurfaceCommandResult,
+  SurfaceInvocation
+} from '@shared/utils/pluginSurfaces'
 
 import { PluginStatusIcon } from './PluginIcon'
 import { SurfaceDocument, SurfaceGenUi } from './SurfaceDocument'
@@ -152,6 +177,167 @@ export function SurfaceBadge({
   )
 }
 
+const rowTrailingTone = {
+  default: 'text-foreground',
+  muted: 'text-muted-foreground',
+  success: 'text-success',
+  warning: 'text-warning',
+  error: 'text-destructive'
+} as const
+
+type RowCommand = Extract<SurfaceBindingInfo, { kind: 'command' }>
+
+function SurfaceRow({
+  views,
+  reading,
+  current,
+  select,
+  submit
+}: {
+  views: SurfaceViews
+  reading: SurfaceReading
+  current: () => SurfaceReading | undefined
+  select: (ref: string) => void
+  submit: (ref: string, form: NonNullable<SurfaceInvocation['form']>) => Promise<SurfaceCommandResult>
+}) {
+  const { t } = useTranslation()
+  const row = reading.summaryRow!
+  const [submitting, setPending] = useState(false)
+  const locked = useSyncExternalStore(views.onWrite, () => views.busy(reading, 'summary'))
+  const pending = locked || submitting
+  const [feedback, setFeedback] = useState<SurfaceCommandResult>()
+  const busy = useRef(false)
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [reading])
+
+  const bindings = useMemo(
+    () => new Map(reading.bindings.filter((b) => b.slot === 'summary').map((b) => [b.ref, b])),
+    [reading.bindings]
+  )
+  const active = () => !pending && !busy.current && !reading.failed && current() === reading && mounted.current
+
+  const dispatch = (ref: string) => {
+    if (!active()) return
+    const binding = bindings.get(ref)
+    if (!binding) return
+    if (binding.kind === 'command') {
+      if (binding.disabled || binding.fields.length > 0) return
+      void (async (command: RowCommand) => {
+        busy.current = true
+        setPending(true)
+        setFeedback(undefined)
+        const result = await submit(command.ref, { id: command.form, values: {} })
+        if (!mounted.current) return
+        setFeedback(result)
+        busy.current = false
+        setPending(false)
+      })(binding)
+      return
+    }
+    select(ref)
+  }
+
+  const canInvoke = (ref?: string) => {
+    if (!ref || reading.failed || pending) return false
+    const binding = bindings.get(ref)
+    if (!binding) return false
+    return binding.kind !== 'command' || (!binding.disabled && binding.fields.length === 0)
+  }
+
+  const primaryDisabled = !canInvoke(row.actionRef)
+  const accessibleLabel = row.label ?? (row.subtitle ? `${row.title} ${row.subtitle}` : row.title)
+  const primaryButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label={accessibleLabel}
+      title={!row.hint ? accessibleLabel : undefined}
+      disabled={primaryDisabled}
+      onClick={row.actionRef ? () => dispatch(row.actionRef!) : undefined}
+      className={cn(
+        itemVariants({ size: 'compact' }),
+        'h-auto min-w-0 flex-1 justify-start px-2 text-left font-normal hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
+      )}>
+      {row.icon && (
+        <ItemMedia variant="icon-compact">
+          <PluginStatusIcon icon={row.icon} className="size-3.5" />
+        </ItemMedia>
+      )}
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+        <span className="shrink-0 text-[13px] leading-5 font-normal text-foreground">{row.title}</span>
+        {row.subtitle && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{row.subtitle}</span>}
+      </span>
+      {row.trailing && row.trailing.length > 0 && (
+        <span className="flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+          {row.trailing.map((item, idx) => (
+            <span key={idx} className={rowTrailingTone[item.tone ?? 'default']}>
+              {item.text}
+            </span>
+          ))}
+        </span>
+      )}
+    </Button>
+  )
+
+  return (
+    <div className="min-w-0 px-1 py-1" aria-busy={pending}>
+      <div className="flex min-w-0 items-center gap-1">
+        {row.hint && !primaryDisabled ? (
+          <NormalTooltip
+            disableHoverableContent
+            contentProps={{ className: 'w-50 max-w-(--radix-tooltip-content-available-width)' }}
+            content={<SurfaceGenUi input={row.hint} />}>
+            {primaryButton}
+          </NormalTooltip>
+        ) : (
+          primaryButton
+        )}
+        {row.menu && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={row.menu.label}
+                disabled={reading.failed || pending}
+                className="size-6 shrink-0 text-muted-foreground">
+                <Ellipsis className="size-3.5" strokeWidth={1.5} />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-36">
+              {row.menu.items.map((item) => (
+                <DropdownMenuItem
+                  key={item.id}
+                  disabled={item.disabled || !canInvoke(item.actionRef)}
+                  onSelect={() => dispatch(item.actionRef)}>
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {pending && (
+        <p role="status" className="px-2 text-xs text-muted-foreground">
+          {t('common.loading')}
+        </p>
+      )}
+      {feedback && feedback.status !== 'success' && (
+        <p role="alert" className="px-2 text-xs wrap-anywhere text-error">
+          {feedback.message}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function SurfaceContent({
   views,
   scope,
@@ -175,7 +361,48 @@ export function SurfaceContent({
       active.current = undefined
     }
   }, [source])
-  if (!reading?.[slot]) return fallback ?? null
+  const hasRow = slot === 'summary' && Boolean(reading?.summaryRow)
+  if (!reading || (!hasRow && !reading[slot])) return fallback ?? null
+  const submit = async (ref: string, form: NonNullable<SurfaceInvocation['form']>) => {
+    const input = { ...reading.owner, revision: reading.revision, slot, ref, form }
+    const response = await views.invoke(source, input).catch(() => undefined)
+    const result =
+      response?.kind === 'command' && response.result.status !== 'unknown'
+        ? response.result
+        : { status: 'unknown' as const, message: t('plugins.surface.unknown') }
+    const latest = current()
+    if (
+      active.current === source &&
+      latest?.owner.instance === reading.owner.instance &&
+      !latest.failed &&
+      ((slot === 'summary' && !latest.summary && !latest.summaryRow) ||
+        (slot !== 'summary' && !latest[slot]) ||
+        ((result.status === 'success' || result.status === 'partial') &&
+          latest.bindings.some((item) => item.slot === slot && item.kind === 'command' && item.form === form.id)))
+    ) {
+      try {
+        windowApi?.notify({ level: result.status === 'success' ? 'success' : 'error', title: result.message })
+      } catch {
+        // A completed write can outlive the window API.
+      }
+    }
+    return result
+  }
+  const select = (ref: string) => {
+    void open({ ...reading.owner, revision: reading.revision, slot, ref }).catch(() => views.retry(source, reading))
+  }
+  if (hasRow) {
+    return (
+      <SurfaceRow
+        key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
+        views={views}
+        reading={reading}
+        current={current}
+        submit={submit}
+        select={select}
+      />
+    )
+  }
   const body = (
     <SurfaceDocument
       key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}
@@ -185,33 +412,8 @@ export function SurfaceContent({
       slot={slot}
       code={views.workers?.[slot]?.source}
       current={current}
-      submit={async (ref, form) => {
-        const input = { ...reading.owner, revision: reading.revision, slot, ref, form }
-        const response = await views.invoke(source, input).catch(() => undefined)
-        const result =
-          response?.kind === 'command' && response.result.status !== 'unknown'
-            ? response.result
-            : { status: 'unknown' as const, message: t('plugins.surface.unknown') }
-        const latest = current()
-        if (
-          active.current === source &&
-          latest?.owner.instance === reading.owner.instance &&
-          !latest.failed &&
-          (!latest[slot] ||
-            ((result.status === 'success' || result.status === 'partial') &&
-              latest.bindings.some((item) => item.slot === slot && item.kind === 'command' && item.form === form.id)))
-        ) {
-          try {
-            windowApi?.notify({ level: result.status === 'success' ? 'success' : 'error', title: result.message })
-          } catch {
-            // A completed write can outlive the window API.
-          }
-        }
-        return result
-      }}
-      select={(ref) => {
-        void open({ ...reading.owner, revision: reading.revision, slot, ref }).catch(() => views.retry(source, reading))
-      }}
+      submit={submit}
+      select={select}
     />
   )
   if (slot === 'summary' && reading.summaryInline) return <div className="min-w-0 px-2 py-1">{body}</div>

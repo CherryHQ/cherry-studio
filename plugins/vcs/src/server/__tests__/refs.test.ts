@@ -416,9 +416,12 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
         request: { type: 'openDiffReview', sourceId: 'vcs.changes', scopeId: 'vcs:target:refs%2Fheads%2Fmain' }
       })
     )
-    expect(JSON.stringify(snapshot.summary)).toContain('+4')
-    expect(JSON.stringify(snapshot.summary)).not.toContain('README')
-    const hint = JSON.stringify(snapshot.summaryInline?.hint)
+    expect(snapshot.summaryRow?.trailing).toEqual([
+      { text: '+4', tone: 'success' },
+      { text: '−0', tone: 'error' }
+    ])
+    expect(JSON.stringify(snapshot.summaryRow)).not.toContain('README')
+    const hint = JSON.stringify(snapshot.summaryRow?.hint)
     for (const text of ['Code', 'Tests', 'Docs', 'Other', 'Total']) expect(hint).toContain(text)
     expect(generateText).not.toHaveBeenCalled()
     const request = review(snapshot)

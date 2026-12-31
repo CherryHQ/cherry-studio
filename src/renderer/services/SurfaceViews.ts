@@ -318,6 +318,7 @@ export class SurfaceViews {
         if (previous === 'summary') {
           delete reading.summaryCount
           delete reading.summaryInline
+          delete reading.summaryRow
         }
         if (previous !== 'badge' && reading.viewProps)
           reading.viewProps = { ...reading.viewProps, [previous]: undefined }
@@ -338,7 +339,7 @@ export class SurfaceViews {
           return
         const previous = source.reading
         // A focus refresh reserializes the row. Keep its menu open only while the same controls remain.
-        const keepMenu =
+        const keepInline =
           reading.summaryInline &&
           previous?.owner === owner &&
           !previous.failed &&
@@ -348,7 +349,19 @@ export class SurfaceViews {
           isEqual(previous.bindings, reading.bindings) &&
           isEqual(previous.summaryInline, reading.summaryInline) &&
           isEqual(previous.summary, reading.summary)
-        source.reading = { ...reading, owner, summary: keepMenu ? previous.summary : reading.summary }
+        const keepRow =
+          reading.summaryRow &&
+          previous?.owner === owner &&
+          !previous.failed &&
+          !reading.bindings.some((binding) => binding.slot === 'summary' && binding.kind === 'page') &&
+          isEqual(previous.bindings, reading.bindings) &&
+          isEqual(previous.summaryRow, reading.summaryRow)
+        source.reading = {
+          ...reading,
+          owner,
+          summary: keepInline ? previous.summary : reading.summary,
+          summaryRow: keepRow ? previous.summaryRow : reading.summaryRow
+        }
         if (
           reading.selectedTab &&
           this.syncTab(this.epoch, surfaceSelectionKey(scope), reading.selectedTab.token, reading.selectedTab.tab)

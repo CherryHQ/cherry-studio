@@ -518,3 +518,72 @@ it('keeps an unchanged inline menu open across focus refreshes and closes it whe
   expect(open).toHaveBeenCalledOnce()
   act(() => views.dispose())
 })
+
+it('renders structured summaryRow with compact host chrome, independent primary and menu actions, and read-only hint', async () => {
+  request.mockResolvedValueOnce({
+    revision: 1,
+    summaryRow: {
+      icon: { symbol: 'file-diff', tone: 'muted' },
+      title: 'Changes',
+      subtitle: 'vs main',
+      label: 'Changes vs main · +10 −2',
+      trailing: [
+        { text: '+10', tone: 'success' },
+        { text: '−2', tone: 'error' }
+      ],
+      actionRef: 'review',
+      hint: { elements: [{ type: 'Text', id: 'code', props: { text: 'Code +10 −2' } }] },
+      menu: {
+        label: 'Git actions',
+        items: [{ id: 'push', label: 'Push', actionRef: 'push' }]
+      }
+    },
+    bindings: [
+      { kind: 'host', slot: 'summary', ref: 'review' },
+      { kind: 'command', slot: 'summary', ref: 'push', form: 'rev-1', fields: [] }
+    ]
+  })
+  const views = new SurfaceViews('cherry.git', 1)
+  const open = vi.fn(async () => {})
+  const renderSection = vi.fn((body) => body)
+  const app = render(<SurfaceContent scope={scope} views={views} open={open} renderSection={renderSection} />)
+
+  const primary = await within(app.container).findByRole('button', { name: 'Changes vs main · +10 −2' })
+  expect(renderSection).not.toHaveBeenCalled()
+  expect(primary).toHaveClass('min-h-7', 'gap-2')
+  expect(primary.querySelector('[data-slot="item-media"]')).toHaveAttribute('data-variant', 'icon-compact')
+  expect(primary).toHaveTextContent('Changes')
+  expect(primary).toHaveTextContent('vs main')
+  expect(primary).toHaveTextContent('+10')
+  expect(primary).toHaveTextContent('−2')
+
+  fireEvent.keyDown(document, { key: 'Tab' })
+  await act(async () => primary.focus())
+  await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Code +10 −2'))
+
+  const menuTrigger = within(app.container).getByRole('button', { name: 'Git actions' })
+  await act(async () => menuTrigger.focus())
+  await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull())
+  expect(open).not.toHaveBeenCalled()
+
+  fireEvent.click(primary)
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ revision: 1, slot: 'summary', ref: 'review' }))
+
+  request.mockResolvedValueOnce({ kind: 'command', result: { status: 'success', message: 'Pushed' } })
+  fireEvent.keyDown(menuTrigger, { key: 'Enter' })
+  const pushItem = await within(document.body).findByRole('menuitem', { name: 'Push' })
+  fireEvent.click(pushItem)
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      'plugin.surface.invoke',
+      expect.objectContaining({
+        slot: 'summary',
+        ref: 'push',
+        revision: 1,
+        form: { id: 'rev-1', values: {} }
+      })
+    )
+  )
+  expect(open).toHaveBeenCalledOnce()
+  act(() => views.dispose())
+})

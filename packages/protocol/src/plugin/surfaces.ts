@@ -161,6 +161,39 @@ export interface SurfaceSummaryInlineData<TContent = unknown> {
   readonly hint?: { readonly actionRef: string; readonly content: TContent }
 }
 
+export type SurfaceRowTrailingTone = 'default' | 'muted' | 'success' | 'warning' | 'error'
+
+export interface SurfaceRowTrailingItem {
+  readonly text: string
+  readonly tone?: SurfaceRowTrailingTone
+}
+
+export interface SurfaceRowMenuItem {
+  readonly id: string
+  readonly label: string
+  readonly actionRef: string
+  readonly disabled?: boolean
+}
+
+export interface SurfaceRowMenu {
+  readonly label: string
+  readonly items: readonly SurfaceRowMenuItem[]
+}
+
+export interface SurfaceRowData<TContent = unknown> {
+  readonly icon?: SurfaceIcon
+  readonly title: string
+  readonly subtitle?: string
+  /** Accessible label for the primary row button. Defaults to title + subtitle. */
+  readonly label?: string
+  readonly trailing?: readonly SurfaceRowTrailingItem[]
+  readonly actionRef?: string
+  /** Read-only GenUI preview shown in the primary row's hover/focus tooltip. */
+  readonly hint?: TContent
+  /** Optional overflow menu rendered by the host beside the primary row button. */
+  readonly menu?: SurfaceRowMenu
+}
+
 export interface SurfaceSnapshotData<TContent = unknown> {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, SurfaceDisplayValue>>>>
@@ -170,6 +203,8 @@ export interface SurfaceSnapshotData<TContent = unknown> {
   readonly summaryCount?: number
   /** A self-contained row instead of a collapsible section. Its preview is read-only. */
   readonly summaryInline?: SurfaceSummaryInlineData<TContent>
+  /** A host-rendered single-line Overview row with semantic fields, optional GenUI hint, and optional menu. */
+  readonly summaryRow?: SurfaceRowData<TContent>
 }
 
 export interface SurfaceStatusData<TContent = unknown> {
