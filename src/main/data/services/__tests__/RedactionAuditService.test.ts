@@ -1,5 +1,6 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -8,6 +9,8 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { redactionRequestAuditTable, redactionValueHitTable } from '@data/db/schemas/redactionAudit'
 import {
   redactionAuditService,
@@ -557,7 +560,7 @@ describe('RedactionAuditService', () => {
     expect(redactionAuditService.revealOriginalByHash(pending)).toBe('pending@example.com')
   })
 
-  it('enriches legacy Agent audit rows with the resolved agent name and local preset metadata', () => {
+  it('preserves request-time agent identity across session reassignment and keeps legacy rows generic', () => {
     const now = Date.now()
     dbh.db
       .insert(agentWorkspaceTable)
@@ -565,20 +568,30 @@ describe('RedactionAuditService', () => {
       .run()
     dbh.db
       .insert(agentTable)
-      .values({
-        id: 'agent-opencode',
-        type: 'local',
-        name: '测试',
-        instructions: '',
-        configuration: {},
-        orderKey: 'a0'
-      })
+      .values([
+        {
+          id: 'agent-reviewer',
+          type: 'claude-code',
+          name: 'Reviewer',
+          instructions: '',
+          configuration: { avatar: '🐝' },
+          orderKey: 'a0'
+        },
+        {
+          id: 'agent-builder',
+          type: 'local',
+          name: 'Builder',
+          instructions: '',
+          configuration: {},
+          orderKey: 'a1'
+        }
+      ])
       .run()
     dbh.db.insert(agentProviderTable).values({ id: 'ap-1', presetId: 'opencode' }).run()
     dbh.db
       .insert(agentProviderBindingTable)
       .values({
-        agentId: 'agent-opencode',
+        agentId: 'agent-builder',
         providerId: 'ap-1',
         enabled: true,
         model: { kind: 'native-default' }
@@ -587,44 +600,155 @@ describe('RedactionAuditService', () => {
     dbh.db
       .insert(agentSessionTable)
       .values({
-        id: 'sess-opencode',
-        agentId: 'agent-opencode',
+        id: 'sess-shared',
+        agentId: 'agent-reviewer',
         workspaceId: 'ws-1',
-        name: 'Session 1',
+        name: 'Shared session',
         orderKey: 'a0'
       })
       .run()
 
-    const inserted = redactionAuditService.recordRequestAudit({
-      ...sample(now),
-      requestId: 'req-agent-1',
-      sessionId: 'sess-opencode',
+    const reviewerRow = redactionAuditService.recordRequestAudit({
+      ...sample(now - 2000),
+      requestId: 'req-reviewer',
+      sessionId: 'sess-shared',
+      sourceType: 'agent',
+      sourceName: 'Reviewer',
+      sourceAgentId: 'agent-reviewer'
+    })
+    const legacyRow = redactionAuditService.recordRequestAudit({
+      ...sample(now - 1000),
+      requestId: 'req-legacy',
+      sessionId: 'sess-shared',
       sourceType: 'agent',
       sourceName: 'Agent'
     })
 
-    expect(redactionAuditService.resolveAgentSourceAttribution('agent-session:sess-opencode')).toMatchObject({
-      agentId: 'agent-opencode',
-      name: '测试',
-      agentType: 'local',
-      presetId: 'opencode'
-    })
+    // Reassign the same session to Builder (an OpenCode local agent).
+    dbh.db
+      .update(agentSessionTable)
+      .set({ agentId: 'agent-builder' })
+      .where(eq(agentSessionTable.id, 'sess-shared'))
+      .run()
 
     const listed = redactionAuditService.listRequests()
-    expect(listed).toHaveLength(1)
-    expect(listed[0]).toMatchObject({
-      id: inserted.id,
-      sourceName: '测试',
-      sourceAgentId: 'agent-opencode',
+    expect(listed.find((row) => row.id === reviewerRow.id)).toMatchObject({
+      sourceName: 'Reviewer',
+      sourceAgentId: 'agent-reviewer',
+      sourceAgentType: 'claude-code',
+      sourceAgentAvatar: '🐝'
+    })
+    expect(listed.find((row) => row.id === reviewerRow.id)?.sourceAgentPresetId).toBeUndefined()
+
+    const listedLegacy = listed.find((row) => row.id === legacyRow.id)
+    expect(listedLegacy?.sourceName).toBe('Agent')
+    expect(listedLegacy?.sourceAgentId).toBeUndefined()
+    expect(listedLegacy?.sourceAgentType).toBeUndefined()
+    expect(listedLegacy?.sourceAgentPresetId).toBeUndefined()
+
+    expect(redactionAuditService.getRequestDetail(reviewerRow.id)?.request).toMatchObject({
+      sourceName: 'Reviewer',
+      sourceAgentId: 'agent-reviewer',
+      sourceAgentType: 'claude-code'
+    })
+    expect(redactionAuditService.getRequestDetail(legacyRow.id)?.request.sourceAgentId).toBeUndefined()
+
+    expect(redactionAuditService.listRequests({}, 'Builder')).toEqual([])
+    expect(redactionAuditService.listRequests({}, 'OpenCode')).toEqual([])
+    expect(redactionAuditService.listRequests({}, 'Reviewer').map((row) => row.id)).toEqual([reviewerRow.id])
+
+    const sourceNames = redactionAuditService.getOverviewStats(30, now).sources.map((s) => s.sourceName)
+    expect(sourceNames).toContain('Reviewer')
+    expect(sourceNames).toContain('Agent')
+    expect(sourceNames).not.toContain('Builder')
+
+    const valueSources = redactionAuditService.listDistinctValues().flatMap((v) => v.sources)
+    expect(valueSources).toContain('Reviewer')
+    expect(valueSources).toContain('Agent')
+    expect(valueSources).not.toContain('Builder')
+
+    // A request recorded under Builder persists Builder's id and matches preset search.
+    const builderRow = redactionAuditService.recordRequestAudit({
+      ...sample(now),
+      requestId: 'req-builder',
+      sessionId: 'sess-shared',
+      sourceType: 'agent',
+      sourceName: 'Builder',
+      sourceAgentId: 'agent-builder'
+    })
+    expect(redactionAuditService.listRequests({}, 'OpenCode').map((row) => row.id)).toEqual([builderRow.id])
+    expect(redactionAuditService.getRequestDetail(builderRow.id)?.request).toMatchObject({
+      sourceName: 'Builder',
+      sourceAgentId: 'agent-builder',
       sourceAgentType: 'local',
       sourceAgentPresetId: 'opencode'
     })
+  })
 
-    expect(redactionAuditService.listRequests({}, 'OpenCode').map((row) => row.id)).toEqual([inserted.id])
-    expect(redactionAuditService.getRequestDetail(inserted.id)?.request).toMatchObject({
-      sourceName: '测试',
-      sourceAgentPresetId: 'opencode'
+  it('prefers uploaded Cherry agent avatar images over stored emoji fallbacks', () => {
+    const now = Date.now()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-avatar', name: 'Workspace', path: '/tmp/ws-avatar', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-uploaded',
+        type: 'claude-code',
+        name: 'Uploader',
+        instructions: '',
+        configuration: { avatar: '🐝' },
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'sess-uploaded',
+        agentId: 'agent-uploaded',
+        workspaceId: 'ws-avatar',
+        name: 'Avatar session',
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(fileEntryTable)
+      .values({
+        id: 'file-avatar-1',
+        origin: 'internal',
+        name: 'avatar',
+        ext: 'webp',
+        size: 128,
+        cleanupPolicy: 'manual'
+      })
+      .run()
+    dbh.db
+      .insert(agentAvatarFileRefTable)
+      .values({
+        id: 'ref-avatar-1',
+        fileEntryId: 'file-avatar-1',
+        sourceId: 'agent-uploaded'
+      })
+      .run()
+
+    const expectedUrl = application.get('FileManager').getUrl('file-avatar-1')
+    expect(redactionAuditService.resolveAgentSourceAttribution('agent-session:sess-uploaded')).toMatchObject({
+      agentId: 'agent-uploaded',
+      name: 'Uploader',
+      agentType: 'claude-code',
+      avatar: expectedUrl
     })
-    expect(redactionAuditService.getOverviewStats(30, now).sources[0]?.sourceName).toBe('测试')
+
+    const inserted = redactionAuditService.recordRequestAudit({
+      ...sample(now),
+      requestId: 'req-uploaded',
+      sessionId: 'sess-uploaded',
+      sourceType: 'agent',
+      sourceName: 'Uploader',
+      sourceAgentId: 'agent-uploaded'
+    })
+    expect(redactionAuditService.listRequests()[0]?.sourceAgentAvatar).toBe(expectedUrl)
+    expect(redactionAuditService.getRequestDetail(inserted.id)?.request.sourceAgentAvatar).toBe(expectedUrl)
   })
 })

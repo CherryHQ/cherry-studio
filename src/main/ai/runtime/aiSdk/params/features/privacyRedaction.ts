@@ -284,6 +284,7 @@ function finalizeAudit(
     sessionId: ctx.sessionId,
     sourceType: ctx.sourceType,
     sourceName: ctx.sourceName,
+    ...(ctx.sourceAgentId ? { sourceAgentId: ctx.sourceAgentId } : {}),
     providerId: ctx.providerId,
     providerName: ctx.providerName,
     modelId: ctx.modelId,

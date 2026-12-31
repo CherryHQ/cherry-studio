@@ -1040,7 +1040,8 @@ describe('privacyRedactionFeature', () => {
     expect(mockResolveAgentAttribution).toHaveBeenCalledWith('sess-1')
     expect(mockAuditEnqueue.mock.calls.at(-1)?.[0]).toMatchObject({
       sourceType: 'agent',
-      sourceName: '测试'
+      sourceName: '测试',
+      sourceAgentId: 'agent-1'
     })
     expect(mockBroadcastLive.mock.calls.at(-1)?.[0]).toMatchObject({
       sourceType: 'agent',

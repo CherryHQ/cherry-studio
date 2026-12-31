@@ -1,4 +1,4 @@
-# Agent Note: 精简脱敏概览卡片并解析智能体来源归因
+# Agent Note: 精简脱敏概览卡片并持久化智能体来源归因
 
 Status: implemented
 
@@ -6,25 +6,27 @@ Status: implemented
 
 ## Problem
 
-脱敏概览卡片将横向空间分给了右侧装饰性流程图，挤压了 7 天和 30 天趋势柱状图的宽度。同时，经网关转发的智能体请求缺少 `scope.assistant`，导致审计记录和实时事件统一写入泛化的 `Agent` 名称与机器人图标，无法区分具体来自哪个本地 CLI 智能体或 Cherry 智能体。
+脱敏概览卡片将横向空间分给了右侧装饰性流程图，挤压了 7 天和 30 天趋势柱状图的宽度。同时，经网关转发的智能体请求缺少 `scope.assistant`，导致审计记录和实时事件统一写入泛化的 `Agent` 名称与机器人图标，无法区分具体来自哪个本地 CLI 智能体或 Cherry 智能体。如果直接通过 `agent_session.agent_id` 联表回查历史记录，在会话切换绑定的智能体后会错误篡改历史归属。
 
 ## Decision
 
 移除 `RedactionFlowDiagram`、不再使用的流动线动画以及 4 个废弃的 i18n key，让脱敏总数、时间范围切换和趋势柱状图横向占满概览卡片。
 
-在 `RedactionAuditRecordSchema`（由 `RedactionLiveEventSchema` 共享）中新增可选归因字段（`sourceAgentId`、`sourceAgentType`、`sourceAgentPresetId`、`sourceAgentAvatar`）。在 `RedactionAuditService` 中通过归一化 `sessionId` 对 `agent_session`、`agent`、`agent_provider_binding` 和 `agent_provider` 执行一次批量只读联表查询（无需数据库迁移）。在 `privacyRedaction.ts` 写入审计和广播实时事件时带上归因信息；在查询与关键字搜索中富化记录（读取时将历史 `'Agent'` 替换为真实智能体名称，并支持按解析后的智能体名和本地 preset 名搜索）；在 `RedactionIndicators.tsx` 中渲染 `LocalAgentIcon`（自定义名与 preset 名不同时附带淡色括号提示）或 `AgentAvatarGlyph`。
+在 `RedactionAuditRecordSchema`（由 `RedactionLiveEventSchema` 共享）中新增可选归因字段（`sourceAgentId`、`sourceAgentType`、`sourceAgentPresetId`、`sourceAgentAvatar`），并通过追加迁移 `0073_redaction_audit_source_agent_id` 在 `redaction_request_audit` 表新增可空列 `source_agent_id`（无外键约束）。在 `privacyRedaction.ts` 处理请求时解析一次当前会话归属智能体，在实时事件中附带归因元数据，并将 `sourceAgentId` 写入审计记录。
+
+在 `RedactionAuditService` 中按持久化的 `sourceAgentId` 对 `agent`、`agent_provider_binding`、`agent_provider` 和 `agent_avatar_file_ref` 执行一次批量查询（优先使用 `FileManager.getUrl(fileEntryId)` 返回的上传图片，再回退到 emoji 或默认 Cherry IP 头像）。对于 `source_agent_id` 为 `NULL` 的旧记录，保留其原有 `sourceName` 与通用归属，不再回溯会话当前所有者。在 `RedactionIndicators.tsx` 中渲染 `LocalAgentIcon`（自定义名与 preset 名不同时附带淡色括号提示）或 `AgentAvatarGlyph`，并在 `AuditConsoleSection.tsx` 的 Live 事件搜索中纳入解析后的本地 preset 名。
 
 ## Alternatives considered
 
-在 `redaction_request_audit` 表新增图标或 preset 列需要数据库迁移，且仍无法补全历史 `'Agent'` 记录。继续在趋势图旁保留流程图会让 30 天柱状图横向空间过窄。
+直接通过 `agent_session.agent_id` 联表虽然不需要数据库迁移，但一旦用户在会话中切换智能体，历史记录的归属和搜索结果会被改写为新智能体。把完整头像 URL 和 preset 名称冗余写入 `redaction_request_audit` 会复制可变展示字段，不如只持久化不可变的请求时刻 `source_agent_id`。
 
 ## Consequences
 
-已有历史审计记录无需迁移即可直接显示来源智能体的当前名称与 Logo。若智能体后续被删除，已记录的 `sourceName` 会保留，图标回退为通用 `Bot` 图标。
+新审计记录在会话切换智能体后仍准确保留请求发生时的归属，并能正确反映上传头像与本地 preset 元数据；迁移 `0073` 之前的旧记录保持原有 `Agent` 通用归属，不会误归因给新智能体。若智能体后续被删除，记录会保留 `sourceName` 与 `sourceAgentId`，图标回退为通用 `Bot` 图标。
 
 ## Verification
 
-- Regression — `RedactionAuditService.test.ts` 写入智能体、本地 provider 绑定（`opencode`）、会话和历史 `'Agent'` 审计行，验证读取富化、preset 关键字搜索、详情返回和概览来源汇总。
-- Regression — `privacyRedactionFeature.test.ts` 验证智能体归因元数据写入审计与实时事件，并在不可用时回退为 `'Agent'`。
-- Regression — `OverviewHeroCard.test.tsx`、`AuditConsoleSection.test.tsx` 和 `RedactionSettings.test.tsx` 验证全宽趋势图渲染、本地 CLI Logo 与不重复的 preset 提示以及 Cherry 智能体头像展示。
-- Regression — 实时 Electron dev 检查确认趋势图已拉满整行，且既有审计记录正确显示 OpenCode Logo 与名称。
+- Regression — `RedactionAuditService.test.ts` 覆盖会话切换智能体后的列表、详情、关键字搜索、概览来源汇总和按值汇总，验证旧记录保持通用归属、持久化 `sourceAgentId` 支持本地 preset 搜索，以及 `agent_avatar_file_ref` 上传图片优先于 emoji。
+- Regression — `privacyRedactionFeature.test.ts` 验证 `sourceAgentId` 会传入 `enqueueRequestAudit`，且归因元数据会同步到实时事件。
+- Regression — `OverviewHeroCard.test.tsx`、`AuditConsoleSection.test.tsx` 和 `RedactionSettings.test.tsx` 验证全宽趋势图渲染、本地 CLI Logo 与不重复的 preset 提示、上传图片 `<img>` 头像渲染，以及 Live 搜索匹配本地 preset 名。
+- Regression — 实时 Electron dev 检查确认趋势图已拉满整行且智能体来源展示正常。

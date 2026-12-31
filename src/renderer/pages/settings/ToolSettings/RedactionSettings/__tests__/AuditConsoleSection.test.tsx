@@ -476,4 +476,62 @@ describe('AuditConsoleSection', () => {
     expect(cherryBtn.querySelector('[data-slot="cli-icon"]')).not.toBeInTheDocument()
     expect(within(cherryBtn).getByText('Reviewer')).toBeInTheDocument()
   })
+
+  it('renders uploaded agent image avatars and filters live events by resolved local preset name', async () => {
+    const user = userEvent.setup()
+    mockDataApiService.get.mockImplementation(async (endpoint) => {
+      if (endpoint === '/redaction/requests') {
+        return [
+          {
+            ...request,
+            id: 'req-uploaded-avatar',
+            sourceType: 'agent',
+            sourceName: 'Uploader',
+            sourceAgentType: 'claude-code',
+            sourceAgentAvatar: 'cherry-file://avatar-1'
+          }
+        ]
+      }
+      return []
+    })
+
+    openConsole()
+
+    const uploadedBtn = await screen.findByRole('button', { name: /Uploader/ })
+    const avatarImg = uploadedBtn.querySelector('img')
+    expect(avatarImg).toBeInTheDocument()
+    expect(avatarImg).toHaveAttribute('src', 'cherry-file://avatar-1')
+
+    await user.click(screen.getByRole('radio', { name: 'settings.redaction.audit.mode_live' }))
+    const liveLocalEvent: RedactionLiveEvent = {
+      ...request,
+      id: 'live-local',
+      requestId: 'r-live-local',
+      sourceType: 'agent',
+      sourceName: 'Builder',
+      sourceAgentId: 'agent-builder',
+      sourceAgentType: 'local',
+      sourceAgentPresetId: 'opencode'
+    }
+    const liveOtherEvent: RedactionLiveEvent = {
+      ...request,
+      id: 'live-other',
+      requestId: 'r-live-other',
+      sourceType: 'chat',
+      sourceName: 'Cherry Chat'
+    }
+    act(() => {
+      for (const listener of liveListeners) {
+        listener(liveLocalEvent)
+        listener(liveOtherEvent)
+      }
+    })
+
+    expect(await screen.findByText('Builder')).toBeInTheDocument()
+    expect(screen.getByText('Cherry Chat')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('common.search'), 'OpenCode')
+    expect(screen.getByText('Builder')).toBeInTheDocument()
+    expect(screen.queryByText('Cherry Chat')).not.toBeInTheDocument()
+  })
 })
