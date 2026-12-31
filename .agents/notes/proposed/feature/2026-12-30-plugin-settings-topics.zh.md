@@ -103,7 +103,7 @@ Status: proposed
 
 `SurfaceProvider.readTopics(locale, signal)` 可以为任意一部分分类返回值：`{ label?, attention? }`。未声明的分类的值会被丢弃。没有分类的声明不能提供 `readTopics`。
 
-旧版宿主会拒绝未知字段，因此宿主 SDK 版本升为 `1.1.0`。声明分类的软件包需要 `^1.1.0`。
+旧版宿主会拒绝未知字段，因此宿主 SDK 版本升为 `1.2.0`。声明分类的软件包需要 `^1.2.0`。
 
 ### 页面
 
@@ -117,7 +117,7 @@ Status: proposed
 
 ## 兼容性与迁移
 
-现有软件包不发布分类，页面保持不变。已保存的设置不变。声明只增加可选字段。使用这些字段的软件包需要 SDK `^1.1.0`。[目录客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)只向该范围内的宿主提供这样的版本。
+现有软件包不发布分类，页面保持不变。已保存的设置不变。声明只增加可选字段。使用这些字段的软件包需要 SDK `^1.2.0`。[目录客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)只向该范围内的宿主提供这样的版本。
 
 ## 验收标准
 

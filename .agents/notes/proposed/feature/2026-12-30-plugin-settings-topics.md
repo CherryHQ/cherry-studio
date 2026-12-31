@@ -103,7 +103,7 @@ A later control adds one variant to the declaration and one component in the hos
 
 `SurfaceProvider.readTopics(locale, signal)` returns a value for any subset of the topics: `{ label?, attention? }`. A value for a topic that was not declared is dropped. A declaration without topics cannot provide `readTopics`.
 
-The host SDK version becomes `1.1.0`, because older hosts reject unknown fields. A package that declares topics requires `^1.1.0`.
+The host SDK version becomes `1.2.0`, because older hosts reject unknown fields. A package that declares topics requires `^1.2.0`.
 
 ### Pages
 
@@ -117,7 +117,7 @@ The route `/app/marketplace/plugins/$pluginId/$topicId` addresses a topic. The p
 
 ## Compatibility and migration
 
-Existing packages publish no topics and keep their page. No stored setting changes. The declaration only gains optional fields. A package that uses them requires SDK `^1.1.0`. The [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) offers such a release only to hosts in that range.
+Existing packages publish no topics and keep their page. No stored setting changes. The declaration only gains optional fields. A package that uses them requires SDK `^1.2.0`. The [catalog client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) offers such a release only to hosts in that range.
 
 ## Acceptance criteria
 
