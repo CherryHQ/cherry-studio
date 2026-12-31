@@ -34,8 +34,8 @@ export type ResourceCreateWizardFormValues = {
   description: string
   /** Agent runtime driver. Ignored for the assistant kind. */
   agentType: AgentType
-  /** Shared local runtime provider ID when `agentType === 'local'`. */
-  localProviderId: string | null
+  /** First-class local runtime ID when `agentType === 'local'`. */
+  localRuntimeId: string | null
   /** Optional preset ID of the selected local runtime. */
   localPresetId?: LocalAgentConfiguration['presetId']
   /** Effective browser-control mode inherited from the selected local runtime provider. */

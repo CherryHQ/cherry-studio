@@ -39,11 +39,18 @@ describe('ACP message identity', () => {
       .insert(agentTable)
       .values({ id: 'agent', type: 'local', name: 'Local', instructions: '', orderKey: 'a0' })
       .run()
-    const config = agentProviderService.setBindingTx(dbh.db, 'agent', {
-      enabled: true,
-      executableOverride: process.execPath,
-      args: [fileURLToPath(new URL('./fixtures/localAgent.mjs', import.meta.url)), 'acp', 'message-ids'],
-      env: {}
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Local',
+      settings: {
+        enabled: true,
+        executableOverride: process.execPath,
+        args: [fileURLToPath(new URL('./fixtures/localAgent.mjs', import.meta.url)), 'acp', 'message-ids'],
+        env: {}
+      }
+    })
+    const config = agentProviderService.setAgentBindingTx(dbh.db, 'agent', {
+      runtimeId: runtime.id,
+      enabled: true
     })
     const launch = localLaunch(config, config.providerId)
     const connection = new AcpConnection('session', 'agent', launch.config, launch.target)

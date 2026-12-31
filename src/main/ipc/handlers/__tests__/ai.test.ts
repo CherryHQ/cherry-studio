@@ -16,6 +16,7 @@ import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   appGetMock,
+  agentProviderService,
   agentService,
   BuiltinAgentAlreadyActiveError,
   agentSessionMessageService,
@@ -30,7 +31,18 @@ const {
   openRequestPath
 } = vi.hoisted(() => ({
   appGetMock: vi.fn(),
-  agentService: { getAgent: vi.fn(), updateAgent: vi.fn() },
+  agentProviderService: {
+    getRuntime: vi.fn(),
+    getRuntimeByPresetId: vi.fn(),
+    listBoundAgentIds: vi.fn<() => string[]>(() => [])
+  },
+  agentService: {
+    getAgent: vi.fn(),
+    updateAgent: vi.fn(),
+    createLocalRuntime: vi.fn(),
+    updateLocalRuntime: vi.fn(),
+    deleteLocalRuntime: vi.fn()
+  },
   BuiltinAgentAlreadyActiveError: class extends Error {},
   agentSessionMessageService: {
     getSessionMessage: vi.fn(),
@@ -52,6 +64,7 @@ const {
   openRequestPath: vi.fn()
 }))
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
+vi.mock('@data/services/AgentProviderService', () => ({ agentProviderService }))
 vi.mock('@data/services/AgentService', () => ({ agentService, BuiltinAgentAlreadyActiveError }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
@@ -1072,44 +1085,73 @@ describe('aiHandlers — agent sessions & tasks', () => {
 })
 
 describe('aiHandlers — local agent enable-time notifications', () => {
-  it('notifies the installer when update_settings enables a local agent', async () => {
-    agentService.getAgent.mockReturnValue({
-      id: 'agent-local',
-      type: 'local',
-      localRuntime: { enabled: false, presetId: 'kilo' }
+  it('notifies the installer when ai.local_runtimes.update enables a local runtime', async () => {
+    agentProviderService.getRuntime.mockReturnValue({
+      id: 'preset:kilo',
+      runtimeId: 'preset:kilo',
+      name: 'Kilo',
+      enabled: false,
+      presetId: 'kilo',
+      providerId: 'prov-kilo',
+      args: [],
+      env: {}
     })
-    const updated = {
-      id: 'agent-local',
-      type: 'local' as const,
-      localRuntime: { enabled: true, presetId: 'kilo' }
+    agentProviderService.listBoundAgentIds.mockReturnValue(['agent-local'])
+    const runtime = {
+      id: 'preset:kilo',
+      runtimeId: 'preset:kilo',
+      name: 'Kilo',
+      enabled: true,
+      presetId: 'kilo' as const,
+      providerId: 'prov-kilo',
+      args: [],
+      env: {}
     }
-    agentService.updateAgent.mockReturnValue(updated)
+    agentService.updateLocalRuntime.mockReturnValue({
+      runtime,
+      affectedAgentIds: ['agent-local']
+    })
 
     await expect(
-      aiHandlers['ai.local_agents.update_settings'](
-        { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+      aiHandlers['ai.local_runtimes.update'](
+        { runtimeId: 'preset:kilo', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
         ctx
       )
-    ).resolves.toBe(updated)
+    ).resolves.toEqual({ runtime })
 
     expect(localAgentAuthService.onLocalAgentEnabled).toHaveBeenCalledWith('agent-local')
     expect(localAgentInstallService.onLocalAgentEnabled).toHaveBeenCalledExactlyOnceWith('kilo')
   })
 
-  it('does not notify the installer when update_settings keeps an already enabled local agent enabled', async () => {
-    agentService.getAgent.mockReturnValue({
-      id: 'agent-local',
-      type: 'local',
-      localRuntime: { enabled: true, presetId: 'kilo' }
+  it('does not notify the installer when ai.local_runtimes.update keeps an already enabled local runtime enabled', async () => {
+    agentProviderService.getRuntime.mockReturnValue({
+      id: 'preset:kilo',
+      runtimeId: 'preset:kilo',
+      name: 'Kilo',
+      enabled: true,
+      presetId: 'kilo',
+      providerId: 'prov-kilo',
+      args: [],
+      env: {}
     })
-    agentService.updateAgent.mockReturnValue({
-      id: 'agent-local',
-      type: 'local' as const,
-      localRuntime: { enabled: true, presetId: 'kilo' }
+    agentProviderService.listBoundAgentIds.mockReturnValue(['agent-local'])
+    const runtime = {
+      id: 'preset:kilo',
+      runtimeId: 'preset:kilo',
+      name: 'Kilo',
+      enabled: true,
+      presetId: 'kilo' as const,
+      providerId: 'prov-kilo',
+      args: [],
+      env: {}
+    }
+    agentService.updateLocalRuntime.mockReturnValue({
+      runtime,
+      affectedAgentIds: ['agent-local']
     })
 
-    await aiHandlers['ai.local_agents.update_settings'](
-      { agentId: 'agent-local', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
+    await aiHandlers['ai.local_runtimes.update'](
+      { runtimeId: 'preset:kilo', name: 'Kilo', settings: { enabled: true, presetId: 'kilo' } },
       ctx
     )
 
@@ -1122,12 +1164,12 @@ describe('aiHandlers — local agent enable-time notifications', () => {
       type: 'local' as const,
       name: 'Kilo',
       model: null,
-      localRuntime: { enabled: true, presetId: 'kilo' as const }
+      localRuntime: { runtimeId: 'preset:kilo', enabled: true }
     }
     const created = {
       id: 'agent-local',
       type: 'local' as const,
-      localRuntime: { enabled: true, presetId: 'kilo' }
+      localRuntime: { runtimeId: 'preset:kilo', enabled: true, presetId: 'kilo' }
     }
     createAgent.mockResolvedValue(created)
 
@@ -1139,7 +1181,7 @@ describe('aiHandlers — local agent enable-time notifications', () => {
     createAgent.mockResolvedValue({
       id: 'agent-disabled',
       type: 'local' as const,
-      localRuntime: { enabled: false, presetId: 'kilo' }
+      localRuntime: { runtimeId: 'preset:kilo', enabled: false, presetId: 'kilo' }
     })
 
     await expect(aiHandlers['ai.agent.create'](request, ctx)).resolves.toMatchObject({ id: 'agent-disabled' })

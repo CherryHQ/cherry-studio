@@ -4,7 +4,7 @@ import { chunk } from 'es-toolkit'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderBindingTable, agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import {
@@ -15,7 +15,9 @@ import {
 } from '@data/db/schemas/redactionAudit'
 import { loggerService } from '@logger'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
+import type { AgentType } from '@shared/data/types/agent'
 import { DEFAULT_REDACTION_SETTINGS, RedactionDegradedReasonSchema } from '@shared/data/types/redaction'
 import type {
   RedactionAuditRecord,
@@ -88,12 +90,6 @@ export interface AgentSourceAttribution {
   avatar?: string
 }
 
-function isBaseLocalAgentRow(agentType: string, configuration: unknown): boolean {
-  if (agentType !== 'local') return false
-  const config = configuration && typeof configuration === 'object' ? (configuration as Record<string, unknown>) : null
-  return config?.local_profile !== true
-}
-
 function resolveAgentAvatar(agentId: string, configuration: unknown, avatarFileId?: string | null): string | undefined {
   if (avatarFileId) {
     try {
@@ -162,18 +158,24 @@ function resolveAgentSourceAttributionByAgentIds(
       })
       .from(agentTable)
       .leftJoin(agentProviderBindingTable, eq(agentProviderBindingTable.agentId, agentTable.id))
-      .leftJoin(agentProviderTable, eq(agentProviderTable.id, agentProviderBindingTable.providerId))
+      .leftJoin(localRuntimeTable, eq(localRuntimeTable.id, agentProviderBindingTable.runtimeId))
+      .leftJoin(agentProviderTable, eq(agentProviderTable.id, localRuntimeTable.currentProviderId))
       .leftJoin(agentAvatarFileRefTable, eq(agentAvatarFileRefTable.sourceId, agentTable.id))
       .where(inArray(agentTable.id, batch))
       .all()
 
     for (const row of rows) {
+      const config = row.configuration && typeof row.configuration === 'object' ? row.configuration : null
       result.set(row.agentId, {
         agentId: row.agentId,
         name: row.name,
         agentType: row.agentType,
         ...(row.presetId ? { presetId: row.presetId } : {}),
-        ...(!isBaseLocalAgentRow(row.agentType, row.configuration)
+        ...(!usesLocalRuntimeDefaultAvatar({
+          type: row.agentType as AgentType,
+          avatarFileId: row.avatarFileId,
+          configuration: config as { avatar?: string } | null
+        })
           ? { avatar: resolveAgentAvatar(row.agentId, row.configuration, row.avatarFileId) }
           : {})
       })

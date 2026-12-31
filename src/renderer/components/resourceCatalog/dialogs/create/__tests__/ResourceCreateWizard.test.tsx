@@ -92,6 +92,39 @@ vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({ mcpServers: [{ id: 'mcp-github', name: 'GitHub' }] })
 }))
+vi.mock('@renderer/hooks/agent/useLocalRuntimes', () => ({
+  useLocalRuntimes: () => ({
+    runtimes: [
+      {
+        id: 'rt-codex',
+        name: 'Codex',
+        runtimeId: 'rt-codex',
+        providerId: 'prov-codex',
+        presetId: 'codex',
+        enabled: true,
+        args: [],
+        env: {},
+        createdAt: '',
+        updatedAt: ''
+      },
+      {
+        id: 'rt-openclaw',
+        name: 'OpenClaw',
+        runtimeId: 'rt-openclaw',
+        providerId: 'prov-openclaw',
+        presetId: 'openclaw',
+        enabled: true,
+        args: [],
+        env: {},
+        createdAt: '',
+        updatedAt: ''
+      }
+    ],
+    isLoading: false,
+    error: undefined,
+    refetch: vi.fn()
+  })
+}))
 vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({ CherryCloudModelSelector: () => null }))
 vi.mock('../../edit', () => ({
   ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } }) => (
@@ -314,7 +347,7 @@ function StepHarness({
         onClick={() => {
           form.setValue('name', 'My Local Codex')
           form.setValue('agentType', 'local')
-          form.setValue('localProviderId', 'prov-codex')
+          form.setValue('localRuntimeId', 'rt-codex')
           form.setValue('localPresetId', 'codex')
           form.setValue('localBrowserControl', 'disabled')
           form.setValue('modelId', null)
@@ -326,7 +359,7 @@ function StepHarness({
         onClick={() => {
           form.setValue('name', 'My Local OpenClaw')
           form.setValue('agentType', 'local')
-          form.setValue('localProviderId', 'prov-openclaw')
+          form.setValue('localRuntimeId', 'rt-openclaw')
           form.setValue('localPresetId', 'openclaw')
           form.setValue('modelId', null)
         }}>
@@ -1860,8 +1893,7 @@ describe('ResourceCreateWizard auto create', () => {
       name: 'My Local Codex',
       modelId: null,
       localRuntime: {
-        providerId: 'prov-codex',
-        presetId: 'codex',
+        runtimeId: 'rt-codex',
         enabled: true
       },
       description: 'Reviews pull requests',
@@ -2191,8 +2223,7 @@ describe('ResourceCreateWizard uploaded avatar', () => {
           agentType: 'local',
           modelId: null,
           localRuntime: {
-            providerId: 'prov-codex',
-            presetId: 'codex',
+            runtimeId: 'rt-codex',
             enabled: true
           },
           skillIds: ['skill-review'],

@@ -2,38 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
-const {
-  createAgentDataDirectory,
-  ensureAgentDataDirectory,
-  removeAgentDataDirectory,
-  createAgentWithId,
-  getAgent,
-  getLifecycleState,
-  findReusablePresetProviderId,
-  protectLocalAgentEnvironment,
-  reconcileAgent
-} = vi.hoisted(() => ({
+const { createAgentDataDirectory, removeAgentDataDirectory, createAgentWithId, reconcileAgent } = vi.hoisted(() => ({
   createAgentDataDirectory: vi.fn(),
-  ensureAgentDataDirectory: vi.fn(),
   removeAgentDataDirectory: vi.fn(),
   createAgentWithId: vi.fn(),
-  getAgent: vi.fn(),
-  getLifecycleState: vi.fn(),
-  findReusablePresetProviderId: vi.fn(),
-  protectLocalAgentEnvironment: vi.fn((input: unknown) => input),
   reconcileAgent: vi.fn()
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { createAgentWithId, getAgent, getLifecycleState }
+  agentService: { createAgentWithId }
 }))
-vi.mock('@data/services/AgentProviderService', () => ({
-  agentProviderService: { findReusablePresetProviderId }
-}))
-vi.mock('@main/services/localAgentCredentials', () => ({ protectLocalAgentEnvironment }))
 vi.mock('../agentDataDirectory', () => ({
   createAgentDataDirectory,
-  ensureAgentDataDirectory,
   removeAgentDataDirectory
 }))
 vi.mock('@application', async () => {
@@ -43,10 +23,7 @@ vi.mock('@application', async () => {
   } as never)
 })
 vi.mock('uuid', () => ({
-  v4: () => '11111111-1111-4111-8111-111111111111',
-  v5: Object.assign(() => '22222222-2222-5222-8222-222222222222', {
-    URL: '6ba7b811-9dad-11d1-80b4-00c04fd430c8'
-  })
+  v4: () => '11111111-1111-4111-8111-111111111111'
 }))
 
 const { createAgent } = await import('../createAgent')
@@ -62,13 +39,8 @@ describe('createAgent', () => {
     vi.clearAllMocks()
     vi.mocked(application.getPath).mockReturnValue('/tmp/agents')
     createAgentDataDirectory.mockResolvedValue('/tmp/agents/11111111-1111-4111-8111-111111111111')
-    ensureAgentDataDirectory.mockResolvedValue('/tmp/agents/22222222-2222-5222-8222-222222222222')
     removeAgentDataDirectory.mockResolvedValue(undefined)
     createAgentWithId.mockImplementation((id: string, input: object) => ({ id, ...input }))
-    getAgent.mockReturnValue(null)
-    getLifecycleState.mockReturnValue('missing')
-    findReusablePresetProviderId.mockReturnValue(undefined)
-    protectLocalAgentEnvironment.mockImplementation((input: unknown) => input)
     reconcileAgent.mockImplementation(() => undefined)
   })
 
@@ -132,7 +104,7 @@ describe('createAgent', () => {
     })
   })
 
-  it('creates custom local-runtime agents with a fresh UUID, data directory, and no credential re-encryption', async () => {
+  it('creates local-runtime agents bound to a first-class runtimeId with a fresh UUID and data directory', async () => {
     const localRequest = {
       type: 'local' as const,
       name: 'Codex Reviewer',
@@ -140,37 +112,17 @@ describe('createAgent', () => {
       instructions: 'Review PRs carefully',
       skillIds: ['skill-1'],
       mcps: ['mcp-1'],
-      localRuntime: { providerId: 'provider-codex', presetId: 'codex' as const, enabled: true },
-      configuration: { avatar: '🤖', local_profile: true }
+      localRuntime: { runtimeId: 'preset:codex', enabled: true },
+      configuration: { avatar: '🤖' }
     }
 
     await expect(createAgent(localRequest)).resolves.toMatchObject({
       id: '11111111-1111-4111-8111-111111111111',
       type: 'local',
-      name: 'Codex Reviewer'
+      name: 'Codex Reviewer',
+      localRuntime: { runtimeId: 'preset:codex', enabled: true }
     })
     expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111')
-    expect(protectLocalAgentEnvironment).not.toHaveBeenCalled()
     expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', localRequest)
-  })
-
-  it('provisions a base local-runtime agent directory without identity files and reuses surviving preset providerId', async () => {
-    findReusablePresetProviderId.mockReturnValue('provider-surviving')
-    const baseRequest = {
-      type: 'local' as const,
-      name: 'Codex',
-      model: null,
-      localRuntime: { presetId: 'codex' as const, enabled: true }
-    }
-
-    await expect(createAgent(baseRequest)).resolves.toMatchObject({
-      id: '22222222-2222-5222-8222-222222222222',
-      type: 'local',
-      localRuntime: { presetId: 'codex', providerId: 'provider-surviving', enabled: true }
-    })
-    expect(ensureAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '22222222-2222-5222-8222-222222222222', {
-      createFiles: false
-    })
-    expect(protectLocalAgentEnvironment).toHaveBeenCalled()
   })
 })

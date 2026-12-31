@@ -144,14 +144,16 @@ describe('BuiltinToolsField', () => {
     )
     expect(openClaw.current).toEqual({ enabled: 0, total: 0 })
 
-    // D1: Base local singleton exposes only browser group + knowledge when bound.
-    const { result: baseNoKb } = renderHook(() =>
-      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex', isCustomProfile: false })
+    // Unified local agent built-in tools: every local agent (including Antigravity/Codex) exposes
+    // browser + workspace (config, memory) + schedules (cron, notify) + gen-ui (render_ui) = 6,
+    // plus kb_search and kb_manage (8 total) once a knowledge base is linked.
+    const { result: agyNoKb } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', false, [], { presetId: 'antigravity-acp' })
     )
-    const { result: baseWithKb } = renderHook(() =>
-      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'codex', isCustomProfile: false })
+    const { result: agyWithKb } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'antigravity-acp' })
     )
-    expect(baseNoKb.current).toEqual({ enabled: 1, total: 1 })
-    expect(baseWithKb.current).toEqual({ enabled: 3, total: 3 })
+    expect(agyNoKb.current).toEqual({ enabled: 6, total: 6 })
+    expect(agyWithKb.current).toEqual({ enabled: 8, total: 8 })
   })
 })

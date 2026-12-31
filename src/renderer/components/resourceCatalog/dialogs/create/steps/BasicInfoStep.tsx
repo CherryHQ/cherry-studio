@@ -26,13 +26,12 @@ import {
   CompactModelField,
   type ModelLabels
 } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
-import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useLocalRuntimes } from '@renderer/hooks/agent/useLocalRuntimes'
 import { getPermissionModeCards } from '@renderer/utils/agent'
 import {
   AGENT_RUNTIME_CAPABILITIES,
   resolveEffectiveLocalRuntimeCapabilities
 } from '@shared/ai/agentRuntimeCapabilities'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { canonicalizeCherryMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 
 import type { ResourceCreateWizardFormValues } from '../types'
@@ -110,12 +109,10 @@ export function AgentRuntimeField({
 }) {
   const { t } = useTranslation()
   const agentType = useWatch({ control: form.control, name: 'agentType' })
-  const localProviderId = useWatch({ control: form.control, name: 'localProviderId' })
-  const { agents } = useAgents()
-  const localRuntimes = agents.filter(
-    (agent) => isBaseLocalAgent(agent) && agent.localRuntime?.enabled && Boolean(agent.localRuntime.providerId)
-  )
-  const selectedRuntimeValue = agentType === 'local' && localProviderId ? `local:${localProviderId}` : 'pi-durable'
+  const localRuntimeId = useWatch({ control: form.control, name: 'localRuntimeId' })
+  const { runtimes } = useLocalRuntimes()
+  const localRuntimes = runtimes.filter((runtime) => runtime.enabled)
+  const selectedRuntimeValue = agentType === 'local' && localRuntimeId ? `local:${localRuntimeId}` : 'pi-durable'
 
   const pruneDisabledTools = (
     nextAgentType: 'pi-durable' | 'local',
@@ -139,7 +136,7 @@ export function AgentRuntimeField({
   const handleRuntimeChange = (value: string) => {
     if (value === 'pi-durable') {
       form.setValue('agentType', 'pi-durable', { shouldDirty: true })
-      form.setValue('localProviderId', null, { shouldDirty: true })
+      form.setValue('localRuntimeId', null, { shouldDirty: true })
       form.setValue('localPresetId', undefined, { shouldDirty: true })
       form.setValue('localBrowserControl', undefined, { shouldDirty: true })
       form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES['pi-durable'].createDefaults.permissionMode, {
@@ -149,14 +146,14 @@ export function AgentRuntimeField({
       return
     }
     if (!value.startsWith('local:')) return
-    const providerId = value.slice('local:'.length)
-    const target = localRuntimes.find((agent) => agent.localRuntime?.providerId === providerId)
-    if (!target?.localRuntime) return
-    const localCaps = resolveEffectiveLocalRuntimeCapabilities(target.localRuntime)
+    const runtimeId = value.slice('local:'.length)
+    const target = localRuntimes.find((runtime) => runtime.id === runtimeId)
+    if (!target) return
+    const localCaps = resolveEffectiveLocalRuntimeCapabilities(target)
     form.setValue('agentType', 'local', { shouldDirty: true })
-    form.setValue('localProviderId', target.localRuntime.providerId, { shouldDirty: true })
-    form.setValue('localPresetId', target.localRuntime.presetId, { shouldDirty: true })
-    form.setValue('localBrowserControl', target.localRuntime.browserControl, { shouldDirty: true })
+    form.setValue('localRuntimeId', target.id, { shouldDirty: true })
+    form.setValue('localPresetId', target.presetId, { shouldDirty: true })
+    form.setValue('localBrowserControl', target.browserControl, { shouldDirty: true })
     if (form.getValues('modelId') !== null) {
       form.setValue('modelId', null, { shouldDirty: true })
     }
@@ -178,7 +175,7 @@ export function AgentRuntimeField({
       if ((form.getValues('mcpServerIds') ?? []).length > 0) form.setValue('mcpServerIds', [], { shouldDirty: true })
       if ((form.getValues('disabledTools') ?? []).length > 0) form.setValue('disabledTools', [], { shouldDirty: true })
     } else {
-      pruneDisabledTools('local', target.localRuntime)
+      pruneDisabledTools('local', target)
     }
     if (!localCaps.supportsTurnEnvVars && form.getValues('envVarsText')) {
       form.setValue('envVarsText', '', { shouldDirty: true })
@@ -206,11 +203,11 @@ export function AgentRuntimeField({
                     <span>{t('common.default')}</span>
                   </span>
                 </SelectItem>
-                {localRuntimes.map((runtimeAgent) => (
-                  <SelectItem key={runtimeAgent.id} value={`local:${runtimeAgent.localRuntime!.providerId}`}>
+                {localRuntimes.map((runtime) => (
+                  <SelectItem key={runtime.id} value={`local:${runtime.id}`}>
                     <span className="flex items-center gap-2">
-                      <LocalAgentIcon presetId={runtimeAgent.localRuntime?.presetId} size={16} />
-                      <span>{runtimeAgent.name}</span>
+                      <LocalAgentIcon presetId={runtime.presetId} size={16} />
+                      <span>{runtime.name}</span>
                     </span>
                   </SelectItem>
                 ))}

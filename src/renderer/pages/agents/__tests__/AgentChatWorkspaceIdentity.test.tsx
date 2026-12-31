@@ -217,6 +217,7 @@ describe('AgentChat top-bar controls', () => {
           name: 'Local Overlay',
           type: 'local',
           localRuntime: {
+            runtimeId: 'rt-opencode',
             providerId: 'prov-opencode',
             presetId: 'opencode',
             enabled: true,
@@ -224,8 +225,7 @@ describe('AgentChat top-bar controls', () => {
             env: {}
           },
           configuration: {
-            avatar: '🤖',
-            local_profile: true
+            avatar: '🤖'
           }
         }
       }
@@ -358,7 +358,14 @@ describe('AgentChat top-bar controls', () => {
       orderKey: 'a1',
       createdAt: timestamp,
       updatedAt: timestamp,
-      localRuntime: { providerId: 'claude-provider', presetId: 'claude', enabled: true, args: [], env: {} }
+      localRuntime: {
+        runtimeId: 'rt-claude',
+        providerId: 'claude-provider',
+        presetId: 'claude',
+        enabled: true,
+        args: [],
+        env: {}
+      }
     }
     mockUseQuery.mockImplementation((path, options) => {
       const result = defaultQuery(path, options)

@@ -1451,7 +1451,7 @@ describe('AgentComposer', () => {
             type,
             localRuntime:
               type === 'local'
-                ? { presetId: 'cursor', enabled: true, args: [], env: {}, providerId: 'cursor' }
+                ? { runtimeId: 'rt-cursor', presetId: 'cursor', enabled: true, args: [], env: {}, providerId: 'cursor' }
                 : undefined
           }
         })
@@ -3379,7 +3379,14 @@ describe('AgentComposer', () => {
             ...createControlledAgent(),
             type: runtime,
             ...(runtime === 'local' && {
-              localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {}, providerId: 'cursor' }
+              localRuntime: {
+                runtimeId: 'rt-cursor',
+                presetId: 'cursor',
+                enabled: true,
+                args: [],
+                env: {},
+                providerId: 'cursor'
+              }
             })
           }}
           sendMessage={mocks.sendMessage}
@@ -3428,7 +3435,14 @@ describe('AgentComposer', () => {
         resolvedAgent={{
           ...createControlledAgent(),
           type: 'local',
-          localRuntime: { presetId: 'antigravity-acp', enabled: true, args: [], env: {}, providerId: 'antigravity-acp' }
+          localRuntime: {
+            runtimeId: 'rt-antigravity',
+            presetId: 'antigravity-acp',
+            enabled: true,
+            args: [],
+            env: {},
+            providerId: 'antigravity-acp'
+          }
         }}
         sendMessage={mocks.sendMessage}
         stop={mocks.stop}
@@ -6986,7 +7000,7 @@ describe('AgentComposer', () => {
           type,
           localRuntime:
             type === 'local'
-              ? { providerId: 'claude', presetId: 'claude', enabled: true, args: [], env: {} }
+              ? { runtimeId: 'rt-claude', providerId: 'claude', presetId: 'claude', enabled: true, args: [], env: {} }
               : undefined
         }}
       />
@@ -8445,7 +8459,14 @@ describe('AgentComposer', () => {
               ...createControlledAgent(),
               id: 'agent-codex',
               type: 'local',
-              localRuntime: { presetId: 'codex', enabled: true, args: [], env: {}, providerId: 'codex' }
+              localRuntime: {
+                runtimeId: 'rt-codex',
+                presetId: 'codex',
+                enabled: true,
+                args: [],
+                env: {},
+                providerId: 'codex'
+              }
             }}
             resolvedModel={undefined}
           />
@@ -8490,7 +8511,14 @@ describe('AgentComposer', () => {
               ...createControlledAgent(),
               id: 'agent-grok',
               type: 'local',
-              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
+              localRuntime: {
+                runtimeId: 'rt-grok',
+                presetId: 'grok-build',
+                enabled: true,
+                args: [],
+                env: {},
+                providerId: 'grok'
+              }
             }}
             resolvedModel={undefined}
           />

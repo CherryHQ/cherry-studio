@@ -4544,7 +4544,14 @@ describe('Sessions', () => {
       id: 'opencode',
       type: 'local',
       name: 'OpenCode',
-      localRuntime: { providerId: 'opencode-provider', presetId: 'opencode', enabled: false, args: [], env: {} }
+      localRuntime: {
+        runtimeId: 'rt-opencode',
+        providerId: 'opencode-provider',
+        presetId: 'opencode',
+        enabled: false,
+        args: [],
+        env: {}
+      }
     }
     dataApiMocks.agentRows = [
       openCode,
@@ -4574,7 +4581,14 @@ describe('Sessions', () => {
         {
           id: 'agent-a',
           name: 'Pi',
-          localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+          localRuntime: {
+            runtimeId: 'rt-pi',
+            providerId: 'pi-provider',
+            presetId: 'pi-acp',
+            enabled: true,
+            args: [],
+            env: {}
+          }
         }
       ],
       isLoading: false,

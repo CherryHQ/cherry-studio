@@ -1,6 +1,5 @@
 import { webcrypto } from 'node:crypto'
 
-import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +10,7 @@ import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
-import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
+import { CodeCli } from '@shared/types/codeCli'
 
 import { AgentConversationControls } from '../AgentConversationControls'
 import { LocalAgentModelControl } from '../LocalAgentModelControl'
@@ -39,6 +38,7 @@ const agent: AgentEntity = {
   name: 'Local',
   type: 'local',
   localRuntime: {
+    runtimeId: 'rt-opencode',
     providerId: 'local-provider',
     presetId: 'opencode',
     enabled: true,
@@ -234,21 +234,21 @@ describe('local agent model persistence', () => {
     } satisfies Omit<Model, 'id' | 'name'>
     const first: Model = { ...model, id: 'test::first', name: 'First gateway model' }
     const second: Model = { ...model, id: 'test::second', name: 'Second gateway model' }
-    const saved = (modelId: Model['id']) => ({
-      [CodeCli.DEEPSEEK_HARNESS]: {
-        current: CLI_API_GATEWAY_PROVIDER_ID,
-        providers: { [CLI_API_GATEWAY_PROVIDER_ID]: { modelId } }
+    const withGatewayModel = (sourceModelId: Model['id']): AgentEntity => ({
+      ...agent,
+      localRuntime: {
+        ...agent.localRuntime!,
+        presetId: CodeCli.DEEPSEEK_HARNESS,
+        nativeModel: undefined,
+        sourceModelId,
+        sourceModelViaGateway: true
       }
     })
-    const config = { ...agent.localRuntime!, presetId: CodeCli.DEEPSEEK_HARNESS, nativeModel: undefined }
+    let currentAgent = withGatewayModel(first.id)
     const props = {
-      agent: { ...agent, localRuntime: config },
       disabled: false,
       side: 'bottom'
     } as const
-    const key = 'feature.code_cli.configs'
-    const previous = mockPreferenceState.get(key)
-    mockPreferenceState.set(key, saved(first.id))
     catalog.models = [
       { ...model, id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID, name: 'CherryAI' },
       first,
@@ -258,26 +258,34 @@ describe('local agent model persistence', () => {
       { id: CHERRYAI_PROVIDER_ID, isEnabled: true },
       { id: 'test', isEnabled: true }
     ]
-    vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
-      if (route !== 'deepseek_harness.select_gateway_model') throw new Error(`Unexpected route: ${route}`)
-      mockPreferenceState.set(key, saved((input as { uniqueModelId: Model['id'] }).uniqueModelId))
-      return undefined
-    })
+    updateNativeModel.mockImplementation(
+      async (_agentId: string, _nativeModel?: string, options?: { sourceModelId?: Model['id'] }) => {
+        if (options?.sourceModelId) currentAgent = withGatewayModel(options.sourceModelId)
+        return currentAgent
+      }
+    )
 
     try {
-      const { rerender } = render(<LocalAgentModelControl {...props} />)
+      const { rerender } = render(<LocalAgentModelControl {...props} agent={currentAgent} />)
       const trigger = screen.getByRole('button', { name: '选择模型' })
       expect(trigger).toHaveTextContent(first.name)
       await user.click(trigger)
       expect(screen.getByRole('option', { name: first.name })).toHaveAttribute('aria-selected', 'true')
       await user.click(screen.getByRole('option', { name: second.name }))
       await waitFor(() => expect(screen.queryByRole('option', { name: second.name })).not.toBeInTheDocument())
-      rerender(<LocalAgentModelControl {...props} />)
+      expect(updateNativeModel).toHaveBeenCalledWith(agent.id, undefined, {
+        sourceModelId: second.id,
+        sourceModelViaGateway: true
+      })
+      rerender(<LocalAgentModelControl {...props} agent={currentAgent} />)
       expect(trigger).toHaveTextContent(second.name)
 
+      currentAgent = withGatewayModel(first.id)
+      updateNativeModel.mockClear()
       rerender(
         <LocalAgentModelControl
           {...props}
+          agent={currentAgent}
           info={{
             ...info,
             models: [
@@ -298,14 +306,17 @@ describe('local agent model persistence', () => {
       expect(screen.getAllByRole('option', { name: second.name })).toHaveLength(1)
       expect(secondOption).not.toHaveAttribute('aria-disabled', 'true')
       await user.click(secondOption)
-      expect(ipcApi.request).toHaveBeenCalledWith('deepseek_harness.select_gateway_model', {
-        uniqueModelId: second.id
+      expect(updateNativeModel).toHaveBeenCalledWith(agent.id, undefined, {
+        sourceModelId: second.id,
+        sourceModelViaGateway: true
       })
+      expect(ipcApi.request).not.toHaveBeenCalledWith('deepseek_harness.select_gateway_model', expect.anything())
       expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.select_session_model', expect.anything())
       await waitFor(() => expect(screen.queryByRole('option', { name: second.name })).not.toBeInTheDocument())
       rerender(
         <LocalAgentModelControl
           {...props}
+          agent={currentAgent}
           info={{
             ...info,
             activeModel: { id: '["cherry-studio-codemate-gateway","test:second"]', name: 'test:second' }
@@ -314,7 +325,6 @@ describe('local agent model persistence', () => {
       )
       expect(trigger).toHaveTextContent(second.name)
     } finally {
-      mockPreferenceState.set(key, previous)
       catalog.models = []
       catalog.providers = []
     }

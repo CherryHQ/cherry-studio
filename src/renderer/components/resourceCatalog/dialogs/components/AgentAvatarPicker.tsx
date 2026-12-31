@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { dataApiService } from '@data/DataApiService'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
@@ -13,6 +13,7 @@ type Props = {
   agentId: string
   emoji: string
   avatarSrc?: string
+  fallbackIcon?: ReactNode
   ariaLabel: string
   portalContainer: HTMLElement | null
   size?: 'sm' | 'md' | 'lg'
@@ -24,6 +25,7 @@ export function AgentAvatarPicker({
   agentId,
   emoji,
   avatarSrc,
+  fallbackIcon,
   ariaLabel,
   portalContainer,
   size = 'md',
@@ -81,6 +83,7 @@ export function AgentAvatarPicker({
     <AvatarPicker
       emoji={emoji}
       imageSrc={avatarSrc}
+      fallbackIcon={fallbackIcon}
       open={open}
       onOpenChange={setOpen}
       onEmojiChange={(next) => void save({ kind: 'emoji', emoji: next }, true)}

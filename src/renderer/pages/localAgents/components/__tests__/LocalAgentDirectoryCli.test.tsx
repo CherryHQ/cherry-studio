@@ -1,11 +1,45 @@
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { ipcApi } from '@renderer/ipc'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 
 import { LocalAgentDirectory } from '../LocalAgentDirectory'
+
+function setDirectoryData(runtimes: LocalRuntimeEntity[]) {
+  mockUseQuery.mockImplementation((queryPath) => {
+    if (queryPath === '/local-runtimes') {
+      return {
+        data: { items: runtimes },
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: vi.fn().mockResolvedValue(undefined),
+        mutate: vi.fn().mockResolvedValue({ items: runtimes })
+      }
+    }
+    if (queryPath === '/agents') {
+      return {
+        data: { items: [], total: 0, page: 1 },
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: vi.fn().mockResolvedValue(undefined),
+        mutate: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1 })
+      }
+    }
+    return {
+      data: undefined,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn().mockResolvedValue(undefined)
+    }
+  })
+}
 
 const navigation = vi.hoisted(() => ({ search: { id: 'claude' }, navigate: vi.fn() }))
 vi.mock('@tanstack/react-router', () => ({
@@ -23,7 +57,8 @@ vi.unmock('@cherrystudio/ui')
 beforeEach(() => {
   mockPreferenceState.set('feature.code_cli.configs', {})
   navigation.search = { id: 'claude' }
-  MockUseDataApiUtils.mockQueryData('/agents', { items: [], total: 0, page: 1 })
+  MockUseDataApiUtils.resetMocks()
+  setDirectoryData([])
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
     route === 'code_cli.get_available_terminals'
       ? []
@@ -35,23 +70,20 @@ beforeEach(() => {
 
 it('keeps enabled Agents first and applies the saved order within each status', async () => {
   mockPreferenceState.set('feature.code_cli.agent_order', ['cli:openclaw', 'copilot', 'codex', 'removed-agent', 'kilo'])
-  MockUseDataApiUtils.mockQueryData('/agents', {
-    items: [
-      {
-        id: 'enabled-kilo',
-        name: 'Kilo',
-        type: 'local',
-        model: null,
-        modelName: null,
-        orderKey: 'a0',
-        createdAt: '',
-        updatedAt: '',
-        localRuntime: { providerId: 'kilo-provider', presetId: 'kilo', enabled: true, args: [], env: {} }
-      }
-    ],
-    total: 1,
-    page: 1
-  })
+  setDirectoryData([
+    {
+      id: 'rt-kilo',
+      runtimeId: 'rt-kilo',
+      name: 'Kilo',
+      providerId: 'kilo-provider',
+      presetId: 'kilo',
+      enabled: true,
+      args: [],
+      env: {},
+      createdAt: '',
+      updatedAt: ''
+    }
+  ])
   vi.mocked(ipcApi.request).mockImplementation(async (route) =>
     route === 'ai.local_agents.detect'
       ? [

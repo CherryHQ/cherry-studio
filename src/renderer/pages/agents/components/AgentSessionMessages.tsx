@@ -29,7 +29,7 @@ import { type Topic, TopicType } from '@renderer/types/topic'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
+import { usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
@@ -155,7 +155,7 @@ const AgentSessionMessages = ({
             id: activeAgent.id,
             name: activeAgent.name,
             avatarIcon:
-              isBaseLocalAgent(activeAgent) && activeAgent.localRuntime ? (
+              usesLocalRuntimeDefaultAvatar(activeAgent) && activeAgent.localRuntime ? (
                 <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={MESSAGE_AVATAR_SIZE} />
               ) : undefined,
             avatar: getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc, activeAgent.id)

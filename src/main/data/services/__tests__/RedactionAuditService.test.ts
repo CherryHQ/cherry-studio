@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { redactionHandlers as dataHandlers } from '@data/api/handlers/redaction'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderBindingTable, agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderBindingTable, agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
@@ -589,10 +589,21 @@ describe('RedactionAuditService', () => {
       .run()
     dbh.db.insert(agentProviderTable).values({ id: 'ap-1', presetId: 'opencode' }).run()
     dbh.db
+      .insert(localRuntimeTable)
+      .values({
+        id: 'rt-1',
+        name: 'OpenCode',
+        presetId: 'opencode',
+        currentProviderId: 'ap-1',
+        enabled: true,
+        defaultModel: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
       .insert(agentProviderBindingTable)
       .values({
         agentId: 'agent-builder',
-        providerId: 'ap-1',
+        runtimeId: 'rt-1',
         enabled: true,
         model: { kind: 'native-default' }
       })
@@ -771,10 +782,21 @@ describe('RedactionAuditService', () => {
       .run()
     dbh.db.insert(agentProviderTable).values({ id: 'ap-rename', presetId: 'opencode' }).run()
     dbh.db
+      .insert(localRuntimeTable)
+      .values({
+        id: 'rt-rename',
+        name: 'OpenCode',
+        presetId: 'opencode',
+        currentProviderId: 'ap-rename',
+        enabled: true,
+        defaultModel: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
       .insert(agentProviderBindingTable)
       .values({
         agentId: 'agent-rename',
-        providerId: 'ap-rename',
+        runtimeId: 'rt-rename',
         enabled: true,
         model: { kind: 'native-default' }
       })
@@ -839,7 +861,7 @@ describe('RedactionAuditService', () => {
     ])
   })
 
-  it('keeps CLI icon fallback for base local agents and resolves avatars for custom local profiles', () => {
+  it('keeps CLI icon fallback for untouched local agents and resolves custom avatars for configured local agents', () => {
     const now = Date.now()
     dbh.db
       .insert(agentTable)
@@ -849,7 +871,7 @@ describe('RedactionAuditService', () => {
           type: 'local',
           name: 'OpenCode',
           instructions: '',
-          configuration: { avatar: '🦊' },
+          configuration: {},
           orderKey: 'a0'
         },
         {
@@ -857,24 +879,35 @@ describe('RedactionAuditService', () => {
           type: 'local',
           name: 'Custom Profile',
           instructions: '',
-          configuration: { local_profile: true, avatar: 'cherry-ip:fox:emerald' },
+          configuration: { avatar: 'cherry-ip:fox:emerald' },
           orderKey: 'a1'
         }
       ])
       .run()
     dbh.db.insert(agentProviderTable).values({ id: 'ap-local-shared', presetId: 'opencode' }).run()
     dbh.db
+      .insert(localRuntimeTable)
+      .values({
+        id: 'rt-local-shared',
+        name: 'OpenCode',
+        presetId: 'opencode',
+        currentProviderId: 'ap-local-shared',
+        enabled: true,
+        defaultModel: { kind: 'native-default' }
+      })
+      .run()
+    dbh.db
       .insert(agentProviderBindingTable)
       .values([
         {
           agentId: 'agent-base-local',
-          providerId: 'ap-local-shared',
+          runtimeId: 'rt-local-shared',
           enabled: true,
           model: { kind: 'native-default' }
         },
         {
           agentId: 'agent-custom-local',
-          providerId: 'ap-local-shared',
+          runtimeId: 'rt-local-shared',
           enabled: true,
           model: { kind: 'native-default' }
         }

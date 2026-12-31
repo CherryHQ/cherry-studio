@@ -111,12 +111,19 @@ describe('remote scheduled task mutations and execution controls (WS + Noise)', 
 
   function seedLocalAgent(id: string, enabled: boolean): void {
     seedAgent(id, { type: 'local', name: `Local ${id}` })
-    application.get('DbService').withWriteTx((tx) =>
-      agentProviderService.setBindingTx(tx, id, {
-        executableOverride: '/custom/acp',
+    application.get('DbService').withWriteTx((tx) => {
+      const runtime = agentProviderService.createRuntimeTx(tx, {
+        name: `Local ${id}`,
+        settings: {
+          executableOverride: '/custom/acp',
+          enabled: true
+        }
+      })
+      agentProviderService.setAgentBindingTx(tx, id, {
+        runtimeId: runtime.id,
         enabled
       })
-    )
+    })
   }
 
   async function exchangeRaw(method: string, params: unknown) {

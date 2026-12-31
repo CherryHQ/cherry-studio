@@ -17,8 +17,11 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import {
   agentProviderService,
-  type LocalAgentBindingPatch,
-  type LocalAgentProviderPrecondition
+  type LocalAgentProviderPrecondition,
+  type LocalRuntimeCreateInput,
+  type LocalRuntimeDeleteResult,
+  type LocalRuntimeSettingsPatch,
+  type LocalRuntimeUpdateResult
 } from '@data/services/AgentProviderService'
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
@@ -36,7 +39,7 @@ import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
-import { type LocalAgentLaunchSettings, type LocalAgentRuntime } from '@shared/ai/localAgent'
+import { type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -53,6 +56,7 @@ import {
   type UpdateAgentDto
 } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
 import type { AgentType } from '@shared/data/types/agent'
@@ -189,7 +193,7 @@ function applyAgentConfigurationPatch(
       : {}
 
   for (const [key, value] of Object.entries(patch ?? {})) {
-    if (key === 'builtin_role' || key === 'localRuntime' || key === 'local_profile') continue
+    if (key === 'builtin_role' || key === 'localRuntime') continue
     if (key === 'prompt_overrides' && value !== undefined) {
       const overrides = { ...(next.prompt_overrides as Record<string, string> | undefined) }
       for (const [block, text] of Object.entries(value as Record<string, string | null>)) {
@@ -419,28 +423,10 @@ export class AgentService {
         'configuration.builtin_role is reserved for system agents'
       )
     }
-    if (
-      req.configuration &&
-      Object.prototype.hasOwnProperty.call(req.configuration, 'local_profile') &&
-      !(req.type === 'local' && req.configuration.local_profile === true)
-    ) {
-      throw DataApiErrorFactory.invalidOperation(
-        'create agent',
-        'configuration.local_profile is only valid as true on local agents'
-      )
-    }
-    const isCustomLocal = req.type === 'local' && req.configuration?.local_profile === true
-    const patchedConfiguration = applyAgentConfigurationPatch(undefined, req.configuration)
-    const configuration = isCustomLocal ? { ...patchedConfiguration, local_profile: true } : patchedConfiguration
+    const configuration = applyAgentConfigurationPatch(undefined, req.configuration)
     if (req.type === 'local') {
-      if (isCustomLocal && !req.localRuntime?.providerId) {
-        throw DataApiErrorFactory.invalidOperation(
-          'create local agent',
-          'Custom local agents require a providerId and cannot bind generic models'
-        )
-      }
       if (
-        !req.localRuntime ||
+        !req.localRuntime?.runtimeId ||
         req.planModel ||
         req.smallModel ||
         req.configuration?.scheduler_enabled ||
@@ -448,7 +434,7 @@ export class AgentService {
       ) {
         throw DataApiErrorFactory.invalidOperation(
           'create local agent',
-          'Local agents own their model and cannot bind generic models'
+          'Local agents require a runtimeId and cannot bind generic models'
         )
       }
     } else if (!req.model || req.localRuntime)
@@ -483,15 +469,12 @@ export class AgentService {
           this.assertKnowledgeBasesExistTx(tx, knowledgeBaseIds)
           const result = this.createAgentTx(tx, id, insertData, 'first')
           if (!result) return null
-          const binding =
-            req.localRuntime &&
-            agentProviderService.setBindingWithCascadeTx(tx, id, req.localRuntime, undefined, { isCustomLocal })
-          // Recreating a purged preset can reconnect profiles that still reference its provider.
-          const cascadedAgentIds = binding?.cascadedAgentIds ?? []
+          const localRuntime = req.localRuntime
+            ? agentProviderService.setAgentBindingTx(tx, id, req.localRuntime)
+            : undefined
           if (req.localRuntime) {
-            agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [id, ...cascadedAgentIds])
+            agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [id])
           }
-          const taskScheduleIds = this.syncLocalSchedulesTx(tx, cascadedAgentIds)
           // Insert junction rows for MCP associations
           if (mcps.length > 0) {
             tx.insert(agentMcpServerTable)
@@ -522,7 +505,7 @@ export class AgentService {
                 isActive: isQrLoginChannel(channel) ? false : channel.isActive
               }).id
           )
-          return { ...result, channelIds, localRuntime: binding?.runtime, cascadedAgentIds, taskScheduleIds }
+          return { ...result, channelIds, localRuntime }
         }),
       defaultHandlersFor('Agent', id)
     )
@@ -543,15 +526,6 @@ export class AgentService {
     }
     notifyDataApiDataChange(effects)
     this._onCatalogChanged.fire({ kind: 'membership', agentIds: [id] })
-    if (row.cascadedAgentIds.length > 0) {
-      this.notifyReadModelChange(row.cascadedAgentIds, 'projection')
-      this.notifyAgentUpdate(
-        agent,
-        { localRuntime: { enabled: row.localRuntime?.enabled } },
-        row.cascadedAgentIds,
-        row.taskScheduleIds
-      )
-    }
     return agent
   }
 
@@ -960,16 +934,10 @@ export class AgentService {
     updates: UpdateAgentDto,
     {
       replaceAvatarImage = false,
-      expected,
-      localAccount,
-      encryptedLocalEnv,
-      expectedLocalProvider
+      expected
     }: {
       replaceAvatarImage?: boolean
       expected?: AgentUpdatePrecondition
-      localAccount?: LocalAgentBindingPatch['account']
-      encryptedLocalEnv?: string | null
-      expectedLocalProvider?: LocalAgentProviderPrecondition
     } = {}
   ): AgentEntity | null {
     // Preserve the existing not-found precedence before validating related IDs.
@@ -980,11 +948,7 @@ export class AgentService {
     const newMcps = updates.mcps
     const newKnowledgeBaseIds = updates.knowledgeBaseIds
     const newSkillUpdates = updates.skillUpdates
-    const updatesLocalBinding =
-      updates.localRuntime !== undefined ||
-      localAccount !== undefined ||
-      encryptedLocalEnv !== undefined ||
-      expectedLocalProvider !== undefined
+    const updatesLocalBinding = updates.localRuntime !== undefined
 
     if (newSkillUpdates !== undefined) {
       this.assertSkillsExist(newSkillUpdates.map((update) => update.skillId))
@@ -993,12 +957,7 @@ export class AgentService {
       this.assertKnowledgeBasesExistTx(application.get('DbService').getDb(), newKnowledgeBaseIds)
     }
 
-    const {
-      taskScheduleIds,
-      clearedLocalModelSessionIds,
-      clearedDefaultModelContextSessionIds,
-      cascadedLocalAgentIds
-    } = withSqliteErrors(
+    const { taskScheduleIds, clearedLocalModelSessionIds, clearedDefaultModelContextSessionIds } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const [current] = tx
@@ -1008,72 +967,22 @@ export class AgentService {
             .limit(1)
             .all()
           if (!current) throw DataApiErrorFactory.notFound('Agent', id)
-          const currentIsCustomLocal = current.configuration?.local_profile === true
-          if (
-            updates.configuration &&
-            Object.prototype.hasOwnProperty.call(updates.configuration, 'local_profile') &&
-            updates.configuration.local_profile !== (currentIsCustomLocal ? true : undefined)
-          ) {
-            throw DataApiErrorFactory.invalidOperation(
-              'update agent',
-              'configuration.local_profile cannot be changed after creation'
-            )
-          }
           let changedLocalEnabled: boolean | undefined
           let clearedLocalModelSessionIds: string[] = []
-          let cascadedLocalAgentIds: string[] = []
           if (current.type === 'local') {
-            const isCustomLocal = currentIsCustomLocal
             if (updates.planModel || updates.smallModel || updates.configuration?.scheduler_enabled || updates.model) {
               throw DataApiErrorFactory.invalidOperation(
                 'update local agent',
-                isCustomLocal
-                  ? 'Custom local agents cannot bind generic models or clear local_profile'
-                  : 'Local agents own their model and resources'
+                'Local agents own their model and cannot bind generic models'
               )
             }
-            if (isCustomLocal && (localAccount !== undefined || encryptedLocalEnv !== undefined)) {
-              throw DataApiErrorFactory.invalidOperation(
-                'update local agent',
-                'Custom local agents cannot modify shared provider credentials'
-              )
-            }
-            if (updatesLocalBinding) {
+            if (updatesLocalBinding && updates.localRuntime) {
               const previous = agentProviderService.getProjectionsTx(tx, [id]).get(id)
-              const { runtime: next, cascadedAgentIds } = agentProviderService.setBindingWithCascadeTx(
-                tx,
-                id,
-                { ...updates.localRuntime, account: localAccount, encryptedEnv: encryptedLocalEnv },
-                expectedLocalProvider,
-                { isCustomLocal }
-              )
-              cascadedLocalAgentIds = cascadedAgentIds
+              const next = agentProviderService.setAgentBindingTx(tx, id, updates.localRuntime)
               if (next.enabled !== previous?.enabled) changedLocalEnabled = next.enabled
-              if (previous) {
-                const targetAgentIds = [id, ...cascadedAgentIds]
-                const lostDshGateway =
-                  supportsManagedDeepSeekHarnessGateway(previous) && !supportsManagedDeepSeekHarnessGateway(next)
-                if (
-                  previous.presetId !== next.presetId ||
-                  previous.executableOverride !== next.executableOverride ||
-                  (lostDshGateway && previous.providerId !== next.providerId)
-                ) {
-                  clearedLocalModelSessionIds = targetAgentIds.flatMap((targetId) =>
-                    agentSessionService.clearLocalModelsForAgentTx(tx, targetId)
-                  )
-                } else if (lostDshGateway) {
-                  clearedLocalModelSessionIds = targetAgentIds.flatMap((targetId) =>
-                    agentSessionService.clearLocalModelsForAgentTx(tx, targetId, 'cherry')
-                  )
-                } else if (previous.providerId !== next.providerId) {
-                  clearedLocalModelSessionIds = targetAgentIds.flatMap((targetId) =>
-                    agentSessionService.clearLocalModelsForAgentTx(tx, targetId, 'native')
-                  )
-                }
-              }
             }
           } else if (updatesLocalBinding) {
-            throw DataApiErrorFactory.invalidOperation('update agent', 'Only local agents can bind a local provider')
+            throw DataApiErrorFactory.invalidOperation('update agent', 'Only local agents can bind a local runtime')
           }
           if (expected) {
             const skills = getDataService('AgentGlobalSkillService')
@@ -1152,10 +1061,7 @@ export class AgentService {
           }
           this.updateAgentTx(tx, id, updateData)
           if (current.type === 'local' && (updatesLocalBinding || configurationPatch !== undefined)) {
-            const { ineligibleAgentIds } = agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [
-              id,
-              ...cascadedLocalAgentIds
-            ])
+            const { ineligibleAgentIds } = agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [id])
             for (const targetId of ineligibleAgentIds) {
               const cleared = agentSessionService.clearLocalModelsForAgentTx(tx, targetId, 'cherry')
               if (cleared.length > 0) {
@@ -1198,13 +1104,11 @@ export class AgentService {
             getDataService('AgentGlobalSkillService').applyJoinUpdatesByAgentTx(tx, id, newSkillUpdates)
           }
           if (replaceAvatarImage) this.clearAvatarSlotTx(tx, id)
-          const taskScheduleIds =
-            changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id, ...cascadedLocalAgentIds]) : []
+          const taskScheduleIds = changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id]) : []
           return {
             taskScheduleIds,
             clearedLocalModelSessionIds,
-            clearedDefaultModelContextSessionIds,
-            cascadedLocalAgentIds
+            clearedDefaultModelContextSessionIds
           }
         }),
       defaultHandlersFor('Agent', id)
@@ -1228,10 +1132,129 @@ export class AgentService {
     }
     const updated = this.getAgent(id)
     if (updated) {
-      this.notifyReadModelChange([id, ...cascadedLocalAgentIds], 'projection')
-      this.notifyAgentUpdate(updated, updates, cascadedLocalAgentIds, taskScheduleIds)
+      this.notifyReadModelChange([id], 'projection')
+      this.notifyAgentUpdate(updated, updates, [], taskScheduleIds)
     }
     return updated
+  }
+
+  /** Create (or idempotently update an existing preset) first-class local runtime. */
+  createLocalRuntime(input: LocalRuntimeCreateInput): LocalRuntimeEntity {
+    const { runtime, affectedAgentIds, taskScheduleIds } = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const runtime = agentProviderService.createRuntimeTx(tx, input)
+          const affectedAgentIds = agentProviderService.listBoundAgentIdsTx(tx, runtime.id)
+          if (affectedAgentIds.length > 0) {
+            agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, affectedAgentIds)
+          }
+          const taskScheduleIds = this.syncLocalSchedulesTx(tx, affectedAgentIds)
+          return { runtime, affectedAgentIds, taskScheduleIds }
+        }),
+      defaultHandlersFor('Local runtime', input.name)
+    )
+    notifyDataApiDataChange([
+      { endpoint: '/local-runtimes', kind: 'membership', entityIds: [runtime.id] },
+      { endpoint: '/local-runtimes/:runtimeId', entityIds: [runtime.id] }
+    ])
+    if (taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(taskScheduleIds)
+    if (affectedAgentIds.length > 0) {
+      this.notifyReadModelChange(affectedAgentIds, 'projection')
+      this.notifyLocalCascadeUpdated(affectedAgentIds, runtime.enabled)
+    }
+    return runtime
+  }
+
+  /** Update a first-class local runtime and reconcile bound agents, sessions, and schedules. */
+  updateLocalRuntime(
+    runtimeId: string,
+    patch: { name?: string; settings?: LocalRuntimeSettingsPatch },
+    expected?: LocalAgentProviderPrecondition
+  ): LocalRuntimeUpdateResult & { clearedLocalModelSessionIds: string[]; taskScheduleIds: string[] } {
+    const result = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const update = agentProviderService.updateRuntimeTx(tx, runtimeId, patch, expected)
+          const { runtime: next, previous, affectedAgentIds, providerChanged, enabledChanged } = update
+          let clearedLocalModelSessionIds: string[] = []
+          if (affectedAgentIds.length > 0) {
+            const lostDshGateway =
+              supportsManagedDeepSeekHarnessGateway(previous) && !supportsManagedDeepSeekHarnessGateway(next)
+            if (
+              previous.presetId !== next.presetId ||
+              previous.executableOverride !== next.executableOverride ||
+              (lostDshGateway && providerChanged)
+            ) {
+              clearedLocalModelSessionIds = affectedAgentIds.flatMap((agentId) =>
+                agentSessionService.clearLocalModelsForAgentTx(tx, agentId)
+              )
+            } else if (lostDshGateway) {
+              clearedLocalModelSessionIds = affectedAgentIds.flatMap((agentId) =>
+                agentSessionService.clearLocalModelsForAgentTx(tx, agentId, 'cherry')
+              )
+            } else if (providerChanged) {
+              clearedLocalModelSessionIds = affectedAgentIds.flatMap((agentId) =>
+                agentSessionService.clearLocalModelsForAgentTx(tx, agentId, 'native')
+              )
+            }
+            const { ineligibleAgentIds } = agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, affectedAgentIds)
+            for (const targetId of ineligibleAgentIds) {
+              const cleared = agentSessionService.clearLocalModelsForAgentTx(tx, targetId, 'cherry')
+              if (cleared.length > 0) {
+                clearedLocalModelSessionIds = [...new Set([...clearedLocalModelSessionIds, ...cleared])]
+              }
+            }
+          }
+          const taskScheduleIds = enabledChanged ? this.syncLocalSchedulesTx(tx, affectedAgentIds) : []
+          return { ...update, clearedLocalModelSessionIds, taskScheduleIds }
+        }),
+      defaultHandlersFor('Local runtime', runtimeId)
+    )
+
+    notifyDataApiDataChange([
+      { endpoint: '/local-runtimes', kind: 'projection', entityIds: [runtimeId] },
+      { endpoint: '/local-runtimes/:runtimeId', entityIds: [runtimeId] }
+    ])
+    if (result.taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(result.taskScheduleIds)
+    if (result.clearedLocalModelSessionIds.length > 0) {
+      agentSessionService.notifyReadModelChange(result.clearedLocalModelSessionIds, 'projection')
+      notifyDataApiDataChange([
+        { endpoint: '/agent-sessions/:sessionId', entityIds: result.clearedLocalModelSessionIds },
+        ...result.clearedLocalModelSessionIds.map((sessionId) => ({
+          endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+          routeParams: { sessionId }
+        }))
+      ])
+    }
+    if (result.affectedAgentIds.length > 0) {
+      this.notifyReadModelChange(result.affectedAgentIds, 'projection')
+      this.notifyLocalCascadeUpdated(result.affectedAgentIds, result.runtime.enabled)
+    }
+    return result
+  }
+
+  /** Delete a custom ACP local runtime (hard-delete if unbound; soft-delete & disable if bound). */
+  deleteLocalRuntime(runtimeId: string): LocalRuntimeDeleteResult & { taskScheduleIds: string[] } {
+    const result = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const outcome = agentProviderService.deleteRuntimeTx(tx, runtimeId)
+          const taskScheduleIds = outcome.deleted ? this.syncLocalSchedulesTx(tx, outcome.affectedAgentIds) : []
+          return { ...outcome, taskScheduleIds }
+        }),
+      defaultHandlersFor('Local runtime', runtimeId)
+    )
+    if (!result.deleted) return result
+    notifyDataApiDataChange([
+      { endpoint: '/local-runtimes', kind: 'membership', entityIds: [runtimeId] },
+      { endpoint: '/local-runtimes/:runtimeId', entityIds: [runtimeId] }
+    ])
+    if (result.taskScheduleIds.length > 0) agentTaskService.notifyReadModelChange(result.taskScheduleIds)
+    if (result.affectedAgentIds.length > 0) {
+      this.notifyReadModelChange(result.affectedAgentIds, 'projection')
+      this.notifyLocalCascadeUpdated(result.affectedAgentIds, false)
+    }
+    return result
   }
 
   private syncLocalSchedulesTx(tx: DbOrTx, agentIds: string[]): string[] {
@@ -1300,15 +1323,11 @@ export class AgentService {
       deleteSessions?: boolean
       permanent?: boolean
       targetState?: 'active' | 'trashed'
-      cascadeCustomAcpOrphans?: boolean
       onArchivedSystemWorkspacesTx?: ArchivedSystemWorkspacesHook
     } = {}
   ): {
     deleted: boolean
     permanent?: boolean
-    cascadedAgentIds?: string[]
-    cascadedSessionIds?: string[]
-    cascadedPurgedIds?: string[]
     deletedSessionIds: string[] | undefined
     purgedSessionIds?: string[]
     retainedSessionIds?: string[]
@@ -1332,7 +1351,7 @@ export class AgentService {
       : []
     const result = (() => {
       const [agent] = tx
-        .select({ id: agentsTable.id, type: agentsTable.type, configuration: agentsTable.configuration })
+        .select({ id: agentsTable.id })
         .from(agentsTable)
         .where(
           permanent && options.targetState !== 'active'
@@ -1344,100 +1363,17 @@ export class AgentService {
       if (!agent) {
         return {
           rowsAffected: 0,
-          sessionImpact: undefined,
-          cascadedAgentIds: [] as string[],
-          cascadedSessionIds: [] as string[],
-          cascadedPurgedIds: [] as string[],
-          extraChannelIds: [] as string[],
-          extraSessionIds: [] as string[],
-          extraRetainedSessionIds: [] as string[],
-          extraTaskScheduleIds: [] as string[],
-          extraDeliveryResults: [] as ReturnType<
-            typeof agentSessionService.prepareForAgentDeletionTx
-          >['deliveryResults'],
-          extraTouchedRunReports: false
+          sessionImpact: undefined
         }
       }
 
-      const baseBinding =
-        agent.type === 'local' && agent.configuration?.local_profile !== true
-          ? agentProviderService.getProjectionTx(tx, id)
-          : undefined
-
       if (permanent) {
-        const now = Date.now()
-        const cascadedPurgedIds: string[] = []
-        const extraChannelIds: string[] = []
-        const extraSessionIds: string[] = []
-        const extraPurgedSessionIds: string[] = []
-        const extraPurgedSystemWorkspacePaths: string[] = []
-        const extraRetainedSessionIds: string[] = []
-        const extraTaskScheduleIds: string[] = []
-        const extraDeliveryResults: ReturnType<
-          typeof agentSessionService.prepareForAgentDeletionTx
-        >['deliveryResults'] = []
-        let extraTouchedRunReports = false
-        if (baseBinding) {
-          const isPreset = agentProviderService.isPresetProviderTx(tx, baseBinding.providerId)
-          if (!options.cascadeCustomAcpOrphans) {
-            const blockingProfiles = isPreset
-              ? agentProviderService.listActiveCustomProfileIdsByProviderTx(tx, baseBinding.providerId, id)
-              : agentProviderService.listSiblingAgentIdsByProviderTx(tx, baseBinding.providerId, id)
-            if (blockingProfiles.length > 0) {
-              throw DataApiErrorFactory.invalidOperation(
-                'delete agent',
-                isPreset
-                  ? 'Cannot permanently delete a local runtime while active custom profiles still use it'
-                  : 'Cannot permanently delete a custom local runtime while custom profiles (including archived profiles) still reference it'
-              )
-            }
-          }
-          if (options.cascadeCustomAcpOrphans && !isPreset) {
-            const orphanIds = agentProviderService.listSiblingAgentIdsByProviderTx(tx, baseBinding.providerId, id)
-            for (const orphanId of orphanIds) {
-              const orphanChannels = tx
-                .select({ id: agentChannelTable.id })
-                .from(agentChannelTable)
-                .where(eq(agentChannelTable.agentId, orphanId))
-                .all()
-                .map((row) => row.id)
-              extraChannelIds.push(...orphanChannels)
-              const orphanImpact = agentSessionService.prepareForAgentDeletionTx(tx, orphanId, {
-                deleteSessions: false,
-                onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
-              })
-              extraSessionIds.push(...orphanImpact.sessionIds)
-              extraPurgedSessionIds.push(...orphanImpact.purgedSessionIds)
-              extraPurgedSystemWorkspacePaths.push(...orphanImpact.purgedSystemWorkspacePaths)
-              extraRetainedSessionIds.push(...orphanImpact.retainedSessionIds)
-              extraTaskScheduleIds.push(...orphanImpact.taskScheduleIds)
-              extraDeliveryResults.push(...orphanImpact.deliveryResults)
-              if (orphanImpact.touchedRunReports) extraTouchedRunReports = true
-              const deletedOrphan = this.deleteAgentTx(tx, orphanId)
-              if (deletedOrphan.rowsAffected > 0) {
-                cascadedPurgedIds.push(orphanId)
-                extraTaskScheduleIds.push(...agentTaskService.setOwnerStateTx(tx, orphanId, 'missing', now).scheduleIds)
-              }
-            }
-          }
-        }
         const sessionImpact = agentSessionService.prepareForAgentDeletionTx(tx, id, {
           deleteSessions,
           onArchivedSystemWorkspacesTx: options.onArchivedSystemWorkspacesTx
         })
         return {
           ...this.deleteAgentTx(tx, id),
-          cascadedAgentIds: [] as string[],
-          cascadedSessionIds: [] as string[],
-          cascadedPurgedIds,
-          extraChannelIds,
-          extraSessionIds,
-          extraPurgedSessionIds,
-          extraPurgedSystemWorkspacePaths,
-          extraRetainedSessionIds,
-          extraTaskScheduleIds,
-          extraDeliveryResults,
-          extraTouchedRunReports,
           sessionImpact: {
             ...sessionImpact,
             deletedSessionIds: deleteSessions ? sessionImpact.sessionIds : []
@@ -1446,12 +1382,6 @@ export class AgentService {
       }
 
       const trashedAt = Date.now()
-      const cascadedAgentIds = baseBinding
-        ? agentProviderService.listSiblingAgentIdsByProviderTx(tx, baseBinding.providerId, id)
-        : []
-      const cascadedSessionIds = cascadedAgentIds.flatMap((siblingId) =>
-        agentSessionService.listIdsByAgentTx(tx, siblingId)
-      )
       const sessionIds = agentSessionService.listIdsByAgentTx(tx, id)
       const trashed =
         options.deleteSessions === true
@@ -1475,27 +1405,13 @@ export class AgentService {
         .set({ deletedAt: trashedAt })
         .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
         .run()
-      const cascadedScheduleIds = cascadedAgentIds.flatMap(
-        (siblingId) => agentTaskService.setOwnerStateTx(tx, siblingId, 'trashed', trashedAt).scheduleIds
-      )
       pinService.purgeForEntityTx(tx, 'agent', id)
       return {
         rowsAffected: result.changes,
-        cascadedAgentIds,
-        cascadedSessionIds,
-        cascadedPurgedIds: [] as string[],
-        extraChannelIds: [] as string[],
-        extraSessionIds: [] as string[],
-        extraPurgedSessionIds: [] as string[],
-        extraPurgedSystemWorkspacePaths: [] as string[],
-        extraRetainedSessionIds: [] as string[],
-        extraTaskScheduleIds: [] as string[],
-        extraDeliveryResults: [] as ReturnType<typeof agentSessionService.prepareForAgentDeletionTx>['deliveryResults'],
-        extraTouchedRunReports: false,
         sessionImpact: {
           sessionIds,
           deletedSessionIds: trashed.trashedIds,
-          taskScheduleIds: [...trashed.taskScheduleIds, ...cascadedScheduleIds],
+          taskScheduleIds: trashed.taskScheduleIds,
           changeKind: trashed.trashedIds.length > 0 ? ('membership' as const) : ('projection' as const),
           deliveryResults: trashed.deliveryResults
         }
@@ -1510,39 +1426,28 @@ export class AgentService {
     return {
       deleted: result.rowsAffected > 0,
       permanent,
-      cascadedAgentIds: result.cascadedAgentIds,
-      cascadedSessionIds: result.cascadedSessionIds,
-      cascadedPurgedIds: result.cascadedPurgedIds,
       deletedSessionIds:
         deleteSessions && result.sessionImpact && 'deletedSessionIds' in result.sessionImpact
           ? result.sessionImpact.deletedSessionIds
           : undefined,
-      purgedSessionIds: [
-        ...new Set([
-          ...(result.sessionImpact && 'purgedSessionIds' in result.sessionImpact
-            ? (result.sessionImpact.purgedSessionIds ?? [])
-            : []),
-          ...(result.extraPurgedSessionIds ?? [])
-        ])
-      ],
-      retainedSessionIds: [...new Set([...baseRetainedIds, ...result.extraRetainedSessionIds])],
-      affectedSessionIds: [...new Set([...(result.sessionImpact?.sessionIds ?? []), ...result.extraSessionIds])],
-      affectedChannelIds: [...new Set([...affectedChannelIds, ...result.extraChannelIds])],
-      taskScheduleIds: [...new Set([...(result.sessionImpact?.taskScheduleIds ?? []), ...result.extraTaskScheduleIds])],
+      purgedSessionIds:
+        result.sessionImpact && 'purgedSessionIds' in result.sessionImpact
+          ? (result.sessionImpact.purgedSessionIds ?? [])
+          : [],
+      retainedSessionIds: baseRetainedIds,
+      affectedSessionIds: result.sessionImpact?.sessionIds ?? [],
+      affectedChannelIds,
+      taskScheduleIds: result.sessionImpact?.taskScheduleIds ?? [],
       changeKind: result.sessionImpact?.changeKind ?? 'projection',
-      deliveryResults: [...(result.sessionImpact?.deliveryResults ?? []), ...result.extraDeliveryResults],
-      purgedSystemWorkspacePaths: [
-        ...new Set([
-          ...(result.sessionImpact && 'purgedSystemWorkspacePaths' in result.sessionImpact
-            ? (result.sessionImpact.purgedSystemWorkspacePaths ?? [])
-            : []),
-          ...(result.extraPurgedSystemWorkspacePaths ?? [])
-        ])
-      ],
+      deliveryResults: result.sessionImpact?.deliveryResults ?? [],
+      purgedSystemWorkspacePaths:
+        result.sessionImpact && 'purgedSystemWorkspacePaths' in result.sessionImpact
+          ? (result.sessionImpact.purgedSystemWorkspacePaths ?? [])
+          : [],
       touchedRunReports:
-        (result.sessionImpact && 'touchedRunReports' in result.sessionImpact
+        result.sessionImpact && 'touchedRunReports' in result.sessionImpact
           ? result.sessionImpact.touchedRunReports
-          : false) || result.extraTouchedRunReports
+          : false
     }
   }
 
@@ -1559,13 +1464,6 @@ export class AgentService {
         { endpoint: '/agent-channels/:channelId', entityIds: impact.affectedChannelIds }
       ])
     this.notifyReadModelChange([id], 'membership')
-    if (impact.cascadedPurgedIds && impact.cascadedPurgedIds.length > 0) {
-      this.notifyReadModelChange(impact.cascadedPurgedIds, 'membership')
-    }
-    if (impact.cascadedAgentIds && impact.cascadedAgentIds.length > 0) {
-      this.notifyReadModelChange(impact.cascadedAgentIds, 'projection')
-      this.notifyLocalCascadeUpdated(impact.cascadedAgentIds, false)
-    }
     promptService.notifyTargetBindingsChanged()
     pinService.notifyPurged()
     const purgedIds = impact.purgedSessionIds ?? []
@@ -1600,37 +1498,23 @@ export class AgentService {
    * @throws BuiltinAgentAlreadyActiveError when another Agent holds the same built-in role.
    */
   restoreAgent(id: string): AgentEntity {
-    const { agent, restoredSessionIds, cascadedAgentIds, cascadedScheduleIds } = application
-      .get('DbService')
-      .withWriteTx((tx) => this.restoreAgentTx(tx, id))
+    const { agent, restoredSessionIds } = application.get('DbService').withWriteTx((tx) => this.restoreAgentTx(tx, id))
     agentSessionService.notifyReadModelChange(restoredSessionIds, 'membership')
-    if (cascadedScheduleIds && cascadedScheduleIds.length > 0) {
-      agentTaskService.notifyReadModelChange(cascadedScheduleIds, 'membership')
-    }
     this.notifyReadModelChange([id], 'membership')
-    if (cascadedAgentIds && cascadedAgentIds.length > 0) {
-      this.notifyReadModelChange(cascadedAgentIds, 'projection')
-      this.notifyLocalCascadeUpdated(cascadedAgentIds, agent.type !== 'local' || Boolean(agent.localRuntime?.enabled))
-    }
     return agent
   }
 
   restoreAgentTx(
     tx: DbOrTx,
-    id: string,
-    launchSettings?: LocalAgentLaunchSettings & { encryptedEnv?: string | null }
+    id: string
   ): {
     agent: AgentEntity
     restoredSessionIds: string[]
-    cascadedAgentIds?: string[]
-    cascadedScheduleIds?: string[]
   } {
     const [target] = tx
       .select({
         deletedAt: agentsTable.deletedAt,
-        type: agentsTable.type,
-        configuration: agentsTable.configuration,
-        updatedAt: agentsTable.updatedAt
+        type: agentsTable.type
       })
       .from(agentsTable)
       .where(and(eq(agentsTable.id, id), isNotNull(agentsTable.deletedAt)))
@@ -1639,39 +1523,11 @@ export class AgentService {
     if (!target || target.deletedAt === null) throw DataApiErrorFactory.notFound('Agent', id)
     this.assertBuiltinRoleAvailableTx(tx, id)
 
-    if (target.type === 'local' && target.configuration?.local_profile === true) {
-      const runtime = agentProviderService.getProjectionTx(tx, id)
-      if (
-        runtime &&
-        !agentProviderService.isPresetProviderTx(tx, runtime.providerId) &&
-        !agentProviderService.hasAnyBaseAgentByProviderTx(tx, runtime.providerId)
-      ) {
-        throw DataApiErrorFactory.invalidOperation(
-          'restore agent',
-          'Cannot restore this custom local profile because its base runtime no longer exists'
-        )
-      }
-    }
-
-    const restoreData: Partial<AgentRow> = { deletedAt: null }
-    if (launchSettings) {
-      const runtime = agentProviderService.getProjectionsTx(tx, [id]).get(id)
-      if (
-        target.type !== 'local' ||
-        target.configuration?.local_profile === true ||
-        !runtime ||
-        runtime.presetId !== undefined
-      ) {
-        throw DataApiErrorFactory.invalidOperation('restore agent', 'Only custom ACP launch settings can be changed')
-      }
-      agentProviderService.setBindingWithCascadeTx(tx, id, { ...launchSettings, enabled: true })
-      restoreData.updatedAt = Math.max(Date.now(), target.updatedAt + 1)
-    }
     const restoredSessionIds = agentSessionService.restoreTrashedWithAgentTx(tx, id, target.deletedAt)
 
     const [row] = tx
       .update(agentsTable)
-      .set(restoreData)
+      .set({ deletedAt: null })
       .where(and(eq(agentsTable.id, id), isNotNull(agentsTable.deletedAt)))
       .returning()
       .all()
@@ -1679,11 +1535,6 @@ export class AgentService {
     const database = tx
     const localProjection =
       row.type === 'local' ? agentProviderService.getProjectionsTx(database, [id]).get(id) : undefined
-    const cascadedAgentIds =
-      row.type === 'local' && row.configuration?.local_profile !== true && localProjection
-        ? agentProviderService.listSiblingAgentIdsByProviderTx(database, localProjection.providerId, id)
-        : []
-    const cascadedScheduleIds = this.syncLocalSchedulesTx(database, cascadedAgentIds)
     const modelName = row.model
       ? (modelService.getNamesByUniqueIdsTx(database, [row.model]).get(row.model) ?? null)
       : null
@@ -1696,32 +1547,18 @@ export class AgentService {
       localProjection
     )
     logger.info('Restored agent', { id })
-    return { agent, restoredSessionIds, cascadedAgentIds, cascadedScheduleIds }
+    return { agent, restoredSessionIds }
   }
 
   purgeExpiredTx(tx: DbOrTx, cutoffMs: number, limit: number): AgentPurgeImpact {
     const rows = tx
-      .select({
-        id: agentsTable.id,
-        type: agentsTable.type,
-        configuration: agentsTable.configuration
-      })
+      .select({ id: agentsTable.id })
       .from(agentsTable)
       .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
       .limit(limit)
       .all()
-    const expiredIds = rows.map((row) => row.id)
-    if (expiredIds.length === 0) return { purgedIds: [], affectedSessionIds: [], affectedChannelIds: [] }
-
-    // D3: When purging a non-recreatable custom ACP Base, cascade-delete orphaned sibling profiles.
-    const orphanProfileIds: string[] = []
-    for (const row of rows) {
-      if (row.type !== 'local' || row.configuration?.local_profile === true) continue
-      const binding = agentProviderService.getProjectionTx(tx, row.id)
-      if (!binding || agentProviderService.isPresetProviderTx(tx, binding.providerId)) continue
-      orphanProfileIds.push(...agentProviderService.listSiblingAgentIdsByProviderTx(tx, binding.providerId, row.id))
-    }
-    const purgedIds = [...new Set([...expiredIds, ...orphanProfileIds])]
+    const purgedIds = rows.map((row) => row.id)
+    if (purgedIds.length === 0) return { purgedIds: [], affectedSessionIds: [], affectedChannelIds: [] }
 
     const affectedSessionIds = tx
       .select({ id: agentSessionTable.id })
@@ -1760,60 +1597,17 @@ export class AgentService {
     return row.deletedAt == null ? 'active' : 'trashed'
   }
 
-  /** Resolve the base agent and any sibling custom profiles affected by a delete or cascading retention purge. */
-  listCascadeAgentIdsForDeletion(
-    agentId: string,
-    options: { permanent: boolean; cascadeCustomAcpOrphans?: boolean }
-  ): string[] {
-    const db = application.get('DbService').getDb()
-    const row = this.findAgentRow(agentId, { includeDeleted: true })
-    if (!row || row.type !== 'local' || row.configuration?.local_profile === true) return [agentId]
-    const binding = agentProviderService.getProjectionTx(db, agentId)
-    if (!binding) return [agentId]
-    if (options.permanent) {
-      if (!options.cascadeCustomAcpOrphans || agentProviderService.isPresetProviderTx(db, binding.providerId)) {
-        return [agentId]
-      }
-    }
-    const siblings = agentProviderService.listSiblingAgentIdsByProviderTx(db, binding.providerId, agentId)
-    return [...new Set([agentId, ...siblings])]
-  }
-
-  listExpiredTrashIds(cutoffMs: number, limit: number, options?: { skipProtectedBases?: boolean }): string[] {
-    const db = application.get('DbService').getDb()
-    const rows = db
-      .select({
-        id: agentsTable.id,
-        type: agentsTable.type,
-        configuration: agentsTable.configuration
-      })
+  listExpiredTrashIds(cutoffMs: number, limit: number): string[] {
+    return application
+      .get('DbService')
+      .getDb()
+      .select({ id: agentsTable.id })
       .from(agentsTable)
       .where(and(isNotNull(agentsTable.deletedAt), lt(agentsTable.deletedAt, cutoffMs)))
-      .orderBy(
-        sql`CASE WHEN coalesce(json_extract(${agentsTable.configuration}, '$.local_profile'), 0) = 1 THEN 0 ELSE 1 END`,
-        asc(agentsTable.deletedAt),
-        asc(agentsTable.id)
-      )
+      .orderBy(asc(agentsTable.deletedAt), asc(agentsTable.id))
+      .limit(limit)
       .all()
-
-    const eligible: string[] = []
-    const eligibleSet = new Set<string>()
-    for (const row of rows) {
-      if (options?.skipProtectedBases && row.type === 'local' && row.configuration?.local_profile !== true) {
-        const binding = agentProviderService.getProjectionTx(db, row.id)
-        if (binding) {
-          const isPreset = agentProviderService.isPresetProviderTx(db, binding.providerId)
-          const blocking = isPreset
-            ? agentProviderService.listActiveCustomProfileIdsByProviderTx(db, binding.providerId, row.id)
-            : agentProviderService.listSiblingAgentIdsByProviderTx(db, binding.providerId, row.id)
-          if (blocking.some((dependentId) => !eligibleSet.has(dependentId))) continue
-        }
-      }
-      eligible.push(row.id)
-      eligibleSet.add(row.id)
-      if (eligible.length >= limit) break
-    }
-    return eligible
+      .map((row) => row.id)
   }
 
   isExpiredTrash(id: string, cutoffMs: number): boolean {

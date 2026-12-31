@@ -49,11 +49,23 @@ describe('local Agent model selection', () => {
   })
 
   function createLocalAgent(id: string, name: string, config: Partial<LocalAgentConfiguration>) {
+    const { nativeModel, sourceModelId, sourceModelViaGateway, browserControl, ...runtimeSettings } = config
+    const runtime = agentService.createLocalRuntime({
+      name,
+      settings: { enabled: true, args: [], env: {}, ...runtimeSettings }
+    })
     return agentService.createAgentWithId(id, {
       name,
       type: 'local',
       model: null,
-      localRuntime: { enabled: true, args: [], env: {}, ...config }
+      localRuntime: {
+        runtimeId: runtime.id,
+        enabled: config.enabled ?? true,
+        ...(nativeModel !== undefined ? { nativeModel } : {}),
+        ...(sourceModelId !== undefined ? { sourceModelId } : {}),
+        ...(sourceModelViaGateway !== undefined ? { sourceModelViaGateway } : {}),
+        ...(browserControl !== undefined ? { browserControl } : {})
+      }
     })
   }
 
@@ -325,23 +337,23 @@ describe('local Agent model selection', () => {
     expect(agentService.getAgent(customExecutable.id)?.localRuntime?.sourceModelViaGateway).toBeUndefined()
   })
 
-  it('keeps custom local_profile DeepSeek Harness agents free of incompatible Cherry bindings across profile env and Base rotations', async () => {
+  it('keeps DeepSeek Harness agents free of incompatible Cherry bindings across profile env and runtime rotations', async () => {
     const sourceModelId = createUniqueModelId('openai', 'gpt-4o')
     const base = createLocalAgent('dsh-shared-base', 'DeepSeek Harness Base', {
       presetId: CodeCli.DEEPSEEK_HARNESS
     })
-    const providerId = base.localRuntime!.providerId
-    const createCustomProfile = (id: string, name: string, extraConfig: Record<string, unknown> = {}) =>
+    const runtimeId = base.localRuntime!.runtimeId
+    const createBoundAgent = (id: string, name: string, extraConfig: Record<string, unknown> = {}) =>
       agentService.createAgentWithId(id, {
         name,
         type: 'local',
         model: null,
-        configuration: { local_profile: true, ...extraConfig },
-        localRuntime: { providerId, enabled: true }
+        configuration: extraConfig,
+        localRuntime: { runtimeId, enabled: true }
       })
 
-    // 1. Custom profile created with its own DSH_HOME rejects Cherry selection and resolves to native-default.
-    const profileHomeAtCreate = createCustomProfile('dsh-profile-home-create', 'DSH Profile Home', {
+    // 1. Agent created with its own DSH_HOME rejects Cherry selection and resolves to native-default.
+    const profileHomeAtCreate = createBoundAgent('dsh-profile-home-create', 'DSH Profile Home', {
       env_vars: { DSH_HOME: '/tmp/profile-dsh-home' }
     })
     await expect(
@@ -352,8 +364,8 @@ describe('local Agent model selection', () => {
     expect(launchAtCreate?.config.sourceModelViaGateway).toBeUndefined()
 
     // 2. Adding profile DSH_HOME after selecting a Cherry model clears both binding and session overrides.
-    const custom = createCustomProfile('dsh-profile-shared', 'DSH Custom Shared')
-    const sibling = createCustomProfile('dsh-profile-sibling', 'DSH Sibling Shared')
+    const custom = createBoundAgent('dsh-profile-shared', 'DSH Custom Shared')
+    const sibling = createBoundAgent('dsh-profile-sibling', 'DSH Sibling Shared')
     await selectLocalAgentModel(sibling.id, 'sibling-native')
     await selectLocalAgentModel(custom.id, undefined, { sourceModelId, sourceModelViaGateway: true })
     expect(agentService.getAgent(custom.id)?.localRuntime?.sourceModelId).toBe(sourceModelId)
@@ -375,32 +387,32 @@ describe('local Agent model selection', () => {
     expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
     expect(resolveLocalLaunch(session.id, custom.id)?.target.model).toEqual({ kind: 'native-default' })
 
-    // Clear profile DSH_HOME and re-select Cherry model for Base rotation checks.
+    // Clear profile DSH_HOME and re-select Cherry model for runtime rotation checks.
     agentService.updateAgent(custom.id, { configuration: { env_vars: {} } })
     await selectLocalAgentModel(custom.id, undefined, { sourceModelId, sourceModelViaGateway: true })
     agentSessionService.setLocalModel(session.id, { kind: 'cherry', modelId: sourceModelId })
 
-    // 3. Base rotating to non-default args clears custom Cherry binding & session override, preserving sibling native model.
-    agentService.updateAgent(base.id, { localRuntime: { args: ['--profile', 'custom'] } })
+    // 3. Runtime rotating to non-default args clears custom Cherry binding & session override, preserving sibling native model.
+    agentService.updateLocalRuntime(runtimeId, { settings: { args: ['--profile', 'custom'] } })
     expect(agentService.getAgent(custom.id)?.localRuntime?.sourceModelId).toBeUndefined()
     expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
     expect(agentService.getAgent(sibling.id)?.localRuntime?.nativeModel).toBe('sibling-native')
     expect(resolveLocalLaunch(session.id, custom.id)?.target.model).toEqual({ kind: 'native-default' })
 
-    // 4. Base rotating to explicit DSH_HOME clears custom Cherry binding & session override.
-    agentService.updateAgent(base.id, { localRuntime: { args: ['--profile', 'acp'] } })
+    // 4. Runtime rotating to explicit DSH_HOME clears custom Cherry binding & session override.
+    agentService.updateLocalRuntime(runtimeId, { settings: { args: ['--profile', 'acp'] } })
     await selectLocalAgentModel(custom.id, undefined, { sourceModelId, sourceModelViaGateway: true })
     agentSessionService.setLocalModel(session.id, { kind: 'cherry', modelId: sourceModelId })
-    agentService.updateAgent(base.id, { localRuntime: { env: { DSH_HOME: '/tmp/base-dsh-home' } } })
+    agentService.updateLocalRuntime(runtimeId, { settings: { env: { DSH_HOME: '/tmp/base-dsh-home' } } })
     expect(agentService.getAgent(custom.id)?.localRuntime?.sourceModelId).toBeUndefined()
     expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
     expect(resolveLocalLaunch(session.id, custom.id)?.target.model).toEqual({ kind: 'native-default' })
 
-    // 5. Base rotating to executableOverride clears custom Cherry binding & session override.
-    agentService.updateAgent(base.id, { localRuntime: { clearEnvironment: ['DSH_HOME'] } })
+    // 5. Runtime rotating to executableOverride clears custom Cherry binding & session override.
+    agentService.updateLocalRuntime(runtimeId, { settings: { clearEnvironment: ['DSH_HOME'] } })
     await selectLocalAgentModel(custom.id, undefined, { sourceModelId, sourceModelViaGateway: true })
     agentSessionService.setLocalModel(session.id, { kind: 'cherry', modelId: sourceModelId })
-    agentService.updateAgent(base.id, { localRuntime: { executableOverride: '/custom/dsh' } })
+    agentService.updateLocalRuntime(runtimeId, { settings: { executableOverride: '/custom/dsh' } })
     expect(agentService.getAgent(custom.id)?.localRuntime?.sourceModelId).toBeUndefined()
     expect(agentSessionService.getLocalModel(session.id)).toBeUndefined()
     expect(resolveLocalLaunch(session.id, custom.id)?.target.model).toEqual({ kind: 'native-default' })

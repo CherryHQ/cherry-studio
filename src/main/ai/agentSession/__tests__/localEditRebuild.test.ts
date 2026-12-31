@@ -36,11 +36,18 @@ beforeEach(() => {
     .values({ id: workspaceId, name: 'Work', type: 'user', path: '/test', orderKey: 'a0' })
     .run()
   dbh.db.insert(agentSessionTable).values({ id: sessionId, agentId, workspaceId, name: 'Root', orderKey: 'a0' }).run()
-  agentProviderService.setBindingTx(dbh.db, agentId, {
-    enabled: true,
-    presetId: 'codex',
-    executableOverride: process.execPath,
-    args: ['fixture']
+  const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+    name: 'Codex',
+    settings: {
+      enabled: true,
+      presetId: 'codex',
+      executableOverride: process.execPath,
+      args: ['fixture']
+    }
+  })
+  agentProviderService.setAgentBindingTx(dbh.db, agentId, {
+    runtimeId: runtime.id,
+    enabled: true
   })
 })
 

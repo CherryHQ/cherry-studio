@@ -47,7 +47,7 @@ const agent: AgentEntity = {
   id: 'agent',
   type: 'local',
   name: 'Pi',
-  localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+  localRuntime: { runtimeId: 'rt-pi', providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
 }
 let disk: Map<CliConfigTarget, string>
 
@@ -240,8 +240,9 @@ it('uses binding-scoped selection for custom DeepSeek Harness profiles without m
     ...agent,
     id: 'dsh-profile',
     name: 'DSH Profile',
-    configuration: { local_profile: true },
+    configuration: {},
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,
@@ -296,8 +297,9 @@ it('hides and rejects Cherry gateway models for custom DeepSeek Harness profiles
     ...agent,
     id: 'dsh-non-default-profile',
     name: 'DSH Non-Default Profile',
-    configuration: { local_profile: true },
+    configuration: {},
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,
@@ -359,10 +361,10 @@ it('hides and rejects Cherry gateway models when a custom DeepSeek Harness profi
     id: 'dsh-profile-env-home',
     name: 'DSH Profile Env Home',
     configuration: {
-      local_profile: true,
       env_vars: { DSH_HOME: '/tmp/profile-dsh-home' }
     },
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,

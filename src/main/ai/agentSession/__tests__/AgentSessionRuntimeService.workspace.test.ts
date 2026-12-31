@@ -57,6 +57,7 @@ let service: AgentSessionRuntimeService
 let connections: AgentRuntimeConnection[]
 let events: AgentRuntimeEvent[]
 let release: (() => void) | undefined
+let runtimeId: string
 
 beforeEach(async () => {
   BaseService.resetInstances()
@@ -92,12 +93,20 @@ function setup(protocol: 'acp' | 'codex', pauseFirst = false, scenario = 'worksp
       orderKey: 'a0'
     })
     .run()
-  agentProviderService.setBindingTx(dbh.db, 'agent', {
-    enabled: true,
-    presetId: presetId ?? (protocol === 'codex' ? 'codex' : undefined),
-    executableOverride: process.execPath,
-    args: [fixture, protocol, scenario],
-    env: { FIXTURE_LOG: path.join(directory, 'wire.jsonl') }
+  const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+    name: 'Local',
+    settings: {
+      enabled: true,
+      presetId: presetId ?? (protocol === 'codex' ? 'codex' : undefined),
+      executableOverride: process.execPath,
+      args: [fixture, protocol, scenario],
+      env: { FIXTURE_LOG: path.join(directory, 'wire.jsonl') }
+    }
+  })
+  runtimeId = runtime.id
+  agentProviderService.setAgentBindingTx(dbh.db, 'agent', {
+    runtimeId: runtime.id,
+    enabled: true
   })
   dbh.db
     .insert(agentWorkspaceTable)
@@ -911,9 +920,9 @@ it('switches a claimed ACP session to the new provider via fresh handoff after i
   expect(original.context.nativeThreadId).toBe('native-session')
   await service.closeSession('session')
 
-  const next = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') }
-  })
+  const next = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: { env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') } }
+  }).runtime
   await service.refreshSessionCommands('session')
   expect(service.getLocalSessionView('session').providerId).toBe(next.providerId)
   expect((await readAcpRequests()).filter(({ method }) => method === 'session/load')).toHaveLength(0)
@@ -943,9 +952,9 @@ it('replaces an unclaimed ACP warmup when the Agent provider changes during star
   setup('acp', true)
   const opening = service.refreshSessionCommands('session')
   await vi.waitFor(() => expect(connections).toHaveLength(1))
-  const next = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') }
-  })
+  const next = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: { env: { FIXTURE_LOG: path.join(directory, 'new-provider.jsonl') } }
+  }).runtime
   release!()
   await opening
   expect(resolveLocalContext('session')).toBeUndefined()
@@ -964,7 +973,9 @@ it('replaces an unclaimed ACP warmup when the Agent provider changes during star
 
 it('reopens the original native thread when the provider login changes', async () => {
   setup('acp')
-  agentProviderService.setBindingTx(dbh.db, 'agent', { account: { methodId: 'oauth', accountId: 'first' } })
+  agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: { account: { methodId: 'oauth', accountId: 'first' } }
+  })
   const message = agentSessionMessageService.saveMessage({
     sessionId: 'session',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
@@ -975,9 +986,9 @@ it('reopens the original native thread when the provider login changes', async (
   const original = resolveLocalContext('session')!
   await service.refreshSessionCommands('session')
 
-  const updated = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    account: { methodId: 'oauth', accountId: 'second' }
-  })
+  const updated = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: { account: { methodId: 'oauth', accountId: 'second' } }
+  }).runtime
   expect(updated.providerId).toBe(original.providerId)
   await service.refreshSessionCommands('session')
 
@@ -1072,10 +1083,10 @@ it.each([
 it('keeps an unchanged ACP warmup and rejects changed model or credentials at first input', async () => {
   setup('acp', true)
   const account = { methodId: 'native', accountId: 'test-account' }
-  agentProviderService.setBindingTx(dbh.db, 'agent', { account })
+  agentProviderService.updateRuntimeTx(dbh.db, runtimeId, { settings: { account } })
   const opening = service.refreshSessionCommands('session')
   await vi.waitFor(() => expect(connections).toHaveLength(1))
-  const unchanged = agentProviderService.setBindingTx(dbh.db, 'agent', { enabled: true })
+  const unchanged = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, { settings: { enabled: true } }).runtime
   release!()
   await opening
   expect((await readAcpRequests()).filter(({ method }) => method === 'session/new')).toHaveLength(1)
@@ -1085,18 +1096,22 @@ it('keeps an unchanged ACP warmup and rejects changed model or credentials at fi
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
   })
 
-  const rotated = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    account,
-    encryptedEnv: 'different-sealed-credentials'
-  })
+  const rotated = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: {
+      account,
+      encryptedEnv: 'different-sealed-credentials'
+    }
+  }).runtime
   expect(rotated.providerId).toBe(unchanged.providerId)
   expect(connections[0].claimLocalContext?.(message.id)).toBe(false)
 
-  const edited = agentProviderService.setBindingTx(dbh.db, 'agent', {
-    account,
-    encryptedEnv: null,
-    nativeModel: 'new-model'
-  })
+  const edited = agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: {
+      account,
+      encryptedEnv: null,
+      nativeModel: 'new-model'
+    }
+  }).runtime
   expect(edited.providerId).toBe(unchanged.providerId)
   expect(connections[0].claimLocalContext?.(message.id)).toBe(false)
   expect(resolveLocalContext('session')).toBeUndefined()
@@ -1315,7 +1330,7 @@ it('keeps a prior Claude transcript claimed through post-/clear Codex /review un
 
 it('resolves, matches, and isolates per-session localModel overrides from Agent default changes', () => {
   setup('codex')
-  agentProviderService.setBindingTx(dbh.db, 'agent', { nativeModel: 'agent-default-model' })
+  agentProviderService.setAgentBindingTx(dbh.db, 'agent', { nativeModel: 'agent-default-model' })
   dbh.db
     .insert(userProviderTable)
     .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: 'a0' })
@@ -1391,7 +1406,7 @@ it('resolves, matches, and isolates per-session localModel overrides from Agent 
   expect(reserved?.nativeThreadId).toBe('native-1')
 
   // Changing the Agent default model must neither break localBindingMatches nor alter pinned sessions.
-  agentProviderService.setBindingTx(dbh.db, 'agent', { nativeModel: 'other-agent-default' })
+  agentProviderService.setAgentBindingTx(dbh.db, 'agent', { nativeModel: 'other-agent-default' })
   const updatedBinding = agentProviderService.getBinding('agent')
   expect(
     localBindingMatches(
@@ -1413,12 +1428,14 @@ it('resolves, matches, and isolates per-session localModel overrides from Agent 
 
 it('uses the Agent default for headless launches, reconcile checks, and context reservation even when local_model is saved', () => {
   setup('codex')
-  agentProviderService.setBindingTx(dbh.db, 'agent', {
-    presetId: 'codex',
-    enabled: true,
-    args: [],
-    env: {},
-    nativeModel: 'agent-default-model'
+  agentProviderService.updateRuntimeTx(dbh.db, runtimeId, {
+    settings: {
+      presetId: 'codex',
+      enabled: true,
+      args: [],
+      env: {},
+      nativeModel: 'agent-default-model'
+    }
   })
   dbh.db.transaction((tx) =>
     agentSessionService.createTx(

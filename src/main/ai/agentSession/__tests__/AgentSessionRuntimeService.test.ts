@@ -854,7 +854,14 @@ describe('AgentSessionRuntimeService', () => {
       close: vi.fn(),
       send: vi.fn(),
       events: [],
-      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localRuntime: {
+        runtimeId: 'preset:grok-build',
+        presetId: 'grok-build',
+        enabled: true,
+        args: [],
+        env: {},
+        providerId: 'provider-1'
+      },
       localSessionInfo: info,
       predictPrompt: () => new Promise<string>((resolve) => (finish = resolve))
     }
@@ -945,7 +952,14 @@ describe('AgentSessionRuntimeService', () => {
       send: vi.fn(),
       reconcile: vi.fn(async () => 'current' as const),
       events: (async function* () {})(),
-      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localRuntime: {
+        runtimeId: 'preset:grok-build',
+        presetId: 'grok-build',
+        enabled: true,
+        args: [],
+        env: {},
+        providerId: 'provider-1'
+      },
       localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true }
     }
     entry.connection = connection
@@ -10360,6 +10374,7 @@ describe('AgentSessionRuntimeService', () => {
 
     // 1. Real CursorConnection first-connect restore: canonicalized dynamic parameter id ('reasoning_effort') reaches CursorConnection.setThoughtLevel.
     const cursorConfig = {
+      runtimeId: 'preset:cursor',
       providerId: 'provider-cursor',
       presetId: 'cursor' as const,
       enabled: true,

@@ -123,18 +123,44 @@ describe('AgentProfilePane', () => {
     expect(screen.getByRole('button', { name: 'Choose avatar' })).toBeEnabled()
   })
 
-  it('uses a fixed icon for a local Agent with a previously saved avatar', () => {
+  it('shows the avatar picker with custom avatar for a customized local Agent and runtime icon fallback when untouched', () => {
     agent = {
       ...createAgent({ avatar: '🍉' }),
       type: 'local',
-      localRuntime: { providerId: 'codex-provider', presetId: 'codex', enabled: true, args: [], env: {} }
+      localRuntime: {
+        runtimeId: 'rt-codex',
+        providerId: 'codex-provider',
+        presetId: 'codex',
+        enabled: true,
+        args: [],
+        env: {}
+      }
     }
     serveAgentData()
-    renderInRightPane(<AgentProfilePane agentId={agent.id} />)
+    const view = renderInRightPane(<AgentProfilePane agentId={agent.id} />)
 
     expect(screen.getByRole('heading', { name: 'Code Reviewer' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Choose avatar' })).not.toBeInTheDocument()
-    expect(screen.queryByText('🍉')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Choose avatar' })).toBeEnabled()
+    expect(screen.getByText('🍉')).toBeVisible()
+
+    agent = {
+      ...createAgent({}),
+      type: 'local',
+      localRuntime: {
+        runtimeId: 'rt-codex',
+        providerId: 'codex-provider',
+        presetId: 'codex',
+        enabled: true,
+        args: [],
+        env: {}
+      }
+    }
+    serveAgentData()
+    view.rerender(<AgentProfilePane agentId={agent.id} />)
+
+    const pickerButton = screen.getByRole('button', { name: 'Choose avatar' })
+    expect(pickerButton).toBeEnabled()
+    expect(pickerButton.querySelector('[data-slot="cli-icon"]')).toBeInTheDocument()
   })
 
   it.each([

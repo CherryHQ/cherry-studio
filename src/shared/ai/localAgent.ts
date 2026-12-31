@@ -12,6 +12,7 @@ import {
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
+import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
 export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
 export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
@@ -36,42 +37,28 @@ export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntim
   )
 }
 
-export type LocalAgentIdentityLike = {
-  type?: AgentEntity['type']
-  configuration?: Pick<NonNullable<AgentEntity['configuration']>, 'local_profile'> | null
-  localRuntime?: unknown
-}
+const UNTOUCHED_DEFAULT_LOCAL_AVATAR = tagCherryIpAvatar(DEFAULT_CHERRY_IP_OUTFIT)
 
-/** True for user-created Agent profiles backed by a shared local runtime provider. */
-export function isCustomLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
-  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile === true
-}
-
-/** True for the built-in singleton entry representing a local CLI/runtime itself. */
-export function isBaseLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
-  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile !== true
-}
-
-/** Locate the base runtime Agent entry that owns a local runtime binding (by providerId, falling back to presetId). */
-export function resolveBaseLocalRuntimeAgent<
-  T extends LocalAgentIdentityLike & {
-    id: string
-    localRuntime?: { providerId?: string; presetId?: string } | null
-  }
->(agents: readonly T[], localRuntime: { providerId?: string; presetId?: string } | null | undefined): T | undefined {
-  if (!localRuntime) return undefined
-  if (localRuntime.providerId) {
-    const byProvider = agents.find(
-      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.providerId === localRuntime.providerId
-    )
-    if (byProvider) return byProvider
-  }
-  if (localRuntime.presetId) {
-    return agents.find(
-      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.presetId === localRuntime.presetId
-    )
-  }
-  return undefined
+/**
+ * True when a local agent has not configured a custom avatar image or emoji and should fall back
+ * to its runtime's icon (e.g. `LocalAgentIcon` or bundled preset WebP).
+ */
+export function usesLocalRuntimeDefaultAvatar(
+  agent:
+    | {
+        type?: AgentEntity['type']
+        avatarSrc?: string | null
+        avatarFileId?: string | null
+        configuration?: Pick<NonNullable<AgentEntity['configuration']>, 'avatar'> | null
+        localRuntime?: unknown
+      }
+    | null
+    | undefined
+): boolean {
+  if (!(agent?.type === 'local' || Boolean(agent?.localRuntime))) return false
+  if (agent?.avatarSrc || agent?.avatarFileId) return false
+  const stored = typeof agent?.configuration?.avatar === 'string' ? agent.configuration.avatar.trim() : ''
+  return !stored || stored === UNTOUCHED_DEFAULT_LOCAL_AVATAR
 }
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
@@ -170,6 +157,8 @@ export const LocalAgentRuntimeSchema = LocalAgentConfigurationSchema.extend({
   enabled: LocalAgentConfigurationSchema.shape.enabled.removeDefault(),
   args: LocalAgentConfigurationSchema.shape.args.removeDefault(),
   env: LocalAgentConfigurationSchema.shape.env.removeDefault(),
+  runtimeId: z.string(),
+  runtimeName: z.string().optional(),
   providerId: z.string(),
   providerCatalogFingerprint: z.string().optional(),
   account: LocalAgentAccountSchema.optional()

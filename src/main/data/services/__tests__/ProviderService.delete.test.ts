@@ -450,8 +450,17 @@ describe('ProviderService.delete — preset protection boundary', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local-del', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
-    agentProviderService.setBindingTx(dbh.db, 'agent-local-del', {
-      presetId: 'claude',
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Claude',
+      settings: {
+        presetId: 'claude',
+        enabled: true,
+        sourceModelViaGateway: true,
+        sourceModelId: workGpt4
+      }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, 'agent-local-del', {
+      runtimeId: runtime.id,
       enabled: true,
       sourceModelViaGateway: true,
       sourceModelId: workGpt4

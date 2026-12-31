@@ -2282,13 +2282,14 @@ describe('edit dialogs', () => {
     expect(toolCount().total).toBeLessThan(withKnowledge.total)
   })
 
-  it('hides session-MCP sub-pages for OpenClaw local profiles and hides env vars for Cursor local profiles', () => {
+  it('hides session-MCP sub-pages for OpenClaw local agents and exposes unified controls for Antigravity/Cursor/Codex', () => {
     const openClawAgent = {
       ...AGENT,
       type: 'local' as const,
       model: null,
-      configuration: { local_profile: true },
+      configuration: {},
       localRuntime: {
+        runtimeId: 'rt-openclaw',
         providerId: 'prov-openclaw',
         presetId: 'openclaw' as const,
         enabled: true,
@@ -2307,6 +2308,7 @@ describe('edit dialogs', () => {
     const cursorAgent = {
       ...openClawAgent,
       localRuntime: {
+        runtimeId: 'rt-cursor',
         providerId: 'prov-cursor',
         presetId: 'cursor' as const,
         enabled: true,
@@ -2342,6 +2344,7 @@ describe('edit dialogs', () => {
       const disabledCodex = {
         ...openClawAgent,
         localRuntime: {
+          runtimeId: 'rt-codex',
           providerId: 'prov-codex',
           presetId: 'codex' as const,
           enabled: true,
@@ -2355,10 +2358,11 @@ describe('edit dialogs', () => {
         screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
       ).toBeInTheDocument()
 
-      // Custom ACP profiles (no presetId, default disabled browser policy) still show the recovery selector.
+      // Custom ACP agents (no presetId, default disabled browser policy) still show the recovery selector.
       const customAcpDefault = {
         ...openClawAgent,
         localRuntime: {
+          runtimeId: 'rt-custom-acp',
           providerId: 'prov-custom-acp',
           enabled: true,
           executableOverride: '/usr/local/bin/my-acp',
@@ -2394,8 +2398,9 @@ describe('edit dialogs', () => {
       ...AGENT,
       type: 'local' as const,
       model: null,
-      configuration: { local_profile: true },
+      configuration: {},
       localRuntime: {
+        runtimeId: 'rt-codex',
         providerId: 'prov-codex',
         presetId: 'codex' as const,
         enabled: true,
@@ -2407,7 +2412,7 @@ describe('edit dialogs', () => {
       <AgentEditDialog open resource={localAgent} onOpenChange={onOpenChange} onCloseImmediate={onCloseImmediate} />
     )
     fireEvent.click(screen.getByRole('button', { name: 'Runtime settings' }))
-    await waitFor(() => expect(openRouteMock).toHaveBeenCalledWith('/settings/local-agents', { id: localAgent.id }))
+    await waitFor(() => expect(openRouteMock).toHaveBeenCalledWith('/settings/local-agents', { id: 'codex' }))
     expect(order).toEqual(['close', 'openRoute'])
     expect(onOpenChange).not.toHaveBeenCalled()
   })

@@ -60,9 +60,8 @@ import {
 import { BUILTIN_AGENT_ROLE, isSealedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import {
   getLocalAgentPreset,
-  isBaseLocalAgent,
-  isCustomLocalAgent,
   resolveLocalAgentBrowserControl,
+  usesLocalRuntimeDefaultAvatar,
   type LocalAgentBrowserControlMode
 } from '@shared/ai/localAgent'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
@@ -623,28 +622,34 @@ function AgentEditDialogContent({
             form={form}
             avatar={
               open ? (
-                isBaseLocalAgent(resource) && !avatarSrc ? (
-                  <LocalAgentIcon presetId={resource.localRuntime?.presetId} size={64} variant="card" />
-                ) : (
-                  <AgentAvatarPicker
-                    agentId={resource.id}
-                    emoji={getAgentAvatarFromConfiguration(
-                      { ...resource.configuration, avatar: values.avatar },
-                      undefined,
-                      resource.id
-                    )}
-                    avatarSrc={avatarSrc}
-                    onChanged={(next) => {
-                      setAvatarSrc(next.avatarSrc)
-                      form.setValue('avatar', next.emoji)
-                      replaceFormBaseline({ ...formBaselineRef.current, avatar: next.emoji })
-                    }}
-                    ariaLabel={t('library.config.dialogs.create.avatar_aria')}
-                    portalContainer={dialogContentElement}
-                    size="lg"
-                    eyeTrackMouse
-                  />
-                )
+                <AgentAvatarPicker
+                  agentId={resource.id}
+                  emoji={getAgentAvatarFromConfiguration(
+                    { ...resource.configuration, avatar: values.avatar },
+                    undefined,
+                    resource.id
+                  )}
+                  avatarSrc={avatarSrc}
+                  fallbackIcon={
+                    usesLocalRuntimeDefaultAvatar({
+                      type: resource.type,
+                      avatarSrc,
+                      configuration: { ...resource.configuration, avatar: values.avatar },
+                      localRuntime: resource.localRuntime
+                    }) ? (
+                      <LocalAgentIcon presetId={resource.localRuntime?.presetId} size={64} variant="card" />
+                    ) : undefined
+                  }
+                  onChanged={(next) => {
+                    setAvatarSrc(next.avatarSrc)
+                    form.setValue('avatar', next.emoji)
+                    replaceFormBaseline({ ...formBaselineRef.current, avatar: next.emoji })
+                  }}
+                  ariaLabel={t('library.config.dialogs.create.avatar_aria')}
+                  portalContainer={dialogContentElement}
+                  size="lg"
+                  eyeTrackMouse
+                />
               ) : null
             }
             namePlaceholder={t('library.config.agent.field.name.placeholder')}
@@ -665,7 +670,11 @@ function AgentEditDialogContent({
                     size="sm"
                     onClick={() => {
                       void handleOpenChange(false, false, true).then((closed) => {
-                        if (closed) openRoute('/settings/local-agents', { id: resource.id })
+                        if (closed) {
+                          openRoute('/settings/local-agents', {
+                            id: resource.localRuntime?.presetId ?? resource.localRuntime?.runtimeId ?? resource.id
+                          })
+                        }
                       })
                     }}>
                     {t('library.config.dialogs.edit.runtime_settings')}
@@ -743,11 +752,7 @@ function AgentEditDialogContent({
           disabledTools={values.disabledTools}
           onDisabledToolsChange={(next) => form.setValue('disabledTools', next, { shouldDirty: true })}
           hasKnowledgeScope={values.knowledgeBaseIds.length > 0}
-          localRuntime={
-            resource.localRuntime
-              ? { ...resource.localRuntime, isCustomProfile: isCustomLocalAgent(resource) }
-              : undefined
-          }
+          localRuntime={resource.localRuntime}
         />
       ) : null}
       {page === 'skills' ? (
@@ -859,7 +864,7 @@ function AgentSettingsCards({
     agent.type,
     knowledgeBaseIds.length > 0,
     disabledTools,
-    agent.localRuntime ? { ...agent.localRuntime, isCustomProfile: isCustomLocalAgent(agent) } : undefined
+    agent.localRuntime
   )
   const visibleSkills = filterWizardSkillsForAgent(skills, agent.type, disabledTools, agent.localRuntime)
   const availableSkills = visibleSkills.filter((skill) => skill.isGlobalEnabled)
@@ -953,12 +958,11 @@ function AgentSettingsCards({
           </>
         ) : null}
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
-        {agent.type === 'local' && agent.localRuntime && isCustomLocalAgent(agent) ? (
+        {agent.type === 'local' && agent.localRuntime ? (
           <LocalAgentModelRow agent={agent} portalContainer={portalContainer} />
         ) : null}
         {agent.type === 'local' &&
         agent.localRuntime &&
-        isCustomLocalAgent(agent) &&
         resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp ? (
           <SettingsRow label={t('local_agents.browser_control')} hint={t('local_agents.browser_control_hint')}>
             <Select
@@ -1040,7 +1044,7 @@ function LocalAgentModelRow({ agent, portalContainer }: { agent: AgentDetail; po
   const localRuntime = agent.localRuntime!
   const { catalog } = useLocalAgentModelCatalog(localRuntime.presetId ?? agent.id, localRuntime, true, agent)
   const modelSelection = useLocalAgentModelSelection(localRuntime, catalog?.models ?? [], undefined, {
-    bindingScoped: isCustomLocalAgent(agent),
+    bindingScoped: true,
     profileEnv: agent.configuration?.env_vars
   })
   const label = t('library.config.agent.field.model.label')

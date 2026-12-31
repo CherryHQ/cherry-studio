@@ -2,12 +2,14 @@ import type { LocalLaunchTarget } from '@main/ai/agentSession/localContext'
 import { getLocalAgentModelSelection, type LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 export function localLaunch(
-  config: LocalAgentConfiguration,
+  config: LocalAgentConfiguration & { runtimeId?: string; runtimeName?: string },
   providerId = 'test-provider',
-  options?: { sessionModelOverride?: boolean }
+  options?: { sessionModelOverride?: boolean; runtimeId?: string }
 ) {
+  const runtimeId =
+    options?.runtimeId ?? config.runtimeId ?? (config.presetId ? `preset:${config.presetId}` : 'test-runtime')
   return {
-    config: { ...config, providerId },
+    config: { ...config, runtimeId, providerId },
     target: {
       kind: 'new',
       providerId,

@@ -14,7 +14,6 @@ import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveAgentNotificationContext } from '@main/ai/runtime/agentMcpServers'
 import { isLocalHeadlessBuiltinToolExposed, type LocalLeasedMcpTarget } from '@main/ai/toolApproval/mcpApproval'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { isCustomLocalAgent } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -63,10 +62,9 @@ function normalizeIds(ids: readonly string[]): string[] {
 }
 
 /**
- * Compute which built-in domains and tools should mount for a local agent under D1:
- * - Base Local Singleton: ONLY `knowledge` when bound or selected in composer (0 default domains).
- * - Custom Local Profile: `workspace` (from `builtinMcpContext`), `schedules`, `gen-ui` (non-headless),
- *   plus `knowledge` when bound or selected.
+ * Compute which built-in domains and tools should mount for a local agent:
+ * all local agents expose the unified Cherry built-in domains (`workspace`, `schedules`,
+ * non-headless `gen-ui`, plus `knowledge` when bound or selected), filtered by `disabledTools`.
  */
 export function resolveLocalBuiltinDomainScope(
   agent: AgentEntity,
@@ -77,13 +75,15 @@ export function resolveLocalBuiltinDomainScope(
 ): Map<string, Set<string>> {
   const effectiveKnowledgeIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
   const builtin = builtinMcpContext(agent, effectiveKnowledgeIds, notificationContext)
-  const isCustom = isCustomLocalAgent(agent)
   const selected = new Map<string, Set<string>>()
   const sourceToolsByServer = options?.structural ? builtin.serverScopeByServer : builtin.toolsByServer
 
-  const candidateServers = isCustom
-    ? [CHERRY_MCP_SERVER.WORKSPACE, CHERRY_MCP_SERVER.SCHEDULES, CHERRY_MCP_SERVER.GEN_UI, CHERRY_MCP_SERVER.KNOWLEDGE]
-    : [CHERRY_MCP_SERVER.KNOWLEDGE]
+  const candidateServers = [
+    CHERRY_MCP_SERVER.WORKSPACE,
+    CHERRY_MCP_SERVER.SCHEDULES,
+    CHERRY_MCP_SERVER.GEN_UI,
+    CHERRY_MCP_SERVER.KNOWLEDGE
+  ]
 
   for (const serverId of candidateServers) {
     if (serverId === CHERRY_MCP_SERVER.KNOWLEDGE) {

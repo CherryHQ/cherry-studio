@@ -1,0 +1,190 @@
+import { resolve } from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { describe, expect, it } from 'vitest'
+
+import { applyMigrations } from '@data/db/applyMigrations'
+
+describe('0074_first_class_local_runtime migration', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0074_first_class_local_runtime' })
+
+  it('migrates preset bases, archived bases, custom ACP bases, custom local profiles, and session contexts cleanly', () => {
+    dbh.sqlite.exec(`
+      INSERT INTO agent_provider (id, preset_id, executable, args, env, encrypted_env, account, created_at, updated_at)
+      VALUES
+        ('prov-agy', 'antigravity-acp', NULL, NULL, '{"FOO":"bar"}', 'enc-agy', '{"methodId":"oauth-personal"}', 100, 101),
+        ('prov-agy-old', 'antigravity-acp', NULL, '["--old"]', NULL, 'enc-old', NULL, 50, 51),
+        ('prov-claude', 'claude', NULL, NULL, NULL, NULL, NULL, 200, 201),
+        ('prov-custom-active', NULL, '/usr/local/bin/my-acp', '["--serve"]', NULL, 'enc-custom', NULL, 300, 301),
+        ('prov-custom-archived', NULL, '/usr/local/bin/old-acp', NULL, NULL, NULL, NULL, 400, 401),
+        ('prov-purged-preset', 'codex', NULL, NULL, NULL, NULL, NULL, 500, 501);
+
+      INSERT INTO agent (id, type, name, description, instructions, disabled_tools, configuration, order_key, created_at, updated_at, deleted_at)
+      VALUES
+        ('agent-agy-base', 'local', 'Google Antigravity', '', '', '[]', '{}', 'a0', 100, 101, NULL),
+        ('agent-agy-custom', 'local', 'Agy Coder', 'Coding', 'Be concise', '[]', '{"local_profile":true,"avatar":"🚀"}', 'a1', 102, 103, NULL),
+        ('agent-claude-archived', 'local', 'Claude Code', '', '', '[]', '{}', 'a2', 200, 201, 250),
+        ('agent-custom-base', 'local', 'My ACP', '', '', '[]', '{}', 'a3', 300, 301, NULL),
+        ('agent-custom-profile', 'local', 'My ACP Helper', '', '', '[]', '{"local_profile":true}', 'a4', 302, 303, NULL),
+        ('agent-custom-archived-base', 'local', 'Old ACP', '', '', '[]', '{}', 'a5', 400, 401, 450),
+        ('agent-codex-orphan-profile', 'local', 'Codex Custom', '', '', '[]', '{"local_profile":true}', 'a6', 502, 503, NULL);
+
+      INSERT INTO agent_provider_binding (agent_id, provider_id, enabled, browser_control, model)
+      VALUES
+        ('agent-agy-base', 'prov-agy', 1, 'inherit', '{"kind":"native","modelId":"gemini-3-pro"}'),
+        ('agent-agy-custom', 'prov-agy', 1, 'readonly', '{"kind":"native-default"}'),
+        ('agent-claude-archived', 'prov-claude', 1, 'inherit', '{"kind":"native-default"}'),
+        ('agent-custom-base', 'prov-custom-active', 1, 'disabled', '{"kind":"native-default"}'),
+        ('agent-custom-profile', 'prov-custom-active', 1, 'readonly', '{"kind":"native-default"}'),
+        ('agent-custom-archived-base', 'prov-custom-archived', 1, 'disabled', '{"kind":"native-default"}'),
+        ('agent-codex-orphan-profile', 'prov-purged-preset', 1, 'inherit', '{"kind":"native-default"}');
+
+      INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at)
+      VALUES ('ws-1', 'WS', 'system', '/tmp/ws-1', 'a0', 100, 100);
+
+      INSERT INTO agent_session (id, agent_id, workspace_id, name, order_key, last_activity_at, created_at, updated_at)
+      VALUES ('sess-1', 'agent-agy-base', 'ws-1', 'Chat', 'a0', 100, 100, 100);
+
+      INSERT INTO agent_session_context (id, session_id, runtime_kind, local_provider_id, native_thread_id, status, created_at, updated_at)
+      VALUES ('ctx-1', 'sess-1', 'local', 'prov-agy-old', 'native-1', 'active', 100, 100);
+    `)
+
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
+
+    const runtimes = dbh.sqlite
+      .prepare(
+        'SELECT id, name, preset_id, current_provider_id, enabled, default_browser_control, default_model, deleted_at FROM local_runtime ORDER BY created_at'
+      )
+      .all()
+    expect(runtimes).toEqual([
+      {
+        id: 'prov-agy',
+        name: 'Google Antigravity',
+        preset_id: 'antigravity-acp',
+        current_provider_id: 'prov-agy',
+        enabled: 1,
+        default_browser_control: 'inherit',
+        default_model: '{"kind":"native","modelId":"gemini-3-pro"}',
+        deleted_at: null
+      },
+      {
+        id: 'prov-claude',
+        name: 'Claude Code',
+        preset_id: 'claude',
+        current_provider_id: 'prov-claude',
+        enabled: 0,
+        default_browser_control: 'inherit',
+        default_model: '{"kind":"native-default"}',
+        deleted_at: null
+      },
+      {
+        id: 'agent-custom-base',
+        name: 'My ACP',
+        preset_id: null,
+        current_provider_id: 'prov-custom-active',
+        enabled: 1,
+        default_browser_control: 'disabled',
+        default_model: '{"kind":"native-default"}',
+        deleted_at: null
+      },
+      {
+        id: 'agent-custom-archived-base',
+        name: 'Old ACP',
+        preset_id: null,
+        current_provider_id: 'prov-custom-archived',
+        enabled: 0,
+        default_browser_control: 'disabled',
+        default_model: '{"kind":"native-default"}',
+        deleted_at: 450
+      },
+      {
+        id: 'prov-purged-preset',
+        name: 'codex',
+        preset_id: 'codex',
+        current_provider_id: 'prov-purged-preset',
+        enabled: 0,
+        default_browser_control: 'inherit',
+        default_model: '{"kind":"native-default"}',
+        deleted_at: null
+      }
+    ])
+
+    // Both former Base and former Custom Profile share the same local_runtime.id.
+    const bindings = dbh.sqlite
+      .prepare(
+        'SELECT agent_id, runtime_id, enabled, browser_control, model FROM agent_provider_binding ORDER BY agent_id'
+      )
+      .all()
+    expect(bindings).toEqual([
+      {
+        agent_id: 'agent-agy-base',
+        runtime_id: 'prov-agy',
+        enabled: 1,
+        browser_control: 'inherit',
+        model: '{"kind":"native","modelId":"gemini-3-pro"}'
+      },
+      {
+        agent_id: 'agent-agy-custom',
+        runtime_id: 'prov-agy',
+        enabled: 1,
+        browser_control: 'readonly',
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-claude-archived',
+        runtime_id: 'prov-claude',
+        enabled: 1,
+        browser_control: 'inherit',
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-codex-orphan-profile',
+        runtime_id: 'prov-purged-preset',
+        enabled: 1,
+        browser_control: 'inherit',
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-custom-archived-base',
+        runtime_id: 'agent-custom-archived-base',
+        enabled: 1,
+        browser_control: 'disabled',
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-custom-base',
+        runtime_id: 'agent-custom-base',
+        enabled: 1,
+        browser_control: 'disabled',
+        model: '{"kind":"native-default"}'
+      },
+      {
+        agent_id: 'agent-custom-profile',
+        runtime_id: 'agent-custom-base',
+        enabled: 1,
+        browser_control: 'readonly',
+        model: '{"kind":"native-default"}'
+      }
+    ])
+
+    // configuration.local_profile is completely removed while preserving custom avatar and other keys.
+    const configs = dbh.sqlite.prepare('SELECT id, configuration FROM agent ORDER BY id').all() as Array<{
+      id: string
+      configuration: string
+    }>
+    for (const row of configs) {
+      expect(JSON.parse(row.configuration)).not.toHaveProperty('local_profile')
+    }
+    expect(JSON.parse(configs.find((c) => c.id === 'agent-agy-custom')!.configuration)).toEqual({ avatar: '🚀' })
+
+    // Historical provider snapshot and encrypted credentials remain untouched.
+    expect(dbh.sqlite.prepare('SELECT local_provider_id FROM agent_session_context WHERE id = ?').get('ctx-1')).toEqual(
+      { local_provider_id: 'prov-agy-old' }
+    )
+    expect(
+      dbh.sqlite.prepare('SELECT encrypted_env, account FROM agent_provider WHERE id = ?').get('prov-agy')
+    ).toEqual({ encrypted_env: 'enc-agy', account: '{"methodId":"oauth-personal"}' })
+  })
+})

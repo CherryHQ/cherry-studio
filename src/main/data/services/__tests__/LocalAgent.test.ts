@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -29,7 +29,7 @@ import { CreateAgentCommandSchema } from '@shared/ipc/schemas/ai'
 
 const config: LocalAgentConfiguration = { presetId: 'codex', enabled: true, args: [], env: {} }
 
-describe('local agents on migrated SQLite', () => {
+describe('local runtimes and agents on migrated SQLite', () => {
   const database = setupTestDatabase()
   let directory: string
   beforeEach(async () => {
@@ -41,25 +41,58 @@ describe('local agents on migrated SQLite', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  const request = () => ({
-    type: 'local' as const,
-    name: 'Codex',
-    model: null,
-    localRuntime: { ...config }
-  })
+  function seedRuntime(
+    overrides: Partial<LocalAgentConfiguration> & { account?: { methodId: string; accountId?: string } } = {},
+    name = 'Codex'
+  ) {
+    return agentService.createLocalRuntime({
+      name,
+      settings: { ...config, ...overrides }
+    })
+  }
 
-  it('creates one preset identity under concurrent enables and retains it across disable/re-enable', async () => {
-    const [a, b] = await Promise.all([createAgent(request()), createAgent(request())])
-    expect(a.id).toBe(b.id)
-    expect(database.db.select().from(agentTable).all()).toHaveLength(1)
-    const session = agentSessionService.create({ name: 'Test session', agentId: a.id, workspace: { type: 'system' } })
+  async function seedLocalAgent(
+    overrides: Partial<LocalAgentConfiguration> & { account?: { methodId: string; accountId?: string } } = {},
+    name = 'Codex'
+  ) {
+    const runtime = seedRuntime(overrides, name)
+    const agent = await createAgent({
+      type: 'local',
+      name,
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
+    })
+    return { runtime, agent }
+  }
+
+  it('keeps one preset runtime identity across disable/re-enable without archiving agents or history', async () => {
+    const runtime1 = seedRuntime()
+    const runtime2 = seedRuntime()
+    expect(runtime1.id).toBe(runtime2.id)
+    expect(database.db.select().from(localRuntimeTable).all()).toHaveLength(1)
+
+    const agent = await createAgent({
+      type: 'local',
+      name: 'Codex',
+      model: null,
+      localRuntime: { runtimeId: runtime1.id, enabled: true }
+    })
+    const session = agentSessionService.create({
+      name: 'Test session',
+      agentId: agent.id,
+      workspace: { type: 'system' }
+    })
     const user = agentSessionMessageService.saveMessage({
       sessionId: session.id,
       message: { role: 'user', data: { parts: [{ type: 'text', text: 'retained history' }] } }
     })
-    agentService.updateAgent(a.id, { localRuntime: { enabled: false } })
+
+    // Disabling the runtime disables bound agents without soft-deleting the agent row.
+    agentService.updateLocalRuntime(runtime1.id, { settings: { enabled: false } })
+    expect(agentService.getAgent(agent.id)?.deletedAt).toBeUndefined()
+    expect(agentService.getAgent(agent.id)?.localRuntime?.enabled).toBe(false)
     expect(() =>
-      agentSessionService.create({ name: 'Test session', agentId: a.id, workspace: { type: 'system' } })
+      agentSessionService.create({ name: 'Test session', agentId: agent.id, workspace: { type: 'system' } })
     ).toThrow('disabled')
     await expect(
       new AgentChatContextProvider().validateDispatch({
@@ -68,17 +101,19 @@ describe('local agents on migrated SQLite', () => {
         userMessageParts: [{ type: 'text', text: 'blocked' }]
       })
     ).rejects.toThrow('disabled')
-    const enabled = await createAgent(request())
-    expect(enabled.id).toBe(a.id)
-    expect(enabled.orderKey).toBe(a.orderKey)
+
+    // Re-enabling the runtime restores the existing agent immediately.
+    agentService.updateLocalRuntime(runtime1.id, { settings: { enabled: true } })
+    expect(agentService.getAgent(agent.id)?.localRuntime?.enabled).toBe(true)
+    expect(database.db.select().from(agentTable).all()).toHaveLength(1)
     expect(agentSessionMessageService.getSessionMessage(session.id, user.id).data.parts).toEqual([
       { type: 'text', text: 'retained history' }
     ])
     expect(database.db.select().from(userModelTable).all()).toHaveLength(0)
   })
 
-  it('persists a native model choice and clears it when following the CLI again', async () => {
-    const agent = await createAgent(request())
+  it('persists a per-agent native model choice and clears it when following the CLI again', async () => {
+    const { agent } = await seedLocalAgent()
     const session = agentSessionService.create({
       name: 'Model selection',
       agentId: agent.id,
@@ -93,15 +128,14 @@ describe('local agents on migrated SQLite', () => {
   })
 
   it('changes the catalog fingerprint for credential and account changes in the same millisecond', async () => {
-    const agent = await createAgent(request())
+    const { runtime, agent } = await seedLocalAgent()
     const now = Date.now()
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     try {
       const save = (encryptedEnv: string | null, accountId = 'account-one') =>
-        agentProviderService.setBindingTx(database.db, agent.id, {
-          encryptedEnv,
-          account: { methodId: 'native', accountId }
-        })
+        agentService.updateLocalRuntime(runtime.id, {
+          settings: { encryptedEnv, account: { methodId: 'native', accountId } }
+        }).runtime
       const first = save('sealed-first')
       expect(save('sealed-first').providerCatalogFingerprint).toBe(first.providerCatalogFingerprint)
       const rotated = save('sealed-second')
@@ -112,7 +146,9 @@ describe('local agents on migrated SQLite', () => {
       expect(new Set(projections.map((projection) => projection.providerCatalogFingerprint)).size).toBe(
         projections.length
       )
-      expect(agentProviderService.getProjection(agent.id)).toEqual(cleared)
+      expect(agentProviderService.getProjection(agent.id)?.providerCatalogFingerprint).toBe(
+        cleared.providerCatalogFingerprint
+      )
 
       const [provider] = database.db.select().from(agentProviderTable).all()
       expect(provider.updatedAt).toBe(now)
@@ -121,44 +157,54 @@ describe('local agents on migrated SQLite', () => {
     }
   })
 
-  it('merges editor fields with the latest model and enable state inside the write transaction', async () => {
-    const agent = await createAgent(request())
-    agentService.updateAgent(agent.id, {
-      localRuntime: { nativeModel: 'new-model', enabled: false }
+  it('merges runtime editor fields with the latest model and enable state inside the write transaction', async () => {
+    const { runtime, agent } = await seedLocalAgent()
+    agentService.updateLocalRuntime(runtime.id, {
+      settings: { nativeModel: 'new-model', enabled: false }
     })
-    const updated = agentService.updateAgent(agent.id, {
-      localRuntime: { args: ['app-server', '--test'], env: { TEST: 'value' }, executableOverride: undefined }
+    const { runtime: updated } = agentService.updateLocalRuntime(runtime.id, {
+      settings: { args: ['app-server', '--test'], env: { TEST: 'value' }, executableOverride: undefined }
     })
-    expect(updated?.localRuntime).toMatchObject({
+    expect(updated).toMatchObject({
       ...config,
       enabled: false,
       nativeModel: 'new-model',
       args: ['app-server', '--test'],
       env: { TEST: 'value' }
     })
-    expect(agentService.getAgent(agent.id)?.localRuntime).toEqual(updated?.localRuntime)
+    expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject({
+      ...config,
+      enabled: false,
+      nativeModel: 'new-model',
+      args: ['app-server', '--test'],
+      env: { TEST: 'value' }
+    })
   })
 
-  it('shares a provider across Agents with independent defaults and retains backend ownership after a switch', async () => {
-    const original = await createAgent({
-      ...request(),
-      localRuntime: { ...config, args: ['--custom-profile'], env: { PROFILE: 'shared' } }
+  it('shares one local_runtime across equal Agents with independent overrides and rotates provider snapshots without breaking runtimeId', async () => {
+    const runtime = seedRuntime({ args: ['--custom-profile'], env: { PROFILE: 'shared' } })
+    const originalProviderId = runtime.providerId
+    const first = await createAgent({
+      type: 'local',
+      name: 'Codex One',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true, nativeModel: 'first' }
     })
-    const originalProviderId = original.localRuntime!.providerId
     const second = await createAgent(
       CreateAgentCommandSchema.parse({
-        name: 'Shared Codex',
+        name: 'Codex Two',
         type: 'local',
         model: null,
-        localRuntime: { providerId: originalProviderId, enabled: true, nativeModel: 'second' }
+        localRuntime: { runtimeId: runtime.id, enabled: true, nativeModel: 'second' }
       })
     )
-    agentService.updateAgent(original.id, { localRuntime: { nativeModel: 'first' } })
-    expect(agentProviderService.getBinding(original.id)).toMatchObject({
+    expect(agentProviderService.getBinding(first.id)).toMatchObject({
+      runtimeId: runtime.id,
       providerId: originalProviderId,
       nativeModel: 'first'
     })
     expect(agentProviderService.getBinding(second.id)).toMatchObject({
+      runtimeId: runtime.id,
       providerId: originalProviderId,
       nativeModel: 'second',
       args: ['--custom-profile'],
@@ -175,7 +221,7 @@ describe('local agents on migrated SQLite', () => {
 
     const session = agentSessionService.create({
       name: 'Provider Switch',
-      agentId: original.id,
+      agentId: first.id,
       workspace: { type: 'system' }
     })
     const existingContext = agentSessionContextService.reserveBranchTx(database.db, {
@@ -185,23 +231,29 @@ describe('local agents on migrated SQLite', () => {
       nativeThreadId: 'thread-1',
       status: 'active'
     })
-    agentService.updateAgent(original.id, { localRuntime: { executableOverride: '/another/codex' } })
-    expect(agentProviderService.getBinding(original.id)?.providerId).not.toBe(originalProviderId)
+
+    // Updating launch settings on the runtime rotates current_provider_id while keeping runtime.id stable.
+    const { runtime: rotated } = agentService.updateLocalRuntime(runtime.id, {
+      settings: { executableOverride: '/another/codex' }
+    })
+    expect(rotated.id).toBe(runtime.id)
+    expect(rotated.providerId).not.toBe(originalProviderId)
+    expect(agentProviderService.getBinding(first.id)?.providerId).toBe(rotated.providerId)
+    expect(agentProviderService.getBinding(second.id)?.providerId).toBe(rotated.providerId)
     expect(database.db.select().from(agentSessionContextTable).get()).toMatchObject({
       id: existingContext.id,
       localProviderId: originalProviderId,
       status: 'active'
     })
     expect(agentProviderService.getProviderConfiguration(originalProviderId)?.executableOverride).toBeUndefined()
-    expect(agentProviderService.getBinding(second.id)?.providerId).toBe(originalProviderId)
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('drops a replaced connection and its protected environment once nothing references it', async () => {
-    const agent = await createAgent({ ...request(), localRuntime: { ...config, env: { PROFILE: 'a' } } })
-    const first = agent.localRuntime!.providerId
-    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'b' } } })
-    const second = agentProviderService.getBinding(agent.id)!.providerId
+  it('drops a replaced provider snapshot once nothing references it', async () => {
+    const { runtime, agent } = await seedLocalAgent({ env: { PROFILE: 'a' } })
+    const first = runtime.providerId
+    const second = agentService.updateLocalRuntime(runtime.id, { settings: { env: { PROFILE: 'b' } } }).runtime
+      .providerId
     expect(second).not.toBe(first)
     expect(agentProviderService.getProviderConfiguration(first)).toBeUndefined()
 
@@ -213,23 +265,24 @@ describe('local agents on migrated SQLite', () => {
       nativeThreadId: 'thread-1',
       status: 'active'
     })
-    agentService.updateAgent(agent.id, { localRuntime: { env: { PROFILE: 'c' } } })
-    const third = agentProviderService.getBinding(agent.id)!.providerId
+    const third = agentService.updateLocalRuntime(runtime.id, { settings: { env: { PROFILE: 'c' } } }).runtime
+      .providerId
     expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
+    expect(agentProviderService.getProviderConfiguration(third)?.env).toEqual({ PROFILE: 'c' })
 
+    // Deleting the agent keeps the preset runtime and its active provider snapshot intact.
     agentService.deleteAgent(agent.id)
     agentService.deleteAgent(agent.id, { permanent: true })
-    expect(agentProviderService.getProviderConfiguration(third)).toBeUndefined()
+    expect(agentProviderService.getRuntime(runtime.id)).toBeDefined()
+    expect(agentProviderService.getProviderConfiguration(third)?.env).toEqual({ PROFILE: 'c' })
     expect(agentProviderService.getProviderConfiguration(second)?.env).toEqual({ PROFILE: 'b' })
     expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
   it('inherits bundled launch defaults when a preset override is reset', async () => {
-    const agent = await createAgent({
-      type: 'local',
+    const runtime = agentService.createLocalRuntime({
       name: 'Auggie',
-      model: null,
-      localRuntime: {
+      settings: {
         presetId: 'auggie',
         enabled: true,
         args: ['--other'],
@@ -237,43 +290,41 @@ describe('local agents on migrated SQLite', () => {
       }
     })
 
-    const restored = agentService.updateAgent(agent.id, {
-      localRuntime: { args: ['--acp'], env: { AUGMENT_DISABLE_AUTO_UPDATE: '1' } }
-    })!
-    expect(restored.localRuntime).toMatchObject({ presetId: 'auggie', args: [], env: {} })
+    const { runtime: restored } = agentService.updateLocalRuntime(runtime.id, {
+      settings: { args: ['--acp'], env: { AUGMENT_DISABLE_AUTO_UPDATE: '1' } }
+    })
+    expect(restored).toMatchObject({ presetId: 'auggie', args: [], env: {} })
     expect(
       database.db
         .select()
         .from(agentProviderTable)
         .all()
-        .find((row) => row.id === restored.localRuntime?.providerId)
+        .find((row) => row.id === restored.providerId)
     ).toMatchObject({ presetId: 'auggie', executable: null, args: null, env: null })
   })
 
   it('keeps the provider when replacing the confirmed login', async () => {
     const browserAccount = { methodId: 'cursor_login', accountId: 'account-a' }
-    const agent = await createAgent({
-      type: 'local',
+    const runtime = agentService.createLocalRuntime({
       name: 'Cursor',
-      model: null,
-      localRuntime: { presetId: 'cursor', enabled: true, account: browserAccount }
+      settings: { presetId: 'cursor', enabled: true, account: browserAccount }
     })
-    const browserProvider = agent.localRuntime!.providerId
-    const refreshed = agentService.updateAgent(agent.id, {}, { localAccount: browserAccount })
-    expect(refreshed?.localRuntime?.providerId).toBe(browserProvider)
+    const browserProvider = runtime.providerId
+    const refreshed = agentService.updateLocalRuntime(runtime.id, { settings: { account: browserAccount } }).runtime
+    expect(refreshed.providerId).toBe(browserProvider)
 
     const apiKeyAccount = { methodId: 'cursor_api_key', accountId: 'account-b' }
-    const changed = agentService.updateAgent(agent.id, {}, { localAccount: apiKeyAccount })
-    expect(changed?.localRuntime?.account).toEqual(apiKeyAccount)
-    expect(changed?.localRuntime?.providerId).toBe(browserProvider)
+    const changed = agentService.updateLocalRuntime(runtime.id, { settings: { account: apiKeyAccount } }).runtime
+    expect(changed.account).toEqual(apiKeyAccount)
+    expect(changed.providerId).toBe(browserProvider)
     expect(agentProviderService.getProviderConfiguration(browserProvider)?.account).toEqual(apiKeyAccount)
 
-    const edited = agentService.updateAgent(agent.id, { localRuntime: { env: { DEBUG: '1' } } })
-    expect(edited?.localRuntime?.account).toEqual({ methodId: 'cursor_api_key' })
+    const edited = agentService.updateLocalRuntime(runtime.id, { settings: { env: { DEBUG: '1' } } }).runtime
+    expect(edited.account).toEqual({ methodId: 'cursor_api_key' })
   })
 
   it('routes and persists a native-model reply without a provider/model foreign key', async () => {
-    const agent = await createAgent(request())
+    const { agent } = await seedLocalAgent()
     const session = agentSessionService.create({
       name: 'Test session',
       agentId: agent.id,
@@ -349,7 +400,7 @@ describe('local agents on migrated SQLite', () => {
   })
 
   it('rejects silent native restoration when a resume token is passed without an active local context and no handoff', async () => {
-    const agent = await createAgent(request())
+    const { agent } = await seedLocalAgent()
     const session = agentSessionService.create({
       name: 'Interrupted',
       agentId: agent.id,
@@ -366,7 +417,7 @@ describe('local agents on migrated SQLite', () => {
   })
 
   it('keeps a used session directory immutable and rejects generic model resources', async () => {
-    const agent = await createAgent(request())
+    const { agent } = await seedLocalAgent()
     const session = agentSessionService.create({
       name: 'Test session',
       agentId: agent.id,
@@ -398,17 +449,21 @@ describe('local agents on migrated SQLite', () => {
         orderKey: 'a0'
       })
       .run()
-    const agent = await createAgent({
-      type: 'local',
+    const runtime = agentService.createLocalRuntime({
       name: 'ACP Prompt Test',
-      model: null,
-      localRuntime: {
+      settings: {
         enabled: true,
         executableOverride: process.execPath,
         nativeModel: 'native-fallback',
         args: [],
         env: {}
       }
+    })
+    const agent = await createAgent({
+      type: 'local',
+      name: 'ACP Prompt Test',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     agentService.updateAgent(agent.id, { instructions: 'Date {{date}} | Model {{model_name}}' })
     const sessionId = crypto.randomUUID()

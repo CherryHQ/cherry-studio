@@ -33,7 +33,7 @@ export type AgentCreateValues = {
 
 /** Map the shared create values to the Agent create command. */
 export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentCommand {
-  const isCustomLocal = values.agentType === 'local' && Boolean(values.localRuntime)
+  const isLocal = values.agentType === 'local' && Boolean(values.localRuntime)
   const caps = AGENT_RUNTIME_CAPABILITIES[values.agentType]
   const hasExplicitSupportedPermission = caps.permissionModes.some((mode) => mode === values.permissionMode)
   const permissionMode = hasExplicitSupportedPermission ? values.permissionMode : caps.createDefaults.permissionMode
@@ -42,7 +42,7 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
       ? { ...channel, permissionMode: null }
       : channel
   )
-  if (isCustomLocal) {
+  if (isLocal) {
     return {
       type: 'local',
       ...(values.avatarImage ? { avatarImage: values.avatarImage } : {}),
@@ -59,8 +59,7 @@ export function buildCreateAgentCommand(values: AgentCreateValues): CreateAgentC
       configuration: {
         ...(values.agentSettings ? buildAgentSettingsConfiguration(values.agentSettings) : {}),
         avatar: values.avatar,
-        ...(hasExplicitSupportedPermission ? { permission_mode: permissionMode } : {}),
-        local_profile: true
+        ...(hasExplicitSupportedPermission ? { permission_mode: permissionMode } : {})
       }
     }
   }

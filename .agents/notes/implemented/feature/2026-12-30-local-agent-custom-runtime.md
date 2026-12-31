@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-30-local-agent-custom-runtime.zh.md)
 
+> **Partial supersession**: [First-class local runtime entity and unified local agent profiles](../architecture/2026-12-31-first-class-local-runtime.md) supersedes the Base Local Singleton vs Custom Local Profile split (`configuration.local_profile`), D1 Base builtin-domain restriction, and D3 Base-delete cascades described below. This note remains the active owner for the single internal `SessionMcpGateway`, D2 signature splitting, Claude `--plugin-dir` skill mounting, and `AgentGlobalSkillService` opt-in local skill defaults.
+
 ## Problem
 
 Local CLI runtimes (Claude Code, Codex, ACP harnesses, and Cursor) were modeled only as one auto-created singleton per preset. Creating a custom Agent restricted users to Cherry's built-in runtimes (`pi-durable`, `claude-code`) and prevented layering Cherry capabilities—System Prompt, memory files, reply language, environment variables, knowledge bases, skills, MCP servers, channels, and scheduled tasks—on top of a local CLI runtime.

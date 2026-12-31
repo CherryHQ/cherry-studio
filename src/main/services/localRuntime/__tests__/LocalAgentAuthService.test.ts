@@ -135,11 +135,15 @@ describe('LocalAgentAuthService', () => {
 
   it('attaches the confirmed login and keeps a model change made during sign-in', async () => {
     const config: LocalAgentConfiguration = { presetId: 'cursor', enabled: true, args: [], env: { PAGER: 'cat' } }
+    const runtime = agentService.createLocalRuntime({
+      name: 'Cursor',
+      settings: { ...config, account: { methodId: cursorLoginMethod.id, accountId: 'previous' } }
+    })
     const agent = agentService.createAgentWithId('saved-cursor', {
       name: 'Cursor',
       type: 'local',
       model: null,
-      localRuntime: { ...config, account: { methodId: cursorLoginMethod.id, accountId: 'previous' } }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'personal' } })
     const started = Promise.withResolvers<void>()
@@ -173,11 +177,12 @@ describe('LocalAgentAuthService', () => {
 
   it('rejects the login write if the Agent now uses a different provider', async () => {
     const config: LocalAgentConfiguration = { presetId: 'cursor', enabled: true, args: [], env: { PAGER: 'cat' } }
+    const runtime = agentService.createLocalRuntime({ name: 'Cursor', settings: config })
     const agent = agentService.createAgentWithId('switching-cursor', {
       name: 'Cursor',
       type: 'local',
       model: null,
-      localRuntime: config
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     const started = Promise.withResolvers<void>()
     const finish = Promise.withResolvers<void>()
@@ -189,22 +194,29 @@ describe('LocalAgentAuthService', () => {
 
     const signingIn = service.authenticate('switch-login', config, cursorLoginMethod.id, undefined, 'origin', agent.id)
     await started.promise
-    const switched = agentService.updateAgent(agent.id, { localRuntime: { env: { PAGER: 'more' } } })
+    const switched = agentService.updateLocalRuntime(runtime.id, { settings: { env: { PAGER: 'more' } } })
     finish.resolve()
 
     await expect(signingIn).rejects.toThrow('Local agent connection changed during sign-in')
-    expect(agentService.getAgent(agent.id)?.localRuntime).toEqual(switched?.localRuntime)
+    expect(agentService.getAgent(agent.id)?.localRuntime).toMatchObject({
+      providerId: switched.runtime.providerId,
+      env: { PAGER: 'more' }
+    })
   })
 
   it.each([
     { patch: { browserControl: 'readonly' as const }, expected: 'available' },
     { patch: { nativeModel: 'new-model' }, expected: 'unavailable' }
   ])('rechecks the quota route after saving $patch', async ({ patch, expected }) => {
+    const runtime = agentService.createLocalRuntime({
+      name: 'Cursor',
+      settings: { presetId: 'cursor', enabled: true, args: [], env: {} }
+    })
     const agent = agentService.createAgentWithId('quota-route', {
       name: 'Cursor',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'cursor', enabled: true, nativeModel: 'original-model' }
+      localRuntime: { runtimeId: runtime.id, enabled: true, nativeModel: 'original-model' }
     })
     const started = Promise.withResolvers<void>()
     const finish = Promise.withResolvers<void>()
@@ -223,17 +235,21 @@ describe('LocalAgentAuthService', () => {
   })
 
   it('discards subscription quota if the bound account changes while the request is in flight', async () => {
-    const agent = agentService.createAgentWithId('quota-cursor', {
+    const runtime = agentService.createLocalRuntime({
       name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
+      settings: {
         presetId: 'cursor',
         enabled: true,
         args: [],
         env: {},
         account: { methodId: cursorLoginMethod.id, accountId: 'personal' }
       }
+    })
+    const agent = agentService.createAgentWithId('quota-cursor', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     mocks.readCursorAccount
       .mockResolvedValueOnce({ status: 'signed-in', account: { id: 'personal' } })
@@ -244,17 +260,21 @@ describe('LocalAgentAuthService', () => {
   })
 
   it('serves subscription quota again after a lifecycle restart', async () => {
-    const agent = agentService.createAgentWithId('restart-cursor', {
+    const runtime = agentService.createLocalRuntime({
       name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
+      settings: {
         presetId: 'cursor',
         enabled: true,
         args: [],
         env: {},
         account: { methodId: cursorLoginMethod.id, accountId: 'personal' }
       }
+    })
+    const agent = agentService.createAgentWithId('restart-cursor', {
+      name: 'Cursor',
+      type: 'local',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'personal' } })
     mocks.readCursorQuota.mockResolvedValue({ status: 'available', readAt: 1, windows: [] })
@@ -345,11 +365,15 @@ describe('LocalAgentAuthService', () => {
       args: [],
       env: { PAGER: 'cat' }
     }
+    const runtime = agentService.createLocalRuntime({
+      name: 'Antigravity',
+      settings: { ...savedConfig, account: { methodId: 'oauth-personal', accountId: 'user@example.test' } }
+    })
     const agent = agentService.createAgentWithId('acp-logout-agent', {
       name: 'Antigravity',
       type: 'local',
       model: null,
-      localRuntime: { ...savedConfig, account: { methodId: 'oauth-personal', accountId: 'user@example.test' } }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
     expect(agentService.getAgent(agent.id)?.localRuntime?.account).toEqual({
       methodId: 'oauth-personal',
@@ -396,13 +420,18 @@ describe('subscription usage caching and backoff', () => {
     await quotaService?._doStop()
   })
 
-  const createCursorAgent = (id = 'cursor-quota-agent') =>
-    agentService.createAgentWithId(id, {
+  const createCursorAgent = (id = 'cursor-quota-agent', account?: { methodId: string; accountId: string }) => {
+    const runtime = agentService.createLocalRuntime({
+      name: 'Cursor',
+      settings: { presetId: 'cursor', enabled: true, args: [], env: {}, ...(account ? { account } : {}) }
+    })
+    return agentService.createAgentWithId(id, {
       name: 'Cursor',
       type: 'local',
       model: null,
-      localRuntime: { presetId: 'cursor', enabled: true, args: [], env: {} }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
+  }
 
   it('shares cached available quota across sessions within the 5-minute cooldown and re-probes after expiry or force', async () => {
     const agent = createCursorAgent()
@@ -517,17 +546,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('caches deadline backoff and preserves snapshot when pre-read account verification times out', async () => {
-    const agent = agentService.createAgentWithId('cursor-precheck-deadline', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-precheck-deadline', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
@@ -557,17 +578,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('caches deadline backoff and discards unverified usage when post-read account verification times out', async () => {
-    const agent = agentService.createAgentWithId('cursor-postcheck-deadline', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-postcheck-deadline', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     const unverifiedFresh = { status: 'available' as const, readAt: 999, windows: [] }
@@ -597,17 +610,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('discards snapshot without caching backoff on a genuine account mismatch', async () => {
-    const agent = agentService.createAgentWithId('cursor-account-mismatch', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-account-mismatch', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
@@ -627,17 +632,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('evicts cached quota on forced-refresh account mismatch within cooldown so later non-forced reads do not resurrect it', async () => {
-    const agent = agentService.createAgentWithId('cursor-forced-mismatch-cache', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-forced-mismatch-cache', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     const recovered = { status: 'available' as const, readAt: 200, windows: [] }
@@ -663,17 +660,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('evicts last available snapshot on post-read account mismatch so a subsequent transient error cannot resurrect it', async () => {
-    const agent = agentService.createAgentWithId('cursor-post-mismatch-cache', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-post-mismatch-cache', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     const staleRead = { status: 'available' as const, readAt: 200, windows: [] }
@@ -696,17 +685,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('preserves verified snapshot when pre-read identity lookup is inconclusive before deadline', async () => {
-    const agent = agentService.createAgentWithId('cursor-precheck-inconclusive', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-precheck-inconclusive', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     mocks.readCursorAccount.mockResolvedValue({ status: 'signed-in', account: { id: 'user@example.test' } })
@@ -726,17 +707,9 @@ describe('subscription usage caching and backoff', () => {
   })
 
   it('discards unverified quota and preserves verified snapshot when post-read identity lookup is inconclusive before deadline', async () => {
-    const agent = agentService.createAgentWithId('cursor-postcheck-inconclusive', {
-      name: 'Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('cursor-postcheck-inconclusive', {
+      methodId: cursorLoginMethod.id,
+      accountId: 'user@example.test'
     })
     const snapshot = { status: 'available' as const, readAt: 100, windows: [] }
     const unverifiedFresh = { status: 'available' as const, readAt: 999, windows: [] }
@@ -854,18 +827,39 @@ describe('subscription usage lifecycle triggers', () => {
     await quotaService?._doStop()
   })
 
-  const createCursorAgent = (id: string, overrides?: { enabled?: boolean }) =>
-    agentService.createAgentWithId(id, {
+  const createCursorAgent = (
+    id: string,
+    overrides?: {
+      enabled?: boolean
+      account?: { methodId: string; accountId: string }
+      nativeModel?: string
+      sourceModelId?: `${string}::${string}`
+      sourceModelViaGateway?: boolean
+    }
+  ) => {
+    const runtime = agentService.createLocalRuntime({
+      name: 'Cursor',
+      settings: {
+        presetId: 'cursor',
+        enabled: true,
+        args: [],
+        env: {},
+        ...(overrides?.account ? { account: overrides.account } : {})
+      }
+    })
+    return agentService.createAgentWithId(id, {
       name: `Cursor ${id}`,
       type: 'local',
       model: null,
       localRuntime: {
-        presetId: 'cursor',
+        runtimeId: runtime.id,
         enabled: overrides?.enabled ?? true,
-        args: [],
-        env: {}
+        ...(overrides?.nativeModel ? { nativeModel: overrides.nativeModel } : {}),
+        ...(overrides?.sourceModelId ? { sourceModelId: overrides.sourceModelId } : {}),
+        ...(overrides?.sourceModelViaGateway ? { sourceModelViaGateway: overrides.sourceModelViaGateway } : {})
       }
     })
+  }
 
   it('prewarms, records prewarm agent, and broadcasts when a local agent is enabled', async () => {
     const agent = createCursorAgent('cursor-enable')
@@ -922,22 +916,13 @@ describe('subscription usage lifecycle triggers', () => {
   })
 
   it('prewarms only previously available enabled agents on startup with bounded concurrency and prunes stale entries', async () => {
-    const a1 = createCursorAgent('startup-a1')
-    const a2 = createCursorAgent('startup-a2')
-    const a3 = createCursorAgent('startup-a3')
+    const a1 = createCursorAgent('startup-a1', { nativeModel: 'cursor-model-1' })
+    const a2 = createCursorAgent('startup-a2', { nativeModel: 'cursor-model-2' })
+    const a3 = createCursorAgent('startup-a3', { nativeModel: 'cursor-model-3' })
     const disabled = createCursorAgent('startup-disabled', { enabled: false })
-    const relay = agentService.createAgentWithId('startup-relay', {
-      name: 'Relay Cursor',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        sourceModelId: 'relay::claude-sonnet',
-        sourceModelViaGateway: true
-      }
+    const relay = createCursorAgent('startup-relay', {
+      sourceModelId: 'relay::claude-sonnet',
+      sourceModelViaGateway: true
     })
     createCursorAgent('startup-unrecorded')
 
@@ -1040,17 +1025,8 @@ describe('subscription usage lifecycle triggers', () => {
   })
 
   it('records failure backoff after a post-turn account check deadline so the next turn does not probe immediately', async () => {
-    const agent = agentService.createAgentWithId('turn-account-deadline', {
-      name: 'Cursor Turn Deadline',
-      type: 'local',
-      model: null,
-      localRuntime: {
-        presetId: 'cursor',
-        enabled: true,
-        args: [],
-        env: {},
-        account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
-      }
+    const agent = createCursorAgent('turn-account-deadline', {
+      account: { methodId: cursorLoginMethod.id, accountId: 'user@example.test' }
     })
     const session = agentSessionService.create({
       agentId: agent.id,

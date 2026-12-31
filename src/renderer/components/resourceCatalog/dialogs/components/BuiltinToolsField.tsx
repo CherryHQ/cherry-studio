@@ -48,7 +48,6 @@ export function useAgentBuiltinToolsSummary(
   const hasLocalRuntime = localRuntime != null
   const presetId = localRuntime?.presetId
   const browserControl = localRuntime?.browserControl
-  const isCustomProfile = localRuntime?.isCustomProfile
   return useMemo(() => {
     const preferenceAvailable: Record<BuiltinPluginToolPreference, boolean> = {
       'app.browser.agent_control.enabled': browserEnabled !== false,
@@ -59,7 +58,7 @@ export function useAgentBuiltinToolsSummary(
     const tools = getAgentBuiltinTools(
       agentType,
       hasKnowledgeScope,
-      hasLocalRuntime ? { presetId, browserControl, isCustomProfile } : undefined
+      hasLocalRuntime ? { presetId, browserControl } : undefined
     )
     const enabled = tools.filter(
       (tool) =>
@@ -75,7 +74,6 @@ export function useAgentBuiltinToolsSummary(
     hasLocalRuntime,
     presetId,
     browserControl,
-    isCustomProfile,
     browserEnabled,
     computerUseEnabled,
     genUiEnabled
@@ -127,15 +125,10 @@ export function BuiltinToolsField({
   const hasLocalRuntime = localRuntime != null
   const presetId = localRuntime?.presetId
   const browserControl = localRuntime?.browserControl
-  const isCustomProfile = localRuntime?.isCustomProfile
   const tools = useMemo(
     () =>
-      getAgentBuiltinTools(
-        agentType,
-        hasKnowledgeScope,
-        hasLocalRuntime ? { presetId, browserControl, isCustomProfile } : undefined
-      ),
-    [agentType, hasKnowledgeScope, hasLocalRuntime, presetId, browserControl, isCustomProfile]
+      getAgentBuiltinTools(agentType, hasKnowledgeScope, hasLocalRuntime ? { presetId, browserControl } : undefined),
+    [agentType, hasKnowledgeScope, hasLocalRuntime, presetId, browserControl]
   )
   const groups = useMemo(() => tools.filter((tool) => tool.kind === 'group'), [tools])
   const sections = useMemo(() => {

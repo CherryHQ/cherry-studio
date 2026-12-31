@@ -70,10 +70,8 @@ const PURGE_DOMAINS: ReadonlyArray<{
   },
   {
     name: 'agent',
-    purgeExpired: async (cutoffMs, limit, options) => {
-      const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit, {
-        cascadeCustomAcpOrphans: !options?.emptyAll
-      })
+    purgeExpired: async (cutoffMs, limit) => {
+      const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit)
       return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {})
     }
   },

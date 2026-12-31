@@ -20,6 +20,7 @@ import {
 import { builtinMcpContext } from '../builtinMcpContext'
 
 const codexRuntime = {
+  runtimeId: 'preset:codex',
   providerId: 'provider-codex',
   presetId: 'codex',
   enabled: true,

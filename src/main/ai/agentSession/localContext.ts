@@ -133,6 +133,8 @@ export function resolveLocalLaunch(
       ...resolvedCredentials,
       env: effectiveEnv,
       ...localAgentModelConfig(model),
+      runtimeId: binding.runtimeId,
+      runtimeName: binding.runtimeName,
       enabled: binding.enabled,
       browserControl: binding.browserControl,
       providerId

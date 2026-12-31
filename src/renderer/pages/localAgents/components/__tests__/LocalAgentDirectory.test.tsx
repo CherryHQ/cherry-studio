@@ -1,10 +1,11 @@
 import { MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
 import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils, mockUsePreference } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { usePersistCache } from '@data/hooks/useCache'
@@ -16,14 +17,35 @@ import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { LocalAgentConfiguration, LocalAgentDetection } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 
 import { LocalAgentDirectory } from '../LocalAgentDirectory'
 import { clearLocalAgentAuthStatusCache } from '../LocalAgentLogin'
 
+function localRuntime(
+  name: string,
+  configuration: Partial<LocalAgentConfiguration> = {},
+  id = 'test-runtime'
+): LocalRuntimeEntity {
+  return {
+    id,
+    runtimeId: id,
+    name,
+    providerId: `${id}-provider`,
+    enabled: true,
+    args: [],
+    env: {},
+    createdAt: '',
+    updatedAt: '',
+    ...configuration
+  }
+}
+
 function localAgent(
   name: string,
   configuration: Partial<LocalAgentConfiguration> = {},
-  id = 'test-local'
+  id = 'test-local',
+  runtimeId = 'test-runtime'
 ): AgentEntity {
   return {
     id,
@@ -34,12 +56,73 @@ function localAgent(
     orderKey: 'a0',
     createdAt: '',
     updatedAt: '',
-    localRuntime: { providerId: `${id}-provider`, enabled: true, args: [], env: {}, ...configuration }
+    localRuntime: {
+      runtimeId,
+      providerId: `${runtimeId}-provider`,
+      enabled: true,
+      args: [],
+      env: {},
+      ...configuration
+    }
   }
 }
 
-function publishAgent(agent: AgentEntity) {
-  MockUseDataApiUtils.mockQueryData('/agents', { items: [agent], total: 1, page: 1 })
+const directoryStore = {
+  runtimes: [] as LocalRuntimeEntity[],
+  agents: [] as AgentEntity[],
+  version: 0,
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) {
+    directoryStore.listeners.add(listener)
+    return () => {
+      directoryStore.listeners.delete(listener)
+    }
+  },
+  notify() {
+    directoryStore.version++
+    for (const listener of directoryStore.listeners) listener()
+  }
+}
+
+function installDirectoryQueries() {
+  mockUseQuery.mockImplementation((queryPath) => {
+    useSyncExternalStore(directoryStore.subscribe, () => directoryStore.version)
+    if (queryPath === '/local-runtimes') {
+      return {
+        data: { items: directoryStore.runtimes },
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: vi.fn().mockResolvedValue(undefined),
+        mutate: vi.fn().mockResolvedValue({ items: directoryStore.runtimes })
+      }
+    }
+    if (queryPath === '/agents') {
+      const response = { items: directoryStore.agents, total: directoryStore.agents.length, page: 1 }
+      return {
+        data: response,
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: vi.fn().mockResolvedValue(undefined),
+        mutate: vi.fn().mockResolvedValue(response)
+      }
+    }
+    return {
+      data: undefined,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn().mockResolvedValue(undefined)
+    }
+  })
+}
+
+function publishRuntime(runtime?: LocalRuntimeEntity, agents: AgentEntity[] = []) {
+  directoryStore.runtimes = runtime ? [runtime] : []
+  directoryStore.agents = agents
+  directoryStore.notify()
 }
 
 function directoryActions() {
@@ -75,7 +158,11 @@ beforeEach(() => {
   mockPreferenceState.set('feature.code_cli.configs', {})
   MockUseCacheUtils.resetMocks()
   MockUseDataApiUtils.resetMocks()
-  MockUseDataApiUtils.mockQueryData('/agents', { items: [], total: 0, page: 1 })
+  directoryStore.runtimes = []
+  directoryStore.agents = []
+  directoryStore.listeners.clear()
+  directoryStore.version = 0
+  installDirectoryQueries()
   navigation.search = { id: 'claude' }
   navigation.navigate.mockImplementation(({ search }: { search: { id: string } }) => {
     navigation.search = search
@@ -112,13 +199,16 @@ describe('local agent settings navigation', () => {
       rect.mockRestore()
     })
     navigation.search = { id: 'codex' }
-    const agent = localAgent('Codex', { presetId: 'codex' })
-    publishAgent(agent)
+    const runtime = localRuntime('Codex', { presetId: 'codex' })
+    publishRuntime(runtime)
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'codex', path: '/test/codex' }] as never
-      if (route === 'ai.local_agents.select_model') {
-        const updated = { ...localAgent('Codex', { presetId: 'codex', nativeModel: 'sol' }), updatedAt: 'changed' }
-        publishAgent(updated)
+      if (route === 'ai.local_runtimes.select_model') {
+        const updated = {
+          ...localRuntime('Codex', { presetId: 'codex', nativeModel: 'sol' }),
+          updatedAt: 'changed'
+        }
+        publishRuntime(updated)
         return updated
       }
       return { models: [{ id: 'sol', name: 'GPT Sol' }] }
@@ -136,20 +226,20 @@ describe('local agent settings navigation', () => {
 
       fireEvent.click(option)
       const routes = vi.mocked(ipcApi.request).mock.calls.map(([route]) => route)
-      expect(routes.filter((route) => route === 'ai.local_agents.select_model')).toHaveLength(1)
+      expect(routes.filter((route) => route === 'ai.local_runtimes.select_model')).toHaveLength(1)
       expect(routes.filter((route) => route === 'ai.local_agents.models')).toHaveLength(1)
     })
   })
 
   it('shows the Qoder edition when an earlier default name was saved', () => {
-    publishAgent(localAgent('Qoder', { presetId: 'qoder' }))
+    publishRuntime(localRuntime('Qoder', { presetId: 'qoder' }))
     render(<LocalAgentDirectory />)
     expect(screen.getByText('Qoder')).toBeVisible()
     expect(screen.getByText('Qoder CN')).toBeVisible()
   })
 
   it('shows WorkBuddy Code when an earlier default name was saved', () => {
-    publishAgent(localAgent('Codebuddy Code', { presetId: 'codebuddy-code' }))
+    publishRuntime(localRuntime('Codebuddy Code', { presetId: 'codebuddy-code' }))
     render(<LocalAgentDirectory />)
     expect(screen.getByText('WorkBuddy Code')).toBeVisible()
     expect(screen.queryByText('Codebuddy Code')).toBeNull()
@@ -157,7 +247,7 @@ describe('local agent settings navigation', () => {
 
   it('runs TRAE terminal login even when ACP advertises an enterprise PAT method', async () => {
     navigation.search = { id: 'trae' }
-    publishAgent(localAgent('TRAE', { presetId: 'trae' }))
+    publishRuntime(localRuntime('TRAE', { presetId: 'trae' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'trae', path: '/test/traecli' }] as never
       if (route === 'ai.local_agents.read_account') return { status: 'signed-out' }
@@ -182,7 +272,7 @@ describe('local agent settings navigation', () => {
 
   it('omits subscription usage from the signed-in Codex settings menu', async () => {
     navigation.search = { id: 'codex' }
-    publishAgent(localAgent('Codex', { presetId: 'codex' }))
+    publishRuntime(localRuntime('Codex', { presetId: 'codex' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'codex', path: '/test/codex' }] as never
       if (route === 'ai.local_agents.read_account') {
@@ -298,13 +388,13 @@ describe('local agent settings navigation', () => {
     )
     unmount()
 
-    const customAgent = localAgent(
+    const customRuntime = localRuntime(
       'Custom ACP',
       { presetId: undefined, executableOverride: '/custom/acp', args: ['--acp'] },
       'custom-acp'
     )
-    publishAgent(customAgent)
-    navigation.search = { id: customAgent.id }
+    publishRuntime(customRuntime)
+    navigation.search = { id: customRuntime.id }
     vi.mocked(ipcApi.request).mockClear()
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [] as never
@@ -323,7 +413,7 @@ describe('local agent settings navigation', () => {
     expect(ipcApi.request).toHaveBeenCalledWith(
       'ai.local_agents.open_terminal',
       expect.objectContaining({
-        agentId: customAgent.id,
+        runtimeId: customRuntime.id,
         executableOverride: '/custom/acp',
         args: ['--acp'],
         login: { kind: 'terminal-method', methodId: 'custom-term' }
@@ -333,7 +423,7 @@ describe('local agent settings navigation', () => {
 
   it('recognizes an existing Antigravity session and clears its status after authentication is rejected', async () => {
     navigation.search = { id: 'antigravity-acp' }
-    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
+    publishRuntime(localRuntime('Google Antigravity', { presetId: 'antigravity-acp' }))
     const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
     let failure: string | undefined
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
@@ -364,7 +454,7 @@ describe('local agent settings navigation', () => {
 
   it('signs out an Antigravity session through ai.local_agents.logout and clears fresh catalog login state', async () => {
     navigation.search = { id: 'antigravity-acp' }
-    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
+    publishRuntime(localRuntime('Google Antigravity', { presetId: 'antigravity-acp' }))
     const methods = [{ id: 'oauth-personal', name: 'Google', type: 'agent' }]
     let signedOut = false
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
@@ -395,7 +485,7 @@ describe('local agent settings navigation', () => {
 
   it('closes the sign-in dialog and reports a model refresh failure on the card after successful OAuth', async () => {
     navigation.search = { id: 'antigravity-acp' }
-    publishAgent(localAgent('Google Antigravity', { presetId: 'antigravity-acp' }))
+    publishRuntime(localRuntime('Google Antigravity', { presetId: 'antigravity-acp' }))
     let authenticated = false
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
@@ -418,14 +508,14 @@ describe('local agent settings navigation', () => {
     expect(toast.success).toHaveBeenCalledWith('已登录')
   })
 
-  it('signs into the selected saved Agent without issuing a separate credentials patch', async () => {
+  it('signs into the selected saved runtime without issuing a separate credentials patch', async () => {
     navigation.search = { id: 'antigravity-acp' }
-    const agent = localAgent('Google Antigravity', {
+    const runtime = localRuntime('Google Antigravity', {
       presetId: 'antigravity-acp',
       nativeModel: 'existing-model',
       env: { KEEP: 'value' }
     })
-    publishAgent(agent)
+    publishRuntime(runtime)
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'antigravity-acp', path: '/test/agent' }] as never
       if (route === 'ai.local_agents.read_account') return { status: 'unsupported' }
@@ -445,12 +535,12 @@ describe('local agent settings navigation', () => {
     expect(ipcApi.request).toHaveBeenCalledWith(
       'ai.local_agents.authenticate',
       expect.objectContaining({
-        agentId: agent.id,
+        runtimeId: runtime.id,
         methodId: 'gemini-api-key',
         config: expect.objectContaining({ env: { KEEP: 'value', GEMINI_API_KEY: 'new-test-key' } })
       })
     )
-    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.update_settings', expect.anything())
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_runtimes.update', expect.anything())
     expect(toast.success).toHaveBeenCalledWith('已登录')
   })
 
@@ -512,7 +602,7 @@ describe('local agent settings navigation', () => {
       navigation.search = { id: presetId }
       const route = presetId === 'opencode' ? 'ai.local_agents.web_start' : 'ai.codebuddy_web.start'
       const url = 'http://127.0.0.1:54321/'
-      publishAgent(localAgent(presetId, { presetId }))
+      publishRuntime(localRuntime(presetId, { presetId }))
       vi.mocked(ipcApi.request).mockImplementation(async (method) => {
         if (method === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
         if (method === route) return { status: 'running', owned: true, url }
@@ -574,13 +664,13 @@ describe('local agent settings navigation', () => {
     expect(
       vi.mocked(ipcApi.request).mock.calls.some(([route]) => route.endsWith('.start') || route.endsWith('.web_start'))
     ).toBe(false)
-    publishAgent(localAgent(presetId, { presetId }))
+    publishRuntime(localRuntime(presetId, { presetId }))
     rerender(<LocalAgentDirectory />)
     await waitFor(() => expect(screen.getByRole('button', { name: '启动服务' })).toBeEnabled())
   })
 
   it('keeps automatic authentication failures quiet and reports failures after a manual model refresh', async () => {
-    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    publishRuntime(localRuntime('Claude Code', { presetId: 'claude' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/usr/local/bin/claude' }] as never
       if (route === 'ai.local_agents.models') throw new Error('Authentication required')
@@ -1036,7 +1126,9 @@ describe('local agent settings navigation', () => {
   )
 
   it.each([true, false])('opens the selected local agent only when enabled: %s', async (enabled) => {
-    publishAgent(localAgent('Claude Code', { presetId: 'claude', enabled }, 'local-claude'))
+    const runtime = localRuntime('Claude Code', { presetId: 'claude', enabled }, 'rt-claude')
+    const boundAgent = localAgent('Claude Code', { presetId: 'claude', enabled }, 'local-claude', runtime.id)
+    publishRuntime(runtime, [boundAgent])
     render(<LocalAgentDirectory />)
     await screen.findByRole('button', { name: '检查连接' })
     const button = screen.getByRole('button', { name: '对话' })
@@ -1067,7 +1159,9 @@ describe('local agent settings navigation', () => {
     ['detached', true]
   ] as const)('opens the agent conversation with Work tab %s and pinned directory %s', async (existing, pinned) => {
     const user = userEvent.setup()
-    publishAgent(localAgent('Claude Code', { presetId: 'claude' }, 'local-claude'))
+    const runtime = localRuntime('Claude Code', { presetId: 'claude' }, 'rt-claude')
+    const boundAgent = localAgent('Claude Code', { presetId: 'claude' }, 'local-claude', runtime.id)
+    publishRuntime(runtime, [boundAgent])
     MockDataApiUtils.setCustomResponse('/agent-sessions/latest', 'GET', { session: { id: 'target-session' } })
     const source: Tab = pinned
       ? { id: 'directory', type: 'route', title: 'Agents', url: '/app/local-agents', isPinned: true }
@@ -1144,23 +1238,6 @@ describe('local agent settings navigation', () => {
   })
 
   it.each([
-    ['Codebuddy Code', 'WorkBuddy Code'],
-    ['CodeBuddy Code', 'WorkBuddy Code'],
-    ['My coding assistant', 'My coding assistant']
-  ])('uses the displayed name when canceling disable for %s', async (savedName, expectedName) => {
-    navigation.search = { id: 'codebuddy-code' }
-    publishAgent(localAgent(savedName, { presetId: 'codebuddy-code' }))
-    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
-    render(<LocalAgentDirectory />)
-
-    const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
-    await userEvent.click(toggle)
-    await waitFor(() => expect(toggle).toBeEnabled())
-    expect(vi.mocked(popup.confirm).mock.calls.at(-1)?.[0].title).toBe(`停用 ${expectedName} 并归档其对话？`)
-    expect(toggle).toBeChecked()
-  })
-
-  it.each([
     ['opencode', 'ai.local_agents.web_stop', false],
     ['codebuddy-code', 'ai.codebuddy_web.stop', false],
     ['hermes', 'hermes_dashboard.stop', false],
@@ -1171,16 +1248,16 @@ describe('local agent settings navigation', () => {
     ['deepseek-harness', 'deepseek_harness.stop', true]
   ] as const)('stops WebUI after disabling %s via %s (stop fails=%s)', async (presetId, stopRoute, fails) => {
     navigation.search = { id: presetId }
-    let agent = localAgent(presetId, { presetId })
-    publishAgent(agent)
+    let runtime = localRuntime(presetId, { presetId })
+    publishRuntime(runtime)
     const stops: unknown[][] = []
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route === 'ai.local_agents.detect') return [{ presetId, path: '/test/cli' }] as never
-      if (route === 'ai.agent.delete') {
-        expect(input).toEqual({ agentId: agent.id, deleteSessions: true })
-        agent = { ...agent, deletedAt: new Date().toISOString() }
-        publishAgent(agent)
-        return { deleted: true, deletedSessionIds: ['test-session'] }
+      if (route === 'ai.local_runtimes.update') {
+        expect(input).toEqual({ runtimeId: runtime.id, name: undefined, settings: { enabled: false } })
+        runtime = { ...runtime, enabled: false }
+        publishRuntime(runtime)
+        return { runtime }
       }
       if (
         route === 'ai.local_agents.web_stop' ||
@@ -1188,7 +1265,7 @@ describe('local agent settings navigation', () => {
         route === 'hermes_dashboard.stop' ||
         route === 'deepseek_harness.stop'
       ) {
-        expect(agent.deletedAt).toBeDefined()
+        expect(runtime.enabled).toBe(false)
         stops.push(input ? [route, input] : [route])
         if (fails && route !== 'hermes_dashboard.stop' && route !== 'deepseek_harness.stop')
           throw new Error('stop failed')
@@ -1200,135 +1277,118 @@ describe('local agent settings navigation', () => {
     await userEvent.click(await screen.findByRole('switch', { name: '启用此智能体' }))
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).not.toBeChecked()
-    expect(popup.confirm).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: `停用 ${presetId} 并归档其对话？`,
-        okText: '停用并归档'
-      })
-    )
+    expect(ipcApi.request).not.toHaveBeenCalledWith('ai.agent.delete', expect.anything())
     expect(stops).toEqual(
       stopRoute ? [stopRoute === 'ai.local_agents.web_stop' ? [stopRoute, { presetId }] : [stopRoute]] : []
     )
     if (fails) expect(screen.getByText('停止服务失败，请重试。')).toBeVisible()
   })
 
-  it.each(['cancel', 'failure'])(
-    'leaves an enabled agent unchanged when archiving does not complete (%s)',
-    async (outcome) => {
-      const agent = localAgent('Claude Code', { presetId: 'claude' })
-      publishAgent(agent)
-      vi.mocked(popup.confirm).mockResolvedValueOnce(outcome !== 'cancel')
-      const commands: string[] = []
-      vi.mocked(ipcApi.request).mockImplementation(async (route) => {
-        if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
-        if (route === 'ai.agent.delete') {
-          commands.push(route)
-          throw new Error('archive failed')
-        }
-        return { models: [] }
-      })
-      render(<LocalAgentDirectory />)
-      await userEvent.click(await screen.findByRole('switch', { name: '启用此智能体' }))
-      await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
-      expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeChecked()
-      expect(commands).toEqual(outcome === 'cancel' ? [] : ['ai.agent.delete'])
-      if (outcome === 'failure') expect(screen.getByText('archive failed')).toBeVisible()
-    }
-  )
+  it('leaves an enabled runtime unchanged when disabling fails', async () => {
+    const runtime = localRuntime('Claude Code', { presetId: 'claude' })
+    publishRuntime(runtime)
+    const commands: string[] = []
+    vi.mocked(ipcApi.request).mockImplementation(async (route) => {
+      if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
+      if (route === 'ai.local_runtimes.update') {
+        commands.push(route)
+        throw new Error('disable failed')
+      }
+      return { models: [] }
+    })
+    render(<LocalAgentDirectory />)
+    await userEvent.click(await screen.findByRole('switch', { name: '启用此智能体' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
+    expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeChecked()
+    expect(commands).toEqual(['ai.local_runtimes.update'])
+    expect(screen.getByText('disable failed')).toBeVisible()
+  })
 
-  it.each([false, true])('restores the existing archived agent (fails=%s)', async (fails) => {
-    let agent: AgentEntity = {
-      ...localAgent('Claude Code', {
-        presetId: 'claude',
-        nativeModel: 'saved-model',
-        executableOverride: '/test/saved-cli',
-        args: ['saved-arg'],
-        env: { SAVED: 'yes' }
-      }),
-      deletedAt: new Date().toISOString()
-    }
-    publishAgent(agent)
+  it.each([false, true])('re-enables a disabled runtime preserving its saved settings (fails=%s)', async (fails) => {
+    let runtime = localRuntime('Claude Code', {
+      presetId: 'claude',
+      enabled: false,
+      nativeModel: 'saved-model',
+      executableOverride: '/test/saved-cli',
+      args: ['saved-arg'],
+      env: { SAVED: 'yes' }
+    })
+    publishRuntime(runtime)
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route === 'ai.local_agents.detect') return [{ presetId: 'claude', path: '/test/cli' }] as never
       if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' }
-      if (route === 'ai.agent.restore') {
-        expect(input).toEqual({ agentId: agent.id })
-        if (fails) throw new Error('restore failed')
-        agent = { ...agent, deletedAt: undefined }
-        publishAgent(agent)
-        return agent
+      if (route === 'ai.local_runtimes.update') {
+        expect(input).toEqual({
+          runtimeId: runtime.id,
+          name: 'Claude Code',
+          settings: { enabled: true }
+        })
+        if (fails) throw new Error('enable failed')
+        runtime = { ...runtime, enabled: true }
+        publishRuntime(runtime)
+        return { runtime }
       }
       return { models: [] }
     })
     render(<LocalAgentDirectory />)
     const toggle = await screen.findByRole('switch', { name: '启用此智能体' })
     expect(toggle).not.toBeChecked()
-    expect(screen.getByRole('button', { name: '高级设置' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '高级设置' })).toBeEnabled()
     await userEvent.click(toggle)
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).toHaveAttribute('aria-checked', String(!fails))
     expect(screen.getByRole('button', { name: '对话' })).toHaveProperty('disabled', fails)
   })
 
-  it.each([
-    ['custom ACP', localAgent('My ACP', { executableOverride: '/test/custom-acp' }, 'my-acp')],
-    [
-      'legacy record with a built-in name',
-      { ...localAgent('DeepSeek Harness', {}, 'legacy-deepseek'), localRuntime: undefined }
-    ]
-  ])('archives a confirmed deletion for a %s and removes the record from the services list', async (_, agent) => {
-    publishAgent(agent)
-    navigation.search = { id: agent.id }
+  it('deletes a confirmed custom ACP runtime and removes the record from the services list', async () => {
+    const runtime = localRuntime('My ACP', { executableOverride: '/test/custom-acp' }, 'my-acp')
+    publishRuntime(runtime)
+    navigation.search = { id: runtime.id }
     const confirm = vi.mocked(popup.confirm)
     confirm.mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
     const request = vi.mocked(ipcApi.request)
     const respond = request.getMockImplementation()!
-    const archives: unknown[] = []
+    const deletions: unknown[] = []
     request.mockImplementation(async (...args) => {
-      if (args[0] !== 'ai.agent.delete') return respond(...args)
-      archives.push(args[1])
-      publishAgent({ ...agent, deletedAt: '2026-11-26T00:00:00.000Z' })
-      return { deleted: true, deletedSessionIds: ['my-session'] }
+      if (args[0] !== 'ai.local_runtimes.delete') return respond(...args)
+      deletions.push(args[1])
+      publishRuntime(undefined)
+      return { deleted: true }
     })
 
     const user = userEvent.setup()
     const { rerender } = render(<LocalAgentDirectory />)
     const remove = async () => {
-      await user.click(screen.getByRole('button', { name: `${agent.name} · 更多` }))
+      await user.click(screen.getByRole('button', { name: `${runtime.name} · 更多` }))
       await user.click(await screen.findByRole('menuitem', { name: '删除' }))
     }
     expect(screen.queryByRole('button', { name: 'Claude Code · 更多' })).not.toBeInTheDocument()
     await remove()
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
-    expect(screen.getByRole('heading', { name: agent.name })).toBeVisible()
-    expect(archives).toEqual([])
+    expect(screen.getByRole('heading', { name: runtime.name })).toBeVisible()
+    expect(deletions).toEqual([])
 
     await remove()
-    await waitFor(() => expect(archives).toEqual([{ agentId: agent.id, deleteSessions: true }]))
+    await waitFor(() => expect(deletions).toEqual([{ runtimeId: runtime.id }]))
     rerender(<LocalAgentDirectory />)
-    expect(screen.queryByRole('button', { name: `${agent.name} · 更多` })).not.toBeInTheDocument()
-    expect(screen.queryAllByRole('button', { name: (name) => name.startsWith(`${agent.name} · `) })).toHaveLength(
-      agent.localRuntime ? 0 : 1
-    )
+    expect(screen.queryByRole('button', { name: `${runtime.name} · 更多` })).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { name: (name) => name.startsWith(`${runtime.name} · `) })).toHaveLength(0)
     expect(screen.getByRole('button', { name: /DeepSeek Harness ·/ })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Claude Code' })).toBeVisible()
   })
 
-  it('waits for an archived custom agent without opening a new-configuration drawer', async () => {
-    navigation.search = { id: 'archived-custom' }
+  it('waits for a disabled custom runtime without opening a new-configuration drawer', async () => {
+    navigation.search = { id: 'saved-custom' }
     const { rerender } = render(<LocalAgentDirectory />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    publishAgent({
-      ...localAgent('Saved custom Agent', {}, 'archived-custom'),
-      deletedAt: new Date().toISOString()
-    })
+    publishRuntime(localRuntime('Saved custom Agent', { enabled: false }, 'saved-custom'))
     rerender(<LocalAgentDirectory />)
     expect(screen.getByRole('heading', { name: 'Saved custom Agent' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Saved custom Agent · 已启用' })).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '高级设置' }))
     expect(screen.getByLabelText('自定义可执行程序路径')).toBeEnabled()
-    expect(screen.getByRole('button', { name: '启用此智能体' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '保存' })).toBeVisible()
   })
 
   it('selects the new agent when an existing settings page receives another deep link', async () => {
@@ -1404,7 +1464,7 @@ describe('local agent settings navigation', () => {
   it('ignores stale discovery results after a newer availability update', async () => {
     vi.mocked(useIpcOn).mockClear()
     navigation.search = { id: 'cli:openclaw' }
-    MockUseDataApiUtils.mockQueryData('/agents', { items: [], total: 0, page: 1 })
+    publishRuntime(undefined)
     let finishOld!: (value: unknown) => void
     let finishNew!: (value: unknown) => void
     const oldDetection = new Promise((resolve) => {
@@ -1478,12 +1538,12 @@ describe('local agent settings navigation', () => {
     }
     const user = userEvent.setup()
     navigation.search = { id: 'custom-agent' }
-    const agent = localAgent('Custom Agent', { executableOverride: '/test/custom-acp' }, 'custom-agent')
-    publishAgent(agent)
+    const runtime = localRuntime('Custom Agent', { executableOverride: '/test/custom-acp' }, 'custom-agent')
+    publishRuntime(runtime)
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [] as never
       if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' }
-      if (route === 'ai.local_agents.update_settings') return agent
+      if (route === 'ai.local_runtimes.update') return { runtime }
       return { models: [] }
     })
 
@@ -1500,9 +1560,9 @@ describe('local agent settings navigation', () => {
 
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith(
-        'ai.local_agents.update_settings',
+        'ai.local_runtimes.update',
         expect.objectContaining({
-          agentId: agent.id,
+          runtimeId: runtime.id,
           settings: expect.objectContaining({
             browserControl: 'readonly'
           })
@@ -1513,7 +1573,7 @@ describe('local agent settings navigation', () => {
 
   it('closes the creation drawer and selects the new custom ACP agent after saving from custom-new', async () => {
     const user = userEvent.setup()
-    const created = localAgent(
+    const created = localRuntime(
       'My Custom ACP',
       { enabled: false, executableOverride: '/test/custom-acp', args: ['acp'] },
       'created-custom-id'
@@ -1521,9 +1581,9 @@ describe('local agent settings navigation', () => {
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect') return [] as never
       if (route === 'ai.local_agents.check') return { ok: true, status: 'ready' }
-      if (route === 'ai.agent.create') {
-        publishAgent(created)
-        return created
+      if (route === 'ai.local_runtimes.create') {
+        publishRuntime(created)
+        return { runtime: created }
       }
       return { models: [] }
     })
@@ -1654,7 +1714,7 @@ describe('local agent settings navigation', () => {
       if (route === 'ai.local_agents.version') return { current: '1.0.0', latest: '2.0.0', canUpgrade: true }
       return { models: [] }
     })
-    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    publishRuntime(localRuntime('Claude Code', { presetId: 'claude' }))
     rerender(<LocalAgentDirectory />)
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeDisabled())
 
@@ -1666,8 +1726,8 @@ describe('local agent settings navigation', () => {
     expect(upgradingButton).toBeDisabled()
     expect(upgradingButton).toHaveAttribute('aria-busy', 'true')
 
-    // Configured executableOverride agents do not inherit shared preset install state
-    publishAgent(localAgent('Claude Custom', { presetId: 'claude', executableOverride: '/custom/claude' }))
+    // Configured executableOverride runtimes do not inherit shared preset install state
+    publishRuntime(localRuntime('Claude Custom', { presetId: 'claude', executableOverride: '/custom/claude' }))
     rerender(<LocalAgentDirectory />)
     await waitFor(() => expect(screen.queryByRole('button', { name: '正在升级至 v2.0.0…' })).not.toBeInTheDocument())
     expect(screen.getByRole('switch', { name: '启用此智能体' })).toBeEnabled()
@@ -1676,7 +1736,7 @@ describe('local agent settings navigation', () => {
 
   it('allows dismissing Advanced Settings during a background install while keeping Save and Uninstall disabled', async () => {
     const user = userEvent.setup()
-    publishAgent(localAgent('Claude Code', { presetId: 'claude' }))
+    publishRuntime(localRuntime('Claude Code', { presetId: 'claude' }))
     vi.mocked(ipcApi.request).mockImplementation(async (route) => {
       if (route === 'ai.local_agents.detect')
         return [{ presetId: 'claude', source: 'system', path: '/usr/local/bin/claude', version: '1.0.0' }] as never
@@ -1705,25 +1765,13 @@ describe('local agent settings navigation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
-  it('resolves a custom local profile route id without a presetId to its owning base custom-ACP runtime', async () => {
-    const baseCustomAcp: AgentEntity = {
-      id: 'base-custom-acp',
-      name: 'My Custom ACP Binary',
-      type: 'local',
-      model: null,
-      modelName: null,
-      orderKey: 'a0',
-      createdAt: '',
-      updatedAt: '',
-      localRuntime: {
-        providerId: 'prov-custom-acp',
-        executableOverride: '/usr/local/bin/custom-acp',
-        enabled: true,
-        args: ['--acp'],
-        env: {}
-      }
-    }
-    const customProfile: AgentEntity = {
+  it('resolves a bound local agent route id without a presetId to its owning custom-ACP runtime', async () => {
+    const customRuntime = localRuntime(
+      'My Custom ACP Binary',
+      { executableOverride: '/usr/local/bin/custom-acp', args: ['--acp'] },
+      'rt-custom-acp'
+    )
+    const boundAgent: AgentEntity = {
       id: 'profile-custom-acp',
       name: 'Custom ACP Reviewer',
       type: 'local',
@@ -1732,9 +1780,9 @@ describe('local agent settings navigation', () => {
       orderKey: 'a1',
       createdAt: '',
       updatedAt: '',
-      configuration: { local_profile: true },
       localRuntime: {
-        providerId: 'prov-custom-acp',
+        runtimeId: customRuntime.id,
+        providerId: customRuntime.providerId,
         executableOverride: '/usr/local/bin/custom-acp',
         enabled: true,
         args: ['--acp'],
@@ -1742,7 +1790,7 @@ describe('local agent settings navigation', () => {
       }
     }
     navigation.search = { id: 'profile-custom-acp' }
-    MockUseDataApiUtils.mockQueryData('/agents', { items: [baseCustomAcp, customProfile], total: 2, page: 1 })
+    publishRuntime(customRuntime, [boundAgent])
 
     render(<LocalAgentDirectory />)
 

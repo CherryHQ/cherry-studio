@@ -34,11 +34,9 @@ export interface AgentBuiltinToolRow {
 export type LocalBuiltinToolsRuntimeScope = {
   presetId?: string
   browserControl?: LocalAgentBrowserControlMode
-  /** When false, matches Base Local Singleton D1 exposure (0 default domains, only knowledge when bound). */
-  isCustomProfile?: boolean
 } | null
 
-const CUSTOM_LOCAL_BUILTIN_SERVERS = new Set(['workspace', 'schedules', 'gen-ui', 'knowledge'])
+const LOCAL_BUILTIN_SERVERS = new Set(['workspace', 'schedules', 'gen-ui', 'knowledge'])
 
 /** Edit-dialog catalog: runtime-native tools plus tools from Cherry's built-in plugins. */
 export function getAgentBuiltinTools(
@@ -54,8 +52,6 @@ export function getAgentBuiltinTools(
     agentType === 'local' && localRuntime != null ? resolveEffectiveLocalRuntimeCapabilities(localRuntime) : undefined
   if (localCaps && !localCaps.supportsSessionMcp) return native
 
-  const isBaseLocal = agentType === 'local' && localRuntime?.isCustomProfile === false
-
   const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.filter((group) => {
     if (agentType !== 'local') return true
     if (group.id === COMPUTER_USE_TOOL_GROUP) return false
@@ -65,8 +61,7 @@ export function getAgentBuiltinTools(
   const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => {
     if (!hasKnowledgeScope && entry.requiresKnowledgeScope) return false
     if (agentType !== 'local') return true
-    if (isBaseLocal) return entry.server === 'knowledge'
-    return CUSTOM_LOCAL_BUILTIN_SERVERS.has(entry.server)
+    return LOCAL_BUILTIN_SERVERS.has(entry.server)
   }).map((entry) => ({
     id: buildRawMcpToolName(entry.server, entry.tool),
     labelKey: entry.labelKey ?? `agent.tools.builtin.${entry.tool}.label`,

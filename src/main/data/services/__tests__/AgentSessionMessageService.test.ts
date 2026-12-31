@@ -318,7 +318,11 @@ describe('AgentSessionMessageService', () => {
       instructions: '',
       orderKey: 'a0'
     })
-    agentProviderService.setBindingTx(dbh.db, localAgentId, { enabled: true, presetId: 'claude' })
+    const runtime = agentProviderService.createRuntimeTx(dbh.db, {
+      name: 'Claude',
+      settings: { enabled: true, presetId: 'claude' }
+    })
+    agentProviderService.setAgentBindingTx(dbh.db, localAgentId, { runtimeId: runtime.id, enabled: true })
     const localSessionId = 'local-claude-session'
     await seedSession({ id: localSessionId, agentId: localAgentId, name: 'Local Review', orderKey: 'a2' })
 

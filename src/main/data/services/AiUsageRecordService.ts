@@ -684,7 +684,8 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
       JOIN agent_session s ON s.id = m.session_id
       LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
-      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      LEFT JOIN local_runtime lr ON lr.id = apb.runtime_id
+      LEFT JOIN agent_provider ap ON ap.id = lr.current_provider_id
       WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
         AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
         AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
@@ -776,7 +777,8 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
       JOIN agent_session s ON s.id = m.session_id
       LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
-      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      LEFT JOIN local_runtime lr ON lr.id = apb.runtime_id
+      LEFT JOIN agent_provider ap ON ap.id = lr.current_provider_id
       WHERE m.data ->> '$.localTurnUsage.reportedAt' BETWEEN ${query.from} AND ${query.to}
         AND m.role = 'assistant'
         AND json_valid(m.data) AND json_type(m.data, '$.localTurnUsage') = 'object'
@@ -842,7 +844,8 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
       JOIN agent_session s ON s.id = m.session_id
       LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
       LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
-      LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+      LEFT JOIN local_runtime lr ON lr.id = apb.runtime_id
+      LEFT JOIN agent_provider ap ON ap.id = lr.current_provider_id
       WHERE m.data ->> '$.localSessionCost.reportedAt' BETWEEN ${query.from} AND ${query.to}
         AND json_valid(m.data) AND json_type(m.data, '$.localSessionCost') = 'object'
     )
@@ -1160,7 +1163,8 @@ function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
     JOIN agent_session s ON s.id = m.session_id
     LEFT JOIN agent a ON a.id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
     LEFT JOIN agent_provider_binding apb ON apb.agent_id = COALESCE(json_extract(m.message_snapshot, '$.id'), s.agent_id)
-    LEFT JOIN agent_provider ap ON ap.id = apb.provider_id
+    LEFT JOIN local_runtime lr ON lr.id = apb.runtime_id
+    LEFT JOIN agent_provider ap ON ap.id = lr.current_provider_id
     WHERE ${sql.join(nativeRange, sql` AND `)}
   )`
 }

@@ -122,7 +122,15 @@ async function session({
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
   db.db.insert(agentSessionTable).values({ id: sessionId, agentId, workspaceId, name: 'Local', orderKey: 'a0' }).run()
-  const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
+  const localRuntime = agentProviderService.createRuntimeTx(db.db, { name: 'Claude', settings: config })
+  const runtime = agentProviderService.setAgentBindingTx(db.db, agentId, {
+    runtimeId: localRuntime.id,
+    enabled: config.enabled,
+    nativeModel: config.nativeModel,
+    sourceModelId: config.sourceModelId,
+    sourceModelViaGateway: config.sourceModelViaGateway,
+    browserControl: config.browserControl
+  })
   const launch = localLaunch(runtime, runtime.providerId)
   let localTarget: LocalLaunchTarget = launch.target
   if (resumeToken) {
