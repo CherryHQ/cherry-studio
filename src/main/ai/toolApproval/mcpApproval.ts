@@ -194,6 +194,7 @@ export type LocalLeasedMcpTarget =
   | {
       readonly kind: 'external'
       readonly serverId: string
+      readonly serverName?: string
       readonly wireServerName: string
       readonly resolvePolicyTool: (toolName: string) => { id?: string; name: string; readOnlyHint?: boolean }
     }
@@ -261,19 +262,31 @@ export function isLocalHeadlessBuiltinToolExposed(serverId: string, tool: string
   return TRUSTED_READONLY_LOCAL_BUILTIN_TOOLS.has(tool)
 }
 
+function isExternalMcpKeyDisabled(serverKey: string, toolName: string, disabled: ReadonlySet<string>): boolean {
+  return (
+    disabled.has(`mcp__${serverKey}`) ||
+    disabled.has(`mcp__${serverKey}__*`) ||
+    disabled.has(buildRawMcpToolName(serverKey, toolName))
+  )
+}
+
 export function isLocalExternalMcpToolDisabled(
   wireServerName: string,
   serverId: string,
   toolName: string,
   toolId: string | undefined,
-  disabled: readonly string[] | undefined
+  disabled: readonly string[] | undefined,
+  serverName?: string
 ): boolean {
   const list = disabled ?? []
   if (list.length === 0) return false
+  const disabledSet = new Set(list)
+  if (disabledSet.has('mcp__*')) return true
+  if (toolId && disabledSet.has(toolId)) return true
   return (
-    isAgentMcpToolDisabled(buildRawMcpToolName(wireServerName, toolName), list, wireServerName) ||
-    isAgentMcpToolDisabled(buildRawMcpToolName(serverId, toolName), list, serverId) ||
-    Boolean(toolId && isAgentMcpToolDisabled(toolId, list))
+    isExternalMcpKeyDisabled(wireServerName, toolName, disabledSet) ||
+    isExternalMcpKeyDisabled(serverId, toolName, disabledSet) ||
+    Boolean(serverName && isExternalMcpKeyDisabled(serverName, toolName, disabledSet))
   )
 }
 
@@ -282,9 +295,12 @@ export function isLocalExternalMcpToolVisible(
   wireServerName: string,
   serverId: string,
   tool: { id?: string; name: string; readOnlyHint?: boolean },
-  options: { headless: boolean; disabled: readonly string[] | undefined }
+  options: { headless: boolean; disabled: readonly string[] | undefined; serverName?: string }
 ): boolean {
-  if (isLocalExternalMcpToolDisabled(wireServerName, serverId, tool.name, tool.id, options.disabled)) return false
+  if (
+    isLocalExternalMcpToolDisabled(wireServerName, serverId, tool.name, tool.id, options.disabled, options.serverName)
+  )
+    return false
   if (!options.headless) return true
   // Only host-owned readOnly declarations authorize unattended external tool exposure.
   const access = liveExternalToolAccess(serverId, { id: tool.id, name: tool.name })
@@ -324,7 +340,14 @@ export async function approveLocalLeasedMcpTool(
     const isDisabled =
       target.kind === 'builtin' || target.kind === 'skills'
         ? isAgentMcpToolDisabled(toolName, disabledList ?? [])
-        : isLocalExternalMcpToolDisabled(target.wireServerName, target.serverId, tool, policyTool?.id, disabledList)
+        : isLocalExternalMcpToolDisabled(
+            target.wireServerName,
+            target.serverId,
+            tool,
+            policyTool?.id,
+            disabledList,
+            target.serverName
+          )
     if (isDisabled) return { kind: 'block', reason: `The ${toolName} tool is disabled for this agent.` }
 
     const state = options.interaction()

@@ -119,7 +119,7 @@ export interface SessionMcpGatewayLease {
   listApprovedToolNames(): Promise<readonly string[]>
   /** Resolve original display metadata for a mapped gateway wire tool name. */
   resolveToolDisplayInfo(wireName: string): GatewayToolDisplayInfo | undefined
-  /** Whether at least one client currently holds an open `GET` SSE stream on this lease. */
+  /** Whether at least one client holds an active `GET` SSE or modern `subscriptions/listen` stream. */
   hasActiveSseSubscriber(): boolean
   /** Re-evaluate provider catalogs and push `notifications/tools/list_changed` to active sessions. */
   notifyToolsChanged(): Promise<void>

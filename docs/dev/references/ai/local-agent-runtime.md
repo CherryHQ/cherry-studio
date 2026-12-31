@@ -42,6 +42,7 @@ sources:
   - src/main/ai/mcp/gateway
   - src/main/ai/runtime/LocalSessionCapabilityHost.ts
   - src/main/ai/runtime/localAgentSkillMount.ts
+  - src/main/ai/runtime/stdioHttpMcpShim.ts
   - packages/agent-runtime/src/fallbackSystemPrompt.ts
   - packages/agent-runtime/src/mcpEndpoint.ts
   - packages/agent-runtime/src/skillMount.ts
@@ -244,9 +245,11 @@ while retaining CLI installations and per-Agent skill choices.
   auto-delegation (`isCherryGatewayWireTool` delegating to `@cherrystudio/agent-runtime`) allows
   only `kind === 'other'` tools carrying an explicit prefix for that session's
   `gatewayWireServerName`.
-- When an ACP harness lacks HTTP MCP support, `stdioHttpMcpShim.ts` bridges stdio to HTTP, opens a
-  `GET` SSE stream after `initialize` to forward `notifications/tools/list_changed`, reconnects with
-  backoff while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
+- When an ACP harness lacks HTTP MCP support or Codex runs behind a SOCKS/bare `ALL_PROXY` proxy,
+  `stdioHttpMcpShim.ts` bridges stdio to HTTP, disables `NODE_USE_ENV_PROXY`, opens a `GET` SSE
+  stream after `initialize` to forward `notifications/tools/list_changed`, tracks `Last-Event-ID`
+  (emitting a self-healing `notifications/tools/list_changed` on reconnect), backs off on transient
+  drops while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
 - Per-agent `browserControl` (`inherit`, `readonly`, or `disabled`, defaulting to `disabled` for
   custom ACP) and session mode (`plan` / `readOnly`) enforce read-only or disabled isolation via
   `isHostBrowserControlAllowed` and `isHostBrowserControlReadOnly`. Headless scheduled tasks omit
@@ -274,17 +277,19 @@ while retaining CLI installations and per-Agent skill choices.
   entirely via `supportsSessionMcp: false`, and bundled `pi-acp@0.0.34` cannot invoke gateway
   skill tools until upstream MCP registration lands).
 - `reconcile()` splits `launchProfileSignature` (`instructions`, `memoryOverride`, `env_vars`,
-  `language`, `SOUL.md`/`USER.md` async stat), `gatewayCapabilitySignature` (persistent
+  `language`), `gatewayCapabilitySignature` (persistent
   `agent.knowledgeBaseIds`, active `mcps`), and `skillSignature` (enabled Skill IDs).
-  `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections are excluded from all
-  three restart signatures (`memory/FACT.md` and `disabledTools` trigger zero restarts). Ephemeral
+  `SOUL.md`, `USER.md`, `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections
+  are excluded from all three restart signatures (`SOUL.md`, `USER.md`, `memory/FACT.md`, and
+  `disabledTools` trigger zero restarts). Ephemeral
   turn-level KB selections update the live gateway in place via
   `LocalSessionCapabilityHost.syncSelectedKnowledgeBaseIds` when a gateway is already mounted and
   `kb_*` tools are already advertised or hot-reloadable over SSE, but still return `'rebuild'`
   when KB access requires acquiring a missing gateway (on a `supportsSessionMcp` runtime) or
   exposing previously unadvertised `kb_*` tools without an active SSE subscriber.
   `gatewayCapabilitySignature` changes push `notifications/tools/list_changed` when an active
-  gateway has an open `GET` SSE subscriber, and fall back conservatively to `'rebuild'` otherwise.
+  gateway has an open `GET` SSE or modern `POST subscriptions/listen` subscriber (and the
+  deterministic catalog digest changed), and fall back conservatively to `'rebuild'` otherwise.
   `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes only when a skill bridge
   is already mounted (`hasSkillBridge`, i.e., skills were attached at connect time) and an active
   gateway SSE subscriber exists; first skill attach (`0 -> >=1` without an existing skill bridge),

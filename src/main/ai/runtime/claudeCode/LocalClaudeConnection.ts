@@ -268,6 +268,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       agentId,
       headless,
       signal,
+      turnSignal: () => this.getTurnSignal(),
       permissionMode: () => this.effectivePermissionMode,
       selectedKnowledgeBaseIds: this.input.knowledgeBaseIds,
       isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(this.config),

@@ -1,5 +1,5 @@
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import { CodexSession } from '@cherrystudio/agent-runtime-codex'
@@ -1198,6 +1198,322 @@ describe('CodexSessionHost identity delivery across commands and /clear', () => 
       }
     } finally {
       await fs.rm(agentsRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('CodexSessionHost loopback proxy protection', () => {
+  const proxyKeys = [
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'ALL_PROXY',
+    'all_proxy',
+    'SOCKS_PROXY',
+    'socks_proxy',
+    'NO_PROXY',
+    'no_proxy',
+    'grpc_proxy'
+  ]
+  const savedProxyEnv: Record<string, string | undefined> = {}
+
+  beforeEach(() => {
+    for (const key of proxyKeys) {
+      savedProxyEnv[key] = process.env[key]
+      delete process.env[key]
+    }
+  })
+
+  afterEach(() => {
+    for (const key of proxyKeys) {
+      if (savedProxyEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedProxyEnv[key]
+    }
+    vi.restoreAllMocks()
+  })
+
+  it('keeps HTTP transport for HTTP_PROXY + HTTP ALL_PROXY, honors explicit clear, and uses script-file stdio shim without argv token for SOCKS', async () => {
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const mockLease = {
+      serverName: 'cherry_studio' as const,
+      leaseId: 'lease-proxy',
+      url: 'http://127.0.0.1:43123/v1/internal/mcp/lease-proxy',
+      token: 'tok-proxy',
+      headers: { Authorization: 'Bearer tok-proxy' },
+      listApprovedToolNames: async () => ['knowledge__kb_search'],
+      resolveToolDisplayInfo: () => undefined,
+      hasActiveSseSubscriber: () => false,
+      notifyToolsChanged: async () => {},
+      dispose: async () => {}
+    }
+    MockApplicationUtils.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async () => mockLease)
+    })
+
+    // 1. Cherry's buildNodeProxyEnvironment sets both HTTP_PROXY and HTTP ALL_PROXY -> stays HTTP with NO_PROXY merged.
+    process.env.NO_PROXY = 'proc.internal'
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: { HTTP_PROXY: 'http://127.0.0.1:7890', ALL_PROXY: 'http://127.0.0.1:7890', NO_PROXY: 'corp.internal' },
+      hasExplicitOpenAiEnvOverride: false
+    })
+    let capturedLaunch: Parameters<typeof CodexSession.launch>[0] | undefined
+    let capturedOptions: Parameters<typeof CodexSession.launch>[1] | undefined
+    const launchSpy = vi.spyOn(CodexSession, 'launch').mockImplementation(async (launch, options) => {
+      capturedLaunch = launch
+      capturedOptions = options
+      return {
+        id: 'thread-proxy-http',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      executableOverride: 'codex',
+      args: ['app-server'],
+      env: {}
+    })
+    const hostHttp = new CodexSessionHost('s-proxy-http', 'a1', launch.config, launch.target, false)
+    await hostHttp.start('/repo')
+    expect(capturedLaunch?.env.NO_PROXY).toBe('corp.internal,localhost,127.0.0.1,::1')
+    expect(capturedLaunch?.env.no_proxy).toBe('corp.internal,localhost,127.0.0.1,::1')
+    expect(capturedOptions?.mcp).toMatchObject({
+      name: 'cherry_studio',
+      url: mockLease.url,
+      approvedTools: ['knowledge__kb_search']
+    })
+    await hostHttp.close()
+
+    // 2. Explicit ALL_PROXY: '' in launch env overrides inherited process ALL_PROXY and keeps HTTP transport.
+    process.env.ALL_PROXY = 'socks5://127.0.0.1:7891'
+    launchSpy.mockClear()
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: { ALL_PROXY: '' },
+      hasExplicitOpenAiEnvOverride: false
+    })
+    const hostCleared = new CodexSessionHost('s-proxy-cleared', 'a1', launch.config, launch.target, false)
+    await hostCleared.start('/repo')
+    expect(capturedOptions?.mcp).toMatchObject({
+      name: 'cherry_studio',
+      url: mockLease.url
+    })
+    await hostCleared.close()
+    delete process.env.ALL_PROXY
+
+    // 3. SOCKS ALL_PROXY in isolated launch uses script-file stdio shim with token in launch.env + envVars (never argv).
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { application } = await import('@application')
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-shim-test-'))
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key, filename) => {
+      if (key === 'feature.mcp.stdio_shim.temp') return filename ? path.join(tmpDir, filename) : tmpDir
+      return tmpDir
+    })
+    launchSpy.mockClear()
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: { ALL_PROXY: 'socks5://127.0.0.1:7891' },
+      hasExplicitOpenAiEnvOverride: false
+    })
+    const hostSocks = new CodexSessionHost('s-proxy-socks', 'a1', launch.config, launch.target, false)
+    try {
+      await hostSocks.start('/repo')
+      expect(capturedLaunch?.env.CHERRY_MCP_TOKEN).toBe(mockLease.token)
+      const isolatedMcp = capturedOptions?.mcp
+      expect(isolatedMcp).toMatchObject({
+        name: 'cherry_studio',
+        command: process.execPath,
+        envVars: ['CHERRY_MCP_TOKEN'],
+        approvedTools: ['knowledge__kb_search'],
+        env: expect.objectContaining({
+          CHERRY_MCP_URL: mockLease.url,
+          NODE_USE_ENV_PROXY: '0',
+          ALL_PROXY: '',
+          all_proxy: '',
+          HTTP_PROXY: '',
+          SOCKS_PROXY: '',
+          NO_PROXY: '127.0.0.1,localhost,::1'
+        })
+      })
+      if (isolatedMcp && 'command' in isolatedMcp) {
+        expect(isolatedMcp.args).toHaveLength(1)
+        expect(isolatedMcp.args[0]).toMatch(/stdio-http-mcp-shim-.*\.cjs$/)
+        expect(isolatedMcp.env).not.toHaveProperty('CHERRY_MCP_TOKEN')
+      }
+      await hostSocks.close()
+    } finally {
+      getPathSpy.mockRestore()
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('handles POSIX empty uppercase + lowercase proxy precedence, win32 case-insensitive overrides, and shared-pool SOCKS fallback', async () => {
+    const { prepareCodexGatewayProxy } = await import('../CodexSessionHost')
+    const savedAllProxy = process.env.ALL_PROXY
+    const savedLowerAllProxy = process.env.all_proxy
+    const savedSocksProxy = process.env.SOCKS_PROXY
+    const savedLowerSocksProxy = process.env.socks_proxy
+    delete process.env.ALL_PROXY
+    delete process.env.all_proxy
+    delete process.env.SOCKS_PROXY
+    delete process.env.socks_proxy
+
+    try {
+      // POSIX: empty uppercase ALL_PROXY must not mask active lowercase all_proxy=socks5://...
+      const posixLowerAll = prepareCodexGatewayProxy({ ALL_PROXY: '', all_proxy: 'socks5://127.0.0.1:7891' }, 'linux')
+      expect(posixLowerAll.useStdioFallback).toBe(true)
+
+      // POSIX: HTTP ALL_PROXY must not mask lowercase all_proxy=socks5://...
+      const posixMixedAll = prepareCodexGatewayProxy(
+        {
+          ALL_PROXY: 'http://127.0.0.1:7890',
+          all_proxy: 'socks5://127.0.0.1:7891',
+          HTTP_PROXY: 'http://127.0.0.1:7890'
+        },
+        'linux'
+      )
+      expect(posixMixedAll.useStdioFallback).toBe(true)
+
+      // POSIX: empty SOCKS_PROXY must not mask active lowercase socks_proxy.
+      const posixLowerSocks = prepareCodexGatewayProxy(
+        { SOCKS_PROXY: '', socks_proxy: 'socks5://127.0.0.1:7891' },
+        'linux'
+      )
+      expect(posixLowerSocks.useStdioFallback).toBe(true)
+
+      // win32: case-insensitive empty override disables inherited process proxy.
+      process.env.ALL_PROXY = 'socks5://127.0.0.1:7891'
+      const winCleared = prepareCodexGatewayProxy({ all_proxy: '' }, 'win32')
+      expect(winCleared.useStdioFallback).toBe(false)
+      delete process.env.ALL_PROXY
+    } finally {
+      if (savedAllProxy !== undefined) process.env.ALL_PROXY = savedAllProxy
+      if (savedLowerAllProxy !== undefined) process.env.all_proxy = savedLowerAllProxy
+      if (savedSocksProxy !== undefined) process.env.SOCKS_PROXY = savedSocksProxy
+      if (savedLowerSocksProxy !== undefined) process.env.socks_proxy = savedLowerSocksProxy
+    }
+
+    // Shared-pool (isolated: false, no executableOverride) SOCKS launch passes stdio shim via threadMcp.
+    const fs = await import('node:fs/promises')
+    const os = await import('node:os')
+    const path = await import('node:path')
+    const { application } = await import('@application')
+    const { MockApplicationUtils } = await import('@test-mocks/main/application')
+    const { agentService } = await import('@data/services/AgentService')
+    const { agentProviderService } = await import('@data/services/AgentProviderService')
+    const { agentSessionService } = await import('@data/services/AgentSessionService')
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-shared-shim-'))
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key, filename) => {
+      if (key === 'feature.mcp.stdio_shim.temp') return filename ? path.join(tmpDir, filename) : tmpDir
+      return tmpDir
+    })
+    const mockLease = {
+      serverName: 'cherry_studio' as const,
+      leaseId: 'lease-shared',
+      url: 'http://127.0.0.1:43124/v1/internal/mcp/lease-shared',
+      token: 'tok-shared',
+      headers: { Authorization: 'Bearer tok-shared' },
+      listApprovedToolNames: async () => ['knowledge__kb_search'],
+      resolveToolDisplayInfo: () => undefined,
+      hasActiveSseSubscriber: () => false,
+      notifyToolsChanged: async () => {},
+      dispose: async () => {}
+    }
+    MockApplicationUtils.setService('ApiGatewayService', {
+      issueSessionMcpGateway: vi.fn(async () => mockLease)
+    })
+    const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
+      id: 'a1',
+      type: 'local',
+      mcps: [],
+      knowledgeBaseIds: ['kb-1'],
+      disabledTools: [],
+      configuration: {}
+    } as unknown as ReturnType<typeof agentService.getAgent>)
+    const getBindingSpy = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      enabled: true,
+      providerId: 'local-backend',
+      browserControl: 'disabled',
+      env: {},
+      encryptedEnv: null
+    } as ReturnType<typeof agentProviderService.getBinding>)
+    const getLocalModelSpy = vi.spyOn(agentSessionService, 'getLocalModel').mockReturnValue(undefined)
+    let capturedThreadMcp: Record<string, unknown> | undefined
+    const poolOpenSpy = vi.fn(async (options: { threadMcp?: Record<string, unknown> }) => {
+      capturedThreadMcp = options.threadMcp
+      return {
+        id: 'thread-shared',
+        info: {
+          mode: { id: 'codex-mode', name: 'Mode', currentValue: 'workspace', options: [] },
+          models: [],
+          commands: [],
+          supportsImages: false,
+          images: false,
+          supportsEffort: false
+        },
+        send: async () => {},
+        interrupt: async () => {},
+        close: async () => {}
+      } as unknown as CodexSession
+    })
+    const launchPoolSpy = vi.spyOn(CodexSession, 'launchPool').mockReturnValue({
+      open: poolOpenSpy,
+      close: async () => {}
+    } as unknown as ReturnType<typeof CodexSession.launchPool>)
+    resolveCodexLaunchMock.mockResolvedValue({
+      executable: 'codex',
+      args: ['app-server'],
+      env: { SOCKS_PROXY: 'socks5://127.0.0.1:7891' },
+      hasExplicitOpenAiEnvOverride: false
+    })
+    const launch = localLaunch({
+      presetId: 'codex',
+      enabled: true,
+      args: ['app-server'],
+      env: {}
+    })
+    const sharedHost = new CodexSessionHost('s-shared-socks', 'a1', launch.config, launch.target, false)
+    try {
+      await sharedHost.start('/repo')
+      expect(capturedThreadMcp).toMatchObject({
+        name: 'cherry_studio',
+        command: process.execPath,
+        approvedTools: ['knowledge__kb_search'],
+        env: expect.objectContaining({
+          CHERRY_MCP_TOKEN: 'tok-shared',
+          CHERRY_MCP_URL: mockLease.url,
+          NODE_USE_ENV_PROXY: '0',
+          SOCKS_PROXY: ''
+        })
+      })
+      expect(capturedThreadMcp).not.toHaveProperty('envVars')
+    } finally {
+      await sharedHost.close()
+      launchPoolSpy.mockRestore()
+      getAgentSpy.mockRestore()
+      getBindingSpy.mockRestore()
+      getLocalModelSpy.mockRestore()
+      getPathSpy.mockRestore()
+      await fs.rm(tmpDir, { recursive: true, force: true })
     }
   })
 })

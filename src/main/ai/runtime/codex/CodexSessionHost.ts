@@ -26,6 +26,13 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import {
+  AGENT_PROXY_BYPASS_KEYS,
+  AGENT_PROXY_ENDPOINT_KEYS,
+  getActiveAgentProxyValues,
+  mergeAgentLoopbackProxyBypass
+} from '@main/services/proxy/agentProxyEnvironment'
+import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
@@ -46,11 +53,78 @@ import {
   isHostBrowserControlAllowed,
   isHostBrowserControlReadOnly
 } from '../LocalSessionCapabilityHost'
+import { buildStdioHttpMcpShimConfig } from '../stdioHttpMcpShim'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
 
 const gatewayTokenEnv = 'CHERRY_MCP_GATEWAY_TOKEN'
+const STDIO_SHIM_TOKEN_ENV = 'CHERRY_MCP_TOKEN'
+const PROXY_ALL_NORMALIZED_KEYS = new Set(
+  [...AGENT_PROXY_ENDPOINT_KEYS, ...AGENT_PROXY_BYPASS_KEYS].map((k) => k.toLowerCase())
+)
+
+function collectProcessProxyEnv(platform: NodeJS.Platform): Record<string, string> {
+  if (platform !== 'win32') return getProxyEnvironment()
+  const collected: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string' && value.trim() !== '' && PROXY_ALL_NORMALIZED_KEYS.has(key.toLowerCase())) {
+      collected[key] = value
+    }
+  }
+  return collected
+}
+
+export function prepareCodexGatewayProxy(
+  launchEnv: Readonly<Record<string, string>>,
+  platform: NodeJS.Platform = process.platform
+): { env: Record<string, string>; useStdioFallback: boolean } {
+  const processProxyEnv = collectProcessProxyEnv(platform)
+  const launchNormalizedKeys =
+    platform === 'win32' ? new Set(Object.keys(launchEnv).map((key) => key.toLowerCase())) : undefined
+
+  // Explicit keys in launchEnv (including empty-string clears like ALL_PROXY: '') take precedence.
+  const effectiveEnv: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(processProxyEnv)) {
+    const overridden =
+      platform === 'win32' ? launchNormalizedKeys!.has(key.toLowerCase()) : Object.hasOwn(launchEnv, key)
+    if (!overridden) effectiveEnv[key] = value
+  }
+  for (const [key, value] of Object.entries(launchEnv)) {
+    effectiveEnv[key] = value
+  }
+
+  const hasAnyProxy = getActiveAgentProxyValues(effectiveEnv, AGENT_PROXY_ENDPOINT_KEYS, { platform }).length > 0
+  const socksProxies = getActiveAgentProxyValues(effectiveEnv, ['SOCKS_PROXY', 'socks_proxy'], { platform })
+  const allProxies = getActiveAgentProxyValues(effectiveEnv, ['ALL_PROXY', 'all_proxy'], { platform })
+  const httpProxies = getActiveAgentProxyValues(effectiveEnv, ['HTTP_PROXY', 'http_proxy'], { platform })
+  // Cherry's buildNodeProxyEnvironment sets ALL_PROXY alongside HTTP_PROXY for plain HTTP proxies.
+  // Only fall back to the proxy-cleared stdio shim for SOCKS proxies or bare ALL_PROXY without HTTP_PROXY.
+  const useStdioFallback =
+    socksProxies.length > 0 ||
+    allProxies.some((value) => /^socks/i.test(value.trim())) ||
+    (allProxies.length > 0 && httpProxies.length === 0)
+
+  const env: Record<string, string> = { ...launchEnv }
+  if (hasAnyProxy) {
+    const merged = mergeAgentLoopbackProxyBypass(effectiveEnv, { platform })
+    if (typeof merged.NO_PROXY === 'string') env.NO_PROXY = merged.NO_PROXY
+    if (typeof merged.no_proxy === 'string') env.no_proxy = merged.no_proxy
+  }
+  return { env, useStdioFallback }
+}
+
+function buildCodexStdioShimConfig(url: string, token: string | undefined, approvedTools: readonly string[]) {
+  const shim = buildStdioHttpMcpShimConfig(url, token, { useScriptFile: true })
+  return {
+    name: CHERRY_GATEWAY_SERVER_NAME,
+    command: shim.command,
+    args: shim.args,
+    env: Object.fromEntries(shim.env.map(({ name, value }) => [name, value])),
+    ...(token === undefined ? { envVars: [STDIO_SHIM_TOKEN_ENV] } : {}),
+    approvedTools
+  }
+}
 
 export interface CodexConnectionOptions {
   systemPrompt?: string | { mode: 'append' | 'override'; text: string }
@@ -236,23 +310,40 @@ export class CodexSessionHost extends LocalConnection {
   private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
     const gatewayLease = this.capabilityHost.lease
     const approvedTools = gatewayLease ? await gatewayLease.listApprovedToolNames() : []
-    const mcp = gatewayLease && {
-      name: CHERRY_GATEWAY_SERVER_NAME,
-      url: gatewayLease.url,
-      approvedTools
-    }
-    if (this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride) {
-      if (!gatewayLease || !mcp) return CodexSession.launch(launch, options, host)
+    const proxy = gatewayLease ? prepareCodexGatewayProxy(launch.env) : undefined
+    const effectiveLaunch = proxy ? { ...launch, env: proxy.env } : launch
+    const isolated = Boolean(
+      this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride
+    )
+    const mcp =
+      gatewayLease &&
+      (proxy?.useStdioFallback
+        ? buildCodexStdioShimConfig(gatewayLease.url, isolated ? undefined : gatewayLease.token, approvedTools)
+        : {
+            name: CHERRY_GATEWAY_SERVER_NAME,
+            url: gatewayLease.url,
+            approvedTools
+          })
+    if (isolated) {
+      if (!gatewayLease || !mcp) return CodexSession.launch(effectiveLaunch, options, host)
+      if ('command' in mcp) {
+        return CodexSession.launch(
+          { ...effectiveLaunch, env: { ...effectiveLaunch.env, [STDIO_SHIM_TOKEN_ENV]: gatewayLease.token } },
+          { ...options, mcp },
+          host
+        )
+      }
       return CodexSession.launch(
-        { ...launch, env: { ...launch.env, [gatewayTokenEnv]: gatewayLease.token } },
+        { ...effectiveLaunch, env: { ...effectiveLaunch.env, [gatewayTokenEnv]: gatewayLease.token } },
         { ...options, mcp: { ...mcp, tokenEnv: gatewayTokenEnv } },
         host
       )
     }
-    const threadMcp = gatewayLease && mcp ? { ...mcp, headers: { ...gatewayLease.headers } } : undefined
-    const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
+    const threadMcp =
+      gatewayLease && mcp ? ('command' in mcp ? mcp : { ...mcp, headers: { ...gatewayLease.headers } }) : undefined
+    const lease = await acquireCodex({ agentId: this.agentId, launch: effectiveLaunch }, async (retire) => ({
       resource: {
-        pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
+        pool: CodexSession.launchPool(effectiveLaunch, { headless: false, placement: 'shared' }, codexProcessHost),
         retire
       },
       // Codex owns the server lease for each open thread.
@@ -277,7 +368,7 @@ export class CodexSessionHost extends LocalConnection {
       await lease.release()
       if (error instanceof CodexThreadReloadRequired) {
         options.signal.throwIfAborted()
-        return CodexSession.launch(launch, { ...options, threadMcp }, host)
+        return CodexSession.launch(effectiveLaunch, { ...options, threadMcp }, host)
       }
       throw error
     }

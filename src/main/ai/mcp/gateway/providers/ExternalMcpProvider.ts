@@ -153,7 +153,8 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
           { id: tool.id, name: tool.name, readOnlyHint: tool.annotations?.readOnlyHint },
           {
             headless: ctx.headless,
-            disabled: ctx.disabledTools
+            disabled: ctx.disabledTools,
+            serverName: entry.server.name
           }
         )
         if (!visible) continue
@@ -166,6 +167,7 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
           target: {
             kind: 'external',
             serverId: entry.server.id,
+            serverName: entry.server.name,
             wireServerName: entry.wirePrefix,
             resolvePolicyTool: (toolName) => {
               const latest = catalog
