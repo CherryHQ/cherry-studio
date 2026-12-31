@@ -460,9 +460,8 @@ class SlackAdapter extends ChannelAdapter {
     const userId = event.user ?? ''
     const userName = await this.resolveUserName(userId)
 
-    // Strip bot mentions from text
     const rawText = event.text ?? ''
-    const text = rawText.replace(/<@[A-Z0-9]+>/g, '').trim()
+    const text = (this.botUserId ? rawText.replaceAll(`<@${this.botUserId}>`, '') : rawText).trim()
 
     // Extract images and files from attachments
     const imageUrls: string[] = []
