@@ -13,7 +13,7 @@ import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { artifactService } from '@data/services/ArtifactService'
 import { backfillPastOutputs } from '@main/ai/agents/ArtifactBackfillService'
 
-import { createCherryToolsServer } from '../cherryBuiltinTools'
+import { createFilesServer } from '../filesServer'
 import { callBuiltinTool, toolText } from './builtinMcpClient'
 
 describe('report_artifacts indexes the Agent outputs', () => {
@@ -22,17 +22,17 @@ describe('report_artifacts indexes the Agent outputs', () => {
   let sessionId: string
 
   function createServer() {
-    return createCherryToolsServer({
+    return createFilesServer({
       agentId: 'reporter',
       agentDataPath: workspacePath,
       sessionId,
-      workspaceSource: { type: 'system' },
       workspacePath,
       trustedNotifyChannels: [],
       allowAnyOwnedNotifyChannel: false,
       ownerSessionId: `agent-session:${sessionId}`,
       roots: [{ uri: pathToFileURL(workspacePath).href, name: 'workspace' }],
-      getKnowledgeAccess: () => ({ allKnowledgeBases: false, baseIds: [] })
+      workspaceType: 'user',
+      hostFiles: false
     })
   }
 

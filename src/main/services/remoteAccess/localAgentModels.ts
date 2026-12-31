@@ -2,6 +2,7 @@ import { dshModelAddress } from '@cherrystudio/agent-runtime-deepseek-harness-ac
 import { agentProviderService, type LocalAgentProviderPrecondition } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { acpPreset } from '@main/ai/runtime/acp/acpPresets'
 import { listLocalAgentModels } from '@main/ai/runtime/LocalRuntimeDriver'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
@@ -69,6 +70,8 @@ export function isLocalAgentGatewayModelEligible(
     !provider?.isEnabled ||
     isAgentOnlyProvider(provider) ||
     !model.isEnabled ||
+    // External CLI agents keep a real model: only in-process Agent sessions route a registered model.
+    modelRouterRegistry.get(model.id) ||
     !isGatewayRoutableModel(model) ||
     !cloud.isSelectable(model, true)
   ) {
@@ -122,6 +125,15 @@ async function runNativeProbe(
   }
   const catalog = await listLocalAgentModels(probeConfig)
   return filterSelectableLocalNativeModels(binding, catalog)
+}
+
+export function peekCachedLocalNativeModels(
+  binding: LocalAgentRuntime & LocalAgentProviderPrecondition
+): LocalAgentModelCatalog['models'] | undefined {
+  const key = nativeProbeKey(binding)
+  const cached = nativeCatalogCache.get(key)
+  if (!cached || cached.expiresAt <= Date.now()) return undefined
+  return cached.models
 }
 
 export type NativeModelProbeResult = { ok: true; models: LocalAgentModelCatalog['models'] } | { ok: false }

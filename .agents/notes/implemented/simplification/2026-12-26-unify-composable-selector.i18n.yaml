@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/simplification/2026-12-26-unify-composable-selector.md
+2026-12-26-unify-composable-selector.md: ff876cf1d8b7f4cce4519836e7a41c4593b04a89
+2026-12-26-unify-composable-selector.zh.md: d4caf25e3998d9f0df24e3bbe414afa520a2bdc0

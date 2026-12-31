@@ -6,7 +6,7 @@
  * scope of the network permission, not a permission of its own (design §7).
  */
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, gte, lt, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { miniAppGrantTable } from '@data/db/schemas/miniApp'
@@ -50,6 +50,20 @@ export function listGrants(appId: string): string[] {
   const preview = application.getExisting('MiniAppPreviewService')?.getPreviewByRuntimeId(appId)
   if (preview) return preview.grants
   return listGrantsTx(application.get('DbService').getDb(), appId)
+}
+
+/** Indexed point lookup against `mag_app_permission_unique_idx` for bridge hot-path authorization. */
+export function hasGrant(appId: string, permission: string): boolean {
+  return (
+    application
+      .get('DbService')
+      .getDb()
+      .select({ one: sql<number>`1` })
+      .from(miniAppGrantTable)
+      .where(and(eq(miniAppGrantTable.appId, appId), eq(miniAppGrantTable.permission, permission)))
+      .limit(1)
+      .get() !== undefined
+  )
 }
 
 /**
@@ -150,7 +164,7 @@ export function diffDeclaredHosts(previous: MiniAppManifest, next: MiniAppManife
 }
 
 export function assertGranted(appId: string, key: string): void {
-  if (!listGrants(appId).includes(key)) throw new PermissionDeniedError(appId, key)
+  if (!hasGrant(appId, key)) throw new PermissionDeniedError(appId, key)
 }
 
 /**
@@ -181,8 +195,23 @@ export function assertMethodAllowed(appId: string, method: MiniAppMethod): void 
 
   // `sibling`: introspection, allowed once the app holds anything in the namespace.
   // Refusing it narrows nothing — it only makes the app fail blind.
-  const namespace = `${method.split('.')[0]}.`
-  if (!listGrants(appId).some((g) => g.startsWith(namespace))) {
+  const ns = method.split('.')[0]
+  const hasSibling =
+    application
+      .get('DbService')
+      .getDb()
+      .select({ one: sql<number>`1` })
+      .from(miniAppGrantTable)
+      .where(
+        and(
+          eq(miniAppGrantTable.appId, appId),
+          gte(miniAppGrantTable.permission, `${ns}.`),
+          lt(miniAppGrantTable.permission, `${ns}/`)
+        )
+      )
+      .limit(1)
+      .get() !== undefined
+  if (!hasSibling) {
     throw new PermissionDeniedError(appId, method)
   }
 }

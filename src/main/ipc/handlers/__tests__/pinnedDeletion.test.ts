@@ -14,7 +14,7 @@ vi.mock('@data/services/MessageService', () => ({ messageService: {} }))
 vi.mock('@main/services/file', () => ({ openRequestPath: vi.fn() }))
 vi.mock('@main/ai/agents/createAgent', () => ({ createAgent: vi.fn() }))
 vi.mock('@main/ai/agents/createBuiltinSkillSession', () => ({ createBuiltinSkillSession: vi.fn() }))
-vi.mock('@main/ai/agents/createBuiltinSupportSession', () => ({ createBuiltinSupportSession: vi.fn() }))
+vi.mock('@main/ai/agents/createFeedbackSession', () => ({ createFeedbackSession: vi.fn() }))
 vi.mock('@main/ai/agents/AgentLifecycleService', () => ({
   AgentSessionArchiveBusyError: class AgentSessionArchiveBusyError extends Error {
     constructor(readonly sessionIds: string[]) {

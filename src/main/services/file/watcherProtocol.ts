@@ -29,7 +29,7 @@ export type WatcherOptions = WatcherInput['options']
 export const watcherMessageSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.enum(['add', 'addDir', 'unlink', 'unlinkDir', 'change']), path: z.string() }),
   z.object({ kind: z.literal('ready') }),
-  z.object({ kind: z.literal('error'), message: z.string() }),
+  z.object({ kind: z.literal('error'), message: z.string(), code: z.string().optional() }),
   z.object({ kind: z.literal('warning'), message: z.string(), error: z.string() }),
   z.object({ kind: z.literal('closed') })
 ])

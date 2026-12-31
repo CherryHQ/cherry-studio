@@ -592,6 +592,24 @@ describe('trashPurgeJobHandler', () => {
     expect(result).toMatchObject({ skipped: false, purged: expect.objectContaining({ topic: 1 }) })
     expect(allIds(dbh.db.select({ id: topicTable.id }).from(topicTable).all())).toEqual(['topic-active'])
     expect(fileManagerMock.runSweep).toHaveBeenCalledTimes(1)
+    expect(agentSessionDeliveryServiceMock.purgeExpiredAgents).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      {
+        cascadeCustomAcpOrphans: false
+      }
+    )
+  })
+
+  it('passes cascadeCustomAcpOrphans: true for scheduled retention purges', async () => {
+    await trashPurgeJobHandler.execute(makeCtx({ emptyAll: false }))
+    expect(agentSessionDeliveryServiceMock.purgeExpiredAgents).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      {
+        cascadeCustomAcpOrphans: true
+      }
+    )
   })
 
   it('refuses an unbounded manual purge when its saved job cannot be found', async () => {

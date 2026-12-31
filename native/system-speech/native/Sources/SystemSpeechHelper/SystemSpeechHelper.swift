@@ -4,10 +4,17 @@ import Foundation
 enum SystemSpeechHelper {
     static func main() async {
         do {
-            let data = FileHandle.standardInput.readDataToEndOfFile()
-            let request = try JSONDecoder().decode(NativeRequest.self, from: data)
-            let command = try request.validated()
-            try await execute(command)
+            var input = InputLines(FileHandle.standardInput.bytes.makeAsyncIterator())
+            var data = try await input.next() ?? Data()
+            var request = try? JSONDecoder().decode(NativeRequest.self, from: data)
+            // Only a streaming request leaves stdin open; every other command still owns the whole input.
+            if request?.operation != .transcribeStream {
+                data.append(0x0A)
+                data.append(try await input.rest())
+                request = try JSONDecoder().decode(NativeRequest.self, from: data)
+            }
+            guard let command = try request?.validated() else { throw HelperError(code: .invalidRequest) }
+            try await execute(command, input: &input)
         } catch let error as HelperError {
             write(FailureEnvelope(error: error))
         } catch is DecodingError {
@@ -17,7 +24,10 @@ enum SystemSpeechHelper {
         }
     }
 
-    private static func execute(_ command: ValidatedCommand) async throws {
+    private static func execute(
+        _ command: ValidatedCommand,
+        input: inout InputLines<FileHandle.AsyncBytes.AsyncIterator>
+    ) async throws {
         switch command {
         case let .resolveVoice(locale):
             let result = ResolveVoiceResult(voice: AppleTts.defaultVoice(locale: locale))
@@ -56,6 +66,9 @@ enum SystemSpeechHelper {
         case let .transcribe(locale, inputPath):
             let result = try await AppleAsr.transcribe(locale: locale, inputPath: inputPath)
             write(SuccessEnvelope(value: TranscribeSuccess(result: result)))
+        case let .transcribeStream(locale, sampleRate):
+            guard #available(macOS 26.0, *) else { throw HelperError(code: .unsupportedOs) }
+            try await AppleStreamingAsr.transcribe(locale: locale, sampleRate: sampleRate, input: &input)
         }
     }
 

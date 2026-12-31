@@ -30,7 +30,7 @@ import { mergeLiveReplies, mergeMessagesById } from '@renderer/utils/message/mer
 import { activeReplyIds, replyParts } from '@renderer/utils/message/messagePartRows'
 import { isRenderableConversationMessage } from '@renderer/utils/message/messageProjection'
 import type { ActiveExecution, ComposerChatTarget } from '@shared/ai/transport'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { ServiceTierSelection, UniqueModelId } from '@shared/data/types/model'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
@@ -67,6 +67,7 @@ interface UseChatRuntimeStateParams {
   messagesCacheWrite?: UseTopicMessagesCacheParams['writeCache']
   assistant?: Assistant
   composerModelId?: UniqueModelId
+  composerTurnOptions?: AssistantTurnOptions
   onBranchLiveStateChange?: (state: TopicMessageFlowLiveState | null) => void
 }
 
@@ -118,6 +119,7 @@ export function useChatRuntimeState({
   messagesCacheWrite,
   assistant,
   composerModelId,
+  composerTurnOptions,
   onBranchLiveStateChange
 }: UseChatRuntimeStateParams) {
   const [scrollToBottomOnSend] = usePreference('chat.message.scroll_to_bottom_on_send')
@@ -510,7 +512,8 @@ export function useChatRuntimeState({
     scrollToBottom,
     startNewContextBlocked: isHistoryLoading || isTurnBusy,
     assistant,
-    composerModelId
+    composerModelId,
+    composerTurnOptions
   })
   const errorToasts = useConversationErrorToasts(topic.id, {
     retry: retryFailedMessage,
@@ -540,6 +543,7 @@ export function useChatRuntimeState({
 
   return {
     messages: displayMessages,
+    activeLiveReply: liveAssistants.find((reply) => reply.id === activeNodeId),
     partsByMessageId,
     streamingLayers,
     isTurnBusy,

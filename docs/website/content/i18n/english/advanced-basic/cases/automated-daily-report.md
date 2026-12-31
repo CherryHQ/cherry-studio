@@ -65,7 +65,7 @@ Read the data added yesterday in the current working directory and generate a Ch
 | Run failed | [Execution History] → [View Session] |
 | File not generated | Working directory, permission requests, and Agent file tools |
 | Message not delivered | Channel status, recipient target, and platform logs |
-| Duplicate content | Whether heartbeat and multiple identical schedules are enabled simultaneously |
+| Duplicate content | Whether multiple identical schedules are enabled |
 
 ## Recommended Setup and Completion Criteria
 

@@ -29,8 +29,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     namingEnabled: await window.api.preference.get('topic.naming.enabled'),
     menuMode: await window.api.preference.get('menu.presentation_mode')
   }))
-  // Branch launches divert logs into the run profile while a packaged build logs to the OS directory,
-  // so ask the run-owned application where cleanup will look instead of assuming one layout.
+  // Electron owns the logs path for both isolated branch runs and packaged builds.
   const appLogsDirectory = async () => {
     const record = app.record
     assertOwnedProcess(record, record.electronPid, 'electron')
@@ -47,12 +46,7 @@ export async function clearCacheItems(app: RegressionApp, page: Page, testInfo: 
     if (!target) throw new Error('UNCOVERED: the run-owned main-process inspector target is missing')
     return evaluateCdpExpression<string>(
       target.webSocketDebuggerUrl,
-      `(async () => {
-        const application = Object.values(process.mainModule.require('node:module')._cache)
-          .map(module => module.exports?.application).find(candidate => candidate?.getPath)
-        if (!application) throw new Error('UNCOVERED: application path inspection is unavailable')
-        return application.getPath('app.logs')
-      })()`
+      `process.mainModule.require('electron').app.getPath('logs')`
     )
   }
   const server = await startMockChatServer()

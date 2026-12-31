@@ -152,3 +152,83 @@ describe('read-only git tag and remote commands', () => {
     await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
   })
 })
+
+describe('standalone shell assignments in read-only guard', () => {
+  it.each([
+    'export GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'export GIT_EXTERNAL_DIFF="sh -c touch" && git diff',
+    'declare -x GIT_PAGER="sh -c touch"; git log',
+    'typeset -x GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'readonly GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'PATH=/tmp/evil; ls',
+    'PATH+=":/tmp/evil"; ls',
+    'PATH=(/tmp/evil); ls',
+    'PATH=(LC_ALL=C); ls',
+    'GIT_EXTERNAL_DIFF="sh -c touch"; git diff',
+    'LC_ALL=C; git status'
+  ])('keeps standalone/declared assignment %s non-read-only', async (command) => {
+    await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(false)
+  })
+
+  it.each(['LC_ALL=C git status', 'NO_COLOR=1 rg -n foo src/'])(
+    'still classifies safe per-command prefix assignment %s as read-only',
+    async (command) => {
+      await expect(isReadOnlyCommand(command, 'bash')).resolves.toBe(true)
+    }
+  )
+})
+
+describe('dynamic arguments in conditional read-only commands', () => {
+  it.each([
+    ['git grep --open-files-in-pager="$CMD" foo', 'bash'],
+    ['git grep "--open-files-in-pager=$CMD" foo', 'bash'],
+    ['git grep --op="$CMD" foo', 'bash'],
+    ['git grep -O"$CMD" foo', 'bash'],
+    ['git grep -iO"$CMD" foo', 'bash'],
+    ['git grep --op{,en}=sh foo', 'bash'],
+    ['git grep "$OPT" foo', 'bash'],
+    ['git diff "--output=$FILE"', 'bash'],
+    ['git log "--output=$FILE"', 'bash'],
+    ['git show "--output=$FILE"', 'bash'],
+    ['git diff --out{put,}=evil.txt', 'bash'],
+    ['git diff {--output=evil.txt,--stat}', 'bash'],
+    ['git diff "$OPT"', 'bash'],
+    ['rg "--pre=$CMD" foo .', 'bash'],
+    ['rg "--hostname-bin=$CMD" foo .', 'bash'],
+    ['rg --pr{e,e-glob}=sh foo .', 'bash'],
+    ['rg {--pre,sh} foo .', 'bash'],
+    ['rg "$OPT" foo .', 'bash'],
+    ['fd "--exec=$CMD"', 'bash'],
+    ['fd "--exec-batch=$CMD"', 'bash'],
+    ['fd "-x$CMD"', 'bash'],
+    ['fd "-X$CMD"', 'bash'],
+    ['fd {--exec,rm}', 'bash'],
+    ['fd "$OPT"', 'bash'],
+    ['find . {-delete,-print}', 'bash'],
+    ['find . "-exec$EMPTY" rm {} +', 'bash'],
+    ['find . "$ACTION"', 'bash'],
+    ['tree "--output=$FILE"', 'bash'],
+    ['tree "-o$FILE"', 'bash'],
+    ['tree {-o,out.txt}', 'bash'],
+    ['tree "$OPT"', 'bash'],
+    ['sed -n 1,$p README.md', 'bash'],
+    ['git grep "--open-files-in-pager=$cmd" foo', 'powershell'],
+    ['git diff "--output=$file"', 'powershell'],
+    ['rg "--pre=$cmd" foo .', 'powershell'],
+    ['fd "--exec=$cmd"', 'powershell'],
+    ['find . $action', 'powershell'],
+    ['tree "-o$file"', 'powershell']
+  ] as const)('rejects dynamic argument in %s (%s)', async (command, dialect) => {
+    await expect(isReadOnlyCommand(command, dialect)).resolves.toBe(false)
+  })
+
+  it.each([
+    ["sed -n '1,$p' README.md", 'bash'],
+    ['find . -maxdepth 2 -name "*.ts"', 'bash'],
+    ["rg --pre-glob '*.gz' foo src/", 'bash'],
+    ['ls "$DIR"', 'bash'],
+    ['Get-ChildItem $dir', 'powershell']
+  ] as const)('still classifies static/pure command %s (%s) as read-only', async (command, dialect) => {
+    await expect(isReadOnlyCommand(command, dialect)).resolves.toBe(true)
+  })
+})

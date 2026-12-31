@@ -6,7 +6,7 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import {
   acpPermissionChoice,
   connectAcpStdio,
-  type AcpDesktopEvents,
+  type AcpSessionEvents,
   type AcpSessionNotification
 } from '@cherrystudio/agent-runtime-acp/v1'
 import {
@@ -637,7 +637,7 @@ describe('GrokSubagentBridge', () => {
     const tools: Array<{ id: string; patch: Record<string, unknown> }> = []
     const sessionMessages: Array<{ sessionId: string; update: unknown }> = []
 
-    const events: AcpDesktopEvents = {
+    const events: AcpSessionEvents = {
       opened() {},
       nativeTurn: () => true,
       content() {},

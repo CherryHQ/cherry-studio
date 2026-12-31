@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { Markdown } from '../markdown'
 import { StreamingMarkdown } from '../streaming-markdown'
@@ -48,11 +48,28 @@ describe('Markdown footnotes', () => {
     }
   )
 
+  it('uses caller-supplied external-link labels', async () => {
+    const user = userEvent.setup()
+    render(
+      <Markdown id="external-labels" linkLabels={{ externalLink: '外部链接', openLink: '打开链接', close: '关闭' }}>
+        {'[Guide](https://example.com/guide)'}
+      </Markdown>
+    )
+    await user.click(screen.getByRole('button', { name: 'Guide' }))
+    expect(screen.getByRole('dialog', { name: '外部链接' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: '打开链接' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: '关闭' })).not.toBeNull()
+  })
+
   it('preserves external-link confirmation beside a footnote', async () => {
     const user = userEvent.setup()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     render(<Markdown id="external">{'[Guide](https://example.com/guide) and note[^1].\n\n[^1]: Explanation'}</Markdown>)
     await user.click(screen.getByRole('button', { name: 'Guide' }))
     expect(screen.getByText('https://example.com/guide')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Open link' }))
+    expect(open).toHaveBeenCalledWith('https://example.com/guide', '_blank', 'noreferrer')
+    open.mockRestore()
   })
 
   it.each(['static', 'streaming'] as const)(

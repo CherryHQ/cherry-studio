@@ -18,6 +18,7 @@
  * capability / descriptor instead.
  */
 import type { ReasoningFamilyRule } from '../schemas/model'
+import { foldModelAliases } from '../utils/normalize'
 
 /**
  * Creator-agnostic id shapes that mark a reasoning model regardless of
@@ -49,7 +50,7 @@ function membershipRegex(pattern: string): RegExp {
  * lowercase, Fireworks `1p5` → `1.5`, strip the namespace prefix and the
  * `:free` / `(free)` / `:cloud` listing suffixes.
  */
-function membershipBaseName(rawModelId: string): string {
+export function normalizeReasoningBaseName(rawModelId: string): string {
   const normalized = rawModelId.toLowerCase().startsWith('accounts/fireworks/models/')
     ? rawModelId.replace(/(\d)p(?=\d)/g, '$1.')
     : rawModelId
@@ -58,12 +59,12 @@ function membershipBaseName(rawModelId: string): string {
   if (base.endsWith(':free')) base = base.slice(0, -':free'.length)
   if (base.endsWith('(free)')) base = base.slice(0, -'(free)'.length)
   if (base.endsWith(':cloud')) base = base.slice(0, -':cloud'.length)
-  return base
+  return foldModelAliases(base)
 }
 
 /** Test an id against the rule table: profile rules + generic shapes grant membership. */
 export function matchReasoningMembership(rawModelId: string, rules: readonly ReasoningFamilyRule[]): boolean {
-  const id = membershipBaseName(rawModelId)
+  const id = normalizeReasoningBaseName(rawModelId)
   if (NON_REASONING_GUARD.test(id)) return false
   return (
     rules.some((rule) => rule.template !== true && membershipRegex(rule.pattern).test(id)) ||

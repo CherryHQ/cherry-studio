@@ -30,6 +30,7 @@
   "file_preview.unsupported.action": "Abrir com aplicação padrão",
   "file_preview.unsupported.description": "Este tipo de ficheiro ainda não pode ser visualizado.",
   "file_preview.unsupported.title": "Visualização indisponível",
+  "preview.dialog": "Abrir janela de pré-visualização",
   "preview.flip_horizontal": "Virar Horizontalmente",
   "preview.flip_vertical": "Virar Verticalmente",
   "preview.label": "Pré-visualização",

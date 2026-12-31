@@ -1,25 +1,23 @@
 import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode, Ref } from 'react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, type Ref, createContext, use, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as ModelTags from '@renderer/components/tags/Model'
 import { CommandRuntimeContext, type CommandHandler } from '@renderer/hooks/command'
 import { toast } from '@renderer/services/toast'
 import type * as ModelUtils from '@renderer/utils/model'
-import type { Model, UniqueModelId } from '@shared/data/types/model'
+import { MODEL_CAPABILITY, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import type { SelectorShellBottomAction, SelectorShellProps } from '../../SelectorShell'
 import { MODEL_SELECTOR_TAGS } from '../filters'
 import { ModelSelector } from '../ModelSelector'
 import type { FlatListItem, ModelSelectorModelItem, UseModelSelectorDataResult } from '../types'
 import type * as ModelSelectorData from '../useModelSelectorData'
 
 const mocks = vi.hoisted(() => ({
-  bottomActions: [] as SelectorShellBottomAction[],
   loggerError: vi.fn(),
   openSettingsTab: vi.fn(),
   shellEvents: [] as string[],
@@ -57,8 +55,6 @@ vi.mock('@renderer/utils/platform', () => ({
 }))
 
 vi.mock('@cherrystudio/ui/icons', () => ({
-  getProviderIconAssetMetrics: () => ({ canvasScale: 1, kind: 'glyph' }),
-  resolveProviderIconRef: () => undefined,
   useIcon: () => undefined
 }))
 
@@ -81,14 +77,12 @@ vi.mock('@renderer/components/VirtualList', async () => {
       ref,
       list,
       children,
-      keepMountedIndexes = [],
-      onScroll
+      keepMountedIndexes = []
     }: {
       ref?: Ref<{ scrollToIndex: typeof mocks.scrollToIndex }>
       list: FlatListItem[]
       children: (item: FlatListItem, index: number) => ReactNode
       keepMountedIndexes?: readonly number[]
-      onScroll?: () => void
     }) => {
       React.useImperativeHandle(
         ref,
@@ -103,88 +97,100 @@ vi.mock('@renderer/components/VirtualList', async () => {
         : new Set(list.map((_, index) => index))
 
       return (
-        <div data-testid="model-selector-virtual-list" onScroll={onScroll}>
+        <>
           {list.map((item, index) =>
             renderedIndexes.has(index) ? <React.Fragment key={item.key}>{children(item, index)}</React.Fragment> : null
           )}
-        </div>
+        </>
       )
     }
   }
 })
 
-vi.mock('@renderer/components/SelectorShell', () => ({
-  SelectorShell: ({
-    trigger,
-    open,
+const TestSelectorContext = createContext<{ open: boolean; onOpenChange?: (open: boolean) => void }>({
+  open: false
+})
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof CherryStudioUi>()
+  const RootStub = ({
+    open = false,
     onOpenChange,
-    search,
-    searchEnd,
-    headerEnd,
-    filterContent,
-    multiSelect,
-    sideContent,
-    bottomAction,
-    children,
-    'data-testid': dataTestId
-  }: SelectorShellProps) => {
+    children
+  }: {
+    open?: boolean
+    onOpenChange?: (open: boolean) => void
+    children: ReactNode
+  }) => {
     useEffect(() => {
       mocks.shellEvents.push('mount')
       return () => {
         mocks.shellEvents.push('unmount')
       }
     }, [])
-
-    const actions = Array.isArray(bottomAction) ? bottomAction : bottomAction ? [bottomAction] : []
-    mocks.bottomActions = actions
-    const content = typeof children === 'function' ? children({ availableListHeight: undefined }) : children
-    const resolvedSideContent = typeof sideContent === 'function' ? sideContent({ contentElement: null }) : sideContent
-
+    return <TestSelectorContext value={{ open, onOpenChange }}>{children}</TestSelectorContext>
+  }
+  const ContentStub = ({ children, 'data-testid': dataTestId }: { children: ReactNode; 'data-testid'?: string }) => {
+    const { open, onOpenChange } = use(TestSelectorContext)
+    if (!open) return null
     return (
-      <>
-        {trigger}
-        {open ? (
-          <div data-testid={dataTestId}>
-            {search ? (
-              <div>
-                <input
-                  ref={search.inputRef}
-                  aria-label={search.placeholder}
-                  aria-activedescendant={search.activeDescendant}
-                  aria-controls={search.ariaControls}
-                  value={search.value}
-                  data-testid={search.dataTestId}
-                  onChange={(event) => search.onChange(event.target.value)}
-                  onKeyDown={search.onKeyDown}
-                />
-                {searchEnd}
-                {headerEnd}
-              </div>
-            ) : null}
-            {filterContent}
-            {multiSelect ? (
-              <button
-                type="button"
-                role="switch"
-                aria-label={multiSelect.ariaLabel ?? String(multiSelect.label)}
-                aria-checked={multiSelect.checked}
-                onClick={() => multiSelect.onCheckedChange(!multiSelect.checked)}
-              />
-            ) : null}
-            {content}
-            {resolvedSideContent}
-            {actions.map((action) => (
-              <button type="button" key={String(action.label)} disabled={action.disabled} onClick={action.onClick}>
-                {action.label}
-              </button>
-            ))}
-            <button type="button" aria-label="close selector" onClick={() => onOpenChange(false)} />
-          </div>
-        ) : null}
-      </>
+      <div data-testid={dataTestId}>
+        {children}
+        <button type="button" aria-label="close selector" onClick={() => onOpenChange?.(false)} />
+      </div>
     )
   }
-}))
+
+  return {
+    ...actual,
+    Tooltip: ({ children, content }: { children?: ReactNode; content?: ReactNode }) => (
+      <div data-testid="tooltip" data-title={typeof content === 'string' ? content : undefined}>
+        {children}
+      </div>
+    ),
+    Selector: {
+      ...actual.Selector,
+      Root: RootStub,
+      DialogRoot: RootStub,
+      Trigger: ({ children }: { children: ReactNode }) => <>{children}</>,
+      Content: ContentStub,
+      DialogContent: ContentStub,
+      Search: ({
+        value,
+        onChange,
+        placeholder,
+        ariaControls,
+        activeDescendant,
+        onKeyDown,
+        children
+      }: {
+        value: string
+        onChange: (value: string) => void
+        placeholder?: string
+        ariaControls?: string
+        activeDescendant?: string
+        onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
+        children?: ReactNode
+      }) => (
+        <div>
+          <input
+            aria-label={placeholder}
+            aria-activedescendant={activeDescendant}
+            aria-controls={ariaControls}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          {children}
+        </div>
+      ),
+      Filter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+      Body: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+      Footer: ({ children }: { children: ReactNode }) => <div>{children}</div>
+    },
+    useSelectorLayout: () => ({ availableListHeight: undefined, portalContainer: null, contentElement: null })
+  }
+})
 
 vi.mock('../useModelSelectorData', () => ({
   useModelSelectorData: (...args: unknown[]) => mocks.useModelSelectorData(...args)
@@ -250,6 +256,8 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems,
     modelItems: [firstItem, secondItem],
     pinnedIds: [],
@@ -276,7 +284,6 @@ function makeData(overrides: Partial<UseModelSelectorDataResult> = {}): UseModel
 describe('ModelSelector', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.bottomActions = []
     mocks.shellEvents = []
     mocks.virtualize = false
     mocks.useModelSelectorData.mockReturnValue(makeData())
@@ -324,6 +331,37 @@ describe('ModelSelector', () => {
     await user.keyboard('{Enter}')
     expect(onAction).toHaveBeenCalledTimes(2)
     expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('shows models from different providers together and selects across headers with the keyboard', async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const other = { ...provider, id: 'anthropic', name: 'Anthropic' }
+    const first = makeModelItem('openai::gpt-4')
+    const second = makeModelItem('anthropic::claude', {
+      provider: other,
+      model: { ...makeModel('anthropic::claude'), providerId: other.id }
+    })
+    mocks.useModelSelectorData.mockReturnValue(
+      makeData({
+        listItems: [
+          { key: 'openai', type: 'group', groupKind: 'provider', provider },
+          first,
+          { key: 'anthropic', type: 'group', groupKind: 'provider', provider: other },
+          second
+        ],
+        modelItems: [first, second],
+        selectableModelsById: new Map([
+          [first.modelId, first.model],
+          [second.modelId, second.model]
+        ])
+      })
+    )
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={onSelect} />)
+    expect(screen.getByRole('option', { name: /gpt-4/ })).toBeVisible()
+    expect(screen.getByRole('option', { name: /claude/ })).toBeVisible()
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(onSelect).toHaveBeenCalledWith(second.model)
   })
 
   it('selects a model and closes the selector in single-select mode', async () => {
@@ -496,7 +534,7 @@ describe('ModelSelector', () => {
       />
     )
 
-    await user.click(screen.getByRole('switch', { name: 'models.multi_select.label' }))
+    await user.click(screen.getByTestId('model-selector-multi-select-switch'))
 
     expect(onMultiSelectModeChange).toHaveBeenCalledWith(false)
     expect(onSelect).toHaveBeenCalledWith([firstId])
@@ -631,240 +669,6 @@ describe('ModelSelector', () => {
 
     expect(screen.getByText('models.no_matches')).toBeInTheDocument()
   })
-
-  it('filters by provider group in the two-column sidebar and resets to All on search', async () => {
-    const user = userEvent.setup()
-    const anthropicProvider: Provider = { ...provider, id: 'anthropic', name: 'Anthropic' }
-    const pinnedGpt = makeModelItem('openai::gpt-4', {
-      groupKind: 'pinned',
-      isPinned: true,
-      key: 'openai::gpt-4_pinned'
-    })
-    const openAiItem = makeModelItem('openai::gpt-3.5')
-    const claudeModel = { ...makeModel('anthropic::claude-4'), providerId: 'anthropic' }
-    const claudeItem = {
-      ...makeModelItem('anthropic::claude-4'),
-      model: claudeModel,
-      provider: anthropicProvider
-    }
-    const listItems: FlatListItem[] = [
-      { key: 'pinned-group', type: 'group', groupKind: 'pinned' },
-      pinnedGpt,
-      { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-      openAiItem,
-      { key: 'provider-anthropic', type: 'group', groupKind: 'provider', provider: anthropicProvider },
-      claudeItem
-    ]
-    mocks.useModelSelectorData.mockImplementation(({ searchText }) => {
-      const normalized = searchText.trim().toLowerCase()
-      const filteredItems = normalized
-        ? listItems.filter((item) => item.type !== 'model' || item.model.name.toLowerCase().includes(normalized))
-        : listItems
-      return makeData({
-        listItems: filteredItems,
-        modelItems: filteredItems.filter((item): item is ModelSelectorModelItem => item.type === 'model'),
-        sortedProviders: [provider, anthropicProvider],
-        visibleSelectedModelIdSet: new Set(['anthropic::claude-4'])
-      })
-    })
-
-    render(
-      <ModelSelector
-        open
-        multiple={false}
-        value={claudeModel}
-        trigger={<button type="button">open</button>}
-        onSelect={vi.fn()}
-      />
-    )
-
-    const sidebar = screen.getByTestId('model-selector-group-sidebar')
-    expect(sidebar.querySelector('[data-slot="scroll-area"]')).toBeInTheDocument()
-    expect(within(sidebar).queryByTestId('model-selector-group-all')).not.toBeInTheDocument()
-    const indicator = within(sidebar).getByTestId('model-selector-group-indicator')
-    const backdrop = within(sidebar).getByTestId('model-selector-group-active-backdrop')
-    const initialIndicatorTransform = indicator.style.transform
-    const initialBackdropTransform = backdrop.style.transform
-    expect(initialIndicatorTransform).toMatch(/^translateY\(/)
-    expect(initialBackdropTransform).toMatch(/^translateY\(/)
-
-    const pinnedButton = within(sidebar).getByTestId('model-selector-group-pinned-group')
-    const openAiButton = within(sidebar).getByTestId('model-selector-group-provider-openai')
-    const anthropicButton = within(sidebar).getByTestId('model-selector-group-provider-anthropic')
-    expect(anthropicButton).toHaveAttribute('aria-pressed', 'true')
-    expect(pinnedButton).toHaveAttribute('aria-label', 'models.pinned')
-    expect(openAiButton).toHaveAttribute('aria-label', 'OpenAI')
-    expect(anthropicButton).toHaveAttribute('aria-label', 'Anthropic')
-    expect(
-      within(sidebar)
-        .getAllByTestId('tooltip-content')
-        .map((el) => el.textContent)
-    ).toEqual(['models.pinned1', 'OpenAI1', 'Anthropic1', 'models.action.configure_custom'])
-    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /gpt-3\.5$/ })).not.toBeInTheDocument()
-
-    await user.click(openAiButton)
-    expect(within(sidebar).getByTestId('model-selector-group-indicator')).toBe(indicator)
-    expect(within(sidebar).getByTestId('model-selector-group-active-backdrop')).toBe(backdrop)
-    expect(indicator).toHaveClass('transition-transform')
-    expect(backdrop).toHaveClass('transition-transform')
-    expect(indicator.style.transform).not.toBe(initialIndicatorTransform)
-    expect(backdrop.style.transform).not.toBe(initialBackdropTransform)
-    expect(screen.getByRole('option', { name: /gpt-3\.5$/ })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /claude-4$/ })).not.toBeInTheDocument()
-
-    await user.type(screen.getByRole('textbox', { name: 'models.search.placeholder' }), 'claude')
-    expect(within(sidebar).queryByTestId('model-selector-group-indicator')).not.toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /claude-4$/ })).toBeInTheDocument()
-  })
-
-  it('opens the merged detail hover card on row hover and selects model + reasoning effort without inline row triggers', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    const onReasoningSelect = vi.fn()
-    const reasoningModel: Model = {
-      ...makeModel('openai::o3'),
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'medium', 'high'] }],
-        selectableEfforts: ['low', 'medium', 'high']
-      }
-    }
-    const plainModel = makeModel('openai::gpt-4o')
-    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
-    const plainItem = makeModelItem('openai::gpt-4o', { model: plainModel })
-    const listItems: FlatListItem[] = [
-      { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-      reasoningItem,
-      plainItem
-    ]
-    mocks.useModelSelectorData.mockReturnValue(
-      makeData({
-        listItems,
-        modelItems: [reasoningItem, plainItem],
-        visibleSelectedModelIdSet: new Set([reasoningModel.id])
-      })
-    )
-
-    const { rerender } = render(
-      <ModelSelector
-        multiple
-        multiSelectMode={false}
-        defaultMultiSelectMode={false}
-        open
-        value={[reasoningModel]}
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    expect(screen.queryByTestId(`model-selector-reasoning-trigger-${reasoningModel.id}`)).not.toBeInTheDocument()
-    expect(screen.queryByTestId('model-selector-reasoning-spacer')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-
-    await user.hover(screen.getByRole('option', { name: /o3$/ }))
-    const detailPanel = await screen.findByTestId('model-selector-detail-panel')
-    const reasoningSection = within(detailPanel).getByTestId('model-selector-detail-reasoning')
-    expect(
-      within(reasoningSection).getByRole('radio', { name: 'assistants.settings.reasoning_effort.medium' })
-    ).toHaveAttribute('aria-checked', 'true')
-
-    rerender(
-      <ModelSelector
-        multiple
-        multiSelectMode
-        open
-        value={[reasoningModel]}
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
-        trigger={<button type="button">open</button>}
-      />
-    )
-    expect(within(detailPanel).queryByTestId('model-selector-detail-reasoning')).not.toBeInTheDocument()
-
-    rerender(
-      <ModelSelector
-        multiple
-        multiSelectMode={false}
-        defaultMultiSelectMode={false}
-        open
-        value={[reasoningModel]}
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        reasoning={{ value: 'medium', onSelect: onReasoningSelect }}
-        trigger={<button type="button">open</button>}
-      />
-    )
-    const restoredReasoningSection = within(detailPanel).getByTestId('model-selector-detail-reasoning')
-    await user.click(
-      within(restoredReasoningSection).getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })
-    )
-
-    expect(onReasoningSelect).toHaveBeenCalledExactlyOnceWith(reasoningModel, 'high')
-    expect(onSelect).not.toHaveBeenCalled()
-  })
-
-  it('keeps the hover detail panel node stable across rows and closes when pointer leaves', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    const reasoningModel: Model = {
-      ...makeModel('openai::o3'),
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    const plainModel = makeModel('openai::gpt-4o')
-    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
-    const plainItem = makeModelItem('openai::gpt-4o', { model: plainModel })
-    mocks.useModelSelectorData.mockReturnValue(
-      makeData({
-        listItems: [
-          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-          reasoningItem,
-          plainItem
-        ],
-        modelItems: [reasoningItem, plainItem],
-        visibleSelectedModelIdSet: new Set([reasoningModel.id])
-      })
-    )
-
-    render(
-      <ModelSelector
-        multiple={false}
-        open
-        value={reasoningModel}
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        reasoning={{ value: 'high', onSelect: vi.fn() }}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-
-    await user.hover(screen.getByRole('option', { name: /o3$/ }))
-    const panel = await screen.findByTestId('model-selector-detail-panel')
-    expect(within(panel).getAllByText(reasoningModel.name).length).toBeGreaterThan(0)
-    expect(within(panel).getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    )
-
-    await user.hover(screen.getByRole('option', { name: /gpt-4o$/ }))
-    expect(screen.getByTestId('model-selector-detail-panel')).toBe(panel)
-    expect(within(panel).getAllByText(plainModel.name).length).toBeGreaterThan(0)
-    expect(within(panel).queryByTestId('model-selector-detail-reasoning')).not.toBeInTheDocument()
-
-    fireEvent(window, new Event('blur'))
-    expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-    expect(onSelect).not.toHaveBeenCalled()
-  })
-
   it('collapses capability filter tags by default in popover mode and shows the active count badge', async () => {
     const user = userEvent.setup()
     const tagSelection = Object.fromEntries(
@@ -904,259 +708,27 @@ describe('ModelSelector', () => {
     expect(within(toggleButton).getByText('1')).toBeInTheDocument()
   })
 
-  it('pins custom model configuration in the group rail when groups exist and falls back to bottom action when empty', () => {
-    const groupedView = render(
-      <ModelSelector
-        multiple={false}
-        open
-        onSelect={vi.fn()}
-        onOpenChange={vi.fn()}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    const sidebar = screen.getByTestId('model-selector-group-sidebar')
-    expect(within(sidebar).getByTestId('model-selector-configure-custom')).toHaveAttribute(
-      'aria-label',
-      'models.action.configure_custom'
-    )
-    expect(mocks.bottomActions).toEqual([])
-    groupedView.unmount()
-
-    mocks.useModelSelectorData.mockReturnValue(
-      makeData({
-        listItems: [],
-        modelItems: [],
-        navigableItems: [],
-        selectableModelsById: new Map()
-      })
-    )
-
-    render(
-      <ModelSelector
-        multiple={false}
-        open
-        onSelect={vi.fn()}
-        onOpenChange={vi.fn()}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    expect(screen.queryByTestId('model-selector-group-sidebar')).not.toBeInTheDocument()
-    expect(mocks.bottomActions.map((action) => action.label)).toEqual(['models.action.configure_custom'])
-  })
-
-  it('omits redundant provider or matching id suffixes inside provider groups while keeping provider labels in favorites', () => {
-    const identicalIdItem = makeModelItem('openai::gpt-4o', {
-      model: makeModel('openai::gpt-4o'),
-      modelIdentifier: 'gpt-4o',
-      showIdentifier: true
-    })
-    const distinctIdItem = makeModelItem('openai::gpt-4o-variant', {
-      model: { ...makeModel('openai::gpt-4o-variant'), name: 'gpt-4o', apiModelId: 'gpt-4o-2025' },
-      modelIdentifier: 'gpt-4o-2025',
-      showIdentifier: true
-    })
-    const pinnedItem = makeModelItem('openai::pinned-model', {
-      groupKind: 'pinned',
-      isPinned: true,
-      modelIdentifier: 'pinned-model',
-      showIdentifier: false
-    })
-
-    mocks.useModelSelectorData.mockReturnValue(
-      makeData({
-        listItems: [
-          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-          identicalIdItem,
-          distinctIdItem,
-          pinnedItem
-        ],
-        modelItems: [identicalIdItem, distinctIdItem, pinnedItem]
-      })
-    )
-
-    render(
-      <ModelSelector
-        multiple={false}
-        open
-        onSelect={vi.fn()}
-        onOpenChange={vi.fn()}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    expect(within(screen.getByTestId('model-selector-item-openai::gpt-4o')).queryByText(/\|/)).not.toBeInTheDocument()
-    expect(
-      within(screen.getByTestId('model-selector-item-openai::gpt-4o-variant')).getByText('| gpt-4o-2025')
-    ).toBeInTheDocument()
-    expect(within(screen.getByTestId('model-selector-item-openai::gpt-4o-variant')).queryByText(/OpenAI/)).toBeNull()
-    expect(
-      within(screen.getByTestId('model-selector-item-openai::pinned-model')).getByText('| OpenAI')
-    ).toBeInTheDocument()
-  })
-
-  it('returns focus to search input when clicking a group rail button so ArrowDown and Enter commit immediately', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    const anthropicProvider: Provider = { ...provider, id: 'anthropic', name: 'Anthropic' }
-    const openaiModel = makeModelItem('openai::gpt-4')
-    const claudeModelA = makeModelItem('anthropic::claude-sonnet', {
-      provider: anthropicProvider,
-      model: { ...makeModel('anthropic::claude-sonnet'), providerId: 'anthropic', name: 'Claude Sonnet' }
-    })
-    const claudeModelB = makeModelItem('anthropic::claude-opus', {
-      provider: anthropicProvider,
-      model: { ...makeModel('anthropic::claude-opus'), providerId: 'anthropic', name: 'Claude Opus' }
-    })
-
-    mocks.useModelSelectorData.mockReturnValue(
-      makeData({
-        listItems: [
-          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-          openaiModel,
-          { key: 'provider-anthropic', type: 'group', groupKind: 'provider', provider: anthropicProvider },
-          claudeModelA,
-          claudeModelB
-        ],
-        modelItems: [openaiModel, claudeModelA, claudeModelB],
-        navigableItems: [openaiModel, claudeModelA, claudeModelB],
-        selectableModelsById: new Map(
-          [openaiModel, claudeModelA, claudeModelB].map((item) => [item.modelId, item.model])
-        )
-      })
-    )
-
-    render(
-      <ModelSelector
-        multiple={false}
-        open
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        trigger={<button type="button">open</button>}
-      />
-    )
-
-    await user.click(screen.getByTestId('model-selector-group-provider-anthropic'))
-    expect(screen.getByTestId('model-selector-search')).toHaveFocus()
-
-    await user.keyboard('{ArrowDown}{Enter}')
-    expect(onSelect).toHaveBeenCalledWith(claudeModelB.model)
-  })
-
-  it('opens and navigates per-model detail reasoning effort via keyboard and returns focus to search on Escape', async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    const onReasoningSelect = vi.fn()
-    const reasoningModel: Model = {
-      ...makeModel('openai::o3'),
-      capabilities: ['reasoning'],
-      reasoning: { selectableEfforts: ['low', 'high'] }
+  it('keeps external web-search rows limited to the pin action without a misleading settings button', () => {
+    const externalSearchItem = makeModelItem('openai::gpt-4o-mini')
+    externalSearchItem.model = {
+      ...externalSearchItem.model,
+      name: 'GPT-4o Mini',
+      capabilities: [MODEL_CAPABILITY.FUNCTION_CALL]
     }
-    const baseItem = makeModelItem('openai::gpt-4')
-    const reasoningItem = makeModelItem('openai::o3', { model: reasoningModel })
-
     mocks.useModelSelectorData.mockReturnValue(
       makeData({
-        listItems: [
-          { key: 'provider-openai', type: 'group', groupKind: 'provider', provider },
-          baseItem,
-          reasoningItem
-        ],
-        modelItems: [baseItem, reasoningItem]
+        listItems: [externalSearchItem],
+        modelItems: [externalSearchItem],
+        selectableModelsById: new Map([[externalSearchItem.modelId, externalSearchItem.model]])
       })
     )
 
-    render(
-      <ModelSelector
-        multiple={false}
-        open
-        value={baseItem.model}
-        reasoning={{ value: 'default', onSelect: onReasoningSelect }}
-        onSelect={onSelect}
-        onOpenChange={vi.fn()}
-        trigger={<button type="button">open</button>}
-      />
-    )
+    render(<ModelSelector open multiple={false} trigger={<button type="button">open</button>} onSelect={vi.fn()} />)
 
-    const search = screen.getByTestId('model-selector-search')
-    search.focus()
-
-    await user.keyboard('{ArrowDown}')
-    expect(search).toHaveAttribute('aria-activedescendant', screen.getByTestId('model-selector-item-openai::o3').id)
-
-    await user.keyboard('{ArrowRight}')
-    await waitFor(() => expect(screen.getByTestId('model-selector-detail-panel')).toBeInTheDocument())
-
-    const defaultRadio = screen.getByTestId('model-selector-detail-reasoning-option-default')
-    const highRadio = screen.getByTestId('model-selector-detail-reasoning-option-high')
-    await waitFor(() => expect(defaultRadio).toHaveFocus())
-
-    // Moving roving focus inside the detail panel must not commit and close immediately.
-    await user.keyboard('{ArrowLeft}')
-    expect(highRadio).toHaveFocus()
-    expect(onReasoningSelect).not.toHaveBeenCalled()
-
-    // Escape closes only the side panel and returns focus to search.
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument())
-    expect(search).toHaveFocus()
-
-    // Re-enter side panel and commit the high effort option with Enter.
-    await user.keyboard('{ArrowRight}')
-    await waitFor(() => expect(screen.getByTestId('model-selector-detail-reasoning-option-default')).toHaveFocus())
-    await user.keyboard('{ArrowLeft}{Enter}')
-    expect(onReasoningSelect).toHaveBeenCalledWith(reasoningModel, 'high')
-  })
-
-  it('does not let the 150ms scroll-idle restore overwrite newer keyboard focus or open stale hover previews', () => {
-    vi.useFakeTimers()
-    const originalMatches = HTMLElement.prototype.matches
-    try {
-      HTMLElement.prototype.matches = function (this: HTMLElement, selector: string) {
-        if (selector === ':hover') return this.dataset.testid === 'model-selector-item-openai::gpt-4'
-        return originalMatches.call(this, selector)
-      } as typeof originalMatches
-
-      render(
-        <ModelSelector
-          multiple={false}
-          open
-          onSelect={vi.fn()}
-          onOpenChange={vi.fn()}
-          trigger={<button type="button">open</button>}
-        />
-      )
-
-      const firstRow = screen.getByTestId('model-selector-item-openai::gpt-4')
-      const secondRow = screen.getByTestId('model-selector-item-openai::gpt-3.5')
-      const search = screen.getByTestId('model-selector-search')
-
-      // Part 1: hovering firstRow and leaving before 180ms cancels the pending detail preview timer.
-      fireEvent.pointerEnter(firstRow, { clientX: 20, clientY: 20 })
-      act(() => {
-        vi.advanceTimersByTime(100)
-      })
-      fireEvent.pointerLeave(firstRow)
-      act(() => {
-        vi.advanceTimersByTime(150)
-      })
-      expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-
-      // Part 2: scroll while hovering firstRow, move keyboard focus to secondRow before 150ms idle fires.
-      fireEvent.pointerEnter(firstRow, { clientX: 20, clientY: 20 })
-      fireEvent.scroll(screen.getByTestId('model-selector-virtual-list'))
-      fireEvent.keyDown(window, { key: 'ArrowDown' })
-      expect(search).toHaveAttribute('aria-activedescendant', secondRow.id)
-
-      act(() => {
-        vi.advanceTimersByTime(400)
-      })
-      expect(search).toHaveAttribute('aria-activedescendant', secondRow.id)
-      expect(screen.queryByTestId('model-selector-detail-panel')).not.toBeInTheDocument()
-    } finally {
-      HTMLElement.prototype.matches = originalMatches
-      vi.useRealTimers()
-    }
+    const row = screen.getByRole('option', { name: /GPT-4o Mini/ }).closest<HTMLElement>('[data-model-selector-row]')!
+    expect(within(row).getByRole('button', { name: 'models.action.pin' })).toBeInTheDocument()
+    expect(
+      within(row).queryByRole('button', { name: 'models.detail.web_search_open_settings' })
+    ).not.toBeInTheDocument()
   })
 })

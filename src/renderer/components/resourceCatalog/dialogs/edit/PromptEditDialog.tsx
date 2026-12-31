@@ -175,13 +175,16 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && requestClose()}>
-      <DialogContent guardDismiss={isSaving || hasDraft} closeOnOverlayClick={false} className="sm:max-w-[600px]">
+      <DialogContent
+        guardDismiss={isSaving || hasDraft}
+        closeOnOverlayClick={false}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[600px]">
         <DialogHeader>
           <DialogTitle>{isEdit ? t('settings.prompts.edit') : t('settings.prompts.add')}</DialogTitle>
         </DialogHeader>
 
-        <div className="flex min-w-0 flex-col gap-4">
-          <label className="flex flex-col gap-1 font-medium text-foreground text-sm">
+        <div className="-m-1 flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain p-1">
+          <label className="flex flex-col gap-1 text-sm font-medium text-foreground">
             {t('settings.prompts.titleLabel')}
             <Input
               autoFocus
@@ -193,7 +196,7 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
 
           <PromptEditorField
             ref={promptEditorRef}
-            label={<span className="font-medium text-foreground text-sm">{t('settings.prompts.contentLabel')}</span>}
+            label={<span className="text-sm font-medium text-foreground">{t('settings.prompts.contentLabel')}</span>}
             value={formData.content}
             onChange={(content) => setFormData((current) => ({ ...current, content }))}
             placeholder={t('settings.prompts.contentPlaceholder')}
@@ -203,7 +206,7 @@ const PromptEditDialog: FC<PromptEditDialogProps> = ({
           />
 
           <div className="flex items-center gap-2">
-            <label htmlFor={visibilitySwitchId} className="font-medium text-muted-foreground text-sm">
+            <label htmlFor={visibilitySwitchId} className="text-sm font-medium text-muted-foreground">
               {t('settings.prompts.visibility.global.label')}
             </label>
             <Switch

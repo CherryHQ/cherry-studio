@@ -92,6 +92,7 @@ function timelineRow(date: string, providerId: string, totalTokens: number): AiU
     totalCost: 0,
     recordCount: 1,
     requestCount: 1,
+    turnCount: 0,
     estimatedRequestCount: 0,
     unpricedRequestCount: 1
   }
@@ -252,5 +253,38 @@ describe('UsageDistributionChart', () => {
 
     await user.click(screen.getByRole('button', { name: 'ClickPieSlice' }))
     expect(selections).toEqual([expect.any(String), 'cleared'])
+  })
+
+  it('uses provided metricLabel for total heading, output aria-label, and bar series name', async () => {
+    const totals = { ...EMPTY_STATS_METRICS, turnCount: 7, recordCount: 7 }
+    render(
+      <UsageDistributionChart
+        range={range}
+        timelineBuckets={[timelineRow('2026-03-01', 'local-agent:claude', 100)]}
+        exploreTimelineRows={[]}
+        exploreBuckets={[
+          { ...totals, groupBy: 'provider', providerId: 'local-agent:claude', providerName: 'Claude Code' }
+        ]}
+        exploreOther={EMPTY_STATS_METRICS}
+        exploreTotals={totals}
+        exploreStatsLoading={false}
+        exploreTimelineLoading={false}
+        rollup="total"
+        chartMetric="requests"
+        metricLabel="settings.usage.metric.turns"
+        chartType="bar"
+        topCount={10}
+        dateFormatter={dateFormatter}
+        monthFormatter={monthFormatter}
+        getBucketLabel={(bucket) => bucket.providerName ?? 'unknown'}
+      />
+    )
+
+    expect(await screen.findByText('settings.usage.rollup.total · settings.usage.metric.turns')).toBeVisible()
+    expect(
+      screen.getByRole('status', { name: 'settings.usage.rollup.total · settings.usage.metric.turns' })
+    ).toHaveTextContent('7')
+    const series = chartSpy.mock.lastCall?.[0].series as Array<{ name: string; values: number[] }>
+    expect(series).toEqual([{ name: 'settings.usage.metric.turns', values: [7] }])
   })
 })

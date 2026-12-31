@@ -38,7 +38,6 @@ export type AgentSessionRuntimeControls = {
   promptSuggestion: PromptSuggestionCapability
   durableFollowUp: boolean
   pendingSteerIds?: readonly string[]
-  delivery?: { inputId: string; status: 'accepted' | 'queued' | 'unknown' }
 }
 
 export const AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY = (sessionId: string) =>

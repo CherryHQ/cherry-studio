@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { formatRelativeTime } from '@renderer/utils/time'
 import type { KnowledgeItemType } from '@shared/data/types/knowledge'
 
@@ -86,12 +87,11 @@ const DataSourcePanelHeader = ({
       <div className="flex shrink-0 items-center gap-2">
         {localModelStatus ? (
           <>
-            <span
-              role="status"
-              className="max-w-52 truncate text-xs text-muted-foreground"
-              title={localModelStatus.label}>
-              {localModelStatus.label}
-            </span>
+            <OverflowTitle title={localModelStatus.label}>
+              <span role="status" className="max-w-52 truncate text-xs text-muted-foreground">
+                {localModelStatus.label}
+              </span>
+            </OverflowTitle>
             {localModelStatus.onOpenSettings ? (
               <Button
                 type="button"

@@ -8,10 +8,12 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
 vi.mock('@data/hooks/useCache', async (importOriginal) => importOriginal())
 vi.mock('../useModelSelectorData', () => ({
   useModelSelectorData: () => ({
-    availableTags: ['reasoning'],
+    availableTags: [],
     getModelPresentation: () => ({ tags: [] }),
     isLoading: false,
     isPinActionDisabled: false,
+    canReorderPinned: false,
+    reorderPinnedModel: vi.fn(),
     listItems: [],
     modelItems: [],
     navigableItems: [],
@@ -51,18 +53,12 @@ describe('ModelSelector presentation', () => {
     )
     const view = render(selector)
     await user.click(screen.getByRole('button', { name: 'Choose model' }))
-    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
-    expect(screen.getByTestId('model-selector-filter-toggle')).toHaveAttribute('aria-expanded', 'false')
     await user.type(screen.getByRole('textbox'), 'Gemini')
     await user.click(screen.getByRole('button', { name: '切换为弹窗' }))
     expect(await screen.findByRole('dialog', { name: '选择模型' })).toBeVisible()
-    expect(screen.getByTestId('model-selector-filter-tags')).toBeInTheDocument()
-    expect(screen.getByTestId('model-selector-filter-toggle')).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('textbox')).toHaveValue('Gemini')
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus())
     await user.click(screen.getByRole('button', { name: '切换为下拉' }))
-    expect(screen.queryByTestId('model-selector-filter-tags')).not.toBeInTheDocument()
-    expect(screen.getByTestId('model-selector-filter-toggle')).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('textbox')).toHaveValue('Gemini')
     await waitFor(() => expect(screen.getByRole('textbox')).toHaveFocus())
     await user.click(screen.getByRole('button', { name: '切换为弹窗' }))

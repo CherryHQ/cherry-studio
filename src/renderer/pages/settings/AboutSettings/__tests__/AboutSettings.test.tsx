@@ -4,7 +4,6 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import type { UpdateInfo } from 'builder-util-runtime'
 import type * as ReactI18nextModule from 'react-i18next'
-import type * as StreamdownModule from 'streamdown'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import enUS from '@renderer/i18n/locales/en-us.json'
@@ -18,7 +17,8 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   search: {} as Record<string, unknown>,
   showDoctor: vi.fn(),
-  updateInfo: null as UpdateInfo | null
+  updateInfo: null as UpdateInfo | null,
+  useRealI18n: false
 }))
 
 vi.mock('@renderer/components/doctor', () => ({
@@ -70,18 +70,15 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18nextModule>()),
   useTranslation: () => ({
     i18n,
-    t: (key: string) =>
-      key === 'settings.about.repository.title' || key === 'settings.about.contact.title'
+    t: (key: string) => {
+      if (mocks.useRealI18n) return i18n.t(key)
+      return key === 'settings.about.repository.title' || key === 'settings.about.contact.title'
         ? enUS[key as keyof typeof enUS]
         : key === 'settings.doctor.entry.title'
           ? 'System diagnostics'
           : key
+    }
   })
-}))
-
-vi.mock('streamdown', async (importOriginal) => ({
-  ...(await importOriginal<typeof StreamdownModule>()),
-  Streamdown: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }))
 
 // Forwards alt so empty-alt decorative logos stay hidden even without the wrapper.
@@ -97,6 +94,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   mocks.updateInfo = null
+  mocks.useRealI18n = false
 })
 
 async function renderAboutSettings() {
@@ -260,9 +258,23 @@ describe('AboutSettings repository entry', () => {
     expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', REPOSITORY_URL)
   })
 
+  it('keeps the Japanese Enterprise link without a separate edition comparison', async () => {
+    const previousLanguage = i18n.language
+    try {
+      await i18n.changeLanguage('ja-JP')
+      mocks.useRealI18n = true
+      await renderAboutSettings()
+
+      expect(screen.getByRole('button', { name: 'エンタープライズ' })).toBeVisible()
+      expect(screen.getAllByRole('button', { name: /エンタープライズ|Enterprise/i })).toHaveLength(1)
+    } finally {
+      await i18n.changeLanguage(previousLanguage)
+    }
+  })
+
   it.each([
-    ['zh-CN', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
-    ['zh-TW', 'https://cherryai.com.cn', 'https://enterprise.cherry-ai.com'],
+    ['zh-CN', 'https://cherryai.com.cn', 'https://enterprise.cherryai.com.cn/'],
+    ['zh-TW', 'https://cherryai.com.cn', 'https://enterprise.cherryai.com.cn/'],
     ['en-US', 'https://cherryai.com', 'https://enterprise.cherryai.com/'],
     ['ja-JP', 'https://cherryai.com', 'https://enterprise.cherryai.com/']
   ])(
@@ -275,9 +287,9 @@ describe('AboutSettings repository entry', () => {
         await renderAboutSettings()
 
         await user.click(screen.getByRole('button', { name: 'settings.about.website.title' }))
+        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', officialUrl)
         await user.click(screen.getByRole('button', { name: 'settings.about.enterprise.title' }))
-        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', officialUrl)
-        expect(mocks.request).toHaveBeenCalledWith('system.shell.open_external_website', enterpriseUrl)
+        expect(mocks.request).toHaveBeenLastCalledWith('system.shell.open_external_website', enterpriseUrl)
       } finally {
         await i18n.changeLanguage(previousLanguage)
       }

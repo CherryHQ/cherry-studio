@@ -71,7 +71,7 @@ Status: implemented
   - Knowledge 不传 `parentId`，也不传重启相关的选项，不提 FileProcessing 的任何 job 类型。直接添加时，由检查 job 自己的 id 来限定索引的 idempotency key。
 - **导出。** 删除了 `startJob`、`getFileProcessingFailureMessage`、`getFileProcessingMarkdownArtifactPath`、`FileProcessingJobPayload` 和 `FileProcessingJobOutput`。IPC 路由 `file_processing.start_job` 由 `file_processing.start_task` 取代。
 
-这条 note 部分取代了 [Knowledge 完成回调的 note](../../proposed/architecture/2026-10-25-knowledge-file-processing-completion-callback.md)。那里的等待登记表和单个检查 job 保持不变；条目现在等待任务的 `done` 而不是 `JobHandle`，从 `onDidChangeTask` 取进度而不是每 5 秒轮询一次，并通过 `cancelTask` 取消。
+这条 note 部分取代了 [Knowledge 完成回调的 note](../../rejected/architecture/2026-10-25-knowledge-file-processing-completion-callback.md)。那里的等待登记表和单个检查 job 保持不变；条目现在等待任务的 `done` 而不是 `JobHandle`，从 `onDidChangeTask` 取进度而不是每 5 秒轮询一次，并通过 `cancelTask` 取消。
 
 ## 考虑过的替代方案
 

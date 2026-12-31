@@ -379,10 +379,20 @@ export function addModelFixtures(mock: LLMock): void {
     },
     response: { content: '红苹果在桌子上。这里有七本蓝色的书。' }
   })
+  // The catalog's bare-text translation echoes may also match this user message.
+  mock.prependFixture({
+    match: {
+      systemMessage: 'Detect the language in the user message.',
+      userMessage:
+        /^(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)$/
+    },
+    response: { content: 'en-us' }
+  })
   mock.addFixture({
     match: {
       systemMessage:
-        /^Your task is to precisely identify the language used in the user's input text[\s\S]*<text>\s*(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)\s*<\/text>/
+        /^Your task is to precisely identify the language used in the user's input text[\s\S]*<text>\s*(?:CherryStudio Neptune 27182 TRANSLATION_MARKER|Cherry regression PDF: PDF_TRANSLATION_MARKER_314159)\s*<\/text>/,
+      userMessage: 'follow system prompt'
     },
     response: { content: 'en-us' }
   })

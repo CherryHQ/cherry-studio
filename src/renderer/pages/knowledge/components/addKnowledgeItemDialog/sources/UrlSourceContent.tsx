@@ -34,7 +34,7 @@ const UrlSourceContent = ({ value, onValueChange, urlValid, urlErrors, disabled 
           (urlErrors.length > 0 ? ' knowledge-source-url-errors' : '')
         }
         placeholder={t('knowledge.data_source.add_dialog.url.placeholder')}
-        className="h-32 max-h-48 field-sizing-fixed overflow-y-auto break-all"
+        className="field-sizing-fixed h-32 max-h-48 overflow-y-auto break-all"
       />
       <p id="knowledge-source-url-help" className="mt-1 text-xs leading-4 text-muted-foreground">
         {t('knowledge.data_source.add_dialog.url.help')}

@@ -11,6 +11,7 @@ import {
   ComposerUndoRedo
 } from './composerSchema'
 import { ComposerTokenNode, type ComposerTokenRenderer } from './ComposerTokenNode'
+import { ComposerDictationPreview, getComposerDictationPreview } from './dictationPreview'
 import { ComposerMarkdownLivePreview } from './markdownLivePreview/livePreviewPlugin'
 import { type ComposerSuggestionSource, createComposerSuggestionExtension } from './quickPanel'
 
@@ -27,6 +28,7 @@ function showOnBlankDocument(placeholder: PlaceholderOptions['placeholder']): Pl
   return (props) => {
     const { doc } = props.editor.state
     if (doc.childCount > 1 || doc.firstChild?.childCount) return ''
+    if (getComposerDictationPreview(props.editor.state)) return ''
     return typeof placeholder === 'function' ? placeholder(props) : (placeholder ?? '')
   }
 }
@@ -51,6 +53,7 @@ export function createComposerEditorPreset({
       includeChildren: false
     }),
     ComposerTokenNode.configure({ renderToken }),
+    ComposerDictationPreview,
     ...(suggestionSources.length > 0 ? [createComposerSuggestionExtension(suggestionSources)] : []),
     ...(enableUndoRedo ? [ComposerUndoRedo] : []),
     ...(markdownLivePreview ? [ComposerMarkdownLivePreview] : [])

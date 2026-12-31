@@ -11,6 +11,8 @@ import type { Provider } from '@shared/data/types/provider'
 import { isFreeModel } from '@shared/utils/model'
 import { isBuiltinWebSearchAvailable } from '@shared/utils/provider'
 
+import { getModelPresentationOverride } from './presentation'
+
 export type ModelDisplayTagSource = Pick<Model, 'id' | 'name' | 'providerId' | 'capabilities' | 'inputModalities'>
 
 export const MODEL_DISPLAY_CAPABILITY_TAGS = [
@@ -98,6 +100,8 @@ export function getModelDisplayTags(
   options?: ModelTagVisibilityOptions,
   provider?: Pick<Provider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'serverTools'>
 ) {
+  const override = getModelPresentationOverride(model.id)
+  if (override?.displayTags) return override.displayTags(model, options, provider)
   return MODEL_DISPLAY_TAGS.filter(
     (tag) => isModelTagVisible(tag, options) && modelMatchesDisplayTag(model, tag, provider)
   )

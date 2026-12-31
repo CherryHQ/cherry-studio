@@ -165,7 +165,10 @@ export const useActionItems = (
     const { agent, issue } = resolved
     if (!agent && !issue) return null
     return {
-      agent: agent && { emoji: getAgentAvatarFromConfiguration(agent.configuration), name: agent.name },
+      agent: agent && {
+        emoji: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
+        name: agent.name
+      },
       issue
     }
   }

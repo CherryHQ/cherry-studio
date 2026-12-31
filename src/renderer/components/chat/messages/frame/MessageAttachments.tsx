@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress } from '@cherrystudio/ui'
@@ -30,7 +30,7 @@ interface Props {
 
 const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, createdAt, transfer }) => {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('frame')
   const messageUi = useOptionalMessageListUi()
   const topicId = useOptionalMessageListTopicId()
   const entryId = handle && isFileEntryHandle(handle) ? handle.entryId : undefined
@@ -65,11 +65,11 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
     })
   }
 
-  const handlePreview = () => {
+  const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
-      void previewFile?.(target)
+      void previewFile?.(target, event.currentTarget)
     }
   }
 
@@ -78,7 +78,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
       <div
         className={cn(
           'flex w-72 max-w-full items-center rounded-2xl bg-muted',
-          (canPreview || openFile) && 'hover:bg-secondary-hover/70 focus-within:bg-secondary-hover/70'
+          (canPreview || openFile) && 'focus-within:bg-secondary-hover/70 hover:bg-secondary-hover/70'
         )}>
         <Button
           type="button"
@@ -92,8 +92,8 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
             <FileIcon path={iconFileName} className="size-6" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-foreground text-sm font-normal">{fileName}</span>
-            <span aria-hidden className="mt-0.5 grid min-w-0 text-muted-foreground text-xs">
+            <span className="block truncate text-sm font-normal text-foreground">{fileName}</span>
+            <span aria-hidden className="mt-0.5 grid min-w-0 text-xs text-muted-foreground">
               <span
                 className={cn(
                   'col-start-1 row-start-1 truncate',
@@ -111,7 +111,7 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
         </Button>
         {transfer ? (
           <div className="flex shrink-0 items-center gap-2 pr-3" role="status">
-            <span className="text-muted-foreground text-xs">
+            <span className="text-xs text-muted-foreground">
               {transfer.state === 'ready'
                 ? t('knowledge.data_source.status.ready')
                 : transfer.state === 'error'
