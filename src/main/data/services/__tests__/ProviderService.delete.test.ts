@@ -671,4 +671,134 @@ describe('ProviderService.delete — preset protection boundary', () => {
     expect(syncCommittedValue).toHaveBeenCalledTimes(1)
     expect(syncCommittedValue).toHaveBeenCalledWith('chat.context_settings.compress.model_id', null)
   })
+
+  it('clears the saved painting model preference atomically and syncs PreferenceService when deleting its provider', async () => {
+    const [dashscopeWorkOrderKey, paintingModelOrderKey] = generateOrderKeySequence(2)
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'dashscope-work',
+      presetProviderId: 'dashscope',
+      name: 'DashScope Work',
+      orderKey: dashscopeWorkOrderKey
+    })
+    const targetModelId = createUniqueModelId('dashscope-work', 'qwen-image-3.0-pro')
+    await dbh.db.insert(userModelTable).values({
+      id: targetModelId,
+      providerId: 'dashscope-work',
+      modelId: 'qwen-image-3.0-pro',
+      name: 'Qwen Image 3.0 Pro',
+      capabilities: [],
+      supportsStreaming: false,
+      orderKey: paintingModelOrderKey
+    })
+    await dbh.db.insert(preferenceTable).values({
+      scope: 'default',
+      key: 'feature.paintings.default_model_id',
+      value: targetModelId
+    })
+
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+    providerService.delete('dashscope-work')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(eq(preferenceTable.key, 'feature.paintings.default_model_id'))
+      .get()
+    expect(row?.value).toBeNull()
+    expect(syncCommittedValue).toHaveBeenCalledTimes(1)
+    expect(syncCommittedValue).toHaveBeenCalledWith('feature.paintings.default_model_id', null)
+  })
+
+  it('leaves the saved painting model preference untouched when deleting an unrelated provider', async () => {
+    const [workOrderKey, otherOrderKey, modelOrderKey] = generateOrderKeySequence(3)
+    await dbh.db.insert(userProviderTable).values([
+      { providerId: 'dashscope-work', presetProviderId: 'dashscope', name: 'DashScope Work', orderKey: workOrderKey },
+      { providerId: 'openai-work', presetProviderId: 'openai', name: 'OpenAI Work', orderKey: otherOrderKey }
+    ])
+    const keptModelId = createUniqueModelId('openai-work', 'dall-e-3')
+    await dbh.db.insert(userModelTable).values({
+      id: keptModelId,
+      providerId: 'openai-work',
+      modelId: 'dall-e-3',
+      name: 'DALL-E 3',
+      capabilities: [],
+      supportsStreaming: false,
+      orderKey: modelOrderKey
+    })
+    await dbh.db.insert(preferenceTable).values({
+      scope: 'default',
+      key: 'feature.paintings.default_model_id',
+      value: keptModelId
+    })
+
+    const syncCommittedValue = vi
+      .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
+      .mockResolvedValue(undefined)
+    providerService.delete('dashscope-work')
+
+    const row = dbh.db
+      .select({ value: preferenceTable.value })
+      .from(preferenceTable)
+      .where(eq(preferenceTable.key, 'feature.paintings.default_model_id'))
+      .get()
+    expect(row?.value).toBe(keptModelId)
+    expect(syncCommittedValue).not.toHaveBeenCalled()
+  })
+
+  it('leaves the saved painting model preference untouched when provider deletion is blocked by a default model', async () => {
+    const [providerOrderKey, chatOrderKey, paintingOrderKey] = generateOrderKeySequence(3)
+    const chatModelId = createUniqueModelId('dashscope-work', 'qwen-max')
+    const paintingModelId = createUniqueModelId('dashscope-work', 'qwen-image-3.0-pro')
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'dashscope-work',
+      presetProviderId: 'dashscope',
+      name: 'DashScope Work',
+      orderKey: providerOrderKey
+    })
+    await dbh.db.insert(userModelTable).values([
+      {
+        id: chatModelId,
+        providerId: 'dashscope-work',
+        modelId: 'qwen-max',
+        name: 'Qwen Max',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: chatOrderKey
+      },
+      {
+        id: paintingModelId,
+        providerId: 'dashscope-work',
+        modelId: 'qwen-image-3.0-pro',
+        name: 'Qwen Image 3.0 Pro',
+        capabilities: [],
+        supportsStreaming: false,
+        orderKey: paintingOrderKey
+      }
+    ])
+    await dbh.db.insert(preferenceTable).values({
+      scope: 'default',
+      key: 'feature.paintings.default_model_id',
+      value: paintingModelId
+    })
+
+    const preferences = application.get('PreferenceService')
+    const previousChatDefault = preferences.get('chat.default_model_id')
+    const syncCommittedValue = vi.spyOn(preferences, 'syncCommittedValue').mockResolvedValue(undefined)
+    try {
+      await preferences.set('chat.default_model_id', chatModelId)
+      expect(() => providerService.delete('dashscope-work')).toThrow(/default model/)
+
+      const row = dbh.db
+        .select({ value: preferenceTable.value })
+        .from(preferenceTable)
+        .where(eq(preferenceTable.key, 'feature.paintings.default_model_id'))
+        .get()
+      expect(row?.value).toBe(paintingModelId)
+      expect(syncCommittedValue).not.toHaveBeenCalled()
+    } finally {
+      await preferences.set('chat.default_model_id', previousChatDefault)
+    }
+  })
 })

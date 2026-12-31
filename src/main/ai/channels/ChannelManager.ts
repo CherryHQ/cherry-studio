@@ -65,6 +65,11 @@ export class ChannelManager extends BaseService {
         }
       })
     )
+    this.registerDisposable(
+      agentService.onAgentUpdated(({ agentId, updates }) => {
+        if (updates.localRuntime?.enabled !== undefined) this.reconcileAgent(agentId, !updates.localRuntime.enabled)
+      })
+    )
     await this.start()
   }
 
@@ -136,7 +141,14 @@ export class ChannelManager extends BaseService {
     if (!owner || !this.acceptingConnections || this.qrLogins.has(channelId)) return false
     const channel = channelService.getChannelWithSecrets(channelId)
     const window = application.get('WindowManager').getWindow(owner)
-    if (!window || window.isDestroyed() || !channel?.agentId || channel.isActive || !isQrLoginChannel(channel)) {
+    if (
+      !window ||
+      window.isDestroyed() ||
+      !channel?.agentId ||
+      channel.isActive ||
+      !isQrLoginChannel(channel) ||
+      !this.canConnectAgent(channel.agentId)
+    ) {
       return false
     }
     const close = () => this.cancelQrLogin(owner, channelId, requestId)
@@ -249,12 +261,17 @@ export class ChannelManager extends BaseService {
     return runtime
   }
 
+  private canConnectAgent(agentId: string): boolean {
+    const agent = agentService.getAgent(agentId)
+    return !!agent && (agent.type !== 'local' || agent.localRuntime?.enabled === true)
+  }
+
   private readDesired(channelId: string): ChannelRuntimeDesired {
     if (!this.acceptingConnections || application.getExisting('VaultService')?.canAccessSecrets === false)
       return { kind: 'disconnected' }
     const channel = channelService.getChannelWithSecrets(channelId)
     if (!channel?.isActive || !channel.agentId) return { kind: 'disconnected' }
-    if (agentService.getLifecycleState(channel.agentId) !== 'active') return { kind: 'disconnected' }
+    if (!this.canConnectAgent(channel.agentId)) return { kind: 'disconnected' }
     return { kind: 'connected', channel, agentId: channel.agentId }
   }
 

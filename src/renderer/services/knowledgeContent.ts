@@ -42,11 +42,11 @@ export function analyzeMessagesContent(messages: ExportableMessage[]): TopicCont
   return stats
 }
 
-export function processMessagesContent(
+export async function processMessagesContent(
   title: string,
   messages: ExportableMessage[],
   selectedTypes: ContentType[]
-): TopicPreprocessResult {
+): Promise<TopicPreprocessResult> {
   const textParts: string[] = []
   const files: TopicPreprocessResult['files'] = []
 
@@ -54,7 +54,7 @@ export function processMessagesContent(
 
   // 处理每个消息
   for (const message of messages) {
-    const messageResult = processMessageContent(message, selectedTypes)
+    const messageResult = await processMessageContent(message, selectedTypes)
 
     // 合并文本内容
     if (messageResult.text.trim()) {

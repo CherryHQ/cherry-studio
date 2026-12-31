@@ -1,21 +1,24 @@
 import {
   ENDPOINT_TYPE,
+  endpointImpliedCapability,
   type EndpointDialect,
   type EndpointType,
   MODALITY,
   type Modality,
   type ProviderReasoningFormat,
-  type ServiceTierRequestControl
+  type ServiceTierRequestControl,
+  VENDOR_PATTERNS
 } from '@cherrystudio/provider-registry'
 
 import { getBaseUrl, routeToEndpoint } from '../runtime/providerHeaders'
 import type { TokenDialect } from '../types/aiSdk'
 import type { RuntimeModel } from '../types/model'
-import { getRawModelId, isGenerateImageModel } from '../types/modelPredicates'
+import { getLowerBaseModelName, getRawModelId, isGenerateImageModel } from '../types/modelPredicates'
 import type { RuntimeProvider } from '../types/provider'
 import {
   isAzureOpenAIProvider,
   isGeminiProvider,
+  isNewApiProvider,
   isOllamaProvider,
   isVertexProvider,
   matchesPreset,
@@ -81,11 +84,68 @@ export function resolveWireModelId(
   return endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT ? rawId.replace(/^models\//, '') : rawId
 }
 
-export function resolveEffectiveEndpoint(
+/** Operation selecting the transport; chat defaults must not redirect other modalities. */
+export type ResolveEndpointIntent = 'chat' | 'image' | 'image-edit' | 'embedding' | 'rerank'
+
+const isImageEndpoint = (endpointType: EndpointType | undefined): boolean =>
+  endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || endpointType === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+
+const isImageIntent = (intent: ResolveEndpointIntent): boolean => intent === 'image' || intent === 'image-edit'
+
+function resolveNewApiModelEndpoint(
+  provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'endpointConfigs'>,
+  model: Pick<RuntimeModel, 'id' | 'apiModelId' | 'endpointTypes'>,
+  intent: ResolveEndpointIntent
+): EndpointType | undefined {
+  const endpointTypes = model.endpointTypes
+  if (!endpointTypes?.length || !isNewApiProvider(provider)) return endpointTypes?.[0]
+
+  const primaryEndpoint = endpointTypes[0]
+  if (isImageIntent(intent)) {
+    const imageEndpoint =
+      intent === 'image-edit' ? ENDPOINT_TYPE.OPENAI_IMAGE_EDIT : ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION
+    return endpointTypes.includes(imageEndpoint) &&
+      provider.endpointConfigs?.[imageEndpoint]?.adapterFamily === 'newapi'
+      ? imageEndpoint
+      : primaryEndpoint
+  }
+
+  if (endpointImpliedCapability(primaryEndpoint) !== undefined) {
+    return primaryEndpoint
+  }
+
+  if (intent !== 'chat') return primaryEndpoint
+
+  const modelId = getLowerBaseModelName(getRawModelId(model))
+  const pick = (endpointType: EndpointType, matches: boolean): EndpointType | undefined =>
+    matches && endpointTypes.includes(endpointType) && provider.endpointConfigs?.[endpointType]
+      ? endpointType
+      : undefined
+
+  return (
+    pick(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, VENDOR_PATTERNS.gemini.test(modelId)) ??
+    pick(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, VENDOR_PATTERNS.anthropic.test(modelId)) ??
+    endpointTypes[0]
+  )
+}
+
+function newApiImageHost(
+  provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'endpointConfigs'>,
+  model: Pick<RuntimeModel, 'endpointTypes'>,
+  endpointType: EndpointType | undefined
+): string | undefined {
+  if (!endpointType || !isImageEndpoint(endpointType) || !isNewApiProvider(provider)) return undefined
+  if (provider.endpointConfigs?.[endpointType]?.baseUrl) return undefined
+  const primaryEndpoint = model.endpointTypes?.[0]
+  return primaryEndpoint ? provider.endpointConfigs?.[primaryEndpoint]?.baseUrl : undefined
+}
+
+export function resolveEffectiveEndpointType(
   provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>,
   model: Pick<RuntimeModel, 'id' | 'apiModelId' | 'endpointTypes'>,
-  preferredEndpointType?: EndpointType
-): ResolvedEndpoint {
+  preferredEndpointType?: EndpointType,
+  intent: ResolveEndpointIntent = 'chat'
+): { endpointType: EndpointType | undefined; gatewayRoute: GatewayModelRoute | undefined } {
   const gatewayRoute = resolveGatewayRoute(provider, model)
   const preferred =
     preferredEndpointType &&
@@ -93,8 +153,46 @@ export function resolveEffectiveEndpoint(
     provider.endpointConfigs?.[preferredEndpointType]?.baseUrl
       ? preferredEndpointType
       : undefined
+  const userPreference =
+    intent === 'chat' &&
+    isNewApiProvider(provider) &&
+    provider.defaultChatEndpoint &&
+    model.endpointTypes?.includes(provider.defaultChatEndpoint) &&
+    provider.endpointConfigs?.[provider.defaultChatEndpoint]
+      ? provider.defaultChatEndpoint
+      : undefined
+  const nativeGatewayRoute =
+    intent === 'chat' && gatewayRoute?.endpointType === model.endpointTypes?.[0] ? gatewayRoute : undefined
   const endpointType =
-    preferred ?? model.endpointTypes?.[0] ?? gatewayRoute?.endpointType ?? provider.defaultChatEndpoint
+    preferred ??
+    nativeGatewayRoute?.endpointType ??
+    userPreference ??
+    resolveNewApiModelEndpoint(provider, model, intent) ??
+    gatewayRoute?.endpointType ??
+    provider.defaultChatEndpoint
+  return { endpointType, gatewayRoute }
+}
+
+/** Candidate protocol for enabled native search; callers retain the chat default for client-only search. */
+export function resolveSearchEndpointType(
+  provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>,
+  model: Pick<RuntimeModel, 'id' | 'apiModelId' | 'endpointTypes'>
+): EndpointType | undefined {
+  const preferred =
+    (provider.presetProviderId ?? provider.id) === 'qwencloud' &&
+    model.endpointTypes?.[0] === ENDPOINT_TYPE.OPENAI_RESPONSES
+      ? ENDPOINT_TYPE.OPENAI_RESPONSES
+      : undefined
+  return resolveEffectiveEndpointType(provider, model, preferred).endpointType
+}
+
+export function resolveEffectiveEndpoint(
+  provider: Pick<RuntimeProvider, 'id' | 'presetProviderId' | 'defaultChatEndpoint' | 'endpointConfigs'>,
+  model: Pick<RuntimeModel, 'id' | 'apiModelId' | 'endpointTypes'>,
+  preferredEndpointType?: EndpointType,
+  intent: ResolveEndpointIntent = 'chat'
+): ResolvedEndpoint {
+  const { endpointType, gatewayRoute } = resolveEffectiveEndpointType(provider, model, preferredEndpointType, intent)
   let providerOptionsKey =
     gatewayRoute && endpointType === gatewayRoute.endpointType ? gatewayRoute.providerOptionsKey : undefined
   // An older AiHubMix row may only have a chat URL. Its adapter still sends GPT
@@ -107,7 +205,23 @@ export function resolveEffectiveEndpoint(
     const route = resolveAihubmixChatRoute(model.apiModelId ?? model.id)
     if (route.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES) providerOptionsKey = route.providerOptionsKey
   }
-  return { endpointType, baseUrl: getBaseUrl(provider, endpointType), providerOptionsKey }
+  const imageHost = isImageIntent(intent) ? newApiImageHost(provider, model, endpointType) : undefined
+  return { endpointType, baseUrl: imageHost || getBaseUrl(provider, endpointType), providerOptionsKey }
+}
+
+const intentForEndpointType = (endpointType: EndpointType | undefined): ResolveEndpointIntent => {
+  switch (endpointType) {
+    case ENDPOINT_TYPE.OPENAI_IMAGE_EDIT:
+      return 'image-edit'
+    case ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION:
+      return 'image'
+    case ENDPOINT_TYPE.OPENAI_EMBEDDINGS:
+      return 'embedding'
+    case ENDPOINT_TYPE.JINA_RERANK:
+      return 'rerank'
+    default:
+      return 'chat'
+  }
 }
 
 /** A declared modality uses its own URL or the provider default, even if a different endpoint comes first. */
@@ -117,9 +231,12 @@ export function resolveModalityEndpoint(
   endpointType?: EndpointType
 ): ResolvedEndpoint {
   if (endpointType && model.endpointTypes?.includes(endpointType)) {
-    return { endpointType, baseUrl: getBaseUrl(provider, endpointType) }
+    return {
+      endpointType,
+      baseUrl: newApiImageHost(provider, model, endpointType) || getBaseUrl(provider, endpointType)
+    }
   }
-  return resolveEffectiveEndpoint(provider, model)
+  return resolveEffectiveEndpoint(provider, model, undefined, intentForEndpointType(endpointType))
 }
 
 export function resolveEmbeddingEndpoint(

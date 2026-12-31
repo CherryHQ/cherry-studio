@@ -14,8 +14,8 @@ const message = (role: 'user' | 'assistant', text: string): ExportableMessage =>
 })
 
 describe('processMessagesContent', () => {
-  it('omits the title when the user did not select text content', () => {
-    const result = processMessagesContent('采购管理', [message('user', 'hi')], [CONTENT_TYPES.CODE])
+  it('omits the title when the user did not select text content', async () => {
+    const result = await processMessagesContent('采购管理', [message('user', 'hi')], [CONTENT_TYPES.CODE])
 
     expect(result.text).not.toContain('采购管理')
   })

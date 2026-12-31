@@ -14,10 +14,12 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useInstalledSkills } from '@renderer/hooks/useSkills'
 import { permissionModeCards } from '@renderer/utils/agent'
-import { isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { filterWizardSkillsForAgent } from '@renderer/utils/resourceCatalog'
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
+import { getLocalAgentPreset } from '@shared/ai/localAgent'
 import { isQrLoginChannel } from '@shared/data/api/schemas/agentChannels'
 
-import { getAgentBuiltinTools } from '../components/builtinTools'
+import { useAgentBuiltinToolsSummary } from '../components/BuiltinToolsField'
 import type { ResourceCreateWizardFormValues, ResourceCreateWizardValues } from './types'
 
 export type CreatedResource = {
@@ -280,10 +282,27 @@ export function ResourceCreateResultView({
 }) {
   const { t } = useTranslation()
   const { values, generated } = created
+  const isLocalAgent = values.agentType === 'local'
+  const localCaps = isLocalAgent ? resolveEffectiveLocalRuntimeCapabilities(values.localRuntime) : undefined
+  const supportsSessionMcp = !isLocalAgent || (localCaps?.supportsSessionMcp ?? true)
+  const localRuntimeLabel =
+    getLocalAgentPreset(values.localRuntime?.presetId)?.name ?? values.localRuntime?.presetId ?? t('local_agents.badge')
   const { model } = useModelById(values.modelId)
-  const { skills } = useInstalledSkills()
+  const { skills: rawSkills } = useInstalledSkills(created.id)
+  const skills = filterWizardSkillsForAgent(
+    rawSkills,
+    values.agentType,
+    values.disabledTools ?? [],
+    values.localRuntime
+  )
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
+  const toolsSummary = useAgentBuiltinToolsSummary(
+    values.agentType,
+    values.knowledgeBaseIds.length > 0,
+    values.disabledTools ?? [],
+    isLocalAgent ? values.localRuntime : undefined
+  )
 
   const namesOf = (items: readonly { id: string; name: string }[], ids: readonly string[], empty: string) => {
     const selected = new Set(ids)
@@ -299,15 +318,9 @@ export function ResourceCreateResultView({
       ? t('library.config.dialogs.create.result.prompt_generated')
       : t('library.config.dialogs.create.result.prompt_filled')
   const permissionCard = permissionModeCards.find((card) => card.mode === values.permissionMode)
-  const builtinTools = getAgentBuiltinTools(values.agentType, values.knowledgeBaseIds.length > 0).filter(
-    (tool) => tool.kind !== 'group'
-  )
-  const disabledTools = new Set(values.disabledTools)
-  // Builtin skills are always enabled for a new Agent, whatever was picked.
-  const skillIds = [
-    ...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id),
-    ...values.skillIds
-  ]
+  const skillIds = skills.some((skill) => 'isEnabled' in skill && typeof skill.isEnabled === 'boolean')
+    ? skills.filter((skill) => skill.isEnabled).map((skill) => skill.id)
+    : [...skills.filter((skill) => skill.source === 'builtin').map((skill) => skill.id), ...values.skillIds]
 
   return (
     <>
@@ -320,29 +333,43 @@ export function ResourceCreateResultView({
         />
         <div className="rounded-xl border border-border-subtle px-3.5 py-1.5">
           <SummaryRow label={t('library.config.prompt.label')}>{promptState}</SummaryRow>
-          <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
-          {permissionCard ? (
+          {isLocalAgent ? (
+            <SummaryRow label={t('library.config.dialogs.create.runtime.label')}>{localRuntimeLabel}</SummaryRow>
+          ) : (
+            <SummaryRow label={t('common.model')}>{model?.name ?? values.modelId}</SummaryRow>
+          )}
+          {!isLocalAgent && permissionCard ? (
             <SummaryRow label={t('library.config.agent.section.permission.title')}>
               {t(permissionCard.titleKey, permissionCard.titleFallback)}
             </SummaryRow>
           ) : null}
-          <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
-            {t('library.config.dialogs.create.result.tools_enabled', {
-              enabled: builtinTools.filter(
-                (tool) => !disabledTools.has(tool.id) && !isAgentMcpToolDisabled(tool.id, disabledTools)
-              ).length,
-              total: builtinTools.length
-            })}
-          </SummaryRow>
-          <SummaryRow label={t('library.config.agent.section.tools.tab.skills')}>
-            {namesOf(skills, skillIds, notAdded)}
-          </SummaryRow>
-          <SummaryRow label={t('library.config.agent.section.tools.tab.mcp')}>
-            {namesOf(mcpServers, values.mcpServerIds ?? [], t('library.config.dialogs.create.result.empty.not_bound'))}
-          </SummaryRow>
-          <SummaryRow label={t('library.config.dialogs.create.step.knowledge')}>
-            {namesOf(bases, values.knowledgeBaseIds, t('library.config.dialogs.create.result.empty.not_linked'))}
-          </SummaryRow>
+          {supportsSessionMcp ? (
+            <SummaryRow label={t('library.config.agent.section.tools.tab.tools')}>
+              {t('library.config.dialogs.create.result.tools_enabled', {
+                enabled: toolsSummary.enabled,
+                total: toolsSummary.total
+              })}
+            </SummaryRow>
+          ) : null}
+          {supportsSessionMcp ? (
+            <SummaryRow label={t('library.config.agent.section.tools.tab.skills')}>
+              {namesOf(skills, skillIds, notAdded)}
+            </SummaryRow>
+          ) : null}
+          {supportsSessionMcp ? (
+            <SummaryRow label={t('library.config.agent.section.tools.tab.mcp')}>
+              {namesOf(
+                mcpServers,
+                values.mcpServerIds ?? [],
+                t('library.config.dialogs.create.result.empty.not_bound')
+              )}
+            </SummaryRow>
+          ) : null}
+          {supportsSessionMcp ? (
+            <SummaryRow label={t('library.config.dialogs.create.step.knowledge')}>
+              {namesOf(bases, values.knowledgeBaseIds, t('library.config.dialogs.create.result.empty.not_linked'))}
+            </SummaryRow>
+          ) : null}
           <SummaryRow label={t('settings.channels.title')}>
             <ChannelsSummary agentId={created.id} />
           </SummaryRow>

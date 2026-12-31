@@ -1,3 +1,4 @@
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3 } from '@ai-sdk/provider'
@@ -13,6 +14,7 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../../__tests__/fixtures'
 import { toModelMessages } from '../../../../../messages/messageRules'
+import { captureWithFetch } from '../../../../../provider/custom/__tests__/boundary/captureRequest'
 import { dropEmptyContentParts } from '../../../../../streamManager/persistence/PersistenceBackend'
 import { withReasoningTimingMetadata } from '../../../../../streamManager/withReasoningTimingMetadata'
 import { withResponsesSseNormalizer } from '../../../../../utils/responsesSseNormalizer'
@@ -197,6 +199,59 @@ it.each(['generate', 'deltas', 'snapshot', 'ciphertext-only'] as const)(
     }
   }
 )
+
+it.each([
+  [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'openai-compatible'],
+  [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama'],
+  [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, 'google']
+] as const)('replays only representable hosted tools and keeps client results on %s', async (endpoint, provider) => {
+  const hosted = {
+    type: 'tool-webSearch',
+    toolCallId: 'ws_search',
+    providerExecuted: true,
+    state: 'output-available',
+    input: {},
+    output: {}
+  } as const
+  const metadata = { google: { serverToolCallId: 'native_search', serverToolType: 'google_search' } }
+  const messages = await toModelMessages([
+    { id: 'q', role: 'user', parts: [{ type: 'text', text: 'Check hours' }] },
+    { id: 'a', role: 'assistant', parts: [hosted, { type: 'text', text: 'Open until six' }] },
+    { id: 'address', role: 'user', parts: [{ type: 'text', text: 'Check the address' }] },
+    {
+      id: 'result',
+      role: 'assistant',
+      parts: [
+        {
+          ...hosted,
+          type: 'tool-server:google_search',
+          toolCallId: 'native_search',
+          callProviderMetadata: metadata,
+          resultProviderMetadata: metadata
+        },
+        { type: 'tool-lookup', toolCallId: 'local', state: 'output-available', input: {}, output: 'Library address' }
+      ]
+    },
+    { id: 'next', role: 'user', parts: [{ type: 'text', text: 'Where is it?' }] }
+  ])
+  const adapters = await middleware(endpoint, provider, 'fixture', other)
+  const { body } = await captureWithFetch((fetch) => {
+    const options = { apiKey: 'test', baseURL: other, fetch }
+    const model =
+      provider === 'google'
+        ? createGoogleGenerativeAI(options)('fixture')
+        : provider === 'ollama'
+          ? createOllama(options)('fixture')
+          : createOpenAICompatible({ ...options, name: provider })('fixture')
+    return generateText({ model: wrapLanguageModel({ model, middleware: adapters }), messages, maxRetries: 0 })
+  })
+  const wire = JSON.stringify(body)
+  expect(wire).not.toContain('ws_search')
+  expect(wire).toContain('Open until six')
+  expect(wire).toContain('lookup')
+  expect(wire).toContain('Library address')
+  expect(wire.match(/native_search/g) ?? []).toHaveLength(provider === 'google' ? 2 : 0)
+})
 
 it.each([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.OLLAMA_CHAT])(
   'removes prior plaintext thinking after a route change on %s',

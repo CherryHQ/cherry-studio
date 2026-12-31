@@ -29,6 +29,7 @@ import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
 import { type AgentSessionStats, EMPTY_AGENT_SESSION_STATS } from '@shared/ai/agentSessionStats'
 import {
   LocalAgentTurnUsageSchema,
+  normalizeLocalAgentTurnUsage,
   type LocalAgentUsageAgentSummary,
   type LocalAgentUsageQuery,
   type LocalAgentUsageResponse,
@@ -577,6 +578,68 @@ function hasProviderUsageForMessageSql(messageIdSql: SQL): SQL {
   )`
 }
 
+// Reconciles historical ACP rows persisted before exclusive-input normalization (e.g. Antigravity).
+function localTurnUsageExclusiveInputConditionSql(dataSql: SQL): SQL {
+  const input = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)`
+  const output = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0)`
+  const total = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.totalTokens') AS INTEGER), 0)`
+  const cached = sql`(
+    COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
+    + COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
+  )`
+  const reasoning = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.reasoningTokens') AS INTEGER), 0)`
+  return sql`(
+    ${cached} > 0
+    AND (
+      ${total} = ${input} + ${output} + ${cached}
+      OR (${reasoning} > 0 AND ${total} = ${input} + ${output} + ${cached} + ${reasoning})
+    )
+    AND (
+      NOT (
+        ${total} = ${input} + ${output}
+        OR (${reasoning} > 0 AND ${total} = ${input} + ${output} + ${reasoning})
+      )
+      OR ${input} < ${cached}
+    )
+  )`
+}
+
+function localTurnUsageInputTokensSql(dataSql: SQL, nullable: boolean): SQL {
+  const rawInput = sql`CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.inputTokens') AS INTEGER)`
+  const input = sql`COALESCE(${rawInput}, 0)`
+  const cached = sql`(
+    COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
+    + COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
+  )`
+  if (nullable) {
+    return sql`CASE
+      WHEN json_extract(${dataSql}, '$.localTurnUsage.usage.inputTokens') IS NULL THEN NULL
+      WHEN ${localTurnUsageExclusiveInputConditionSql(dataSql)} THEN ${input} + ${cached}
+      ELSE ${rawInput}
+    END`
+  }
+  return sql`CASE
+    WHEN ${localTurnUsageExclusiveInputConditionSql(dataSql)} THEN ${input} + ${cached}
+    ELSE ${input}
+  END`
+}
+
+function localTurnUsageNoCacheTokensSql(dataSql: SQL, fallbackNull: boolean): SQL {
+  const input = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)`
+  const cacheRead = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)`
+  const cacheWrite = sql`COALESCE(CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)`
+  const expr = sql`CASE
+    WHEN ${localTurnUsageExclusiveInputConditionSql(dataSql)} THEN ${input}
+    WHEN json_extract(${dataSql}, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
+      THEN CAST(json_extract(${dataSql}, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
+    WHEN json_extract(${dataSql}, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+      OR json_extract(${dataSql}, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
+      THEN MAX(0, ${input} - ${cacheRead} - ${cacheWrite})
+    ELSE ${fallbackNull ? sql`NULL` : sql`0`}
+  END`
+  return fallbackNull ? expr : sql`COALESCE(${expr}, 0)`
+}
+
 /** Read bounded native observations without turning turn summaries into provider invocations. */
 function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
   const db = application.get('DbService').getDb()
@@ -661,12 +724,11 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
           legacyTokens: typeof legacy.totalTokens === 'number' ? legacy.totalTokens : null
         }
       }
+      const parsedSummary = summary.success ? normalizeLocalAgentTurnUsage(summary.data) : null
       const normalizedSummary =
-        summary.success && hasProviderLink === 1 && summary.data.correlation !== 'gateway'
-          ? { ...summary.data, correlation: 'gateway' as const }
-          : summary.success
-            ? summary.data
-            : null
+        parsedSummary && hasProviderLink === 1 && parsedSummary.correlation !== 'gateway'
+          ? { ...parsedSummary, correlation: 'gateway' as const }
+          : parsedSummary
       return { ...row, summary: normalizedSummary, cost: cost.success ? cost.data.cost : null }
     })
   }
@@ -703,24 +765,9 @@ function getLocalAgentUsageSummary(query: LocalAgentUsageSummaryQuery): LocalAge
           ELSE 'unknown'
         END AS correlation,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.totalTokens') AS INTEGER), 0) AS totalTokens,
-        COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0) AS inputTokens,
+        ${localTurnUsageInputTokensSql(sql`m.data`, false)} AS inputTokens,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0) AS outputTokens,
-        COALESCE(
-          CASE
-            WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
-              THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
-            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
-              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
-              THEN MAX(
-                0,
-                COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
-                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
-                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
-              )
-            ELSE 0
-          END,
-          0
-        ) AS noCacheTokens,
+        ${localTurnUsageNoCacheTokensSql(sql`m.data`, false)} AS noCacheTokens,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0) AS cacheReadTokens,
         COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0) AS cacheWriteTokens,
         CAST(m.data ->> '$.localTurnUsage.reportedAt' AS INTEGER) AS reportedAt
@@ -1091,23 +1138,11 @@ function buildLocalAgentUsageCte(range: { from?: number; to?: number }): SQL {
       NULL AS api_key_masked,
       'auth' AS api_key_attribution,
       'external-cli' AS auth_method,
-      CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER) AS input_tokens,
+      ${localTurnUsageInputTokensSql(sql`m.data`, true)} AS input_tokens,
       CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER) AS output_tokens,
       CAST(json_extract(m.data, '$.localTurnUsage.usage.totalTokens') AS INTEGER) AS total_tokens,
       CAST(json_extract(m.data, '$.localTurnUsage.usage.reasoningTokens') AS INTEGER) AS reasoning_tokens,
-      CASE
-        WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
-          THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
-        WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
-          OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
-          THEN MAX(
-            0,
-            COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
-            - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
-            - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
-          )
-        ELSE NULL
-      END AS no_cache_tokens,
+      ${localTurnUsageNoCacheTokensSql(sql`m.data`, true)} AS no_cache_tokens,
       CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER) AS cache_read_tokens,
       CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER) AS cache_write_tokens,
       NULL AS image_count,
@@ -2685,21 +2720,7 @@ export class AiUsageRecordService {
         COUNT(*) AS turn_count,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)), 0) AS cache_write_tokens,
-        COALESCE(SUM(
-          CASE
-            WHEN json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') IS NOT NULL
-              THEN CAST(json_extract(m.data, '$.localTurnUsage.usage.noCacheTokens') AS INTEGER)
-            WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
-              OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
-              THEN MAX(
-                0,
-                COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.inputTokens') AS INTEGER), 0)
-                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)
-                - COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)
-              )
-            ELSE 0
-          END
-        ), 0) AS no_cache_tokens
+        COALESCE(SUM(${localTurnUsageNoCacheTokensSql(sql`m.data`, false)}), 0) AS no_cache_tokens
       FROM agent_session_message m
       WHERE m.session_id = ${sessionId}
         AND json_valid(m.data)

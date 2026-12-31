@@ -92,7 +92,11 @@
     },
     "tsBuildInfoFile": ".tsbuildinfo/tsconfig.web.tsbuildinfo"
   },
-  "exclude": ["packages/model-runtime/src/**/__tests__/**"],
+  "exclude": [
+    "packages/model-runtime/src/**/__tests__/**",
+    "tests/__mocks__/main/**/*",
+    "tests/__mocks__/MainLoggerService.ts"
+  ],
   "include": [
     "local/src/renderer/**/*",
     "src/renderer/**/*",

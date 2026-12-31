@@ -351,10 +351,10 @@ const PopupContainer: React.FC<Props> = ({ dialogTitle, source, sourceTitle, ope
       } else {
         // 原有的消息或主题处理逻辑
         const result = isMessagesMode
-          ? processMessagesContent(source.data.title, source.data.messages, selectedTypes)
-          : processMessageContent(source?.data, selectedTypes)
+          ? await processMessagesContent(source.data.title, source.data.messages, selectedTypes)
+          : await processMessageContent(source?.data, selectedTypes)
 
-        logger.debug('Processed content:', result)
+        logger.debug('Processed content', { contentLength: result.text.length, fileCount: result.files.length })
         if (result.text.trim() && selectedTypes.some((type) => type !== CONTENT_TYPES.FILE)) {
           items.push({
             type: 'note',

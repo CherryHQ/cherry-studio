@@ -20,7 +20,9 @@ export {
 export {
   resolveAiSdkProviderId,
   resolveEffectiveEndpoint,
+  resolveEffectiveEndpointType,
   resolveEmbeddingEndpoint,
+  type ResolveEndpointIntent,
   resolveEndpointProviderOptionsKey,
   type ResolvedEndpoint,
   type ResolvedModelRoute,
@@ -32,6 +34,7 @@ export {
   resolveProviderVariant,
   resolveRoute,
   type ResolveRouteIntent,
+  resolveSearchEndpointType,
   resolveWireModelId,
   ROUTE_IMAGE_EXTENSION_PRESETS,
   usesAnthropicMessagesSdk

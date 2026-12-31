@@ -29,6 +29,7 @@ export const redactionRequestAuditTable = sqliteTable(
     sessionId: text().notNull(),
     sourceType: text().$type<RedactionRequestSourceType>().notNull(),
     sourceName: text().notNull(),
+    sourceAgentId: text(),
     providerId: text().notNull(),
     providerName: text().notNull(),
     modelId: text().notNull(),

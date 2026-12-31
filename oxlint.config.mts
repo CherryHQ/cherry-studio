@@ -148,7 +148,12 @@ export default defineConfig({
       }
     },
     {
-      files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
+      files: [
+        'src/renderer/**/*.{ts,tsx}',
+        'packages/ui/src/**/*.{ts,tsx}',
+        'packages/file-preview/src/**/*.{ts,tsx}',
+        'plugins/**/*.{ts,tsx}'
+      ],
       rules: {
         'shadcn/no-restyle': [
           'error',
@@ -203,6 +208,12 @@ export default defineConfig({
                 deny: ['h-*', 'm-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'items-*', 'self-*'],
                 message:
                   'ControlSlot owns single-line (h-[1lh]) vertical centering. Do not override height, alignment, or vertical offsets via className.'
+              },
+              {
+                pattern: '^Composer$',
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
+                message:
+                  'Composer surface background, border, radius, ring, shadow, and padding are owned by @cherrystudio/ui. Use the `size` and `layout` props and keep consumer classes limited to outer layout positioning (e.g. w-*, max-w-*, mx-*).'
               }
             ]
           }

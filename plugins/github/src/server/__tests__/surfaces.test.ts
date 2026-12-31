@@ -530,6 +530,81 @@ it('uses the manifest Worker ID as the summary contribution ID', async () => {
   }
 })
 
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+it('only loads avatars returned to this page and shares duplicate requests without forwarding credentials', async () => {
+  const { adapter, surfaces, detail } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const pages = githubPages(surfaces, {}, adapter, ctx)
+  const request = { route: 'detail', scope, target: selected, locale: 'en-us' }
+  const avatar = 'https://avatars.githubusercontent.com/u/42?v=4'
+  const unknown = 'https://avatars.githubusercontent.com/u/73'
+  const other = 'https://avatars.githubusercontent.com.example.com/u/42'
+  const untrusted = 'https://other.example.com/avatar.png'
+  Object.assign(detail, {
+    authorAvatarUrl: avatar,
+    reviews: [{ authorAvatarUrl: other }, { authorAvatarUrl: untrusted }]
+  })
+  const model = await pages.readPage(request, signal)
+  const load = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () => new Response(Buffer.from(png, 'base64'), { headers: { 'content-type': 'image/png' } })
+    )
+  try {
+    const read = (urls: string[]) => pages.queryPage(request, model, { method: 'avatar.read', input: { urls } }, signal)
+    const image = 'data:image/png;base64,' + png
+    await expect(read([avatar, unknown, other, untrusted])).resolves.toEqual([image, null, null, null])
+    await expect(read([avatar])).resolves.toEqual([image])
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(String(load.mock.calls[0][0])).toMatch(/^https:\/\/avatars\.githubusercontent\.com\/u\/42\?/)
+    expect(load.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' })
+    await expect(read(Array(33).fill(avatar))).rejects.toThrow()
+  } finally {
+    load.mockRestore()
+    server.query.clear()
+  }
+})
+
+it('keeps enterprise avatars scoped to the selected host and isolates failed, oversized and non-image responses', async () => {
+  const { adapter, surfaces, detail, auth } = fixture()
+  const server = pluginServerFixture()
+  const ctx = { storage: { kv: { list: async () => [] } }, ...server } as unknown as ServerPluginContext
+  const pages = githubPages(surfaces, {}, adapter, ctx)
+  const host = 'git.example.org'
+  const target = { ...selected, host, account: host + '::alice' }
+  const request = { route: 'detail', scope, target, locale: 'en-us' }
+  const urls = [
+    'https://git.example.org/avatars/u/42',
+    'https://avatars.git.example.org/u/43',
+    'https://git.example.org/avatars/u/44',
+    'https://git.example.org/avatars/u/45',
+    'https://git.example.org/settings',
+    'https://alice@git.example.org/avatars/u/46',
+    'https://another.example.org/avatars/u/47',
+    'http://git.example.org/avatars/u/48'
+  ]
+  auth.host = host
+  Object.assign(detail, { host, reviews: urls.map((authorAvatarUrl) => ({ authorAvatarUrl })) })
+  const model = await pages.readPage(request, signal)
+  const headers = { 'content-type': 'image/png' }
+  const load = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    if (String(url) === urls[1]) throw new Error('Offline')
+    if (String(url) === urls[2]) return new Response(new Uint8Array(128 * 1024 + 1), { headers })
+    if (String(url) === urls[3]) return new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } })
+    return new Response(Buffer.from(png, 'base64'), { headers })
+  })
+  try {
+    const result = await pages.queryPage(request, model, { method: 'avatar.read', input: { urls } }, signal)
+    expect(result).toEqual(['data:image/png;base64,' + png, null, null, null, null, null, null, null])
+    expect(load.mock.calls.map(([url]) => String(url))).toEqual(urls.slice(0, 4))
+  } finally {
+    load.mockRestore()
+    server.query.clear()
+  }
+})
+
 it('keeps the first inbox page active while bounding cursors and releases old filters', async () => {
   const { adapter, surfaces } = fixture()
   const server = pluginServerFixture()

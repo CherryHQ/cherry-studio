@@ -1,11 +1,11 @@
-import type { UseFormReturn } from 'react-hook-form'
+import { type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { TextInputField } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
 
 import type { ResourceCreateWizardFormValues } from '../types'
-import { CreateModelField } from './BasicInfoStep'
+import { AgentRuntimeField, CreateModelField } from './BasicInfoStep'
 import { CreateAvatarPicker } from './CreateAvatarPicker'
 
 const ENTRY_LABEL_CLASS = 'text-muted-foreground text-xs'
@@ -35,6 +35,7 @@ export function AutoCreateEntry({
   onSettingsNavigate
 }: AutoCreateEntryProps) {
   const { t } = useTranslation()
+  const agentType = useWatch({ control: form.control, name: 'agentType' })
 
   return (
     <fieldset disabled={disabled} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
@@ -66,14 +67,17 @@ export function AutoCreateEntry({
         labelClassName={ENTRY_LABEL_CLASS}
         placeholder={t('library.config.dialogs.create.auto.agent_purpose_placeholder')}
       />
-      <CreateModelField
-        form={form}
-        portalContainer={portalContainer}
-        modelFilter={modelFilter}
-        includeAgentOnlyModels
-        onSettingsNavigate={onSettingsNavigate}
-        labelClassName={ENTRY_LABEL_CLASS}
-      />
+      <AgentRuntimeField form={form} portalContainer={portalContainer} labelClassName={ENTRY_LABEL_CLASS} />
+      {agentType !== 'local' ? (
+        <CreateModelField
+          form={form}
+          portalContainer={portalContainer}
+          modelFilter={modelFilter}
+          includeAgentOnlyModels
+          onSettingsNavigate={onSettingsNavigate}
+          labelClassName={ENTRY_LABEL_CLASS}
+        />
+      ) : null}
     </fieldset>
   )
 }

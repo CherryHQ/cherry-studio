@@ -1,4 +1,4 @@
-import { ContactRound, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +9,6 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type { MessageStreamingLayers } from '@renderer/components/chat/messages/types'
-import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   ConversationPanelPresentation,
   type ResourcePaneConfig,
@@ -78,6 +77,7 @@ import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -310,7 +310,6 @@ const AgentChat = ({
   const minimalHome = useIsMinimalHome()
   const [messageStyle] = usePreference('chat.message.style')
   const showIdentityCapsule = useMessageHeadersHidden() && !minimalHome
-  const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const currentSessionId = conversationBootstrap.session?.id
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
@@ -436,7 +435,6 @@ const AgentChat = ({
   )
   const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
   const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
-  const agentTriggerMode = sidebarOpen && sessionDisplayMode === 'agent' ? 'hidden' : visibleAgentTriggerMode
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
       if (requestFileNavigation) {
@@ -478,9 +476,10 @@ const AgentChat = ({
     },
     [activeAgent, activeModel?.id, applyModelSwitch, sessionSnapshot]
   )
+  const hasLoadedMessages = !runtime.isLoading && runtime.uiMessages.length > 0
   const handleAgentModelSelect = useCallback(
-    (nextModel?: Model) => handleAgentModelChange(nextModel, true),
-    [handleAgentModelChange]
+    (nextModel?: Model) => handleAgentModelChange(nextModel, hasLoadedMessages),
+    [handleAgentModelChange, hasLoadedMessages]
   )
   const handleSessionModelSelect = useCallback(
     (nextModel?: Model) => {
@@ -808,7 +807,10 @@ const AgentChat = ({
           activeAgent ? (
             <div className="flex min-w-0 items-center gap-1">
               {!showIdentityCapsule && (
-                <AgentTopBarControls {...identityProps} agentTriggerMode={minimalHome ? 'hidden' : agentTriggerMode} />
+                <AgentTopBarControls
+                  {...identityProps}
+                  agentTriggerMode={minimalHome ? 'hidden' : visibleAgentTriggerMode}
+                />
               )}
               {!canChangeWorkspace && workspaceWarning && (
                 <Tooltip content={workspaceWarning} asChild>
@@ -1007,8 +1009,6 @@ const AgentChatSessionCenter = ({
   onOpenForkedSession
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
-  const minimalHome = useIsMinimalHome()
-  const profile = useProfilePaneToggle()
   const rightPaneActions = useOptionalAgentRightPaneActions()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   useEffect(() => {
@@ -1155,10 +1155,6 @@ const AgentChatSessionCenter = ({
   }, [agentId, canActivateRuntime, sessionId, usesSessionLease, workspacePath])
 
   const showGreeting = isEmptyConversation && !provisioning.activity
-  const profileLabel =
-    !minimalHome && showGreeting && profile && activeAgent
-      ? t('chat.profile_pane.open', { name: activeAgent.name })
-      : undefined
   const workspaceControls =
     showWorkspaceControl && canChangeWorkspace && !provisioning.activity ? (
       <WorkspaceEnvironmentComposerBar
@@ -1190,28 +1186,6 @@ const AgentChatSessionCenter = ({
         data={environmentBarData}
       />
     ) : undefined
-  const aboveControls =
-    profile && profileLabel ? (
-      <div className="flex min-w-0 items-center gap-1.5">
-        {workspaceControls && <div className="min-w-0 flex-1">{workspaceControls}</div>}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <Tooltip content={profileLabel} asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground hover:text-foreground focus-visible:text-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-              aria-label={profileLabel}
-              aria-pressed={profile.active}
-              onClick={profile.toggle}>
-              <ContactRound />
-            </Button>
-          </Tooltip>
-        </div>
-      </div>
-    ) : (
-      workspaceControls
-    )
 
   const composer = (
     <div className="flex w-full flex-col">
@@ -1279,7 +1253,7 @@ const AgentChatSessionCenter = ({
             editing={runtime.editing}
             cancelEditing={runtime.cancelEditing}
             resendEditedMessage={runtime.resendEditedMessage}
-            aboveControls={aboveControls}
+            aboveControls={workspaceControls}
           />
         </AgentComposerStateProvider>
       )}
@@ -1325,7 +1299,7 @@ const AgentChatSessionCenter = ({
       {showGreeting && (
         <ConversationGreeting
           avatarIcon={
-            activeAgent?.localRuntime ? (
+            isBaseLocalAgent(activeAgent) && activeAgent?.localRuntime ? (
               <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
             ) : undefined
           }

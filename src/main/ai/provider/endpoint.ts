@@ -2,6 +2,7 @@ import {
   resolveAiSdkProviderId as resolvePortableAiSdkProviderId,
   resolveEffectiveEndpoint,
   resolveEmbeddingEndpoint,
+  type ResolveEndpointIntent,
   resolveEndpointProviderOptionsKey as resolvePortableEndpointProviderOptionsKey,
   type ResolvedEndpoint,
   resolveModalityEndpoint,
@@ -17,6 +18,7 @@ import { type AppProviderId, appProviderIds } from '../types'
 export {
   resolveEffectiveEndpoint,
   resolveEmbeddingEndpoint,
+  type ResolveEndpointIntent,
   type ResolvedEndpoint,
   resolveModalityEndpoint,
   resolveProviderOptionsKey,

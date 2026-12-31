@@ -2,6 +2,7 @@ export {
   type AutoConfigCatalogs,
   type AutoConfigDraft,
   buildAutoConfigInput,
+  filterWizardSkillsForAgent,
   getFeaturedMcpName,
   parseAutoConfigDraft,
   readAutoConfigProgress,

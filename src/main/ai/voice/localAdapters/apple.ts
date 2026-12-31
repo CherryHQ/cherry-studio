@@ -16,9 +16,9 @@ import {
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED
 } from '@shared/ai/localVoice'
-import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 
-import type { SpeechOperation } from '../executionTypes'
+import type { SpeechOperation, TranscriptionOperation } from '../executionTypes'
 import type { TranscriptionModelDefinition, SpeechModelDefinition } from '../voiceModelTypes'
 import type { LocalVoiceStatus } from '../voiceModelTypes'
 import { getVoiceEnvironment, type VoiceEnvironment } from '../voicePlatform'
@@ -223,6 +223,88 @@ function appleSupport(environment: VoiceEnvironment) {
   return VoiceModelSupport.Supported
 }
 
+/** Live revisions need SpeechAnalyzer, which exists from macOS 26; older systems only transcribe a recording. */
+function supportsAppleStreaming(environment: VoiceEnvironment): boolean {
+  return appleSupport(environment) === VoiceModelSupport.Supported && (environment.majorVersion ?? 0) >= 26
+}
+
+const completeTranscription = completeTranscriptionOperation(createAppleTranscriptionModel)
+
+const streamingTranscription: TranscriptionOperation = {
+  input: TranscriptionInputKind.PcmStream,
+  output: TranscriptionOutputKind.Revisions,
+  start(input, options, signal) {
+    const controller = new AbortController()
+    const lifetime = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    // Normalize before aborting: once the lifetime is aborted every failure would read as `aborted`.
+    const fail = (error: unknown) => {
+      const failure =
+        lifetime.reason instanceof VoiceRuntimeError ? lifetime.reason : normalizeAppleFailure(error, lifetime)
+      controller.abort(failure)
+      return failure
+    }
+    const opened = Promise.resolve().then(() => {
+      if (input.format.sampleRate !== 16000 || input.format.channels !== 1)
+        throw new VoiceRuntimeError('invalid_request')
+      // The helper reports a missing language asset itself, so no separate status round trip delays the start.
+      return nativeClient().transcribeStream(
+        {
+          operation: 'transcribe_stream',
+          locale: options.language ?? DEFAULT_APPLE_ASR_LOCALE,
+          sampleRate: input.format.sampleRate
+        },
+        { signal: lifetime }
+      )
+    })
+    const closed = opened.then(
+      (stream) => stream.closed,
+      () => undefined
+    )
+    const ready = opened
+      .then((stream) => stream.ready)
+      .catch((error: unknown) => {
+        throw fail(error)
+      })
+    const pump = opened.then(async (stream) => {
+      await stream.ready
+      for await (const chunk of input.chunks) await stream.write(chunk)
+      await stream.finish()
+    })
+    const completed = opened
+      .then(async (stream) => {
+        const [result] = await Promise.all([stream.completed, pump])
+        if (!result.text.trim()) throw new VoiceRuntimeError('no_speech')
+        return { text: result.text, segments: [] }
+      })
+      .catch(async (error: unknown) => {
+        const failure = fail(error)
+        await closed
+        throw failure
+      })
+    void ready.catch(() => undefined)
+    void pump.catch(() => undefined)
+    void completed.catch(() => undefined)
+    return {
+      ready,
+      updates: {
+        async *[Symbol.asyncIterator]() {
+          try {
+            yield* (await opened).revisions
+          } catch (error) {
+            throw fail(error)
+          }
+        }
+      },
+      completed,
+      closed,
+      cancel: async () => {
+        controller.abort()
+        await closed
+      }
+    }
+  }
+}
+
 export const appleTranscriptionDefinition: TranscriptionModelDefinition = {
   id: APPLE_ASR_MODEL_ID,
   adapterId: 'apple',
@@ -230,15 +312,13 @@ export const appleTranscriptionDefinition: TranscriptionModelDefinition = {
   describe: (environment) => ({
     ...LOCAL_VOICE_MODELS.find((model) => model.id === APPLE_ASR_MODEL_ID)!,
     localeSelection: { defaultLocale: DEFAULT_APPLE_ASR_LOCALE },
-    resourceOperations:
-      appleSupport(environment) === VoiceModelSupport.Supported && (environment.majorVersion ?? 0) >= 26
-        ? [VoiceResourceOperation.InstallLocale]
-        : []
+    resourceOperations: supportsAppleStreaming(environment) ? [VoiceResourceOperation.InstallLocale] : []
   }),
   status: (options, signal) => getAppleVoiceStatus(APPLE_ASR_MODEL_ID, options, signal),
   locales: listAppleAsrLocales,
   installLocale: installAppleAsrAsset,
-  transcriptionOperations: [completeTranscriptionOperation(createAppleTranscriptionModel)]
+  transcriptionOperations: (environment) =>
+    supportsAppleStreaming(environment) ? [completeTranscription, streamingTranscription] : [completeTranscription]
 }
 
 const streamingSpeech: SpeechOperation = {

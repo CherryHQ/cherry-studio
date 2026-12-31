@@ -229,7 +229,10 @@ export const qwen3AsrTranscriptionDefinition: TranscriptionModelDefinition = {
   }),
   status: (_options, signal) => getQwen3AsrStatus(signal),
   locales: async () => ({ supported: [], installed: [] }),
-  transcriptionOperations: [completeTranscriptionOperation(createQwen3AsrTranscriptionModel), streamingTranscription],
+  transcriptionOperations: () => [
+    completeTranscriptionOperation(createQwen3AsrTranscriptionModel),
+    streamingTranscription
+  ],
   download: () =>
     application
       .get('LocalModelService')

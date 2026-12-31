@@ -292,7 +292,7 @@ export interface AiStreamAbortRequest {
 export type AiToolResultReadOptions =
   | { purpose: 'preview' }
   | { purpose: 'text-range'; cursor?: number }
-  | { purpose: 'full' }
+  | { purpose: 'full'; allowExcerpt?: boolean }
 
 export type AiToolResultRequest = {
   topicId: string

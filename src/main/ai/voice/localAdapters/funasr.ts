@@ -197,7 +197,7 @@ export const funAsrTranscriptionDefinition: TranscriptionModelDefinition = {
   }),
   status: (_options, signal) => getFunAsrStatus(signal),
   locales: async () => ({ supported: [], installed: [] }),
-  transcriptionOperations: [completeTranscriptionOperation(createFunAsrTranscriptionModel)],
+  transcriptionOperations: () => [completeTranscriptionOperation(createFunAsrTranscriptionModel)],
   download: () =>
     application
       .get('LocalModelService')

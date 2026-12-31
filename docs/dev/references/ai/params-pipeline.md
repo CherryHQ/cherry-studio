@@ -112,9 +112,11 @@ Responses, and Ollama Chat use the same route comparison. The endpoint adapter
 owns the wire representation, including signed blocks, plaintext thinking,
 encrypted reasoning, and Responses item references.
 
-Completed turns retain ordinary text and tool pairs when their tagged state is
-omitted on a new route. The saved history can replay again on the original
-route. Older Gemini 3 and 4 text and tool calls can use the recorded provider and
+Completed turns retain ordinary text and client tool calls with their results.
+Chat Completions and Ollama Chat omit provider-executed calls and their inline
+results from history. Native Gemini keeps them when they carry Gemini server
+tool IDs and types. The saved history can replay again on the original route.
+Older Gemini 3 and 4 text and tool calls can use the recorded provider and
 model identity. The native and compatible Gemini paths suppress signature
 backfill for marked tool calls. A tool result in the active turn stays on the
 route that produced its required state, including when that route was a Chat

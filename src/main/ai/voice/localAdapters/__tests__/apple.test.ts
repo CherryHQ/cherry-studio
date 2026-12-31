@@ -9,19 +9,32 @@ import { application } from '@application'
 import { SystemSpeechError } from '@cherrystudio/system-speech/contracts'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { APPLE_ASR_MODEL_ID, APPLE_TTS_MODEL_ID } from '@shared/ai/localVoice'
-import { SpeechInputKind, SpeechOutputKind } from '@shared/ai/voice'
+import {
+  SpeechInputKind,
+  SpeechOutputKind,
+  type SpeechPcmChunk,
+  type TranscriptRevision,
+  TranscriptionInputKind,
+  TranscriptionOutputKind
+} from '@shared/ai/voice'
 
-import { startSpeech } from '../../execution'
-import { getLocalVoiceStatus } from '../../localAdapters'
+import { startSpeech, startTranscription } from '../../execution'
+import { describeVoiceModel, getLocalVoiceStatus } from '../../localAdapters'
 import { createAppleTranscriptionModel, createAppleSpeechModel } from '../apple'
 import { installAppleAsrAsset, listAppleAsrLocales } from '../apple'
 
-const mocks = vi.hoisted(() => ({ nativeRequest: vi.fn(), nativeStream: vi.fn(), decode: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  nativeRequest: vi.fn(),
+  nativeStream: vi.fn(),
+  nativeTranscribeStream: vi.fn(),
+  decode: vi.fn()
+}))
 
 vi.mock('@cherrystudio/system-speech/native', () => ({
   SystemSpeechNativeClient: class {
     request = mocks.nativeRequest
     stream = mocks.nativeStream
+    transcribeStream = mocks.nativeTranscribeStream
   }
 }))
 vi.mock('@application', async () => {
@@ -144,6 +157,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   mocks.nativeRequest.mockReset()
+  mocks.nativeTranscribeStream.mockReset()
   mocks.decode.mockReset()
   await rm(directory, { force: true, recursive: true })
 })
@@ -547,5 +561,174 @@ describe('Apple PCM execution', () => {
     await cancelling
     await expect(execution.completed).rejects.toMatchObject({ reason: 'aborted' })
     await execution.cancel()
+  })
+})
+
+describe('Apple live transcription', () => {
+  const streaming = { input: TranscriptionInputKind.PcmStream, output: TranscriptionOutputKind.Revisions }
+  const revisions = [
+    { revision: 1, text: '你好', provisionalStart: 0, final: false },
+    { revision: 2, text: '你好世界', provisionalStart: 2, final: true }
+  ]
+
+  /** Stands in for the native stream: it accepts audio after `ready` and answers once the input is finished. */
+  function nativeTranscription(text = '你好世界') {
+    const ready = Promise.withResolvers<void>()
+    const completed = Promise.withResolvers<{ locale: string; text: string }>()
+    const closed = Promise.withResolvers<void>()
+    const written: { startFrame: number; samples: number[] }[] = []
+    void completed.promise.catch(() => undefined)
+    const stream = {
+      ready: ready.promise,
+      revisions: {
+        async *[Symbol.asyncIterator]() {
+          yield* revisions
+          await completed.promise
+        }
+      },
+      completed: completed.promise,
+      closed: closed.promise,
+      write: vi.fn(async (chunk: SpeechPcmChunk) => {
+        written.push({ startFrame: chunk.startFrame, samples: [...chunk.samples] })
+      }),
+      finish: vi.fn(async () => {
+        completed.resolve({ locale: 'zh_CN', text })
+        closed.resolve()
+      }),
+      cancel: vi.fn(async () => undefined)
+    }
+    return { stream, ready, completed, closed, written }
+  }
+
+  async function* audio(): AsyncGenerator<SpeechPcmChunk> {
+    yield { startFrame: 0, samples: new Float32Array([0.25, -0.5]) }
+    yield { startFrame: 2, samples: new Float32Array([0.75]) }
+  }
+
+  function start(language?: string, sampleRate = 16000, signal?: AbortSignal) {
+    return startTranscription(
+      {
+        modelId: APPLE_ASR_MODEL_ID,
+        input: { kind: TranscriptionInputKind.PcmStream, format: { sampleRate, channels: 1 }, chunks: audio() },
+        output: TranscriptionOutputKind.Revisions,
+        options: { language }
+      },
+      signal
+    )
+  }
+
+  it('offers live revisions from macOS 26 and only a finished recording before that', () => {
+    const operations = (majorVersion: number) =>
+      describeVoiceModel(APPLE_ASR_MODEL_ID, { platform: 'darwin', majorVersion }).model?.voiceCapabilities
+        .transcription
+    expect(operations(26)).toContainEqual(streaming)
+    expect(operations(15)).toEqual([{ input: TranscriptionInputKind.Audio, output: TranscriptionOutputKind.Final }])
+
+    vi.stubGlobal(
+      'process',
+      Object.defineProperties(Object.create(process), {
+        getSystemVersion: { value: () => '15.7' },
+        platform: { value: 'darwin' }
+      })
+    )
+    expect(() => start()).toThrowError(expect.objectContaining({ reason: 'unsupported' }))
+    expect(mocks.nativeTranscribeStream).not.toHaveBeenCalled()
+  })
+
+  it('forwards audio after the helper is ready and relays every revision before the final text', async () => {
+    const native = nativeTranscription()
+    mocks.nativeTranscribeStream.mockResolvedValue(native.stream)
+    const execution = start('zh-CN')
+    const updates = (async () => {
+      const received: TranscriptRevision[] = []
+      for await (const update of execution.updates) received.push(update)
+      return received
+    })()
+
+    await vi.waitFor(() => expect(mocks.nativeTranscribeStream).toHaveBeenCalled())
+    expect(native.stream.write).not.toHaveBeenCalled()
+    native.ready.resolve()
+    await execution.ready
+
+    await expect(execution.completed).resolves.toEqual({ text: '你好世界', segments: [] })
+    expect(await updates).toEqual(revisions)
+    expect(native.written).toEqual([
+      { startFrame: 0, samples: [0.25, -0.5] },
+      { startFrame: 2, samples: [0.75] }
+    ])
+    expect(mocks.nativeTranscribeStream).toHaveBeenCalledWith(
+      { operation: 'transcribe_stream', locale: 'zh-CN', sampleRate: 16000 },
+      { signal: expect.any(AbortSignal) }
+    )
+    // Starting must not spend a second helper launch on a status check.
+    expect(mocks.nativeRequest).not.toHaveBeenCalled()
+    await execution.closed
+  })
+
+  it('reports a missing language asset without installing it or sending audio', async () => {
+    const native = nativeTranscription()
+    const failure = new SystemSpeechError('asset_required')
+    mocks.nativeTranscribeStream.mockResolvedValue(native.stream)
+    native.ready.reject(failure)
+    native.completed.reject(failure)
+    native.closed.resolve()
+    const execution = start('ja-JP')
+
+    await expect(execution.ready).rejects.toMatchObject({ reason: 'asset_required' })
+    await expect(execution.completed).rejects.toMatchObject({ reason: 'asset_required' })
+    expect(native.stream.write).not.toHaveBeenCalled()
+    expect(mocks.nativeRequest).not.toHaveBeenCalled()
+  })
+
+  it('keeps the helper failure when its audio pipe breaks mid-recording', async () => {
+    const native = nativeTranscription()
+    const failure = new SystemSpeechError('transcription_failed')
+    native.stream.write.mockRejectedValue(failure)
+    mocks.nativeTranscribeStream.mockResolvedValue(native.stream)
+    native.ready.resolve()
+    const execution = start('zh-CN')
+    native.closed.resolve()
+
+    await expect(execution.completed).rejects.toMatchObject({ reason: 'operation_failed' })
+    expect(native.stream.finish).not.toHaveBeenCalled()
+  })
+
+  it('treats an empty transcript as no speech', async () => {
+    const native = nativeTranscription('  ')
+    mocks.nativeTranscribeStream.mockResolvedValue(native.stream)
+    native.ready.resolve()
+
+    await expect(start('zh-CN').completed).rejects.toMatchObject({ reason: 'no_speech' })
+  })
+
+  it('rejects audio that is not 16 kHz mono before launching the helper', async () => {
+    const execution = start('zh-CN', 48000)
+
+    await expect(execution.ready).rejects.toMatchObject({ reason: 'invalid_request' })
+    await expect(execution.completed).rejects.toMatchObject({ reason: 'invalid_request' })
+    expect(mocks.nativeTranscribeStream).not.toHaveBeenCalled()
+  })
+
+  it('joins native termination on cancel and reports an aborted transcription', async () => {
+    const native = nativeTranscription()
+    mocks.nativeTranscribeStream.mockImplementation(async (_request, { signal }) => {
+      signal.addEventListener('abort', () => native.completed.reject(new SystemSpeechError('cancelled')), {
+        once: true
+      })
+      return native.stream
+    })
+    const execution = start('zh-CN')
+    await vi.waitFor(() => expect(mocks.nativeTranscribeStream).toHaveBeenCalled())
+
+    let cancelled = false
+    const cancelling = execution.cancel().then(() => {
+      cancelled = true
+    })
+    await Promise.resolve()
+    expect(cancelled).toBe(false)
+    native.closed.resolve()
+    await cancelling
+    await expect(execution.completed).rejects.toMatchObject({ reason: 'aborted' })
+    expect(native.stream.finish).not.toHaveBeenCalled()
   })
 })

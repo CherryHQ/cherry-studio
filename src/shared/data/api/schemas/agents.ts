@@ -106,7 +106,9 @@ export const AgentConfigurationSchema = z
     context_settings: ContextSettingsOverrideSchema.nullable().optional(),
     prompt_mode: z.enum(['composed', 'instructions-only']).optional(),
     /** 'auto' mounts active non-browser MCP servers behind `tool_search`; 'manual'/unset uses `agent.mcps`; 'disabled' mounts none. */
-    mcp_mode: McpModeSchema.optional()
+    mcp_mode: McpModeSchema.optional(),
+    /** Marks a user-created Agent profile backed by a shared local runtime provider. */
+    local_profile: z.boolean().optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must

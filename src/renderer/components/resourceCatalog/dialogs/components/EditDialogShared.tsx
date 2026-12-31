@@ -48,6 +48,7 @@ export type ModelLabels = Record<ModelLabelKey, string | null>
 export type EditDialogBaseProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseImmediate?: () => void
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   /** Deep-link ID (e.g. `tools.mcp`, `channels`) naming the page to open; unknown IDs open the main page. */

@@ -1,7 +1,10 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { renderAgentEntityIcon } from '@renderer/components/chat/resourceList/base/resourceEntityIcon'
+import {
+  renderAgentEntityIcon,
+  supportsAgentAvatarState
+} from '@renderer/components/chat/resourceList/base/resourceEntityIcon'
 import { deriveCherryIpAvatar, parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 
 describe('resourceEntityIcon', () => {
@@ -39,5 +42,32 @@ describe('resourceEntityIcon', () => {
       'cherry-ip:sprout:violet'
     ])
     expect(shown[0]).not.toBe(shown[1])
+  })
+
+  it('uses LocalAgentIcon for base local agents and custom avatars for local_profile agents', () => {
+    const baseLocal = {
+      id: 'base-local',
+      localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true, args: [], env: {} },
+      configuration: { avatar: 'cherry-ip:fox:emerald' }
+    }
+    const customLocal = {
+      id: 'custom-local',
+      localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true, args: [], env: {} },
+      configuration: { avatar: 'cherry-ip:fox:emerald', local_profile: true }
+    }
+
+    expect(supportsAgentAvatarState('emoji', baseLocal)).toBe(false)
+    expect(supportsAgentAvatarState('emoji', customLocal)).toBe(true)
+
+    const { container } = render(
+      <div>
+        <div data-testid="base">{renderAgentEntityIcon('emoji', baseLocal, null)}</div>
+        <div data-testid="custom">{renderAgentEntityIcon('emoji', customLocal, null)}</div>
+      </div>
+    )
+    expect(container.querySelector('[data-testid="base"] [data-cherry-ip-outfit]')).toBeNull()
+    expect(
+      container.querySelector('[data-testid="custom"] [data-cherry-ip-outfit="fox"][data-cherry-ip-color="emerald"]')
+    ).not.toBeNull()
   })
 })
