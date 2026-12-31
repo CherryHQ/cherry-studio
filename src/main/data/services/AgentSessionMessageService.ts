@@ -92,7 +92,6 @@ import {
   synthesizeLegacyHistoryTaskPlans
 } from '@main/utils/taskPlanProjection'
 import {
-  extractFtsTokens,
   extractMatchTerms,
   extractShortTerms,
   needsLikeFallback,
@@ -2960,7 +2959,8 @@ export class AgentSessionMessageService {
       ? sql`s.agent_id IS NOT NULL AND a.id IS NOT NULL AND a.deleted_at IS NULL`
       : sql`1 = 1`
     const matchQuery = toFtsMatchQuery(query.q)
-    const snippetTerms = [...extractMatchTerms(query.q), ...extractShortTerms(query.q)]
+    const shortTerms = extractShortTerms(query.q)
+    const snippetTerms = [...extractMatchTerms(query.q), ...shortTerms]
 
     const scanLimit = Math.max(limit, 20) * RANKED_SESSION_SEARCH_SCAN_MULTIPLIER
     const fastLimit = Math.min(Math.max(limit * 3, 40), scanLimit)
@@ -3055,7 +3055,7 @@ export class AgentSessionMessageService {
 
     let rows: SessionMessageSearchRow[]
     if (needsLikeFallback(query.q)) {
-      const terms = [...new Set(extractFtsTokens(query.q))].slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
+      const terms = shortTerms.slice(0, RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS)
       if (terms.length === 0) return []
       const conditions = terms.map((term) => sql`sm.searchable_text LIKE ${toFtsLikePattern(term)} ESCAPE '\\'`)
       rows = database.all<SessionMessageSearchRow>(sql`
@@ -3098,7 +3098,6 @@ export class AgentSessionMessageService {
       )
     }
 
-    const shortTerms = extractShortTerms(query.q)
     rows = fetchDistinctMatchRows(shortTerms)
     if (rows.length === 0 && shortTerms.length > 0) {
       rows = fetchDistinctMatchRows([])

@@ -4,5 +4,5 @@
     "lib": ["ES2022", "WebWorker"],
     "jsx": "react-jsx"
   },
-  "include": ["src/worker/**/*.ts", "src/worker/**/*.tsx"]
+  "include": ["src/worker/**/*.ts", "src/worker/**/*.tsx", "tests/boundary/worker.consumer.tsx"]
 }

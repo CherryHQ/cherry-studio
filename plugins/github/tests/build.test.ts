@@ -117,7 +117,7 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
     expect(resolved[declaration.settings.descriptionKey]).toBeTruthy()
     expect(resolved['setup.install_hint']).toBeTruthy()
     expect(resolved['header.quick.create_pr']).toBeTruthy()
-    expect(resolved['header.quick.view_pr']).toBeTruthy()
+    expect(resolved['pr.checks.state.failure']).toBeTruthy()
     expect(resolved['details.pr.show_all']).toBeTruthy()
     expect(resolved['details.pr.show_less']).toBeTruthy()
     expect(resolved['pr.state.closed']).toBeTruthy()
@@ -276,7 +276,7 @@ it('runs the packaged React filter in independent Workers and rejects retired ha
       const frame = JSON.parse(data)
       expect(frame.mountId).toBe(mountId)
       return {
-        click: { kind: 'click', revision: frame.revision, frame: frame.frame, eventId: frame.events[0].eventId },
+        click: { kind: 'click', revision: frame.revision, frame: frame.frame, eventId: frame.events[0]?.eventId },
         labels: frame.elements
           .filter((node: { type: string }) => node.type === 'Button')
           .map((node: { props: { label: string } }) => node.props.label)
@@ -306,8 +306,13 @@ it('runs the packaged React filter in independent Workers and rejects retired ha
   const next = render(2, item(7, false), item(17, true))
   const filtered = await a(first.click, next)
   expect(filtered.labels).toEqual(['Reset', '#17'])
-  expect((await b(next)).labels).toEqual(['Failed', '#7', '#17'])
+  const unfiltered = await b(next)
+  expect(unfiltered.labels).toEqual(['Failed', '#7', '#17'])
   expect((await a(first.click, filtered.click)).labels).toEqual(['Failed', '#7', '#17'])
+  const single = render(3, item(7, false))
+  expect((await a(single)).labels).toEqual(['#7'])
+  expect((await b(unfiltered.click)).labels).toEqual(['Reset', '#17'])
+  expect((await b(single)).labels).toEqual(['#7'])
 }, 60000)
 
 it('preserves GitHub actions and Agent context preferences in the built server', async () => {

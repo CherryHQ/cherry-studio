@@ -21,6 +21,7 @@ import { preferenceTable } from '@data/db/schemas/preference'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { PreferenceService } from '@data/PreferenceService'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
@@ -407,7 +408,7 @@ describe('ProviderService.delete — preset protection boundary', () => {
     ])
   })
 
-  it('clears local_model on sessions using deleted provider models while preserving native and other Cherry models', async () => {
+  it('clears Local Agent defaults and session overrides only for the deleted provider', async () => {
     const workGpt4 = createUniqueModelId('openai-work', 'gpt-4o')
     const workOther = createUniqueModelId('openai-work', 'o3')
     const otherClaude = createUniqueModelId('anthropic-other', 'claude-sonnet')
@@ -449,6 +450,12 @@ describe('ProviderService.delete — preset protection boundary', () => {
     await dbh.db
       .insert(agentTable)
       .values({ id: 'agent-local-del', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+    agentProviderService.setBindingTx(dbh.db, 'agent-local-del', {
+      presetId: 'claude',
+      enabled: true,
+      sourceModelViaGateway: true,
+      sourceModelId: workGpt4
+    })
     await dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: 'ws-local-del', name: 'WS', path: '/ws-local-del', orderKey: 'a0' })
@@ -494,6 +501,11 @@ describe('ProviderService.delete — preset protection boundary', () => {
 
     providerService.delete('openai-work')
 
+    expect(agentProviderService.getProjection('agent-local-del')).toMatchObject({
+      enabled: true,
+      sourceModelViaGateway: undefined,
+      sourceModelId: undefined
+    })
     const sessions = await dbh.db.select().from(agentSessionTable)
     const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
     expect(byId.get('session-work-1')).toBeNull()

@@ -10,7 +10,7 @@ Status: implemented
 
 ## 当前行为与证据
 
-[官方清单](../../../../src/main/features/plugins/__tests__/officialManifest.test.ts)拒绝 `contributes.mcpServers`。[社区包预览](../../../../src/main/features/plugins/package/community.ts)只检查服务键。通过验证的插件在初始化时使用[服务端 SDK](../../../../packages/plugin-sdk/src/server/index.ts)注册工厂。安装事务提交后，[注册表](../../../../src/main/services/plugins/PluginRegistryService.ts)才公开该工厂。
+[官方清单](../../../../src/main/features/plugins/__tests__/officialManifest.test.ts)拒绝 `contributes.mcpServers`。[社区包预览](../../../../packages/agent-plugin-format/src/community.ts)只展示静态入口和权限请求，无法枚举动态注册的服务。通过验证的插件在初始化时使用[服务端 SDK](../../../../packages/plugin-sdk/src/server/index.ts)注册工厂。安装事务提交后，[注册表](../../../../src/main/services/plugins/PluginRegistryService.ts)才公开该工厂。
 
 [智能体桥接层](../../../../src/main/ai/runtime/agentMcpServers.ts)通过[当前挂载](../../../../src/main/ai/mcp/hostedMount.ts)解析已选服务。普通聊天和未选择该服务的智能体无法取得挂载。[托管连接](../../../../src/main/ai/mcp/hostedMcp.ts)可以同时服务两个工作区，无需打开插件页面或共享可变的当前会话。
 

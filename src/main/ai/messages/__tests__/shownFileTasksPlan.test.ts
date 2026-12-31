@@ -29,7 +29,10 @@ const shell = (command: string, output: string): CherryMessagePart => ({
 const PLAN_CALL = "bun '/skills/cherry-file-tasks/scripts/file-tasks.mjs' plan --scan 0123abcd"
 const LINE = `{"ok":true,"command":"plan","plan":"${FIRST}"}`
 const planned = (id: string) =>
-  shell(PLAN_CALL, `{"ok":true,"command":"plan","plan":"${id}","task":"tidy","files":2}\nBEGIN\nFiles to move: 2.\nEND`)
+  shell(
+    PLAN_CALL,
+    `{"ok":true,"command":"plan","plan":"${id}","task":"tidy","files":2}\n\nFiles to move: 2.\n\n{"next":{}}`
+  )
 
 const find = () => findShownFileTasksPlan(SESSION_ID, async (command) => command === PLAN_CALL)
 

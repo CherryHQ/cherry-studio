@@ -180,7 +180,11 @@ import {
   getAgentComposerTokenIds
 } from './agentComposerTokens'
 import { createEditableMessageDraft } from './chat/messageEditingDraft'
-import { ComposerDictationButton } from './shared/ComposerDictationButton'
+import {
+  ComposerDictationAccessory,
+  ComposerDictationButton,
+  ComposerDictationPreview
+} from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
@@ -2720,25 +2724,36 @@ const AgentComposerInner = ({
 
   const isEditingLaunch = Boolean(launchOptions?.editing)
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
-    (inputAdapter) => (
-      <>
-        <AgentComposerModelAccessory
-          agent={agent}
-          model={model}
-          sessionId={sessionId}
-          selectModelLabel={t('button.select_model')}
-          canChangeModel={canChangeModel}
-          onModelSelect={handleModelSelect}
-          modelFilter={agentModelFilter}
-          speedControl={modelSpeedControl}
-          minimalMode={minimalMode}
-          isEditing={isEditingLaunch}
-          isStreaming={isStreaming}
-        />
-        <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        {!minimalMode && <ComposerDictationButton inputAdapter={inputAdapter} />}
-      </>
-    ),
+    (inputAdapter) => {
+      const modelAccessory = (
+        <>
+          <AgentComposerModelAccessory
+            agent={agent}
+            model={model}
+            sessionId={sessionId}
+            selectModelLabel={t('button.select_model')}
+            canChangeModel={canChangeModel}
+            onModelSelect={handleModelSelect}
+            modelFilter={agentModelFilter}
+            speedControl={modelSpeedControl}
+            minimalMode={minimalMode}
+            isEditing={isEditingLaunch}
+            isStreaming={isStreaming}
+          />
+          <AgentComposerContextUsage model={model} sessionId={sessionId} />
+        </>
+      )
+      return minimalMode ? (
+        <ComposerDictationAccessory inputAdapter={inputAdapter} showRecoveryActions={!showMinimalIdleAction}>
+          {modelAccessory}
+        </ComposerDictationAccessory>
+      ) : (
+        <>
+          {modelAccessory}
+          <ComposerDictationButton inputAdapter={inputAdapter} />
+        </>
+      )
+    },
     [
       agent,
       agentModelFilter,
@@ -2750,6 +2765,7 @@ const AgentComposerInner = ({
       model,
       modelSpeedControl,
       sessionId,
+      showMinimalIdleAction,
       t
     ]
   )
@@ -2800,6 +2816,7 @@ const AgentComposerInner = ({
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
           resolveSkillMarker={resolveSkillMarker}
           placeholder={placeholderText}
+          editorOverlay={minimalMode && !hasDraftContent && draftTokens.length === 0 && <ComposerDictationPreview />}
           promptSuggestion={promptSuggestion.text}
           onDismissPromptSuggestion={promptSuggestion.dismiss}
           sendMessageShortcut={sendMessageShortcut}

@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-28-plugin-host-extensions.zh.md)
 
+The [plugin discovery decision](../feature/2026-12-30-official-plugin-discovery.md) moves browsing to Discover and supplies release information before download. This note retains the consent and activation boundary.
+
 The [first-release decision](../simplification/2026-12-29-plugin-contribution-declarations.md) removes the unused GitHub UI entry and gives the Worker ID one source. The [page decision](../simplification/2026-12-30-official-plugin-page-entry.md) gives destinations to the plugin. Explicit placements, verified artwork and user preferences remain required.
 
 The [online update decision](2026-12-29-official-plugin-online-updates.md) adds offers for installed plugins while preserving the first-install flow, explicit placement and user preferences.
@@ -18,7 +20,7 @@ The first packaged GitHub build showed a puzzle piece above Git in Create projec
 
 ## Current behavior and evidence
 
-The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../src/main/features/plugins/package/official/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../src/main/features/plugins/package/official/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
+The following observations describe the baseline at `bf2119fcb98f`. The [built-in registration](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/index.ts) and the [packaged provider](../../../../plugins/github/src/server/surfaces.tsx) reach the same registry. Switching the summary Worker on or off produces the same declaration. The built-in UI imports three SVGs. The packaged build removed that import path without moving the artwork. The [archive reader](../../../../packages/agent-plugin-format/src/archive.ts) already accepts `assets/*.svg`, but the [manifest projection](../../../../packages/agent-plugin-format/src/manifest.ts) returns only the ID, version and extension. Release tags `v2.2.10` through `v2.2.12` include the static registration. At that revision only the [trial](../../../../scripts/official-plugins/trialMain.ts) connected the signed installer.
 
 | Probe | Result |
 | --- | --- |
@@ -122,9 +124,9 @@ Pins, badge choices and overview layout stay scoped to their original plugin and
 
 ### Install by explicit choice
 
-Opening the [official catalog](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
+Opening the [official catalog](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx) asks main to verify the signed index against the host pin. It lists unrevoked releases compatible with the desktop, SDK, platform and channel. An unavailable index blocks new installations. An enabled package may resume offline after local verification. Startup and ordinary settings visits never fetch a package.
 
-Users see the ID, version and size before authorizing the download. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
+Users see an Official badge, version and size before downloading. The permission review shows the verified plugin ID before installation. Main chooses the source, verifies the bytes and returns a short-lived permission preview bound to the requesting window. Cancellation drops that preview. Installation requires a second confirmation of the same release and capabilities. The installed plugin starts disabled. The user's Enable switch starts the server for the first time. Normal startup recovery applies thereafter. Workers need separate approval. The renderer cannot select a key, an arbitrary URL or an executable.
 
 ## Consequences
 

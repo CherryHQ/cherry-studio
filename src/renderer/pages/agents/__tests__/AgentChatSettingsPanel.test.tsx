@@ -493,6 +493,33 @@ describe('AgentChat settings panel', () => {
     expect(screen.getByRole('button', { name: 'change topbar model' })).toBeVisible()
   })
 
+  it('allows switching an empty session workspace in minimal home and locks it once messages exist', () => {
+    const onSessionWorkspaceChange = vi.fn()
+    const renderHome = () => (
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'home' }}>
+        <TabIdContext value="home">
+          <AgentChat
+            conversationBootstrap={createConversationBootstrap()}
+            onSessionWorkspaceChange={onSessionWorkspaceChange}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+    const view = render(renderHome())
+    expect(screen.queryByRole('button', { name: 'edit topbar agent' })).not.toBeInTheDocument()
+
+    const workspaceButton = screen.getByRole('button', { name: 'change composer workspace' })
+    expect(workspaceButton).toBeEnabled()
+    fireEvent.click(workspaceButton)
+    expect(onSessionWorkspaceChange).toHaveBeenCalledWith('workspace-next')
+
+    partsByMessageIdMock.value = {
+      'message-1': [{ type: 'text', text: 'hello' }]
+    }
+    view.rerender(renderHome())
+    expect(screen.queryByRole('button', { name: 'change composer workspace' })).not.toBeInTheDocument()
+  })
+
   it.each(['claude-code', 'claude', 'codex'] as const)(
     'refreshes the %s command catalog when a writable conversation becomes active',
     (runtime) => {

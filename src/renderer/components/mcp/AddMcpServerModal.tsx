@@ -395,7 +395,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                           }}
                         />
                       </FormControl>
-                      <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                      <FormMessage className="wrap-anywhere whitespace-pre-line" />
                     </FormItem>
                   )}
                 />

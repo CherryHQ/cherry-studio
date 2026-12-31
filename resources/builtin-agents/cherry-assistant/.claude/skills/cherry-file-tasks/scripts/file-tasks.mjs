@@ -28,7 +28,8 @@ const LARGE_FILE_BYTES = 10_000_000n
 const EXAMPLES = 5
 const MAX_LISTED = 20
 const MAX_ROWS = 60
-const COPY = 'Copy everything between BEGIN and END into your reply, unchanged. Write no other file names or paths.'
+const COPY =
+  'Copy the text between the two JSON lines into your reply, unchanged. Write no JSON and no other file names or paths.'
 const isWindows = process.platform === 'win32'
 
 const DOWNLOADING =
@@ -318,9 +319,10 @@ class Reply {
     this.add(`${label}${colon}${this.name(path.basename(file))}`, `${location}${colon}${this.name(file)}`)
   }
 
+  /** The JSON lines before and after are the only borders, because models also copy lines made just to mark the text. */
   print() {
     if (this.#hasMarks) this.add(this.text.marks)
-    process.stdout.write(`BEGIN\n${this.#blocks.join('\n\n')}\nEND\n`)
+    process.stdout.write(`\n${this.#blocks.join('\n\n')}\n\n`)
   }
 }
 

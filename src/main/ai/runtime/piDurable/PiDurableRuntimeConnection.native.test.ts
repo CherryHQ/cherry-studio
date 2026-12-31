@@ -2492,7 +2492,8 @@ describe('desktop Pi Durable connection', () => {
       .toBuffer()
     const content = bytes.toString('base64')
     const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
-    MockApplicationUtils.setService('FileManager', { read })
+    const currentPath = join(directory, 'relocated.png')
+    MockApplicationUtils.setService('FileManager', { read, getPhysicalPath: () => currentPath })
     onTestFinished(() => MockApplicationUtils.resetServices())
     dbh.db
       .insert(fileEntryTable)
@@ -2544,6 +2545,8 @@ describe('desktop Pi Durable connection', () => {
       expect(read).toHaveBeenCalledTimes(1)
     } else {
       expect(request?.content).toContain('sample.png')
+      expect(request?.content).toContain(currentPath)
+      expect(request?.content).not.toContain(join(directory, 'sample.png'))
       expect(read).not.toHaveBeenCalled()
     }
     expect(text(events)).toContain('Hello world')

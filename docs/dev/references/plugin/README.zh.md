@@ -22,7 +22,7 @@ sources:
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
-  - src/shared/utils/pluginWorkerSlots.ts
+  - packages/agent-plugin-format/src/workerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
@@ -47,7 +47,7 @@ sources:
   - plugins/vcs/vite.config.ts
   - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
-  - src/main/features/plugins/package/community.ts
+  - packages/agent-plugin-format/src/community.ts
   - scripts/official-plugins/trial.sh
   - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
@@ -58,7 +58,7 @@ sources:
 
 [English](README.md) | 中文
 
-给 [VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
+给[社区插件](authoring.md)、[VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
 
 ## 所有权与防腐层（Ownership & ACL）
 
@@ -85,7 +85,7 @@ GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 
 
 Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安装器和宿主 SDK `^1.0.0`。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)按同样的规则重试待执行的回滚。安装后需重新配置 Git。
 
-[插件管理器](../../../../src/main/features/plugins/PluginManagerService.ts)在**插件 → 安装插件 → 官方目录**和**检查更新**中列出兼容版本。确认前先查看权限。新安装的插件默认停用。参见[更新与恢复](publishing.md#verify-an-update)。
+**发现 → 插件**列出[兼容版本](../../../../src/main/features/plugins/PluginManagerService.ts)。点击插件可查看作者、许可证、权限摘要、**使用说明**和**版本历史**。未识别的权限会直接显示。展开**技术详情**可核对版本要求和权限标识。下载后，先核对插件 ID 和权限，再确认安装。新安装的插件默认停用。在插件设置中可**检查更新**。参见[更新与恢复](publishing.md#verify-an-update)。
 
 [构建脚本](../../../../plugins/github/vite.config.ts)打包私有依赖，宿主提供 SDK 和 GenUI JSX 运行时。GitHub 通过唯一的[服务端入口](../../../../plugins/github/src/server/official.ts)发布设置、操作和摘要。
 
@@ -103,7 +103,7 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 用 `ctx.cache` 保存可丢弃的快照。清除缓存会删除快照并刷新活跃查询，保留草稿、选择和 `ctx.storage` 中用于校验[评审会话](../../../../plugins/github/src/server/pageAgent.ts)访问权限的账号与 PR 关联。清除数据会重置插件状态。
 
-官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
+官方包和社区包均拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
 ### 为 Agent 挂载插件的 MCP 工具
 
@@ -113,11 +113,11 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 ### 可交互的插件插槽
 
-如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建配置](../../../../plugins/github/vite.config.ts)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。宿主按文档绘制业务按钮，要求 ID、标签和 `actionRef` 与文档一致。
+如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建配置](../../../../plugins/github/vite.config.ts)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与服务端文档一致。省略子节点即可复用[服务端布局](../../../../packages/plugin-sdk/README.md#author-a-genui-document)。重新分组时，必须保留所有内容及其顺序。
 
 `pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中请求 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
-校验包时只检查[协议](../../../../src/shared/utils/pluginWorkerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
+校验包时只检查[协议](../../../../packages/agent-plugin-format/src/workerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
 
 运行 Worker 需要用户授予 `ui.worker` 权限，还要有与目录序号、插件 ID、版本和归档完整性值匹配的[签名审批](publishing.md)。撤销其中任一项，宿主都会停止 Worker 并恢复静态文档。刷新目录后，已打开的窗口可以恢复获批的 Worker。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 
