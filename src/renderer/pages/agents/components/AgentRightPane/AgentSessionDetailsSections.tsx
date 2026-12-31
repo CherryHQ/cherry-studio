@@ -336,7 +336,7 @@ export function AgentPlanTaskList({
             <span
               title={label}
               className={cn(
-                'line-clamp-2 min-w-0 flex-1 text-xs leading-4 wrap-break-word text-pretty',
+                'line-clamp-2 min-w-0 flex-1 text-xs leading-4 text-pretty wrap-break-word',
                 displayStatus === 'error'
                   ? 'text-error'
                   : displayStatus === 'in_progress'

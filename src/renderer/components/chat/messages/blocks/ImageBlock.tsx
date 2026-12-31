@@ -47,7 +47,7 @@ const ImageBlock: React.FC<Props> = ({
         <div className={onUseAsReference ? 'flex flex-col items-start gap-1' : undefined} key={item.id}>
           <ImageViewer
             src={item.src}
-            className="-outline-offset-1 outline outline-1 outline-black/10 dark:outline-white/10"
+            className="outline outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
             preview={{ items: previewItems }}
             style={style}
           />

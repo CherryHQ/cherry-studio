@@ -342,14 +342,14 @@ const SamplingSliderItem: FC<SamplingSliderItemProps> = ({
       description={description}
       action={
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground text-xs">
+          <span className="text-xs text-muted-foreground">
             {enabled ? shown.toFixed(precision) : t('library.config.basic.default_value')}
           </span>
           <Switch size="sm" aria-label={label} checked={enabled} onCheckedChange={onEnabledChange} />
         </div>
       }>
       {enabled && (
-        <div className="-mb-2 mt-1 w-full">
+        <div className="mt-1 -mb-2 w-full">
           <Slider
             min={min}
             max={max}

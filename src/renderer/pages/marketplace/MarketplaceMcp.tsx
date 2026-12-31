@@ -356,7 +356,7 @@ export function MarketplaceMcp({
                 icon={<BuiltinMcpIcon name={selected.name} large />}
               />
               <MarketplaceDetailBody>
-                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">
+                <p className="text-sm leading-6 break-words whitespace-pre-wrap text-muted-foreground">
                   {description(selected)}
                 </p>
                 {selected.shouldConfig ? <Badge variant="secondary">{t('settings.mcp.requiresConfig')}</Badge> : null}

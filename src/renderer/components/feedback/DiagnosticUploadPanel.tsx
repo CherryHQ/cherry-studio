@@ -266,7 +266,7 @@ export const DiagnosticUploadPanel = function DiagnosticUploadPanel({
                 aria-describedby={showDescriptionError ? 'diagnostic-description-error' : undefined}
               />
               {showDescriptionError ? (
-                <p id="diagnostic-description-error" className="text-error text-xs">
+                <p id="diagnostic-description-error" className="text-xs text-error">
                   {t(
                     normalizedDescription.length === 0
                       ? 'settings.about.diagnostics.report.description_required'
@@ -398,7 +398,7 @@ function UploadResultContent({
             <strong>{t(DIAGNOSTIC_STATUS_TRANSLATION_KEYS[result.processingStatus ?? 'unavailable'])}</strong>
           </div>
           {!result.historySaved ? (
-            <p className="text-warning text-xs">{t('settings.about.diagnostics.report.history_save_failed')}</p>
+            <p className="text-xs text-warning">{t('settings.about.diagnostics.report.history_save_failed')}</p>
           ) : null}
         </div>
       </Alert>
@@ -426,7 +426,7 @@ function UploadResultContent({
           className="flex items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <p className="text-sm break-all">{savedUpload.fileName}</p>
-            <p className="text-muted-foreground text-xs">{t('settings.about.diagnostics.report.saved_locally')}</p>
+            <p className="text-xs text-muted-foreground">{t('settings.about.diagnostics.report.saved_locally')}</p>
           </div>
           <Button variant="link" className="h-auto shrink-0 px-0 py-0" onClick={() => void onReveal()}>
             {t('settings.about.diagnostics.report.open_location')}
