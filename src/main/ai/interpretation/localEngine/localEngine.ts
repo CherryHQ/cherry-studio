@@ -5,7 +5,7 @@ import type { InterpretationEngine, InterpretationEngineRequest, InterpretationE
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { LocalEngineRun } from './LocalEngineRun'
 import { localFailureReason } from './localFailure'
-import { localReadiness } from './localModels'
+import { listLocalModels, localReadiness } from './localModels'
 
 const logger = loggerService.withContext('LocalInterpretationEngine')
 
@@ -41,5 +41,6 @@ export const localEngine: InterpretationEngine = {
     const { status, name, languages } = localReadiness()
     return { kind: 'local', name, languages, status, offline: true, speech: false, hotwords: false, speakers: false }
   },
+  listModels: listLocalModels,
   start
 }

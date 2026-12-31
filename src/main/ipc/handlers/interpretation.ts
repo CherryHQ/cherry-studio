@@ -14,6 +14,7 @@ async function callInterpretation<T>(operation: (service: InterpretationSessionS
 
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
+  'ai.interpretation.engine.list_models': () => callInterpretation((service) => service.listModels()),
   'ai.interpretation.session.start': (input) => callInterpretation((service) => service.start(input)),
   'ai.interpretation.session.set_directions': ({ sessionId, directions }) =>
     callInterpretation((service) => service.setDirections(sessionId, directions)),

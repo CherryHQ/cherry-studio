@@ -152,6 +152,39 @@ describe('local interpretation engine', () => {
     await expect(start()).rejects.toMatchObject({ reason: 'unsupported' })
   })
 
+  it('lists every installable model with its languages and what speaks against it', () => {
+    const summary = () =>
+      service.listModels().map(({ engineId, role, modelId, bundleId, selected, recommended, measured, unusable }) => ({
+        model: [engineId, role, modelId, bundleId].join(' '),
+        marks: Object.entries({ selected, recommended, measured }).flatMap(([mark, set]) => (set ? [mark] : [])),
+        unusable
+      }))
+    expect(summary()).toEqual([
+      {
+        model: 'local recognition local-voice::funasr-nano funasr-nano-int8',
+        marks: [],
+        unusable: expect.arrayContaining(['segment-only'])
+      },
+      {
+        model: 'local recognition local-voice::qwen3-asr-1.7b qwen3-asr-1.7b-8bit',
+        marks: [],
+        unusable: expect.arrayContaining(['session-too-long'])
+      },
+      { model: `local recognition ${X_ASR_MODEL_ID} ${X_ASR}`, marks: ['selected', 'recommended', 'measured'] },
+      { model: `local translation ${HY_MT3} ${HY_MT3}`, marks: ['selected', 'recommended', 'measured'] }
+    ])
+    const models = service.listModels()
+    expect(models.find(({ modelId }) => modelId === X_ASR_MODEL_ID)?.languages).toEqual(['zh', 'en'])
+    expect(models.find(({ modelId }) => modelId === HY_MT3)?.languages).toEqual(expect.arrayContaining(['en', 'fr']))
+
+    prefer('feature.interpretation.local.recognition_model', 'local-voice::funasr-nano')
+    translates = { suitable: false, reasons: [VoiceModelSupport.UnsupportedPlatform] }
+    const [funasr, , xAsr, translator] = summary()
+    expect(funasr.marks).toEqual(['selected'])
+    expect(xAsr.marks).toEqual(['recommended', 'measured'])
+    expect(translator.unusable).toEqual([VoiceModelSupport.UnsupportedPlatform])
+  })
+
   it('unloads the recogniser when there is no memory for translation', async () => {
     openSession.mockRejectedValueOnce(new TranslationError('insufficient_memory'))
     await start()

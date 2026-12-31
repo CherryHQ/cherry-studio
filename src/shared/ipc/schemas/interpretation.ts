@@ -3,6 +3,7 @@ import * as z from 'zod'
 import type {
   CaptionWindowPlacement,
   InterpretationEngineInfo,
+  InterpretationModelChoice,
   InterpretationSessionEvent,
   InterpretationSessionState,
   InterpretationSnapshot
@@ -26,6 +27,11 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.engine.list': defineRoute({
     input: z.void(),
     output: z.custom<InterpretationEngineInfo[]>()
+  }),
+  /** For settings: the models each engine can work with, installed or not. */
+  'ai.interpretation.engine.list_models': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationModelChoice[]>()
   }),
   /** Resolves once the session is admitted, in phase `starting`. Later outcomes arrive as `state` events. */
   'ai.interpretation.session.start': defineRoute({
