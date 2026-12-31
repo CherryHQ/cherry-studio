@@ -529,7 +529,7 @@ export const guardUpdateFromForm = (
 ): TaskGuard | undefined => {
   const guard = formToGuard(type, value)
   // A task stored before guards existed has no record; the default ('always') is what it runs as.
-  const openingGuard = initialGuard ?? ({ type: 'always' } as TaskGuard)
+  const openingGuard: TaskGuard = initialGuard ?? { type: 'always' }
   const unchanged =
     guard.type === openingGuard.type && guardToFormValue(guard) === guardToFormValue(openingGuard).trim()
   return unchanged ? undefined : guard
@@ -665,7 +665,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setChannelIds(draft?.channelIds ?? [])
       setWorkspaceId(draft?.workspaceId ?? null)
       setReuseSession(draft?.reuseSession ?? false)
-      const draftGuard = (draft?.guard ?? null) as TaskGuard | null
+      const draftGuard: TaskGuard | null = draft?.guard ?? null
       setGuardType(draftGuard?.type ?? 'always')
       setGuardValue(draftGuard ? guardToFormValue(draftGuard) : '')
       setReuseSessionId(draft?.reuseSessionId ?? null)

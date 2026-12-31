@@ -10,7 +10,8 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
+  ScrollArea
 } from '@cherrystudio/ui'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
@@ -201,9 +202,9 @@ function TaskRow({
           title={t('agent.tasks.guard.approveConfirmTitle')}
           description={t('agent.tasks.guard.approveConfirmBody')}
           content={
-            <code className="block max-h-40 overflow-auto rounded-md bg-muted p-2 text-xs break-all whitespace-pre-wrap">
-              {guardApproveCommand}
-            </code>
+            <ScrollArea className="max-h-40 rounded-md bg-muted" contentProps={{ className: 'p-2' }}>
+              <code className="block text-xs break-all whitespace-pre-wrap">{guardApproveCommand}</code>
+            </ScrollArea>
           }
           confirmText={t('agent.tasks.guard.approve')}
           cancelText={t('agent.tasks.cancel')}
