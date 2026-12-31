@@ -36,6 +36,16 @@ describe('extractMatchTerms', () => {
     expect(extractMatchTerms('விடுமுறை கொள்கை')).toEqual(['விடுமுறை', 'கொள்கை'])
   })
 
+  it('keeps the joiners inside Indic words, and only there', () => {
+    const austria = 'ඔස්ට්\u200Dරියාව'
+    const software = 'సాఫ్ట్\u200Cవేర్'
+    expect(extractMatchTerms(austria)).toEqual([austria])
+    expect(extractMatchTerms(software)).toEqual([software])
+    // A trailing joiner is dropped, and Persian still splits at its word-internal ZWNJ.
+    expect(extractMatchTerms('അവന്\u200D')).toEqual(['അവന്'])
+    expect(extractMatchTerms('کتاب\u200Cخانه')).toEqual(['کتاب', 'خانه'])
+  })
+
   it('leaves the splitting of space-less and optionally vocalized scripts unchanged', () => {
     expect(extractMatchTerms('ประกันสุขภาพ')).toEqual(['ประก', 'ขภาพ'])
     expect(extractShortTerms('مُدرِّس')).toEqual(['م', 'در', 'س'])

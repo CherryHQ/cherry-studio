@@ -234,6 +234,16 @@ describe('KnowledgeIndexStore.search', () => {
     expect(matches.map((m) => m.materialId)).toEqual(['m1'])
   })
 
+  it('bm25 mode does not match a Sinhala word that only shares the part after a joiner', async () => {
+    const austria = 'ඔස්ට්\u200Dරියාව'
+    indexMaterial('m1', 'a.md', austria, [1, 0, 0])
+    indexMaterial('m2', 'b.md', 'බල්ගේරියාව', [0, 1, 0])
+
+    const matches = store.search({ queryText: austria, mode: 'bm25', topK: 10 })
+
+    expect(matches.map((m) => m.materialId)).toEqual(['m1'])
+  })
+
   it('LIKE fallback ANDs every token when nothing in the query is indexable', async () => {
     indexMaterial('m1', 'a.md', '今天天气很好，温度适宜', [1, 0, 0])
     indexMaterial('m2', 'b.md', '今天天气很好', [0, 1, 0])

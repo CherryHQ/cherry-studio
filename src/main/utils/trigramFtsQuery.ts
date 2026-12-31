@@ -75,16 +75,22 @@ const INDIC_SCRIPTS = [
   'Malayalam',
   'Sinhala'
 ]
-const INDIC_MARK_PATTERN = String.raw`(?=[${INDIC_SCRIPTS.map((script) => String.raw`\p{Script=${script}}`).join('')}])\p{M}`
-const FTS_TOKEN_REGEX = new RegExp(String.raw`[\p{L}\p{N}_](?:[\p{L}\p{N}_]|${INDIC_MARK_PATTERN})*`, 'gu')
+const INDIC_CLASS = `[${INDIC_SCRIPTS.map((script) => String.raw`\p{Script=${script}}`).join('')}]`
+const INDIC_MARK_PATTERN = String.raw`(?=${INDIC_CLASS})\p{M}`
+/** ZWNJ/ZWJ (U+200C/U+200D) inside an Indic word, where they shape a consonant cluster. */
+const INDIC_JOINER_PATTERN = String.raw`(?<=${INDIC_CLASS})[\u200C\u200D](?=${INDIC_CLASS})`
+const FTS_TOKEN_REGEX = new RegExp(
+  String.raw`[\p{L}\p{N}_](?:[\p{L}\p{N}_]|${INDIC_MARK_PATTERN}|${INDIC_JOINER_PATTERN})*`,
+  'gu'
+)
 
 /**
  * Extract word/number tokens (Unicode letters, numbers, underscore) from free user text.
  *
  * Indic scripts spell most vowels with combining marks, so those stay in the token: without
- * them 「रिपोर्ट」 breaks into single letters that match almost any Hindi text. Marks of other
- * scripts still split, being optional (Arabic, Hebrew) or the only break in a space-less
- * clause (Thai).
+ * them 「रिपोर्ट」 breaks into single letters that match almost any Hindi text. The invisible
+ * joiners between two Indic characters stay for the same reason. Marks of other scripts still
+ * split, being optional (Arabic, Hebrew) or the only break in a space-less clause (Thai).
  */
 export function extractFtsTokens(query: string): string[] {
   return query.match(FTS_TOKEN_REGEX) ?? []
