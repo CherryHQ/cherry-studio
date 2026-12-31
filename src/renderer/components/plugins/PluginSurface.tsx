@@ -11,6 +11,7 @@ import { ipcApi } from '@renderer/ipc'
 import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/services/SurfaceViews'
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
+import { cn } from '@renderer/utils/style'
 import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
 import { SurfaceDocument } from './SurfaceDocument'
@@ -103,6 +104,7 @@ export function SurfaceBadge(props: Props) {
   const { reading } = useReading(props, 'badge')
   const badge = reading?.badge
   if (!badge) return null
+  const label = <span className="min-w-0 truncate">{badge.label}</span>
   if (badge.content)
     return (
       <div
@@ -113,16 +115,21 @@ export function SurfaceBadge(props: Props) {
         <GenUiRenderer
           input={badge.content}
           interactive={false}
-          fallback={badge.label}
-          className="w-auto [&_svg]:size-3"
+          singleLine
+          fallback={label}
+          className="pointer-events-none w-auto"
         />
       </div>
     )
   return (
     <Badge
+      title={badge.label}
       variant={badge.tone === 'neutral' || badge.tone === 'success' ? 'secondary' : badge.tone}
-      className={badge.tone === 'success' ? 'bg-success-subtle text-success-subtle-foreground' : undefined}>
-      {badge.label}
+      className={cn(
+        'h-4 max-w-28 px-1 py-0',
+        badge.tone === 'success' && 'bg-success-subtle text-success-subtle-foreground'
+      )}>
+      {label}
     </Badge>
   )
 }

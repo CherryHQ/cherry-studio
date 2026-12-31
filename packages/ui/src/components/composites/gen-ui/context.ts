@@ -7,6 +7,7 @@ import type { GenUiImageComponent } from './image'
 export interface GenUiContextValue {
   document?: GenUiDocument
   embedded?: boolean
+  singleLine?: boolean
   root?: RefObject<HTMLDivElement | null>
   /** False while the UI streams, a reply is generating, or the surface cannot send messages. */
   interactive: boolean

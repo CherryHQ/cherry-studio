@@ -264,6 +264,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
   components: {
     Stack: ({ props, children }) => {
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
+      const { singleLine } = useGenUi()
       return (
         <Tag
           className={cn(
@@ -271,7 +272,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             boxClasses(props),
             props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
             props.justify && JUSTIFY[props.justify],
-            props.wrap && 'flex-wrap'
+            props.wrap && 'flex-wrap',
+            singleLine && 'flex-row flex-nowrap items-center',
+            singleLine && props.gap !== 'none' && 'gap-1'
           )}>
           {children}
         </Tag>
@@ -360,24 +363,28 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Tab: ({ children }) => <div className="flex min-w-0 flex-col gap-3">{children}</div>,
     Text: ({ props }) => {
       const Tag = use(ButtonContentContext) ? 'span' : 'p'
+      const { singleLine } = useGenUi()
+      const truncate = singleLine || props.truncate
       return (
         <Tag
-          title={props.truncate || props.lineClamp ? props.text : undefined}
+          title={truncate || props.lineClamp ? props.text : undefined}
           className={cn(
-            props.truncate ? 'min-w-0 flex-1 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
-            props.variant === 'label' && !props.truncate && 'max-w-full shrink-0',
-            TEXT_VARIANT[props.variant],
+            truncate ? 'min-w-0 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
+            props.truncate && !singleLine && 'flex-1',
+            props.variant === 'label' && !truncate && 'max-w-full shrink-0',
+            TEXT_VARIANT[singleLine && props.variant !== 'caption' ? 'label' : props.variant],
             TEXT_TONE[props.tone],
             props.weight && WEIGHT[props.weight],
             props.align && TEXT_ALIGN[props.align],
-            !props.truncate && props.lineClamp && CLAMP[props.lineClamp],
-            itemClasses(props)
+            !truncate && props.lineClamp && CLAMP[props.lineClamp],
+            !singleLine && itemClasses(props)
           )}>
           {props.text}
         </Tag>
       )
     },
     Icon: ({ props }) => {
+      const { singleLine } = useGenUi()
       return (
         <GenUiIcon
           symbol={props.symbol}
@@ -389,6 +396,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             TEXT_TONE[props.tone],
             props.size === 'sm' && 'size-3.5',
             props.symbol === 'dot' && 'size-2 fill-current',
+            singleLine && 'size-3',
             props.tone !== 'default' && 'lucide-custom'
           )}
         />
@@ -410,11 +418,18 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </div>
       )
     },
-    Badge: ({ props }) => (
-      <Badge className={cn('w-fit max-w-full wrap-anywhere whitespace-normal', BADGE_TONE[props.tone])}>
-        {props.label}
-      </Badge>
-    ),
+    Badge: ({ props }) => {
+      const { singleLine } = useGenUi()
+      return (
+        <Badge
+          className={cn(
+            singleLine ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
+            BADGE_TONE[props.tone]
+          )}>
+          {singleLine ? <span className="truncate">{props.label}</span> : props.label}
+        </Badge>
+      )
+    },
     Progress: ({ props }) => (
       <div className="flex min-w-0 flex-col gap-1.5">
         {props.label && (

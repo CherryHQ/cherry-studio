@@ -462,11 +462,13 @@ async function overview(p, review = review42) {
   return summary
 }
 
-async function enablePrBadge(p) {
-  await expect(p.getByRole('img', { name: /^#42 · / })).toHaveCount(0)
+async function enableSessionBadge(p, name, label) {
+  if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
+  if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
+  await expect(p.getByRole('img', { name: label })).toHaveCount(0)
   await button(p, 'List options').press('Enter')
   await p.getByRole('menuitem', { name: 'Session display' }).hover()
-  const badge = p.getByRole('menuitemcheckbox', { name: 'PR status' })
+  const badge = p.getByRole('menuitemcheckbox', { name, exact: true })
   await expect(badge).toHaveAttribute('aria-checked', 'false')
   await badge.click()
   await expect(badge).toHaveAttribute('aria-checked', 'true')
@@ -532,9 +534,7 @@ async function sharedReview(p, { open, api }) {
 async function review(p, model, host, sessionId) {
   const { data } = host
   await expect(button(p, 'Overview')).toBeVisible()
-  if (await button(p, 'Show Sidebar').isVisible()) await button(p, 'Show Sidebar').click()
-  if (await button(p, 'Expand').isVisible()) await button(p, 'Expand').click()
-  await enablePrBadge(p)
+  await enableSessionBadge(p, 'PR status', /^#42 · /)
   const summary = await overview(p)
   await review42(summary).focus()
   const check = (text) => p.getByText(text, { exact: true })
@@ -895,6 +895,7 @@ async function gitControls({ api, data, open, page }, sessionId, model) {
   await toggle.click()
   await expect(picker).toContainText('topic')
 
+  const branch = 'cherry/worktree-37a94b'
   const session = await api('agent.workspace.environment.create_session', {
     operationId: crypto.randomUUID(),
     agentId,
@@ -902,12 +903,20 @@ async function gitControls({ api, data, open, page }, sessionId, model) {
     name: 'Isolated worktree',
     pluginId: 'cherry.git',
     provisionerId: 'worktree',
-    options: { branch: 'review/check', baseRef: 'topic' }
+    options: { branch, baseRef: 'topic' }
   })
   const { environments } = await api('agent.workspace.environment.list_by_workspace', { workspaceId })
   const tree = environments.find((env) => env.id === session.environmentId)
   expect(tree).toMatchObject({ pluginId: 'cherry.git', provisionerId: 'worktree' })
   assert.ok(realpathSync(tree.path).startsWith(realpathSync(join(root, 'profile')) + '/'))
+  await enableSessionBadge(p, 'Worktree', branch)
+  const badge = p.getByRole('img', { name: branch, exact: true })
+  await expect(badge).toHaveAttribute('title', branch)
+  const name = badge.getByText(branch, { exact: true })
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis')
+  await expect(name).toHaveCSS('white-space', 'nowrap')
+  assert.ok((await name.boundingBox()).height <= (await badge.boundingBox()).height)
+  await snap(p, 'git-worktree-badge')
   assert.equal(readFileSync(join(tree.path, filePath), 'utf8'), 'Local edit\n')
   const marker = join(tree.path, 'untracked.txt')
   writeFileSync(marker, 'Keep local changes', { flag: 'wx' })

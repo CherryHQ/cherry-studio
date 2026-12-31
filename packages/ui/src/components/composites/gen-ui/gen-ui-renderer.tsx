@@ -27,6 +27,8 @@ export interface GenUiRendererProps {
   initialValues?: Readonly<Record<string, unknown>>
   /** A host already providing a form surface can omit the automatic surrounding card. */
   embedded?: boolean
+  /** Fit a read-only row of text, icons and badges on one line. The host validates the allowed nodes. */
+  singleLine?: boolean
   /** Controlled fields override internal drafts. Uncontrolled fields and filters keep their local state. */
   values?: ReadonlyMap<string, unknown>
   /** A live surface also receives the exact field edited, including local filters excluded from drafts. */
@@ -86,6 +88,7 @@ export function GenUiRenderer({
   actionHint,
   initialValues,
   embedded = false,
+  singleLine = false,
   values: controlled,
   onValuesChange,
   resolveImagePath,
@@ -140,6 +143,7 @@ export function GenUiRenderer({
   const context: GenUiContextValue = {
     document,
     embedded,
+    singleLine,
     root,
     interactive: interactive && !streaming,
     streaming,
