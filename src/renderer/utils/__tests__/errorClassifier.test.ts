@@ -219,6 +219,40 @@ describe('classifyError', () => {
     }
   })
 
+  it('diagnoses top-level combinator 400 rejections for MCP tools as invalid_tool_schema (#31195)', () => {
+    const key = 'error.diagnosis.invalid_tool_schema'
+    const message =
+      "Invalid schema for function 'mcp__qa_oneof_31195__oneof_tool': schema must have type 'object' and not have 'oneOf'/'anyOf'/'allOf'/'enum'/'const'/'not' at the top level."
+    const responseBody = JSON.stringify({
+      error: {
+        message,
+        type: 'AI_APICallError',
+        param: { statusCode: 400, name: 'AI_APICallError', isRetryable: false },
+        code: 'bad_request'
+      }
+    })
+    const workError = serializeError(new Error(`400: ${responseBody}`))
+    const apiError = serializeError(
+      new APICallError({
+        message: 'Bad Request',
+        statusCode: 400,
+        responseBody,
+        url: 'https://relay.example/v1/chat/completions',
+        requestBodyValues: {}
+      })
+    )
+
+    for (const error of [workError, apiError, makeCopiedRetry('Bad Request', [apiError])]) {
+      expect(classifyError(error, 'custom')).toEqual({
+        category: 'bad_request',
+        i18nKey: key,
+        navTarget: '/settings/provider?id=custom'
+      })
+    }
+    expect(classifyError(makeError({ statusCode: 401, message })).i18nKey).not.toBe(key)
+    expect(classifyError(makeError({ statusCode: 400, message, errorSource: 'local' })).i18nKey).not.toBe(key)
+  })
+
   describe('image-only file_data rejection (#27613)', () => {
     const detail =
       'input[9].content[1]: file_data only accepts images; upload documents and text files through the Files API'
@@ -673,6 +707,48 @@ describe('classifyError', () => {
       category: 'bad_request',
       i18nKey: 'error.diagnosis.bad_request',
       navTarget: '/settings/provider?id=custom'
+    })
+  })
+
+  describe('per-prompt image count limits (#22185)', () => {
+    const detail = 'At most 10 image(s) may be provided in one prompt. (parameter=image)'
+    const expected = { category: 'payload', i18nKey: 'error.diagnosis.image_count_limit', navTarget: null }
+
+    it.each([
+      makeError({ message: '400: At most 8 images may be provided in one prompt, parameter=image' }),
+      makeError({ message: `400: ${JSON.stringify({ error: { message: detail, code: 'bad_request' } })}` }),
+      serializeError(
+        new APICallError({
+          statusCode: 400,
+          message: 'Bad Request',
+          responseBody: JSON.stringify({ error: { message: detail } }),
+          url: 'https://provider.test/v1/chat/completions',
+          requestBodyValues: {}
+        })
+      ),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', data: { error: { message: detail } } })
+    ])('offers image-count recovery for the reported provider rejection', (error) => {
+      expect(classifyError(error, 'nvidia')).toEqual(expected)
+    })
+
+    it('keeps recovery when the final retry still exceeds the image limit', () => {
+      const terminal = makeApiCallAttempt({ statusCode: 400, message: detail, providerErrorCategory: 'bad_request' })
+      expect(classifyError(makeCopiedRetry(detail, [terminal]), 'nvidia')).toEqual(expected)
+    })
+
+    it.each(['At most 8 files may be provided in one prompt', 'invalid image count', 'Image size exceeds 10 MB'])(
+      'does not infer this specific limit from %s',
+      (message) => {
+        expect(classifyError(makeError({ statusCode: 400, message })).i18nKey).not.toBe(expected.i18nKey)
+      }
+    )
+
+    it.each([
+      { statusCode: 403, message: detail },
+      { statusCode: 400, message: detail, providerErrorCategory: 'permission' },
+      { statusCode: 400, message: `Forbidden. ${detail}` }
+    ] as const)('keeps permission recovery ahead of quoted image limits', (overrides) => {
+      expect(classifyError(makeError(overrides), 'nvidia').category).toBe('permission')
     })
   })
 

@@ -12,9 +12,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
+import { type SettingsFieldSchema, isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
 import {
   Badge,
   Button,
@@ -53,6 +51,7 @@ import {
   SettingsContentColumn,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { usePluginAccess } from '@renderer/hooks/usePluginAccess'
 import { getBuiltinToolLabelKey } from '@renderer/i18n/label'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -65,6 +64,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
@@ -703,7 +703,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </Button>
             <div className="min-w-0 flex-1">
               <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
-                <h1 className="wrap-anywhere text-xl leading-7 font-semibold tracking-tight text-foreground">
+                <h1 className="text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-foreground">
                   {title}
                 </h1>
                 {catalogItem?.version && catalogItem.version !== '0.0.0' && (
@@ -717,7 +717,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                   </Badge>
                 )}
                 {isExternalPackage && display?.developerName && (
-                  <span className="wrap-anywhere text-xs text-muted-foreground">
+                  <span className="text-xs wrap-anywhere text-muted-foreground">
                     <span aria-hidden="true">· </span>
                     <span>{display.developerName}</span>
                   </span>
@@ -858,9 +858,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           targetSkillId && 'cursor-pointer'
                         )}>
                         <div className="min-w-0 flex-1">
-                          <SettingRowTitle className="wrap-anywhere font-medium">{skill.name}</SettingRowTitle>
+                          <SettingRowTitle className="font-medium wrap-anywhere">{skill.name}</SettingRowTitle>
                           {skill.description && (
-                            <p className="mt-0.5 wrap-anywhere text-xs leading-4 text-muted-foreground">
+                            <p className="mt-0.5 text-xs leading-4 wrap-anywhere text-muted-foreground">
                               {skill.description}
                             </p>
                           )}
@@ -929,6 +929,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         enableLabel={t('settings.mcp.tools.enable')}
                         getSettings={({ name }) => ({
                           enabled: settings.toolSettings[name]?.enabled !== false,
+                          alwaysAsk: settings.toolSettings[name]?.alwaysAsk,
                           autoApprove: settings.toolSettings[name]?.autoApprove !== false
                         })}
                         disabled={locked}
@@ -968,8 +969,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       }
                       className={cn('flex-nowrap py-1.5', targetServerId && 'cursor-pointer')}>
                       <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="wrap-anywhere font-medium">{server.name}</SettingRowTitle>
-                        <p className="mt-0.5 wrap-anywhere font-mono text-xs leading-4 text-muted-foreground">
+                        <SettingRowTitle className="font-medium wrap-anywhere">{server.name}</SettingRowTitle>
+                        <p className="mt-0.5 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground">
                           {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>
                       </div>

@@ -61,7 +61,7 @@ const resolveMainRegion = (pane: HTMLElement) => {
 function useBottomMainRegionHeight(paneRef: RefObject<HTMLDivElement | null>): number | null {
   const [height, setHeight] = useState<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const pane = paneRef.current
     if (!pane) return
     const region = resolveMainRegion(pane)

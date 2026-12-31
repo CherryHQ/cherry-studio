@@ -44,7 +44,7 @@ vi.mock('@cherrystudio/provider-registry/node', () => {
 })
 
 describe('ProviderService.create — endpoint config overrides', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ vault: true })
 
   it.each([
     { providerId: 'github', presetProviderId: undefined },

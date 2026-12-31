@@ -5,6 +5,7 @@ import type { DefaultValues, UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -33,12 +34,8 @@ import {
 import { toast } from '@renderer/services/toast'
 import { parseKeyValueString } from '@renderer/utils/env'
 import { cn } from '@renderer/utils/style'
-import {
-  type McpOAuthConfig,
-  type McpServer,
-  type McpServerType,
-  McpServerTypeSchema
-} from '@shared/data/types/mcpServer'
+import { vaultMask } from '@renderer/utils/vaultCredentials'
+import { type McpOAuthConfig, type McpServer, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const DEFAULT_OAUTH_CALLBACK_PORT = 12346
@@ -57,7 +54,17 @@ export const buildMcpSchema = (t: (key: string) => string) =>
       baseUrl: z.string().optional(),
       command: z.string().optional(),
       registryUrl: z.string().optional(),
-      args: z.string().optional(),
+      args: z
+        .string()
+        .refine(
+          (value) =>
+            value
+              .split('\n')
+              .filter((arg) => arg.trim())
+              .every((arg, index) => !arg.includes(vaultMask) || arg === vaultMask + '[' + index + ']'),
+          t('settings.vault.reenterArgs')
+        )
+        .optional(),
       env: z.string().optional(),
       isActive: z.boolean().optional(),
       headers: z.string().optional(),
@@ -508,6 +515,7 @@ export function McpArgsField({ form }: Pick<FieldsProps, 'form'>) {
           <FormControl>
             <Textarea.Input rows={3} placeholder={`arg1\narg2`} className={codeAreaClassName} {...field} />
           </FormControl>
+          <FormMessage />
         </FormItem>
       )}
     />

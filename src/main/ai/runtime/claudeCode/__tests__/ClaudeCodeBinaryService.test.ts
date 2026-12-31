@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -17,7 +17,7 @@ import { claudeBinaryTarget, ClaudeCodeBinaryService } from '../ClaudeCodeBinary
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>()
-  return { ...actual, rm: vi.fn(actual.rm), mkdtemp: vi.fn(actual.mkdtemp) }
+  return { ...actual, mkdir: vi.fn(actual.mkdir), rm: vi.fn(actual.rm), mkdtemp: vi.fn(actual.mkdtemp) }
 })
 
 vi.mock('../binaryManifest', () => ({ claudeCodeBinaryManifest: { version: '1.2.3', packages: {} } }))
@@ -59,6 +59,7 @@ beforeEach(async () => {
   claudeCodeBinaryManifest.version = '1.2.3'
   vi.mocked(application.getPath).mockReturnValue(root)
   vi.mocked(regionService.isInChina).mockResolvedValue(false)
+  vi.mocked(application.get('IpcApiService').broadcast).mockClear()
   vi.mocked(net.fetch)
     .mockReset()
     .mockImplementation(
@@ -68,6 +69,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await service._doStop()
+  const actualFs = await vi.importActual<typeof FsPromises>('node:fs/promises')
+  vi.mocked(mkdtemp).mockReset().mockImplementation(actualFs.mkdtemp)
   await rm(root, { recursive: true, force: true })
 })
 
@@ -387,5 +390,198 @@ describe('Claude runtime acquisition', () => {
     service.ensure()
     expect(await settled()).toMatchObject({ phase: 'error', error: 'storage' })
     expect(() => service.requireExecutable()).toThrow()
+  })
+
+  it('does not retry a cached error on default ensureExecutable calls', async () => {
+    vi.mocked(net.fetch).mockRejectedValue(new Error('offline'))
+    await expect(service.ensureExecutable()).rejects.toThrow()
+    expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'network' })
+    const fetchCallsBefore = vi.mocked(net.fetch).mock.calls.length
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+
+    await expect(service.ensureExecutable()).rejects.toThrow()
+    await expect(service.ensureExecutable({ retry: false })).rejects.toThrow()
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(fetchCallsBefore)
+    expect(broadcast).not.toHaveBeenCalled()
+  })
+
+  it('recovers from a cached error on a single explicit ensureExecutable retry call', async () => {
+    vi.mocked(net.fetch).mockRejectedValue(new Error('offline'))
+    await expect(service.ensureExecutable()).rejects.toThrow()
+    expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'network' })
+
+    vi.mocked(net.fetch).mockImplementation(async () => new Response(new Uint8Array(archive)))
+    const executable = await service.ensureExecutable({ retry: true })
+    expect(service.getStatus().phase).toBe('ready')
+    expect(service.getInstalledExecutable()).toBe(executable)
+    expect(await readFile(executable, 'utf8')).toBe('native-cli-fixture')
+  })
+
+  it('shares an in-flight download on explicit retry without regressing broadcast status', async () => {
+    const splitAt = 16
+    let releaseRest!: () => void
+    const restReady = new Promise<void>((resolve) => {
+      releaseRest = resolve
+    })
+    vi.mocked(net.fetch).mockImplementation(
+      async () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              controller.enqueue(new Uint8Array(archive.subarray(0, splitAt)))
+              await restReady
+              controller.enqueue(new Uint8Array(archive.subarray(splitAt)))
+              controller.close()
+            }
+          }),
+          { headers: { 'content-length': String(archive.length) } }
+        )
+    )
+    const first = service.ensureExecutable()
+    await vi.waitFor(() => {
+      const status = service.getStatus()
+      expect(status.phase).toBe('downloading')
+      expect(status.receivedBytes).toBeGreaterThanOrEqual(splitAt)
+    })
+    const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+    broadcast.mockClear()
+
+    const second = service.ensureExecutable({ retry: true })
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+    expect(service.getStatus().receivedBytes).toBeGreaterThanOrEqual(splitAt)
+    expect(broadcast).not.toHaveBeenCalledWith(
+      'ai.claude_code.binary.changed',
+      expect.objectContaining({ phase: 'downloading', receivedBytes: 0 })
+    )
+
+    releaseRest()
+    const [firstExec, secondExec] = await Promise.all([first, second])
+    expect(secondExec).toBe(firstExec)
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+    expect(service.getStatus().phase).toBe('ready')
+  })
+
+  it('shares an in-flight installation on explicit retry without broadcasting a phase regression', async () => {
+    const { mkdir: realMkdir } = await vi.importActual<typeof FsPromises>('node:fs/promises')
+    let releaseUnpack!: () => void
+    const unpackGate = new Promise<void>((resolve) => {
+      releaseUnpack = resolve
+    })
+    let paused = false
+    vi.mocked(mkdir).mockImplementation(async (target, options) => {
+      if (!paused && path.basename(String(target)) === 'unpacked') {
+        paused = true
+        await unpackGate
+      }
+      return realMkdir(target, options)
+    })
+    try {
+      const first = service.ensureExecutable()
+      await vi.waitFor(() => expect(service.getStatus().phase).toBe('installing'))
+      const broadcast = vi.mocked(application.get('IpcApiService').broadcast)
+      broadcast.mockClear()
+
+      const second = service.ensureExecutable({ retry: true })
+      expect(service.getStatus().phase).toBe('installing')
+      expect(broadcast).not.toHaveBeenCalled()
+      expect(vi.mocked(net.fetch).mock.calls).toHaveLength(1)
+
+      releaseUnpack()
+      const [firstExec, secondExec] = await Promise.all([first, second])
+      expect(secondExec).toBe(firstExec)
+      expect(service.getStatus().phase).toBe('ready')
+    } finally {
+      releaseUnpack()
+      vi.mocked(mkdir).mockImplementation(realMkdir)
+    }
+  })
+
+  it('coalesces concurrent explicit retries from a cached error into a single download', async () => {
+    vi.mocked(net.fetch).mockRejectedValue(new Error('offline'))
+    await expect(service.ensureExecutable()).rejects.toThrow()
+    expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'network' })
+
+    const fetchCallsBefore = vi.mocked(net.fetch).mock.calls.length
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(net.fetch).mockImplementation(async () => {
+      await gate
+      return new Response(new Uint8Array(archive), { headers: { 'content-length': String(archive.length) } })
+    })
+
+    const a = service.ensureExecutable({ retry: true })
+    const b = service.ensureExecutable({ retry: true })
+    const c = service.ensureExecutable()
+    await vi.waitFor(() => expect(vi.mocked(net.fetch).mock.calls).toHaveLength(fetchCallsBefore + 1))
+
+    release()
+    const [execA, execB, execC] = await Promise.all([a, b, c])
+    expect(execB).toBe(execA)
+    expect(execC).toBe(execA)
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(fetchCallsBefore + 1)
+    expect(service.getStatus().phase).toBe('ready')
+  })
+
+  it.each(['network', 'integrity', 'storage', 'installation'] as const)(
+    'preserves %s classification and publishes nothing when an explicit retry fails again',
+    async (retryError) => {
+      if (retryError === 'network') {
+        vi.mocked(net.fetch).mockImplementation(async () => new Response('corrupt-initial'))
+        await expect(service.ensureExecutable()).rejects.toThrow()
+        expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'integrity' })
+        vi.mocked(net.fetch).mockRejectedValue(new Error('retry-offline'))
+      } else {
+        vi.mocked(net.fetch).mockRejectedValue(new Error('initial-offline'))
+        await expect(service.ensureExecutable()).rejects.toThrow()
+        expect(service.getStatus()).toMatchObject({ phase: 'error', error: 'network' })
+        if (retryError === 'integrity') {
+          vi.mocked(net.fetch).mockImplementation(async () => new Response('corrupt-retry'))
+        } else if (retryError === 'storage') {
+          vi.mocked(mkdtemp).mockRejectedValueOnce(Object.assign(new Error('disk full'), { code: 'ENOSPC' }))
+        } else {
+          const emptyFixtureDir = path.join(root, 'empty-fixture')
+          await mkdir(path.join(emptyFixtureDir, 'package'), { recursive: true })
+          await writeFile(path.join(emptyFixtureDir, 'package', filename), '')
+          const emptyTarballPath = path.join(root, 'empty-fixture.tgz')
+          await create({ gzip: true, file: emptyTarballPath, cwd: emptyFixtureDir }, ['package'])
+          const emptyArchive = await readFile(emptyTarballPath)
+          const target = claudeBinaryTarget(
+            process.platform,
+            process.arch,
+            process.platform === 'linux'
+              ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime
+              : undefined
+          )
+          claudeCodeBinaryManifest.packages[target] = {
+            ...claudeCodeBinaryManifest.packages[target],
+            integrity: `sha512-${createHash('sha512').update(emptyArchive).digest('base64')}`
+          }
+          vi.mocked(net.fetch).mockImplementation(
+            async () =>
+              new Response(new Uint8Array(emptyArchive), { headers: { 'content-length': String(emptyArchive.length) } })
+          )
+        }
+      }
+
+      await expect(service.ensureExecutable({ retry: true })).rejects.toThrow()
+      expect(service.getStatus()).toMatchObject({ phase: 'error', error: retryError })
+      expect(service.getInstalledExecutable()).toBeUndefined()
+      expect(() => service.requireExecutable()).toThrow()
+      expect((await readdir(root)).filter((name) => name.startsWith('.download-'))).toEqual([])
+    }
+  )
+
+  it('does not download again on explicit retry when the runtime is already ready', async () => {
+    const first = await service.ensureExecutable()
+    const fetchCalls = vi.mocked(net.fetch).mock.calls.length
+    expect(fetchCalls).toBe(1)
+
+    const second = await service.ensureExecutable({ retry: true })
+    expect(second).toBe(first)
+    expect(service.getStatus().phase).toBe('ready')
+    expect(vi.mocked(net.fetch).mock.calls).toHaveLength(fetchCalls)
   })
 })

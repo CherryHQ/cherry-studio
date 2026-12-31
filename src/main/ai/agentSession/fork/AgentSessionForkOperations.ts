@@ -819,6 +819,12 @@ function cloneMessages(
     data.parts = data.parts
       ?.filter((part) => part.type !== 'data-agent-task-event' && part.type !== 'data-agent-session-fork')
       .map((part) => {
+        if (part.type === 'data-compaction-anchor' && typeof part.data.firstKeptMessageId === 'string') {
+          return {
+            ...part,
+            data: { ...part.data, firstKeptMessageId: ids.get(part.data.firstKeptMessageId.trim()) }
+          }
+        }
         if (part.type === 'data-translation' && part.data.sourceBlockId) {
           return {
             ...part,

@@ -52,7 +52,7 @@ export const LegacyOAuthStorageSchema = z.object({
   codeVerifier: z.string().optional()
 })
 
-export const DEFAULT_MCP_OAUTH_CALLBACK_PORT = 12346
+export { DEFAULT_MCP_OAUTH_CALLBACK_PORT } from '@main/utils/mcpOAuthStorageKey'
 
 export interface IOAuthStorage {
   getClientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined>

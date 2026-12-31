@@ -95,6 +95,41 @@ describe('agentTurnDiffModel helpers', () => {
     expect(index.reconcile([], {}).sessionFiles).toEqual([])
   })
 
+  it('releases retained diff state on dispose, ignores stale async stats, and reconciles cleanly after re-entry', async () => {
+    const pending = Promise.withResolvers<{ additions: number; deletions: number }>()
+    const run = vi.spyOn(DiffLane.prototype, 'run').mockReturnValue(pending.promise)
+    const index = new SessionChangeIndex('/ws', 'session-1')
+    const message = makeMessage('turn-1', 'assistant', [
+      makeToolPart({
+        toolName: 'Edit',
+        toolCallId: 'edit-1',
+        input: { file_path: '/ws/file.ts', old_string: 'old', new_string: 'line\n'.repeat(5000) }
+      })
+    ])
+    try {
+      const snapshot = index.reconcile([message], {}, false)
+      expect(snapshot.sessionFiles).toHaveLength(1)
+      expect(index.getTurnIds().has('turn-1')).toBe(true)
+
+      index.dispose()
+      expect(index.getSnapshot()).toBeUndefined()
+      expect(index.getTurnIds().size).toBe(0)
+      expect(index.getToolChanges('edit-1')).toBeUndefined()
+
+      // Late async stats from before dispose must not repopulate the cleared index.
+      pending.resolve({ additions: 5000, deletions: 1 })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(index.getSnapshot()).toBeUndefined()
+
+      // Re-entering (e.g. Activity reappear) reconciles cleanly on the same index.
+      const rebuilt = index.reconcile([message], {}, false)
+      expect(rebuilt.sessionFiles).toHaveLength(1)
+    } finally {
+      run.mockRestore()
+    }
+  })
+
   it('retains preview and context versions for other files in the same turn', () => {
     const edit = (path: string, text: string) =>
       makeToolPart({
@@ -528,7 +563,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       }
     })
 
-    expect(getCanonicalDiffBlocks({ kind: 'edit' } as never)).toEqual([])
+    expect(getCanonicalDiffBlocks({ kind: 'edit' })).toEqual([])
     expect(isAgentDiffToolPart(cursorPart)).toBe(true)
     expect(isAgentDiffToolPart(customFallbackPart)).toBe(true)
 

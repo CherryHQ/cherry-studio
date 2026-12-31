@@ -22,7 +22,7 @@ import {
 } from '@shared/data/presets/cherryai'
 import type { ModelCapability } from '@shared/data/types/model'
 
-import type { DbType, ISeeder } from '../../types'
+import type { DbOrTx, DbType, ISeeder } from '../../types'
 import { hashObject } from '../hashObject'
 
 const logger = loggerService.withContext('CherryAiDefaultModelSeeder')
@@ -121,7 +121,7 @@ function enableManagedCherryProvidersTx(tx: TxLike): void {
 }
 
 // Exported solely for v1->v2 migration reuse; make private when migration support is dropped.
-export function ensureCherryAiDefaultProviderAndModelTx(tx: TxLike): void {
+export function ensureCherryAiDefaultProviderAndModelTx(tx: DbOrTx): void {
   const insertedProviderCount = providerService.batchUpsertTx(tx, [createCherryAiProviderRow()])
   if (insertedProviderCount > 0) {
     logger.warn('Self-healed missing CherryAI default provider', { providerId: CHERRYAI_PROVIDER_ID })
@@ -189,7 +189,7 @@ function ensureDefaultModelPreferencesTx(tx: TxLike): void {
   }
 }
 
-function ensureCherryAiDefaultModelSetupTx(tx: TxLike): void {
+function ensureCherryAiDefaultModelSetupTx(tx: DbOrTx): void {
   ensureCherryAiDefaultProviderAndModelTx(tx)
   ensureDefaultModelPreferencesTx(tx)
 }

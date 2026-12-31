@@ -1,5 +1,4 @@
 import fs from 'fs/promises'
-import crypto from 'node:crypto'
 import path from 'path'
 
 import type {
@@ -11,10 +10,8 @@ import type {
 import { safeStorage } from 'electron'
 
 import { loggerService } from '@logger'
-import type { McpOAuthConfig } from '@shared/data/types/mcpServer'
 
 import {
-  DEFAULT_MCP_OAUTH_CALLBACK_PORT,
   type IOAuthStorage,
   LegacyOAuthStorageSchema,
   type OAuthSecretData,
@@ -22,6 +19,8 @@ import {
   type OAuthStorageData,
   OAuthStorageSchema
 } from './types'
+
+export { oauthServerUrlHash, oauthStorageKey } from '@main/utils/mcpOAuthStorageKey'
 
 const logger = loggerService.withContext('Mcp:OAuthStorage')
 const LEGACY_ISSUER = 'legacy'
@@ -55,37 +54,6 @@ function emptySecretData(): OAuthSecretData {
     clientInfoByIssuer: {},
     tokensByIssuer: {}
   }
-}
-
-/** Storage key for a server URL; servers sharing a URL share credentials. */
-export function oauthServerUrlHash(serverUrl: string): string {
-  return crypto.createHash('md5').update(serverUrl).digest('hex')
-}
-
-/** Storage key partitioned by URL and OAuth credential/port/scope/metadata overrides when set. */
-export function oauthStorageKey(
-  serverUrl: string,
-  oauth?: Pick<McpOAuthConfig, 'clientId' | 'callbackPort' | 'scopes' | 'authServerMetadataUrl'>
-): string {
-  const customCallbackPort =
-    oauth?.callbackPort !== undefined && oauth.callbackPort !== DEFAULT_MCP_OAUTH_CALLBACK_PORT
-      ? oauth.callbackPort
-      : undefined
-  if (!oauth?.clientId && customCallbackPort === undefined && !oauth?.scopes && !oauth?.authServerMetadataUrl) {
-    return oauthServerUrlHash(serverUrl)
-  }
-  return crypto
-    .createHash('md5')
-    .update(
-      JSON.stringify([
-        serverUrl,
-        oauth?.clientId ?? null,
-        customCallbackPort ?? null,
-        oauth?.scopes ?? null,
-        oauth?.authServerMetadataUrl ?? null
-      ])
-    )
-    .digest('hex')
 }
 
 const storagePath = (configDir: string, serverUrlHash: string) => path.join(configDir, `${serverUrlHash}_oauth.json`)

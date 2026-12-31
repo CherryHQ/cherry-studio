@@ -23,6 +23,7 @@ import {
   ScanText,
   Search,
   Settings2,
+  ShieldCheck,
   Terminal,
   TextCursorInput,
   UserRound,
@@ -56,10 +57,6 @@ export interface SettingsMenuEntry {
   /** i18n key of the menu title — always searchable as the section baseline */
   titleKey: string
   icon: ReactNode
-  /** Optional badge label i18n key rendered on the right of the menu item */
-  badgeKey?: string
-  /** Optional tooltip i18n key for the menu item's badge */
-  badgeTooltipKey?: string
   /** Group title key (`settings.menuGroups.*`); omitted for the ungrouped head section */
   groupKey?: string
 }
@@ -75,13 +72,7 @@ export const BUILTIN_TOOLS_GROUP_KEY = 'settings.menuGroups.builtinTools'
 export const settingsMenu: readonly SettingsMenuEntry[] = [
   { route: '/settings/profile', titleKey: 'settings.profile.title', icon: createElement(UserRound) },
   { route: '/settings/provider', titleKey: 'settings.provider.title', icon: createElement(Cloud) },
-  {
-    route: '/settings/local-agents',
-    titleKey: 'local_agents.title',
-    icon: createElement(Bot),
-    badgeKey: 'local_agents.beta_badge',
-    badgeTooltipKey: 'local_agents.beta_tooltip'
-  },
+  { route: '/settings/local-agents', titleKey: 'local_agents.title', icon: createElement(Bot) },
   { route: '/settings/model', titleKey: 'settings.model', icon: createElement(Package) },
   {
     route: '/settings/local-models',
@@ -128,6 +119,12 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/ocr',
     titleKey: 'settings.tool.file_processing.features.image_to_text.title',
     icon: createElement(ScanText),
+    groupKey: BUILTIN_TOOLS_GROUP_KEY
+  },
+  {
+    route: '/settings/redaction',
+    titleKey: 'settings.redaction.title',
+    icon: createElement(ShieldCheck),
     groupKey: BUILTIN_TOOLS_GROUP_KEY
   },
   {

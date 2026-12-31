@@ -713,4 +713,343 @@ describe('multimodalServer', () => {
       { type: 'text', text: 'Paris' }
     ])
   })
+
+  it('inlines assistant tool calls in LFM2.5 Pythonic format when the chat template ignores tool_calls', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const lfmTemplate =
+      '{{- bos_token -}}{%- if tools -%}{%- set ns.system_prompt = "List of tools: [" -%}{%- endif -%}{%- for message in messages -%}{{- "<|im_start|>" + message["role"] + "\\n" + message["content"] + "<|im_end|>\\n" -}}{%- endfor -%}'
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: {
+            json: async () => ({
+              default_generation_settings: { n_ctx: 32768 },
+              chat_template: lfmTemplate,
+              chat_template_caps: { supports_tools: true, supports_tool_calls: false }
+            }),
+            dump: async () => undefined
+          }
+        }
+      }
+      requests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      const frame = {
+        choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const toolName = 'mcp__calendar__get_date_abc'
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Check Shanghai then Honolulu' }] },
+          {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'Checking Shanghai first.' },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-sh',
+                toolName,
+                input: {
+                  timeZone: 'Asia/Shanghai',
+                  includeTime: true,
+                  skipCache: false,
+                  limit: 2,
+                  note: null,
+                  filters: { days: [1, 2] },
+                  ignored: undefined
+                }
+              },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-str',
+                toolName,
+                input: '{"timeZone":"Pacific/Honolulu"}'
+              },
+              {
+                type: 'tool-call',
+                toolCallId: 'call-empty',
+                toolName,
+                input: undefined
+              }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'call-sh',
+                toolName,
+                output: { type: 'text', value: '2026-12-29' }
+              }
+            ]
+          }
+        ],
+        tools: [
+          {
+            type: 'function',
+            name: toolName,
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } }, required: ['timeZone'] }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22401\n')
+    await run
+
+    expect(requests).toHaveLength(1)
+    const messages = requests[0].messages as Record<string, unknown>[]
+    expect(messages[1]).toEqual({
+      role: 'assistant',
+      content:
+        'Checking Shanghai first.\n<|tool_call_start|>[' +
+        'mcp__calendar__get_date_abc(timeZone="Asia/Shanghai", includeTime=True, skipCache=False, limit=2, note=None, filters={"days": [1, 2]}), ' +
+        'mcp__calendar__get_date_abc(timeZone="Pacific/Honolulu"), ' +
+        'mcp__calendar__get_date_abc()' +
+        ']<|tool_call_end|>'
+    })
+    expect(messages[1]).not.toHaveProperty('tool_calls')
+    expect(messages[2]).toEqual({ role: 'tool', tool_call_id: 'call-sh', content: '2026-12-29' })
+  })
+
+  it('keeps standard OpenAI tool_calls replay when the chat template handles tool_calls natively', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    const qwenTemplate = '{% for message in messages %}{% if message.tool_calls %}{% endif %}{% endfor %}'
+    const requests: Record<string, unknown>[] = []
+    agentRequestMock.mockImplementation(async ({ path: reqPath, body }: { path: string; body?: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: {
+            json: async () => ({
+              default_generation_settings: { n_ctx: 32768 },
+              chat_template: qwenTemplate,
+              chat_template_caps: { supports_tools: true, supports_tool_calls: true }
+            }),
+            dump: async () => undefined
+          }
+        }
+      }
+      requests.push(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      const frame = {
+        choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 1 }
+      }
+      return {
+        statusCode: 200,
+        body: Readable.from([Buffer.from(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`)])
+      }
+    })
+
+    const toolName = 'mcp__calendar__get_date_abc'
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'Check Shanghai then Honolulu' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolCallId: 'call-sh', toolName, input: { timeZone: 'Asia/Shanghai' } }]
+          },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'call-sh',
+                toolName,
+                output: { type: 'text', value: '2026-12-29' }
+              }
+            ]
+          }
+        ],
+        tools: [
+          {
+            type: 'function',
+            name: toolName,
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } }, required: ['timeZone'] }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22402\n')
+    await run
+
+    const messages = requests[0].messages as Record<string, unknown>[]
+    expect(messages[1]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          id: 'call-sh',
+          type: 'function',
+          function: { name: toolName, arguments: '{"timeZone":"Asia/Shanghai"}' }
+        }
+      ]
+    })
+  })
+
+  it('normalizes a unique declared-parameter dot suffix while leaving exact, unmatched, no-property, ambiguous, and short alias names untouched', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c-exact","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c-norm","function":{"name":"mcp__calendar__get_date_abc.timeZoneAsiaShanghai","arguments":"{\\"timeZone\\":\\"Pacific/Honolulu\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"c-bad","function":{"name":"mcp__calendar__get_date_abc.notAProperty","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":3,"id":"c-noprops","function":{"name":"ping.extraSuffix","arguments":"{}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":4,"id":"c-alias","function":{"name":"get_date","arguments":"{\\"timeZone\\":\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":5,"id":"c-ambig","function":{"name":"cal.v1.timeZoneShanghai","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        tools: [
+          {
+            type: 'function',
+            name: 'mcp__calendar__get_date_abc',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          },
+          { type: 'function', name: 'ping', inputSchema: { type: 'object' } },
+          {
+            type: 'function',
+            name: 'cal',
+            inputSchema: { type: 'object', properties: { v1: { type: 'string' } } }
+          },
+          {
+            type: 'function',
+            name: 'cal.v1',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22403\n')
+    const result = await run
+
+    expect(result.content.filter((part) => part.type === 'tool-call')).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 'c-exact',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-norm',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Pacific/Honolulu"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-bad',
+        toolName: 'mcp__calendar__get_date_abc.notAProperty',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-noprops',
+        toolName: 'ping.extraSuffix',
+        input: '{}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-alias',
+        toolName: 'get_date',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'c-ambig',
+        toolName: 'cal.v1.timeZoneShanghai',
+        input: '{}'
+      }
+    ])
+  })
+
+  it('keeps tool calls separate when SSE reuses index 0 with distinct non-empty ids', async () => {
+    const child = makeChildProcess()
+    spawnMock.mockReturnValueOnce(child)
+    agentRequestMock.mockImplementation(async ({ path: reqPath }: { path: string }) => {
+      if (reqPath === '/props') {
+        return {
+          statusCode: 200,
+          body: { json: async () => ({ default_generation_settings: { n_ctx: 8192 } }), dump: async () => undefined }
+        }
+      }
+      const sse = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-shanghai","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"Asia/Shanghai\\"}"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-honolulu","function":{"name":"mcp__calendar__get_date_abc","arguments":"{\\"timeZone\\":"}}]}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"Pacific/Honolulu\\"}"}}]},"finish_reason":"tool_calls"}]}',
+        'data: {"usage":{"prompt_tokens":10,"completion_tokens":5}}',
+        'data: [DONE]'
+      ].join('\n\n')
+      return { statusCode: 200, body: Readable.from([Buffer.from(`${sse}\n\n`)]) }
+    })
+
+    const run = generateMultimodal(
+      {
+        ...REQUEST,
+        tools: [
+          {
+            type: 'function',
+            name: 'mcp__calendar__get_date_abc',
+            inputSchema: { type: 'object', properties: { timeZone: { type: 'string' } } }
+          }
+        ]
+      },
+      new AbortController().signal,
+      vi.fn()
+    )
+    await vi.waitFor(() => expect(spawnMock).toHaveBeenCalledTimes(1))
+    child.stderr.write('server is listening on http://127.0.0.1:22404\n')
+    const result = await run
+
+    expect(result.content.filter((part) => part.type === 'tool-call')).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 'call-shanghai',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Asia/Shanghai"}'
+      },
+      {
+        type: 'tool-call',
+        toolCallId: 'call-honolulu',
+        toolName: 'mcp__calendar__get_date_abc',
+        input: '{"timeZone":"Pacific/Honolulu"}'
+      }
+    ])
+  })
 })

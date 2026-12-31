@@ -135,3 +135,65 @@ it.skipIf(process.platform === 'win32')(
     }
   }
 )
+
+it.skipIf(process.platform === 'win32')(
+  'aborts the real shell process tree promptly despite an explicit long timeout',
+  { tags: ['native/macos'], timeout: 15_000 },
+  async () => {
+    const ready = Promise.withResolvers<number[]>()
+    const { context, cancel } = withCancel(BACKGROUND_CONTEXT)
+    let output = ''
+    const bounded = async <T>(promise: Promise<T>, ms: number): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Wait exceeded ${ms} ms`)), ms)
+          })
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    const { api, env } = executionApi((text) => {
+      output += text
+      const match = /shell:(\d+) child:(\d+)/.exec(output)
+      if (match) {
+        ready.resolve([Number(match[1]), Number(match[2])])
+      }
+    })
+    const execution = tool().execute(
+      {
+        // A failed run must not leave a long-lived child process behind.
+        command: 'sleep 30 & child=$!; echo "shell:$$ child:$child"; wait "$child"; echo POST_WAIT_SENTINEL',
+        timeout: 600
+      },
+      api,
+      context
+    )
+    const outcome = execution.catch((error: unknown) => error)
+    try {
+      const runningPids = await bounded(ready.promise, 5000)
+      // Signal 0 checks PID liveness, not whether the process still belongs to this test.
+      for (const pid of runningPids) process.kill(pid, 0)
+      const abortedAt = performance.now()
+      cancel()
+      await expect(bounded(execution, 5000)).rejects.toMatchObject({ code: 'aborted', message: 'aborted' })
+      expect(performance.now() - abortedAt).toBeLessThan(3000)
+      await vi.waitFor(
+        () => {
+          for (const pid of runningPids) {
+            expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+          }
+        },
+        { timeout: 2000 }
+      )
+      expect(output).not.toContain('POST_WAIT_SENTINEL')
+    } finally {
+      cancel()
+      await bounded(outcome, 2000)
+      await env.cleanup(BACKGROUND_CONTEXT)
+    }
+  }
+)

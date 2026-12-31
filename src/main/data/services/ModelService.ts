@@ -20,7 +20,7 @@ import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '
 import type { DbType } from '@data/db/types'
 import {
   clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
+  clearDeletedLocalAgentModelsTx,
   type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
@@ -70,7 +70,7 @@ import type {
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
-import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -261,6 +261,7 @@ export interface CreateModelInput {
 interface ProviderModelReconcilePayload {
   toAdd: CreateModelInput[]
   toRemove: string[]
+  ollamaVisionIds?: string[]
 }
 
 interface ProviderModelReconcileResult {
@@ -874,7 +875,7 @@ class ModelService {
       if (row.presetModelId) {
         try {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.resolveModel(providerContext, row.modelId)
+            providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
             return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
           }
@@ -920,7 +921,7 @@ class ModelService {
       }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.resolveModel(providerContext, modelId)
+          providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
           return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
         }
@@ -1306,9 +1307,9 @@ class ModelService {
    * by a different provider even if it passes a `UniqueModelId` that mentions
    * one. Pins for removed models are purged in the same transaction.
    */
-  reconcileForProvider(providerId: string, payload: { toAdd: CreateModelInput[]; toRemove: string[] }): Model[] {
+  reconcileForProvider(providerId: string, payload: ProviderModelReconcilePayload): Model[] {
     providerService.assertAvailable(providerId)
-    if (payload.toAdd.length === 0 && payload.toRemove.length === 0) {
+    if (payload.toAdd.length === 0 && payload.toRemove.length === 0 && !payload.ollamaVisionIds?.length) {
       return this.list({ providerId })
     }
 
@@ -1316,7 +1317,7 @@ class ModelService {
     const removalFilter = this.filterReconcileRemovals(providerId, payload.toRemove, db)
     const toRemove = removalFilter.toRemove
     const result = this.applyProviderModelReconcile(providerId, {
-      toAdd: payload.toAdd,
+      ...payload,
       toRemove
     })
     const actuallyDeleted = result.deletedIds.length
@@ -1377,7 +1378,7 @@ class ModelService {
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
               clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
@@ -1393,12 +1394,27 @@ class ModelService {
             })
           }
 
-          return tx
+          const current = tx
             .select()
             .from(userModelTable)
             .where(eq(userModelTable.providerId, providerId))
             .orderBy(asc(userModelTable.orderKey))
             .all()
+          if (!payload.ollamaVisionIds?.length) return current
+          const provider = providerService.getReasoningContextsByProviderIdsTx(tx, [providerId]).get(providerId)
+          if (!provider || !isOllamaProvider({ ...provider, presetProviderId: provider.presetProviderId ?? undefined }))
+            return current
+
+          // Merge into the transaction's snapshot. A user may have edited the row during discovery.
+          const discovered = new Set(payload.ollamaVisionIds)
+          for (const row of current) {
+            if (!discovered.has(row.id) || row.presetModelId !== null || hasExplicitInputModalities(row)) continue
+            assertCompleteCustomModelRow(row)
+            if (row.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION)) continue
+            row.capabilities = [...row.capabilities, MODEL_CAPABILITY.IMAGE_RECOGNITION]
+            tx.update(userModelTable).set({ capabilities: row.capabilities }).where(eq(userModelTable.id, row.id)).run()
+          }
+          return current
         }),
       createModelsSqliteHandlers(values)
     )
@@ -1434,7 +1450,7 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
-          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
+          affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, [rows[0].id]))
           clearDeletedCompressionModelsTx(tx, [rows[0].id], compressionChanges)
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
@@ -1503,7 +1519,7 @@ class ModelService {
 
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
               clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)

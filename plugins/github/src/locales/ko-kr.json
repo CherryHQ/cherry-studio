@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "브랜치 게시",
   "header.quick.pull": "풀",
   "header.quick.push": "푸시",
-  "header.quick.view_pr": "PR 보기",
   "header.status.conflicts": "커밋하거나 풀하기 전에 병합 충돌을 해결하세요",
   "header.status.dirty_count": "변경 {{count}}개",
   "header.status.synced": "최신 상태",

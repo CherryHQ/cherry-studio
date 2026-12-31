@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-28-plugin-host-extensions.md) | 中文
 
+[插件发现决策](../feature/2026-12-30-official-plugin-discovery.md)将浏览入口移到「发现」，在下载前提供版本资料。本文继续规定确认和激活边界。
+
 [首发简化决策](../simplification/2026-12-29-plugin-contribution-declarations.md)移除闲置的 GitHub UI 入口，统一 Worker ID 的来源。[单入口决策](../simplification/2026-12-30-official-plugin-page-entry.md)将视图选择交给插件。显式展示位置、已验证的图标和用户偏好仍须保留。
 
 [在线更新决策](2026-12-29-official-plugin-online-updates.md)为已安装的插件提供更新，保留首次安装流程、显式展示位置和用户偏好。
@@ -25,8 +27,8 @@ Status: implemented
 | 把原有的工作区来源 `order`、徽标 `defaultVisible`、设置 `descriptionKey` 或独立面板交给[发布声明校验](../../../../src/shared/utils/pluginSurfaces.ts)。 | 四项均被拒绝。[适配器](../../../../src/renderer/components/plugins/surfaceModule.tsx)默认开启徽标，还根据 `summary ?? header` 推导面板。面板丢失独立标题、工作区条件和概览快捷入口。 |
 | 比较 Git（10）和 GitHub（20）在打包丢失 GitHub 顺序后的排列。 | [注册时](../../../../src/renderer/services/plugins/pluginActivation.ts)缺省值为 100。[向导](../../../../src/renderer/components/resourceCatalog/dialogs/workspace/WorkspaceCreateDialog.tsx)又按缺省值 0 排了一次。 |
 | 检查普通包和 Worker 包，再试着用 `routes: []` 注册徽标。 | 两种[构建](../../../../plugins/github/vite.config.ts)都没打入 SVG。翻译过滤规则还丢掉了 `plugin.description` 和 `setup.*`。空路由无法通过校验。临时凑一条路由，[SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) 又会要求对应的 HTML 文件。 |
-| 分别在未安装 CLI 和未登录时打开选择器。 | 两者都返回同一种失败。[WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) 只提供“重试”。打包版设置表单也丢失了[状态卡](../../../../plugins/github/src/ui/GitHubSettingsCard.tsx)。 |
-| 对照[内置选择器](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx)和[徽标](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx)，查看私有仓库和 PR 状态。 | 打包版仓库选项丢失了所有者头像、私有标识和建议项目图标。徽标只剩状态文本和色调。 |
+| 分别在未安装 CLI 和未登录时打开选择器。 | 两者都返回同一种失败。[WorkspaceSource](../../../../src/renderer/components/plugins/WorkspaceSource.tsx) 只提供“重试”。打包版设置表单也丢失了[状态卡](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubSettingsCard.tsx)。 |
+| 对照[内置选择器](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx)和[徽标](https://github.com/CherryHQ/cherry-studio/blob/bf2119fcb98ff94a500adc1fc03b0db9ac1d8dc3/plugins/github/src/ui/GitHubPrSidebarBadge.tsx)，查看私有仓库和 PR 状态。 | 打包版仓库选项丢失了所有者头像、私有标识和建议项目图标。徽标只剩状态文本和色调。 |
 
 ## 限界上下文与领域模型
 
@@ -88,7 +90,7 @@ flowchart TD
 
 ### 复用现有插槽契约
 
-内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../packages/plugin-sdk/src/ui/agent/index.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
+内置插件沿用 `defineSlot`、[领域插槽令牌](../../../../src/renderer/utils/agentPluginSlots.ts) 和 `ctx.slots.register`。[服务端声明](../../../../packages/plugin-sdk/src/server/surfaces.ts)与内置插件共用[可序列化的插槽字段](../../../../packages/protocol/src/domain/pluginSlots.ts)，遵循 [SDK 归属规则](../../../../packages/plugin-sdk/README.md)。[注册表](../../../../src/renderer/services/plugins/uiContributions.ts)应用用户偏好。React 组件、解析函数和服务回调留在各自的执行端。
 
 服务端一次注册一组贡献，窗口把宿主组件接到已有插槽令牌。只有数据跨 IPC 传递。以下示例节选默认使用包内图标。
 
@@ -122,9 +124,9 @@ ctx.registerSurfaces({
 
 ### 用户主动安装
 
-打开[官方目录](../../../../src/renderer/components/extensions/OfficialPluginInstaller.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
+打开[官方目录](../../../../src/renderer/pages/marketplace/MarketplacePlugins.tsx)时，主进程使用宿主内置公钥校验签名索引。列表只显示未撤销且兼容桌面端、SDK、平台和渠道的版本。索引不可用时无法新安装。已启用的包通过本地校验后可以离线恢复。启动应用或浏览常规设置都不会下载插件包。
 
-用户确认下载前展示 ID、版本和下载大小。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
+下载前展示「官方」标签、版本和下载大小。安装前的权限确认展示已核验的插件 ID。主进程选择来源、验证包内容，返回绑定当前窗口且有时限的权限预览。取消即释放预览。用户再次确认同一版本和权限后才安装，安装后保持停用。只有用户打开启用开关后才首次执行服务端，随后复用正常启动恢复流程。Worker 仍需单独批准。渲染进程不能指定公钥、任意下载地址或可执行代码。
 
 ## 后果
 

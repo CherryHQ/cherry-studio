@@ -1943,6 +1943,7 @@ describe('ComposerSurface', () => {
       editor: {
         state: {
           doc: {
+            content: { size: 0 },
             textBetween: vi.fn(() => '')
           }
         }
@@ -2695,6 +2696,7 @@ describe('ComposerSurface', () => {
       editor: {
         state: {
           doc: {
+            content: { size: 0 },
             textBetween: vi.fn(() => '')
           }
         }
@@ -3626,6 +3628,7 @@ describe('ComposerSurface', () => {
       editor: {
         state: {
           doc: {
+            content: { size: 0 },
             textBetween: vi.fn(() => 'hello ')
           }
         }
@@ -5198,6 +5201,7 @@ describe('ComposerSurface', () => {
       editor: {
         state: {
           doc: {
+            content: { size: 0 },
             textBetween: vi.fn(() => '')
           }
         }
@@ -5933,6 +5937,7 @@ describe('ComposerSurface', () => {
       editor: {
         state: {
           doc: {
+            content: { size: 0 },
             textBetween: vi.fn(() => '')
           }
         }

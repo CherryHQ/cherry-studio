@@ -114,7 +114,7 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 `pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 
-[GitHub 构建脚本](../../../../plugins/github/build.mjs)始终打包 [plugin.json](../../../../plugins/github/plugin.json) 中声明的摘要 Worker。[隔离试跑](../../../../scripts/official-plugins/trial.sh)使用临时密钥签署审批，`--static` 对同一归档暂不签发 Worker 审批。正式版从签名目录旁读取 `approvals.json`。审批到期或撤销会停止运行中的 Worker。后续收到匹配的审批时，无需重启插件即可恢复交互。
+[GitHub 构建配置](../../../../plugins/github/vite.config.ts)始终打包 [plugin.json](../../../../plugins/github/plugin.json) 中声明的摘要 Worker。[隔离试跑](../../../../scripts/official-plugins/trial.sh)使用临时密钥签署审批，`--static` 对同一归档暂不签发 Worker 审批。正式版从签名目录旁读取 `approvals.json`。审批到期或撤销会停止运行中的 Worker。后续收到匹配的审批时，无需重启插件即可恢复交互。
 
 ## 后果
 
