@@ -25,7 +25,9 @@ import {
   type LocalAgentConfiguration,
   type LocalAgentModelSelection
 } from '@shared/ai/localAgent'
+import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { CodeCli } from '@shared/types/codeCli'
 
 import {
   inspectTurnBranchTx,
@@ -83,12 +85,21 @@ export function resolveLocalLaunch(
   const provider = agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
   const db = application.get('DbService').getDb()
+  const agent = agentService.getAgent(agentId)
+  const resolvedCredentials = resolveLocalAgentCredentials(provider)
+  const effectiveEnv = mergeEnvironment(resolvedCredentials.env, agent?.configuration?.env_vars)
   const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
-  const model = sessionModel ?? getLocalAgentModelSelection(binding)
+  const rawModel = sessionModel ?? getLocalAgentModelSelection(binding)
+  const model =
+    rawModel.kind === 'cherry' &&
+    resolvedCredentials.presetId === CodeCli.DEEPSEEK_HARNESS &&
+    !supportsManagedDeepSeekHarnessGateway({ ...resolvedCredentials, env: effectiveEnv })
+      ? ({ kind: 'native-default' } as const)
+      : rawModel
   const identity = {
     providerId,
     model,
-    sessionModelOverride: Boolean(sessionModel),
+    sessionModelOverride: Boolean(sessionModel) && model === rawModel,
     env: provider.env,
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
@@ -117,15 +128,13 @@ export function resolveLocalLaunch(
             supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
           })
         }
-  const agent = agentService.getAgent(agentId)
-  const resolvedCredentials = resolveLocalAgentCredentials(provider)
   return {
     target,
     hasVisibleHistory: transition?.hasVisibleHistory ?? false,
     latestContext: transition?.latestContext,
     config: {
       ...resolvedCredentials,
-      env: mergeEnvironment(resolvedCredentials.env, agent?.configuration?.env_vars),
+      env: effectiveEnv,
       ...localAgentModelConfig(model),
       enabled: binding.enabled,
       browserControl: binding.browserControl,

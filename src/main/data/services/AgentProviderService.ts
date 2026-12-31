@@ -8,6 +8,7 @@ import { agentTable as agents } from '@data/db/schemas/agent'
 import { agentProviderBindingTable as bindings, agentProviderTable as providers } from '@data/db/schemas/agentProvider'
 import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import type { DbType } from '@data/db/types'
+import { mergeEnvironment } from '@main/utils/env'
 import {
   getLocalAgentModelSelection,
   type LocalAgentAccount,
@@ -17,9 +18,11 @@ import {
   localAgentModelConfig,
   StoredLocalAgentConfigurationSchema
 } from '@shared/ai/localAgent'
+import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
 import { DataApiErrorFactory, toDataApiError } from '@shared/data/api/errors'
 import type { UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { getLocalAgentPreset } from '@shared/data/presets/localAgents'
+import { CodeCli } from '@shared/types/codeCli'
 import { isSensitiveKey } from '@shared/utils/redaction'
 
 export type LocalAgentBindingPatch = NonNullable<UpdateAgentDto['localRuntime']> & {
@@ -48,6 +51,16 @@ function isCustomLocalConfiguration(configuration: unknown): boolean {
     !Array.isArray(configuration) &&
     (configuration as { local_profile?: unknown }).local_profile === true
   )
+}
+
+function extractProfileEnvVars(configuration: unknown): Record<string, string> | undefined {
+  if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration)) return undefined
+  const envVars = (configuration as { env_vars?: unknown }).env_vars
+  if (!envVars || typeof envVars !== 'object' || Array.isArray(envVars)) return undefined
+  const entries = Object.entries(envVars as Record<string, unknown>).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string'
+  )
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
 function providerConfiguration(provider: ProviderRow) {
@@ -380,6 +393,39 @@ class AgentProviderService {
       .run()
   }
 
+  /**
+   * Reconcile DeepSeek Harness agents against their effective launch environment
+   * (shared provider + profile `configuration.env_vars`), clearing any persisted Cherry
+   * gateway binding that no longer runs on the managed default ACP profile.
+   */
+  reconcileDeepSeekHarnessGatewayTx(
+    tx: Pick<DbType, 'select' | 'update'>,
+    agentIds: readonly string[]
+  ): { ineligibleAgentIds: string[]; clearedBindingAgentIds: string[] } {
+    const uniqueIds = [...new Set(agentIds)]
+    if (uniqueIds.length === 0) return { ineligibleAgentIds: [], clearedBindingAgentIds: [] }
+    const rows = this.bindingRows(tx, uniqueIds)
+    const ineligibleAgentIds: string[] = []
+    const clearedBindingAgentIds: string[] = []
+    for (const row of rows) {
+      if (row.provider.presetId !== CodeCli.DEEPSEEK_HARNESS) continue
+      const providerConfig = providerConfiguration(row.provider)
+      const effectiveEnv = mergeEnvironment(providerConfig.env, extractProfileEnvVars(row.configuration))
+      if (supportsManagedDeepSeekHarnessGateway({ ...providerConfig, env: effectiveEnv })) continue
+      ineligibleAgentIds.push(row.binding.agentId)
+      if (LocalAgentModelSelectionSchema.parse(row.binding.model).kind === 'cherry') {
+        clearedBindingAgentIds.push(row.binding.agentId)
+      }
+    }
+    if (clearedBindingAgentIds.length > 0) {
+      tx.update(bindings)
+        .set({ model: { kind: 'native-default' } })
+        .where(inArray(bindings.agentId, clearedBindingAgentIds))
+        .run()
+    }
+    return { ineligibleAgentIds, clearedBindingAgentIds }
+  }
+
   /** Deletes connections no Agent binds and no session context resumes, with their protected environment. */
   pruneUnreferencedTx(tx: Pick<DbType, 'select' | 'delete'>): void {
     tx.delete(providers)
@@ -453,6 +499,7 @@ class AgentProviderService {
       return {
         binding: row.binding,
         provider: row.provider,
+        configuration: row.configuration,
         effectiveEnabled
       }
     })

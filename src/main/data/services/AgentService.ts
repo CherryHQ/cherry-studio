@@ -36,7 +36,8 @@ import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
-import { type LocalAgentLaunchSettings, type LocalAgentRuntime, usesPresetAcpLaunch } from '@shared/ai/localAgent'
+import { type LocalAgentLaunchSettings, type LocalAgentRuntime } from '@shared/ai/localAgent'
+import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
 import { resolveReasoningEffortForModel } from '@shared/ai/reasoning'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
@@ -58,7 +59,6 @@ import type { AgentType } from '@shared/data/types/agent'
 import { supportsHistoryImport } from '@shared/data/types/conversationImport'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { CodeCli } from '@shared/types/codeCli'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('AgentService')
@@ -482,6 +482,9 @@ export class AgentService {
             agentProviderService.setBindingWithCascadeTx(tx, id, req.localRuntime, undefined, { isCustomLocal })
           // Recreating a purged preset can reconnect profiles that still reference its provider.
           const cascadedAgentIds = binding?.cascadedAgentIds ?? []
+          if (req.localRuntime) {
+            agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [id, ...cascadedAgentIds])
+          }
           const taskScheduleIds = this.syncLocalSchedulesTx(tx, cascadedAgentIds)
           // Insert junction rows for MCP associations
           if (mcps.length > 0) {
@@ -1038,10 +1041,7 @@ export class AgentService {
               if (previous) {
                 const targetAgentIds = [id, ...cascadedAgentIds]
                 const lostDshGateway =
-                  previous.presetId === CodeCli.DEEPSEEK_HARNESS &&
-                  !previous.env.DSH_HOME &&
-                  usesPresetAcpLaunch(previous) &&
-                  (Boolean(next.env.DSH_HOME) || !usesPresetAcpLaunch(next))
+                  supportsManagedDeepSeekHarnessGateway(previous) && !supportsManagedDeepSeekHarnessGateway(next)
                 if (
                   previous.presetId !== next.presetId ||
                   previous.executableOverride !== next.executableOverride ||
@@ -1140,6 +1140,18 @@ export class AgentService {
             this.assertKnowledgeBasesExistTx(tx, newKnowledgeBaseIds)
           }
           this.updateAgentTx(tx, id, updateData)
+          if (current.type === 'local' && (updatesLocalBinding || configurationPatch !== undefined)) {
+            const { ineligibleAgentIds } = agentProviderService.reconcileDeepSeekHarnessGatewayTx(tx, [
+              id,
+              ...cascadedLocalAgentIds
+            ])
+            for (const targetId of ineligibleAgentIds) {
+              const cleared = agentSessionService.clearLocalModelsForAgentTx(tx, targetId, 'cherry')
+              if (cleared.length > 0) {
+                clearedLocalModelSessionIds = [...new Set([...clearedLocalModelSessionIds, ...cleared])]
+              }
+            }
+          }
           const clearedDefaultModelContextSessionIds = modelChanged
             ? agentSessionService.clearContextUsageForAgentDefaultFollowersTx(tx, id)
             : []
