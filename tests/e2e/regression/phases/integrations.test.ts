@@ -23,6 +23,7 @@ import { mcpEventPauseReasonLocalization } from '../scenarios/mcpEventPauseReaso
 import { mcpEventResumeExpired } from '../scenarios/mcpEventResumeExpired'
 import { mcpImportAtomicBatch } from '../scenarios/mcpImportAtomicBatch'
 import { mcpImportDialogLongErrors } from '../scenarios/mcpImportDialogLongErrors'
+import { mcpImportInFileDuplicate } from '../scenarios/mcpImportInFileDuplicate'
 import { mcpImportTrustWorkingDirectory } from '../scenarios/mcpImportTrustWorkingDirectory'
 import { pluginDescriptionOverflow } from '../scenarios/pluginDescriptionOverflow'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
@@ -368,4 +369,8 @@ test(...caseDefinition('MP-215'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-216'), async ({ app, mainWindow: page }, testInfo) => {
   await pluginDescriptionOverflow(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-230'), async ({ app, mainWindow: page }, testInfo) => {
+  await mcpImportInFileDuplicate(app, page, testInfo)
 })

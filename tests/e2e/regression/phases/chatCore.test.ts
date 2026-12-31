@@ -28,6 +28,7 @@ import { deleteMessageBranch } from '../scenarios/deleteMessageBranch'
 import { documentAttachments } from '../scenarios/documentAttachments'
 import { dragDropPasteAttachments } from '../scenarios/dragDropPasteAttachments'
 import { encodedRouteLinks } from '../scenarios/encodedRouteLinks'
+import { errorCodeMarkerAttribution } from '../scenarios/errorCodeMarkerAttribution'
 import { htmlArtifactDefaultView } from '../scenarios/htmlArtifactDefaultView'
 import { htmlArtifactPreview } from '../scenarios/htmlArtifactPreview'
 import { imageAttachments } from '../scenarios/imageAttachments'
@@ -39,6 +40,7 @@ import { messageBranches } from '../scenarios/messageBranches'
 import { messageOperations } from '../scenarios/messageOperations'
 import { messageTokenDetails } from '../scenarios/messageTokenDetails'
 import { polishPrompt } from '../scenarios/polishPrompt'
+import { previousAttemptModerationError } from '../scenarios/previousAttemptModerationError'
 import { providerRequestHeaderError } from '../scenarios/providerRequestHeaderError'
 import { quotaErrorWithoutHttp400Advice } from '../scenarios/quotaErrorWithoutHttp400Advice'
 import { savedErrorStatusCode } from '../scenarios/savedErrorStatusCode'
@@ -961,4 +963,14 @@ test(...caseDefinition('MP-225'), async ({ app, mainWindow }, testInfo) => {
 test(...caseDefinition('MP-226'), async ({ app, mainWindow }, testInfo) => {
   test.setTimeout(6 * 60_000)
   await dashscopeModerationError(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-228'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await errorCodeMarkerAttribution(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-231'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(6 * 60_000)
+  await previousAttemptModerationError(app, mainWindow, testInfo)
 })
