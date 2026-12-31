@@ -8,6 +8,8 @@ import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
+import { type RightPanelCapability, RightPanelProvider } from '@renderer/components/chat/panes/Shell'
 import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import i18n from '@renderer/i18n/resolver'
@@ -413,5 +415,38 @@ describe('AgentChat top-bar controls', () => {
     expect(screen.getByTestId('plugin-pane')).toHaveAttribute('data-environment', 'env-1')
     expect(topBar.queryByText('My workspace (pr/42)')).not.toBeInTheDocument()
     expect(within(screen.getByRole('main')).getByRole('button', { name: 'My workspace' })).toBeEnabled()
+  })
+
+  it('does not render the profile button in the composer header for an empty conversation', () => {
+    const profileCapability: RightPanelCapability<object> = {
+      component: () => <div>profile content</div>,
+      widthPreset: 'profile',
+      resolve: () => ({
+        id: PROFILE_PANE_ID,
+        instanceKey: 'profile',
+        title: 'Profile',
+        readiness: 'ready',
+        headerMode: 'content',
+        canMaximize: false
+      })
+    }
+
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <RightPanelProvider capabilities={[profileCapability]} scope={{}}>
+          <AgentChat
+            conversationBootstrap={bootstrap}
+            onSessionWorkspaceChange={vi.fn()}
+            showResourceListControls={false}
+          />
+        </RightPanelProvider>
+      </SWRConfig>
+    )
+
+    expect(
+      within(screen.getByRole('main')).queryByRole('button', {
+        name: i18n.t('chat.profile_pane.open', { name: 'My agent' })
+      })
+    ).not.toBeInTheDocument()
   })
 })
