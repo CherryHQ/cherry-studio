@@ -36,10 +36,12 @@ export function useAgentSessionSidebarBadgeContributions(
  */
 export const AgentSessionSidebarBadgeSlots = memo(function AgentSessionSidebarBadgeSlots({
   entries,
-  scope
+  scope,
+  onSelectSession
 }: {
   readonly entries: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
   readonly scope: AgentSessionScope
+  readonly onSelectSession?: () => void
 }) {
   if (entries.length === 0) return null
 
@@ -52,7 +54,7 @@ export const AgentSessionSidebarBadgeSlots = memo(function AgentSessionSidebarBa
             key={`${entry.pluginId}:${entry.contribution.id}`}
             fallbackComponent={SidebarBadgeErrorFallback}>
             <PluginScopeProvider pluginId={entry.pluginId}>
-              <Component scope={scope} />
+              <Component scope={scope} onSelectSession={onSelectSession} />
             </PluginScopeProvider>
           </ErrorBoundary>
         )

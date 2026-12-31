@@ -63,6 +63,8 @@ export interface SurfaceAction {
   readonly ref: string
   readonly route: string
   readonly target: Readonly<Record<string, string | number>>
+  /** Optional host tab presentation projected for this destination. */
+  readonly tab?: SurfacePageTab
 }
 
 export interface SurfaceHostAction {
@@ -101,12 +103,26 @@ type DisplayValue =
   | readonly DisplayValue[]
   | { readonly [key: string]: DisplayValue }
 
+export interface SurfaceIcon {
+  readonly symbol: string
+  readonly tone: 'muted' | 'success' | 'warning' | 'error' | 'done'
+}
+
+export interface SurfacePageTab {
+  readonly label: string
+  readonly icon?: SurfaceIcon
+}
+
 export interface SurfaceSnapshot<Action extends SurfaceBinding = SurfaceBinding> {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, DisplayValue>>>>
   readonly badge?: {
     readonly label: string
+    /** Optional leading status icon on hosts with interactive badges. */
+    readonly icon?: SurfaceIcon
     readonly content?: GenUiInput
+    /** A page action for the whole badge; may share a page actionRef with another slot. */
+    readonly actionRef?: string
     readonly tone: 'success' | 'warning' | 'error' | 'neutral'
   }
   readonly header?: GenUiInput
@@ -185,6 +201,8 @@ export type SurfaceSlot = 'badge' | 'summary' | 'header'
 
 export interface SurfaceSlotReader extends SurfaceReader {
   readonly demand: readonly SurfaceSlot[]
+  /** Older hosts reject unknown badge fields. Only supply an action when supported. */
+  readonly supportsBadgeAction?: boolean
 }
 
 export interface SurfaceProvider<PageModel = unknown, Action extends SurfaceBinding = SurfaceBinding> {
