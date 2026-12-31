@@ -437,6 +437,9 @@ describe('createGhCliGitHubAdapter', () => {
                       title: 'Add GitHub plugin',
                       state: 'OPEN',
                       isDraft: false,
+                      mergeable: 'CONFLICTING',
+                      mergeStateStatus: 'DIRTY',
+                      isInMergeQueue: false,
                       url: 'https://github.com/CherryHQ/cherry-studio/pull/42',
                       headRefName: 'feat/test-pr',
                       baseRefName: 'main',
@@ -496,6 +499,9 @@ describe('createGhCliGitHubAdapter', () => {
     })
     expect(status.pr).toMatchObject({
       number: 42,
+      mergeable: 'CONFLICTING',
+      mergeStateStatus: 'DIRTY',
+      isInMergeQueue: false,
       checksTotal: 2,
       checksPassed: 1,
       checksFailed: 1,
@@ -503,6 +509,9 @@ describe('createGhCliGitHubAdapter', () => {
     })
     const gqlCall = calls.find((args) => args[0] === 'api')
     expect(getArgValue(gqlCall!, '--hostname')).toBe('github.com')
+    for (const field of ['mergeable', 'mergeStateStatus', 'isInMergeQueue']) {
+      expect(gqlCall!.find((arg) => arg.startsWith('query='))).toContain(field)
+    }
   })
 
   async function publishedBranch(base = 'main') {
@@ -2451,6 +2460,7 @@ describe('createGhCliGitHubAdapter', () => {
       title: 'Fix sidebar navigation slot',
       url: 'https://github.com/CherryHQ/cherry-studio/pull/200',
       state: 'OPEN',
+      isInMergeQueue: true,
       isDraft: false,
       createdAt: '2026-12-01T00:00:00Z',
       updatedAt: '2026-12-03T10:00:00Z',
@@ -2507,6 +2517,7 @@ describe('createGhCliGitHubAdapter', () => {
     expect(inbox.items[0]).toMatchObject({
       nameWithOwner: 'CherryHQ/cherry-studio',
       number: 200,
+      isInMergeQueue: true,
       checksState: 'SUCCESS',
       checksTotal: 2,
       checksPassed: 2
@@ -3318,6 +3329,7 @@ describe('review workflow mutations', () => {
         rebaseMergeAllowed: true,
         pullRequest: {
           id: 'PR_kwDOnode',
+          isInMergeQueue: true,
           number: 300,
           title: 'Review flow',
           body: '- [ ] task',
@@ -3442,6 +3454,7 @@ describe('review workflow mutations', () => {
 
     expect(detail).toMatchObject({
       id: 'PR_kwDOnode',
+      isInMergeQueue: true,
       viewerLogin: '1lck',
       viewerCanWrite: true,
       viewerIsAdmin: false,

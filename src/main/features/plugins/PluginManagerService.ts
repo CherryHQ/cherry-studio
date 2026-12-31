@@ -55,6 +55,7 @@ import type { MarketplaceInstallResult, MarketplaceSkillDetail } from '@shared/t
 
 import {
   computeDirectoryDigest,
+  deriveDeterministicPluginId,
   inspectPackageDigest,
   isPathWithinAnyRoot,
   type PackageDigest
@@ -976,20 +977,30 @@ export class PluginManagerService extends BaseService {
       parsed.manifestSource === 'SKILL.md' &&
       parsed.skills.length === 1 &&
       parsed.mcpServers.length === 0 &&
-      (parsed.rejectedMcpServerKeys?.length ?? 0) === 0 &&
-      !pluginInstallationService.getById(parsed.id)
+      (parsed.rejectedMcpServerKeys?.length ?? 0) === 0
     ) {
       const canonicalSourcePath = fetched.sourceUrl ? await resolveCanonicalLocalSourcePath(fetched.sourceUrl) : null
       const matchedPluginId = await this.findMatchingLocalStandaloneSkillPluginId({
         canonicalSourcePath,
-        skillName: parsed.skills[0].name,
+        declaredName: parsed.skills[0].declaredName,
         developerName: parsed.display.developerName
       })
-      if (matchedPluginId) {
-        pluginIdOverride = matchedPluginId
+      // A display-name slug can collide even when the two skills have different identities.
+      pluginIdOverride = matchedPluginId ?? undefined
+      if (
+        !pluginIdOverride &&
+        canonicalSourcePath &&
+        pluginInstallationService.getById(parsed.id)?.source === 'local'
+      ) {
+        pluginIdOverride = deriveDeterministicPluginId('skill-local', canonicalSourcePath, parsed.skills[0].name)
+        if (pluginInstallationService.getById(pluginIdOverride)) {
+          throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginIdOverride}" is already installed`)
+        }
+      }
+      if (pluginIdOverride && pluginIdOverride !== parsed.id) {
         parsed = await parsePluginPackage(fetched.packageRoot, {
           fallbackName: fetched.fallbackName,
-          pluginIdOverride: matchedPluginId
+          pluginIdOverride
         })
       }
     }
@@ -1130,11 +1141,11 @@ export class PluginManagerService extends BaseService {
    */
   async findMatchingLocalStandaloneSkillPluginId(input: {
     readonly canonicalSourcePath?: string | null
-    readonly skillName: string
+    readonly declaredName?: string
     readonly developerName?: string | null
   }): Promise<string | null> {
     const targetPathKey = input.canonicalSourcePath ? normalizeLocalPathKey(input.canonicalSourcePath) : null
-    const targetSkillName = normalizeSkillIdentityName(input.skillName)
+    const targetSkillName = normalizeSkillIdentityName(input.declaredName)
     const incomingDev = normalizeIdentityText(input.developerName)
     const localRows = pluginInstallationService
       .listAll()
@@ -1149,7 +1160,11 @@ export class PluginManagerService extends BaseService {
       candidates.push({ row, skill: skills[0] })
     }
 
-    const matchesStandaloneWrapper = async (row: InstalledPlugin, projectedSkill: InstalledSkill): Promise<boolean> => {
+    const matchesStandaloneWrapper = async (
+      row: InstalledPlugin,
+      projectedSkill: InstalledSkill,
+      requiredName?: string
+    ): Promise<boolean> => {
       const skillComponents = pluginComponentService.listByPluginAndKind(row.id, 'skill')
       if (skillComponents.length > 1 || skillComponents.some((component) => component.targetId !== projectedSkill.id)) {
         return false
@@ -1161,14 +1176,16 @@ export class PluginManagerService extends BaseService {
       const dataDir = application.getPath('feature.plugins.data', row.id)
       try {
         const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir, true)
+        if (parsed.manifestSource !== 'SKILL.md' || parsed.skills.length !== 1) return false
+        // A skills-only import keeps companion MCP files on disk without installing their servers.
+        // Only the same source may refresh that projection. Name-only matches must remain standalone.
         if (
-          parsed.manifestSource !== 'SKILL.md' ||
-          parsed.skills.length !== 1 ||
-          parsed.mcpServers.length > 0 ||
-          (parsed.rejectedMcpServerKeys?.length ?? 0) > 0
+          (requiredName || skillComponents.length !== 1) &&
+          (parsed.mcpServers.length > 0 || (parsed.rejectedMcpServerKeys?.length ?? 0) > 0)
         ) {
           return false
         }
+        if (requiredName && normalizeSkillIdentityName(parsed.skills[0].declaredName) !== requiredName) return false
         const existingDev = normalizeIdentityText(parsed.display.developerName)
         if (existingDev && incomingDev && existingDev !== incomingDev) return false
         return true
@@ -1188,7 +1205,7 @@ export class PluginManagerService extends BaseService {
     if (targetSkillName) {
       for (const { row, skill } of candidates) {
         if (normalizeSkillIdentityName(skill.name) !== targetSkillName) continue
-        if (await matchesStandaloneWrapper(row, skill)) return row.id
+        if (await matchesStandaloneWrapper(row, skill, targetSkillName)) return row.id
       }
     }
 
@@ -2111,7 +2128,7 @@ export class PluginManagerService extends BaseService {
                   version: pending.version,
                   timing: (await this.official?.needsCatalogRefresh().catch(() => true))
                     ? 'expired'
-                    : (this.activation?.timing(row, pending.version, pending.candidate) ?? 'restart')
+                    : (this.activation?.timing(row) ?? 'restart')
                 }
               : undefined
         }

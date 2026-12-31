@@ -401,6 +401,7 @@
   "pr.state.closed": "Kapatıldı",
   "pr.state.draft": "TASLAK",
   "pr.state.merged": "Birleştirildi",
+  "pr.state.queued": "Sırada",
   "pr.tabs.artifacts": "Yapıtlar",
   "pr.tabs.checks": "Kontroller",
   "pr.tabs.overview": "Genel bakış",

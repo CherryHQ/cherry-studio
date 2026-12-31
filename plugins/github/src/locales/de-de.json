@@ -401,6 +401,7 @@
   "pr.state.closed": "Geschlossen",
   "pr.state.draft": "ENTWURF",
   "pr.state.merged": "Gemergt",
+  "pr.state.queued": "In Warteschlange",
   "pr.tabs.artifacts": "Artefakte",
   "pr.tabs.checks": "Checks",
   "pr.tabs.overview": "Übersicht",
