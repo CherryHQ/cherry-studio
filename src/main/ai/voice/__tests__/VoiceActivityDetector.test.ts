@@ -158,20 +158,28 @@ describe('voice activity detector', () => {
     expect(lenient.events).toHaveLength(1)
   })
 
-  it('starts and ends speech around the threshold, however low that is', async () => {
-    const process = vi.spyOn(SileroVad.prototype, 'process').mockReturnValue(0.006)
+  it.each([
+    ['0.15 below the start threshold by default', { threshold: 0.5 }, 0.36, 0.34],
+    ['never below 0.01 by default', { threshold: 0.1 }, 0.011, 0.009],
+    ['at a start threshold below 0.01', { threshold: 0.005 }, 0.006, 0.004],
+    ['at its own threshold', { threshold: 0.2, endThreshold: 0.1 }, 0.11, 0.09],
+    ['at the start threshold', { threshold: 0.2, endThreshold: 0.2 }, 0.21, 0.19]
+  ])('ends speech %s', async (_rule, options, open, closed) => {
+    const probability = vi.spyOn(SileroVad.prototype, 'process').mockReturnValue(0.9)
     try {
-      const { detector, events } = await detect({ threshold: 0.005 })
-      const frame = push(detector, silence(1000))
+      const { detector, events } = await detect(options)
+      let frame = push(detector, silence(1000))
+      probability.mockReturnValue(open)
+      frame = push(detector, silence(1000), frame)
       expect(detector.reading).toMatchObject({ speaking: true, silenceMs: 0 })
-      process.mockReturnValue(0)
+      probability.mockReturnValue(closed)
       push(detector, silence(1000), frame)
       expectEvents(events, [
         ['speech-started', 0],
-        ['speech-ended', 1000]
+        ['speech-ended', 2000]
       ])
     } finally {
-      process.mockRestore()
+      probability.mockRestore()
     }
   })
 
@@ -297,6 +305,9 @@ describe('voice activity detector', () => {
   it('rejects invalid startFrame and invalid options without corrupting state', async () => {
     for (const threshold of [0, -0.1, 1.1, Number.NaN]) {
       await expect(createVoiceActivityDetector({ threshold })).rejects.toThrow(RangeError)
+    }
+    for (const endThreshold of [0, -0.1, 0.51, Number.NaN]) {
+      await expect(createVoiceActivityDetector({ threshold: 0.5, endThreshold })).rejects.toThrow(RangeError)
     }
     for (const minSpeechMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
       await expect(createVoiceActivityDetector({ minSpeechMs })).rejects.toThrow(RangeError)

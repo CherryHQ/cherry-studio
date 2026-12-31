@@ -43,10 +43,10 @@ Status: implemented
 
 - 输入同一帧序列时，无论分块大小如何，输出事件与 `reading` 完全一致。
 - `atMs` 始终按 `startFrame / 16` 时钟报告语音开始或结束时刻，而不是更晚的确认时刻。
-- 即使调用方配置的 `threshold` 低于 `0.01`，滞回释放阈值仍满足 `releaseThreshold <= threshold`。
+- 只要概率不低于 `endThreshold`，正在进行的语音段就会延续。默认值比 `threshold` 低 `0.15`，不低于 `0.01`，但绝不高于 `threshold`。
 - 检测器不保存音频。调用方如需 `speech-started` 之前的声音，应自行缓冲所需的回看时长、按 32 毫秒向上取整的 `minSpeechMs` 以及一个分块，并从 `atMs - lookBackMs` 处开始读取。
 - 非有限采样值或无效 `startFrame`（负数、非整数、非安全整数或 `NaN`）会抛出 `VoiceRuntimeError('invalid_audio')`，且不破坏模型或窗口内部状态。
-- 无效配置（`threshold` 不在 `(0, 1]` 内，或 `minSpeechMs` / `minSilenceMs` 为负数或非有限值）会在创建时抛出 `RangeError`。
+- 无效配置（`threshold` 不在 `(0, 1]` 内，`endThreshold` 不在 `(0, threshold]` 内，或 `minSpeechMs` / `minSilenceMs` 为负数或非有限值）会在创建时抛出 `RangeError`。
 - `pause()` 在正在说话时于最后有声帧发出 `speech-ended`，重置 RNN 与窗口缓冲，将 `reading` 重置为空闲状态，并在 `resume()` 前忽略所有音频。
 - 在 `onEvent` 回调中同步调用 `pause()`（包括由帧号跳跃中断触发的回调）会停止处理当前分块的剩余采样。
 - `startFrame` 出现任何不连续跳跃时都会结束当前语音段、重置状态，并按新帧时钟干净重新开始。
@@ -69,7 +69,7 @@ Status: implemented
 
 - **纯 TypeScript 推理在主进程上的 CPU 开销可忽略**（16 kHz 单声道）。若并发会话分析表明主进程事件循环出现争用，再迁移到 worker 或 utility 进程。
 - **桌面安装包增加 1.24 MB safetensors 权重是可接受的。** 若安装包体积预算收紧，再重新评估。
-- **固定的 `0.15` 滞回差值同时适用于听写与同声传译。** 对听写而言，在头戴麦克风和会议室录音上的回放没有找到更好的释放阈值。若同声传译需要自定义释放阈值，再开放配置项。
+- **没有一个结束阈值适合所有调用方。** 开始阈值为 `0.2` 时，默认结束阈值是 `0.05`，概率每次回升到它以上，停顿都会重新计时。在带自动增益的会议录音上，使用会议室麦克风时，1 秒以上的停顿有 23% 没有结束；结束阈值设为 `0.2` 后降到 9%，每 100 句被切掉开头的句子从 0.3 句增加到 0.8 句。因此由调用方选择，默认值沿用上游做法。如果多数调用方都改用其他值，则重新评估默认值。
 - **Silero v6.3 权重拓扑保持不变。** 更新权重时需同步更新 SHA-256 说明，并从匹配的官方 ONNX 文件重新生成单元测试黄金概率值。
 
 ## Alternatives considered
@@ -101,6 +101,6 @@ Status: implemented
 
 ## Verification
 
-- AC1 — `pnpm test:main src/main/ai/voice/__tests__/VoiceActivityDetector.test.ts src/main/core/paths/__tests__/pathRegistry.test.ts`：18 个 VAD 测试与 90 个路径注册表测试全部通过，覆盖 ONNX 黄金值对齐、开始/结束时间戳、滞回与阈值、分块大小无关性、暂停/恢复（含普通与帧号跳跃回调中的重入暂停）、无效音频/帧号/参数拒绝、无回调读数模式、强制切分时钟对齐、截断/越界 safetensors 拒绝、内存稳定性以及 `NO_ENSURE` 路径注册。
+- AC1 — `pnpm test:main src/main/ai/voice/__tests__/VoiceActivityDetector.test.ts src/main/core/paths/__tests__/pathRegistry.test.ts`：22 个 VAD 测试与 90 个路径注册表测试全部通过，覆盖 ONNX 黄金值对齐、开始/结束时间戳、开始与结束阈值、分块大小无关性、暂停/恢复（含普通与帧号跳跃回调中的重入暂停）、无效音频/帧号/参数拒绝、无回调读数模式、强制切分时钟对齐、截断/越界 safetensors 拒绝、内存稳定性以及 `NO_ENSURE` 路径注册。
 - AC2 — 对 5 个改动 TypeScript 文件执行 `pnpm typecheck:node` 和 `pnpm exec oxlint`：0 错误、0 警告。
-- AC3 — 故障证据与 6 小时持续运行基准测试：刻意注入的 22 个故障全部在 `VoiceActivityDetector.test.ts` 的预期断言处失败；在 `--expose-gc` 下使用 `SileroVad` 处理 21,565 秒（5.99 小时，2,160 个分块）合成 16 kHz 音频，基线内存为 14.99 MB，第 1–6 小时保持在 14.75–14.78 MB（差值 -0.21 MB，2,160/2,160 分块结果完全一致），CPU 占用为单核 1.54%（333.11 秒 CPU）。
+- AC3 — 故障证据与 6 小时持续运行基准测试：刻意注入的 28 个故障（其中 7 个针对结束阈值）全部在 `VoiceActivityDetector.test.ts` 的预期断言处失败；在 `--expose-gc` 下使用 `SileroVad` 处理 21,565 秒（5.99 小时，2,160 个分块）合成 16 kHz 音频，基线内存为 14.99 MB，第 1–6 小时保持在 14.75–14.78 MB（差值 -0.21 MB，2,160/2,160 分块结果完全一致），CPU 占用为单核 1.54%（333.11 秒 CPU）。

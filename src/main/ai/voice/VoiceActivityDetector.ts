@@ -9,7 +9,7 @@ import { VoiceRuntimeError } from './VoiceRuntimeError'
 const FRAMES_PER_MS = 16
 const SILENT_LEVEL_DB = -100
 /** Upstream keeps speech open until the probability falls this far below the threshold. */
-const RELEASE_MARGIN = 0.15
+const END_MARGIN = 0.15
 
 export interface VoiceActivityEvent {
   readonly type: 'speech-started' | 'speech-ended'
@@ -30,6 +30,11 @@ export interface VoiceActivityReading {
 export interface VoiceActivityDetectorOptions {
   /** Speech probability that counts as voice. Lower it for quiet or distant speakers. */
   readonly threshold?: number
+  /**
+   * Speech probability below which open speech counts as silence. Raise it when pauses do not close.
+   * Above 0 and at most `threshold`; by default 0.15 below `threshold`, but at least 0.01.
+   */
+  readonly endThreshold?: number
   /** Shorter sounds do not start speech. */
   readonly minSpeechMs?: number
   /** Shorter pauses do not end speech. */
@@ -68,7 +73,7 @@ class SileroActivityDetector implements VoiceActivityDetector {
   reading = IDLE
 
   private readonly threshold: number
-  private readonly releaseThreshold: number
+  private readonly endThreshold: number
   private readonly minSpeechFrames: number
   private readonly minSilenceFrames: number
   private readonly onEvent?: (event: VoiceActivityEvent) => void
@@ -84,10 +89,19 @@ class SileroActivityDetector implements VoiceActivityDetector {
 
   constructor(
     private readonly model: SileroVad,
-    { threshold = 0.5, minSpeechMs = 200, minSilenceMs = 500, onEvent }: VoiceActivityDetectorOptions
+    {
+      threshold = 0.5,
+      endThreshold = Math.max(threshold - END_MARGIN, Math.min(threshold, 0.01)),
+      minSpeechMs = 200,
+      minSilenceMs = 500,
+      onEvent
+    }: VoiceActivityDetectorOptions
   ) {
     if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
       throw new RangeError('threshold must be in (0, 1]')
+    }
+    if (!Number.isFinite(endThreshold) || endThreshold <= 0 || endThreshold > threshold) {
+      throw new RangeError('endThreshold must be in (0, threshold]')
     }
     if (!Number.isFinite(minSpeechMs) || minSpeechMs < 0) {
       throw new RangeError('minSpeechMs must be >= 0')
@@ -96,7 +110,7 @@ class SileroActivityDetector implements VoiceActivityDetector {
       throw new RangeError('minSilenceMs must be >= 0')
     }
     this.threshold = threshold
-    this.releaseThreshold = Math.max(threshold - RELEASE_MARGIN, Math.min(threshold, 0.01))
+    this.endThreshold = endThreshold
     this.minSpeechFrames = minSpeechMs * FRAMES_PER_MS
     this.minSilenceFrames = minSilenceMs * FRAMES_PER_MS
     this.onEvent = onEvent
@@ -149,7 +163,7 @@ class SileroActivityDetector implements VoiceActivityDetector {
 
   private analyse(endFrame: number): void {
     const probability = this.model.process(this.window)
-    const voiced = probability >= (this.voiced ? this.releaseThreshold : this.threshold)
+    const voiced = probability >= (this.voiced ? this.endThreshold : this.threshold)
     if (voiced) {
       if (!this.voiced) this.voiceStart = endFrame - SILERO_WINDOW_FRAMES
       this.voiceEnd = endFrame

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-voice-activity-detector.md
-2026-12-31-voice-activity-detector.md: 9fe7770bb0c2800108a9f5caf23acd21c69ef77b
-2026-12-31-voice-activity-detector.zh.md: 039b093c8533028bb4a08893d524019a23ac1c57
+2026-12-31-voice-activity-detector.md: 76df88e80767b60d7508aa9b73bc505d1850e1e9
+2026-12-31-voice-activity-detector.zh.md: 932025a3b6df51cd319985d166e894d5f38fcd30
