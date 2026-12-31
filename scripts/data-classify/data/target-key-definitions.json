@@ -2035,6 +2035,13 @@
       },
       "status": "classified",
       "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
+    },
+    {
+      "targetKey": "feature.screenshot.translate.model_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Last selected screenshot translation model UniqueModelId"
     }
   ]
 }

@@ -593,6 +593,8 @@ export interface PreferenceSchemas {
     'feature.screenshot.auto_ocr': boolean
     // target-key-definitions/complex/complex
     'feature.screenshot.enabled': boolean
+    // target-key-definitions/complex/complex
+    'feature.screenshot.translate.model_id': string | null
     // redux/selectionStore/actionItems
     'feature.selection.action_items': PreferenceTypes.SelectionActionItem[]
     // redux/selectionStore/actionWindowOpacity
@@ -1120,6 +1122,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.remote_access.relay_origin': '',
     'feature.screenshot.auto_ocr': true,
     'feature.screenshot.enabled': false,
+    'feature.screenshot.translate.model_id': null,
     'feature.selection.action_items': [{ enabled: true, icon: 'languages', id: 'translate', isBuiltIn: true, name: 'selection.action.builtin.translate' }, { enabled: true, icon: 'file-question', id: 'explain', isBuiltIn: true, name: 'selection.action.builtin.explain' }, { enabled: true, icon: 'scan-text', id: 'summary', isBuiltIn: true, name: 'selection.action.builtin.summary' }, { enabled: true, icon: 'search', id: 'search', isBuiltIn: true, name: 'selection.action.builtin.search', searchEngine: 'Google|https://www.google.com/search?q={{queryString}}' }, { enabled: true, icon: 'clipboard-copy', id: 'copy', isBuiltIn: true, name: 'selection.action.builtin.copy' }, { enabled: true, icon: 'bot', id: 'ask-agent', isBuiltIn: true, name: 'selection.action.builtin.ask_agent' }, { enabled: false, icon: 'wand-sparkles', id: 'refine', isBuiltIn: true, name: 'selection.action.builtin.refine' }, { enabled: false, icon: 'quote', id: 'quote', isBuiltIn: true, name: 'selection.action.builtin.quote' }],
     'feature.selection.action_window_opacity': 100,
     'feature.selection.auto_close': false,
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0
