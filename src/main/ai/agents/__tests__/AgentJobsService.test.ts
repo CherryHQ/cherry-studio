@@ -26,6 +26,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from '@data/services/agentTaskDefaults'
 import { agentTaskService, taskPauseReason, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -439,7 +440,7 @@ describe('AgentJobsService', () => {
 
   describe('createTask', () => {
     it.each([
-      [undefined, 2],
+      [undefined, DEFAULT_AGENT_TASK_TIMEOUT_MINUTES],
       [null, 0],
       [0, 0],
       [5, 5]
