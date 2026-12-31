@@ -4,9 +4,8 @@ import { expect, it, vi } from 'vitest'
 
 import type { Thread } from '@cherrystudio/agent-runtime'
 
-import type { ToolDefinition } from '../src/behavior/ports/harness'
-
 import { conversationId } from '../src/behavior/history'
+import type { ToolDefinition } from '../src/behavior/ports/harness'
 import {
   admitToolCall,
   approveAdmission,
