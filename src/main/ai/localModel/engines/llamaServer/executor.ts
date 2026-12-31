@@ -21,6 +21,7 @@ import {
 import { generationOutput, samplingOverrides, thinking, toolResultText, toolDefinition, messageText } from '../sdk'
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
+import { planContextShift, resolveContextShiftBudget } from './contextShift'
 import {
   createToolCallAccumulator,
   formatLfmPythonicToolCalls,
@@ -373,15 +374,16 @@ async function complete(
   previousTokens = 0
 ): Promise<LanguageModelV3GenerateResult> {
   const sampling = { ...input.runtime.sampling, ...samplingOverrides(input) }
-  const prompt = {
+  const buildPromptPayload = (promptSlice: LanguageModelV3Prompt) => ({
     messages: chatMessages(
-      input.prompt,
+      promptSlice,
       enableThinking && !!input.tools?.length,
       Boolean(server.inlinePythonicToolCalls)
     ),
     tools: input.tools?.map((tool) => ({ type: 'function', function: toolDefinition(tool) })),
     chat_template_kwargs: { enable_thinking: enableThinking }
-  }
+  })
+  const fullPayload = buildPromptPayload(input.prompt)
   async function post(endpoint: string, body: unknown) {
     const response = await server.connection.request({
       origin: server.url,
@@ -396,44 +398,163 @@ async function complete(
     })
     if (response.statusCode !== 200) {
       const raw = await response.body.text()
-      let error: { error?: { type?: string; message?: string } } | undefined
+      let error: { error?: { type?: string; message?: string; n_ctx?: number; n_prompt_tokens?: number } } | undefined
       try {
-        error = JSON.parse(raw) as { error?: { type?: string; message?: string } }
+        error = JSON.parse(raw) as {
+          error?: { type?: string; message?: string; n_ctx?: number; n_prompt_tokens?: number }
+        }
       } catch {
         // Non-JSON error response (e.g. plain text or empty body from llama-server).
       }
       const fallbackMessage = raw.trim() || `Local inference failed (HTTP ${response.statusCode})`
-      throw Object.assign(
-        new Error(error?.error?.message ?? fallbackMessage),
-        error?.error?.type === 'exceed_context_size_error' ? { code: LLM_CONTEXT_OVERFLOW } : {}
-      )
+      const isOverflow = error?.error?.type === 'exceed_context_size_error'
+      const nCtx = error?.error?.n_ctx
+      throw Object.assign(new Error(error?.error?.message ?? fallbackMessage), {
+        statusCode: response.statusCode,
+        ...(isOverflow && { code: LLM_CONTEXT_OVERFLOW }),
+        ...(isOverflow && typeof nCtx === 'number' && Number.isInteger(nCtx) && nCtx > 0 && { nCtx })
+      })
     }
     return response
   }
-  if (input.maxInputTokens) {
-    const response = await post('/v1/chat/completions/input_tokens', prompt)
-    const { input_tokens: count } = (await response.body.json()) as { input_tokens: number }
-    if (count > input.maxInputTokens) {
+  const measureOptionalInputTokens = async (payload: ReturnType<typeof buildPromptPayload>) => {
+    try {
+      const response = await post('/v1/chat/completions/input_tokens', payload)
+      const { input_tokens: count } = (await response.body.json()) as { input_tokens?: unknown }
+      return typeof count === 'number' && Number.isFinite(count) && count >= 0 ? count : undefined
+    } catch (error) {
+      const statusCode = (error as { statusCode?: unknown }).statusCode
+      if (statusCode === 404 || statusCode === 405 || statusCode === 501) return undefined
+      throw error
+    }
+  }
+  const configuredInputLimit =
+    typeof input.maxInputTokens === 'number' && Number.isFinite(input.maxInputTokens) && input.maxInputTokens > 0
+      ? input.maxInputTokens
+      : undefined
+  const resolveSlotContext = () =>
+    typeof server.effectiveContextSize === 'number' && server.effectiveContextSize > 0
+      ? server.effectiveContextSize
+      : server.context > 0
+        ? server.context
+        : undefined
+  let initialCount: number | undefined
+  if (configuredInputLimit !== undefined) {
+    const response = await post('/v1/chat/completions/input_tokens', fullPayload)
+    const { input_tokens: count } = (await response.body.json()) as { input_tokens?: unknown }
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) {
+      initialCount = count
+      if (count > configuredInputLimit) {
+        throw Object.assign(
+          new Error(
+            `Prompt contains ${count} tokens and exceeds the configured input limit of ${configuredInputLimit}`
+          ),
+          { code: LLM_CONTEXT_OVERFLOW }
+        )
+      }
+    }
+  }
+  const plan = planContextShift(input.prompt)
+  const fitPromptToContext = async (
+    slotContext: number | undefined,
+    measuredFullCount?: number
+  ): Promise<{
+    prompt: LanguageModelV3Prompt
+    payload: ReturnType<typeof buildPromptPayload>
+    droppedRounds: number
+  }> => {
+    const unchanged = { prompt: input.prompt, payload: fullPayload, droppedRounds: 0 }
+    if (plan.droppableRounds.length === 0 || slotContext === undefined) return unchanged
+    const budget = resolveContextShiftBudget(slotContext, input.maxOutputTokens)
+    if (!budget) return unchanged
+    const fullCount = measuredFullCount ?? (await measureOptionalInputTokens(fullPayload))
+    if (fullCount === undefined || fullCount <= budget.shiftTarget) return unchanged
+    const measureDropped = async (dropCount: number) => {
+      const promptSlice = plan.dropOldestRounds(dropCount)
+      const payload = buildPromptPayload(promptSlice)
+      const count = await measureOptionalInputTokens(payload)
+      return { prompt: promptSlice, payload, count, droppedRounds: dropCount }
+    }
+    const one = await measureDropped(1)
+    if (one.count === undefined) return unchanged
+    if (one.count <= budget.shiftTarget) return { prompt: one.prompt, payload: one.payload, droppedRounds: 1 }
+    const maxDrop = plan.droppableRounds.length
+    if (maxDrop === 1) {
+      if (one.count > budget.hardLimit) {
+        throw Object.assign(
+          new Error(`Prompt contains ${one.count} tokens and exceeds the available context size of ${slotContext}`),
+          { code: LLM_CONTEXT_OVERFLOW }
+        )
+      }
+      return { prompt: one.prompt, payload: one.payload, droppedRounds: 1 }
+    }
+    const minimal = await measureDropped(maxDrop)
+    if (minimal.count === undefined) return unchanged
+    if (minimal.count > budget.hardLimit) {
       throw Object.assign(
-        new Error(`Prompt contains ${count} tokens and exceeds the configured input limit of ${input.maxInputTokens}`),
+        new Error(`Prompt contains ${minimal.count} tokens and exceeds the available context size of ${slotContext}`),
         { code: LLM_CONTEXT_OVERFLOW }
       )
     }
+    if (minimal.count > budget.shiftTarget) {
+      return { prompt: minimal.prompt, payload: minimal.payload, droppedRounds: maxDrop }
+    }
+    let low = 2
+    let high = maxDrop
+    let best = minimal
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      const candidate = await measureDropped(mid)
+      if (candidate.count === undefined) return unchanged
+      if (candidate.count <= budget.shiftTarget) {
+        best = candidate
+        high = mid
+      } else {
+        low = mid + 1
+      }
+    }
+    return { prompt: best.prompt, payload: best.payload, droppedRounds: best.droppedRounds }
   }
-  const response = await post('/v1/chat/completions', {
-    ...prompt,
-    id_slot: slot,
-    return_progress: true,
-    stream: true,
-    stream_options: { include_usage: true },
-    temperature: sampling.temperature,
-    top_p: sampling.topP,
-    top_k: sampling.topK,
-    presence_penalty: sampling.presencePenalty,
-    max_tokens: input.maxOutputTokens,
-    // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
-    ...(!enableThinking && { reasoning_budget_tokens: 0 })
-  })
+  const sendCompletion = (payload: ReturnType<typeof buildPromptPayload>) =>
+    post('/v1/chat/completions', {
+      ...payload,
+      id_slot: slot,
+      return_progress: true,
+      stream: true,
+      stream_options: { include_usage: true },
+      temperature: sampling.temperature,
+      top_p: sampling.topP,
+      top_k: sampling.topK,
+      presence_penalty: sampling.presencePenalty,
+      max_tokens: input.maxOutputTokens,
+      // Cap thinking tokens to 0 when disabled so models ignoring enable_thinking (e.g. gpt-oss Harmony) skip analysis.
+      ...(!enableThinking && { reasoning_budget_tokens: 0 })
+    })
+  const currentSlotContext = resolveSlotContext()
+  let active = await fitPromptToContext(currentSlotContext, initialCount)
+  let response
+  try {
+    response = await sendCompletion(active.payload)
+  } catch (error) {
+    const err = error as { code?: unknown; nCtx?: unknown }
+    if (err.code !== LLM_CONTEXT_OVERFLOW || plan.droppableRounds.length === 0) throw error
+    const reportedNCtx =
+      typeof err.nCtx === 'number' && Number.isInteger(err.nCtx) && err.nCtx > 0 ? err.nCtx : undefined
+    if (
+      reportedNCtx !== undefined &&
+      (server.effectiveContextSize === undefined || reportedNCtx < server.effectiveContextSize)
+    ) {
+      server.effectiveContextSize = reportedNCtx
+    }
+    const nextSlotContext = resolveSlotContext()
+    if (nextSlotContext === undefined || (currentSlotContext !== undefined && nextSlotContext >= currentSlotContext)) {
+      throw error
+    }
+    const refitted = await fitPromptToContext(nextSlotContext)
+    if (refitted.droppedRounds <= active.droppedRounds) throw error
+    active = refitted
+    response = await sendCompletion(active.payload)
+  }
   let hasReasoning = false
   let hasSuppressedReasoning = false
   let hasAnswer = false
@@ -453,7 +574,7 @@ async function complete(
           return complete(
             server,
             slot,
-            { ...input, maxOutputTokens: remaining },
+            { ...input, prompt: active.prompt, maxOutputTokens: remaining },
             signal,
             emit,
             false,

@@ -1,0 +1,199 @@
+import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { describe, expect, it } from 'vitest'
+
+import { planContextShift, resolveContextShiftBudget } from '../contextShift'
+
+describe('planContextShift', () => {
+  it('returns no droppable rounds for single-turn prompts with or without system messages', () => {
+    const userOnly: LanguageModelV3Prompt = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }]
+    expect(planContextShift(userOnly).droppableRounds).toEqual([])
+    expect(planContextShift(userOnly).dropOldestRounds(1)).toBe(userOnly)
+
+    const withSystem: LanguageModelV3Prompt = [
+      { role: 'system', content: 'You are helpful.' },
+      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }]
+      },
+      {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: 'c1', toolName: 'read', output: { type: 'text', value: 'ok' } }]
+      }
+    ]
+    const plan = planContextShift(withSystem)
+    expect(plan.droppableRounds).toEqual([])
+    expect(plan.dropOldestRounds(3)).toBe(withSystem)
+
+    const systemOnly: LanguageModelV3Prompt = [{ role: 'system', content: 'You are helpful.' }]
+    expect(planContextShift(systemOnly).droppableRounds).toEqual([])
+  })
+
+  it('drops oldest complete rounds while preserving all system messages and the latest user tail', () => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'system', content: 'System 1' },
+      { role: 'user', content: [{ type: 'text', text: 'Turn 1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Reply 1' }] },
+      { role: 'system', content: 'System 2' },
+      { role: 'user', content: [{ type: 'text', text: 'Turn 2' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Reply 2' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Turn 3' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'thinking' },
+          { type: 'tool-call', toolCallId: 'active-1', toolName: 'lookup', input: {} }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'active-1', toolName: 'lookup', output: { type: 'text', value: '42' } }
+        ]
+      }
+    ]
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([
+      [1, 2],
+      [4, 5]
+    ])
+
+    expect(plan.dropOldestRounds(0)).toBe(prompt)
+    expect(plan.dropOldestRounds(1)).toEqual([
+      prompt[0],
+      prompt[3],
+      prompt[4],
+      prompt[5],
+      prompt[6],
+      prompt[7],
+      prompt[8]
+    ])
+    expect(plan.dropOldestRounds(99)).toEqual([prompt[0], prompt[3], prompt[6], prompt[7], prompt[8]])
+  })
+
+  it('keeps tool-call and tool-result pairs intact within each round and starts history with user after trimming', () => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'system', content: 'System' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Leading orphan greeting' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'lead-call', toolName: 'ping', input: {} }]
+      },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'lead-call', toolName: 'ping', output: { type: 'text', value: 'pong' } }
+        ]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'Q1' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '<|tool_call_start|>[search(q="a")]<|tool_call_end|>' },
+          { type: 'tool-call', toolCallId: 'q1-call', toolName: 'search', input: { q: 'a' } }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'q1-call', toolName: 'search', output: { type: 'text', value: 'res-a' } }
+        ]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'Q2' }] }
+    ]
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([
+      [1, 2, 3],
+      [4, 5, 6]
+    ])
+
+    const afterOne = plan.dropOldestRounds(1)
+    expect(afterOne.filter((m) => m.role !== 'system')[0]?.role).toBe('user')
+    expect(afterOne).toEqual([prompt[0], prompt[4], prompt[5], prompt[6], prompt[7]])
+
+    const afterTwo = plan.dropOldestRounds(2)
+    expect(afterTwo).toEqual([prompt[0], prompt[7]])
+  })
+
+  it('merges earlier rounds when a later prefix tool-result references an earlier tool-call', () => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'user', content: [{ type: 'text', text: 'U1' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'cross-prefix', toolName: 'fetch', input: {} }]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'U2' }] },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'cross-prefix',
+            toolName: 'fetch',
+            output: { type: 'text', value: 'data' }
+          }
+        ]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'U3' }] }
+    ]
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([[0, 1, 2, 3]])
+    expect(plan.dropOldestRounds(1)).toEqual([prompt[4]])
+  })
+
+  it('pins any round whose tool-call is referenced by the tail tool-result', () => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'system', content: 'Sys' },
+      { role: 'user', content: [{ type: 'text', text: 'Old 1' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Ans 1' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Old 2' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'tail-ref', toolName: 'read', input: {} }]
+      },
+      { role: 'user', content: [{ type: 'text', text: 'Intermediate' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Intermediate reply' }] },
+      { role: 'user', content: [{ type: 'text', text: 'Latest' }] },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'tail-ref', toolName: 'read', output: { type: 'text', value: 'val' } }
+        ]
+      }
+    ]
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([[1, 2]])
+    expect(plan.dropOldestRounds(1)).toEqual([
+      prompt[0],
+      prompt[3],
+      prompt[4],
+      prompt[5],
+      prompt[6],
+      prompt[7],
+      prompt[8]
+    ])
+  })
+})
+
+describe('resolveContextShiftBudget', () => {
+  it('computes hardLimit and shiftTarget with default and explicit reserves', () => {
+    expect(resolveContextShiftBudget(8192)).toEqual({ hardLimit: 8191, shiftTarget: 7680 })
+    expect(resolveContextShiftBudget(8192, 0)).toEqual({ hardLimit: 8191, shiftTarget: 7680 })
+    expect(resolveContextShiftBudget(8192, 256)).toEqual({ hardLimit: 8191, shiftTarget: 7936 })
+    expect(resolveContextShiftBudget(8192, 4096)).toEqual({ hardLimit: 8191, shiftTarget: 6144 })
+    expect(resolveContextShiftBudget(1000)).toEqual({ hardLimit: 999, shiftTarget: 800 })
+    expect(resolveContextShiftBudget(2)).toEqual({ hardLimit: 1, shiftTarget: 1 })
+  })
+
+  it('returns undefined for invalid or non-shiftable context sizes', () => {
+    expect(resolveContextShiftBudget(0)).toBeUndefined()
+    expect(resolveContextShiftBudget(1)).toBeUndefined()
+    expect(resolveContextShiftBudget(-10)).toBeUndefined()
+    expect(resolveContextShiftBudget(Number.NaN)).toBeUndefined()
+    expect(resolveContextShiftBudget(8192.5)).toBeUndefined()
+  })
+})
