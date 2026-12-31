@@ -14,6 +14,8 @@ The [first-release contract](../simplification/2026-12-28-official-plugin-contra
 
 The [official Git decision](2026-12-28-git-official-package.md) retires the built-in Git exception. Git and GitHub install independently. The existing repository operations and worktree safety guarantees still apply.
 
+The [retired built-in migration decision](2026-12-31-retired-builtin-official-migration.md) automatically downloads, verifies, installs and enables `cherry.git` and `cherry.github` on startup for profiles upgrading from `v2.2.12` with `builtin.vcs` or `builtin.github` enabled. Fresh profiles and profiles where they were disabled still require explicit installation from Discover.
+
 ## Problem
 
 The first packaged GitHub build showed a puzzle piece above Git in Create project. The sidebar showed a PR badge before the user opted in. The independent package must preserve the intended layout without requiring the desktop to ship a second GitHub implementation.
@@ -90,7 +92,7 @@ A GitHub glyph in GenUI would leave ordering and settings broken. Mapping built-
 
 ### Share the existing slot contract
 
-Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/domain/pluginSlots.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
+Built-in plugins keep `defineSlot`, [domain slot tokens](../../../../src/renderer/utils/agentPluginSlots.ts) and `ctx.slots.register`. The [server declaration](../../../../packages/plugin-sdk/src/server/surfaces.ts) shares [serializable slot fields](../../../../packages/protocol/src/plugin/surfaces.ts) with them under the [SDK ownership rules](../../../../packages/plugin-sdk/README.md). The [registry](../../../../src/renderer/services/plugins/uiContributions.ts) applies user overrides. React components, resolvers and service callbacks stay with their executors.
 
 The server registers one group. The window attaches host-owned renderers to existing tokens. Only data crosses IPC. The following subset uses the package logo by default.
 

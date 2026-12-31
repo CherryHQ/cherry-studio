@@ -75,6 +75,7 @@ import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { prepareAtomicWrite } from '@main/utils/file'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
@@ -104,6 +105,7 @@ import {
   type CherrySubagentMessageMeta
 } from '@shared/data/types/uiParts'
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 
 import { CHERRY_GATEWAY_SERVER_NAME } from '../../mcp/gateway/types'
@@ -117,6 +119,7 @@ import {
   isHostBrowserControlReadOnly,
   isSessionMcpGatewayAvailable
 } from '../LocalSessionCapabilityHost'
+import { buildStdioHttpMcpShimConfig } from '../stdioHttpMcpShim'
 import type {
   AgentRuntimeInput,
   AgentRuntimeReconcileResult,
@@ -160,7 +163,6 @@ import {
   type WarmAcpProcessScope
 } from './AcpWarmProcessPool'
 import { sharedCallbacks } from './sharedCallbacks'
-import { buildStdioHttpMcpShimConfig } from './stdioHttpMcpShim'
 
 function requireAcpControl(result: OperationResult<void>): void {
   if (result.status !== 'confirmed') throw new Error(result.error.message)
@@ -1066,7 +1068,7 @@ export class AcpConnection extends LocalConnection {
       !preset?.acquireGateway &&
       !this.launchBypass
     const resumeNeedsFreshProcess = Boolean(resume) && sharing !== 'without-mcp' && resumeMode !== 'replace'
-    this.capabilityHost.configureSkills(options?.attachedSkills, Boolean(options?.useSkillBridge))
+    this.configureSkillsWithPersistence(options?.attachedSkills, Boolean(options?.useSkillBridge))
     const plannedWireServerName =
       canShare && !resumeNeedsFreshProcess && sharing === 'unique-session-mcp'
         ? `${CHERRY_GATEWAY_SERVER_NAME}_${randomUUID().replaceAll('-', '').slice(0, 8)}`
@@ -1086,7 +1088,8 @@ export class AcpConnection extends LocalConnection {
         includeRedaction: !this.headless,
         attachedSkills: options?.attachedSkills,
         includeSkillBridge: Boolean(options?.useSkillBridge),
-        wireServerName: plannedWireServerName
+        wireServerName: plannedWireServerName,
+        capabilityTier: 'on-demand'
       })
     const tBrowserStart = performance.now()
     if (canShare && preset?.sessionMcp !== 'unsupported') {
@@ -1098,7 +1101,13 @@ export class AcpConnection extends LocalConnection {
     const pendingGatewayLease =
       !canShare && preset?.sessionMcp !== 'unsupported'
         ? acquireGateway().catch((error) => {
-            logger.debug('Parallel session MCP gateway acquisition failed', { error })
+            if (!this.abort.signal.aborted) {
+              logger.warn('Parallel session MCP gateway acquisition failed', {
+                sessionId: this.sessionId,
+                agentId: this.agentId,
+                error
+              })
+            }
             return undefined
           })
         : undefined
@@ -1747,7 +1756,16 @@ export class AcpConnection extends LocalConnection {
           }
           if (signal.aborted) throw acpHostError.cancelled()
           await fs.mkdir(path.dirname(targetPath), { recursive: true })
-          await fs.writeFile(targetPath, params.content, { signal })
+          // Renaming a staged file only requires directory permissions on POSIX. Respect read-only targets too.
+          await fs.access(targetPath, fs.constants.W_OK).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          })
+          const write = await prepareAtomicWrite(AbsoluteFilePathSchema.parse(targetPath), params.content)
+          if (signal.aborted) {
+            await write.abort()
+            throw acpHostError.cancelled()
+          }
+          await write.commit()
           if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
@@ -3233,7 +3251,11 @@ export class AcpConnection extends LocalConnection {
     const wireName = normalizeGatewayWireToolName(resolveAcpToolName(tool), this.gatewayWireServerName)
     const specialized =
       this.harness?.projectToolCall?.(tool, output) ??
-      (wireName ? projectBuiltinToolCall(wireName, tool.rawInput, output) : undefined)
+      (wireName
+        ? projectBuiltinToolCall(wireName, tool.rawInput, output, {
+            resolveGatewayToolDisplayInfo: (w) => this.capabilityHost.lease?.resolveToolDisplayInfo(w)
+          })
+        : undefined)
     const rawProjected = projectAcpToolCall(tool, output, specialized)
     const projected: CanonicalToolCall = {
       ...rawProjected,
@@ -3414,14 +3436,18 @@ export class AcpConnection extends LocalConnection {
       this.userPrompt(input),
       this.capabilityHost.prepareTurnIdentityUpdate()
     ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
     const fallbackBlock = this.capabilityHost.fallbackPrompt.peekBlock()
-    const prefixBlocks = [fallbackBlock, identityUpdate?.block]
+    const prefixBlocks = [fallbackBlock, identityUpdate?.block, skillsUpdate?.block]
       .filter((text): text is string => Boolean(text))
       .map((text) => ({ type: 'text' as const, text }))
     const content = prefixBlocks.length > 0 ? [...prefixBlocks, ...prompt] : prompt
     await this.runPrompt({ inputId: runtimeId(input.message.id), content }, input, {
       carriedFallbackPrompt: Boolean(fallbackBlock),
-      commitIdentity: identityUpdate?.commit
+      commitIdentity: () => {
+        identityUpdate?.commit()
+        skillsUpdate?.commit()
+      }
     })
   }
 

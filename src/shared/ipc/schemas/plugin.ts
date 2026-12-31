@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
-import type { PluginEventMeta } from '@cherrystudio/protocol/domain/plugin-event'
+import type { PluginEventMeta } from '@cherrystudio/protocol/plugin/event'
+import type { PageWindowAction } from '@cherrystudio/protocol/plugin/surfaces'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
@@ -245,6 +246,30 @@ const pluginClearResultSchema = z
   })
   .strict()
 
+const pageWindowActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
+  z.strictObject({ kind: z.literal('workspace') }),
+  z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
+  z.strictObject({
+    kind: z.literal('conversation'),
+    sessionId: z.string().min(1).max(512),
+    title: z.string().max(256),
+    context: z.strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) }).optional()
+  })
+])
+
+type HostPageWindowAction =
+  | Exclude<PageWindowAction, { kind: 'conversation' }>
+  | (Omit<Extract<PageWindowAction, { kind: 'conversation' }>, 'context'> & {
+      context?: Extract<PageWindowAction, { kind: 'conversation' }>['context']
+    })
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+type Normalize<T> = T extends object ? { [K in keyof T]: Normalize<T[K]> } : T
+export type PageWindowActionContractCheck = AssertTrue<
+  IsExact<Normalize<z.output<typeof pageWindowActionSchema>>, Normalize<HostPageWindowAction>>
+>
+
 const publicationOwner = surfaceOwner.omit({ instance: true })
 const workspaceOperation = publicationOwner.extend({ operationId: z.string().min(1).max(256) })
 
@@ -327,19 +352,7 @@ export const pluginRequestSchemas = {
       }),
       z.strictObject({
         kind: z.literal('window'),
-        action: z.discriminatedUnion('kind', [
-          z.strictObject({ kind: z.literal('link'), url: z.url({ protocol: /^https$/ }).max(4096) }),
-          z.strictObject({ kind: z.literal('workspace') }),
-          z.strictObject({ kind: z.enum(['open-session', 'delete-session']), sessionId: z.string().min(1).max(512) }),
-          z.strictObject({
-            kind: z.literal('conversation'),
-            sessionId: z.string().min(1).max(512),
-            title: z.string().max(256),
-            context: z
-              .strictObject({ id: z.string().max(1024), content: z.string().max(pageActionPreviewLimit) })
-              .optional()
-          })
-        ])
+        action: pageWindowActionSchema
       }),
       z.strictObject({ kind: z.literal('done') })
     ])

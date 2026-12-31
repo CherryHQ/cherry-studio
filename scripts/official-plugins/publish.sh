@@ -44,6 +44,15 @@ remote="https://github.com/$repo.git"
 schema_ref="refs/tags/$schema_tag"
 schema_base="https://raw.githubusercontent.com/$repo/$schema_ref"
 
+reproduce_schemas() {
+  local file
+  pnpm plugin:schemas "$work/rebuilt"
+  diff -ru "$work/schemas" "$work/rebuilt"
+  for file in "${examples[@]}"; do
+    pnpm plugin:validate "$work/schemas/$file"
+  done
+}
+
 verify_schemas() {
   local file source
   local output
@@ -56,12 +65,17 @@ verify_schemas() {
   done
 }
 
-# The live GitHub example can change between plugin versions without changing the published contracts.
-require_schemas() {
+# Examples may change between releases. Reuse a tag only after checking its three public contracts.
+check_schemas() {
   local refs
-  refs=$(git ls-remote --refs "$remote" "refs/tags/$schema_tag" "refs/heads/$schema_tag" | cut -f2)
-  [[ $refs == "refs/tags/$schema_tag" ]] || { echo "Missing or ambiguous schema tag: $schema_tag" >&2; exit 1; }
-  verify_schemas "${schema_files[@]}"
+  refs=$(git ls-remote --refs "$remote" "$schema_ref" "refs/heads/$schema_tag" | cut -f2)
+  if [[ -z $refs && $1 == schema-state ]]; then
+    echo missing
+    return
+  fi
+  [[ $refs == "$schema_ref" ]] || { echo "Missing or ambiguous schema tag: $schema_tag" >&2; exit 1; }
+  verify_schemas "${schema_files[@]}" >&2
+  echo verified
 }
 
 # Use a fresh index. Never check out files from the distribution repository in a credentialed job.
@@ -71,6 +85,11 @@ publish_schemas() {
   refs=$(git ls-remote --refs "$remote" | cut -f2)
   if grep -Fqx "refs/heads/$schema_tag" <<<"$refs"; then
     echo "A branch shadows $schema_tag" >&2
+    exit 1
+  fi
+  # An interrupted bootstrap may retry its readback, but cannot add tags to an initialized repository.
+  if [[ -n $refs && ${BOOTSTRAP:-false} == true ]] && ! grep -Fqx "$schema_ref" <<<"$refs"; then
+    echo 'Distribution already initialized. Schema tags are published from main.' >&2
     exit 1
   fi
   # Negotiate the remote object format even during bootstrap of an empty repository.
@@ -162,7 +181,15 @@ sign_catalog() {
   if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
-    append) set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$source_sha" ;;
+    append)
+      if [[ -n ${PLUGINS:-} && ${PLUGINS:-} != '[]' ]]; then
+        while IFS= read -r id; do
+          set -- "$@" "$work/package/$id/package.tgz" "$source_sha"
+        done < <(jq -er '.[]' <<<"$PLUGINS")
+      else
+        set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$source_sha"
+      fi
+      ;;
     revoke|floor) set -- "${PLUGIN_ID:?}" "${VALUE:?}" ;;
     renew) ;;
     *) exit 1 ;;
@@ -200,9 +227,10 @@ push_catalog() {
 
 case "$1" in
   source) release_source ;;
+  reproduce-schemas) reproduce_schemas ;;
   schemas) publish_schemas ;;
   npm|verify-npm) [[ $# == 2 ]] || exit 1; publish_npm "$@" ;;
-  verify-schemas) require_schemas ;;
+  verify-schemas|schema-state) check_schemas "$1" ;;
   prepare) prepare_catalog ;;
   sign) sign_catalog ;;
   push) push_catalog ;;

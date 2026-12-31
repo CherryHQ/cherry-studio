@@ -6,6 +6,8 @@ English | [中文](2026-12-28-git-official-package.zh.md)
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) replaces the development SDK floor. Git still owns repository operations and worktree retention.
 
+The [retired built-in migration decision](2026-12-31-retired-builtin-official-migration.md) automatically downloads, verifies, installs and enables `cherry.git` on startup for profiles upgrading from `v2.2.12` with `builtin.vcs` enabled, while keeping manual Discover installation for all other profiles.
+
 ## Problem
 
 A fix to the built-in Git provider needed a desktop release. Moving the server alone would leave a clone form and branch picker pointing at an absent provider. Removing both registrations would also strand the controls for reviewing an Agent turn and managing existing worktrees.

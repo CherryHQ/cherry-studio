@@ -58,6 +58,21 @@ export {
 } from './composites/color-picker'
 export { ConfirmDialog, type ConfirmDialogProps } from './composites/confirm-dialog'
 export {
+  Composer,
+  ComposerFooter,
+  type ComposerFooterProps,
+  ComposerHeader,
+  type ComposerHeaderProps,
+  ComposerInput,
+  type ComposerInputProps,
+  type ComposerProps,
+  ComposerSubmit,
+  type ComposerSubmitProps,
+  ComposerTools,
+  type ComposerToolsProps,
+  composerVariants
+} from './composites/composer'
+export {
   type ColumnDef,
   DataTable,
   type DataTableColumnMeta,

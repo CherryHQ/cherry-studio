@@ -14,10 +14,12 @@ interface AgentSidePanelProps {
   activeSessionId: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   agentSessionsSource: AgentSessionsSource
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
@@ -37,10 +39,12 @@ const AgentSidePanel = ({
   activeSessionId,
   dataEnabled,
   historyRecordsActive,
+  manageAgentsActive,
   agentSessionsSource,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSetPanePosition,
   onCreateSession,
   minimalNavigation,
@@ -74,10 +78,12 @@ const AgentSidePanel = ({
           activeSessionId={activeSessionId}
           dataEnabled={dataEnabled}
           historyRecordsActive={historyRecordsActive}
+          manageAgentsActive={manageAgentsActive}
           setActiveSessionId={setActiveSessionId}
           onActiveAgentDeleted={onActiveAgentDeleted}
           onAddAgent={onAddAgent}
           onOpenHistoryRecords={onOpenHistoryRecords}
+          onManageAgents={onManageAgents}
           onSetPanePosition={onSetPanePosition}
           panePosition={panePosition}
           revealRequest={revealRequest}

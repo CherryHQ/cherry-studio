@@ -58,12 +58,16 @@ it('keeps the full badge name and only activates an explicitly bound host contro
   const user = userEvent.setup()
   const label = '#42 · 2 checks failed'
   const snapshot = (revision: number, content: unknown) =>
-    surfaceReading.parse({ revision, bindings: [], badge: { label, tone: 'error', content } })
+    surfaceReading.parse({
+      revision,
+      bindings: [{ kind: 'page', slot: 'badge', ref: 'review' }],
+      badge: { label, tone: 'error', actionRef: 'review', content }
+    })
   request.mockResolvedValueOnce(snapshot(1, { elements: [{ type: 'Text', id: 'n', props: { text: '#42' } }] }))
   const views = new SurfaceViews('cherry.demo', 3)
-  const activate = vi.fn()
+  const activate = vi.fn().mockResolvedValue(undefined)
   const parent = vi.fn()
-  const row = (onActivate?: () => void) => (
+  const row = (onActivate?: () => Promise<void>) => (
     <div onClick={parent}>
       <SurfaceBadge scope={scope} views={views} onActivate={onActivate} />
       <button type="button">Next</button>

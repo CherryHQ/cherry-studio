@@ -250,22 +250,39 @@ describe('ai.agent.session.restore IPC schema', () => {
   })
 })
 
-describe('ai.agent.support_session.create IPC schema', () => {
-  const createSupportSession = aiRequestSchemas['ai.agent.support_session.create'].input
-  const createSupportSessionResult = aiRequestSchemas['ai.agent.support_session.create'].output
+describe('ai.agent.feedback_session.create IPC schema', () => {
+  const createFeedbackSession = aiRequestSchemas['ai.agent.feedback_session.create'].input
+  const createFeedbackSessionResult = aiRequestSchemas['ai.agent.feedback_session.create'].output
 
   it('accepts only a void command payload', () => {
-    expect(createSupportSession.safeParse(undefined).success).toBe(true)
-    expect(createSupportSession.safeParse({}).success).toBe(false)
+    expect(createFeedbackSession.safeParse(undefined).success).toBe(true)
+    expect(createFeedbackSession.safeParse({}).success).toBe(false)
   })
 
   it('returns only the created session id', () => {
-    expect(createSupportSessionResult.parse({ sessionId: 'feedback-session' })).toEqual({
+    expect(createFeedbackSessionResult.parse({ sessionId: 'feedback-session' })).toEqual({
       sessionId: 'feedback-session'
     })
     expect(
-      createSupportSessionResult.safeParse({ sessionId: 'feedback-session', agentId: 'cherry-support' }).success
+      createFeedbackSessionResult.safeParse({ sessionId: 'feedback-session', agentId: 'cherry-support' }).success
     ).toBe(false)
+  })
+})
+
+describe('ai.agent.assistant.add_back IPC schema', () => {
+  const { input, output } = aiRequestSchemas['ai.agent.assistant.add_back']
+
+  it('requires the caller to say whether it needs a session, and nothing else', () => {
+    expect(input.safeParse({ createSession: true }).success).toBe(true)
+    expect(input.safeParse({}).success).toBe(false)
+    expect(input.safeParse({ createSession: true, agentId: 'agent-1' }).success).toBe(false)
+  })
+
+  it('returns the Agent and how it became active', () => {
+    for (const outcome of ['existing', 'restored', 'created']) {
+      expect(output.safeParse({ agentId: 'agent-1', outcome }).success).toBe(true)
+    }
+    expect(output.safeParse({ agentId: 'agent-1', outcome: 'missing' }).success).toBe(false)
   })
 })
 
