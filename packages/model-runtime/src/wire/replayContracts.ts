@@ -1,27 +1,17 @@
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import { isToolUIPart, type UIMessage } from 'ai'
 
+import { resolveAihubmixChatRoute, resolveDmxapiChatRoute } from '../route/gatewayChatRouting'
+import { usesAnthropicMessagesSdk } from '../route/resolveRoute'
 import { ENDPOINT_TYPE, type EndpointType, type RuntimeModel, UniqueModelIdSchema } from '../types/model'
 import { isDeepSeekModel, isGemini3Model, isGemini4Model } from '../types/modelPredicates'
 import { SystemProviderIds } from '../types/systemProviderId'
 import { hasAnthropicThinkingCredential } from './anthropicThinking'
-import { resolveAihubmixChatRoute, resolveAihubmixEndpointType, resolveDmxapiChatRoute } from './gatewayChatRouting'
 import { geminiSignatures, hasGeminiSignature, hasGeminiThought, omitGeminiSignature } from './geminiTextSignature'
 import type { AssistantPart, ReplayContract } from './replayTypes'
 import { sha256Hex } from './sha256'
 
-export function usesAnthropicMessagesSdk(
-  providerId: string,
-  route?: { endpointType: EndpointType | undefined; sdkConfig: { modelId: string } }
-): boolean {
-  if (providerId === SystemProviderIds.aihubmix && route) {
-    return resolveAihubmixEndpointType(route.sdkConfig.modelId) === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-  }
-  return (
-    ['anthropic', 'azure-anthropic', 'google-vertex-anthropic'].includes(providerId) ||
-    (providerId === SystemProviderIds.cherryin && route?.endpointType === ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
-  )
-}
+export { usesAnthropicMessagesSdk }
 
 export function legacyGeminiHistory(messages: UIMessage[], targetModelId: string): (part: AssistantPart) => boolean {
   const foreign = new Map<string, boolean>()

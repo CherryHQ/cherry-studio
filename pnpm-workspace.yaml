@@ -3,6 +3,30 @@ packages:
   - "plugins/*"
   - "native/system-speech"
 
+catalog:
+  ai: "6.0.185"
+  zod: "4.6.6"
+  "@ai-sdk/amazon-bedrock": "^4.0.96"
+  "@ai-sdk/anthropic": "^3.0.150"
+  "@ai-sdk/azure": "^3.0.162"
+  "@ai-sdk/bytedance": "1.0.29"
+  "@ai-sdk/cerebras": "^2.0.102"
+  "@ai-sdk/deepseek": "2.0.84"
+  "@ai-sdk/gateway": "^3.0.104"
+  "@ai-sdk/google": "3.0.156"
+  "@ai-sdk/google-vertex": "^4.0.249"
+  "@ai-sdk/groq": "^3.0.86"
+  "@ai-sdk/huggingface": "^1.0.99"
+  "@ai-sdk/mistral": "^3.0.86"
+  "@ai-sdk/open-responses": "1.0.34"
+  "@ai-sdk/openai": "^3.0.150"
+  "@ai-sdk/openai-compatible": "2.0.96"
+  "@ai-sdk/perplexity": "^3.1.15"
+  "@ai-sdk/provider": "^3.0.15"
+  "@ai-sdk/provider-utils": "^4.0.48"
+  "@ai-sdk/togetherai": "^2.0.103"
+  "@ai-sdk/xai": "^3.0.156"
+
 engineStrict: true
 
 packageExtensions:

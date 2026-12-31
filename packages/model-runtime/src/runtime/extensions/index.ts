@@ -1,6 +1,19 @@
 export { coreExtensions, type CoreProviderId, registeredProviderIds } from './coreExtensions'
 export { ExtensionRegistry, extensionRegistry, hasProviderConfig } from './ExtensionRegistry'
 export {
+  CerebrasExtension,
+  DoubaoExtension,
+  GroqExtension,
+  HuggingFaceExtension,
+  MistralExtension,
+  OpenResponsesExtension,
+  type OpenResponsesProviderSettings,
+  PerplexityExtension,
+  portableCloudExtensions,
+  TogetherAIExtension,
+  VoyageExtension
+} from './portableCloudExtensions'
+export {
   AiHubMixExtension,
   DashScopeExtension,
   DmxapiExtension,

@@ -139,6 +139,21 @@
       },
       "default": "./dist/providers.mjs"
     },
+    "./providers-cloud": {
+      "react-native": {
+        "types": "./dist/providers-cloud.d.mts",
+        "default": "./dist/providers-cloud.mjs"
+      },
+      "import": {
+        "types": "./dist/providers-cloud.d.mts",
+        "default": "./dist/providers-cloud.mjs"
+      },
+      "require": {
+        "types": "./dist/providers-cloud.d.cts",
+        "default": "./dist/providers-cloud.cjs"
+      },
+      "default": "./dist/providers-cloud.mjs"
+    },
     "./types": {
       "react-native": {
         "types": "./dist/types.d.mts",
@@ -153,6 +168,36 @@
         "default": "./dist/types.cjs"
       },
       "default": "./dist/types.mjs"
+    },
+    "./route": {
+      "react-native": {
+        "types": "./dist/route.d.mts",
+        "default": "./dist/route.mjs"
+      },
+      "import": {
+        "types": "./dist/route.d.mts",
+        "default": "./dist/route.mjs"
+      },
+      "require": {
+        "types": "./dist/route.d.cts",
+        "default": "./dist/route.cjs"
+      },
+      "default": "./dist/route.mjs"
+    },
+    "./routing": {
+      "react-native": {
+        "types": "./dist/routing.d.mts",
+        "default": "./dist/routing.mjs"
+      },
+      "import": {
+        "types": "./dist/routing.d.mts",
+        "default": "./dist/routing.mjs"
+      },
+      "require": {
+        "types": "./dist/routing.d.cts",
+        "default": "./dist/routing.cjs"
+      },
+      "default": "./dist/routing.mjs"
     },
     "./retry": {
       "react-native": {
@@ -199,25 +244,36 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/model-runtime/tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.125",
-    "@ai-sdk/azure": "^3.0.116",
-    "@ai-sdk/deepseek": "2.0.79",
-    "@ai-sdk/gateway": "^3.0.104",
-    "@ai-sdk/google": "3.0.146",
-    "@ai-sdk/openai": "^3.0.137",
-    "@ai-sdk/openai-compatible": "^2.0.72",
-    "@ai-sdk/provider": "^3.0.15",
-    "@ai-sdk/provider-utils": "^4.0.48",
-    "@ai-sdk/xai": "^3.0.126",
-    "@cherrystudio/ai-sdk-provider": "workspace:*",
+    "@ai-sdk/anthropic": "catalog:",
+    "@ai-sdk/azure": "catalog:",
+    "@ai-sdk/bytedance": "catalog:",
+    "@ai-sdk/cerebras": "catalog:",
+    "@ai-sdk/deepseek": "catalog:",
+    "@ai-sdk/gateway": "catalog:",
+    "@ai-sdk/google": "catalog:",
+    "@ai-sdk/groq": "catalog:",
+    "@ai-sdk/huggingface": "catalog:",
+    "@ai-sdk/mistral": "catalog:",
+    "@ai-sdk/open-responses": "catalog:",
+    "@ai-sdk/openai": "catalog:",
+    "@ai-sdk/openai-compatible": "catalog:",
+    "@ai-sdk/perplexity": "catalog:",
+    "@ai-sdk/provider": "catalog:",
+    "@ai-sdk/provider-utils": "catalog:",
+    "@ai-sdk/togetherai": "catalog:",
+    "@ai-sdk/xai": "catalog:",
     "@cherrystudio/provider-registry": "workspace:*",
     "@openrouter/ai-sdk-provider": "^2.10.0",
     "ai-retry": "^1.11.0",
     "ollama-ai-provider-v2": "3.3.1",
     "tokenx": "^1.1.0",
-    "zod": "4.6.6"
+    "voyage-ai-provider": "^3.0.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
+    "@ai-sdk/amazon-bedrock": "catalog:",
+    "@ai-sdk/google-vertex": "catalog:",
+    "@opeoginni/github-copilot-openai-compatible": "^1.0.0",
     "@types/node": "^24.10.4",
     "ai": "6.0.185",
     "tsdown": "0.23.8",
@@ -225,7 +281,21 @@
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
+    "@ai-sdk/amazon-bedrock": "^4.0.0",
+    "@ai-sdk/google-vertex": "^4.0.0",
+    "@opeoginni/github-copilot-openai-compatible": "^1.0.0",
     "ai": "^6.0.116"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/amazon-bedrock": {
+      "optional": true
+    },
+    "@ai-sdk/google-vertex": {
+      "optional": true
+    },
+    "@opeoginni/github-copilot-openai-compatible": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=18.0.0"

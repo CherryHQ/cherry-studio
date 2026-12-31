@@ -10,21 +10,30 @@ import {
 
 /** Check if model has reasoning capability. */
 export const isReasoningModel = (model: Pick<RuntimeModel, 'capabilities' | 'reasoning'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.REASONING) || model.reasoning != null
+  (model.capabilities?.includes(MODEL_CAPABILITY.REASONING) ?? false) || model.reasoning != null
 
 /** Check if model supports vision/image input. */
 export const isVisionModel = (model: Pick<RuntimeModel, 'capabilities' | 'inputModalities'>): boolean =>
-  !!(model.capabilities.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) || model.inputModalities?.includes(MODALITY.IMAGE))
+  !!(
+    (model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_RECOGNITION) ?? false) ||
+    model.inputModalities?.includes(MODALITY.IMAGE)
+  )
 
 export const isVideoModel = (model: Pick<RuntimeModel, 'capabilities' | 'inputModalities'>): boolean =>
-  !!(model.capabilities.includes(MODEL_CAPABILITY.VIDEO_RECOGNITION) || model.inputModalities?.includes(MODALITY.VIDEO))
+  !!(
+    (model.capabilities?.includes(MODEL_CAPABILITY.VIDEO_RECOGNITION) ?? false) ||
+    model.inputModalities?.includes(MODALITY.VIDEO)
+  )
 
 export const isAudioModel = (model: Pick<RuntimeModel, 'capabilities' | 'inputModalities'>): boolean =>
-  !!(model.capabilities.includes(MODEL_CAPABILITY.AUDIO_RECOGNITION) || model.inputModalities?.includes(MODALITY.AUDIO))
+  !!(
+    (model.capabilities?.includes(MODEL_CAPABILITY.AUDIO_RECOGNITION) ?? false) ||
+    model.inputModalities?.includes(MODALITY.AUDIO)
+  )
 
 /** Check if model is an embedding model. */
 export const isEmbeddingModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.EMBEDDING)
+  model.capabilities?.includes(MODEL_CAPABILITY.EMBEDDING) ?? false
 
 /** Check if model is a reranking model. */
 export const isRerankModel = (model: { capabilities?: readonly unknown[] | null }): boolean =>
@@ -32,37 +41,40 @@ export const isRerankModel = (model: { capabilities?: readonly unknown[] | null 
 
 /** Check if model supports function calling / tool use. */
 export const isFunctionCallingModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL)
+  model.capabilities?.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false
 
 /** Check if model supports image generation. */
 export const isGenerateImageModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION)
+  model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_GENERATION) ?? false
 
 export const isGenerateVideoModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  !!model.capabilities.includes(MODEL_CAPABILITY.VIDEO_GENERATION)
+  model.capabilities?.includes(MODEL_CAPABILITY.VIDEO_GENERATION) ?? false
 
 export const isGenerateAudioModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  !!model.capabilities.includes(MODEL_CAPABILITY.AUDIO_GENERATION)
+  model.capabilities?.includes(MODEL_CAPABILITY.AUDIO_GENERATION) ?? false
 
 export const isEditImageModel = (model: Pick<RuntimeModel, 'capabilities' | 'inputModalities'>): boolean =>
-  !!(model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) && model.inputModalities?.includes(MODALITY.IMAGE))
+  !!(
+    (model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_GENERATION) ?? false) &&
+    model.inputModalities?.includes(MODALITY.IMAGE)
+  )
 
 export const isSpeechToTextModel = (
   model: Pick<RuntimeModel, 'capabilities' | 'inputModalities' | 'outputModalities'>
 ): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.AUDIO_TRANSCRIPT) ||
-  (model.capabilities.includes(MODEL_CAPABILITY.AUDIO_RECOGNITION) &&
+  (model.capabilities?.includes(MODEL_CAPABILITY.AUDIO_TRANSCRIPT) ?? false) ||
+  ((model.capabilities?.includes(MODEL_CAPABILITY.AUDIO_RECOGNITION) ?? false) &&
     model.inputModalities?.includes(MODALITY.AUDIO) === true &&
     !model.inputModalities.includes(MODALITY.TEXT) &&
     model.outputModalities?.includes(MODALITY.TEXT) === true)
 
 export const isTextToSpeechModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.AUDIO_GENERATION)
+  model.capabilities?.includes(MODEL_CAPABILITY.AUDIO_GENERATION) ?? false
 
 /** Check if model is a dedicated text-to-image model (no text chat). */
 export const isTextToImageModel = (model: Pick<RuntimeModel, 'capabilities'>): boolean =>
-  model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION) &&
-  !model.capabilities.includes(MODEL_CAPABILITY.REASONING)
+  (model.capabilities?.includes(MODEL_CAPABILITY.IMAGE_GENERATION) ?? false) &&
+  !(model.capabilities?.includes(MODEL_CAPABILITY.REASONING) ?? false)
 
 export const isNonChatModel = (
   model: Pick<RuntimeModel, 'capabilities' | 'inputModalities' | 'outputModalities' | 'endpointTypes' | 'supportsChat'>

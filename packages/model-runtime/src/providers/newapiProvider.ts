@@ -11,7 +11,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, Reran
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { applyReasoningModelMaxTokensConversion, OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
+import { applyReasoningModelMaxTokensConversion } from '../wire/reasoningModelTransform'
+import { OpenAICompatibleRerankingModel } from './rerank/openAICompatibleRerankingModel'
 
 export const NEWAPI_PROVIDER_NAME = 'newapi' as const
 const generateGeminiId = createIdGenerator({ prefix: NEWAPI_PROVIDER_NAME })

@@ -3,9 +3,8 @@ import type { EmbeddingModelV3, ImageModelV3, LanguageModelV3, ProviderV3, Reran
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
-
 import { createImageGenerationModel, type ImageGenerationTransport } from '../image/imageGenerationModel'
+import { OpenAICompatibleRerankingModel } from '../rerank/openAICompatibleRerankingModel'
 import { createDashScopeTransport, DEFAULT_DASHSCOPE_IMAGE_BASE_URL } from './dashscopeTransport'
 
 export const DASHSCOPE_PROVIDER_NAME = 'dashscope' as const

@@ -11,6 +11,22 @@ export {
   createAihubmix
 } from './providers/aihubmix/aihubmixProvider'
 export {
+  cherryIn,
+  CHERRYIN_PROVIDER_NAME,
+  type CherryInProvider,
+  type CherryInProviderSettings,
+  createCherryIn,
+  DEFAULT_CHERRYIN_ANTHROPIC_BASE_URL,
+  DEFAULT_CHERRYIN_BASE_URL,
+  DEFAULT_CHERRYIN_GEMINI_BASE_URL
+} from './providers/cherryin/cherryinProvider'
+export {
+  createOpenAICompatibleRerankingModel,
+  OpenAICompatibleRerankingModel,
+  type OpenAICompatibleRerankingModelConfig,
+  type OpenAICompatibleRerankingModelSettings
+} from './providers/rerank/openAICompatibleRerankingModel'
+export {
   buildDashScopeTransport,
   createDashScopeProvider,
   DASHSCOPE_PROVIDER_NAME,

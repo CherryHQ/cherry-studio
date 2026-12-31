@@ -1,5 +1,4 @@
-import type { CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
-
+import type { CherryInProviderSettings } from '../providers/cherryin/cherryinProvider'
 import { ENDPOINT_TYPE, type EndpointType, type RuntimeModel } from '../types/model'
 import { isGenerateImageModel } from '../types/modelPredicates'
 import type { RuntimeProvider } from '../types/provider'

@@ -54,6 +54,8 @@ export {
   COPILOT_USER_AGENT,
   TOKEN_DANCE_APP_URL
 } from './wire/constants'
+export { buildConversationHeaders, COMMAND_CODE_SESSION_HEADER } from './wire/conversationHeader'
+export { normalizeDashScopeResponsesCallIds } from './wire/dashscopeResponsesCallIds'
 export { appendDashScopeWebExtractor } from './wire/dashscopeWebExtractor'
 export { type DataUrlParts, isBase64ImageDataUrl, isDataUrl, parseDataUrl } from './wire/dataUrl'
 export { deepEqual } from './wire/deepEqual'
@@ -89,6 +91,10 @@ export {
   normalizePixelSize
 } from './wire/imageSize'
 export { transformLmStudioRequestBody } from './wire/lmstudio'
+export { applyReasoningModelMaxTokensConversion, isOpenAIReasoningModelId } from './wire/reasoningModelTransform'
+export { withReasoningParamFallback } from './wire/reasoningParamFallback'
+export { withRequestBodyLimitGuard } from './wire/requestBodyLimitGuard'
+export { withSseKeepaliveFilter } from './wire/sseKeepaliveFilter'
 export {
   getReplayEndpoint,
   getReplayRouteId,

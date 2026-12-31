@@ -140,7 +140,10 @@ export class RuntimeExecutor<
     )
   }
 
-  async generateText(params: generateTextParams, wrapModel?: ModelWrapper): Promise<ReturnType<typeof _generateText>> {
+  async generateText(
+    params: generateTextParams,
+    wrapModel?: ModelWrapper
+  ): Promise<Awaited<ReturnType<typeof _generateText>>> {
     const { model } = params
     const requestPlugins = typeof model === 'string' ? [this.resolveModelPlugin] : []
 
@@ -284,6 +287,10 @@ export class RuntimeExecutor<
           }
         : rerankingModel
     return _rerank<VALUE>({ model: observedModel, ...options })
+  }
+
+  public get provider(): ProviderV3 {
+    return this.config.provider
   }
 
   public async languageModel(modelId: string): Promise<LanguageModelV3> {

@@ -25,6 +25,7 @@ export {
   createDeepseekResponsesReasoningReplayMiddleware,
   createDeepseekResponsesToolOrderMiddleware
 } from './middlewares/deepseekResponses'
+export { createFlattenTextContentMiddleware } from './middlewares/flattenTextContent'
 export {
   createGatewayAnthropicCacheMiddleware,
   type GatewayAnthropicCacheOptions,

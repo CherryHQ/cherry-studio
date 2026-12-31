@@ -10,7 +10,10 @@ export default defineConfig({
     wire: 'src/wire.ts',
     middlewares: 'src/middlewares.ts',
     providers: 'src/providers.ts',
+    'providers-cloud': 'src/providers-cloud.ts',
     types: 'src/types.ts',
+    route: 'src/route.ts',
+    routing: 'src/routing.ts',
     retry: 'src/retry.ts',
     runtime: 'src/runtime.ts'
   },

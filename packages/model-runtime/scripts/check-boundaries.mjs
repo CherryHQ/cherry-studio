@@ -20,6 +20,25 @@ const FORBIDDEN_IMPORTS = [
   /^expo(?:[-/]|$)/
 ]
 
+const FORBIDDEN_SDK_IMPORTS = [/^ai(?:\/|$)/, /^@ai-sdk\//]
+
+const ZERO_SDK_SRC_PREFIXES = [
+  'src/types.ts',
+  'src/types/',
+  'src/route.ts',
+  'src/route/',
+  'src/routing.ts',
+  'src/routing/'
+]
+const ZERO_SDK_DIST_FILES = new Set([
+  'dist/types.mjs',
+  'dist/types.cjs',
+  'dist/route.mjs',
+  'dist/route.cjs',
+  'dist/routing.mjs',
+  'dist/routing.cjs'
+])
+
 const FORBIDDEN_PATTERNS = [
   { label: 'global Buffer', regex: /\bBuffer\b/g },
   { label: '__dirname', regex: /\b__dirname\b/g },
@@ -48,10 +67,12 @@ function stripCommentsAndStrings(code) {
   return code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 }
 
-function collectSpecifiers(content) {
+function collectSpecifiers(content, includeTypeOnly = true) {
   const specifiers = []
   const patterns = [
-    /(?:import|export)\s+(?:type\s+)?[\s\S]*?\bfrom\s+['"]([^'"]+)['"]/g,
+    includeTypeOnly
+      ? /(?:import|export)\s+(?:type\s+)?[\s\S]*?\bfrom\s+['"]([^'"]+)['"]/g
+      : /(?:import|export)\s+(?!type\b)[\s\S]*?\bfrom\s+['"]([^'"]+)['"]/g,
     /\bimport\s+['"]([^'"]+)['"]/g,
     /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
     /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g
@@ -62,6 +83,11 @@ function collectSpecifiers(content) {
     }
   }
   return specifiers
+}
+
+function isZeroSdkFile(rel) {
+  const normalized = rel.replace(/\\/g, '/')
+  return ZERO_SDK_DIST_FILES.has(normalized) || ZERO_SDK_SRC_PREFIXES.some((prefix) => normalized.startsWith(prefix))
 }
 
 const failures = []
@@ -83,9 +109,17 @@ for (const file of [...srcFiles, ...distFiles]) {
   const stripped = stripCommentsAndStrings(raw)
   const rel = relative(PACKAGE_ROOT, file)
 
-  for (const spec of collectSpecifiers(stripped)) {
+  for (const spec of collectSpecifiers(stripped, true)) {
     if (FORBIDDEN_IMPORTS.some((rule) => rule.test(spec))) {
       failures.push(`${rel}: forbidden import "${spec}"`)
+    }
+  }
+
+  if (isZeroSdkFile(rel)) {
+    for (const spec of collectSpecifiers(stripped, false)) {
+      if (FORBIDDEN_SDK_IMPORTS.some((rule) => rule.test(spec))) {
+        failures.push(`${rel}: zero-SDK subpath must not have runtime import "${spec}"`)
+      }
     }
   }
 
@@ -104,5 +138,5 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `check:boundaries passed (${srcFiles.length} source files, ${distFiles.length} built bundles; zero Node/RN violations)`
+  `check:boundaries passed (${srcFiles.length} source files, ${distFiles.length} built bundles; zero Node/RN/SDK violations)`
 )

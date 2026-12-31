@@ -1,6 +1,5 @@
-import { applyReasoningModelMaxTokensConversion } from '@cherrystudio/ai-sdk-provider'
-
 import { ENDPOINT_TYPE, type EndpointType } from '../types/model'
+import { applyReasoningModelMaxTokensConversion } from '../wire/reasoningModelTransform'
 import { isCustomProviderNamespace } from './options'
 
 export type ChatBodyHook = (body: Record<string, unknown>) => void

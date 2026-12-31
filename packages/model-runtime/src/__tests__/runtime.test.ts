@@ -189,7 +189,10 @@ describe('@cherrystudio/model-runtime/runtime', () => {
     expect(resolveProviderVariant('azure', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('azure-responses')
     expect(resolveProviderVariant('xai', ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('xai-responses')
 
-    expect(resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('openai')
+    expect(resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES)).toBe('open-responses')
+    expect(resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES, { openai: 'openai' })).toBe(
+      'openai'
+    )
     expect(
       resolveAiSdkProviderId({ endpointConfigs: {} }, ENDPOINT_TYPE.OPENAI_RESPONSES, {
         openai: 'openai',

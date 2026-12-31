@@ -9,8 +9,7 @@ import type { XaiProvider, XaiProviderSettings } from '@ai-sdk/xai'
 import type { OpenRouterProvider, OpenRouterProviderSettings } from '@openrouter/ai-sdk-provider'
 import { customProvider, type LanguageModel } from 'ai'
 
-import type { CherryInProvider, CherryInProviderSettings } from '@cherrystudio/ai-sdk-provider'
-
+import type { CherryInProvider, CherryInProviderSettings } from '../../providers/cherryin/cherryinProvider'
 import type { ProviderExtensionConfig } from './ProviderExtension'
 import { ProviderExtension } from './ProviderExtension'
 import type {
@@ -34,8 +33,8 @@ function createLazyOpenAICompatibleRerankingModel(
     provider: `${settings.name}.rerank`,
     modelId,
     doRerank: async (options) => {
-      modelPromise ??= import('@cherrystudio/ai-sdk-provider').then(({ createOpenAICompatibleRerankingModel }) =>
-        createOpenAICompatibleRerankingModel(modelId, settings)
+      modelPromise ??= import('../../providers/rerank/openAICompatibleRerankingModel').then(
+        ({ createOpenAICompatibleRerankingModel }) => createOpenAICompatibleRerankingModel(modelId, settings)
       )
       return (await modelPromise).doRerank(options)
     }
@@ -120,7 +119,7 @@ const AzureExtension = ProviderExtension.create({
 const CherryInExtension = ProviderExtension.create({
   name: 'cherryin',
   supportsImageGeneration: true,
-  create: async (settings) => (await import('@cherrystudio/ai-sdk-provider')).createCherryIn(settings),
+  create: async (settings) => (await import('../../providers/cherryin/cherryinProvider')).createCherryIn(settings),
   variants: [
     {
       suffix: 'chat',
@@ -170,7 +169,7 @@ const OpenAICompatibleExtension = ProviderExtension.create({
     }
     const [{ createOpenAICompatible }, { applyReasoningModelMaxTokensConversion }] = await Promise.all([
       import('@ai-sdk/openai-compatible'),
-      import('@cherrystudio/ai-sdk-provider')
+      import('../../wire/reasoningModelTransform')
     ])
     const { transformRequestBody } = settings
     return createOpenAICompatible({

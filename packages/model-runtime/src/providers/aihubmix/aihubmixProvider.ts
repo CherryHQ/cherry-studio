@@ -13,11 +13,11 @@ import type {
 import type { FetchFunction } from '@ai-sdk/provider-utils'
 import { createIdGenerator, loadApiKey, withoutTrailingSlash } from '@ai-sdk/provider-utils'
 
-import { OpenAICompatibleRerankingModel } from '@cherrystudio/ai-sdk-provider'
 import { ENDPOINT_TYPE, type EndpointType } from '@cherrystudio/provider-registry'
 
 import type { RuntimeLogger } from '../../host'
 import { resolveAihubmixChatFamily } from '../../wire/gatewayChatRouting'
+import { OpenAICompatibleRerankingModel } from '../rerank/openAICompatibleRerankingModel'
 import { createAihubmixImageModel } from './aihubmixImageModel'
 
 export const AIHUBMIX_PROVIDER_NAME = 'aihubmix' as const
