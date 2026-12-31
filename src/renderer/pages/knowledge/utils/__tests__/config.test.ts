@@ -44,7 +44,7 @@ describe('createKnowledgeV2RagConfigFormValues', () => {
       chunkSeparator: '\\n\\n',
       embeddingModelId: 'openai::text-embedding-3-small',
       rerankModelId: 'jina::jina-reranker-v2-base-multilingual',
-      documentCount: 6,
+      documentCount: 10,
       threshold: 0
     })
   })
@@ -112,5 +112,13 @@ describe('buildKnowledgeV2RagConfigPatch', () => {
     )
 
     expect(buildKnowledgeRagConfigPatch(initialValues, initialValues)).toEqual({})
+  })
+
+  it('persists an explicit Top K of 6 when the stored count is unset', () => {
+    const initialValues = createKnowledgeRagConfigFormValues(createKnowledgeBase({ documentCount: undefined }))
+
+    expect(buildKnowledgeRagConfigPatch(initialValues, { ...initialValues, documentCount: 6 })).toEqual({
+      documentCount: 6
+    })
   })
 })

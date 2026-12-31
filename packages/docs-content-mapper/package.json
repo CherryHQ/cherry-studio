@@ -1,0 +1,46 @@
+{
+  "name": "@cherrystudio/docs-content-mapper",
+  "version": "0.0.1",
+  "private": true,
+  "description": "TypeScript 7.1 content mapper for compile-time verification of Cherry Studio documentation",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "pnpm --workspace-root test:docs-content-mapper",
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/docs-content-mapper/tsconfig.json"
+  },
+  "dependencies": {
+    "gray-matter": "4.0.3",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "^11.0.5",
+    "unist-util-visit": "5.0.0"
+  },
+  "devDependencies": {
+    "@types/mdast": "4.0.4",
+    "@types/node": "24.10.4",
+    "@types/unist": "3.0.3",
+    "tsdown": "0.23.8",
+    "typescript": "7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "typescript": {
+    "contentMapper": {
+      "dynamicConfig": true,
+      "exec": [
+        "node",
+        "./dist/cli.mjs"
+      ],
+      "extensions": [
+        ".md"
+      ]
+    }
+  }
+}

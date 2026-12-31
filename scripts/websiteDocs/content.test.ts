@@ -78,6 +78,26 @@ describe('documentation reconciliation', () => {
     expect(changedFiles(f.repo, updated, updated)).toEqual([])
   })
 
+  it.each(['content/', 'content/i18n/english/'])(
+    'syncs generated reference snapshots from the website under %s',
+    (prefix) => {
+      const ranking = `${prefix}other/model_rank/text.md`
+      const obsolete = `${prefix}other/models-info/obsolete.md`
+      const added = `${prefix}other/models-info/audio.md`
+      const desktopGuide = `${prefix}other/guide.md`
+      const asset = `${prefix}other/models-info/assets/chart.png`
+      const desktopEdits = { [desktopGuide]: 'keep\n', [asset]: Buffer.from([0, 3, 255]) }
+      const f = fixture()
+      const base = f.tree({ ...source, [ranking]: 'base\n', [obsolete]: 'base\n' })
+      const desktop = f.tree({ ...source, [ranking]: 'older\n', [obsolete]: 'older\n', ...desktopEdits })
+      const website = f.tree({ ...source, [ranking]: 'latest\n', [added]: 'new\n' })
+      const result = mergeContent(f.repo, base, desktop, website)
+      expect(result.conflicts).toEqual([])
+      expect(result.tree).toBe(f.tree({ ...source, [ranking]: 'latest\n', [added]: 'new\n', ...desktopEdits }))
+      expect(mergeContent(f.repo, base, result.tree, result.tree)).toEqual(result)
+    }
+  )
+
   it.each(['text', 'binary', 'delete-edit', 'add-add'])('blocks a whole batch for a %s conflict', (kind) => {
     const f = fixture()
     const bytes = kind === 'binary' ? Buffer.from([0, 1, 2]) : 'base\n'

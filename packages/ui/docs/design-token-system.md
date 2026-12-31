@@ -287,7 +287,7 @@ Every variable in this section must resolve in both light and dark modes.
 | Accent | `accent`, `accent-foreground` | Hovered or selected interactive content |
 | Destructive | `destructive`, `destructive-foreground` | Dangerous user action |
 | Controls | `border`, `input`, `ring` | Structure, control outline, and focus indication |
-| Charts | `chart-1` through `chart-5` | Default categorical data series |
+| Charts | `chart-1` through `chart-8` | Default categorical data series |
 
 The complete sidebar group is:
 
@@ -321,7 +321,9 @@ The contract preserves current design decisions by using the existing semantic l
 | sidebar group | matching existing `--cs-sidebar-*` values |
 
 Charts are additive because the shared layer currently has no complete chart contract. They use an explicit,
-mode-aware five-color sequence and do not change existing component rendering until consumed.
+mode-aware eight-color sequence that the Chart composite and Mermaid diagrams read. Adjacent series,
+and every series against the first, stay apart under simulated protan and deutan vision, so recheck
+the palette before reordering or adding a color.
 
 ### 4.3 Cherry Studio product color extensions
 

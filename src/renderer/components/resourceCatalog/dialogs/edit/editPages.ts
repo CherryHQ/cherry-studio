@@ -8,10 +8,8 @@ export type EditPage =
   | 'mcp'
   | 'channels'
   | 'tasks'
-  | 'heartbeat'
   | 'memory'
   | 'context'
-  | 'parameters'
 
 export type EditSubPage = Exclude<EditPage, 'settings'>
 

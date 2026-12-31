@@ -13,7 +13,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 vi.mock('../../MessageListProvider', () => ({
   useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false, codeFancyBlock: true }),
-  useOptionalMessageListActions: () => undefined
+  useOptionalMarkdownActions: () => undefined
 }))
 
 vi.mock('@renderer/components/Preview/MermaidPreview', () => ({

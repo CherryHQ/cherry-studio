@@ -28,7 +28,7 @@ import { app, BrowserWindow, screen } from 'electron'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { type Activatable, BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isMac, isWin } from '@main/core/platform'
+import { isLinux, isMac, isWin } from '@main/core/platform'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 
@@ -131,8 +131,8 @@ export class QuickAssistantService extends BaseService implements Activatable {
     // and any future re-creation path uniformly.
     const wm = application.get('WindowManager')
     this.registerDisposable(
-      wm.onWindowCreatedByType(WindowType.QuickAssistant, ({ window }) => {
-        this.setupQuickAssistant(window)
+      wm.onWindowCreatedByType(WindowType.QuickAssistant, ({ id, window }) => {
+        this.setupQuickAssistant(id, window)
       })
     )
 
@@ -191,7 +191,8 @@ export class QuickAssistantService extends BaseService implements Activatable {
     if (this.windowId) {
       // QuickAssistant is a singleton — wm.close() falls through to destroyWindow()
       // just like wm.destroy() would, but stays in the Consumer API layer. The
-      // registered 'closed' listener clears this.windowId via onClosed in setupQuickAssistant.
+      // 'closed' listener in setupQuickAssistant also clears this.windowId, which
+      // covers windows closed outside this path.
       const wm = application.get('WindowManager')
       wm.close(this.windowId)
       this.windowId = null
@@ -223,12 +224,13 @@ export class QuickAssistantService extends BaseService implements Activatable {
         if (this.mainWindowRef === mainWindow) {
           this.mainWindowRef = null
         }
+        listeners.dispose()
       }
 
       mainWindow.on('show', onMainVisible)
       mainWindow.on('restore', onMainVisible)
       mainWindow.on('closed', onMainClosed)
-      this.registerDisposable(() => {
+      const listeners = this.registerDisposable(() => {
         mainWindow.removeListener('show', onMainVisible)
         mainWindow.removeListener('restore', onMainVisible)
         mainWindow.removeListener('closed', onMainClosed)
@@ -304,7 +306,17 @@ export class QuickAssistantService extends BaseService implements Activatable {
    * listeners. Invoked once per fresh window from the onWindowCreatedByType
    * subscription registered in onInit.
    */
-  private setupQuickAssistant(window: BrowserWindow) {
+  private setupQuickAssistant(windowId: string, window: BrowserWindow) {
+    const preferenceService = application.get('PreferenceService')
+    const reapplyZoom = () => {
+      if (!window.isDestroyed()) {
+        window.webContents.setZoomFactor(preferenceService.get('app.zoom_factor'))
+      }
+    }
+    reapplyZoom()
+    // The initial call precedes navigation; apply again once a live render frame exists.
+    window.once('ready-to-show', reapplyZoom)
+
     this.setupQuickAssistantWebContents(window)
 
     // Declarative window infra (initial alwaysOnTop level, cross-workspace visibility,
@@ -344,11 +356,25 @@ export class QuickAssistantService extends BaseService implements Activatable {
     window.on('blur', onBlur)
     window.on('show', onShow)
     window.on('hide', onHide)
-    this.registerDisposable(() => {
+    window.on('will-resize', reapplyZoom)
+    window.on('restore', reapplyZoom)
+    if (isLinux) {
+      window.on('resize', reapplyZoom)
+    }
+    const listeners = this.registerDisposable(() => {
       if (window.isDestroyed()) return
       window.removeListener('blur', onBlur)
       window.removeListener('show', onShow)
       window.removeListener('hide', onHide)
+      window.removeListener('will-resize', reapplyZoom)
+      window.removeListener('restore', reapplyZoom)
+      if (isLinux) {
+        window.removeListener('resize', reapplyZoom)
+      }
+    })
+    window.once('closed', () => {
+      if (this.windowId === windowId) this.windowId = null
+      listeners.dispose()
     })
   }
 

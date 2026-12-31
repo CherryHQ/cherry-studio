@@ -57,5 +57,7 @@ export const AI_SDK_NATIVE_BINDINGS = {
 
 /** The binding entry for a canonical `key`, or `undefined` for vendor-bag params. */
 export function nativeBindingFor(key: string): NativeBinding | undefined {
-  return (AI_SDK_NATIVE_BINDINGS as Record<string, NativeBinding | undefined>)[key]
+  return Object.hasOwn(AI_SDK_NATIVE_BINDINGS, key)
+    ? (AI_SDK_NATIVE_BINDINGS as Record<string, NativeBinding | undefined>)[key]
+    : undefined
 }

@@ -59,9 +59,7 @@ describe('FileEntryService', () => {
       const entry = fileEntryService.findById(id)
       expect(entry?.id).toBe(id)
       expect(entry?.origin).toBe('internal')
-      if (entry?.origin === 'internal') {
-        expect(entry.size).toBe(11)
-      }
+      expect(entry).toMatchObject({ size: 11 })
     })
 
     it('returns null for missing id', async () => {
@@ -105,11 +103,7 @@ describe('FileEntryService', () => {
       })
 
       const entry = fileEntryService.findById(id)
-      if (entry?.origin === 'internal') {
-        expect(entry.deletedAt).toBe(now)
-      } else {
-        throw new Error('expected internal entry')
-      }
+      expect(entry).toMatchObject({ origin: 'internal', deletedAt: now })
     })
   })
 
@@ -1234,10 +1228,7 @@ describe('FileEntryService', () => {
       })
       expect(entry.id).toBe(id)
       expect(entry.origin).toBe('internal')
-      if (entry.origin === 'internal') {
-        expect(entry.size).toBe(11)
-        expect(entry.contentHash).toBeNull()
-      }
+      expect(entry).toMatchObject({ size: 11, contentHash: null })
       expect(entry.createdAt).toBeGreaterThan(0)
       expect(entry.updatedAt).toBeGreaterThan(0)
     })
@@ -1269,9 +1260,7 @@ describe('FileEntryService', () => {
       // come from File IPC `getMetadata`); the DB still stores `size: null`.
       expect(entry.origin).toBe('external')
       expect(entry).not.toHaveProperty('size')
-      if (entry.origin === 'external') {
-        expect(entry.externalPath).toBe('/Users/me/doc.pdf')
-      }
+      expect(entry).toMatchObject({ externalPath: '/Users/me/doc.pdf' })
     })
 
     it('throws when external row has non-null size (schema mirrors fe_size_internal_only)', async () => {
@@ -2256,9 +2245,7 @@ describe('FileEntryService', () => {
       const entries = fileEntryService.findMany({ origin: 'external' })
       expect(entries.map((e) => e.id)).toEqual([id])
       expect(entries[0].origin).toBe('external')
-      if (entries[0].origin === 'external') {
-        expect(entries[0].externalPath).toBe(nfdPath) // byte-faithful, still NFD
-      }
+      expect(entries[0]).toMatchObject({ externalPath: nfdPath }) // byte-faithful, still NFD
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 
@@ -2293,6 +2280,89 @@ describe('FileEntryService', () => {
         expect.stringContaining('un-parseable'),
         expect.objectContaining({ id })
       )
+    })
+  })
+
+  describe('countReferencedTrashBefore', () => {
+    it('counts only referenced trashed entries strictly before cutoffMs', async () => {
+      const cutoffMs = Date.now()
+      const heldBefore = '019606a0-0000-7000-8000-00000000ac01' as FileEntryId
+      const freeBefore = '019606a0-0000-7000-8000-00000000ac02' as FileEntryId
+      const heldAtCutoff = '019606a0-0000-7000-8000-00000000ac03' as FileEntryId
+      const heldActive = '019606a0-0000-7000-8000-00000000ac04' as FileEntryId
+
+      await dbh.db.insert(topicTable).values({ id: 'ref-topic', name: 'holder', orderKey: 'a0' })
+      await dbh.db.insert(messageTable).values([
+        {
+          id: 'vroot-ref-topic',
+          parentId: null,
+          topicId: 'ref-topic',
+          role: 'root',
+          data: { parts: [] },
+          status: 'success'
+        },
+        {
+          id: 'ref-msg-1',
+          parentId: 'vroot-ref-topic',
+          topicId: 'ref-topic',
+          role: 'user',
+          data: { parts: [] },
+          status: 'success'
+        }
+      ])
+      await dbh.db.insert(fileEntryTable).values([
+        {
+          id: heldBefore,
+          origin: 'internal',
+          name: 'a',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: freeBefore,
+          origin: 'internal',
+          name: 'b',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs - 10,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 10
+        },
+        {
+          id: heldAtCutoff,
+          origin: 'internal',
+          name: 'c',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: cutoffMs,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs
+        },
+        {
+          id: heldActive,
+          origin: 'internal',
+          name: 'd',
+          ext: 'txt',
+          size: 1,
+          externalPath: null,
+          deletedAt: null,
+          createdAt: cutoffMs - 20,
+          updatedAt: cutoffMs - 20
+        }
+      ])
+      await dbh.db.insert(chatMessageFileRefTable).values([
+        { id: 'cmfr-1', fileEntryId: heldBefore, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-2', fileEntryId: heldAtCutoff, sourceId: 'ref-msg-1', role: 'attachment' },
+        { id: 'cmfr-3', fileEntryId: heldActive, sourceId: 'ref-msg-1', role: 'attachment' }
+      ])
+
+      expect(fileEntryService.countReferencedTrashBefore(cutoffMs)).toBe(1)
     })
   })
 })

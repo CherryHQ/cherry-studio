@@ -43,7 +43,7 @@ icon: language
 {% step %}
 #### 1. 上传 PDF 并检查依赖
 
-点击【拖入或点击上传图片/文档】选择一个 PDF。页面提示缺少或版本过旧时，安装或更新 BabelDOC；安装由 Cherry Studio 的【环境依赖】统一管理。
+点击【拖入或点击上传图片/文档】选择一个 PDF。页面提示缺少或版本过旧时，安装或更新 BabelDOC；安装由 Cherry Studio 的【本地工具】统一管理。
 {% endstep %}
 
 {% step %}

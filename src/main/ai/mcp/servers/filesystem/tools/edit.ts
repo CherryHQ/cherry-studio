@@ -1,8 +1,13 @@
 import fs from 'fs/promises'
+import { isUtf8 } from 'node:buffer'
 import path from 'path'
 
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+
+import { writeIfUnchangedByPath } from '@main/services/file'
+import { hashContent, PathStaleVersionError } from '@main/utils/file'
+import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
 
 import { logger, replaceWithFuzzyMatch, validatePath } from '../types'
 
@@ -16,7 +21,8 @@ export const EditToolSchema = z.object({
 
 // Tool definition with detailed description
 export const editToolDefinition = {
-  description: `Replace an exact string in a workspace file. Read it first; old_string must be unique unless replace_all.`,
+  title: 'Edit file',
+  description: `Replace an exact string in a UTF-8 workspace text file. Read it first; old_string must be unique unless replace_all.`,
   inputSchema: EditToolSchema
 }
 
@@ -25,14 +31,16 @@ export async function handleEditTool(args: z.infer<typeof EditToolSchema>, baseD
   const { file_path: filePath, old_string: oldString, new_string: newString, replace_all: replaceAll } = args
 
   // Validate path
-  const validPath = await validatePath(filePath, baseDir)
+  const validPath = AbsoluteFilePathSchema.parse(await validatePath(filePath, baseDir))
 
   // Check if file exists
+  let version: FileVersion
   try {
     const stats = await fs.stat(validPath)
     if (!stats.isFile()) {
       throw new Error(`Path is not a file: ${filePath}`)
     }
+    version = { mtime: Math.floor(stats.mtimeMs), size: stats.size }
   } catch (error: any) {
     if (error.code === 'ENOENT') {
       // If old_string is empty, this is a create new file operation
@@ -62,7 +70,7 @@ export async function handleEditTool(args: z.infer<typeof EditToolSchema>, baseD
   }
 
   // Read current content
-  const content = await fs.readFile(validPath, 'utf-8')
+  const bytes = await fs.readFile(validPath)
 
   // Handle special case: old_string is empty (create file with content)
   if (oldString === '') {
@@ -81,11 +89,19 @@ export async function handleEditTool(args: z.infer<typeof EditToolSchema>, baseD
     }
   }
 
-  // Perform the replacement with fuzzy matching
+  if (!isUtf8(bytes) || bytes.includes(0)) {
+    throw new Error(`Cannot partially edit ${filePath}: expected UTF-8 text without NUL bytes.`)
+  }
+  const content = bytes.toString('utf8')
   const newContent = replaceWithFuzzyMatch(content, oldString, newString, replaceAll)
 
-  // Write the modified content
-  await fs.writeFile(validPath, newContent, 'utf-8')
+  try {
+    await writeIfUnchangedByPath(validPath, Buffer.from(newContent), version, hashContent(bytes))
+  } catch (error) {
+    if (!(error instanceof PathStaleVersionError)) throw error
+    logger.warn('File changed during edit', { path: validPath })
+    throw new Error('File changed during edit. Read it again before editing.')
+  }
 
   logger.info('File edited', {
     path: validPath,

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
+import { type IpcMainEvent, ipcMain } from 'electron'
+
 import { application } from '@application'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { validateSender } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 import { IpcChannel } from '@shared/IpcChannel'
 
@@ -43,7 +46,8 @@ export class PythonService extends BaseService {
   }
 
   private registerIpcHandlers() {
-    this.ipcOn(IpcChannel.Python_ExecutionResponse, (_, response: PythonExecutionResponse) => {
+    const onResponse = (event: IpcMainEvent, response: PythonExecutionResponse) => {
+      if (!validateSender(event)) return
       const request = this.pendingRequests.get(response.id)
       if (request) {
         clearTimeout(request.timeoutId)
@@ -54,7 +58,9 @@ export class PythonService extends BaseService {
           request.resolve(response.result || '')
         }
       }
-    })
+    }
+    ipcMain.on(IpcChannel.Python_ExecutionResponse, onResponse)
+    this.registerDisposable(() => ipcMain.removeListener(IpcChannel.Python_ExecutionResponse, onResponse))
   }
 
   /**

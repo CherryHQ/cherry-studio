@@ -11,7 +11,7 @@ const MIN_THUMB = 6
 const DEFAULT_COLUMNS = 3
 
 const chipClass = {
-  base: 'flex min-h-10 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[10px] px-1 py-1 text-[11px] leading-tight transition-all',
+  base: 'flex min-h-10 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[10px] px-1 py-1 text-[11px] leading-tight transition-[color,background-color,box-shadow]',
   active:
     'bg-secondary-active text-foreground ring-1 ring-inset ring-[color:color-mix(in_oklch,var(--foreground)_33.3333%,transparent)]',
   inactive: 'bg-muted text-foreground-tertiary hover:bg-secondary-hover hover:text-foreground',
@@ -25,7 +25,7 @@ function RatioShape({ ratio, selected }: { ratio: Dim; selected: boolean }) {
 
   return (
     <span
-      className={cn('inline-block rounded-[2px] border border-current transition-all', !selected && 'opacity-40')}
+      className={cn('inline-block rounded-[2px] border border-current transition-opacity', !selected && 'opacity-40')}
       style={{ width: w, height: h }}
     />
   )
@@ -80,18 +80,21 @@ export default function SizeChipsField({
         const label = option.label || optionValue
         const isSelected = value === optionValue
         const chipLabel = deriveChipLabel(label, optionValue)
+        const optionDisabled = Boolean(disabled || option.disabled)
 
         return (
           <button
             type="button"
             key={optionValue}
-            disabled={disabled}
+            disabled={optionDisabled}
             className={cn(
               chipClass.base,
               isSelected ? chipClass.active : chipClass.inactive,
-              disabled && chipClass.disabled
+              optionDisabled && chipClass.disabled
             )}
-            onClick={() => onChange({ [fieldKey]: optionValue })}>
+            onClick={() => {
+              if (!optionDisabled) onChange({ [fieldKey]: optionValue })
+            }}>
             <RatioThumb value={optionValue} selected={isSelected} />
             <span className="block max-w-full truncate font-medium tracking-tight">{chipLabel}</span>
           </button>

@@ -6,19 +6,19 @@ import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { useOverflowIconOnly } from '@renderer/hooks/useOverflowIconOnly'
 import { cn } from '@renderer/utils/style'
 
-export const COMPOSER_TOOLBAR_CLASS = 'flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden'
+// The cancelled 3px padding keeps focus halos inside the clip; overflow stays hidden (not clip) so focusing a
+// clipped control scrolls it into view.
+export const COMPOSER_TOOLBAR_CLASS =
+  '-m-[3px] box-content flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden p-[3px]'
 export const COMPOSER_SELECTOR_BUTTON_CLASS = 'h-7 shrink-0 gap-1.5 rounded-full px-2 text-xs'
 export const COMPOSER_BELOW_SELECTOR_BUTTON_CLASS =
   'h-8 shrink-0 gap-1.5 rounded-lg border border-transparent bg-transparent px-2.5 text-xs font-medium text-foreground shadow-none hover:bg-accent active:bg-accent disabled:bg-transparent disabled:text-foreground-disabled [&_.lucide:not(.lucide-custom)]:text-muted-foreground hover:[&_.lucide:not(.lucide-custom)]:text-foreground'
 export const COMPOSER_SEND_ACCESSORY_BUTTON_CLASS =
-  'size-7.5 shrink-0 rounded-full text-muted-foreground! duration-150 ease-in-out hover:bg-accent/60 hover:text-foreground! dark:text-foreground! dark:disabled:text-muted-foreground! dark:data-[active=true]:text-primary! dark:data-[active=true]:hover:text-primary! data-[active=true]:bg-accent data-[active=true]:text-primary! data-[active=true]:hover:text-primary! [&_.lucide:not(.lucide-custom)]:text-current!'
+  'size-7.5 shrink-0 rounded-full text-muted-foreground duration-150 ease-in-out hover:bg-accent/60 hover:text-foreground focus-visible:text-foreground data-[active=true]:bg-accent data-[active=true]:text-primary data-[active=true]:hover:text-primary data-[active=true]:focus-visible:text-primary'
 /** Lets a top-bar selector shorten its label to 5rem, never widening a shorter one, before the bar collapses to icons. */
 export const COMPOSER_TOP_BAR_SHRINK_CLASS = 'min-w-[calc-size(max-content,min(size,5rem))] shrink'
 export const COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS = 'w-8 justify-center px-0'
 export const COMPOSER_ICON_ONLY_LABEL_CLASS = 'sr-only'
-/** The top bar's Assistant / Agent avatar, a button of its own that toggles the profile pane. */
-export const COMPOSER_PROFILE_AVATAR_BUTTON_CLASS =
-  'flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent'
 
 type RenderContextControls = (args: { side: 'top' | 'bottom'; iconOnly: boolean }) => ReactNode
 
@@ -61,7 +61,7 @@ export const ComposerToolbarControls = ({
 
   if (toolMenuPlacement === 'beforeContext') {
     return (
-      <div ref={toolbarRef} className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
+      <div ref={toolbarRef} data-composer-fit-group="" className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
         {leading}
         <ComposerToolMenuControls
           inputAdapter={inputAdapter}
@@ -74,7 +74,7 @@ export const ComposerToolbarControls = ({
   }
 
   return (
-    <div ref={toolbarRef} className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
+    <div ref={toolbarRef} data-composer-fit-group="" className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
       {leading}
       {contextControls}
       <ComposerToolMenuControls

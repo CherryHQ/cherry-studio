@@ -126,6 +126,7 @@ export interface StreamAdapterOptions {
   messageId?: string
   /** Initial input token count */
   inputTokens?: number
+  includeUsage?: boolean
   /** Restore a provider-safe tool name to the identity expected by the API client. */
   toClientToolName?: (toolName: string) => string
   /** Restore a client tool call's name and optional namespace (OpenAI Responses MCP namespace tools). */

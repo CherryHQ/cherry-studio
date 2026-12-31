@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react'
 import { ChevronRight, Loader2, Mail } from 'lucide-react'
+import { expect } from 'storybook/test'
 
-import { Button } from '@cherrystudio/ui'
+import { Button, CircularProgress } from '@cherrystudio/ui'
 
 const meta: Meta<typeof Button> = {
   title: 'Components/Primitives/Button',
@@ -357,4 +358,51 @@ export const RealWorldExamples: Story = {
       </div>
     </div>
   )
+}
+
+export const IconSizing: Story = {
+  render: () => (
+    <div className="flex items-center gap-2">
+      <Button>
+        <Mail />
+        Inbox
+      </Button>
+      <Button asChild>
+        <a href="#inbox">
+          <Mail />
+          Open inbox
+        </a>
+      </Button>
+      <Button>
+        <span>
+          <Mail size={12} />
+        </span>
+        Compact
+      </Button>
+      <Button size="icon-navbar" aria-label="Navigation">
+        <Mail />
+      </Button>
+      <Button size="icon-navbar" aria-label="Custom navigation">
+        <span>
+          <Mail size={12} />
+        </span>
+      </Button>
+      <Button variant="ghost">
+        <CircularProgress value={72} size={32} strokeWidth={3} />
+        Download
+      </Button>
+    </div>
+  ),
+  play: async ({ canvas }) => {
+    for (const [control, size] of [
+      [canvas.getByRole('button', { name: 'Inbox' }), 16],
+      [canvas.getByRole('link', { name: 'Open inbox' }), 16],
+      [canvas.getByRole('button', { name: 'Compact' }), 12],
+      [canvas.getByRole('button', { name: 'Navigation' }), 18],
+      [canvas.getByRole('button', { name: 'Custom navigation' }), 12],
+      [canvas.getByRole('button', { name: 'Download' }), 32]
+    ] as const) {
+      await expect(control.querySelector('svg')).toHaveStyle({ width: `${size}px`, height: `${size}px` })
+    }
+  }
 }

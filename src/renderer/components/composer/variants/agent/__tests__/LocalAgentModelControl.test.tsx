@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, CHERRYAI_PROVIDER_ID } from '@shared/data/presets/cherryai'
 import type { AgentEntity } from '@shared/data/types/agent'
 import type { Model } from '@shared/data/types/model'
 import { CLI_API_GATEWAY_PROVIDER_ID, CodeCli } from '@shared/types/codeCli'
@@ -24,7 +25,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useCache')
-vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() }, useIpcOn: vi.fn() }))
 const { updateNativeModel } = vi.hoisted(() => ({ updateNativeModel: vi.fn() }))
 vi.mock('@renderer/hooks/agent/useAgent', () => ({ useUpdateAgent: () => ({ updateNativeModel }) }))
 
@@ -64,10 +65,14 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.hasAttribute('data-index') ? 42 : 320
   })
+  const getRect = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('dynamic-virtual-list') ? new DOMRect(0, 0, 400, 320) : getRect.call(this)
+  })
   updateNativeModel.mockReset()
-  vi.mocked(ipcApi.request).mockImplementation(
-    async () => ({ files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }] }) as never
-  )
+  vi.mocked(ipcApi.request).mockImplementation(async () => ({
+    files: [{ target: 'opencode-config', path: '/test/opencode.json', content: null }]
+  }))
 })
 
 afterEach(() => vi.restoreAllMocks())
@@ -128,6 +133,28 @@ describe('local agent model persistence', () => {
     expect(updateNativeModel).not.toHaveBeenCalled()
   })
 
+  it('renders cached ACP models immediately while disconnected and persists offline selection', async () => {
+    const user = userEvent.setup()
+    render(
+      <LocalAgentModelControl
+        agent={agent}
+        sessionId="cached-session"
+        info={null}
+        cachedInfo={info}
+        disabled={false}
+        side="top"
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '选择模型' }))
+    await user.click(await screen.findByRole('option', { name: 'Second' }))
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'Second' })).not.toBeInTheDocument())
+    expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.select_session_model', {
+      sessionId: 'cached-session',
+      modelId: 'second'
+    })
+  })
+
   it.each(['disconnected', 'current-only', 'selectable'] as const)(
     'offers configured Qwen models while %s',
     async (status) => {
@@ -178,6 +205,7 @@ describe('local agent model persistence', () => {
           />
         )
         await user.click(screen.getByRole('button', { name: '选择模型' }))
+        expect(await screen.findByRole('option', { name: 'First' })).toHaveAttribute('aria-selected', 'true')
         expect(await screen.findByRole('option', { name: 'Second' })).not.toHaveAttribute('aria-disabled', 'true')
         if (status === 'disconnected') {
           expect(screen.queryByRole('option', { name: 'Native model' })).not.toBeInTheDocument()
@@ -187,7 +215,6 @@ describe('local agent model persistence', () => {
             'true'
           )
         }
-        expect(screen.getByRole('option', { name: 'First' })).toHaveAttribute('aria-selected', 'true')
       } finally {
         catalog.models = []
         catalog.providers = []
@@ -222,12 +249,19 @@ describe('local agent model persistence', () => {
     const key = 'feature.code_cli.configs'
     const previous = mockPreferenceState.get(key)
     mockPreferenceState.set(key, saved(first.id))
-    catalog.models = [first, second]
-    catalog.providers = [{ id: 'test', isEnabled: true }]
+    catalog.models = [
+      { ...model, id: CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, providerId: CHERRYAI_PROVIDER_ID, name: 'CherryAI' },
+      first,
+      second
+    ]
+    catalog.providers = [
+      { id: CHERRYAI_PROVIDER_ID, isEnabled: true },
+      { id: 'test', isEnabled: true }
+    ]
     vi.mocked(ipcApi.request).mockImplementation(async (route, input) => {
       if (route !== 'deepseek_harness.select_gateway_model') throw new Error(`Unexpected route: ${route}`)
       mockPreferenceState.set(key, saved((input as { uniqueModelId: Model['id'] }).uniqueModelId))
-      return undefined as never
+      return undefined
     })
 
     try {
@@ -258,8 +292,8 @@ describe('local agent model persistence', () => {
       )
       expect(trigger).toHaveTextContent(first.name)
       await user.click(trigger)
-      expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeInTheDocument()
       expect(screen.getByRole('option', { name: first.name })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeInTheDocument()
       const [secondOption] = screen.getAllByRole('option', { name: second.name })
       expect(screen.getAllByRole('option', { name: second.name })).toHaveLength(1)
       expect(secondOption).not.toHaveAttribute('aria-disabled', 'true')

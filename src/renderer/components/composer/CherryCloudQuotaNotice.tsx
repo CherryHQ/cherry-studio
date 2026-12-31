@@ -1,5 +1,4 @@
 import { Clock, Lock } from 'lucide-react'
-import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -7,9 +6,9 @@ import { getAmdActionLabelKey, openAmdRegistration } from '@renderer/components/
 import { useCommandRuntime } from '@renderer/hooks/command'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus'
+import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView, trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
 /** Sits above the composer input while the current Cherry Cloud model cannot be used. */
@@ -21,22 +20,12 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
   const signIn = reason === 'sign_in_required'
   const session = useCherryAccountSession(signIn)
   const amdStatus = useCherryCloudAmdStatus(reason === 'amd_activation_required')
+  const freeLimitOffersPlan = quota && exhaustion.isFreeModel && exhaustion.isSubscribed !== true
+  const { plansQuery } = useCherryCloudPlans(freeLimitOffersPlan)
+  const planName = plansQuery.data?.available_plans.find((plan) => !plan.is_free)?.display_name
   const offerSubscription = quota
     ? exhaustion.isFreeModel && exhaustion.isSubscribed === false
     : reason === 'subscription_required'
-  const modelType = exhaustion.isFreeModel ? 'free' : 'paid'
-
-  useEffect(() => {
-    if (quota && exhaustion.isSubscribed !== undefined) {
-      trackSubscriptionEvent({
-        event: 'subscription_quota_exhausted_view',
-        modelType,
-        subscribed: exhaustion.isSubscribed
-      })
-    }
-    if (offerSubscription) trackSubscriptionEntryView('quota_notice')
-  }, [exhaustion.isSubscribed, modelType, offerSubscription, quota])
-
   const lockedMessages = {
     sign_in_required: t('chat.input.quota_notice.sign_in_required'),
     subscription_required: t('chat.input.quota_notice.subscription_required'),
@@ -51,13 +40,21 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
     <div
       role="status"
       data-ui="chat.composer.quota-notice"
-      className="relative mx-2 mb-1.5 flex items-center gap-2 border-[0.5px] border-border p-1.5 pl-3 backdrop-blur"
+      className="relative mb-1.5 flex items-center gap-2 border-[0.5px] border-border p-1.5 pl-3 backdrop-blur"
       style={{ borderRadius: 16, backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}>
       <Icon className="size-3.5 shrink-0 text-warning" aria-hidden />
-      <div className="min-w-0 flex-1 truncate text-xs text-foreground">
-        {reason === 'quota_exhausted' ? (
+      <div className="min-w-0 flex-1 text-xs text-foreground">
+        {reason === 'quota_exhausted' && exhaustion.isFreeModel ? (
+          !freeLimitOffersPlan ? (
+            t('chat.input.quota_notice.free_daily_limit_switch')
+          ) : planName ? (
+            t('chat.input.quota_notice.free_daily_limit_subscribe_plan', { plan: planName })
+          ) : (
+            t('chat.input.quota_notice.free_daily_limit_subscribe')
+          )
+        ) : reason === 'quota_exhausted' ? (
           <>
-            {t(exhaustion.isFreeModel ? 'models.detail.free_quota_exhausted' : 'models.detail.quota_exhausted')}
+            {t('models.detail.quota_exhausted')}
             {exhaustion.recoversAt ? (
               <span className="ml-1.5 text-muted-foreground">
                 {t('settings.subscription.next_recovery', {
@@ -84,27 +81,13 @@ export function CherryCloudQuotaNotice({ exhaustion }: { exhaustion: CherryCloud
           size="sm"
           variant={offerSubscription ? 'default' : 'outline'}
           onClick={() => {
-            if (quota) {
-              trackSubscriptionEvent({
-                event: 'subscription_quota_action',
-                action: offerSubscription ? 'subscribe' : 'view_usage',
-                modelType
-              })
-            }
-            if (offerSubscription) void startCherryCloudSubscription('quota_notice')
+            if (offerSubscription) void startCherryCloudSubscription()
             else openSettingsTab('/settings/profile')
           }}>
           {t(offerSubscription ? 'settings.subscription.go_to_subscribe' : 'settings.subscription.view_usage')}
         </Button>
       ) : null}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          if (quota) trackSubscriptionEvent({ event: 'subscription_quota_action', action: 'switch_model', modelType })
-          commandRuntime.execute('chat.model.select')
-        }}>
+      <Button type="button" size="sm" variant="outline" onClick={() => commandRuntime.execute('chat.model.select')}>
         {t('chat.input.quota_notice.switch_model')}
       </Button>
     </div>

@@ -13,6 +13,11 @@ export type ResolvedRemoteFetchUrl = {
   readonly address: RemoteFetchAddress
 }
 
+export type ResolvedRemoteFetchTarget = {
+  readonly url: string
+  readonly addresses: readonly [RemoteFetchAddress, ...RemoteFetchAddress[]]
+}
+
 export type ResolveRemoteFetchUrlOptions = {
   readonly signal?: AbortSignal
   /** Trust this configured endpoint, including same-port loopback aliases. */
@@ -262,6 +267,15 @@ export async function resolveRemoteFetchUrl(
   rawUrl: string,
   options: ResolveRemoteFetchUrlOptions = {}
 ): Promise<ResolvedRemoteFetchUrl> {
+  const { url, addresses } = await resolveRemoteFetchTarget(rawUrl, options)
+
+  return { url, address: addresses[0] }
+}
+
+export async function resolveRemoteFetchTarget(
+  rawUrl: string,
+  options: ResolveRemoteFetchUrlOptions = {}
+): Promise<ResolvedRemoteFetchTarget> {
   const parsedUrl = parseRemoteUrl(rawUrl)
   const allowPrivateNetwork =
     options.allowPrivateNetwork === true ||
@@ -272,30 +286,32 @@ export async function resolveRemoteFetchUrl(
   }
 
   const safeUrl = parsedUrl.toString()
-  const address = await resolveRemoteFetchAddress(parsedUrl, options.signal, allowPrivateNetwork)
+  const addresses = await resolveRemoteFetchAddresses(parsedUrl, options.signal, allowPrivateNetwork)
 
-  return { url: safeUrl, address }
+  return { url: safeUrl, addresses }
 }
 
-async function resolveRemoteFetchAddress(
+async function resolveRemoteFetchAddresses(
   parsedUrl: URL,
   signal: AbortSignal | undefined,
   allowPrivateNetwork: boolean
-): Promise<RemoteFetchAddress> {
+): Promise<readonly [RemoteFetchAddress, ...RemoteFetchAddress[]]> {
   throwIfAborted(signal)
 
   const literalAddress = parseIpHostname(parsedUrl.hostname)
   if (literalAddress) {
-    return toRemoteFetchAddress(literalAddress)
+    return [toRemoteFetchAddress(literalAddress)]
   }
 
   const addresses = await raceWithAbort(lookup(normalizeHostname(parsedUrl.hostname), { all: true }), signal)
 
-  // The connection is pinned to the address returned here, so a rejected answer only has to be
-  // skipped rather than fail the whole hostname.
-  const safeAddress = addresses.find((address) => allowPrivateNetwork || !isBlockedIpHostname(address.address))
-  if (safeAddress) {
-    return toRemoteFetchAddress(safeAddress)
+  // Each connection candidate is pinned to one of the addresses returned here, so rejected
+  // answers only have to be skipped rather than fail the whole hostname.
+  const [firstSafeAddress, ...remainingSafeAddresses] = addresses.filter(
+    (address) => allowPrivateNetwork || !isBlockedIpHostname(address.address)
+  )
+  if (firstSafeAddress) {
+    return [toRemoteFetchAddress(firstSafeAddress), ...remainingSafeAddresses.map(toRemoteFetchAddress)]
   }
 
   const blockedAddress = addresses[0]

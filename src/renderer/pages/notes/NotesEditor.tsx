@@ -40,6 +40,8 @@ export function NotesEditorLoading({ label }: { label: string }) {
 
 interface NotesEditorProps {
   activeNodeId?: string
+  /** Directory used to resolve relative image sources for display only. */
+  imageBaseDir?: string
   voiceNoteId?: string
   currentContent: string
   readOnly?: boolean
@@ -54,6 +56,7 @@ interface NotesEditorProps {
 const NotesEditor: FC<NotesEditorProps> = memo(
   ({
     activeNodeId,
+    imageBaseDir,
     voiceNoteId,
     currentContent,
     readOnly = false,
@@ -233,7 +236,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
           data-voice-target-id={voiceTargetId}
           onFocusCapture={markVoiceTargetCurrent}
           onPointerDownCapture={markVoiceTargetCurrent}
-          className="flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-200 [&_.notes-rich-editor]:flex-1 [&_.notes-rich-editor]:rounded-none [&_.notes-rich-editor]:border-0 [&_.notes-rich-editor]:bg-transparent [&_.notes-rich-editor_.rich-editor-content]:flex-1 [&_.notes-rich-editor_.rich-editor-content]:overflow-auto [&_.notes-rich-editor_.rich-editor-content]:p-4 [&_.notes-rich-editor_.rich-editor-content]:transition-all [&_.notes-rich-editor_.rich-editor-content]:duration-150 [&_.notes-rich-editor_.rich-editor-wrapper]:flex [&_.notes-rich-editor_.rich-editor-wrapper]:h-full [&_.notes-rich-editor_.rich-editor-wrapper]:flex-col [&_.notes-rich-editor_.rich-editor-wrapper]:transition-all [&_.notes-rich-editor_.rich-editor-wrapper]:duration-150">
+          className="flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-200 [&_.notes-rich-editor]:flex-1 [&_.notes-rich-editor]:rounded-none [&_.notes-rich-editor]:border-0 [&_.notes-rich-editor]:bg-transparent [&_.notes-rich-editor_.rich-editor-content]:flex-1 [&_.notes-rich-editor_.rich-editor-content]:overflow-auto [&_.notes-rich-editor_.rich-editor-content]:p-4 [&_.notes-rich-editor_.rich-editor-content]:transition-colors [&_.notes-rich-editor_.rich-editor-content]:duration-150 [&_.notes-rich-editor_.rich-editor-wrapper]:flex [&_.notes-rich-editor_.rich-editor-wrapper]:h-full [&_.notes-rich-editor_.rich-editor-wrapper]:flex-col [&_.notes-rich-editor_.rich-editor-wrapper]:transition-colors [&_.notes-rich-editor_.rich-editor-wrapper]:duration-150">
           <ErrorBoundary>
             <Suspense fallback={<NotesEditorLoading label={t('common.loading')} />}>
               {tmpViewMode === 'source' ? (
@@ -256,6 +259,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
                   key={`${activeNodeId}-${tmpViewMode === 'preview' ? 'preview' : 'read'}`}
                   ref={setRichEditorRef}
                   initialContent={currentContent}
+                  imageBaseDir={imageBaseDir}
                   onMarkdownChange={tmpViewMode === 'preview' ? acceptMarkdown : undefined}
                   showToolbar={tmpViewMode === 'preview' && !readOnly}
                   editable={tmpViewMode === 'preview' && !readOnly}
@@ -277,7 +281,7 @@ const NotesEditor: FC<NotesEditorProps> = memo(
         </div>
         <div
           data-ui="notes.editor-footer"
-          className="flex min-h-12 shrink-0 items-center border-t border-border px-4 py-2"
+          className="flex min-h-12 shrink-0 items-center border-t-[0.5px] border-border px-4 py-2"
           onFocusCapture={markVoiceTargetCurrent}
           onPointerDownCapture={markVoiceTargetCurrent}>
           <SpaceBetweenRowFlex className="w-full flex-wrap items-center gap-2">
