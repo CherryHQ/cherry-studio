@@ -3,6 +3,11 @@ description: 发布签名版本和执行审批，验证安装与更新
 sources:
   - .github/workflows/plugin-release.yml
   - .github/workflows/plugin-schemas.yml
+  - .github/workflows/release-packages.yml
+  - scripts/release/check-changesets.mjs
+  - scripts/release/plugin-changesets.mjs
+  - scripts/official-plugins/changesets.test.sh
+  - scripts/official-plugins/target.ts
   - scripts/official-plugins/publish.sh
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
@@ -22,12 +27,15 @@ sources:
 
 [English](publishing.md) | 中文
 
-两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
+[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。只从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交发布。两个部署环境都只允许从 `main` 部署。
 
 ## 配置发布权限
 
-- `official-plugin-npm` 仅向 npm 发布步骤传入 `NPM_TOKEN` Actions 密钥。使用对 `@cherrystudio` 下相关包有写入权限的细粒度 npm 访问令牌（首次发布时还须有权创建这些包），并按 npm 要求配置无人值守发布。环境仍仅允许受保护的 `main`，并要求发布审批。作业保留 `id-token: write` 权限以生成 npm 来源证明。
+- 保留 `official-plugin-npm` 的指定审批人。手动写入 Schema、初始化目录、续期、撤销及提高最低安全版本都需要通过该环境的前置审批。常规发布由合并版本 PR 的操作授权。
+- 在此工作流中，只有 npm 发布步骤会收到仓库的 `NPM_TOKEN`，变量名为 `NODE_AUTH_TOKEN`。使用对 `@cherrystudio` 下相关包有写入权限的细粒度令牌，首次发布时还须有权创建新包，并按 npm 要求配置无人值守发布。npm 作业通过 `id-token: write` 生成来源证明。
 - `official-plugin-catalog` 保存 `PLUGIN_DISTRIBUTION_TOKEN`（仅对分发仓库有 Contents 写权限）和 `PLUGIN_CATALOG_SIGNING_KEY`（Ed25519 PEM）。将对应的 PEM 公钥写入仓库变量 `PLUGIN_CATALOG_PUBLIC_KEY`。只有发布者可以推进 `catalog` 或创建 `schema-v*` 标签。禁止强推或删除 `catalog`，禁止修改或删除已发布的标签，也禁止创建同名分支。
+
+**切换审批。** 等两个新版工作流都合入 `main`，且旧任务都已结束。确认手动写入仍需通过 `official-plugin-npm` 审批后，只移除 `official-plugin-catalog` 的指定审批人。保留两个环境的分支限制和所有密钥。回滚任何一个工作流或重跑旧版工作流前，先恢复目录环境的审批。
 
 npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥](../../../../src/main/features/plugins/package/official/trust.ts)是否一致。仅需导出公钥变量，即可在本地运行 `pnpm plugin:release verify-pin`。公钥不一致时停止发布。更换公钥需发布经过评审的宿主版本。上线前先演练密钥轮换和紧急撤销。
 
@@ -92,11 +100,14 @@ bash scripts/official-plugins/trial.sh --verify
 
 ## 发布顺序
 
-发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录安装两个已评审的版本。每个插件分别执行第 2、3 步。用户可单独安装任意一个包。
+发布移除内置 Git 的桌面版之前，请验证搭载宿主 SDK `1.0.0` 的候选桌面版本能从公开目录单独安装两个已评审的版本。
 
 1. 运行 [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml)，选择 `verify` 可在运行器上执行本地检查。已有 `main` 和 `catalog` 分支时，选择 `publish` 添加不可变标签。只有空仓库才需要用 `bootstrap` 一次性创建两个分支和标签。检查三个 Schema 和两个示例的匿名回读结果。用 `schema-v1.2.0` 发布扩展后的宿主访问契约。保留已发布的标签及引用它们的清单。
-2. 运行 [Publish official plugin](../../../../.github/workflows/plugin-release.yml)，选择 `operation=append`，填写清单中的确切名称，例如 `plugin_id=cherry.github`。仅首次发布签名目录时勾选此工作流独立的 `bootstrap` 选项。构建任务检查公开契约和目录历史，在两个全新的输出目录中分别执行插件的 `build`，然后比较压缩包。
-3. 审批发布前，确认 npm 版本与 [Git](../../../../plugins/vcs/plugin.json) 或 [GitHub](../../../../plugins/github/plugin.json) 的 `plugin.json` 一致。单独审批目录任务。该任务会再次读取当前检查点，在 npm 分发压缩包期间重试公开下载，逐字节比对一致后才签名。检查公开的 `catalog.json`，确认兼容的宿主已提供手动安装入口。发布中断时用同一提交重试。压缩包字节变化时，必须使用新版本。
+2. 修改插件运行代码或构建入口时，在源码 PR 中附上[中英文插件变更说明](../../../../.changeset/README.md#official-plugins)。合并后，[Release Packages](../../../../.github/workflows/release-packages.yml) 会更新 `changeset-release/main` 版本 PR。检查每个升版插件的工作区版本、`plugin.json` 和两份版本历史。如果后续推送导致任务跳过发布，请在最新的 `main` 上启动 Release Packages。
+3. 将版本 PR 合入 `main`。[Publish official plugin](../../../../.github/workflows/plugin-release.yml) 只选中此次合并中升版的插件。工作流校验公开 Schema 和目录，从合并提交分别构建每个插件两次。产物一致后，将归档连同来源证明发布到 npm。私有工作区本身不会发布。
+4. 所选插件全部发布成功后，工作流逐个将已测试归档的摘要和长度签入最新目录。检查公开的 `catalog.json`，并在兼容的客户端上验证安装。仅在首次创建签名目录时，才手动运行 `operation=bootstrap` 并填写准确的清单 ID，例如 `plugin_id=cherry.github`。
+
+npm 发布成功后，镜像可能短暂返回 404。等待同步后重试下载。如果作业失败，请在同一提交上重跑原发布任务。重试遇到已有版本时，工作流会下载归档并逐字节比对，一致才复用。产物不同就需要新版本。重跑已完成的发布不会增加目录序号。
 
 ## 审批 Worker 执行和在线更新
 

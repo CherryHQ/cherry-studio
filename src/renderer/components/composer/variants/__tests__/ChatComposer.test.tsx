@@ -1524,6 +1524,61 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('fast please', expect.objectContaining({ fastMode: true }))
   })
 
+  it('reports updated turnOptions in onConversationControlsChange without changing new-message sends', async () => {
+    mocks.model = {
+      ...model,
+      providerId: 'openai-codex',
+      supportsFastMode: true,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort' as const, values: ['low' as const, 'high' as const] }],
+        selectableEfforts: ['low' as const, 'high' as const]
+      },
+      requestControls: { serviceTier: { default: 'standard', options: ['standard', 'fast', 'flex'] } }
+    }
+    const onSend = vi.fn()
+    const onConversationControlsChange = vi.fn()
+    mocks.updateAssistantSettings.mockReturnValue(new Promise(() => undefined))
+
+    render(<ChatComposer topic={topic} onSend={onSend} onConversationControlsChange={onConversationControlsChange} />)
+
+    act(() => {
+      mocks.speedControlProps?.onReasoningEffortChange('high')
+      mocks.speedControlProps?.onServiceTierChange('flex')
+      mocks.speedControlProps?.onFastModeChange(true)
+    })
+
+    await waitFor(() => {
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          scopeKey: topic.id,
+          turnOptions: { reasoningEffort: 'high', serviceTier: 'flex', fastMode: true }
+        })
+      )
+    })
+
+    act(() => mocks.speedControlProps?.onFastModeChange(false))
+
+    await waitFor(() => {
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          scopeKey: topic.id,
+          turnOptions: { reasoningEffort: 'high', serviceTier: 'flex', fastMode: false }
+        })
+      )
+    })
+
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'follow up', tokens: [] })
+    })
+
+    expect(onSend).toHaveBeenCalledWith(
+      'follow up',
+      expect.objectContaining({ reasoningEffort: 'high', serviceTier: 'flex' })
+    )
+    expect(onSend.mock.calls[0][1]).not.toHaveProperty('fastMode')
+  })
+
   it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.model = {
       ...model,
