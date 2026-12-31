@@ -1,11 +1,36 @@
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 
 import { CPU_LOCAL_INFERENCE_PROFILE } from '../../runtime/inferenceAcceleration'
 import { type AsrInferenceContract, defineInferenceProcess } from '../../runtime/inferenceProcess'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { resolveAsrModelPaths } from './modelPaths'
-import { AsrEngine, type AsrSegment, type AsrTranscribeSource } from './protocol'
+import {
+  AsrEngine,
+  type AsrSegment,
+  type AsrTranscribeSource,
+  type RecognitionSegment,
+  type RecognizedWord
+} from './protocol'
+
+const SAMPLES_PER_FRAME = 1600
+
+/** Recognition while people speak. The model is loaded, so audio can be written at once. */
+export interface LiveRecognition {
+  /** Single consumer. Each version of a segment replaces the one before it. */
+  readonly segments: AsyncIterable<RecognitionSegment>
+  /** Settles after the last segment, or rejects with the failure. */
+  readonly completed: Promise<void>
+  /** Resolves once the recogniser is free again. */
+  readonly closed: Promise<void>
+  /** Takes mono 16 kHz audio without gaps. Waits while the recogniser is behind. */
+  write(chunk: SpeechPcmChunk): Promise<void>
+  /** Ends the open segment and keeps the stream, for example while the user pauses. */
+  settle(): Promise<void>
+  /** Ends the open segment and the stream. */
+  finish(): Promise<void>
+}
 
 export const asrInferenceProcess = defineInferenceProcess<AsrInferenceContract>({
   artifacts: ['sherpa-onnx', 'mlx-node'],
@@ -40,6 +65,64 @@ export class AsrInferenceService extends InferenceServiceBase<AsrInferenceContra
     )
   }
 
+  /** Resolves when the model is loaded. Aborting `signal` stops the recognition process. */
+  async recognize(modelId: LocalModelBundleId, signal: AbortSignal): Promise<LiveRecognition> {
+    const stream = await this.openStream(
+      modelId,
+      'recognize',
+      () => {
+        const model = resolveAsrModelPaths(modelId)
+        if (model.engine !== AsrEngine.SherpaStreaming) throw new Error('Unsupported live ASR model')
+        return { modelPaths: model.modelPaths }
+      },
+      {
+        signal,
+        input: { maxFrameBytes: 8192, maxBufferedBytes: 65536, maxBufferedFrames: 10, maxPendingWrites: 1 },
+        output: { maxFrameBytes: 262144, maxBufferedBytes: 524288, maxBufferedFrames: 2, maxPendingWrites: 1 }
+      }
+    )
+    const frames = stream.output[Symbol.asyncIterator]()
+    const first = await frames.next()
+    if (first.done || first.value.metadata.type !== 'ready') {
+      await stream.cancel()
+      throw new Error('Live recognition did not start')
+    }
+    const decoder = new TextDecoder()
+    const completed = stream.completed.then(() => undefined)
+    // Callers may stop after a failed write and never look at this promise.
+    void completed.catch(() => undefined)
+    return {
+      segments: {
+        async *[Symbol.asyncIterator]() {
+          try {
+            for (let next = await frames.next(); !next.done; next = await frames.next()) {
+              const { metadata, payload } = next.value
+              if (metadata.type !== 'segment') throw new Error('Unexpected recognition event')
+              const { type: _, ...segment } = metadata
+              const words: RecognizedWord[] = JSON.parse(decoder.decode(payload))
+              yield { ...segment, words, text: words.map((word) => word.text).join('') }
+            }
+          } finally {
+            await frames.return?.()
+          }
+        }
+      },
+      completed,
+      closed: stream.closed,
+      write: async ({ startFrame, samples }) => {
+        for (let offset = 0; offset < samples.length; offset += SAMPLES_PER_FRAME) {
+          const part = samples.subarray(offset, offset + SAMPLES_PER_FRAME)
+          await stream.write({
+            metadata: { type: 'audio', startFrame: startFrame + offset },
+            payload: new Uint8Array(part.buffer, part.byteOffset, part.byteLength)
+          })
+        }
+      },
+      settle: () => stream.write({ metadata: { type: 'settle' } }),
+      finish: () => stream.finishInput()
+    }
+  }
+
   async transcribe(
     modelId: LocalModelBundleId,
     source: AsrTranscribeSource,
@@ -54,6 +137,7 @@ export class AsrInferenceService extends InferenceServiceBase<AsrInferenceContra
           if (source.kind !== 'samples') throw new Error('MLX ASR requires decoded PCM')
           return { ...model, source }
         }
+        if (model.engine === AsrEngine.SherpaStreaming) throw new Error('Use recognize() for this model')
         return { ...model, source }
       },
       { signal }

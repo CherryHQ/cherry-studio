@@ -480,6 +480,7 @@ it('exposes native bundle files and regional model sources through the catalog I
   expect(builtins.map((model) => model.task).sort()).toEqual([
     'asr',
     'asr',
+    'asr',
     'embedding',
     'ocr',
     'redaction',

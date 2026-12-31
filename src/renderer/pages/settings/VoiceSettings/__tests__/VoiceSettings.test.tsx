@@ -499,14 +499,17 @@ describe('VoiceSettings', () => {
     expect(voice.funAsrDownload).not.toHaveBeenCalled()
   })
 
-  it('opens the Qwen3 ASR resource card without replacing the current recognition model', async () => {
+  it.each([
+    ['local-voice::qwen3-asr-1.7b', /Qwen3-ASR.*Download/, 'qwen3-asr-1.7b-8bit'],
+    ['local-voice::x-asr-zh-en', /X-ASR.*Download/, 'x-asr-zh-en-960ms-int8']
+  ])('opens the resource card of %s without replacing the current recognition model', async (id, option, bundleId) => {
     MockUsePreferenceUtils.setPreferenceValue('feature.voice.recognition.model_id', APPLE_ASR_MODEL_ID)
     voice.listModels.mockResolvedValue({
       models: [
         ...models,
         {
-          id: 'local-voice::qwen3-asr-1.7b',
-          name: 'Qwen3-ASR 1.7B (8-bit)',
+          id,
+          name: id,
           localeSelection: null,
           resourceOperations: [VoiceResourceOperation.Download]
         }
@@ -515,9 +518,7 @@ describe('VoiceSettings', () => {
       defaultSpeechModelId: APPLE_TTS_MODEL_ID
     })
     voice.getModelStatus.mockImplementation(async ({ modelId }) =>
-      modelId === 'local-voice::qwen3-asr-1.7b'
-        ? { status: 'not_installed', reason: 'model_required' }
-        : { status: 'ready' }
+      modelId === id ? { status: 'not_installed', reason: 'model_required' } : { status: 'ready' }
     )
     render(<VoiceSettings />)
     const user = userEvent.setup()
@@ -525,8 +526,8 @@ describe('VoiceSettings', () => {
       expect(screen.getByRole('combobox', { name: 'Recognition model' })).toHaveTextContent('Apple System')
     )
     await user.click(screen.getByRole('combobox', { name: 'Recognition model' }))
-    await user.click(await screen.findByRole('option', { name: /Qwen3-ASR.*Download/ }))
-    expect(navigate).toHaveBeenCalledWith({ to: '/settings/local-models', hash: 'qwen3-asr-1.7b-8bit' })
+    await user.click(await screen.findByRole('option', { name: option }))
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings/local-models', hash: bundleId })
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(APPLE_ASR_MODEL_ID)
   })
 

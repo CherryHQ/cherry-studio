@@ -15,6 +15,17 @@ export function resolveAsrModelPaths(modelId: LocalModelBundleId): AsrModelConfi
   if (!dir || !artifactsReady) throw new Error('the local speech recognition model is not fully downloaded')
   if (bundle.runtime.engine === 'mlx') return { engine: AsrEngine.Mlx, modelDir: dir }
   const filePath = (key: string) => path.join(dir, bundleFile(bundle, key).relPath)
+  if (bundle.runtime.architecture === 'streaming-zipformer')
+    return {
+      engine: AsrEngine.SherpaStreaming,
+      modelPaths: {
+        encoder: filePath('encoder'),
+        decoder: filePath('decoder'),
+        joiner: filePath('joiner'),
+        tokens: filePath('tokens'),
+        voiceActivityDetector: filePath('voiceActivityDetector')
+      }
+    }
   return {
     engine: AsrEngine.Sherpa,
     modelPaths: {
