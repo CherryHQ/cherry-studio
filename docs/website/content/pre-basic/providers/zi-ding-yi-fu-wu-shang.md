@@ -171,6 +171,17 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.oaklm.com/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
 
+## 使用 SpicyAPI 作为自定义 AI 服务商
+
+[SpicyAPI](https://spicyapi.ai/) 是按量付费的多模型统一聚合网关，通过兼容 OpenAI 的接口提供多家厂商的模型。
+
+1. **获取 API 密钥：** 登录 [spicyapi.ai/console/keys](https://spicyapi.ai/console/keys)，创建一个 API Key（前缀为 `sk-spicy-`）。
+2. **添加自定义服务商：**
+   * **提供商名称：** `SpicyAPI`
+   * **API 密钥：** 填入您的 SpicyAPI API Key。
+   * **端点设置 → OpenAI：** `https://api.spicyapi.ai/v1`
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型（对话模型以 `/chat` 结尾），或手动添加如 `deepseek/v4.1-flash/chat`、`openai/gpt-6.2-sol/chat`、`anthropic/claude-sonnet-5.5/chat` 等模型 ID。完整模型目录与接口说明可查看 [https://spicyapi.ai/models](https://spicyapi.ai/models) 和 [https://docs.spicyapi.ai/docs/migrate-from-openai](https://docs.spicyapi.ai/docs/migrate-from-openai)。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
