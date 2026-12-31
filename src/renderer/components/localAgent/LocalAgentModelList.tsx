@@ -143,16 +143,14 @@ export function LocalAgentModelList({
               )}
             </div>
           ) : (
-            <Tooltip content={t('common.search')}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className={styles.searchIconButton}
-                aria-label={t('common.search')}
-                onClick={() => setSearchOpen(true)}>
-                <Search className={styles.toolbarHeaderIcon} />
-              </Button>
-            </Tooltip>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className={styles.searchIconButton}
+              aria-label={t('common.search')}
+              onClick={() => setSearchOpen(true)}>
+              <Search className={styles.toolbarHeaderIcon} />
+            </Button>
           )}
         </div>
         <Button

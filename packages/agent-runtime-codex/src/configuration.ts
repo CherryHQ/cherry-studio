@@ -4,18 +4,40 @@ import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/age
 
 import { CodexRequestError, type CodexAppServerClient, type CodexRequestParams } from './appServerClient'
 import { CODEX_PERMISSION_MODES } from './cli'
+import type { JsonValue } from './protocol'
 import type { responses } from './responses'
 
 export type CodexThreadRestore = { threadId: string; kind: 'required' | 'empty-prewarm' }
+
+export interface CodexMcpServerConfig {
+  name: string
+  url: string
+  tokenEnv: string
+  approvedTools: readonly string[]
+}
+
+export interface CodexThreadMcpServerConfig {
+  name: string
+  url: string
+  headers: Readonly<Record<string, string>>
+  approvedTools: readonly string[]
+}
 
 export interface SessionOptions {
   cwd: string
   restore?: CodexThreadRestore
   model?: string
   modelProvider?: string | null
+  developerInstructions?: string
   headless: boolean
   signal: AbortSignal
-  mcp?: { name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }
+  mcp?: CodexMcpServerConfig
+  mcps?: readonly CodexMcpServerConfig[]
+  /** HTTP MCP scoped to this thread. Mutually exclusive with process-level MCP. */
+  threadMcp?: CodexThreadMcpServerConfig
+  threadMcps?: readonly CodexThreadMcpServerConfig[]
+  /** JSON Schema object the final answer of every prompt turn must match; slash commands are exempt. */
+  outputSchema?: object
 }
 export type CodexMode = (typeof CODEX_PERMISSION_MODES.options)[number]['value']
 
@@ -78,7 +100,9 @@ function codexEffortOptions(efforts: Array<{ reasoningEffort: string; descriptio
     seen.add(entry.reasoningEffort)
     options.push({
       value: entry.reasoningEffort,
-      name: CODEX_EFFORT_LABELS[entry.reasoningEffort] ?? entry.reasoningEffort,
+      name: Object.hasOwn(CODEX_EFFORT_LABELS, entry.reasoningEffort)
+        ? CODEX_EFFORT_LABELS[entry.reasoningEffort]
+        : entry.reasoningEffort,
       ...(entry.description ? { description: entry.description } : {})
     })
   }
@@ -114,49 +138,93 @@ function codexEffortControl(
   }
 }
 
-export function chatArgs({ headless, mcp }: SessionOptions): string[] {
-  if (headless)
-    return ['-c', 'web_search="disabled"', '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks']
-  if (!mcp) return []
-  const prefix = `mcp_servers.${mcp.name}`
-  return [
-    '-c',
-    `${prefix}.url=${JSON.stringify(mcp.url)}`,
-    '-c',
-    `${prefix}.bearer_token_env_var=${JSON.stringify(mcp.tokenEnv)}`,
-    '-c',
-    `${prefix}.enabled=true`,
-    ...mcp.approvedTools.flatMap((name) => ['-c', `${prefix}.tools.${name}.approval_mode="approve"`])
-  ]
+export function chatArgs({ headless, mcp, mcps }: Pick<SessionOptions, 'headless' | 'mcp' | 'mcps'>): string[] {
+  const servers = [...(mcp ? [mcp] : []), ...(mcps ?? [])]
+  const mcpArgs = servers.flatMap((server) => {
+    const prefix = `mcp_servers.${server.name}`
+    return [
+      '-c',
+      `${prefix}.url=${JSON.stringify(server.url)}`,
+      '-c',
+      `${prefix}.bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`,
+      '-c',
+      `${prefix}.enabled=true`,
+      ...server.approvedTools.flatMap((name) => ['-c', `${prefix}.tools.${name}.approval_mode="approve"`])
+    ]
+  })
+  if (headless) {
+    return [
+      '-c',
+      'web_search="disabled"',
+      '--disable',
+      'plugins',
+      '--disable',
+      'apps',
+      '--disable',
+      'hooks',
+      ...mcpArgs
+    ]
+  }
+  return mcpArgs
 }
 
 export async function openThread(
   server: CodexAppServerClient,
-  options: SessionOptions,
+  options: SessionOptions & { checkLoadedThread: boolean },
   bind: (thread: OpenThread) => void
 ) {
-  const { cwd, model, modelProvider, restore, headless, mcp } = options
+  const { cwd, model, modelProvider, developerInstructions, restore, headless, mcp, mcps } = options
+  const { threadMcp, threadMcps } = options
+  const processMcps = [...(mcp ? [mcp] : []), ...(mcps ?? [])]
+  const scopedThreadMcps = [...(threadMcp ? [threadMcp] : []), ...(threadMcps ?? [])]
+  if (scopedThreadMcps.length > 0 && (processMcps.length > 0 || headless))
+    throw new Error('Thread MCP requires an interactive session without process MCP')
   const models = await server.listModels()
   const params: CodexRequestParams['thread/start'] = {
     cwd,
     ...(model && { model }),
-    ...(modelProvider && { modelProvider })
+    ...(modelProvider && { modelProvider }),
+    ...(developerInstructions?.trim() && { developerInstructions })
   }
   if (headless) {
     options.signal.throwIfAborted()
     const { config } = await server.request('config/read', { cwd })
+    const processMcpNames = new Set(processMcps.map((entry) => entry.name))
+    const nextConfig: Record<string, JsonValue> = Object.fromEntries(
+      Object.keys(config.mcp_servers ?? {})
+        .filter((name) => !processMcpNames.has(name))
+        .map((name) => [`mcp_servers.${name}.enabled`, false])
+    )
+    for (const entry of processMcps) {
+      const prefix = `mcp_servers.${entry.name}`
+      nextConfig[`${prefix}.url`] = entry.url
+      nextConfig[`${prefix}.bearer_token_env_var`] = entry.tokenEnv
+      nextConfig[`${prefix}.enabled`] = true
+    }
     params.approvalPolicy = 'never'
     params.sandbox = 'read-only'
-    params.config = Object.fromEntries(
-      Object.keys(config.mcp_servers ?? {}).map((name) => [`mcp_servers.${name}.enabled`, false])
-    )
-  } else if (mcp) {
-    const prefix = `mcp_servers.${mcp.name}`
-    params.config = {
-      [prefix + '.url']: mcp.url,
-      [prefix + '.bearer_token_env_var']: mcp.tokenEnv,
-      [prefix + '.enabled']: true
+    params.config = nextConfig
+  } else if (scopedThreadMcps.length > 0) {
+    const config: Record<string, JsonValue> = {}
+    for (const entry of scopedThreadMcps) {
+      const prefix = `mcp_servers.${entry.name}`
+      config[prefix + '.url'] = entry.url
+      config[prefix + '.enabled'] = true
+      config[prefix + '.http_headers'] = { ...entry.headers }
+      for (const tool of entry.approvedTools) {
+        config[`${prefix}.tools.${tool}.approval_mode`] = 'approve'
+      }
     }
+    params.config = config
+  } else if (processMcps.length > 0) {
+    const config: Record<string, JsonValue> = {}
+    for (const entry of processMcps) {
+      const prefix = `mcp_servers.${entry.name}`
+      config[prefix + '.url'] = entry.url
+      config[prefix + '.bearer_token_env_var'] = entry.tokenEnv
+      config[prefix + '.enabled'] = true
+    }
+    params.config = config
   }
   options.signal.throwIfAborted()
   const bindReply = (thread: ThreadResponse, configuredReviewer?: ThreadResponse['approvalsReviewer']) => {
@@ -172,6 +240,18 @@ export async function openThread(
       : ((await server.request('config/read', { cwd })).config.approvals_reviewer ?? 'user')
     options.signal.throwIfAborted()
     bind(describeThread(params, models, headless, { thread: { id: restore.threadId } }))
+    // A loaded thread keeps its old MCP client even when resume supplies new credentials.
+    if (options.checkLoadedThread) {
+      const { status } = await server
+        .request('thread/unsubscribe', { threadId: restore.threadId })
+        .catch((error: unknown) => {
+          if (error instanceof CodexRequestError && error.code === -32601)
+            throw new CodexThreadReloadRequired('Cannot verify thread MCP state')
+          throw error
+        })
+      if (status !== 'notLoaded') throw new CodexThreadReloadRequired('Resume this thread on a fresh server')
+      options.signal.throwIfAborted()
+    }
     try {
       await server.request(
         'thread/resume',
@@ -196,6 +276,8 @@ export async function openThread(
   }
   await server.request('thread/start', params, bindReply)
 }
+
+export class CodexThreadReloadRequired extends Error {}
 
 export class CodexRestoreError extends Error {}
 

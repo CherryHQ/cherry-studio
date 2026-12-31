@@ -120,7 +120,7 @@ export interface ToolEntry {
   tool: Tool
 
   /** Materialize a request-scoped tool (for example, a model-specific input schema). */
-  buildTool?(scope: ToolApplyScope): Tool
+  buildTool?(scope: ToolApplyScope): Tool | undefined
 
   applies?(scope: ToolApplyScope): boolean
 }

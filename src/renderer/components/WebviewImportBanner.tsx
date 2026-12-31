@@ -19,9 +19,9 @@ export function WebviewImportBanner() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {!hidden && (
-        <div className="flex shrink-0 items-start gap-2 border-border border-b bg-background-subtle px-3 py-2">
+        <div className="flex shrink-0 items-start gap-2 border-b border-border bg-background-subtle px-3 py-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="min-w-0 flex-1 basis-48 text-muted-foreground text-sm leading-5">
+            <p className="min-w-0 flex-1 basis-48 text-sm leading-5 text-muted-foreground">
               {t('webview.browser.import_hint')}
             </p>
             <DialogTrigger asChild>

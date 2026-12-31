@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProviderModelOffer, ProviderModelTemplate } from '../../src/providers/types'
-import { deriveOverrideModelId } from '../canonicalize'
+import { canonOf, deriveOverrideModelId } from '../canonicalize'
 
 describe('deriveOverrideModelId', () => {
   it.each([
     ['mimo-v2.6-pro', 'mimo-v2-6-pro'],
     ['MiniMax-M3.1-Flash', 'minimax-m3-1-flash'],
     ['deepseek/deepseek-v3.2', 'deepseek-v3-2'],
-    ['qwen-plus-2025-12-01', 'qwen-plus']
+    ['qwen/qwen4-35b-a3b:tee', 'qwen4-35b-a3b'],
+    ['qwen-plus-2025-12-01', 'qwen-plus'],
+    ['gemini-4-helium', 'gemini-helium']
   ])('keeps the exact request ID %s and derives catalog key %s', (apiModelId, modelId) => {
     expect(deriveOverrideModelId({ apiModelId })).toEqual({ modelId, apiModelId })
   })
@@ -22,6 +24,12 @@ describe('deriveOverrideModelId', () => {
       modelId: 'qwen-plus-2025-12-01',
       apiModelId: 'vendor/qwen-plus'
     })
+  })
+
+  it('does not read inherited Object.prototype properties as aliases', () => {
+    expect(canonOf('constructor')).toBe('constructor')
+    expect(canonOf('org/constructor')).toBe('constructor')
+    expect(deriveOverrideModelId({ apiModelId: 'constructor' })).toEqual({ modelId: 'constructor' })
   })
 })
 

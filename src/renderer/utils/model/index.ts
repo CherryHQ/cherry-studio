@@ -3,6 +3,12 @@
 
 export { getModelLogoRef } from './logo'
 export {
+  clearModelPresentationsForTest,
+  getModelPresentationOverride,
+  type ModelPresentationOverride,
+  registerModelPresentation
+} from './presentation'
+export {
   canModelUseAssistantWebSearch,
   hasModelBuiltinWebSearch,
   reconcileReasoningEffortForModel,

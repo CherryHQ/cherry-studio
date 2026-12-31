@@ -16,11 +16,16 @@ export function useBuiltinMcpCatalog() {
   const { trigger: installPreset } = useMutation('POST', '/mcp-servers/install-preset', { refresh: ['/mcp-servers'] })
   const pending = useRef(new Map<string, Promise<McpServer>>())
   const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set())
-  const findInstalled = useCallback(
-    (preset: McpServerPreset) =>
-      mcpServers.find((server) => server.name === preset.name && server.installSource === 'builtin'),
-    [mcpServers]
-  )
+  const installedByName = useMemo(() => {
+    const map = new Map<string, McpServer>()
+    for (const server of mcpServers) {
+      if (server.installSource === 'builtin' && !map.has(server.name)) {
+        map.set(server.name, server)
+      }
+    }
+    return map
+  }, [mcpServers])
+  const findInstalled = useCallback((preset: McpServerPreset) => installedByName.get(preset.name), [installedByName])
   const install = (preset: McpServerPreset, activate: boolean): Promise<McpServer> => {
     const running = pending.current.get(preset.name)
     if (running) return running

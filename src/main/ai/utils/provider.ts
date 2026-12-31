@@ -1,3 +1,5 @@
+import { isEqual } from 'es-toolkit/compat'
+
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { TOKEN_DANCE_APP_URL } from '@main/ai/provider/constants'
@@ -6,6 +8,7 @@ import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
+import { isCredentialPlaceholder, isVaultRef } from '@shared/utils/vault'
 
 const ENDPOINT_FALLBACK_ORDER: readonly EndpointType[] = [
   ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
@@ -29,6 +32,12 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
     return configs[preferredEndpoint].baseUrl
   }
 
+  // BigModel serves image generation on its OpenAI-compatible host even when chat uses Anthropic.
+  if (preferredEndpoint === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION && matchesPreset(provider, SystemProviderIds.zhipu)) {
+    const imageHost = configs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.baseUrl
+    if (imageHost) return imageHost
+  }
+
   const ep = provider.defaultChatEndpoint
   if (ep && configs[ep]?.baseUrl) {
     return configs[ep].baseUrl
@@ -46,16 +55,38 @@ export function getBaseUrl(provider: Provider, preferredEndpoint?: EndpointType 
   return ''
 }
 
-export function getExtraHeaders(provider: Provider): Record<string, string> {
+export function resolveProviderHeaders(provider: Provider): Record<string, string> {
   const headers = { ...provider.settings?.extraHeaders }
+  if (Object.values(headers).some((value) => typeof value === 'string' && isCredentialPlaceholder(value))) {
+    const projected = providerService.getByProviderId(provider.id)
+    if (!isEqual(provider.endpointConfigs, projected.endpointConfigs)) {
+      throw new Error('Stored provider headers cannot be used with a different endpoint')
+    }
+    const saved = providerService.getByProviderIdForRuntime(provider.id).settings.extraHeaders
+    for (const [name, value] of Object.entries(headers)) {
+      if (typeof value !== 'string' || !isCredentialPlaceholder(value)) continue
+      if (isVaultRef(value) || projected.settings.extraHeaders?.[name] !== value || saved?.[name] === undefined) {
+        throw new Error('Stored provider header is unavailable')
+      }
+      headers[name] = saved[name]
+    }
+  }
+  return headers
+}
+
+export function getExtraHeaders(provider: Provider): Record<string, string> {
+  const headers = resolveProviderHeaders(provider)
   const isTokenDance = matchesPreset(provider, SystemProviderIds.tokendance)
-  const isRadeonCloud = matchesPreset(provider, SystemProviderIds['radeon-cloud'])
+  // AMD's hosted services (China region and global Token Lab) attribute Cherry traffic via X-Source.
+  const isAmdSource =
+    matchesPreset(provider, SystemProviderIds['radeon-cloud']) ||
+    matchesPreset(provider, SystemProviderIds['amd-tokenlab'])
   const isPerplexity = matchesPreset(provider, SystemProviderIds.perplexity)
   const hasPerplexityIntegration = Object.keys(headers).some((name) => name.toLowerCase() === 'x-pplx-integration')
 
   for (const name of Object.keys(headers)) {
     const normalizedName = name.toLowerCase()
-    if ((isTokenDance && normalizedName === 'x-app-url') || (isRadeonCloud && normalizedName === 'x-source')) {
+    if ((isTokenDance && normalizedName === 'x-app-url') || (isAmdSource && normalizedName === 'x-source')) {
       delete headers[name]
     }
   }
@@ -63,7 +94,7 @@ export function getExtraHeaders(provider: Provider): Record<string, string> {
     ...(isPerplexity && !hasPerplexityIntegration ? { 'X-Pplx-Integration': 'cherry-studio' } : {}),
     ...headers,
     ...(isTokenDance ? { 'X-App-URL': TOKEN_DANCE_APP_URL } : {}),
-    ...(isRadeonCloud ? { 'X-Source': 'cherry-studio' } : {})
+    ...(isAmdSource ? { 'X-Source': 'cherry-studio' } : {})
   }
 }
 
@@ -100,27 +131,4 @@ export function headersWithoutCredentials(provider: Provider): Record<string, st
   return mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider))
 }
 
-export function routeToEndpoint(apiHost: string): { baseURL: string; endpoint: string } {
-  const trimmedHost = (apiHost || '').trim()
-  if (!trimmedHost.endsWith('#')) {
-    return { baseURL: trimmedHost.replace(/\/+$/, ''), endpoint: '' }
-  }
-  const host = trimmedHost.slice(0, -1)
-  const SUPPORTED_ENDPOINTS = [
-    'chat/completions',
-    'responses',
-    'messages',
-    'generateContent',
-    'streamGenerateContent',
-    'images/generations',
-    'images/edits',
-    'predict'
-  ]
-  const endpointMatch = SUPPORTED_ENDPOINTS.find((ep) => host.endsWith(ep))
-  if (!endpointMatch) {
-    return { baseURL: host.replace(/\/+$/, ''), endpoint: '' }
-  }
-  const baseSegment = host.slice(0, host.length - endpointMatch.length)
-  const baseURL = baseSegment.replace(/\/+$/, '').replace(/:$/, '')
-  return { baseURL, endpoint: endpointMatch }
-}
+export { routeToEndpoint } from '@shared/utils/api'

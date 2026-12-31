@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import os from 'os'
 import path from 'path'
 
+import iconv from 'iconv-lite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
@@ -54,6 +55,15 @@ function matchRecord(file: string, line: number, text: string) {
 }
 
 const summaryRecord = JSON.stringify({ type: 'summary', data: {} })
+
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
 
 describe('grep MCP ripgrep integration', () => {
   const tempDirs: string[] = []
@@ -159,6 +169,19 @@ describe('grep MCP ripgrep integration', () => {
     expect(text).toContain(`${types.MAX_GREP_MATCHES}: needle`)
     expect(text).not.toContain(`${types.MAX_GREP_MATCHES + 1}: needle`)
     expect(text).toContain(`Results truncated to ${types.MAX_GREP_MATCHES} matches`)
+  })
+
+  it('does not split a surrogate pair when truncating a long matched line', async () => {
+    const workspaceRoot = await createTempDir('grep-surrogate-root-')
+    const matchedFile = path.join(workspaceRoot, 'match.txt')
+    await fs.writeFile(matchedFile, 'needle')
+    const prefix = `needle ${'a'.repeat(types.MAX_LINE_LENGTH - 'needle '.length - 1)}`
+    mockRipgrep([matchRecord(matchedFile, 1, `${prefix}😀tail`), summaryRecord])
+
+    const text = getTextContent(await grepTool({ pattern: 'needle', path: workspaceRoot }, workspaceRoot))
+
+    expect(text).toContain(`1: ${prefix}...`)
+    expect(loneSurrogateCount(text)).toBe(0)
   })
 
   it('returns partial matches with a notice when the search times out', async () => {
@@ -318,6 +341,23 @@ describe('grep MCP ripgrep integration', () => {
   })
 
   const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)(
+    'uses the file encoding for both byte and text matches without decoding UTF-16 twice',
+    async () => {
+      vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+      const root = await createTempDir('grep-encoding-')
+      // The bytes for 系统 also form valid UTF-8, so ripgrep reports that line as text.
+      const log = '这是一份本地备份任务日志，记录目标目录与任务执行结果。\r\nERROR: 失败\r\nERROR: 系统\r\n'
+      await fs.writeFile(path.join(root, 'report.log'), iconv.encode(log, 'gbk'))
+      await fs.writeFile(path.join(root, 'windows.log'), Buffer.from('\uFEFFERROR: 目录不存在\r\n', 'utf16le'))
+
+      const result = getTextContent(await grepTool({ pattern: 'ERROR', include: '*.log' }, root))
+      expect(result).toContain('1: ERROR: 目录不存在')
+      expect(result).toContain('2: ERROR: 失败')
+      expect(result).toContain('3: ERROR: 系统')
+    }
+  )
 
   it.skipIf(!rgPath)('matches path-scoped include patterns relative to the searched directory', async () => {
     vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)

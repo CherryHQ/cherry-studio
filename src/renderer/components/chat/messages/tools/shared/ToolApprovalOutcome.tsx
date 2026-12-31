@@ -1,8 +1,9 @@
 import { CircleX } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import type { ToolApprovalOutcome as ToolApprovalOutcomeValue } from '@renderer/types/mcpTool'
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
+
+import type { ToolApprovalOutcome as ToolApprovalOutcomeValue } from '../model/toolCallView'
 
 interface Props {
   approval?: ToolApprovalOutcomeValue
@@ -22,7 +23,7 @@ export function ToolApprovalOutcome({ approval }: Props) {
       <CircleX aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" size={13} strokeWidth={1.8} />
       <div className="min-w-0">
         <div className="font-medium text-foreground">{t('agent.toolPermission.decisionDenied')}</div>
-        <div className="whitespace-pre-wrap break-words text-muted-foreground">
+        <div className="break-words whitespace-pre-wrap text-muted-foreground">
           {userReason && <span className="sr-only">{t('agent.toolPermission.reasonLabel')}: </span>}
           {reason}
         </div>

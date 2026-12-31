@@ -80,7 +80,7 @@ export async function mcpConversation(app: RegressionApp, page: Page, testInfo: 
             baseUrl: `${baseUrl}/mcp`,
             isActive: true,
             isTrusted: true,
-            disabledAutoApproveTools: ['fetch']
+            toolSettings: { fetch: { autoApprove: false } }
           }
         })
         return { provider, enabled, model, mcp }

@@ -81,7 +81,7 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
         <ScrollArea
           contentProps={{ className: 'pr-2' }}
           viewportProps={{ className: 'overflow-x-hidden' }}
-          className="min-h-0 max-h-96">
+          className="max-h-96 min-h-0">
           {releaseInfo ? <UpgradeReleaseNotes releaseInfo={releaseInfo} /> : t('update.noReleaseNotes')}
         </ScrollArea>
         <Divider className="my-0" />

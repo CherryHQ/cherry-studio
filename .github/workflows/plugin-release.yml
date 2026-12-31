@@ -1,0 +1,211 @@
+name: Publish official plugin
+
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/*/plugin.json"]
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [renew, revoke, floor, bootstrap, recover]
+        required: true
+        description: Renew, revoke, raise the floor, bootstrap or recover a published version PR
+      plugin_id:
+        type: string
+        description: Manifest ID for bootstrap, revoke or floor (for example, cherry.github)
+      value:
+        type: string
+        description: npm integrity for revoke, published version for floor or full merge SHA for recover
+      approvals:
+        type: string
+        description: On renew only, replace all live update approvals with this JSON array (blank preserves, [] clears)
+
+permissions:
+  contents: read
+concurrency:
+  group: official-plugin-publication
+  queue: max
+
+env:
+  PLUGIN_CATALOG_PUBLIC_KEY: ${{ vars.PLUGIN_CATALOG_PUBLIC_KEY }}
+  BOOTSTRAP: ${{ inputs.operation == 'bootstrap' }}
+
+jobs:
+  approve:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' && github.ref_protected
+    environment: official-plugin-npm
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Catalog maintenance approved for $GITHUB_SHA"
+
+  build:
+    needs: approve
+    if: >-
+      !cancelled() && github.repository == 'CherryHQ/cherry-studio' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && ((github.event_name == 'push' && !github.event.deleted) ||
+      (needs.approve.result == 'success' && (inputs.operation == 'bootstrap' || inputs.operation == 'recover')))
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      source: ${{ steps.source.outputs.sha }}
+      plugins: ${{ steps.targets.outputs.plugins }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check the version PR that introduced this commit on main
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALUE: ${{ inputs.value }}
+        run: |
+          sha=$(bash scripts/official-plugins/publish.sh source)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: inputs.operation == 'recover'
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-validation
+        if: steps.source.outputs.sha
+      - name: Select version increases from the merged Changesets PR
+        id: targets
+        env:
+          PLUGIN_ID: ${{ inputs.plugin_id }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          if [[ -z $SOURCE_SHA ]]; then
+            plugins='[]'
+          elif [[ $BOOTSTRAP == true ]]; then
+            plugins=$(jq -cn '[env.PLUGIN_ID]')
+          else
+            plugins=$(node --import tsx scripts/official-plugins/release.ts targets)
+          fi
+          echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
+      - name: Verify public schemas and catalog state before publishing to npm
+        if: steps.targets.outputs.plugins != '[]'
+        env:
+          ACTION: append
+        run: |
+          pnpm plugin:schemas "$RUNNER_TEMP/schemas"
+          bash scripts/official-plugins/publish.sh verify-schemas
+          bash scripts/official-plugins/publish.sh prepare
+      - name: Build each plugin twice and compare independent archives
+        if: steps.targets.outputs.plugins != '[]'
+        env:
+          PLUGINS: ${{ steps.targets.outputs.plugins }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/unsigned"
+          jq -r '.[]' <<< "$PLUGINS" | while IFS= read -r id; do
+            GITHUB_SHA="$SOURCE_SHA" node --import tsx scripts/official-plugins/reproduce.ts "$id" "$RUNNER_TEMP/unsigned/$id"
+          done
+      - uses: actions/upload-artifact@v7
+        id: upload
+        if: steps.targets.outputs.plugins != '[]'
+        with:
+          name: unsigned-plugins
+          path: ${{ runner.temp }}/unsigned
+          if-no-files-found: error
+          overwrite: true
+
+  npm:
+    permissions:
+      contents: read
+      id-token: write
+    needs: build
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.build.outputs.plugins != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.build.outputs.plugins) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PLUGIN_ID: ${{ matrix.plugin }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/package
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
+      - name: Publish the verified archive to npm
+        if: inputs.operation != 'recover'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
+      - name: Require an identical public npm archive for recovery
+        if: inputs.operation == 'recover'
+        run: bash scripts/official-plugins/publish.sh verify-npm "$RUNNER_TEMP/package/$PLUGIN_ID/package.tgz"
+
+  publish:
+    needs: [approve, build, npm]
+    if: >-
+      !cancelled() && (needs.npm.result == 'success' ||
+      (needs.approve.result == 'success' && contains(fromJSON('["renew","revoke","floor"]'), inputs.operation)))
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        plugin: ${{ fromJSON(needs.build.outputs.plugins || '[""]') }}
+    environment: official-plugin-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PLUGIN_ID: ${{ matrix.plugin || inputs.plugin_id }}
+      PLUGIN_SOURCE_SHA: ${{ needs.build.outputs.source }}
+      ACTION: ${{ needs.npm.result == 'success' && 'append' || inputs.operation }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v5
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build GenUI protocol for the release CLI
+        run: pnpm --filter @cherrystudio/gen-ui-protocol build
+      - name: Check the catalog key against the host pin
+        run: node --import tsx scripts/official-plugins/release.ts verify-pin
+      - name: Read the current public catalog at a fixed commit
+        run: bash scripts/official-plugins/publish.sh prepare
+      - uses: actions/download-artifact@v8
+        if: env.ACTION == 'append'
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/package
+      - name: Sign the next catalog after verifying the previous checkpoint
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_CATALOG_SIGNING_KEY }}
+          VALUE: ${{ inputs.value }}
+          PLUGIN_APPROVALS: ${{ inputs.approvals }}
+        run: bash scripts/official-plugins/publish.sh sign
+      - name: Fast-forward catalog and verify the public snapshot
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_DISTRIBUTION_TOKEN }}
+        run: bash scripts/official-plugins/publish.sh push

@@ -1,8 +1,9 @@
 import { mkdirSync, unlinkSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
@@ -199,6 +200,46 @@ describe('internal/entry/create.createInternal', () => {
         ]
       ])
       expect(JSON.stringify(mockMainLoggerService.warn.mock.calls)).not.toContain(filesDir)
+    })
+  })
+
+  describe('source: stream', () => {
+    it('streams chunks atomically to storage and records exact size and contentHash', async () => {
+      const chunks = [Buffer.from('hello '), Buffer.from('streamed '), Buffer.from('world')]
+      const full = Buffer.concat(chunks)
+      const entry = await createInternal(deps, {
+        source: 'stream',
+        stream: Readable.from(chunks),
+        name: 'chunked',
+        ext: 'txt',
+        cleanupPolicy: 'manual'
+      })
+      expect(entry.origin).toBe('internal')
+      if (entry.origin !== 'internal') throw new Error('expected internal entry')
+      expect(entry.size).toBe(full.byteLength)
+      expect(entry.contentHash).toBe(hashContent(full))
+      const onDisk = await readFile(path.join(filesDir, `${entry.id}.txt`))
+      expect(onDisk.equals(full)).toBe(true)
+    })
+
+    it('cleans up temporary files and inserts no DB row when the source stream fails', async () => {
+      const failing = Readable.from(
+        (async function* () {
+          yield Buffer.from('partial')
+          throw new Error('stream failure')
+        })()
+      )
+      await expect(
+        createInternal(deps, {
+          source: 'stream',
+          stream: failing,
+          name: 'broken',
+          ext: 'bin',
+          cleanupPolicy: 'manual'
+        })
+      ).rejects.toThrow('stream failure')
+      expect(fileEntryService.listAllIds().size).toBe(0)
+      expect(await readdir(filesDir)).toEqual([])
     })
   })
 

@@ -22,6 +22,7 @@ import { cn } from '@cherrystudio/ui/lib/utils'
 import { loggerService } from '@logger'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
+import { workspaceMenuItemClassName } from '@renderer/components/workspaceLayoutStyles'
 import { useModelById } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
 import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -29,28 +30,17 @@ import { CoalescingTask } from '@shared/utils/async'
 
 import { DialogModelFrame, DialogModelTrigger } from './DialogFormFields'
 
-// Vertical submenu / nav item preset — kept in sync with the settings sidebar's
-// settingsSubmenuItemClassName so the create wizard's rail and settings nav read identically.
-const submenuItemClassName =
-  'h-8 rounded-[10px] border-transparent px-2.5 font-normal text-muted-foreground text-sm hover:!bg-foreground/[0.04] hover:!text-foreground data-[active=true]:!border-transparent data-[active=true]:!bg-foreground/[0.08] data-[active=true]:!font-medium data-[active=true]:!text-foreground [&_svg]:size-4 [&_svg]:text-current'
-
-// Neutralize TabsTrigger's default-variant layout leak (justify-center + flex-1) when a
-// MenuItem is rendered as a vertical tab via `asChild`, keeping rail items left-aligned at h-8.
-export const resourceDialogRailItemClassName = cn(
-  submenuItemClassName,
-  'data-[state=active]:!shadow-none flex-none justify-start'
-)
+export const resourceDialogRailItemClassName = cn(workspaceMenuItemClassName, 'flex-none justify-start')
 
 const logger = loggerService.withContext('EditDialogShared')
 
 export const editDialogFormRowClassName =
   'grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 py-2.5'
 export const editDialogFormRowLabelClassName = 'justify-self-end font-normal text-muted-foreground text-[13px]'
-export const resourceDialogCloseButtonClassName =
-  '[&_[data-slot=dialog-close]]:top-[9px] [&_[data-slot=dialog-close]]:right-3 [&_[data-slot=dialog-close]]:flex [&_[data-slot=dialog-close]]:size-[30px] [&_[data-slot=dialog-close]]:items-center [&_[data-slot=dialog-close]]:justify-center [&_[data-slot=dialog-close]]:rounded-lg [&_[data-slot=dialog-close]]:hover:bg-foreground/[0.08] [&_[data-slot=dialog-close]]:focus-visible:bg-foreground/[0.08]'
+export const resourceDialogCloseButtonClassName = '[--dialog-close-top:0.8125rem]'
 export const resourceDialogHeaderClassName =
-  'flex shrink-0 items-center gap-3 border-border-subtle border-b px-6 py-3.5 pr-12'
-export const resourceDialogTitleClassName = 'truncate text-sm'
+  'flex min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle py-4 pr-12 pl-5'
+export const resourceDialogTitleClassName = 'truncate'
 
 export type ModelLabelKey = 'modelId' | 'planModelId' | 'smallModelId' | 'contextCompressModelId'
 export type ModelLabels = Record<ModelLabelKey, string | null>
@@ -58,6 +48,7 @@ export type ModelLabels = Record<ModelLabelKey, string | null>
 export type EditDialogBaseProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseImmediate?: () => void
   modelFilter?: ModelSelectorFilter
   isModelDisabled?: ModelSelectorFilter
   /** Deep-link ID (e.g. `tools.mcp`, `channels`) naming the page to open; unknown IDs open the main page. */
@@ -194,7 +185,7 @@ export function FieldLabelWithHelp({
   const labelContent = formLabel ? (
     <FormLabel className={cn('font-normal', labelClassName)}>{label}</FormLabel>
   ) : (
-    <span className={cn('font-normal text-foreground text-sm leading-none', labelClassName)}>{label}</span>
+    <span className={cn('text-sm leading-none font-normal text-foreground', labelClassName)}>{label}</span>
   )
 
   return (
@@ -361,7 +352,7 @@ export function CompactModelField({
               // div that FieldLabelWithHelp renders around the label.
               className={layout === 'row' ? 'justify-self-end' : undefined}
               labelClassName={cn(
-                layout === 'row' ? 'font-normal text-muted-foreground text-[13px]' : 'font-normal',
+                layout === 'row' ? 'text-[13px] font-normal text-muted-foreground' : 'font-normal',
                 labelClassName
               )}
             />
@@ -428,7 +419,7 @@ export function CompactModelField({
                     }
                     setModelLabels({ ...modelLabels, [name]: null })
                   }}
-                  className="-translate-y-1/2 pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
+                  className="pointer-events-none absolute top-1/2 right-1.5 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/model-field:pointer-events-auto group-focus-within/model-field:opacity-100 group-hover/model-field:pointer-events-auto group-hover/model-field:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:bg-muted focus-visible:text-foreground focus-visible:opacity-100 active:bg-muted no-hover:pointer-events-auto no-hover:opacity-100">
                   <X size={12} />
                 </Button>
               ) : null}
@@ -468,7 +459,7 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         <Button
           type="button"
           variant="ghost"
-          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 font-normal text-muted-foreground! text-xs shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
+          className="flex h-6 min-h-0 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-2 py-0 text-xs font-normal text-muted-foreground! shadow-none transition-colors hover:bg-accent/50 hover:text-foreground! focus-visible:border-ring focus-visible:bg-accent/50 focus-visible:text-foreground! focus-visible:ring-0">
           <Braces className="size-3" aria-hidden="true" />
           {t('library.config.prompt.variables_title')}
         </Button>
@@ -481,16 +472,16 @@ export function PromptVariablesPopover({ portalContainer }: { portalContainer: H
         className="w-80 p-3">
         <div className="space-y-3">
           <div className="space-y-1">
-            <div className="font-medium text-foreground text-xs">{t('library.config.prompt.variables_title')}</div>
-            <div className="text-muted-foreground text-xs leading-relaxed">
+            <div className="text-xs font-medium text-foreground">{t('library.config.prompt.variables_title')}</div>
+            <div className="text-xs leading-relaxed text-muted-foreground">
               {t('library.config.prompt.variables_description')}
             </div>
           </div>
-          <div className="rounded-md border border-border bg-muted/50 px-2 py-1.5 text-muted-foreground text-xs">
+          <div className="rounded-md border border-border bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
             {t('library.config.prompt.variables_example', { variable: '{{date}}' })}
           </div>
           <div>
-            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-muted-foreground text-xs">
+            <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground">
               {PROMPT_VARIABLES.map((variable) => (
                 <div key={variable.name} className="contents">
                   <button

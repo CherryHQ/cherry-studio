@@ -17,7 +17,7 @@ import type {
   SubscriptionUsageWindow
 } from '@cherrystudio/agent-runtime'
 import type { InstalledCli } from '@cherrystudio/agent-runtime/cli'
-import type { LaunchSpec } from '@cherrystudio/agent-runtime/stdio'
+import { spawnAgentChild, stopLocalAgentProcess, type LaunchSpec } from '@cherrystudio/agent-runtime/stdio'
 
 import type { claudeCli } from './cli'
 
@@ -27,7 +27,25 @@ export interface LocalClaudeLaunch extends Omit<LaunchSpec, 'executable'> {
 
 type SpawnClaude = (options: SpawnOptions & { detached: boolean }) => SpawnedProcess
 
-export function localClaudeOptions(launch: LocalClaudeLaunch, abortController: AbortController, spawn: SpawnClaude) {
+function spawnClaude({ command, args, cwd, env, signal, detached }: Parameters<SpawnClaude>[0]) {
+  const child = spawnAgentChild(command, args, { cwd, env, signal, detached })
+  child.stderr.resume()
+  return child
+}
+
+type ProbeHost = [] | [spawn: SpawnClaude, join: () => Promise<void> | undefined]
+
+export interface LocalClaudeLaunchOptions {
+  readonly isolateProjectConfig?: boolean
+  readonly plugins?: Options['plugins']
+}
+
+export function localClaudeOptions(
+  launch: LocalClaudeLaunch,
+  abortController: AbortController,
+  spawn: SpawnClaude = spawnClaude,
+  options?: LocalClaudeLaunchOptions
+) {
   const { cwd, installation, args } = launch
   const env = { ...launch.env }
   if (env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = resolve(cwd, env.CLAUDE_CONFIG_DIR)
@@ -37,20 +55,25 @@ export function localClaudeOptions(launch: LocalClaudeLaunch, abortController: A
     abortController,
     pathToClaudeCodeExecutable: installation.path,
     env,
-    spawnClaudeCodeProcess: (options) =>
-      spawn({ ...options, args: [...options.args, ...args], detached: process.platform !== 'win32' })
+    ...(options?.isolateProjectConfig !== undefined && {
+      settingSources: options.isolateProjectConfig ? [] : (['user', 'project', 'local'] as Options['settingSources'])
+    }),
+    ...(options?.plugins?.length ? { plugins: options.plugins } : {}),
+    spawnClaudeCodeProcess: (spawnOptions) =>
+      spawn({ ...spawnOptions, args: [...spawnOptions.args, ...args], detached: process.platform !== 'win32' })
   } satisfies Options
 }
 
 async function withClaudeProbe<T>(
   launch: LocalClaudeLaunch,
   abortController: AbortController,
-  spawn: SpawnClaude,
-  join: () => Promise<void> | undefined,
+  host: ProbeHost,
   read: (stream: Query) => Promise<T>,
   probeSettings?: Options['settings']
 ) {
   abortController.signal.throwIfAborted()
+  let child: ReturnType<typeof spawnClaude> | undefined
+  const [spawn, join] = host
   const done = new AbortController()
   const stream = query({
     prompt: {
@@ -64,7 +87,15 @@ async function withClaudeProbe<T>(
       }
     },
     options: {
-      ...localClaudeOptions(launch, abortController, spawn),
+      ...localClaudeOptions(
+        launch,
+        abortController,
+        spawn ??
+          ((options) => {
+            child = spawnClaude(options)
+            return child
+          })
+      ),
       settingSources: ['user', 'project', 'local'],
       persistSession: false,
       tools: [],
@@ -77,21 +108,22 @@ async function withClaudeProbe<T>(
   } finally {
     done.abort()
     stream.close()
-    await join()
+    if (join) await join()
+    else await stopLocalAgentProcess(child, true)
   }
 }
 
-export function probeClaudeModels(
-  launch: LocalClaudeLaunch,
-  abortController: AbortController,
-  spawn: SpawnClaude,
-  join: () => Promise<void> | undefined
-) {
-  return withClaudeProbe(launch, abortController, spawn, join, async (stream) => {
+export function probeClaudeModels(launch: LocalClaudeLaunch, abortController: AbortController, ...host: ProbeHost) {
+  return withClaudeProbe(launch, abortController, host, async (stream) => {
     const { models } = await stream.initializationResult()
     return models.map((model): RuntimeModelOption => {
       const options = claudeEffortOptions(model)
-      return { id: model.value, name: model.displayName, ...(options.length && { effort: { options } }) }
+      return {
+        id: model.value,
+        name: model.displayName,
+        ...(model.resolvedModel && { resolvedModel: model.resolvedModel }),
+        ...(options.length && { effort: { id: 'claude-effort', options } })
+      }
     })
   })
 }
@@ -99,8 +131,7 @@ export function probeClaudeModels(
 export async function readClaudeSubscriptionUsage(
   launch: LocalClaudeLaunch,
   abortController: AbortController,
-  spawn: SpawnClaude,
-  join: () => Promise<void> | undefined
+  ...host: ProbeHost
 ): Promise<SubscriptionUsageResult> {
   const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL } = launch.env
   if (ANTHROPIC_API_KEY || ANTHROPIC_AUTH_TOKEN || ANTHROPIC_BASE_URL) return { status: 'unsupported' }
@@ -108,8 +139,7 @@ export async function readClaudeSubscriptionUsage(
     return await withClaudeProbe(
       launch,
       abortController,
-      spawn,
-      join,
+      host,
       async (stream): Promise<SubscriptionUsageResult> => {
         const account = await stream.accountInfo()
         if (account.apiProvider && account.apiProvider !== 'firstParty') return { status: 'unsupported' }

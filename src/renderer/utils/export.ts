@@ -4,9 +4,13 @@ import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
 import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
-import type { ComposerMessageToken } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { tryFileUrlToPath } from '@shared/utils/file'
+
+// A period inside "Node.js" or "3.12", or after a leading list number, does not end the sentence.
+const TITLE_PERIOD_REGEX = /(?<!^\d+(?:\.\d+)*)(?:(?<![A-Za-z0-9])\.|\.(?![A-Za-z0-9]))/
+// A comma inside "1,500" is a digit separator.
+const TITLE_COMMA_REGEX = /(?<!\d),|,(?!\d)/
 
 /**
  * 从消息内容中提取标题，限制长度并处理换行和标点符号。用于导出功能。
@@ -21,10 +25,10 @@ export function getTitleFromString(str: string, length: number = 80): string {
     title = title.split('。')[0]
   } else if (title.includes('，')) {
     title = title.split('，')[0]
-  } else if (title.includes('.')) {
-    title = title.split('.')[0]
-  } else if (title.includes(',')) {
-    title = title.split(',')[0]
+  } else if (TITLE_PERIOD_REGEX.test(title)) {
+    title = title.split(TITLE_PERIOD_REGEX)[0]
+  } else if (TITLE_COMMA_REGEX.test(title)) {
+    title = title.split(TITLE_COMMA_REGEX)[0]
   }
 
   if (title.length > length) {
@@ -38,6 +42,71 @@ export function getTitleFromString(str: string, length: number = 80): string {
   return title
 }
 
+interface MarkdownSegment {
+  text: string
+  isCode: boolean
+}
+
+const FENCE_OPEN_REGEX = /^[ \t]*(`{3,}|~{3,})(.*)$/
+const FENCE_CLOSE_REGEX = /^[ \t]*(`{3,}|~{3,})[ \t]*$/
+
+/**
+ * Splits Markdown into fenced-code and prose segments using CommonMark delimiter rules
+ * so nested, empty, and unclosed code fences keep their exact contents untouched.
+ */
+function splitMarkdownCodeFences(content: string): MarkdownSegment[] {
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g)
+  if (!lines) return [{ text: content, isCode: false }]
+
+  const segments: MarkdownSegment[] = []
+  let buffer = ''
+  let openFence: { char: '`' | '~'; length: number } | null = null
+
+  const flush = (isCode: boolean) => {
+    if (!buffer) return
+    segments.push({ text: buffer, isCode })
+    buffer = ''
+  }
+
+  for (const line of lines) {
+    const lineBreakIndex = line.endsWith('\r\n') ? line.length - 2 : line.endsWith('\n') ? line.length - 1 : line.length
+    const lineBody = line.slice(0, lineBreakIndex)
+    const lineBreak = line.slice(lineBreakIndex)
+
+    if (!openFence) {
+      const match = FENCE_OPEN_REGEX.exec(lineBody)
+      if (match) {
+        const [, fence, info] = match
+        const char = fence[0] as '`' | '~'
+        // Backtick fence info strings cannot contain backticks (keeps line-leading inline code intact).
+        if (char === '~' || !info.includes('`')) {
+          flush(false)
+          openFence = { char, length: fence.length }
+          buffer = line
+          continue
+        }
+      }
+      buffer += line
+      continue
+    }
+
+    const closeMatch = FENCE_CLOSE_REGEX.exec(lineBody)
+    if (closeMatch && closeMatch[1][0] === openFence.char && closeMatch[1].length >= openFence.length) {
+      buffer += lineBody
+      flush(true)
+      openFence = null
+      // Keep the trailing line break in prose so adjacent lines normalize unchanged.
+      buffer = lineBreak
+      continue
+    }
+
+    buffer += line
+  }
+
+  flush(openFence !== null)
+  return segments
+}
+
 /**
  * 处理文本中的引用标记
  * @param content 原始文本内容
@@ -49,13 +118,8 @@ export const processCitations = (
   mode: 'remove' | 'normalize' = 'remove',
   formatFootnoteLabel: (num: string) => string = (num) => num
 ): string => {
-  // 使用正则表达式匹配Markdown代码块
-  const codeBlockRegex = /(```[\w+#.-]*[ \t]*\r?\n[\s\S]*?\r?\n```)/g
-  const parts = content.split(codeBlockRegex)
-
-  const processedParts = parts.map((part, index) => {
-    // 如果是代码块(奇数索引),则原样返回
-    if (index % 2 === 1) {
+  const processedParts = splitMarkdownCodeFences(content).map(({ text: part, isCode }) => {
+    if (isCode) {
       return part
     }
 
@@ -92,7 +156,7 @@ export const processCitations = (
     const processedLines = lines.map((line) => {
       // 如果是引用块或其他特殊格式，不要修改空格
       if (line.match(/^>|^#{1,6}\s|^\s*[-*+]\s|^\s*\d+\.\s|^\s{4,}/)) {
-        return line.replace(/[ ]+/g, ' ').replace(/[ ]+$/g, '')
+        return line.replace(/(?<=\S)[ ]+/g, ' ').replace(/[ ]+$/g, '')
       }
       // 普通文本行，清理多余空格但保留基本格式
       return line.replace(/[ ]+/g, ' ').trim()
@@ -143,28 +207,18 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
   return contents
 }
 
-function createPastedTextTokenTextResolver(
-  contents: ReadonlyMap<string, string>
-): (token: ComposerMessageToken, index: number) => string {
-  return (token) => {
-    if (token.kind === 'file') {
-      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
-      const content = sourceId ? contents.get(sourceId) : undefined
-      if (content !== undefined) return content
-    }
-    return getComposerTokenClipboardText(token)
-  }
-}
+/**
+ * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
+ * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
+ */
+const citedTextToPlainText = (content: string): string =>
+  markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
 
-const formatMessageAsPlainText = (
-  message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string
-): string => {
+const formatMessageAsPlainText = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = markdownToPlainText(copyableTextContent(message, getTokenText)).trim()
-  return `${roleText}\n${plainTextContent}`
+  return `${roleText}\n${copyableTextContent(message, contents)}`
 }
 
 /**
@@ -176,21 +230,49 @@ const formatMessageAsPlainText = (
  * runs: left in, `remove-markdown` mangles a chain of them down to a bare
  * `cite:<id>` and the internal id ends up on the clipboard.
  */
-const copyableTextContent = (
-  message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string
-): string => {
-  const content = getComposerTextFromMessage(message, getNamingTextContent(message), getTokenText)
-  return getToolCitationExport(message, content).content
+const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
+  // Pasted files are literal text. Expanding them before citation and Markdown cleanup can erase entire XML files.
+  const text = getNamingTextContent(message)
+  const pastes: string[] = []
+  let sentinel = '\uE003'
+  while (text.includes(sentinel)) sentinel += '\uE003'
+  const content = getComposerTextFromMessage(message, text, (token) => {
+    if (token.kind === 'file') {
+      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
+      const pasted = sourceId ? contents.get(sourceId) : undefined
+      if (pasted !== undefined) {
+        pastes.push(pasted)
+        return `${sentinel}${pastes.length - 1}${sentinel}`
+      }
+    }
+    return getComposerTokenClipboardText(token)
+  })
+  const format = (value: string) => citedTextToPlainText(getToolCitationExport(message, value).content)
+  const plain = format(content).trim()
+  if (!pastes.length) return plain
+  const markers = new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g')
+  if (plain.match(markers)?.length === pastes.length) {
+    return plain.replace(markers, (_, index) => pastes[Number(index)])
+  }
+
+  // A citation or reference definition can consume a marker. Format the original prose on each side separately.
+  return content
+    .trim()
+    .split(markers)
+    .map((part, index) => {
+      if (index % 2) return pastes[Number(part)]
+      if (!part) return ''
+      return format(part.replaceAll(']: ', `]${sentinel}: `)).replaceAll(sentinel, '')
+    })
+    .join('')
 }
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return markdownToPlainText(copyableTextContent(message, createPastedTextTokenTextResolver(contents))).trim()
+  return copyableTextContent(message, contents)
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {
   const contents = await readPastedTextFileContents(messages)
-  const getTokenText = createPastedTextTokenTextResolver(contents)
-  return messages.map((message) => formatMessageAsPlainText(message, getTokenText)).join('\n\n')
+  return messages.map((message) => formatMessageAsPlainText(message, contents)).join('\n\n')
 }

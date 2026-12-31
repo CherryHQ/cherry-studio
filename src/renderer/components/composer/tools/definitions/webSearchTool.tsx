@@ -28,6 +28,7 @@ const webSearchTool = defineTool({
     runtime: ({ context }) => (
       <WebSearchToolRuntime
         assistantId={context.assistant!.id}
+        model={context.model}
         launcher={context.launcher}
         composerKnowledgeBaseIds={context.state.selectedKnowledgeBases.map((base) => base.id)}
       />

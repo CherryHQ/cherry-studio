@@ -1,6 +1,17 @@
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import type { McpServer } from '@shared/data/types/mcpServer'
+import { vaultMask, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
+import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
+
+const USER_INSTALL_SOURCES = new Set<McpServer['installSource']>(['manual', 'protocol', 'ai_assisted'])
+
+function sanitizeOAuthForExport(oauth: McpOAuthConfig | undefined): Omit<McpOAuthConfig, 'clientSecret'> | undefined {
+  if (!oauth) return undefined
+  const cleaned = Object.fromEntries(
+    Object.entries(oauth).filter(([key, value]) => key !== 'clientSecret' && value !== undefined)
+  )
+  return Object.keys(cleaned).length > 0 ? cleaned : undefined
+}
 
 export function isExportableMcpServer(server: McpServer): boolean {
   return (
@@ -8,7 +19,7 @@ export function isExportableMcpServer(server: McpServer): boolean {
     server.installSource !== 'builtin' &&
     server.installSource !== 'plugin' &&
     !server.sourcePluginId &&
-    !isBuiltinMcpServerName(server.name)
+    (USER_INSTALL_SOURCES.has(server.installSource) || !isBuiltinMcpServerName(server.name))
   )
 }
 
@@ -37,12 +48,17 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             name: server.name,
             type: server.type ?? (server.baseUrl ? 'sse' : 'stdio'),
             description: server.description,
-            url: server.baseUrl,
+            url:
+              server.baseUrl && (isCredentialPlaceholder(server.baseUrl) || server.baseUrl.includes(vaultMask))
+                ? 'https://example.invalid/'
+                : server.baseUrl,
             command: server.command,
+            cwd: server.cwd,
             registryUrl: server.registryUrl,
             args: server.args,
             env: server.env,
             headers: server.headers,
+            oauth: sanitizeOAuthForExport(server.oauth),
             provider: server.provider,
             providerUrl: server.providerUrl,
             logoUrl: server.logoUrl,
@@ -54,8 +70,7 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
             reference: server.reference,
             searchKey: server.searchKey,
             configSample: server.configSample,
-            disabledTools: server.disabledTools,
-            disabledAutoApproveTools: server.disabledAutoApproveTools,
+            toolSettings: server.toolSettings,
             shouldConfig: server.shouldConfig
           }).filter(([, value]) => value !== undefined)
         )
@@ -66,5 +81,9 @@ export function serializeMcpServersForExport(servers: readonly McpServer[]): str
   if (!parsed.success || Object.keys(parsed.data.mcpServers).length !== eligible.length) {
     throw new Error('invalid_mcp_export')
   }
-  return JSON.stringify(payload, null, 2)
+  return JSON.stringify(
+    payload,
+    (_, value) => (typeof value === 'string' && isCredentialPlaceholder(value) ? '' : value),
+    2
+  )
 }
