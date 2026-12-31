@@ -14,7 +14,7 @@ describe('FileProcessingService.editProcessorOption', () => {
 
   beforeEach(() => {
     applyFileProcessorOptionEdit.mockReset()
-    MockApplicationUtils.setService('PreferenceService', { applyFileProcessorOptionEdit } as never)
+    MockApplicationUtils.setService('PreferenceService', { applyFileProcessorOptionEdit })
   })
 
   it('clears a MiniCPM field set back to its preset value so the preset inherits again', async () => {
