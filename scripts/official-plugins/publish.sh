@@ -10,7 +10,7 @@ checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
 
 download() {
-  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry "${4:-2}" --retry-all-errors --retry-max-time 300 --max-filesize "$3" -o "$2" "$1"
+  curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --retry-all-errors --retry-max-time 300 --max-filesize "$3" -o "$2" "$1"
 }
 
 schema_files=(extension.schema.json plugin.schema.json catalog.schema.json)
@@ -106,15 +106,6 @@ publish_npm() {
   esac
 }
 
-verify_npm() {
-  local file=$1 metadata
-  metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
-  mkdir "$work/readback"
-  # npm can acknowledge publication before the tarball reaches its public mirrors.
-  download "$(jq -er .assetUrl <<<"$metadata")" "$work/readback/package.tgz" "$(jq -er .tarballLength <<<"$metadata")" 8
-  cmp "$file" "$work/readback/package.tgz"
-}
-
 prepare_catalog() {
   local revisions sequence
   git clone --quiet --single-branch --branch catalog --no-checkout "$remote" "$checkout"
@@ -125,7 +116,7 @@ prepare_catalog() {
     [[ $ACTION == append && $revisions -le 1 ]] || exit 1
     if [[ $revisions == 0 ]]; then return; fi
   elif [[ $revisions == 0 ]]; then
-    echo 'The first catalog publication requires append with bootstrap enabled' >&2
+    echo 'Use the bootstrap operation for the first catalog publication' >&2
     exit 1
   fi
   git -C "$checkout" show HEAD:catalog.json > "$work/previous.json"
@@ -145,7 +136,7 @@ sign_catalog() {
   if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
-    append) set -- "$work/readback/package.tgz" "$GITHUB_SHA" ;;
+    append) set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$GITHUB_SHA" ;;
     revoke|floor) set -- "${PLUGIN_ID:?}" "${VALUE:?}" ;;
     renew) ;;
     *) exit 1 ;;
@@ -184,7 +175,6 @@ push_catalog() {
 case "$1" in
   schemas) publish_schemas ;;
   npm) [[ $# == 2 ]] || exit 1; publish_npm "$2" ;;
-  verify-npm) [[ $# == 2 ]] || exit 1; verify_npm "$2" ;;
   verify-schemas) require_schemas ;;
   prepare) prepare_catalog ;;
   sign) sign_catalog ;;

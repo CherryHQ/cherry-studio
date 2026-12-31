@@ -1,0 +1,16 @@
+# @cherrystudio/plugin-cli
+
+## 0.1.0
+
+### Minor Changes
+
+- [#31331](https://github.com/CherryHQ/cherry-studio/pull/31331) [`51603cb`](https://github.com/CherryHQ/cherry-studio/commit/51603cbc95721a6c42085005262abe410c87428d) Thanks [@DeJeune](https://github.com/DeJeune)! - Publish a verified community package to the author's npm scope and reconcile interrupted uploads by exact version.
+
+- [#31335](https://github.com/CherryHQ/cherry-studio/pull/31335) [`04e38bf`](https://github.com/CherryHQ/cherry-studio/commit/04e38bf4db01137c9dbb3a64e9f8a0cc6ccd2dcf) Thanks [@DeJeune](https://github.com/DeJeune)! - Generate optional Changesets and GitHub Actions files for a standalone plugin with bilingual release notes.
+
+- [#31330](https://github.com/CherryHQ/cherry-studio/pull/31330) [`47288ab`](https://github.com/CherryHQ/cherry-studio/commit/47288abd714cf0093a97b4ac8687f8df2f59468a) Thanks [@DeJeune](https://github.com/DeJeune)! - Build, inspect and pack a community plugin with the standalone `cherry-plugin` command or the Vite adapter.
+
+### Patch Changes
+
+- Updated dependencies [[`dba5572`](https://github.com/CherryHQ/cherry-studio/commit/dba5572f8b6cfeabb51752b2e2210900ae4445bf)]:
+  - @cherrystudio/plugin-sdk@0.1.0
