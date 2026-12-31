@@ -1,6 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use installer_core::APP_NAME;
+use installer_core::win_shell::looks_like_cherry_install;
 use nsh_core::desktop::WindowAttributes;
 use nsh_core::element::desktop::{current_window, title_bar, window};
 use nsh_core::prelude::*;
@@ -150,6 +152,23 @@ fn nearest_existing_dir(raw: &str) -> Option<PathBuf> {
             return None;
         }
     }
+}
+
+/// Normalize a folder chosen via the native folder picker (`Browse...`) following Windows
+/// installer conventions: append `\Cherry Studio` unless the selected folder is already named
+/// `Cherry Studio` or contains an existing Cherry Studio installation.
+pub(crate) fn normalize_browsed_install_dir(picked: &Path) -> PathBuf {
+    if looks_like_cherry_install(picked) {
+        return picked.to_path_buf();
+    }
+    if picked
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(APP_NAME))
+    {
+        return picked.to_path_buf();
+    }
+    picked.join(APP_NAME)
 }
 
 /// Insert zero-width break opportunities after path separators so long Windows paths wrap
@@ -609,7 +628,8 @@ fn InstallerApp(props: InstallerRootProps, _cx: Scope<NoEvent>) -> impl IntoElem
                             dialog = dialog.directory(existing);
                         }
                         if let Ok(Some(picked)) = dialog.open_folder().await {
-                            install_dir.set(picked.to_string_lossy().into_owned());
+                            let target = normalize_browsed_install_dir(&picked);
+                            install_dir.set(target.to_string_lossy().into_owned());
                             custom_dir_edited.set(true);
                         }
                     });
