@@ -13,7 +13,7 @@ A caption window, microphone capture, settings and real engines are separate pie
 ## Current behavior and evidence
 
 - `VoiceSessionService` owns dictation and read-aloud. A session belongs to one window, ends with one result, and is closed when that window navigates away.
-- Dictation is capped at five minutes by the recording and input-frame limits in `src/shared/ipc/schemas/voice.ts` and by `VoiceInputStream`. `VoiceSessionService` also ends a transcription after seven minutes.
+- Dictation is capped at five minutes by the recording and input-frame limits in `src/shared/ipc/schemas/voice.ts` and by `VoiceInputStream`. `VoiceSessionService` also ends a streaming transcription after seven minutes.
 - `TranscriptRevision` already describes one changing transcript: a `revision` number, the full `text`, the `provisionalStart` offset and `final`. It has no translation, speaker or time.
 - Dictation stops read-aloud and refuses a second dictation. That rule lives inside `VoiceSessionService`, so a capture owned elsewhere cannot take part in it.
 - The [unified voice execution decision](../../implemented/architecture/2026-10-18-unified-voice-execution.md) keeps window ownership, admission and execution of voice sessions in that service. This note leaves those rules in place and adds one way to reserve audio from outside.

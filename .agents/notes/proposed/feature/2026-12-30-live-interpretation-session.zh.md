@@ -13,7 +13,7 @@ Cherry Studio 可以转写一段简短的听写，也可以朗读文字，但不
 ## 现状与证据
 
 - `VoiceSessionService` 负责听写和朗读。一个会话属于一个窗口，以一个结果结束，并在该窗口跳转到别处时关闭。
-- 听写限制为五分钟，由 `src/shared/ipc/schemas/voice.ts` 里的录音和输入帧上限以及 `VoiceInputStream` 执行。`VoiceSessionService` 还会在七分钟后结束一次转写。
+- 听写限制为五分钟，由 `src/shared/ipc/schemas/voice.ts` 里的录音和输入帧上限以及 `VoiceInputStream` 执行。`VoiceSessionService` 还会在七分钟后结束一次流式转写。
 - `TranscriptRevision` 已经能描述一份变化中的转写：`revision` 编号、完整的 `text`、`provisionalStart` 偏移和 `final`。它没有译文、说话人和时间。
 - 听写会停掉朗读，并拒绝第二个听写。这条规则在 `VoiceSessionService` 内部，由别处负责的采集无法参与。
 - [统一语音执行决定](../../implemented/architecture/2026-10-18-unified-voice-execution.md)把语音会话的窗口归属、准入和执行放在该服务里。本笔记保留这些规则，只增加一种从外部预留音频的方式。
