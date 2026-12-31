@@ -165,7 +165,9 @@ describe('the first send after the preset lines (@copilotkit/aimock)', () => {
       }, 20_000)
     }
     const presetLines = [t('new_user_guide.greeting'), t('new_user_guide.choice.tidy'), t('new_user_guide.reply.tidy')]
-    const timesSent = (line: string) => JSON.stringify(ai.wireRequests.at(-1)?.body.messages).split(line).length - 1
+    // The history is JSON in a JSON body, so a line break in a preset line arrives escaped.
+    const timesSent = (line: string) =>
+      JSON.stringify(ai.wireRequests.at(-1)?.body.messages).replace(/\\+n/g, '\n').split(line).length - 1
 
     isProviderDown = true
     expect((await send('Tidy this folder.')).status).toBe('error')

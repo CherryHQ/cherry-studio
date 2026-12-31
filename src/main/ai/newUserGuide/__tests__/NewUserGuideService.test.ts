@@ -231,6 +231,20 @@ describe('NewUserGuideService', () => {
     })
   })
 
+  // A line that changes in English keeps its old translations until somebody replaces them.
+  describe('preset lines in every language', () => {
+    const locales = Object.entries(
+      import.meta.glob<Record<string, string>>('../../../i18n/locales/*.json', { eager: true, import: 'default' })
+    ).map(([path, lines]) => ({ locale: path.replace(/^.*\/|\.json$/g, ''), lines }))
+
+    it.each(locales)('introduces the assistant and splits the task replies in $locale', ({ lines }) => {
+      for (const kind of ['', '_tidy', '_invoices', '_rename', '_invoices_rename'])
+        expect(lines[`new_user_guide.greeting${kind}`]).toContain('Cherry Assistant')
+      for (const task of ['tidy', 'invoices', 'rename'])
+        expect(lines[`new_user_guide.reply.${task}`].split('\n\n')).toHaveLength(3)
+    })
+  })
+
   describe('the remote switch', () => {
     /** What the public community configuration says about the guide. */
     const configure = (guide: unknown) =>
@@ -255,27 +269,37 @@ describe('NewUserGuideService', () => {
       expect(await choose(off)).toBe(false)
     })
 
-    const DOWNLOADS = 'Your Downloads folder has probably piled up. Shall we start there?'
+    const INTRO = "Hi, I'm Cherry Assistant, your helper in Cherry Studio."
+    const FILES = "When something needs doing with your files, just tell me, and I'll do it right on your computer."
+    const DOWNLOADS = `${INTRO} ${FILES} Shall we tidy your Downloads folder first?`
     it.each([
-      { off: ['invoices'], asks: DOWNLOADS },
-      { off: ['rename'], asks: DOWNLOADS },
-      { off: ['invoices', 'rename'], asks: DOWNLOADS },
-      { off: ['tidy'], asks: 'Do you have invoices to put in a sheet, or a batch of files to rename?' },
-      { off: ['tidy', 'rename'], asks: 'Do you have invoices to put in a sheet?' },
-      { off: ['tidy', 'invoices'], asks: 'Do you have a batch of files to rename?' }
-    ])('greets with a task that is there when $off is off', async ({ off, asks }) => {
+      {
+        off: [],
+        says: `${INTRO} Tidying folders, making spreadsheets, renaming files in bulk: just tell me, and I'll do it right on your computer. Shall we tidy your Downloads folder first?`
+      },
+      { off: ['invoices'], says: DOWNLOADS },
+      { off: ['rename'], says: DOWNLOADS },
+      { off: ['invoices', 'rename'], says: DOWNLOADS },
+      {
+        off: ['tidy'],
+        says: `${INTRO} Turning invoices into a sheet or renaming a batch of files: just tell me, and I'll do it right on your computer. Which one first?`
+      },
+      { off: ['tidy', 'rename'], says: `${INTRO} ${FILES} Do you have invoices to put in a sheet?` },
+      { off: ['tidy', 'invoices'], says: `${INTRO} ${FILES} Do you have a batch of files to rename?` }
+    ])('introduces itself and names only tasks that are there when $off is off', async ({ off, says }) => {
       configure({ tasks: Object.fromEntries(off.map((task) => [task, false])) })
       await start()
-      expect(conversation().map((line) => line.text)).toEqual([
-        `Hi, you're all set. I can work on the files on your computer myself. ${asks}`
-      ])
+      expect(conversation().map((line) => line.text)).toEqual([says])
     })
 
-    it('does not ask about invoices where PDF conversion is missing', async () => {
+    it.each([
+      { tasks: {}, says: DOWNLOADS },
+      { tasks: { tidy: false }, says: `${INTRO} ${FILES} Do you have a batch of files to rename?` }
+    ])('does not mention invoices where PDF conversion is missing: $tasks', async ({ tasks, says }) => {
       platform.isWinArm64 = true
-      configure({ tasks: { tidy: false } })
+      configure({ tasks })
       await start()
-      expect(conversation()[0].text).toMatch(/myself\. Do you have a batch of files to rename\?$/)
+      expect(conversation()[0].text).toBe(says)
     })
 
     it.each([
@@ -621,7 +645,8 @@ describe('NewUserGuideService', () => {
         const { history, handoff } = handover(id)
         expect(handoff).toBeUndefined()
         expect(history.kind).toBe('full')
-        const sent = JSON.stringify(await readSessionHistory(sessionId, id))
+        // The history is JSON in a JSON text, so a line break in a preset line arrives escaped.
+        const sent = JSON.stringify(await readSessionHistory(sessionId, id)).replace(/\\+n/g, '\n')
         expect(sent).toContain(t('new_user_guide.greeting'))
         expect(sent).toContain(t('new_user_guide.choice.tidy'))
         expect(sent).toContain(t('new_user_guide.reply.tidy'))

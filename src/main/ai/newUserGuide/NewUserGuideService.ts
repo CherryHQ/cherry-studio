@@ -349,9 +349,10 @@ function canUseTools(agent: AgentEntity | undefined | null): boolean {
   return provider.isEnabled && isAgentModelSelectable(agent.type, model, provider)
 }
 
-/** The usual line suggests the Downloads folder. Without Tidy, the line asks about the tasks that are left. */
+/** Only the usual line names all three tasks. Every other line names nothing that is not offered. */
 function greetingFor(offered: readonly NewUserGuideTask[]): string {
-  if (offered.includes('tidy')) return t('new_user_guide.greeting')
+  if (offered.length === NEW_USER_GUIDE_TASKS.length) return t('new_user_guide.greeting')
+  if (offered.includes('tidy')) return t('new_user_guide.greeting_tidy')
   if (!offered.includes('rename')) return t('new_user_guide.greeting_invoices')
   return offered.includes('invoices')
     ? t('new_user_guide.greeting_invoices_rename')
