@@ -61,7 +61,7 @@ function StackNodeRow({
       <span className="w-4 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
         {node.position}.
       </span>
-      <PrStateIcon state={node.item.state} isDraft={node.item.isDraft} className="size-3.5 shrink-0" />
+      <PrStateIcon pr={node.item} />
       <span className="shrink-0 font-mono text-xs text-muted-foreground">#{node.item.number}</span>
       <span className={`min-w-0 flex-1 truncate text-xs ${active ? 'font-medium text-foreground' : 'text-foreground'}`}>
         {node.item.title}

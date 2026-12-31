@@ -16,6 +16,15 @@ const field = pluginSettings.shape.schema.element.extend({
 })
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
+const surfaceIcon = z.strictObject({
+  symbol: genUiIconSymbol,
+  tone: z.enum(['muted', 'success', 'warning', 'error', 'done'])
+})
+export const surfacePageTab = z.strictObject({
+  label: z.string().trim().min(1).max(128),
+  icon: surfaceIcon.optional()
+})
+export type SurfacePageTab = z.infer<typeof surfacePageTab>
 const actionRef = z.string().min(1).max(256)
 const order = z.int().optional()
 const assetName = z
@@ -183,9 +192,10 @@ export const surfaceStatus = z.strictObject({
   content: statusContent(false).optional().catch(undefined)
 })
 
-const slot = z.enum(workerSlots)
+const workerSlot = z.enum(workerSlots)
+const surfaceSlot = z.enum(['badge', ...workerSlots])
 export const surfaceDemand = z
-  .array(z.enum(['badge', ...workerSlots]))
+  .array(surfaceSlot)
   .min(1)
   .max(3)
   .refine((items) => new Set(items).size === items.length)
@@ -234,13 +244,13 @@ const hostRequest = z.discriminatedUnion('type', [
   })
 ])
 const binding = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
-  host.extend({ slot }),
-  command.extend({ slot })
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceSlot }),
+  host.extend({ slot: workerSlot }),
+  command.extend({ slot: workerSlot })
 ])
 export type SurfaceBindingInfo = z.infer<typeof binding>
 export const surfaceInvocation = z.strictObject({
-  slot,
+  slot: surfaceSlot,
   revision: z.int().positive(),
   ref: actionRef,
   form: z.strictObject({ id: formId, values: surfaceValues }).optional()
@@ -253,7 +263,7 @@ export const commandResult = z.discriminatedUnion('status', [
 ])
 export type SurfaceCommandResult = z.infer<typeof commandResult>
 export const surfaceResult = z.union([
-  z.strictObject({ kind: z.literal('page'), token: z.uuid() }),
+  z.strictObject({ kind: z.literal('page'), token: z.uuid(), tab: surfacePageTab.optional() }),
   z.strictObject({ kind: z.literal('host'), request: hostRequest }),
   z.strictObject({ kind: z.literal('command'), result: commandResult })
 ])
@@ -265,7 +275,9 @@ export const surfaceReading = z.strictObject({
   badge: z
     .strictObject({
       label,
+      icon: surfaceIcon.optional(),
       content: statusContent(true).optional().catch(undefined),
+      actionRef: actionRef.optional(),
       tone: z.enum(['success', 'warning', 'error', 'neutral'])
     })
     .optional(),
@@ -280,7 +292,8 @@ export const surfaceReading = z.strictObject({
         .catch(undefined)
     })
     .optional(),
-  bindings: z.array(binding).max(1024)
+  bindings: z.array(binding).max(1024),
+  selectedTab: z.strictObject({ token: z.uuid(), tab: surfacePageTab.nullable() }).optional()
 })
 
 const workerEntry = z.strictObject({
@@ -327,7 +340,8 @@ export const publishedSurfaces = z
 export const surfacePageAction = z.strictObject({
   ref: actionRef,
   route: id,
-  target: z.record(id, z.union([z.string().max(4096), z.number()]))
+  target: z.record(id, z.union([z.string().max(4096), z.number()])),
+  tab: surfacePageTab.optional()
 })
 export const surfaceHostAction = host.extend({ request: hostRequest })
 export const surfaceCommand = command.extend({ permission: controlEvent.optional() })

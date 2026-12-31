@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { mapWorkerSlots, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import { isDefinedPluginEvent } from '@cherrystudio/plugin-sdk'
@@ -28,10 +29,14 @@ import {
 } from '@shared/utils/pluginSurfaces'
 import { validateSubmission } from '@shared/utils/surfaceForm'
 
-import { type Binding, bindSurface } from './surfaceBindings'
+import { type Binding, bindingKey, bindSurface } from './surfaceBindings'
 import { WorkspaceChoices } from './WorkspaceChoices'
 
 const logger = loggerService.withContext('SurfacePublication')
+
+function samePageAction(left: SurfaceAction, right: SurfaceAction) {
+  return left.route === right.route && isDeepStrictEqual(left.target, right.target)
+}
 
 interface Owner {
   windowId: WindowId
@@ -168,6 +173,10 @@ export class SurfacePublication {
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
+        supportsBadgeAction:
+          demand.includes('badge') &&
+          !!this.declaration.panel &&
+          (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -179,15 +188,25 @@ export class SurfacePublication {
       })
       await this.identify(signal)
       signal.throwIfAborted()
-      const { bound, viewProps, reading } = bindSurface(this.declaration, result, demand)
+      const { bound, pageActions, viewProps, reading } = bindSurface(this.declaration, result, demand)
       const workers = this.workers
       const props =
         viewProps &&
         workers &&
         mapWorkerSlots((slot) => (demand.includes(slot) ? workers[slot] && viewProps[slot] : undefined))
+      const selection = this.selections.get(surfaceSelectionKey(view.scope, owner.windowId))
+      const matched =
+        selection?.windowId === owner.windowId
+          ? pageActions.find((action) => samePageAction(action, selection.action))
+          : undefined
       view.bindings = bound
       view.revision = ++this.sequence
-      return { ...reading, viewProps: props, revision: view.revision }
+      return {
+        ...reading,
+        viewProps: props,
+        revision: view.revision,
+        ...(selection && matched && { selectedTab: { token: selection.token, tab: matched.tab ?? null } })
+      }
     } catch (error) {
       if (this.views.get(instance) === view && view.pending === request) {
         // Retire the failed reading's actions, but the mounted slot can still recover on a later event.
@@ -203,7 +222,8 @@ export class SurfacePublication {
   async invoke(owner: Owner, input: SurfaceInvocation, signal: AbortSignal): Promise<SurfaceResult> {
     const { revision, slot, ref, form } = input
     const view = this.views.get(owner.instance)
-    const binding = view?.bindings.get(ref)
+    const keyForBinding = bindingKey(slot, ref)
+    const binding = view?.bindings.get(keyForBinding)
     if (
       !view ||
       view.owner.windowId !== owner.windowId ||
@@ -215,7 +235,7 @@ export class SurfacePublication {
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, this.accountLifetime.signal])
     const verify = () => {
       signal.throwIfAborted()
-      if (view.revision !== revision || view.bindings.get(ref) !== binding) throw new Error('Stale action')
+      if (view.revision !== revision || view.bindings.get(keyForBinding) !== binding) throw new Error('Stale action')
       if (binding.kind === 'command' && binding.permission && !this.allows?.(binding.permission))
         throw new Error('Command permission revoked')
     }
@@ -258,11 +278,15 @@ export class SurfacePublication {
       if (this.provider.rememberSelection) {
         await this.provider.rememberSelection(view.scope.sessionId, action, signal)
         signal.throwIfAborted()
-        if (view.bindings.get(ref) !== binding) throw new Error('Stale action')
+        if (view.bindings.get(keyForBinding) !== binding) throw new Error('Stale action')
+      }
+      const existing = this.selections.get(key)
+      if (existing && existing.windowId === owner.windowId && samePageAction(existing.action, action)) {
+        return { kind: 'page', token: existing.token, ...(action.tab && { tab: action.tab }) }
       }
       const token = randomUUID()
       this.selections.set(key, { token, windowId: owner.windowId, action })
-      return { kind: 'page', token }
+      return { kind: 'page', token, ...(action.tab && { tab: action.tab }) }
     } finally {
       if (this.selecting.get(key) === pending) this.selecting.delete(key)
     }

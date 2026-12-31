@@ -401,6 +401,7 @@
   "pr.state.closed": "Fermée",
   "pr.state.draft": "BROUILLON",
   "pr.state.merged": "Fusionnée",
+  "pr.state.queued": "En file d’attente",
   "pr.tabs.artifacts": "Artefacts",
   "pr.tabs.checks": "Vérifications",
   "pr.tabs.overview": "Aperçu",

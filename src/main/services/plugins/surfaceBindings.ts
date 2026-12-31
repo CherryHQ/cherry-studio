@@ -13,7 +13,7 @@ import {
 } from '@shared/utils/pluginSurfaces'
 import { commandFields } from '@shared/utils/surfaceForm'
 
-const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true }).extend({
+const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true, selectedTab: true }).extend({
   actions: z
     .array(
       z.union([
@@ -27,11 +27,13 @@ const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true }).
     .max(1024)
 })
 
-export type Binding = { slot: WorkerSlot } & (
-  | { kind: 'page'; action: SurfaceAction }
-  | SurfaceHostAction
-  | (SurfaceCommand & { inputs: GenUiFieldNode[] })
-)
+export type Binding =
+  | { slot: SurfaceSlot; kind: 'page'; action: SurfaceAction }
+  | ({ slot: WorkerSlot } & (SurfaceHostAction | (SurfaceCommand & { inputs: GenUiFieldNode[] })))
+
+export function bindingKey(slot: SurfaceSlot, ref: string) {
+  return slot + '\0' + ref
+}
 
 /** Validate the whole snapshot before publishing any controls. Executable bindings never enter the reading. */
 export function bindSurface(declaration: PublishedDeclaration, source: unknown, demand: readonly SurfaceSlot[]) {
@@ -46,7 +48,14 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
   )
     throw new Error('Undeclared contribution')
 
-  const buttons = new Map<string, WorkerSlot>()
+  const buttons = new Map<string, Set<SurfaceSlot>>()
+  const registerButton = (ref: string, slot: SurfaceSlot) => {
+    const slots = buttons.get(ref) ?? new Set<SurfaceSlot>()
+    if (slots.has(slot)) throw new Error('Duplicate surface action')
+    slots.add(slot)
+    buttons.set(ref, slots)
+  }
+  if (badge?.actionRef) registerButton(badge.actionRef, 'badge')
   const documents = new Map<WorkerSlot, NonNullable<ReturnType<typeof readGenUi>>>()
   for (const slot of workerSlots) {
     const document = snapshot[slot]
@@ -59,31 +68,39 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     for (const node of document.elements) {
       if (node.type !== 'Button') continue
       if (!node.props.actionRef) throw new Error('A plugin surface cannot submit a chat message')
-      if (buttons.has(node.props.actionRef)) throw new Error('Duplicate surface action')
-      buttons.set(node.props.actionRef, slot)
+      registerButton(node.props.actionRef, slot)
     }
   }
-  if (summaryInline?.hint && buttons.get(summaryInline.hint.actionRef) !== 'summary')
+  if (summaryInline?.hint && !buttons.get(summaryInline.hint.actionRef)?.has('summary'))
     throw new Error('Unknown summary hint action')
   const bound = new Map<string, Binding>()
   const bindings: SurfaceBindingInfo[] = []
+  const pageActions: SurfaceAction[] = []
   const forms = new Map<string, string>()
   for (const action of actions) {
     const { ref } = action
-    const slot = buttons.get(ref)
-    if (!slot) throw new Error('Invalid surface action')
+    const slots = buttons.get(ref)
+    if (!slots) throw new Error('Invalid surface action')
     buttons.delete(ref)
     if (!('kind' in action)) {
       if (!declaration.panel) throw new Error('Page action requires a panel')
-      if (demand.includes(slot)) {
-        bound.set(ref, { kind: 'page', slot, action })
-        bindings.push({ kind: 'page', slot, ref })
+      pageActions.push(action)
+      for (const slot of slots) {
+        if (demand.includes(slot)) {
+          bound.set(bindingKey(slot, ref), { kind: 'page', slot, action })
+          bindings.push({ kind: 'page', slot, ref })
+        }
       }
-    } else if (action.kind === 'host') {
+      continue
+    }
+    if (slots.has('badge')) throw new Error('A badge can only open a page')
+    if (slots.size > 1) throw new Error('Duplicate surface action')
+    const [slot] = slots as Set<WorkerSlot>
+    if (action.kind === 'host') {
       if (action.request.sourceId !== declaration.versionControl?.diff?.id) throw new Error('Unknown diff source')
       if (action.request.type === 'openCommitDialog' && slot !== 'summary') throw new Error('Expected summary')
       if (demand.includes(slot)) {
-        bound.set(ref, { ...action, slot })
+        bound.set(bindingKey(slot, ref), { ...action, slot })
         bindings.push({ kind: 'host', slot, ref })
       }
     } else {
@@ -95,7 +112,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
         forms.set(key, action.form)
       }
       if (demand.includes(slot)) {
-        bound.set(ref, { ...action, slot, inputs })
+        bound.set(bindingKey(slot, ref), { ...action, slot, inputs })
         const { form, fields, disabled } = action
         bindings.push({ kind: 'command', slot, ref, form, fields, disabled })
       }
@@ -104,6 +121,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
   if (buttons.size) throw new Error('Missing surface action')
   return {
     bound,
+    pageActions,
     viewProps: snapshot.viewProps,
     reading: {
       bindings,
