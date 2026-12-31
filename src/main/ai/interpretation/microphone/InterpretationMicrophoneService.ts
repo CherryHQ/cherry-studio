@@ -65,7 +65,6 @@ type ActiveCapture = {
   'VoiceSessionService',
   'WindowManager',
   'PreferenceService',
-  'PowerService',
   'IpcApiService'
 ])
 export class InterpretationMicrophoneService extends BaseService {
@@ -100,10 +99,6 @@ export class InterpretationMicrophoneService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.registerAudioSource((sessionId, signal) => this.prepareAudio(sessionId, signal)))
     this.registerDisposable(sessions.onStateChanged((state) => this.followSession(state)))
-    // While it changes direction, an interrupted session stops its clock without a new state.
-    const power = application.get('PowerService')
-    this.registerDisposable(power.onSuspend(() => this.followInterruption()))
-    this.registerDisposable(power.onLockScreen(() => this.followInterruption()))
     this.registerDisposable(
       application
         .get('WindowManager')
@@ -310,10 +305,6 @@ export class InterpretationMicrophoneService extends BaseService {
     if (state.sessionId !== this.microphoneSessionId) return false
     const clock = application.get('InterpretationSessionService').getClock(state.sessionId)
     return LISTENING_PHASES.includes(state.phase) && clock?.running === true
-  }
-
-  private followInterruption(): void {
-    if (this.listeningSessionId || this.pendingUnavailableSessionId) this.followSession(this.sessionState)
   }
 
   private openCapture(sessionId: string): void {
