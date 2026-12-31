@@ -34,7 +34,7 @@ export type {
 
 export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
 
-export type { SettingsFieldSchema } from '@cherrystudio/protocol/plugin/surfaces'
+export type { SettingsFieldSchema, WorkspaceProgress } from '@cherrystudio/protocol/plugin/surfaces'
 
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
 export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512

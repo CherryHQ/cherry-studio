@@ -50,6 +50,18 @@ it('queues schema publication alongside releases without replacing pending catal
   expect(release.concurrency['cancel-in-progress']).not.toBe(true)
 })
 
+it('scopes pull request schema checks away from unrelated UI, plugin, root, and trial paths', () => {
+  const schemas = parse(readFileSync('.github/workflows/plugin-schemas.yml', 'utf8'))
+  const paths: string[] = schemas.on.pull_request.paths
+  expect(paths).toContain('!scripts/official-plugins/trial*')
+  expect(paths.indexOf('!scripts/official-plugins/trial*')).toBeGreaterThan(
+    paths.indexOf('scripts/official-plugins/**')
+  )
+  for (const broad of ['packages/ui/src/**', 'plugins/**', 'package.json', 'pnpm-lock.yaml', 'vitest.config.ts']) {
+    expect(paths).not.toContain(broad)
+  }
+})
+
 const other = generateKeyPairSync('ed25519')
 const catalog = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
