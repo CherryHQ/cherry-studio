@@ -11,6 +11,7 @@ import Artboard from './components/Artboard'
 import PaintingComposer from './components/PaintingComposer'
 import PaintingStrip from './components/PaintingStrip'
 import PaintingTemplateShowcase from './components/PaintingTemplateShowcase'
+import { usePaintingDraft } from './hooks/usePaintingDraft'
 import { usePaintingDraftDefaults } from './hooks/usePaintingDraftDefaults'
 import { usePaintingGenerationSubmit } from './hooks/usePaintingGenerationSubmit'
 import { usePaintingHistory } from './hooks/usePaintingHistory'
@@ -22,7 +23,6 @@ import { usePaintingProviderOptions } from './hooks/usePaintingProviderOptions'
 import { usePaintingResultSync } from './hooks/usePaintingResultSync'
 import { usePaintingTemplateCatalog } from './hooks/usePaintingTemplateCatalog'
 import { usePromptDockAutoHide } from './hooks/usePromptDockAutoHide'
-import { createDefaultPainting } from './model/paintingPipeline'
 import type { PaintingData } from './model/types/paintingData'
 import { cacheToPaintingGenerationState } from './model/utils/paintingGenerationParams'
 import { paintingClasses } from './paintingPrimitives'
@@ -34,7 +34,7 @@ const PaintingPage: FC = () => {
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
 
-  const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
+  const { currentPainting, setCurrentPainting, restoredAttachments, setAttachments } = usePaintingDraft(draftDefaults)
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -43,9 +43,12 @@ const PaintingPage: FC = () => {
     setFocusPrompt(() => focus)
   }, [])
 
-  const patchPainting = useCallback((updates: Partial<PaintingData>) => {
-    setCurrentPainting((current) => ({ ...current, ...updates }))
-  }, [])
+  const patchPainting = useCallback(
+    (updates: Partial<PaintingData>) => {
+      setCurrentPainting((current) => ({ ...current, ...updates }))
+    },
+    [setCurrentPainting]
+  )
 
   const history = usePaintingHistory()
 
@@ -217,7 +220,7 @@ const PaintingPage: FC = () => {
                           <Artboard painting={composerPainting} isLoading={false} outputModel={outputModel} />
                         )}
 
-                        <p className="text-muted-foreground mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5">
+                        <p className="mt-[clamp(4px,2cqh,10px)] max-w-lg shrink-0 px-4 pb-1 text-center text-xs leading-5 text-muted-foreground">
                           {t('paintings.showcase.caption')}
                         </p>
                       </div>
@@ -265,6 +268,8 @@ const PaintingPage: FC = () => {
                       <QuickPanelProvider>
                         <PaintingComposer
                           painting={composerPainting}
+                          initialAttachments={restoredAttachments}
+                          onAttachmentsChange={setAttachments}
                           provider={modelCatalog.currentProvider}
                           disabled={busy}
                           onFocusTargetChange={handlePromptFocusTargetChange}

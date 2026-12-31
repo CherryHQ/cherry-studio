@@ -22,6 +22,7 @@ import type { AgentCommandIntent, AgentSessionSlashCommand } from '../../ai/agen
 import type { AutonomousTurnOrigin } from '../../ai/agentSessionTurnOrigin'
 import type { McpServer } from '../types/mcpServer'
 import type { UniqueModelId } from '../types/model'
+import type { PaintingMode } from '../types/painting'
 import type { ComposerMessageTokenKind } from '../types/uiParts'
 import type { WebSearchStatus } from '../types/webSearch'
 
@@ -229,6 +230,20 @@ export type CachePaintingGenerationState = {
   taskId: string | null
   error: string | null
   progress: number | null
+}
+
+/** A painting that was never generated, with its unsent reference images. */
+export interface CachePaintingDraft {
+  id: string
+  mode: PaintingMode
+  prompt: string
+  params?: Record<string, unknown>
+  requestTimeoutMs?: number
+  maskDataUrl?: string
+  /** Set together, and only once the draft has a model; without one it follows the current defaults. */
+  providerId?: string
+  model?: string
+  attachments: CacheComposerAttachment[]
 }
 
 export type CacheAgentSessionCost = AgentSessionCostSnapshot | null
