@@ -281,7 +281,11 @@ export function createReviewSurfaces(
           tokens['github.pr.sessions.changed'],
           (change) => !configuredHost || change.host.toLowerCase() === configuredHost.toLowerCase()
         )
-      return (!page || page.route === 'create') && !!view.scope?.workspacePath && matches(vcsTargetBranchChangedEvent)
+      return (
+        (!page || page.route === 'create') &&
+        !!view.scope?.workspacePath &&
+        matches(vcsTargetBranchChangedEvent, (payload) => payload.source !== 'inferred')
+      )
     },
     async readStatus(locale, signal) {
       const labels = language(locale)
