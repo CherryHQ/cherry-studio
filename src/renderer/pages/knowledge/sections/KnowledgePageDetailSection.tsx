@@ -19,9 +19,13 @@ const KnowledgeItemNoteContentPanel = lazy(() => import('../panels/dataSource/Kn
 
 const RagConfigPanel = lazy(() => import('../panels/ragConfig/RagConfigPanel'))
 const RecallTestPanel = lazy(() => import('../panels/recallTest/RecallTestPanel'))
+const KnowledgeHealthPanel = lazy(() => import('../panels/health/KnowledgeHealthPanel'))
 
 const KnowledgePageDetailSection = () => {
   const { t } = useTranslation()
+  // Health drawer state is local: the panel is a read-only view, not navigation —
+  // it shares none of the base-navigation versioning the page hook coordinates.
+  const [isHealthDrawerOpen, setHealthDrawerOpen] = useState(false)
   const {
     selectedBase,
     selectedBaseId,
@@ -101,6 +105,7 @@ const KnowledgePageDetailSection = () => {
           base={selectedBase}
           onOpenRagConfig={openRagConfigDrawer}
           onOpenRecallTest={openRecallTestDrawer}
+          onOpenHealth={() => setHealthDrawerOpen(true)}
           onRebuild={() => openRestoreBaseDialog(selectedBase)}
         />
       ) : null}
@@ -189,6 +194,19 @@ const KnowledgePageDetailSection = () => {
         {isRecallTestDrawerOpen ? (
           <Suspense fallback={null}>
             <RecallTestPanel baseId={selectedBaseId} />
+          </Suspense>
+        ) : null}
+      </PageSidePanel>
+
+      <PageSidePanel
+        open={isHealthDrawerOpen}
+        onClose={() => setHealthDrawerOpen(false)}
+        title={t('knowledge.tabs.health')}
+        closeLabel={t('common.close')}
+        bodyClassName="px-0 py-0">
+        {isHealthDrawerOpen ? (
+          <Suspense fallback={null}>
+            <KnowledgeHealthPanel baseId={selectedBaseId} />
           </Suspense>
         ) : null}
       </PageSidePanel>

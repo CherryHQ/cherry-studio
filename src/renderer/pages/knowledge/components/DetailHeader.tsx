@@ -1,4 +1,4 @@
-import { FlaskConical, SlidersHorizontal } from 'lucide-react'
+import { FlaskConical, HeartPulse, SlidersHorizontal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, PageHeader } from '@cherrystudio/ui'
@@ -11,10 +11,11 @@ interface DetailHeaderProps {
   base: KnowledgeBase
   onOpenRagConfig: () => void
   onOpenRecallTest: () => void
+  onOpenHealth?: () => void
   onRebuild: () => void
 }
 
-const DetailHeader = ({ base, onOpenRagConfig, onOpenRecallTest, onRebuild }: DetailHeaderProps) => {
+const DetailHeader = ({ base, onOpenRagConfig, onOpenRecallTest, onOpenHealth, onRebuild }: DetailHeaderProps) => {
   const { t } = useTranslation()
 
   const statusLabelKey = `knowledge.status.${base.status}` as const
@@ -43,6 +44,12 @@ const DetailHeader = ({ base, onOpenRagConfig, onOpenRecallTest, onRebuild }: De
               <FlaskConical size={14} />
               {t('knowledge.tabs.recall_test')}
             </Button>
+            {onOpenHealth ? (
+              <Button type="button" variant="ghost" className={workspaceToolClassName} onClick={onOpenHealth}>
+                <HeartPulse size={14} />
+                {t('knowledge.tabs.health')}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost"

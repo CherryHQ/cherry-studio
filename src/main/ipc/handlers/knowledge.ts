@@ -61,5 +61,8 @@ export const knowledgeHandlers: IpcHandlersFor<typeof knowledgeRequestSchemas> =
     }
   },
   'knowledge.list_item_chunks': async ({ baseId, itemId }) =>
-    application.get('KnowledgeService').listItemChunks(baseId, itemId)
+    application.get('KnowledgeService').listItemChunks(baseId, itemId),
+  'knowledge.get_health_report': async ({ baseId }) => application.get('KnowledgeService').getHealthReport(baseId),
+  'knowledge.scan_health': async ({ baseId, staleDays }) =>
+    application.get('KnowledgeService').scanHealth(baseId, { staleDays })
 }
