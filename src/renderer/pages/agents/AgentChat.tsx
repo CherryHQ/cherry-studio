@@ -52,6 +52,7 @@ import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWor
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
+import { useCommandHandler } from '@renderer/hooks/command'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
@@ -368,6 +369,16 @@ const AgentChat = ({
     sessionMessagesEnabled,
     sessionHistoryFetchOnMount: shouldFetchSessionHistoryOnMount,
     reservedMessages: EMPTY_MESSAGES
+  })
+  const isActiveTab = useIsActiveTab()
+  useCommandHandler('chat.generation.stop', runtime.stop, {
+    enabled:
+      isActiveTab &&
+      !centerSurface &&
+      !!sessionSnapshot &&
+      runtime.sessionId === sessionSnapshot.id &&
+      runtime.isPending,
+    shouldHandleKeyEvent: (event) => !event.defaultPrevented
   })
   const {
     hasOlder: runtimeHasOlder,
