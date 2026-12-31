@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { BoundTaskDeleteOption } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
@@ -16,6 +18,13 @@ import {
   useWorkspaceEnvironmentRelease,
   WorkspaceEnvironmentReleaseSection
 } from './WorkspaceEnvironmentReleaseSection'
+/** A failed confirm shown inside the dialog, since its focus trap keeps a toast's Details out of keyboard reach. */
+export interface DeletionFailure {
+  readonly error: unknown
+  readonly title: string
+  readonly operation: string
+  readonly recordId?: string
+}
 
 export interface DeleteConversationOwnerConfirmDialogProps {
   type: 'agent' | 'assistant'
@@ -25,6 +34,26 @@ export interface DeleteConversationOwnerConfirmDialogProps {
   onConfirm: (deleteChildren: boolean) => void | Promise<void>
   mode?: 'archive' | 'permanent'
   name?: string
+  failure?: DeletionFailure | null
+}
+
+function DeletionFailureNotice({ failure }: { failure?: DeletionFailure | null }) {
+  if (!failure) return null
+  return (
+    <ErrorNotice
+      variant="inline"
+      title={failure.title}
+      detail={
+        <ErrorDetailAction
+          error={failure.error}
+          message={failure.title}
+          source="resource"
+          operation={failure.operation}
+          {...(failure.recordId ? { recordId: failure.recordId } : {})}
+        />
+      }
+    />
+  )
 }
 
 // A resolved confirm must be allowed to close. Dismissal and a second submit stay
@@ -73,7 +102,8 @@ export function DeleteConversationOwnerConfirmDialog({
   onOpenChange,
   onConfirm,
   mode = 'archive',
-  name
+  name,
+  failure
 }: DeleteConversationOwnerConfirmDialogProps) {
   const { t } = useTranslation()
   const checkboxId = useId()
@@ -164,6 +194,7 @@ export function DeleteConversationOwnerConfirmDialog({
             <Label htmlFor={checkboxId}>{checkboxLabel}</Label>
           </ControlRow>
           {childrenHint && <p className="pl-6 text-xs text-muted-foreground">{childrenHint}</p>}
+          <DeletionFailureNotice failure={failure} />
         </div>
       }
     />
@@ -184,6 +215,7 @@ export interface PermanentConversationDeleteDialogProps {
   pending: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: (deleteBoundTask: boolean) => void | Promise<void>
+  failure?: DeletionFailure | null
 }
 
 export function PermanentConversationDeleteDialog({
@@ -196,7 +228,8 @@ export function PermanentConversationDeleteDialog({
   open,
   pending,
   onOpenChange,
-  onConfirm
+  onConfirm,
+  failure
 }: PermanentConversationDeleteDialogProps) {
   const { t } = useTranslation()
   const [deleteBoundTask, setDeleteBoundTask] = useState(false)
@@ -238,6 +271,7 @@ export function PermanentConversationDeleteDialog({
               onCheckedChange={setDeleteBoundTask}
             />
           )}
+          <DeletionFailureNotice failure={failure} />
         </div>
       }
       confirmText={t('common.delete_permanently')}
@@ -270,6 +304,7 @@ function PopupContainer({
 }: DeleteConversationOwnerPopupParams & PopupInjectedProps<boolean>) {
   const { t } = useTranslation()
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<DeletionFailure | null>(null)
 
   const handleOpenChange = (next: boolean) => {
     if (!next && !pending) {
@@ -279,10 +314,11 @@ function PopupContainer({
 
   const handleConfirm = async (deleteChildren: boolean) => {
     setPending(true)
+    setFailure(null)
     try {
       await action(deleteChildren)
     } catch (error) {
-      toast.error({ title: t('common.error'), description: formatErrorMessage(error) })
+      setFailure({ error, title: t('conversation_owner.archive.failed'), operation: `${type}.archive` })
       setPending(false)
       throw error
     }
@@ -294,6 +330,7 @@ function PopupContainer({
       type={type}
       open={open}
       pending={pending}
+      failure={failure}
       onOpenChange={handleOpenChange}
       onConfirm={handleConfirm}
     />
@@ -326,6 +363,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
   const { t } = useTranslation()
   const { open, resolve } = props
   const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState<DeletionFailure | null>(null)
   const submittingRef = useRef(false)
 
   const handleOpenChange = (next: boolean) => {
@@ -340,10 +378,15 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
     }
     submittingRef.current = true
     setPending(true)
+    setFailure(null)
     try {
       await action()
     } catch (error) {
-      toast.error({ title: t('common.error'), description: formatErrorMessage(error) })
+      setFailure({
+        error,
+        title: t('common.delete_failed'),
+        operation: `${props.kind === 'conversation' ? props.target : props.type}.delete`
+      })
       submittingRef.current = false
       setPending(false)
       throw error
@@ -362,6 +405,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
         name={props.name}
         open={open}
         pending={pending}
+        failure={failure}
         onOpenChange={handleOpenChange}
         onConfirm={(deleteBoundTask) => runAction(async () => props.action(deleteBoundTask))}
       />
@@ -375,6 +419,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
       name={props.name}
       open={open}
       pending={pending}
+      failure={failure}
       onOpenChange={handleOpenChange}
       onConfirm={(deleteChildren) => runAction(async () => props.action(deleteChildren))}
     />

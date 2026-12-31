@@ -13,6 +13,8 @@ import { loggerService } from '@logger'
 import type { FeishuDomain } from '@shared/data/types/channel'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import { ChannelQrLoginError } from '../../utils'
+
 const logger = loggerService.withContext('FeishuAppRegistration')
 
 const BASE_URLS: Record<FeishuDomain, string> = {
@@ -55,7 +57,10 @@ async function postRegistration(
   try {
     return JSON.parse(text) as Record<string, unknown>
   } catch {
-    throw new Error(`Invalid JSON from Feishu registration API: ${text.slice(0, clampSurrogateBoundary(text, 200))}`)
+    throw new ChannelQrLoginError(
+      `Invalid JSON from Feishu registration API: ${text.slice(0, clampSurrogateBoundary(text, 200))}`,
+      'INVALID_RESPONSE'
+    )
   }
 }
 
@@ -91,7 +96,7 @@ export async function registrationBegin(domain: FeishuDomain, signal?: AbortSign
   const verificationUri = res.verification_uri_complete as string | undefined
 
   if (!deviceCode || !verificationUri) {
-    throw new Error(`Feishu registration begin failed: ${JSON.stringify(res)}`)
+    throw new ChannelQrLoginError(`Feishu registration begin failed: ${JSON.stringify(res)}`, 'SERVICE_ERROR')
   }
 
   return {
@@ -150,12 +155,12 @@ export async function registrationPoll(
         interval += 5000
         continue
       case 'access_denied':
-        throw new Error('User denied the Feishu app registration')
+        throw new ChannelQrLoginError('User denied the Feishu app registration', 'ACCESS_DENIED')
       case 'expired_token':
         throw new Error('Feishu app registration QR code expired')
       default:
         if (error) {
-          throw new Error(`Feishu registration poll error: ${error}`)
+          throw new ChannelQrLoginError(`Feishu registration poll error: ${error}`, 'SERVICE_ERROR')
         }
         continue
     }

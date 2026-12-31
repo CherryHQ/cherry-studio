@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUIIcons from '@cherrystudio/ui/icons'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
+import { errorDetailPopupService } from '@renderer/services/ErrorDetailPopupService'
 import type { Model } from '@shared/data/types/model'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -21,6 +22,7 @@ const fetchResolvedProviderModelsMock = vi.fn()
 const checkApiMock = vi.fn()
 const getModelHealthCheckSkipReasonMock = vi.fn()
 const toastSuccessMock = vi.fn()
+const { showErrorDetailPopup } = vi.hoisted(() => ({ showErrorDetailPopup: vi.fn() }))
 let localModels: Model[] = []
 let storedApiKeys: Array<{ id: string; key: string; isEnabled: boolean }> = []
 let storedApiKeysUnavailable = false
@@ -32,7 +34,7 @@ let provider: {
   presetProviderId?: string
   isEnabled: boolean
   apiKeys: Array<{ id: string; isEnabled: boolean }>
-  settings?: { extraHeaders: Record<string, string> }
+  settings?: { extraHeaders?: Record<string, string> }
 } = {
   id: 'openai',
   name: 'OpenAI',
@@ -92,6 +94,11 @@ vi.mock('../../ModelList/ProviderModelAdd', () => ({
         </button>
       </div>
     ) : null
+}))
+
+vi.mock('@renderer/components/ErrorDetailModal', () => ({
+  isErrorDetailHostMounted: () => true,
+  showErrorDetailPopup
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
@@ -182,6 +189,7 @@ describe('ProviderApiSetupDialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    errorDetailPopupService.register(() => import('@renderer/components/ErrorDetailModal'))
     localModels = []
     storedApiKeys = []
     storedApiKeysUnavailable = false
@@ -392,7 +400,8 @@ describe('ProviderApiSetupDialog', () => {
     fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: 'sk-valid' } })
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
 
-    await screen.findByText(/storage unavailable/)
+    expect(await screen.findByRole('alert')).toHaveTextContent('settings.provider.api_key.save_failed')
+    expect(screen.queryByText(/storage unavailable/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('settings.provider.api_key.label')).toHaveValue('sk-valid')
     expect(fetchResolvedProviderModelsMock).not.toHaveBeenCalled()
     expect(enableProviderMock).not.toHaveBeenCalled()
@@ -569,6 +578,65 @@ describe('ProviderApiSetupDialog', () => {
     expect(updateApiKeysMock).toHaveBeenCalledWith([{ id: 'saved-key', key: 'sk-replacement', isEnabled: true }])
   })
 
+  it('keeps a typed key of any shape out of the diagnostic detail', async () => {
+    const typedKey = 'gw7Qx9LmZ2vR4nT8'
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, `rejected ${typedKey}`, {
+        name: 'AI_APICallError',
+        message: `rejected ${typedKey}`,
+        stack: `AI_APICallError: rejected ${typedKey}`,
+        statusCode: 401,
+        responseBody: `{"error":"bad credential ${typedKey}"}`
+      })
+    )
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: typedKey } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+
+    await waitFor(() => expect(showErrorDetailPopup).toHaveBeenCalled())
+    const request = showErrorDetailPopup.mock.calls[0]?.[0] as {
+      errorContext: { providerId?: string; statusCode?: number }
+    }
+    expect(JSON.stringify(request)).not.toContain(typedKey)
+    expect(request.errorContext.providerId).toBe('openai')
+    expect(request.errorContext.statusCode).toBe(401)
+  })
+
+  // Model discovery also sends the custom headers, and a shorter typed key must not split a longer stored one.
+  it('keeps every credential the request sent out of the diagnostic detail', async () => {
+    const headerToken = 'hdr-Hd83kLq0ZpW1'
+    const typedKey = 'gw7Qx9LmZ2vR4nT8'
+    provider = { ...provider, settings: { extraHeaders: { 'X-Gateway-Token': headerToken } } }
+    storedApiKeys = []
+    const echo = `rejected ${typedKey} with token ${headerToken}`
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, echo, {
+        name: 'AI_APICallError',
+        message: echo,
+        stack: `AI_APICallError: ${echo}`,
+        statusCode: 401,
+        responseBody: `{"error":"${echo}"}`
+      })
+    )
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="api-key" onClose={vi.fn()} />)
+
+    fireEvent.change(screen.getByLabelText('settings.provider.api_key.label'), { target: { value: typedKey } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.next' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+
+    await waitFor(() => expect(showErrorDetailPopup).toHaveBeenCalled())
+    const report = JSON.stringify(showErrorDetailPopup.mock.calls[0]?.[0])
+    expect(report).not.toContain(headerToken)
+    expect(report).not.toContain(typedKey)
+    expect(report).toContain('rejected')
+  })
+
   it('shows a localized reason for a recognized model-loading error', async () => {
     storedApiKeys = [{ id: 'saved-key', key: 'sk-existing', isEnabled: true }]
     fetchResolvedProviderModelsMock.mockRejectedValueOnce(new Error('Invalid API key'))
@@ -576,7 +644,6 @@ describe('ProviderApiSetupDialog', () => {
     render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('settings.models.manage.sync_pull_failed')
     expect(alert).toHaveTextContent('error.diagnosis.auth')
     expect(alert).not.toHaveTextContent('Invalid API key')
   })
@@ -601,6 +668,25 @@ describe('ProviderApiSetupDialog', () => {
     expect(alert).toHaveTextContent('settings.models.manage.sync_pull_failed')
     expect(alert).not.toHaveTextContent('sk-sensitive')
     expect(alert).not.toHaveTextContent('401 rejected')
+  })
+
+  it('offers no diagnostic detail when stored keys cannot be loaded to redact it', async () => {
+    storedApiKeysUnavailable = true
+    const storedKey = 'gw7Qx9LmZ2vR4nT8'
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, `rejected ${storedKey}`, {
+        name: 'AI_APICallError',
+        message: `rejected ${storedKey}`,
+        stack: null,
+        statusCode: 401,
+        responseBody: `{"error":"bad credential ${storedKey}"}`
+      })
+    )
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('error.diagnosis.auth')
+    expect(screen.queryByRole('button', { name: 'common.detail' })).not.toBeInTheDocument()
   })
 
   it('lets a preset provider add a model manually when remote model loading fails', async () => {
@@ -660,39 +746,63 @@ describe('ProviderApiSetupDialog', () => {
     ).toBeInTheDocument()
   })
 
+  async function failVerification(message: string, statusCode: number, modelName = 'alpha') {
+    checkApiMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
+        name: 'AI_APICallError',
+        message,
+        stack: null,
+        statusCode,
+        responseBody: null,
+        data: null
+      })
+    )
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+    await screen.findAllByText(modelName)
+    fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+    return screen.findByRole('listitem', {
+      name: `settings.provider.api_setup.progress.check_model_named:${modelName} settings.models.check.failed`
+    })
+  }
+
+  async function openedDiagnostic() {
+    fireEvent.click(screen.getByRole('button', { name: 'common.detail' }))
+    await waitFor(() => expect(showErrorDetailPopup).toHaveBeenCalled())
+    return JSON.stringify(showErrorDetailPopup.mock.calls[0]?.[0])
+  }
+
+  // The upstream text is the raw cause: the notice names the diagnosis and Details carries the masked text.
   it.each([
     {
-      scenario: 'shows the migration message for HTTP 403',
+      scenario: 'keeps the HTTP 403 migration message in Details',
       statusCode: 403,
       message: 'Sonar is now the Agent API. Use /v1/responses instead of /chat/completions.',
       diagnosis: 'error.diagnosis.permission',
       keysUnavailable: false,
-      visibleDetail: 'Sonar is now the Agent API. Use /v1/responses instead of /chat/completions.'
+      detail: 'Sonar is now the Agent API.'
     },
     {
-      scenario: 'hides the upstream message for a masked stored key',
+      scenario: 'offers no Details for HTTP 401 when a saved key reaches the window masked',
       statusCode: 401,
       message: 'Invalid API key: sk-existing',
       diagnosis: 'error.diagnosis.auth',
-      keysUnavailable: false,
-      hiddenDetail: 'Invalid API key:'
+      keysUnavailable: false
     },
     {
-      scenario: 'shows HTTP 401 without the upstream message when stored keys are unavailable',
+      scenario: 'offers no Details for HTTP 401 when stored keys are unavailable',
       statusCode: 401,
       message: 'Invalid API key: sk-existing',
       diagnosis: 'error.diagnosis.auth',
-      keysUnavailable: true,
-      hiddenDetail: 'Invalid API key'
+      keysUnavailable: true
     },
     {
-      scenario: 'shows HTTP 401 without the upstream message when a saved key is too short to mask',
+      scenario: 'offers no Details for HTTP 401 when a saved key is too short to mask',
       statusCode: 401,
       message: 'Gateway rejected k12',
       diagnosis: 'error.diagnosis.auth',
       keysUnavailable: false,
-      savedKey: 'k12',
-      hiddenDetail: 'Gateway rejected'
+      savedKey: 'k12'
     },
     {
       scenario: 'preserves HTTP 502 prose containing a short descriptive header value',
@@ -701,85 +811,41 @@ describe('ProviderApiSetupDialog', () => {
       diagnosis: 'error.diagnosis.server',
       keysUnavailable: false,
       extraHeaders: { 'X-Client-Version': '2' },
-      visibleDetail: 'HTTP 502: Gateway failed after 2 attempts'
+      detail: 'Gateway failed after 2 attempts'
     }
   ])(
     '$scenario in the failed verification row',
-    async ({
-      statusCode,
-      message,
-      diagnosis,
-      keysUnavailable,
-      savedKey = 'sk-existing',
-      extraHeaders,
-      visibleDetail,
-      hiddenDetail
-    }) => {
-      storedApiKeys = visibleDetail ? [] : [{ id: 'saved-key', key: savedKey, isEnabled: true }]
+    async ({ statusCode, message, diagnosis, keysUnavailable, savedKey = 'sk-existing', extraHeaders, detail }) => {
+      storedApiKeys = detail ? [] : [{ id: 'saved-key', key: savedKey, isEnabled: true }]
       storedApiKeysUnavailable = keysUnavailable
       if (extraHeaders) provider.settings = { extraHeaders }
-      checkApiMock.mockRejectedValueOnce(
-        new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
-          name: 'AI_APICallError',
-          message,
-          stack: null,
-          statusCode,
-          responseBody: null,
-          data: null
-        })
-      )
 
-      render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+      await failVerification(message, statusCode)
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(`HTTP ${statusCode}: ${diagnosis}`)
+      expect(alert).not.toHaveTextContent(message)
 
-      await screen.findAllByText('alpha')
-      fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
-      fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
-
-      const failedRow = await screen.findByRole('listitem', {
-        name: 'settings.provider.api_setup.progress.check_model_named:alpha settings.models.check.failed'
-      })
-      expect(failedRow).toHaveTextContent('settings.provider.api_setup.check_failed')
-      expect(failedRow).toHaveTextContent(diagnosis)
-      expect(failedRow).toHaveTextContent(`HTTP ${statusCode}`)
-      expect(failedRow).not.toHaveTextContent(savedKey)
-      if (visibleDetail) {
-        expect(failedRow).toHaveTextContent(visibleDetail)
+      if (!detail) {
+        expect(screen.queryByRole('button', { name: 'common.detail' })).not.toBeInTheDocument()
+        return
       }
-      if (hiddenDetail) {
-        expect(failedRow).not.toHaveTextContent(hiddenDetail)
-      }
+      const report = await openedDiagnostic()
+      expect(report).toContain(detail)
     }
   )
 
-  it('masks custom header values and bare authorization tokens in the failed verification row', async () => {
+  it('masks custom header values and bare authorization tokens in the verification Details', async () => {
     provider.settings = {
       extraHeaders: { 'X-Gateway-Token': 'gw-secret', Authorization: 'Bearer gw-bearer', 'X-Title': 'Cherry Studio' }
     }
+    storedApiKeys = []
     fetchResolvedProviderModelsMock.mockResolvedValue({ models: [{ ...createModel('alpha'), name: 'Cherry Studio' }] })
-    const message = 'Gateway rejected gw-secret, gw-bearer, and Cherry Studio'
-    checkApiMock.mockRejectedValueOnce(
-      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
-        name: 'AI_APICallError',
-        message,
-        stack: null,
-        statusCode: 403,
-        responseBody: null,
-        data: null
-      })
-    )
 
-    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+    await failVerification('Gateway rejected gw-secret, gw-bearer, and Cherry Studio', 403, 'Cherry Studio')
 
-    await screen.findAllByText('Cherry Studio')
-    fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
-    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
-
-    const failedRow = await screen.findByRole('listitem', {
-      name: 'settings.provider.api_setup.progress.check_model_named:Cherry Studio settings.models.check.failed'
-    })
-    expect(failedRow).toHaveTextContent('Cherry Studio')
-    expect(failedRow).toHaveTextContent('Gateway rejected ••••, ••••, and ••••')
-    expect(failedRow).not.toHaveTextContent(/gw-secret|gw-bearer/)
+    const report = await openedDiagnostic()
+    expect(report).toContain('Gateway rejected')
+    expect(report).not.toMatch(/gw-secret|gw-bearer/)
   })
 
   it.each<{ scenario: string; extraHeaders: Record<string, string>; echoedValue: string; preserveEcho?: boolean }>([
@@ -824,35 +890,18 @@ describe('ProviderApiSetupDialog', () => {
       echoedValue: 'Studio model is unavailable',
       preserveEcho: true
     }
-  ])('$scenario in the failed verification row', async ({ extraHeaders, echoedValue, preserveEcho }) => {
-    const user = userEvent.setup()
+  ])('$scenario in the verification Details', async ({ extraHeaders, echoedValue, preserveEcho }) => {
     provider.settings = { extraHeaders }
-    const message = preserveEcho ? echoedValue : `Gateway rejected ${echoedValue}`
-    checkApiMock.mockRejectedValueOnce(
-      new IpcError(aiErrorCodes.AI_REQUEST_FAILED, message, {
-        name: 'AI_APICallError',
-        message,
-        stack: null,
-        statusCode: 403,
-        responseBody: null,
-        data: null
-      })
-    )
+    storedApiKeys = []
 
-    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+    await failVerification(preserveEcho ? echoedValue : `Gateway rejected ${echoedValue}`, 403)
 
-    await screen.findAllByText('alpha')
-    await user.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
-    await user.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
-
-    const failedRow = await screen.findByRole('listitem', {
-      name: 'settings.provider.api_setup.progress.check_model_named:alpha settings.models.check.failed'
-    })
+    const report = await openedDiagnostic()
     if (preserveEcho) {
-      expect(failedRow).toHaveTextContent(echoedValue)
+      expect(report).toContain(echoedValue)
     } else {
-      expect(failedRow).not.toHaveTextContent(echoedValue)
-      expect(failedRow).toHaveTextContent(/Gateway rejected ••••$/)
+      expect(report).toContain('Gateway rejected')
+      expect(report).not.toContain(echoedValue)
     }
   })
 
@@ -874,7 +923,8 @@ describe('ProviderApiSetupDialog', () => {
     expect(enableProviderMock).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'settings.provider.api_setup.verify_and_enable' }))
-    await screen.findByText(/settings\.provider\.api_setup\.enable_failed/)
+    expect(await screen.findByRole('alert')).toHaveTextContent('settings.provider.api_setup.enable_failed')
+    expect(screen.queryByText(/storage unavailable/)).not.toBeInTheDocument()
     expect(checkApiMock).toHaveBeenCalledTimes(2)
     expect(enableProviderMock).toHaveBeenCalledTimes(1)
 
@@ -883,6 +933,22 @@ describe('ProviderApiSetupDialog', () => {
     expect(checkApiMock).toHaveBeenCalledTimes(2)
     expect(enableProviderMock).toHaveBeenCalledTimes(2)
     expect(createModelsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows an unrecognized check failure as the translated step summary with Details', async () => {
+    storedApiKeys = []
+    checkApiMock.mockRejectedValueOnce(new Error('upstream returned gibberish'))
+
+    render(<ProviderApiSetupDialog providerId="openai" initialStep="models" onClose={vi.fn()} />)
+
+    await screen.findAllByText('alpha')
+    fireEvent.click(screen.getAllByLabelText('settings.provider.api_setup.select_model')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('settings.provider.api_setup.check_failed')
+    expect(screen.queryByText(/upstream returned gibberish/)).not.toBeInTheDocument()
+    expect(within(alert).getByRole('button', { name: 'common.detail' })).toBeInTheDocument()
   })
 
   it('treats a verification timeout as a failed real request and leaves the provider off', async () => {
@@ -918,7 +984,8 @@ describe('ProviderApiSetupDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.select_all' }))
     fireEvent.click(screen.getByRole('button', { name: 'settings.provider.api_setup.progress.add_models' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('second batch failed')
+    expect(await screen.findByRole('alert')).toHaveTextContent('settings.models.manage.operation_failed')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('second batch failed')
     expect(screen.getByRole('heading', { name: /settings\.provider\.api_setup\.models_title/ })).toBeInTheDocument()
     expect(
       screen.queryByRole('heading', { name: /settings\.provider\.api_setup\.verify_and_enable/ })

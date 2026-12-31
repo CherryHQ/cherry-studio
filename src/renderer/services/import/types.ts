@@ -36,7 +36,14 @@ export interface ImportResponse {
   topicsCount: number
   messagesCount: number
   error?: string
+  /**
+   * Where a failed import stopped: `parse` means the file was not a usable
+   * export, `persist` means a valid export could not be saved.
+   */
+  failedStage?: ImportFailureStage
 }
+
+export type ImportFailureStage = 'parse' | 'persist'
 
 /**
  * Base interface for conversation importers

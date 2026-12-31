@@ -997,10 +997,18 @@ describe('DeviceConnectionsPanel', () => {
   })
 
   it('lets the user retry a failed invitation without retrying on its own', async () => {
-    invitationMock.mockRejectedValueOnce(new Error('Unavailable'))
+    const failure = new Error('Unavailable')
+    invitationMock.mockRejectedValueOnce(failure)
     render(<DeviceConnectionsPanel />)
     await scanLan()
     const refresh = await screen.findByRole('button', { name: enUS['deviceConnections.pairing.refresh'] })
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: enUS['deviceConnections.pairing.error'],
+        cause: failure,
+        data: expect.objectContaining({ errorContext: expect.objectContaining({ operation: 'device.pairing.invite' }) })
+      })
+    )
     expect(screen.queryByRole('img', { name: enUS['deviceConnections.pairing.title'] })).not.toBeInTheDocument()
     expect(invitationMock).toHaveBeenCalledTimes(1)
     invitationMock.mockResolvedValueOnce(createInvitation('retried'))
@@ -1411,6 +1419,8 @@ describe('DeviceConnectionsPanel', () => {
 
   it('retries an unavailable LAN listener and keeps recovery available after failure', async () => {
     MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    const failure = new Error('disk full')
+    requestMock.mockRejectedValueOnce(failure)
     const user = userEvent.setup()
     render(<DeviceConnectionsPanel />)
 
@@ -1420,7 +1430,13 @@ describe('DeviceConnectionsPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(requestMock).toHaveBeenCalledWith('api_gateway.lan.set_enabled', { enabled: true })
-    expect(toast.error).toHaveBeenCalledWith('Failed to change network access: disk full')
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'Failed to change network access',
+        cause: failure,
+        data: expect.objectContaining({ errorContext: expect.objectContaining({ operation: 'device.lan' }) })
+      })
+    )
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
   })
 

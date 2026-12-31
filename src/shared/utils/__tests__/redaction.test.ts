@@ -4,12 +4,14 @@ import { describe, expect, it } from 'vitest'
 import {
   isSensitiveKey,
   maskSecretTokens,
+  providerRequestSecrets,
   redactDeep,
   redactEmbeddedUrls,
   REDACTED,
   redactDiagnosticText,
   redactLiteral,
   redactRecord,
+  redactSecretLiterals,
   redactSecretText,
   redactSecretTokens,
   redactServerKey,
@@ -511,6 +513,92 @@ describe('redactLiteral', () => {
   })
 })
 
+describe('redactSecretLiterals', () => {
+  it('masks every known secret in nested strings and leaves other values intact', () => {
+    const value = { statusCode: 401, body: { detail: ['bad key gw7Qx9LmZ2vR4nT8'] }, note: 'other gw7Qx9LmZ2vR4nT8' }
+    expect(redactSecretLiterals(value, ['gw7Qx9LmZ2vR4nT8'])).toEqual({
+      statusCode: 401,
+      body: { detail: [`bad key ${REDACTED}`] },
+      note: `other ${REDACTED}`
+    })
+  })
+
+  it('ignores an empty secret instead of destroying the text', () => {
+    expect(redactSecretLiterals('text', [''])).toBe('text')
+  })
+
+  // A shorter key masked first used to break the longer key's match and leak its suffix.
+  it('masks a longer secret whole when a shorter secret is its prefix, in either order', () => {
+    expect(redactSecretLiterals('key gw7Qx9LmZ2vR4nT8', ['gw7Qx9Lm', 'gw7Qx9LmZ2vR4nT8'])).toBe(`key ${REDACTED}`)
+    expect(redactSecretLiterals('key gw7Qx9LmZ2vR4nT8', ['gw7Qx9LmZ2vR4nT8', 'gw7Qx9Lm'])).toBe(`key ${REDACTED}`)
+  })
+
+  it('masks secrets that partially overlap in the original text without leaving either tail', () => {
+    const result = redactSecretLiterals('token abcXYZdef end', ['abcXYZ', 'XYZdef'])
+    expect(result).toBe(`token ${REDACTED} end`)
+  })
+
+  it('masks the start of a secret that a length limit cut before an ellipsis', () => {
+    expect(redactSecretLiterals('bad key gw7Qx9LmZ2…\n    at check', ['gw7Qx9LmZ2vR4nT8'])).toBe(
+      `bad key ${REDACTED}…\n    at check`
+    )
+    expect(redactSecretLiterals('{"message":"bad key gw7\\"Qx…"}', ['gw7"Qx9LmZ2vR4nT8'])).toBe(
+      `{"message":"bad key ${REDACTED}…"}`
+    )
+    expect(redactSecretLiterals('Waiting for gw…', ['gw7Qx9LmZ2vR4nT8'])).toBe('Waiting for gw…')
+  })
+
+  // Providers echo a rejected key inside a JSON body, which escapes quotes, backslashes and non-ASCII.
+  it('masks a secret echoed in escaped JSON, doubly serialized JSON, ASCII-only JSON or a URL', () => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    const body = JSON.stringify({ error: { message: `invalid key ${secret}` } })
+    const echoes = {
+      body,
+      nested: JSON.stringify({ responseBody: body }),
+      ascii: body.replace(/[<>&\u007f-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`),
+      url: `https://api.example.com/v1?key=${encodeURIComponent(secret)}`
+    }
+
+    const redacted = redactSecretLiterals(echoes, [secret])
+
+    for (const text of Object.values(redacted)) {
+      expect(text).toContain(REDACTED)
+      expect(text).not.toMatch(/Qx/)
+    }
+  })
+
+  // Other JSON encoders (System.Text.Json, for one) write `"` as " and use uppercase hex, which JSON.stringify never emits.
+  it.each([
+    ['\\u escapes with uppercase hex', 'gw7\\u0022Qx\\u005C9\\u003C\\u00E9\\u003E\\u0026Lm'],
+    ['simple and \\u escapes mixed', 'gw7\\"Qx\\u005c9<\\u00e9>&Lm'],
+    ['\\u escapes serialized twice', 'gw7\\\\u0022Qx\\\\u005C9\\\\u003C\\\\u00E9\\\\u003E\\\\u0026Lm']
+  ])('masks a secret echoed with %s', (_label, spelling) => {
+    const secret = 'gw7"Qx\\9<é>&Lm'
+    expect(redactSecretLiterals(`{"error":"invalid key ${spelling} rejected"}`, [secret])).toBe(
+      `{"error":"invalid key ${REDACTED} rejected"}`
+    )
+  })
+
+  // Span maps index UTF-16 units; counting code points would drop the last unit after an astral character.
+  it('masks an escaped echo that ends the text after raw and escaped surrogate pairs', () => {
+    const text = '😀 \\uD83D\\uDE00 key gw7\\u0022Qx\\u005C9'
+    expect(redactSecretLiterals(text, ['gw7"Qx\\9'])).toBe(`😀 \\uD83D\\uDE00 key ${REDACTED}`)
+  })
+
+  // Percent escapes are case-insensitive and a server may quote a URL decoded.
+  it.each([
+    ['lowercase escapes', 'sig=Opaque%2fCredential'],
+    ['decoded', 'sig=Opaque/Credential'],
+    ['lowercase escapes inside JSON', '{\\"url\\":\\"sig=Opaque%2fCredential\\"}']
+  ])('masks a percent-encoded secret echoed with %s', (_label, echo) => {
+    expect(redactSecretLiterals(`read ${echo} failed`, ['sig=Opaque%2FCredential'])).not.toContain('Credential')
+  })
+
+  it('masks a secret holding a lone surrogate instead of throwing', () => {
+    expect(redactSecretLiterals('key sig=\uD800 rejected', ['sig=\uD800'])).toBe(`key ${REDACTED} rejected`)
+  })
+})
+
 describe('redactEmbeddedUrls', () => {
   it('redacts an opaque query credential and userinfo in URLs inside free text', () => {
     const out = redactEmbeddedUrls('gateway exited, see https://user:pw@host.test/ui?key=abc123opaque&x=1. Retry later')
@@ -664,5 +752,17 @@ describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics',
     expect(redact("{proxy='http://alice:123'),x@proxy.example:8080'}")).toBe(
       "{proxy='http://<redacted>@proxy.example:8080'}"
     )
+  })
+})
+
+describe('providerRequestSecrets', () => {
+  it('leaves out header values too short to mask, so they cannot garble the error text', () => {
+    const secrets = providerRequestSecrets(['k1'], { Cookie: 'session=private-id; lang=en', 'X-Version': '2' })
+
+    expect(secrets).toContain('private-id')
+    // A short API key stays listed: it is always a secret, unlike a descriptive header value.
+    expect(secrets).toContain('k1')
+    expect(secrets).not.toContain('en')
+    expect(secrets).not.toContain('2')
   })
 })

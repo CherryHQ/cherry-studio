@@ -5,7 +5,7 @@ import { cacheService } from '@data/CacheService'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { setBackupSyncState } from '@renderer/services/BackupService'
+import { remoteSyncFailure, setBackupSyncState } from '@renderer/services/BackupService'
 import { toast } from '@renderer/services/toast'
 import { getLocalizedBackupErrorMessage } from '@renderer/utils/backup'
 import { AUTO_BACKUP_TYPES, type AutoBackupEvent } from '@shared/types/backup'
@@ -30,15 +30,20 @@ export function useAutoBackupEvents(): void {
       setBackupSyncState(event.type, {
         syncing: false,
         lastSyncTime: event.timestamp,
-        lastSyncError: t('message.backup.cleanup_failed')
+        ...remoteSyncFailure('cleanup_failed', t('message.backup.cleanup_failed'))
       })
     } else if (event.status === 'failed') {
       setBackupSyncState(event.type, {
         syncing: false,
         lastSyncTime: event.timestamp,
-        lastSyncError: getLocalizedBackupErrorMessage(new Error(event.errorMessage), 'message.backup.failed', {
-          tlsCertificateHint: event.type === 'webdav'
-        })
+        // Main sent only the text; a renderer-side Error would add a stack unrelated to the fault.
+        ...remoteSyncFailure(
+          'upload_failed',
+          getLocalizedBackupErrorMessage(new Error(event.errorMessage), 'message.backup.failed', {
+            tlsCertificateHint: event.type === 'webdav'
+          }),
+          { name: null, message: event.errorMessage, stack: null }
+        )
       })
     } else {
       setBackupSyncState(event.type, { syncing: false, lastSyncTime: event.timestamp, lastSyncError: null })

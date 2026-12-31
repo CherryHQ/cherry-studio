@@ -60,55 +60,40 @@ describe('getProviderSetupErrorDetails', () => {
     })
   }
 
-  it.each([
-    ['Access denied for sk-existing', 'HTTP 403: Access denied for ••••'],
-    ['HTTP 403: Access denied', 'HTTP 403: Access denied'],
-    ['', 'HTTP 403']
-  ])('formats a structured HTTP 403 with message %j', (message, expectedSummary) => {
-    const error = makeProviderError(403, message)
+  it('masks a saved key in the diagnostic while keeping its HTTP status and diagnosis', () => {
+    const { i18nKey, diagnostic } = getProviderSetupErrorDetails(
+      makeProviderError(403, 'Access denied for sk-existing'),
+      ['sk-existing']
+    )
 
-    expect(getProviderSetupErrorDetails(error, ['sk-existing'])).toMatchObject({
-      i18nKey: 'error.diagnosis.permission',
-      summary: expectedSummary
-    })
+    expect(i18nKey).toBe('error.diagnosis.permission')
+    expect(diagnostic).toMatchObject({ statusCode: 403 })
+    expect(JSON.stringify(diagnostic)).not.toContain('sk-existing')
+    expect(diagnostic.message).toContain('Access denied for')
   })
 
-  it('keeps the structured HTTP status when the upstream prefix differs', () => {
-    const error = makeProviderError(502, 'HTTP 429: upstream rate limit')
+  it('preserves the detail when a header value is shorter than four characters', () => {
+    const { diagnostic } = getProviderSetupErrorDetails(makeProviderError(502, 'Gateway failed after 2 attempts'), [
+      ' 2 '
+    ])
 
-    expect(getProviderSetupErrorDetails(error, []).summary).toBe('HTTP 502: HTTP 429: upstream rate limit')
+    expect(diagnostic.message).toBe('Gateway failed after 2 attempts')
   })
 
-  it('preserves the status and detail when a header value is shorter than four characters', () => {
-    const error = makeProviderError(502, 'Gateway failed after 2 attempts')
+  it('masks the start of a saved key left by the 500-character cut', () => {
+    const key = 'gwk9fQ2mZ7xR4tL8vB1nC6hJ3pD5sW0y'
+    const cutError = makeProviderError(403, `${`Access denied. ${'x'.repeat(470)} ${key}`.slice(0, 500)}…`)
 
-    expect(getProviderSetupErrorDetails(error, [' 2 ']).summary).toBe('HTTP 502: Gateway failed after 2 attempts')
+    const { diagnostic } = getProviderSetupErrorDetails(cutError, [key])
+
+    expect(diagnostic.message).toMatch(/^Access denied\. x+ [^ ]+…$/)
+    expect(JSON.stringify(diagnostic)).not.toContain('gwk9')
   })
 
-  it('preserves the status when a header value overlaps the composed HTTP prefix', () => {
-    const error = makeProviderError(502, 'Gateway was rejected')
+  it('masks a saved key in a plain error without a structured status', () => {
+    const { diagnostic } = getProviderSetupErrorDetails(new Error('Request rejected for sk-existing'), ['sk-existing'])
 
-    expect(getProviderSetupErrorDetails(error, ['502: Gateway']).summary).toBe('HTTP 502: Gateway was rejected')
-  })
-
-  it('drops detail when the renderer cuts through an echoed saved key', () => {
-    const error = makeProviderError(403, `${'Access denied. '.padEnd(495, 'x')} sk-existing`)
-
-    const { summary } = getProviderSetupErrorDetails(error, ['sk-existing'])
-    expect(summary).not.toContain('sk-e')
-    expect(summary).toBe('HTTP 403')
-  })
-
-  it('drops already-truncated IPC detail only when there is a mask value', () => {
-    const error = makeProviderError(403, 'Access denied for sk-ex…')
-
-    expect(getProviderSetupErrorDetails(error, []).summary).toBe('HTTP 403: Access denied for sk-ex…')
-    expect(getProviderSetupErrorDetails(error, ['sk-existing']).summary).toBe('HTTP 403')
-  })
-
-  it('preserves the masked summary for a plain error without a structured status', () => {
-    const error = new Error('Request rejected for sk-existing')
-
-    expect(getProviderSetupErrorDetails(error, ['sk-existing']).summary).toBe('Request rejected for ••••')
+    expect(diagnostic.message).toContain('Request rejected for')
+    expect(diagnostic.message).not.toContain('sk-existing')
   })
 })

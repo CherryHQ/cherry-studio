@@ -90,7 +90,7 @@ describe('McpResourcePreview restart recovery', () => {
       )
       view.unmount()
       view = render(<McpResourcePreview serverId="server" uri="docs://version" />)
-      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+      expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('file_preview.load_error.title'))
       expect(screen.queryByText(body)).not.toBeInTheDocument()
 
       rateLimited = false
@@ -234,7 +234,9 @@ describe('McpResourcePreview restart recovery', () => {
   it('shows an error when the first read fails', async () => {
     rateLimited = true
     render(<McpResourcePreview serverId="server" uri="docs://version" />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(i18n.t('common.error'))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(i18n.t('file_preview.load_error.title'))
+    expect(alert).not.toHaveTextContent('Rate limited')
   })
 
   it.each([

@@ -23,6 +23,8 @@ import {
   DialogTitle,
   Tooltip
 } from '@cherrystudio/ui'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import {
@@ -360,12 +362,20 @@ export function TaskRunList({
   const format = useScheduledTaskFormat()
   if (error && !runs.length) {
     return (
-      <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
-        {t('agent.tasks.logs.loadError')}
-        <Button variant="ghost" size="sm" onClick={onRetry}>
-          {t('common.retry')}
-        </Button>
-      </div>
+      <ErrorNotice
+        variant="inline"
+        className="mx-2.5 my-3 w-auto"
+        title={t('agent.tasks.logs.loadError')}
+        action={{ label: t('common.retry'), onClick: onRetry }}
+        detail={
+          <ErrorDetailAction
+            error={error}
+            message={t('agent.tasks.logs.loadError')}
+            source="agent.tasks"
+            operation="task.logs.load"
+          />
+        }
+      />
     )
   }
   if (!runs.length) {
