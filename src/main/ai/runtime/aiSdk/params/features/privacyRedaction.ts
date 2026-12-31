@@ -57,6 +57,8 @@ function resolveSourceAttribution(
   if (agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
     return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
   }
+  const plugin = scope.request.pluginSource
+  if (plugin) return { sourceType: 'chat', sourceName: plugin.name || plugin.id }
   const source = scope.request.source
   if (source?.type === 'mini-app') {
     return { sourceType: 'chat', sourceName: source.name || source.id }
@@ -92,13 +94,17 @@ function hasSignedReasoning(metadata: SharedV3ProviderMetadata | undefined): boo
   )
 }
 
-type TextVisitor = (text: string, field?: string) => string
+const L3_PRIORITY_USER = 0
+const L3_PRIORITY_OTHER = 1
+const L3_PRIORITY_SYSTEM = 2
 
-function mapJson(value: unknown, visit: TextVisitor, field?: string): unknown {
-  if (typeof value === 'string') return visit(value, field)
-  if (Array.isArray(value)) return value.map((item) => mapJson(item, visit, field))
+type TextVisitor = (text: string, field?: string, priority?: number) => string
+
+function mapJson(value: unknown, visit: TextVisitor, field?: string, priority?: number): unknown {
+  if (typeof value === 'string') return visit(value, field, priority)
+  if (Array.isArray(value)) return value.map((item) => mapJson(item, visit, field, priority))
   if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapJson(item, visit, key)]))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapJson(item, visit, key, priority)]))
   }
   return value
 }
@@ -121,15 +127,15 @@ function mapToolResult(output: LanguageModelV3ToolResultOutput, visit: TextVisit
   }
 }
 
-function mapRepairInput(text: string, visit: TextVisitor): string {
+function mapRepairInput(text: string, visit: TextVisitor, priority?: number): string {
   let input: unknown
   try {
     input = JSON.parse(text)
   } catch {
     // A malformed tool call may still contain detectable sensitive text.
-    return visit(text)
+    return visit(text, undefined, priority)
   }
-  return JSON.stringify(mapJson(input, visit))
+  return JSON.stringify(mapJson(input, visit, undefined, priority))
 }
 
 // Reuse one traversal for batched detection and replacement so slots cannot drift between fields.
@@ -139,13 +145,18 @@ function mapReadableText(
   repairInput = false
 ): LanguageModelV3CallOptions {
   const prompt = params.prompt.map((message) => {
-    if (message.role === 'system') return { ...message, content: visit(message.content) }
+    if (message.role === 'system') return { ...message, content: visit(message.content, undefined, L3_PRIORITY_SYSTEM) }
     if (message.role === 'user') {
       return {
         ...message,
         content: message.content.map((part) => {
           if (part.type !== 'text') return part
-          return { ...part, text: repairInput ? mapRepairInput(part.text, visit) : visit(part.text) }
+          return {
+            ...part,
+            text: repairInput
+              ? mapRepairInput(part.text, visit, L3_PRIORITY_USER)
+              : visit(part.text, undefined, L3_PRIORITY_USER)
+          }
         })
       }
     }
@@ -154,8 +165,11 @@ function mapReadableText(
         ...message,
         content: message.content.map((part) => {
           if (part.type === 'reasoning' && hasSignedReasoning(part.providerOptions)) return part
-          if (part.type === 'text' || part.type === 'reasoning') return { ...part, text: visit(part.text) }
-          if (part.type === 'tool-call') return { ...part, input: mapJson(part.input, visit) }
+          if (part.type === 'text' || part.type === 'reasoning') {
+            return { ...part, text: visit(part.text, undefined, L3_PRIORITY_OTHER) }
+          }
+          if (part.type === 'tool-call')
+            return { ...part, input: mapJson(part.input, visit, undefined, L3_PRIORITY_OTHER) }
           if (part.type === 'tool-result') return { ...part, output: mapToolResult(part.output, visit) }
           return part
         })
@@ -165,7 +179,7 @@ function mapReadableText(
       ...message,
       content: message.content.map((part) => {
         if (part.type === 'tool-result') return { ...part, output: mapToolResult(part.output, visit) }
-        return part.reason ? { ...part, reason: visit(part.reason) } : part
+        return part.reason ? { ...part, reason: visit(part.reason, undefined, L3_PRIORITY_OTHER) } : part
       })
     }
   })
@@ -174,7 +188,10 @@ function mapReadableText(
   let providerOptions = params.providerOptions
   for (const [key, options] of Object.entries(params.providerOptions ?? {})) {
     if (typeof options?.instructions === 'string') {
-      providerOptions = { ...providerOptions, [key]: { ...options, instructions: visit(options.instructions) } }
+      providerOptions = {
+        ...providerOptions,
+        [key]: { ...options, instructions: visit(options.instructions, undefined, L3_PRIORITY_SYSTEM) }
+      }
     }
   }
   return { ...params, prompt, providerOptions }
@@ -189,15 +206,18 @@ interface CallState {
 async function maskCall(params: LanguageModelV3CallOptions, ctx: PrivacyRedactionContext, settings: RedactionSettings) {
   const read = (visit: TextVisitor) => mapReadableText(params, visit, ctx.repairInput)
   const texts: string[] = []
+  const priorities: number[] = []
   const fieldDetectors = new Map<number, RedactionDetector>()
-  read((text, field) => {
+  read((text, field, priority) => {
     const detector = field && (secretFieldDetector(field) ?? identifierFieldDetector(field))
     if (detector) fieldDetectors.set(texts.length, detector)
     texts.push(text)
+    priorities.push(priority ?? L3_PRIORITY_OTHER)
     return text
   })
   const { results, degraded, degradedReason } = await redactionService.redactTextsSafe(texts, ctx.sessionId, settings, {
-    fieldDetectors
+    fieldDetectors,
+    priorities
   })
   const hits = new Map<string, RedactionHitSummary>()
   for (const result of results) mergeHitSummary(hits, result.hits)

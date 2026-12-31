@@ -100,7 +100,15 @@ it('shows a standalone plugin manifest without an official badge, download actio
 
 it('summarizes exactly the requested access before revealing the technical names', async () => {
   const user = userEvent.setup()
-  const hostAccess = ['workspace.list', 'agent.sessions.archive', 'agent.sessions.get', 'ui.worker', 'workspace.list']
+  const hostAccess = [
+    'workspace.list',
+    'agent.sessions.archive',
+    'agent.sessions.get',
+    'ui.worker',
+    'model.generate',
+    'model.image.generate',
+    'workspace.list'
+  ]
   render(
     <Dialog open>
       <MarketplacePluginDetails
@@ -113,6 +121,8 @@ it('summarizes exactly the requested access before revealing the technical names
   expect(detail).toHaveTextContent('List workspaces')
   expect(detail).toHaveTextContent('Read session details')
   expect(detail).toHaveTextContent('Archive sessions')
+  expect(detail).toHaveTextContent('Send text to your default or quick model')
+  expect(detail).toHaveTextContent('Generate images with your painting model')
   expect(detail).toHaveTextContent('Show interactive controls with separate approval')
   expect(detail).not.toHaveTextContent(/Worker|Create sessions|Send requests|Add workspaces|workspace\.list/)
   const toggle = dialog.getByRole('button', { name: 'Technical details' })

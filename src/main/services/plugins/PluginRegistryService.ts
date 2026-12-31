@@ -52,6 +52,7 @@ import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from '
 import type { HostApiCallResponse } from './host/runtime'
 import { HostedMcpServer } from './HostedMcpServer'
 import { createPluginQueries, createServerCache } from './pluginCache'
+import { createPluginModel } from './pluginModel'
 import { pluginPaths } from './pluginPaths'
 import { PLUGIN_PERSIST_CACHE_FILE, PluginPersistCacheStore } from './pluginPersistCache'
 import { createServerPluginApi } from './serverPluginApi'
@@ -80,6 +81,7 @@ interface ActivationSession {
 }
 
 interface RegistrationAccess {
+  readonly displayName?: string
   allows(operation: string): boolean
   hook(id: string): 'allowed' | 'denied' | 'undeclared'
 }
@@ -547,16 +549,19 @@ export class PluginRegistryService extends BaseService {
     }
   }
 
+  private checkHostAccess(record: PluginRecord, session: ActivationSession, operation: string) {
+    if (record.activeSession !== session || record.runtimeState !== 'active' || session.lifetime.signal.aborted)
+      throw new PluginError(PluginErrorCode.UNAVAILABLE, 'Inactive plugin', { outcome: 'not-dispatched' })
+    if (!record.access?.allows(operation))
+      throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Host operation not granted', {
+        outcome: 'not-dispatched'
+      })
+  }
+
   private hostCallGuard(record: PluginRecord, session: ActivationSession) {
-    const { access } = record
-    if (!access) return
+    if (!record.access) return
     return (operation: string) => {
-      if (record.activeSession !== session || record.runtimeState !== 'active' || session.lifetime.signal.aborted)
-        throw new PluginError(PluginErrorCode.UNAVAILABLE, 'Inactive plugin', { outcome: 'not-dispatched' })
-      if (!access.allows(operation))
-        throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'Host operation not granted', {
-          outcome: 'not-dispatched'
-        })
+      this.checkHostAccess(record, session, operation)
       return beginOperation(session)
     }
   }
@@ -885,6 +890,12 @@ export class PluginRegistryService extends BaseService {
         }
       },
       query: session.query,
+      model: createPluginModel(
+        { id: pluginId, name: record.access?.displayName },
+        lifetime,
+        (grant) => this.checkHostAccess(record, session, grant),
+        () => beginOperation(session)
+      ),
       cache: createServerCache(
         pluginId,
         memory,

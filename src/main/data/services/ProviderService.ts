@@ -19,7 +19,7 @@ import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
   clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
+  clearDeletedLocalAgentModelsTx,
   type CompressionModelChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
@@ -1305,7 +1305,7 @@ class ProviderService {
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
-        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+        ...clearDeletedLocalAgentModelsTx(tx, providerModelIds)
       ]
       clearDeletedCompressionModelsTx(tx, providerModelIds, compressionChanges)
 

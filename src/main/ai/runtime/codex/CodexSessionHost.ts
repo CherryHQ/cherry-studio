@@ -24,27 +24,41 @@ import {
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
+import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
+import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import type { AgentGoalStatus } from '@shared/ai/agentSessionGoal'
-import type { LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
 import { NativeQuestionReplySchema } from '@shared/ai/nativeInteraction'
 import { buildCherryProviderMetadata, type AgentTaskEventPartData } from '@shared/data/types/uiParts'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
-import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentProfileSignatures, LocalLaunchTarget } from '../../agentSession/localContext'
 import { CODEX_PROVIDER } from '../cli/launchBinding'
 import { desktopRuntimePool } from '../desktopRuntimePool'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection, type LocalSource } from '../LocalConnection'
 import { localContent } from '../localContent'
+import {
+  IDENTITY_RESYNC_SENTINEL,
+  isHostBrowserControlAllowed,
+  isHostBrowserControlReadOnly
+} from '../LocalSessionCapabilityHost'
 import type { AgentRuntimeUserInput, AgentRuntimeInput, AgentRuntimeConnectInput, RuntimeSlashCommand } from '../types'
 import { resolveCodexLaunch } from './codexLaunch'
 import { codexProcessHost } from './processHost'
 
-const browserTokenEnv = 'CHERRY_BROWSER_MCP_TOKEN'
+const gatewayTokenEnv = 'CHERRY_MCP_GATEWAY_TOKEN'
+
+export interface CodexConnectionOptions {
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  knowledgeBaseIds?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  useSkillBridge?: boolean
+  profileSignatures?: LocalAgentProfileSignatures
+}
 
 type CodexToolState = {
   name: string
@@ -196,29 +210,46 @@ export class CodexSessionHost extends LocalConnection {
   private planPart?: number
   private releasePool?: () => Promise<void>
   private session?: CodexSession
-  private browser?: LocalAgentBrowserLease
   private modelBinding?: { dispose(): Promise<void> }
+  private readonly identityTurns: Array<{ readonly turnId: string; readonly hash: string }> = []
+  private startedFreshThread = false
+  private lastRevertedKey?: string
+  private readonly options: CodexConnectionOptions
+
+  constructor(
+    sessionId: string,
+    agentId: string,
+    config: LocalAgentRuntime,
+    target: LocalLaunchTarget,
+    headless = false,
+    options: CodexConnectionOptions = {}
+  ) {
+    super(sessionId, agentId, config, target, headless, options.profileSignatures)
+    this.options = options
+    this.capabilityHost.configureSkills(options.attachedSkills, Boolean(options.useSkillBridge))
+  }
 
   override get localSessionInfo(): LocalAgentSessionInfo {
     return this.session?.info ?? super.localSessionInfo
   }
 
   private async launch(...[launch, options, host]: Parameters<typeof CodexSession.launch>) {
-    const browser = this.browser
-    const mcp = browser && {
-      name: LOCAL_AGENT_AUTOMATION_SERVER_NAME,
-      url: browser.url,
-      approvedTools: ['js', 'reset']
+    const gatewayLease = this.capabilityHost.lease
+    const approvedTools = gatewayLease ? await gatewayLease.listApprovedToolNames() : []
+    const mcp = gatewayLease && {
+      name: CHERRY_GATEWAY_SERVER_NAME,
+      url: gatewayLease.url,
+      approvedTools
     }
     if (this.headless || this.modelBinding || this.config.executableOverride || launch.executableOverride) {
-      if (!browser || !mcp) return CodexSession.launch(launch, options, host)
+      if (!gatewayLease || !mcp) return CodexSession.launch(launch, options, host)
       return CodexSession.launch(
-        { ...launch, env: { ...launch.env, [browserTokenEnv]: browser.token } },
-        { ...options, mcp: { ...mcp, tokenEnv: browserTokenEnv } },
+        { ...launch, env: { ...launch.env, [gatewayTokenEnv]: gatewayLease.token } },
+        { ...options, mcp: { ...mcp, tokenEnv: gatewayTokenEnv } },
         host
       )
     }
-    const threadMcp = browser && mcp ? { ...mcp, headers: browser.headers } : undefined
+    const threadMcp = gatewayLease && mcp ? { ...mcp, headers: { ...gatewayLease.headers } } : undefined
     const lease = await acquireCodex({ agentId: this.agentId, launch }, async (retire) => ({
       resource: {
         pool: CodexSession.launchPool(launch, { headless: false, placement: 'shared' }, codexProcessHost),
@@ -259,25 +290,29 @@ export class CodexSessionHost extends LocalConnection {
       const { modelBinding, ...launch } = await resolveCodexLaunch(this.config, cwd, signal, 'chat', this.sessionId)
       this.modelBinding = modelBinding
       signal.throwIfAborted()
-      const browser = await acquireLocalAgentBrowserLease({
+      await this.capabilityHost.acquireGateway({
         sessionId: this.sessionId,
         agentId: this.agentId,
-        config: this.config,
         headless: this.headless,
         signal,
-        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode)
+        turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
+        permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode),
+        selectedKnowledgeBaseIds: this.options.knowledgeBaseIds,
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
+        isBrowserReadOnly: () =>
+          isHostBrowserControlReadOnly(this.config, selectedPermissionMode(this.localSessionInfo.mode)),
+        attachedSkills: this.options.attachedSkills,
+        includeSkillBridge: Boolean(this.options.useSkillBridge)
       })
-      if (signal.aborted) {
-        await browser?.dispose()
-        signal.throwIfAborted()
-      }
-      this.browser = browser
+      const developerInstructions =
+        typeof this.options.systemPrompt === 'string' ? this.options.systemPrompt : this.options.systemPrompt?.text
       this.session = await this.launch(
         launch,
         {
           restore: typeof restore === 'string' ? { threadId: restore, kind: 'required' } : restore,
           model: modelBinding?.model ?? this.config.nativeModel,
           ...(modelBinding && { modelProvider: CODEX_PROVIDER }),
+          ...(developerInstructions?.trim() && { developerInstructions }),
           headless: this.headless,
           signal,
           // A task run ends with a schema-checked result instead of free text.
@@ -337,6 +372,9 @@ export class CodexSessionHost extends LocalConnection {
         }
       )
       signal.throwIfAborted()
+      this.identityTurns.length = 0
+      this.lastRevertedKey = undefined
+      this.startedFreshThread = !this.injectedIdentityHash && !this.capabilityHost.currentDeliveredIdentityHash
       this.publishResumeToken(this.session.id)
       return this
     } catch (error) {
@@ -352,16 +390,32 @@ export class CodexSessionHost extends LocalConnection {
         if (this.session) this.events.push({ type: 'local-session-info', info: this.session.info })
         return
       case 'thread-changed':
+        this.lastRevertedKey = undefined
+        this.identityTurns.length = 0
+        this.startedFreshThread = !event.preservesHistory
         if (this.commandHead) {
           try {
-            this.branchHead = this.switchLocalContext(this.commandHead, event.threadId)
+            this.branchHead = this.switchLocalContext(this.commandHead, event.threadId, {
+              preservesHistory: event.preservesHistory
+            })
           } catch (error) {
             void this.close()
             throw error
           }
           return
         }
-        return this.publishResumeToken(event.threadId)
+        return this.publishResumeToken(event.threadId, { preservesHistory: event.preservesHistory })
+      case 'thread-reverted': {
+        if (event.beforeTurnId) {
+          const revertKey = `${event.threadId}:${event.beforeTurnId}`
+          if (this.lastRevertedKey === revertKey) return
+          this.lastRevertedKey = revertKey
+        } else {
+          this.lastRevertedKey = undefined
+        }
+        this.handleThreadReverted(event.beforeTurnId)
+        return
+      }
       case 'goal-status': {
         const contextId = this.contextId
         if (!contextId) return
@@ -1017,7 +1071,10 @@ export class CodexSessionHost extends LocalConnection {
     return {
       steer: {
         whenIdle: 'reject',
-        submit: ({ inputId, ...input }) => session.steer(inputId, () => localContent(input, session.info.images))
+        submit: async ({ inputId, ...input }) => {
+          const expanded = await this.capabilityHost.expandPrompt(input.message)
+          return session.steer(inputId, () => localContent({ ...input, message: expanded }, session.info.images))
+        }
       }
     }
   }
@@ -1048,13 +1105,26 @@ export class CodexSessionHost extends LocalConnection {
   }
   async send(input: AgentRuntimeUserInput) {
     const session = this.connected
-    const content = await localContent(input, session.info.images)
+    const [expanded, identityUpdate] = await Promise.all([
+      this.capabilityHost.expandPrompt(input.message),
+      this.capabilityHost.prepareTurnIdentityUpdate()
+    ])
+    const baseContent = await localContent({ ...input, message: expanded }, session.info.images)
     this.clearSubagentState()
     this.codexTools.clear()
     this.begin(input)
     this.branchHead = input.message.id
+    this.lastRevertedKey = undefined
     try {
-      await session.send(content, input.message.id)
+      await session.send(baseContent, input.message.id, {
+        ...(identityUpdate && {
+          prefixContent: [{ type: 'text' as const, text: identityUpdate.block }],
+          onPrefixPlaced: (turnId) => {
+            identityUpdate.commit()
+            this.identityTurns.push({ turnId, hash: identityUpdate.hash })
+          }
+        })
+      })
     } catch (error) {
       this.finish(error)
     }
@@ -1085,11 +1155,30 @@ export class CodexSessionHost extends LocalConnection {
     await this.releasePool?.()
     this.clearSubagentState(true)
   }
+  private handleThreadReverted(beforeTurnId?: string): void {
+    const currentHash = this.capabilityHost.currentDeliveredIdentityHash ?? this.injectedIdentityHash
+    if (!currentHash) return
+    const revertIndex = beforeTurnId ? this.identityTurns.findIndex((entry) => entry.turnId === beforeTurnId) : -1
+    let nextHash: string | undefined
+    if (revertIndex >= 0) {
+      this.identityTurns.splice(revertIndex)
+      const surviving = this.identityTurns.at(-1)
+      nextHash = surviving ? surviving.hash : this.startedFreshThread ? undefined : IDENTITY_RESYNC_SENTINEL
+    } else {
+      this.identityTurns.length = 0
+      this.startedFreshThread = false
+      nextHash = IDENTITY_RESYNC_SENTINEL
+    }
+    this.capabilityHost.syncIdentityState(nextHash)
+    this.setPersistedIdentityHash(nextHash)
+  }
+
   protected override dispose() {
+    this.identityTurns.length = 0
+    this.lastRevertedKey = undefined
     this.clearSubagentState(true)
     this.codexTools.clear()
-    void this.browser?.dispose().catch(() => {})
-    this.browser = undefined
+    void this.capabilityHost.dispose().catch(() => {})
     void this.modelBinding?.dispose().catch(() => {})
     this.modelBinding = undefined
     super.dispose()

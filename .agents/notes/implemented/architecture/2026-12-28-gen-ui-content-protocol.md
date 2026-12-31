@@ -56,7 +56,7 @@ flowchart TD
   Reader --> UI[Themed host controls]
   UI -->|Built-in edit| Local[State in this mount]
   UI -->|Current local event ID| Worker
-  UI -->|Bound plugin selection| Main[Main validates reference]
+  UI -->|Bound plugin action| Main[Main validates reference]
   UI -->|Explicit chat submission| Send[Chat validates message]
 ```
 
@@ -100,9 +100,11 @@ The following buttons can coexist in an approved Worker. The first changes the v
 </ui.Stack>
 ```
 
-The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved content while keeping the allowed grouping. Only an actual activation reaches `plugin.surface.select`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
+The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved content while keeping the allowed grouping. Only an actual activation reaches `plugin.surface.invoke`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
 
 ## Compatibility and migration
+
+The [slot adapter](2026-12-31-plugin-slot-interactions.md) resolves defaults and explicit clears for the fields named by each command. `plugin.surface.invoke` carries the exact reference and those values. The content schema carries no target or executable behavior.
 
 The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker approval and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
 

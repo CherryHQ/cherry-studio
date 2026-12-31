@@ -271,8 +271,8 @@ class BackupManager {
   }
 
   /**
-   * Direct backup method - copies Data (excluding transient SQLite sidecars
-   * and the internal restore journal) plus cache.json, IndexedDB, and Local Storage.
+   * Direct backup method - copies Data (excluding transient SQLite sidecars,
+   * the restore journal and CLI launch overlays) plus cache.json, IndexedDB, and Local Storage.
    * Slim backups keep only Data/cherrystudio.sqlite and cache.json.
    * @param _ - Electron IPC event
    * @param fileName - Name of the backup file
@@ -466,6 +466,8 @@ class BackupManager {
             throw new Error('SQLite database is not inside the Data directory')
           }
           const restoreJournalDataPath = this.toDataRelative(application.getPath('feature.backup.restore.file'))
+          // Temporary launch overlays can link to sessions and packages in the user's external CLI home.
+          const launchOverlaysDataPath = this.toDataRelative(application.getPath('feature.agents.launch_overlays'))
 
           if (await fs.pathExists(sourcePath)) {
             const copyOptions: CopyDirOptions = {
@@ -476,6 +478,7 @@ class BackupManager {
                   return normalizedPath !== databaseDataPath
                 }
                 return (
+                  normalizedPath === launchOverlaysDataPath ||
                   normalizedPath === `${databaseDataPath}-wal` ||
                   normalizedPath === `${databaseDataPath}-shm` ||
                   (restoreJournalDataPath !== null &&

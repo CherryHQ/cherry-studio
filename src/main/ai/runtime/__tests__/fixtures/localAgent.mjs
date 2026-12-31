@@ -361,7 +361,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (scenario === 'shared') {
     if (
       protocol === 'codex' &&
-      (process.env.CHERRY_BROWSER_MCP_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.automation')))
+      (process.env.CHERRY_MCP_GATEWAY_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.cherry_studio')))
     )
       process.exit(1)
     if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
@@ -1617,7 +1617,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
           sessionId: 'native-session',
-          toolCall: { toolCallId: 'auto-1', title: 'mcp__automation__js', kind: 'other', status: 'pending' },
+          toolCall: {
+            toolCallId: 'auto-1',
+            title: 'mcp__cherry_studio__automation__js',
+            kind: 'other',
+            status: 'pending'
+          },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
             { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
@@ -1637,7 +1642,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             update: {
               sessionUpdate: 'tool_call',
               toolCallId: 'auto-copilot-1',
-              title: 'automation-js',
+              title: 'mcp__cherry_studio__automation__js',
               kind: 'other',
               status: 'pending'
             }
@@ -1665,8 +1670,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' }
           }
         }
@@ -1679,8 +1684,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             status: 'completed',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' },
             result: {
@@ -1692,7 +1697,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         }
       })
-      text(process.env.CHERRY_BROWSER_MCP_TOKEN ?? 'missing')
+      text(process.env.CHERRY_MCP_GATEWAY_TOKEN ?? 'missing')
       finish()
       return
     }

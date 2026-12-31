@@ -8,6 +8,8 @@
  * - Cascade delete and reparenting
  */
 
+import { isDeepStrictEqual } from 'node:util'
+
 import { isToolUIPart } from 'ai'
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, type SQL, sql } from 'drizzle-orm'
 
@@ -21,6 +23,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
 import {
@@ -41,6 +44,7 @@ import type { TopicMessageContentSearchItem } from '@shared/data/api/schemas/sea
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { chatMessageRoles } from '@shared/data/types/file'
 import {
+  type AssistantTurnOptions,
   type BranchMessage,
   type BranchMessagesResponse,
   type CherryMessagePart,
@@ -59,7 +63,12 @@ import {
   withAnsweredModel
 } from '@shared/data/types/message'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
-import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  CLEAR_CONTEXT_PART_TYPE,
+  isBlankUserTurn,
+  readCherryMeta,
+  withTranslationPart
+} from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -1543,7 +1552,24 @@ export class MessageService {
 
       // PATCH callers send partial data (usually just parts); shallow-merge so
       // omitted keys like main-authoritative turnOptions survive the update.
-      if (dto.data !== undefined) updates.data = { ...existing.data, ...dto.data }
+      if (dto.data !== undefined) {
+        updates.data = { ...existing.data, ...dto.data }
+        if (dto.data.parts && existing.data.parts) {
+          // An edit can echo renderer previews. Match repeated call IDs in order, even if text parts moved.
+          const tools = Map.groupBy(existing.data.parts.filter(isToolUIPart), (part) => part.toolCallId)
+          updates.data.parts = dto.data.parts.map((part) => {
+            if (!isToolUIPart(part)) return part
+            const stored = tools.get(part.toolCallId)?.shift()
+            if (!stored) return part
+            const preview = projectMessagePartForRenderer(stored, existing.topicId, id)
+            return preview !== stored && isDeepStrictEqual(part, preview) ? stored : part
+          })
+        }
+      }
+      if (dto.translation !== undefined) {
+        const data = updates.data ?? existing.data
+        updates.data = { ...data, parts: withTranslationPart(data.parts, dto.translation) }
+      }
       if (dto.parentId !== undefined) updates.parentId = dto.parentId
       if (dto.siblingsGroupId !== undefined) updates.siblingsGroupId = dto.siblingsGroupId
       let activityTransitionAt: number | null = null
@@ -1561,7 +1587,7 @@ export class MessageService {
       }
 
       const [row] = tx.update(messageTable).set(updates).where(eq(messageTable.id, id)).returning().all()
-      if (updates.data !== undefined) {
+      if (dto.data !== undefined && updates.data !== undefined) {
         replaceChatMessageFileRefsTx(tx, id, updates.data, row.messageSnapshot)
       }
       if (activityTransitionAt !== null) {
@@ -1660,7 +1686,7 @@ export class MessageService {
    * descendant compaction/context anchors are cleared so later turns cannot reuse context derived
    * from the failed attempt.
    */
-  resetAssistantForRetry(id: string): Message {
+  resetAssistantForRetry(id: string, options?: { turnOptions?: AssistantTurnOptions }): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
       const row = this.getAddressableMessageRowTx(tx, id)
       if (row.role !== 'assistant') {
@@ -1680,10 +1706,11 @@ export class MessageService {
         delete stats.timeCompletionMs
         delete stats.timeThinkingMs
       }
+      const turnOptions = options?.turnOptions ?? row.data?.turnOptions
       const data: MessageData = {
         parts: [],
         ...(row.data?.modelSelection ? { modelSelection: row.data.modelSelection } : {}),
-        ...(row.data?.turnOptions ? { turnOptions: row.data.turnOptions } : {})
+        ...(turnOptions ? { turnOptions } : {})
       }
       const descendantIds = this.getDescendantIdsTx(tx, id)
       this.clearContextAnchorsTx(tx, descendantIds)

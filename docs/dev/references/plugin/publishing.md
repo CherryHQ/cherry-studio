@@ -3,11 +3,16 @@ description: Publish signed releases and execution approvals, then verify instal
 sources:
   - .github/workflows/plugin-release.yml
   - .github/workflows/plugin-schemas.yml
+  - .github/workflows/release-packages.yml
+  - scripts/release/check-changesets.mjs
+  - scripts/release/plugin-changesets.mjs
+  - scripts/official-plugins/changesets.test.sh
+  - scripts/official-plugins/target.ts
   - scripts/official-plugins/publish.sh
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
-  - src/main/features/plugins/package/official/distribution.json
+  - packages/agent-plugin-format/src/distribution.json
   - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
@@ -22,12 +27,15 @@ sources:
 
 English | [中文](publishing.zh.md)
 
-Run both workflows from a reviewed commit on protected `CherryHQ/cherry-studio` `main`. The [distribution settings](../../../../src/main/features/plugins/package/official/distribution.json) select the public repository and schema tag. Restrict both environments to `main` and require release approval.
+The [distribution settings](../../../../packages/agent-plugin-format/src/distribution.json) select the public repository and schema tag. Release only from reviewed commits on protected `main` in `CherryHQ/cherry-studio`. Restrict both deployment environments to `main`.
 
 ## Configure release access
 
-- `official-plugin-npm` passes the `NPM_TOKEN` Actions secret only to the npm publish step. Use a granular npm access token with write access to the relevant `@cherrystudio` packages (including permission to create them on first release) and the settings required for unattended publishing. Keep the environment restricted to protected `main` and require release approval. The job retains `id-token: write` for npm provenance.
+- Keep required reviewers on `official-plugin-npm`. Its approval job gates manual schema writes, catalog bootstrap, recovery, renewal, revocation and version floors. Routine releases use the merged version PR as authorization.
+- The npm publish step alone receives the repository's `NPM_TOKEN` as `NODE_AUTH_TOKEN` in this workflow. Use a granular token with write access to the relevant `@cherrystudio` packages, permission to create new packages on first release and settings for unattended publishing. The npm job uses `id-token: write` for provenance.
 - `official-plugin-catalog` holds `PLUGIN_DISTRIBUTION_TOKEN` (Contents write on the distribution repository only) and `PLUGIN_CATALOG_SIGNING_KEY` (Ed25519 PEM). Set the matching public PEM in the repository variable `PLUGIN_CATALOG_PUBLIC_KEY`. Only the publisher may advance `catalog` or create `schema-v*` tags. Block force pushes and deletion on `catalog`, changes and deletion of published tags, and same-named branches.
+
+**Cutover.** Wait for both updated workflows to reach `main` and for older runs to finish. Check that manual writes still require approval in `official-plugin-npm`. Then remove only the required reviewers from `official-plugin-catalog`. Keep both branch restrictions and all secrets in place. Restore catalog reviewers before rolling back either workflow or rerunning an older workflow.
 
 The npm and catalog jobs each check the public key against the [host pin](../../../../src/main/features/plugins/package/official/trust.ts) before publishing or signing. With only the public variable exported, run `pnpm plugin:release verify-pin` locally. A mismatch stops publication. A key change requires a reviewed host release. Rehearse rotation and emergency revocation before rollout.
 
@@ -35,11 +43,13 @@ The npm and catalog jobs each check the public key against the [host pin](../../
 
 Declare required desktop and SDK ranges and `hostAccess` in `extensions.com.cherryai.studio`. The CLI and host validate these offline, including whether each range admits a version. The official extension accepts the canonical `schema-v1.<minor>.<patch>` tag URL. Keep optional metadata in sibling namespaces. Register actions and providers in `setup(ctx)`. Changing an action or page within existing APIs needs only a plugin release. A new host API or slot needs a supporting desktop and an appropriate minimum version.
 
+Declare `model.generate` in `hostAccess` for default or quick text generation. Image generation requires its own `model.image.generate` grant. Call the [Server model API](../../../../packages/plugin-sdk/README.md#generate-text-and-images) only after a user action. Publish `schema-v1.3.0` before the first package that requests either grant. Adding a grant to an existing installation requires consent.
+
 For official plugins, [Preview builds](../../../../.github/workflows/preview-release.yml) use the base desktop version to check `engines.cherry` during discovery, download and installation. For example, `2.2.12-preview-72357f3` checks as `2.2.12`. Other prerelease versions keep their full version string.
 
 ## Prepare the plugin page
 
-Official and community plugins use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
+Official and [community plugins](authoring.md) use the same source layout. Keep the files beside `plugin.json`, whether the plugin has its own repository or lives in a workspace. See [GitHub](../../../../plugins/github/README.md) and its [release history](../../../../plugins/github/CHANGELOG.md).
 
 ```text
 my-plugin/
@@ -88,15 +98,20 @@ The [trial build](../../../../scripts/official-plugins/trial.config.ts) rejects 
 
 Trial and release use the same `build` and [manifest](../../../../plugins/github/plugin.json). The replay checks that one pull request appears once. With two pull requests, it checks mouse and keyboard filtering, focus, the badge count and unchanged read and selection counts. `bash scripts/official-plugins/trial.sh --static` withholds Worker approval for that same package.
 
-The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, diffs and worktree preservation through data clearing and uninstall. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
+The replay covers long Git diagnostics, concurrent cancellation, login changes, a background refresh, settings, launchpad pages, badges, summaries, quoting, an Agent turn, PR creation, offline restart and disablement. After restart it checks branch switching, the keyboard preview and native diffs. A local model fixture supplies one suggestion. The trial checks that only confirmation writes the edited message and that data clearing and uninstall preserve the worktree. Inspect `captures/` in the printed run directory. Omit `--verify` for a manual `start` command. After closing the trial, delete its directory under `.context/official-plugins/`.
 
 ## Release order
 
-Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions from the public catalog. Run steps 2 and 3 separately for each plugin. Users can install either package on its own.
+Before shipping the desktop without built-in Git, verify that the desktop release candidate with host SDK `1.0.0` can install both reviewed versions independently from the public catalog.
 
 1. Run [Official plugin schemas](../../../../.github/workflows/plugin-schemas.yml) with `verify` for a local check on the runner. When `main` and `catalog` already exist, use `publish` to add the immutable tag. Only an empty repository needs `bootstrap` to create both branches and the tag together. Check the anonymous readback of all three schemas and both examples. Publish the expanded host access contract at `schema-v1.2.0`. Keep previously published tags and the manifests that reference them intact.
-2. Run [Publish official plugin](../../../../.github/workflows/plugin-release.yml) with `operation=append` and the exact manifest name, such as `plugin_id=cherry.github`. Enable this workflow’s separate `bootstrap` flag for the first signed catalog only. The build checks the public contracts and catalog history, runs the plugin’s `build` twice in fresh output directories and compares the tarballs.
-3. Match the npm version to the corresponding `plugin.json` in [Git](../../../../plugins/vcs/plugin.json) or [GitHub](../../../../plugins/github/plugin.json) before approving publication. Approve the catalog job separately. It reads the current checkpoint again, retries the public download while npm propagates the archive and requires a byte-for-byte match before signing. Verify the public `catalog.json` and check that a compatible host offers the plugin for manual installation. Retry an interrupted publication at the same commit. Changed archive bytes require a new version.
+2. For a plugin runtime or build entry change, include a [bilingual plugin changeset](../../../../.changeset/README.md#official-plugins) in the source PR. After merge, [Release Packages](../../../../.github/workflows/release-packages.yml) updates the `changeset-release/main` PR. Check the workspace version, `plugin.json` and both histories for each selected plugin. If a newer push made the run obsolete, start Release Packages on the latest `main`.
+3. Merge that version PR into `main`. On a push that changes a plugin manifest, [Publish official plugin](../../../../.github/workflows/plugin-release.yml) checks that the pushed commit is the merge of this repository's `changeset-release/main` PR into `main`. It selects the version increases, verifies the public schemas and catalog, builds each plugin twice from that commit and publishes the matching archives with npm provenance. The private workspaces themselves stay unpublished.
+4. After all selected packages succeed, the workflow signs the tested bytes into the latest catalog one plugin at a time. Verify the public `catalog.json` and check installation on a compatible desktop. For the first signed catalog only, run `operation=bootstrap` with the exact manifest ID, such as `plugin_id=cherry.github`.
+
+An npm mirror may return 404 briefly after a successful publish. Wait for propagation before retrying a download. For a failed `push` run, rerun the original release at the same commit. The workflow downloads an existing version for byte comparison before reuse. Different bytes require a new version. A completed retry leaves the catalog sequence unchanged.
+
+If npm succeeded but the signing environment rejected the old pull request ref, run **Publish official plugin** on `main` with `operation=recover`. Set `value` to the full merge SHA of the original version PR. Leave `plugin_id` and `approvals` blank. After approval, the workflow verifies that merge in the history of `main`, rebuilds its releases and checks them against the current manifests and public npm bytes. Recovery cannot publish to npm. A missing or mismatched archive stops signing.
 
 ## Approve Worker execution and live updates
 

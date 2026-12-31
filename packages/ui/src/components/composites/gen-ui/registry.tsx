@@ -44,6 +44,7 @@ import {
 } from '@cherrystudio/ui/components/primitives/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@cherrystudio/ui/components/primitives/tabs'
 import { Input as TextareaInput } from '@cherrystudio/ui/components/primitives/textarea'
+import { NormalTooltip } from '@cherrystudio/ui/components/primitives/tooltip'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { Chart } from '../chart'
@@ -263,6 +264,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
   components: {
     Stack: ({ props, children }) => {
       const Tag = use(ButtonContentContext) ? 'span' : 'div'
+      const { singleLine } = useGenUi()
       return (
         <Tag
           className={cn(
@@ -270,7 +272,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             boxClasses(props),
             props.direction === 'horizontal' ? 'flex-row' : 'flex-col',
             props.justify && JUSTIFY[props.justify],
-            props.wrap && 'flex-wrap'
+            props.wrap && 'flex-wrap',
+            singleLine && 'flex-row flex-nowrap items-center',
+            singleLine && props.gap !== 'none' && 'gap-1'
           )}>
           {children}
         </Tag>
@@ -311,7 +315,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       </Overlay>
     ),
     Menu: ({ props, children }) => (
-      <Overlay id={props.id} label={props.label} menu>
+      <Overlay id={props.id} label={props.label} menu compact={props.compact}>
         {children}
       </Overlay>
     ),
@@ -359,24 +363,28 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     Tab: ({ children }) => <div className="flex min-w-0 flex-col gap-3">{children}</div>,
     Text: ({ props }) => {
       const Tag = use(ButtonContentContext) ? 'span' : 'p'
+      const { singleLine } = useGenUi()
+      const truncate = singleLine || props.truncate
       return (
         <Tag
-          title={props.truncate || props.lineClamp ? props.text : undefined}
+          title={truncate || props.lineClamp ? props.text : undefined}
           className={cn(
-            props.truncate ? 'min-w-0 flex-1 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
-            props.variant === 'label' && !props.truncate && 'max-w-full shrink-0',
-            TEXT_VARIANT[props.variant],
+            truncate ? 'min-w-0 truncate' : 'min-w-0 wrap-anywhere whitespace-pre-wrap',
+            props.truncate && !singleLine && 'flex-1',
+            props.variant === 'label' && !truncate && 'max-w-full shrink-0',
+            TEXT_VARIANT[singleLine && props.variant !== 'caption' ? 'label' : props.variant],
             TEXT_TONE[props.tone],
             props.weight && WEIGHT[props.weight],
             props.align && TEXT_ALIGN[props.align],
-            !props.truncate && props.lineClamp && CLAMP[props.lineClamp],
-            itemClasses(props)
+            !truncate && props.lineClamp && CLAMP[props.lineClamp],
+            !singleLine && itemClasses(props)
           )}>
           {props.text}
         </Tag>
       )
     },
     Icon: ({ props }) => {
+      const { singleLine } = useGenUi()
       return (
         <GenUiIcon
           symbol={props.symbol}
@@ -388,6 +396,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             TEXT_TONE[props.tone],
             props.size === 'sm' && 'size-3.5',
             props.symbol === 'dot' && 'size-2 fill-current',
+            singleLine && 'size-3',
             props.tone !== 'default' && 'lucide-custom'
           )}
         />
@@ -409,11 +418,18 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
         </div>
       )
     },
-    Badge: ({ props }) => (
-      <Badge className={cn('w-fit max-w-full wrap-anywhere whitespace-normal', BADGE_TONE[props.tone])}>
-        {props.label}
-      </Badge>
-    ),
+    Badge: ({ props }) => {
+      const { singleLine } = useGenUi()
+      return (
+        <Badge
+          className={cn(
+            singleLine ? 'h-4 min-w-0 shrink px-1 py-0' : 'w-fit max-w-full wrap-anywhere whitespace-normal',
+            BADGE_TONE[props.tone]
+          )}>
+          {singleLine ? <span className="truncate">{props.label}</span> : props.label}
+        </Badge>
+      )
+    },
     Progress: ({ props }) => (
       <div className="flex min-w-0 flex-col gap-1.5">
         {props.label && (
@@ -569,6 +585,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
       )
     },
     Input: ({ props }) => {
+      const { embedded } = useGenUi()
       const id = useId()
       const [value = '', setValue, interactive] = useField<string>(props)
       return (
@@ -576,7 +593,9 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           {props.multiline ? (
             <TextareaInput
               id={id}
-              rows={3}
+              rows={embedded ? 2 : 3}
+              className={embedded ? 'text-xs' : undefined}
+              aria-label={props.label ? undefined : props.placeholder}
               value={value}
               onValueChange={setValue}
               placeholder={props.placeholder}
@@ -639,6 +658,17 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
     CheckboxGroup: ({ props }) => {
       const id = useId()
       const [value = [], setValue, interactive] = useField<string[]>(props)
+      if (props.hideLabel && props.options.length === 1 && props.label?.trim()) {
+        const [option] = props.options
+        return (
+          <Checkbox
+            aria-label={props.label}
+            checked={value.includes(option)}
+            disabled={!interactive}
+            onCheckedChange={(checked) => setValue(checked === true ? [option] : [])}
+          />
+        )
+      }
       return (
         <FieldShell label={props.label} required={props.required} labelId={`${id}-label`}>
           <div role="group" aria-labelledby={props.label ? `${id}-label` : undefined} className="grid gap-2">
@@ -695,6 +725,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             {content}
           </DropdownMenuItem>
         )
+      const hint = props.actionRef && form.actionHint?.actionRef === props.actionRef ? form.actionHint : undefined
       const button = (
         <Button
           type="button"
@@ -709,15 +740,21 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
           )}
           aria-label={props.composed ? props.label : undefined}
-          title={props.composed && props.align === 'start' ? props.label : undefined}
+          title={!hint && props.composed && props.align === 'start' ? props.label : undefined}
           size={props.size === 'sm' ? 'sm' : 'default'}
           variant={BUTTON_VARIANT[props.variant]}
           disabled={disabled}
-          aria-describedby={showMissingFieldHint ? hintId : undefined}
+          {...(showMissingFieldHint && { 'aria-describedby': hintId })}
           onClick={run ? () => run() : undefined}>
           {content}
         </Button>
       )
+      if (hint && !disabled)
+        return (
+          <NormalTooltip disableHoverableContent content={hint.content}>
+            {button}
+          </NormalTooltip>
+        )
       if (!showMissingFieldHint) return button
 
       return (

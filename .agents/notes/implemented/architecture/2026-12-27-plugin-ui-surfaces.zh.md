@@ -105,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -124,6 +126,8 @@ flowchart TD
 **作者入口。** 徽标和固定入口使用声明的属性。插件用 [GenUI TSX](2026-12-27-gen-ui-composition.md) 编排动态顶部操作和摘要，宿主将可序列化节点映射到当前主题的 Cherry 组件。GitHub 插件根据当前分支选择查看或创建入口，独立列出会话关联的 PR。页面单独打包自己的脚本和 CSS。页面脚本不能成为插槽回调。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)把操作绑定到当前快照及显示它的插槽。服务端按已挂载插槽的需求并集读取。只有页面操作需要面板和选择令牌。命令和原生差异查看无需创建 WebView。
 
 首次交付时 GitHub 为内置插件。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial)省去内置注册，安装校验过的独立包。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。
 

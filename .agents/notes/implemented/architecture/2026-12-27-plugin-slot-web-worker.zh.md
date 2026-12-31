@@ -96,9 +96,9 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 ### 单独批准可执行代码
 
-[官方扩展](../../../../src/main/features/plugins/package/official/contracts.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../src/main/features/plugins/package/official/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
+[官方扩展](../../../../packages/agent-plugin-format/src/extension.ts)要求声明服务端入口。可选的 Worker 还需在 `hostAccess` 中请求 `ui.worker`。`workers` 声明协议版本 1，以及摘要或动态顶部操作的贡献 ID 和固定模块路径。[归档校验](../../../../packages/agent-plugin-format/src/archive.ts)拒绝缺失、超限、未声明或仍需导入依赖的入口。每个模块最多 512 KiB。宿主保持关闭 [Electron Worker 的 Node 集成](https://www.electronjs.org/docs/latest/tutorial/multithreading)，沿用现有 CSP 和 preload。
 
-清单、归档、权限摘要和窗口消息共用[协议 1 的插槽定义](../../../../src/shared/utils/pluginWorkerSlots.ts)。权限摘要按协议规定的顺序编码贡献 ID，与清单字段顺序无关。离线校验不执行插件，实际贡献由服务端在 `setup(ctx)` 中注册。
+清单、归档、权限摘要和窗口消息共用[协议 1 的插槽定义](../../../../packages/agent-plugin-format/src/workerSlots.ts)。权限摘要按协议规定的顺序编码贡献 ID，与清单字段顺序无关。离线校验不执行插件，实际贡献由服务端在 `setup(ctx)` 中注册。
 
 [加载器](../../../../src/main/features/plugins/package/official/runtime.ts)在主进程保留已校验的 Worker 代码。只有用户允许 `ui.worker` 且签名审批匹配目录序号、插件 ID、版本和归档 SHA-512 完整性值，宿主才会发布代码。服务端不能自行授权。发布实例检查贡献 ID、按插槽筛选展示属性，并要求同时提供对应的降级文档。固定的 `header.route` 不能使用 Worker。
 
@@ -108,9 +108,11 @@ QuickJS 引入第二套引擎，支持显式注入 API 和控制资源。这些�
 
 `createSurfaceModule` 在 `agentSessionDetailsSlot` 和 `agentSessionHeaderSlot` 注册宿主组件。每项交互贡献实际挂载时，`SurfaceContent` 才启动一个专用 Web Worker。分区标题、计数和折叠控件仍由宿主管理。徽标、固定入口和普通文档不启动 Worker。
 
-服务端从同一组事实生成降级文档和展示属性。只发送有大小限制、可序列化的视图数据与该插槽可用的引用。稳定的对象 ID 与会过期的动作引用分别管理。业务数据和导航沿用 `plugin.surface.read` 和 `plugin.surface.select`，不新增任意 RPC 方法分发器、本地 HTTP 服务或每个会话常驻的后台 Worker。
+服务端从同一组事实生成降级文档和展示属性。只发送有大小限制、可序列化的视图数据与该插槽可用的引用。稳定的对象 ID 与会过期的动作引用分别管理。读取和绑定操作使用 `plugin.surface.read` 和 `plugin.surface.invoke`，不新增任意 RPC 方法分发器、本地 HTTP 服务或每个会话常驻的后台 Worker。
 
 ## 兼容性与迁移
+
+[插件插槽交互](2026-12-31-plugin-slot-interactions.md)保留每个字段的最后一次编辑，交给下一帧中匹配的回调。点击随帧失效。宿主分别校验命令、原生操作和页面绑定，Worker 授权只决定能否运行视图。
 
 `pnpm plugin:schemas <directory>` 为静态包和交互包生成同一份扩展 schema。两者都使用宿主 SDK 1.0.0。无效包（包括声明 `native.ui` 的包）在准入阶段被拒绝。兼容但未单独批准 Worker 的宿主展示校验过的降级文档。
 

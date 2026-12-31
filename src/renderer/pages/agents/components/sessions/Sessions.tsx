@@ -1,4 +1,4 @@
-import { Monitor, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +10,7 @@ import {
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import {
   estimateResourceListDefaultRowSize,
+  LocalAgentBadge,
   renderAgentEntityIcon,
   ResourceList,
   type ResourceListGroup,
@@ -129,6 +130,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -1754,7 +1756,7 @@ const Sessions = ({
           {canManageAgentGroup && agentGroupId && (
             <AgentGroupMoreMenu
               agentId={agentGroupId}
-              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
               deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
@@ -1886,16 +1888,9 @@ const Sessions = ({
       if (displayMode !== 'agent') return null
       const agentId = getAgentIdFromSessionGroupId(group.id)
       if (!agentId || agentById.get(agentId)?.type !== 'local') return null
-      return (
-        <Monitor
-          size={12}
-          className="shrink-0 text-foreground-tertiary"
-          role="img"
-          aria-label={t('local_agents.badge')}
-        />
-      )
+      return <LocalAgentBadge />
     },
-    [agentById, displayMode, t]
+    [agentById, displayMode]
   )
 
   const getGroupHeaderIcon = useCallback(
@@ -1995,7 +1990,7 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
-          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
+          isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
           deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),

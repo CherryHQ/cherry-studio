@@ -6,7 +6,10 @@ import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
   pageActionPreviewLimit,
   pageRoute,
+  surfaceDemand,
+  surfaceInvocation,
   surfaceOwner,
+  surfaceResult,
   surfaceReading,
   surfaceScope,
   surfaceStatus,
@@ -288,12 +291,15 @@ export const pluginRequestSchemas = {
     output: surfaceStatus
   }),
   'plugin.surface.read': defineRoute({
-    input: surfaceOwner.extend({ scope: surfaceScope }),
+    input: surfaceOwner.extend({
+      scope: surfaceScope,
+      demand: surfaceDemand
+    }),
     output: surfaceReading
   }),
-  'plugin.surface.select': defineRoute({
-    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
-    output: z.uuid()
+  'plugin.surface.invoke': defineRoute({
+    input: surfaceOwner.extend(surfaceInvocation.shape),
+    output: surfaceResult
   }),
   'plugin.workspace.list': defineRoute({
     input: publicationOwner.extend({ cursor: z.string().max(2048).optional() }),

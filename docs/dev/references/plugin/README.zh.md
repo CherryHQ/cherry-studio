@@ -22,7 +22,7 @@ sources:
   - plugins/github/src/slots.ts
   - packages/plugin-sdk/src/server/surfaces.ts
   - src/shared/utils/pluginSurfaces.ts
-  - src/shared/utils/pluginWorkerSlots.ts
+  - packages/agent-plugin-format/src/workerSlots.ts
   - src/renderer/components/plugins/surfaceModule.tsx
   - plugins/github/src/worker/ReviewSummary.tsx
   - packages/plugin-sdk/package.json
@@ -47,7 +47,7 @@ sources:
   - plugins/vcs/vite.config.ts
   - plugins/github/src/server/githubQueries.ts
   - src/main/features/plugins/PluginManagerService.ts
-  - src/main/features/plugins/package/community.ts
+  - packages/agent-plugin-format/src/community.ts
   - scripts/official-plugins/trial.sh
   - scripts/official-plugins/trialCheck.mjs
   - scripts/official-plugins/package.ts
@@ -58,7 +58,7 @@ sources:
 
 [English](README.md) | 中文
 
-给 [VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
+给[社区插件](authoring.md)、[VCS](../../../../plugins/vcs/package.json) 或 [GitHub](../../../../plugins/github/package.json) 插件引入模块时，先判断运行时由谁提供。
 
 ## 所有权与防腐层（Ownership & ACL）
 
@@ -91,19 +91,19 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 停用后仍显示已验证的名称、描述和图标。插件包声明[默认值](../../../../plugins/github/src/slots.ts)和[展示位置](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge)。用户需重新选择快捷入口和徽标。已有仓库保留在原处。
 
-服务端 TSX 在同一份快照中编排徽标、概览的顶部操作和摘要。宿主应用主题并校验 `actionRef`。用 `summaryCount` 显示数量。固定快捷入口需要 `panel` 和 `header.route`。动态顶部操作通过 `SurfaceSnapshot.header` 返回。
+服务端 TSX 在已挂载的插槽间共享一个快照。宿主应用主题并校验 `actionRef`。`summaryCount` 接受数字或只读 GenUI。动态操作使用 `SurfaceSnapshot.header`，固定快捷入口同时声明 `panel` 和 `header.route`。
 
 [`definePluginConfig`](../../../../plugins/github/vite.config.ts) 接收 `server` 和可选的 `workers`、`page`。[CLI](../../../../packages/plugin-cli/src/vite.ts) 校验 Worker 声明，将脚本、CSS 和字体内联到 `com.cherryai.studio/apps/index.html`。
 
-配置 `page: { react: 'src/ui/GitHubApp.tsx' }` 后，CLI 在 WebView 内把[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)挂载到 SDK 错误边界下。组件根据 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)清除待处理的审批并显示**重试**。使用 `page: 'src/index.ts'` 等独立脚本时，脚本自行管理渲染。
+使用 `page: { react: 'src/ui/GitHubApp.tsx' }` 时，CLI 在 SDK 的 WebView 错误边界内挂载[默认导出的组件](../../../../plugins/github/src/ui/GitHubApp.tsx)，组件按 `route` 选择视图。渲染失败时，[宿主](../../../../src/renderer/components/plugins/PluginPage.tsx)清除待处理审批并提供**重试**。脚本入口自行渲染。
 
 服务端和 WebView 共用[类型契约](../../../../plugins/github/src/server/pageContract.ts)。[SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) 将请求绑定到当前模型。[服务端](../../../../plugins/github/src/server/pages.ts)在读取数据或发起确认前校验方法、输入、路由和目标。
 
-[插件服务端](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots)通过 `ctx.query` 在一次激活期间共享实时查询。[GitHub](../../../../plugins/github/src/server/githubQueries.ts) 写入后只让受影响的查询失效。活跃视图收到版本号后重新读取结果。刷新按钮绑定 `usePageInvalidation`，每次用户操作只刷新一次。[`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) 只处理独立事件。Git 原生控件在渲染进程保留草稿和文件选择，由 [Git 插件](../../../../plugins/vcs/src/server/index.ts)管理查询。
+[服务端](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots)在一次激活期间共享 `ctx.query`。[GitHub](../../../../plugins/github/src/server/githubQueries.ts) 写入后让受影响的查询失效。读取器在修订号变化时重新读取。手动刷新使用 `usePageInvalidation`，独立事件使用 [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx)。仅当 `reader.demand` 包含摘要时，[Git](../../../../plugins/vcs/src/server/changesReader.ts) 才与原生控件共享状态和文件读取。
 
 用 `ctx.cache` 保存可丢弃的快照。清除缓存会删除快照并刷新活跃查询，保留草稿、选择和 `ctx.storage` 中用于校验[评审会话](../../../../plugins/github/src/server/pageAgent.ts)访问权限的账号与 PR 关联。清除数据会重置插件状态。
 
-官方清单拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
+官方包和社区包均拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
 ### 为 Agent 挂载插件的 MCP 工具
 
@@ -113,11 +113,13 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安
 
 ### 可交互的插件插槽
 
-如需本地筛选，文档应与 `viewProps.summary` 或 `viewProps.header` 一起返回。[GitHub 构建配置](../../../../plugins/github/vite.config.ts)把 TSX、React、匹配的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot) 打包在一起。局部 `onClick` 只影响当前挂载实例。业务按钮的 ID、标签和 `actionRef` 必须与服务端文档一致。省略子节点即可复用[服务端布局](../../../../packages/plugin-sdk/README.md#author-a-genui-document)。重新分组时，必须保留所有内容及其顺序。
+为降级文档提供 `viewProps.summary` 或 `viewProps.header`。[打包时](../../../../plugins/github/vite.config.ts)包含 TSX、React、配套的 `react-reconciler` 和 [Worker SDK](../../../../packages/plugin-sdk/README.md#add-local-interaction-to-a-slot)。本地 `onClick` 和 `onChange` 只影响当前挂载实例。绑定按钮保留服务端 ID、标签、`actionRef` 和内容顺序。省略子节点可复用[服务端布局](../../../../packages/plugin-sdk/README.md#author-a-genui-document)。
+
+[表单](../../../../packages/plugin-sdk/README.md#bind-a-slot-form-to-an-operation)无需 Worker 即可使用。宿主只提交声明的字段，包括默认值和明确清空的值。服务端再次核验写入目标。行内摘要通过 `summaryInline.hint` 指定主按钮的 `actionRef`。悬浮或聚焦旁边的菜单时，预览保持关闭。Git 打开原生差异视图，全部本地改动通过独立对话框确认。只有用户选择提交操作后才调用 `ctx.model` 生成建议。
 
 `pnpm plugin:schemas <directory>` 生成的契约同时适用于静态包和交互包。所有官方包都要声明 `native.server`。使用 Worker 时，还要在 `hostAccess` 中请求 `ui.worker`，将 `workers.protocol` 设为 `1`，并为各贡献 ID 声明独立模块，路径为 `./com.cherryai.studio/workers/summary.mjs` 或 `./com.cherryai.studio/workers/header.mjs`。
 
-校验包时只检查[协议](../../../../src/shared/utils/pluginWorkerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
+校验包时只检查[协议](../../../../packages/agent-plugin-format/src/workerSlots.ts)、路径和代码，不执行插件。激活时，宿主将获批入口与 `setup(ctx)` 注册的插槽和贡献 ID 匹配。绑定固定路由的顶部入口不能使用 Worker。
 
 运行 Worker 需要用户授予 `ui.worker` 权限，还要有与目录序号、插件 ID、版本和归档完整性值匹配的[签名审批](publishing.md)。撤销其中任一项，宿主都会停止 Worker 并恢复静态文档。刷新目录后，已打开的窗口可以恢复获批的 Worker。Worker 无法访问 DOM、Node、预加载桥或插件上下文，审查时仍要考虑浏览器网络和同源存储访问。
 

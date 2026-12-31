@@ -3,7 +3,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
@@ -33,6 +35,7 @@ import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { BaseService, Emitter } from '@main/core/lifecycle'
 import { PluginManagerService } from '@main/features/plugins'
+import { officialAccess } from '@main/features/plugins/package/official/access'
 import { pluginHandlers } from '@main/ipc/handlers/plugin'
 import { pluginUiSharedCacheEntryKey } from '@shared/data/cache/pluginCacheKey'
 import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
@@ -69,7 +72,6 @@ describe('PluginRegistryService', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-registry-test-'))
     const container = application.getContainer()
     vi.spyOn(application, 'get').mockImplementation((name: string) => {
-      if (name === 'PreferenceService') return { get: () => [] } as never
       if (name === 'PluginRegistryService') return service
       if (name === 'IpcApiService') {
         return { broadcast: broadcastSpy, send } as any
@@ -322,6 +324,7 @@ describe('PluginRegistryService', () => {
       pluginId: id,
       generation: 4,
       instance: crypto.randomUUID(),
+      demand: ['summary' as const],
       scope: { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
     }
     const load = (senderId: string | null) => pluginHandlers['plugin.surface.read'](input, { senderId })
@@ -330,17 +333,25 @@ describe('PluginRegistryService', () => {
     stage.publish(new Map())
     await expect(load(null)).rejects.toThrow()
     const view = await load('primary')
-    expect(view.refs).toEqual(['open'])
+    expect(view.bindings).toEqual([{ kind: 'page', slot: 'summary', ref: 'open' }])
     await expect(load('other')).rejects.toThrow()
-    const click = { pluginId: id, generation: 4, instance: input.instance, revision: view.revision, ref: 'open' }
-    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'other' })).rejects.toThrow()
-    const token = await pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })
+    const click = {
+      pluginId: id,
+      generation: 4,
+      instance: input.instance,
+      revision: view.revision,
+      ref: 'open',
+      slot: 'summary' as const
+    }
+    await expect(pluginHandlers['plugin.surface.invoke'](click, { senderId: 'other' })).rejects.toThrow()
+    const result = await pluginHandlers['plugin.surface.invoke'](click, { senderId: 'primary' })
+    if (result.kind !== 'page') throw new Error('Expected a page')
+    const { token } = result
     const route = { kind: 'selection' as const, token, scope: input.scope }
     const open = () => service.getSurfaces(id, 4)!.openPage('primary', route, signal)
     await expect(open()).resolves.toMatchObject({ request: { target: { number: 42 } } })
-    const owner = { windowId: 'primary', instance: input.instance }
-    const resolve = () => service.getSurfaces(id, 4)!.resolve(owner, view.revision, 'open', signal)
-    await expect(resolve()).resolves.toMatchObject({ target: { number: 42 } })
+    const resolve = (revision = view.revision) =>
+      pluginHandlers['plugin.surface.invoke']({ ...click, revision }, { senderId: 'primary' })
     const gate = Promise.withResolvers<void>()
     const entered = Promise.withResolvers<AbortSignal>()
     read.mockImplementationOnce(async (_scope, signal) => {
@@ -360,11 +371,11 @@ describe('PluginRegistryService', () => {
     await expect(resolve()).rejects.toThrow()
     const reloaded = await load('primary')
     pooled.fire({ id: 'primary' })
-    await expect(service.getSurfaces(id, 4)!.resolve(owner, reloaded.revision, 'open', signal)).rejects.toThrow()
+    await expect(resolve(reloaded.revision)).rejects.toThrow()
     await load('primary')
     await stage.dispose()
     await expect(load('primary')).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
-    await expect(pluginHandlers['plugin.surface.select'](click, { senderId: 'primary' })).rejects.toMatchObject({
+    await expect(pluginHandlers['plugin.surface.invoke'](click, { senderId: 'primary' })).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
     const replacement = await service.preparePlugin(mod, 6, signal, 'test')
@@ -372,7 +383,7 @@ describe('PluginRegistryService', () => {
     await expect(load('primary')).rejects.toThrow()
     await expect(
       pluginHandlers['plugin.surface.read']({ ...input, generation: 6 }, { senderId: 'primary' })
-    ).resolves.toMatchObject({ refs: ['open'] })
+    ).resolves.toMatchObject({ bindings: [{ kind: 'page', slot: 'summary', ref: 'open' }] })
     await replacement.dispose()
   })
 
@@ -628,6 +639,219 @@ describe('PluginRegistryService', () => {
     })
     await expect(service.preparePlugin(mod, 1, new AbortController().signal)).rejects.toThrow(/Invalid hook/)
     expect(await service.collect(demoContextHook, { target: 'test' })).toEqual([])
+  })
+
+  describe('model grants', () => {
+    const generateImage = vi.fn()
+    const read = vi.fn()
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const generateText = vi.fn()
+    const preferences = MockMainPreferenceServiceUtils
+    beforeEach(() => {
+      preferences.resetMocks()
+      preferences.setPreferenceValue('chat.default_model_id', 'demo::default')
+      preferences.setPreferenceValue('feature.quick_assistant.model_id', 'demo::quick')
+      preferences.setPreferenceValue('feature.paintings.default_model_id', null)
+      MockApplicationUtils.setService('FileManager', {
+        read: read.mockReset().mockResolvedValue({ mime: 'image/png', content: png })
+      })
+      MockApplicationUtils.setService('AiService', {
+        generateImage: generateImage.mockReset().mockResolvedValue({
+          files: [{ id: 'created', origin: 'internal', size: Buffer.byteLength(png, 'base64') }]
+        }),
+        generateText: generateText.mockReset().mockResolvedValue({ text: 'fix: handle edits' })
+      })
+    })
+    afterEach(() => {
+      MockApplicationUtils.clearService('AiService')
+      MockApplicationUtils.clearService('FileManager')
+      preferences.resetMocks()
+    })
+
+    const request = { model: 'quick', system: 'Give one subject', prompt: 'Updated src/file.ts' } as const
+
+    async function prepare(grants: string[] = ['model.generate']) {
+      let ctx!: ServerPluginContext
+      const id = 'cherry.writer'
+      const staged = await service.preparePlugin(
+        defineServerPlugin({
+          id,
+          setup(context) {
+            ctx = context
+          }
+        }),
+        1,
+        new AbortController().signal,
+        undefined,
+        undefined,
+        officialAccess(id, grants)
+      )
+      return { ctx, staged }
+    }
+
+    it('selects default chat independently and never spends a text grant on images', async () => {
+      const { ctx, staged } = await prepare()
+      staged.publish(new Map())
+      await ctx.model.generateText({ ...request, model: 'default' })
+      expect(generateText.mock.lastCall?.[0].uniqueModelId).toBe('demo::default')
+      await expect(ctx.model.generateImage({ prompt: 'A lake' })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      expect(generateImage).not.toHaveBeenCalled()
+      await staged.dispose()
+    })
+
+    it('returns only the generated bytes from the painting model and never falls back to chat', async () => {
+      const { ctx, staged } = await prepare(['model.image.generate'])
+      staged.publish(new Map())
+      const image = { prompt: 'A lake' }
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      await expect(ctx.model.generateImage(image)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      expect(generateImage).not.toHaveBeenCalled()
+      preferences.setPreferenceValue('feature.paintings.default_model_id', 'demo::painting')
+      await expect(ctx.model.generateImage(image)).resolves.toEqual([{ mimeType: 'image/png', base64: png }])
+      expect(generateImage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          uniqueModelId: 'demo::painting',
+          mode: 'generate',
+          prompt: 'A lake',
+          cleanupPolicy: 'delete_when_unreferenced',
+          requestOptions: expect.objectContaining({ maxRetries: 0 })
+        })
+      )
+      expect(read).toHaveBeenCalledExactlyOnceWith('created', { encoding: 'base64' })
+      expect(generateText).not.toHaveBeenCalled()
+      await staged.dispose()
+    })
+
+    it('discards unsafe or oversized output and stops before reading files after revocation', async () => {
+      const { ctx, staged } = await prepare(['model.image.generate'])
+      staged.publish(new Map())
+      preferences.setPreferenceValue('feature.paintings.default_model_id', 'demo::painting')
+      const image = { prompt: 'A lake' }
+      for (const file of [
+        { origin: 'external', externalPath: 'private' },
+        { origin: 'internal', size: 17 * 1024 * 1024 }
+      ]) {
+        generateImage.mockResolvedValueOnce({ files: [file] })
+        await expect(ctx.model.generateImage(image)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      }
+      const pending = ctx.model.generateImage(image)
+      await application
+        .get('PreferenceService')
+        .set('plugin.official.denied_access', { 'cherry.writer': ['model.image.generate'] })
+      await expect(pending).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      expect(read).not.toHaveBeenCalled()
+      await application.get('PreferenceService').set('plugin.official.denied_access', {})
+      read.mockResolvedValueOnce({ content: png, mime: 'image/jpeg' })
+      await expect(ctx.model.generateImage(image)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      const truncated = png.slice(0, -24)
+      generateImage.mockResolvedValueOnce({
+        files: [{ id: 'partial', origin: 'internal', size: Buffer.byteLength(truncated, 'base64') }]
+      })
+      read.mockResolvedValueOnce({ content: truncated, mime: 'image/png' })
+      await expect(ctx.model.generateImage(image)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      read.mockResolvedValueOnce({ content: 'unsafe', mime: 'image/svg+xml' })
+      await expect(ctx.model.generateImage(image)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      await staged.dispose()
+    })
+
+    it('uses only the granted quick slot or its default fallback with a tool-free request', async () => {
+      const { ctx, staged } = await prepare()
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      staged.publish(new Map())
+      expect(generateText).not.toHaveBeenCalled()
+      await expect(ctx.model.generateText(request)).resolves.toBe('fix: handle edits')
+      expect(generateText).toHaveBeenCalledWith(
+        expect.objectContaining({
+          uniqueModelId: 'demo::quick',
+          system: request.system,
+          prompt: request.prompt,
+          utilityTask: true,
+          disableTools: true,
+          reasoningEffort: 'none',
+          requestOptions: expect.objectContaining({ maxRetries: 0 })
+        })
+      )
+      preferences.setPreferenceValue('feature.quick_assistant.model_id', null)
+      await ctx.model.generateText(request)
+      expect(generateText.mock.lastCall?.[0].uniqueModelId).toBe('demo::default')
+      preferences.setPreferenceValue('chat.default_model_id', null)
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      expect(generateText).toHaveBeenCalledTimes(2)
+      await staged.dispose()
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    })
+
+    it('cancels the provider request on deactivation and rejects a late reply', async () => {
+      const { ctx, staged } = await prepare()
+      staged.publish(new Map())
+      const reply = Promise.withResolvers<{ text: string }>()
+      generateText.mockReturnValueOnce(reply.promise)
+      const pending = ctx.model.generateText(request)
+      const signal = generateText.mock.lastCall?.[0].requestOptions.signal
+      const stopping = staged.dispose()
+      await vi.waitFor(() => expect(signal.aborted).toBe(true))
+      reply.resolve({ text: 'late' })
+      await expect(pending).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      await stopping
+    })
+
+    it('aborts an in-flight request permanently when the user turns access off and back on', async () => {
+      const { ctx, staged } = await prepare()
+      staged.publish(new Map())
+      const reply = Promise.withResolvers<{ text: string }>()
+      generateText.mockReturnValueOnce(reply.promise)
+      const pending = ctx.model.generateText(request)
+      const signal = generateText.mock.lastCall?.[0].requestOptions.signal
+      const prefs = application.get('PreferenceService')
+      await prefs.set('plugin.official.denied_access', { 'cherry.writer': ['model.generate'] })
+      await prefs.set('plugin.official.denied_access', {})
+      reply.resolve({ text: 'stale' })
+      await expect(pending).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      expect(signal.aborted).toBe(true)
+      await expect(ctx.model.generateText(request)).resolves.toBe('fix: handle edits')
+      await staged.dispose()
+    })
+
+    it('rejects undeclared model access before contacting a provider', async () => {
+      const { ctx, staged } = await prepare([])
+      staged.publish(new Map())
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      expect(generateText).not.toHaveBeenCalled()
+      await staged.dispose()
+    })
+
+    it('limits input, redacts failures and suppresses late replies after cancellation or revocation', async () => {
+      const { ctx, staged } = await prepare()
+      staged.publish(new Map())
+      await expect(ctx.model.generateText({ ...request, prompt: 'a'.repeat(100_000) })).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT'
+      })
+      await expect(ctx.model.generateText({ ...request, model: 'demo::other' as 'quick' })).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT'
+      })
+      expect(generateText).not.toHaveBeenCalled()
+      generateText.mockRejectedValueOnce(new Error('sensitive upstream diagnostic'))
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({
+        code: 'UNAVAILABLE',
+        message: expect.not.stringContaining('sensitive')
+      })
+      const slow = Promise.withResolvers<{ text: string }>()
+      generateText.mockReturnValueOnce(slow.promise)
+      const controller = new AbortController()
+      const pending = ctx.model.generateText({ ...request, signal: controller.signal })
+      const signal = generateText.mock.lastCall?.[0].requestOptions.signal
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'RATE_LIMITED' })
+      controller.abort()
+      expect(signal.aborted).toBe(true)
+      slow.resolve({ text: 'late' })
+      await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' })
+      const final = ctx.model.generateText(request)
+      preferences.setPreferenceValue('plugin.official.denied_access', { 'cherry.writer': ['model.generate'] })
+      await expect(final).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      await expect(ctx.model.generateText(request)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+      expect(generateText).toHaveBeenCalledTimes(3)
+      await staged.dispose()
+    })
   })
 
   it('discards a protected hook result if its grant is revoked while the handler runs', async () => {

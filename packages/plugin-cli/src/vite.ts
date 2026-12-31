@@ -82,7 +82,13 @@ export function definePluginConfig({ server, workers = {}, page }: PluginEntries
         configResolved(config) {
           root = config.root
         },
+        buildStart() {
+          this.addWatchFile(join(root, 'plugin.json'))
+          const assets = join(root, 'src/assets')
+          if (existsSync(assets)) this.addWatchFile(assets)
+        },
         async generateBundle() {
+          const watch = (file: string) => this.addWatchFile(file)
           const emit = (fileName: string, source: string | Uint8Array) =>
             this.emitFile({ type: 'asset', fileName, source })
           const manifest = readFileSync(join(root, 'plugin.json'))
@@ -102,9 +108,9 @@ export function definePluginConfig({ server, workers = {}, page }: PluginEntries
             const entry = workerEntry(slot)
             if (!/^[\w-]+$/.test(slot) || !Object.hasOwn(workers, slot) || extension.workers[slot].entry !== entry)
               this.error('No matching Worker entry for ' + slot)
-            emit(entry.slice(2), await buildBrowserEntry(root, workers[slot], 'worker'))
+            emit(entry.slice(2), await buildBrowserEntry(root, workers[slot], 'worker', watch))
           }
-          if (page) emit(officialPagePath, await buildBrowserEntry(root, page, 'page'))
+          if (page) emit(officialPagePath, await buildBrowserEntry(root, page, 'page', watch))
         }
       }
     ],
@@ -119,7 +125,12 @@ export function definePluginConfig({ server, workers = {}, page }: PluginEntries
   }
 }
 
-async function buildBrowserEntry(root: string, entry: PageEntry, kind: 'worker' | 'page') {
+async function buildBrowserEntry(
+  root: string,
+  entry: PageEntry,
+  kind: 'worker' | 'page',
+  watch: (file: string) => void
+) {
   const page = kind === 'page'
   const react = typeof entry !== 'string'
   const input = react ? 'virtual:cherry-react-page' : resolve(root, entry)
@@ -133,6 +144,9 @@ async function buildBrowserEntry(root: string, entry: PageEntry, kind: 'worker' 
       {
         name: 'cherry-browser-imports',
         enforce: 'pre',
+        transform(_code, id) {
+          if (!id.includes('/node_modules/') && !id.startsWith('\0')) watch(id.split('?')[0])
+        },
         resolveId(id, importer) {
           if (react && id === input) return '\0' + input
           if (!importer || importer.includes('/node_modules/')) return null

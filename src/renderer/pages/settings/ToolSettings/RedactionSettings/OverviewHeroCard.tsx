@@ -68,7 +68,7 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
             <h2 className="text-[13px] font-medium">{t('settings.redaction.overview.stat_redacted')}</h2>
             {range}
           </div>
-          <div className="mt-1 text-4xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
+          <div className="mt-1 text-4xl font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums">
             {overview?.redactedCount.toLocaleString() ?? '—'}
           </div>
           <div
@@ -97,14 +97,14 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
         {metrics.map(({ icon: Icon, label, count, warning }) => (
           <div
             key={label}
-            className="flex min-w-0 flex-col justify-between gap-1 px-4 even:border-l border-border-subtle @[540px]/redaction:not-first:border-l @[640px]/redaction:px-5">
+            className="flex min-w-0 flex-col justify-between gap-1 border-border-subtle px-4 even:border-l @[540px]/redaction:not-first:border-l @[640px]/redaction:px-5">
             <dt className="flex items-start gap-1.5 text-xs wrap-anywhere hyphens-auto text-muted-foreground">
               <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
               {label}
             </dt>
             <dd
               className={cn(
-                'text-lg font-semibold tabular-nums [overflow-wrap:anywhere]',
+                'text-lg font-semibold [overflow-wrap:anywhere] tabular-nums',
                 warning && 'text-warning-subtle-foreground'
               )}>
               {count?.toLocaleString() ?? '—'}
