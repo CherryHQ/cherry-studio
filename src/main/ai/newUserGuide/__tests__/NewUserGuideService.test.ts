@@ -251,6 +251,16 @@ describe('NewUserGuideService', () => {
       expect(readNewUserGuideProgress(dbh.db)?.phase).toBe('ended')
     })
 
+    // Catches a task that the user never sent, but that counts as sent once the conversation was closed.
+    it.each([[[]], [['tidy']]] as const)('starts nothing after a restore (picked: %j)', async (picks) => {
+      await start()
+      for (const pick of picks) await choose(pick)
+      agentSessionService.delete(sessionId)
+      agentSessionService.restore(sessionId)
+      send([text('Sure.')])
+      expect(service.getView(sessionId)).toMatchObject({ phase: 'ended', choices: [], isTaskSent: false })
+    })
+
     it('ends with the Agent that owns the conversation', async () => {
       await start()
       const { id: agentId } = dbh.db.select({ id: agentTable.id }).from(agentTable).get()!

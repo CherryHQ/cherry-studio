@@ -77,5 +77,7 @@ export function endNewUserGuideTx(tx: DbOrTx, sessionIds: readonly string[]): vo
   const progress = readNewUserGuideProgress(tx)
   if (!progress || !sessionIds.includes(progress.sessionId)) return
   if (progress.phase === 'ended' && progress.isTaskSent) return
-  writeNewUserGuideProgressTx(tx, { ...progress, phase: 'ended', isTaskSent: true })
+  // A pick that was never sent goes away, so a message after a restore cannot start it.
+  const pick = progress.isTaskSent ? {} : { task: undefined, promisedNoContents: false }
+  writeNewUserGuideProgressTx(tx, { ...progress, ...pick, phase: 'ended' })
 }

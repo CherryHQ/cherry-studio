@@ -62,13 +62,13 @@ const answer = (choice: NewUserGuideStepChoice): void => {
 const sendMessage = vi.fn<(message: { text: string }) => Promise<void>>()
 const prefills = vi.fn()
 
-function Conversation({ isRunning = false }: { isRunning?: boolean }) {
+function Conversation({ isRunning = false, sessionId = SESSION_ID }: { isRunning?: boolean; sessionId?: string }) {
   const [messages, setMessages] = useState(stored)
   publish = () => {
     setMessages(stored)
     for (const listener of ipc.listeners) listener({ sessionId: SESSION_ID })
   }
-  const guide = useNewUserGuide({ sessionId: SESSION_ID, messages, isRunning, sendMessage })
+  const guide = useNewUserGuide({ sessionId, messages, isRunning, sendMessage })
   return (
     <>
       <ol aria-label="Messages">
@@ -239,6 +239,25 @@ describe('useNewUserGuide', () => {
       await user.click(await choice('leave'))
       await waitFor(() => expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ text: 'leave' }))
       expect(phases).toEqual(['ended'])
+    })
+
+    // Catches the answer of one conversation that is sent to the one the user opened meanwhile.
+    it('sends "leave it for now" to no other conversation', async () => {
+      const user = userEvent.setup()
+      const request = ipc.request.getMockImplementation()!
+      let finish = () => {}
+      const held = new Promise<void>((resolve) => (finish = resolve))
+      ipc.request.mockImplementation(async (route, input) => {
+        if (route === 'ai.agent.guide.choose') await held
+        return request(route, input)
+      })
+      const { rerender } = render(<Conversation />)
+      await user.click(await choice('leave'))
+      rerender(<Conversation sessionId="session-2" />)
+      await act(async () => finish())
+      await waitFor(() => expect(view.phase).toBe('ended'))
+      await act(async () => {})
+      expect(sendMessage).not.toHaveBeenCalled()
     })
 
     it('only focuses the composer for "let me change it"', async () => {
