@@ -88,13 +88,19 @@ function frame(worker: ViewWorker, n = 42, counter = 1) {
     elements: [{ id: 'filter', type: 'Button', props: { label: counter === 1 ? 'Filter' : 'Restore' } }, row(n)]
   }
 }
-function fixture() {
+function fixture(slot: 'summary' | 'header' | 'static' = 'summary') {
   request.mockImplementation(async (path: string) => (path === 'plugin.surface.read' ? reading(1, 42) : undefined))
-  const views = new SurfaceViews('cherry.demo', 3, {
-    protocol: 1,
-    digest: 'a'.repeat(128),
-    summary: { id: 'list', source: 'trial' }
-  })
+  const views = new SurfaceViews(
+    'cherry.demo',
+    3,
+    slot !== 'static'
+      ? {
+          protocol: 1,
+          digest: 'a'.repeat(128),
+          [slot]: { id: slot === 'header' ? 'shortcut' : 'list', source: 'trial' }
+        }
+      : undefined
+  )
   const open = vi.fn(async () => {})
   return { views, open, scope }
 }
@@ -124,8 +130,7 @@ it('renders setup and badge content without starting the available summary Worke
 })
 
 it('restores the approved header binding on rejection and ignores later frames from the retired view', async () => {
-  const props = fixture()
-  props.views.workers = { ...props.views.workers!, header: { id: 'shortcut', source: 'trial' } }
+  const props = fixture('header')
   const snapshot = reading(1, 42)
   request.mockResolvedValueOnce({ ...snapshot, viewProps: { header: { n: 42 } } })
   const app = render(<SurfaceContent {...props} slot="header" />)
@@ -148,46 +153,14 @@ it('restores the approved header binding on rejection and ignores later frames f
   act(() => props.views.dispose())
 })
 
-it('restores newly approved code in a mounted summary and withdraws it without changing generations', async () => {
-  const views = new SurfaceViews('cherry.demo', 3)
-  let approved = false
-  let generation = 2
-  request.mockImplementation(async (path: string) => {
-    if (path === 'plugin.surface.read') {
-      const result = reading(1, 42)
-      return approved ? result : { ...result, viewProps: undefined }
-    }
-    if (path === 'plugin.ui_manifest') {
-      return {
-        pluginId: 'cherry.demo',
-        generation,
-        kind: 'surfaces',
-        declaration: { summary: { id: 'list', labelKey: 'reviews' } },
-        workers: { protocol: 1, digest: 'a'.repeat(128), summary: { id: 'list', source: 'trial' } }
-      }
-    }
-    return undefined
-  })
-  const summary = within(render(<SurfaceContent views={views} scope={scope} open={vi.fn()} />).container)
+it('keeps the static document when a reading has display props but this generation has no Worker', async () => {
+  const props = fixture('static')
+  const summary = within(render(<SurfaceContent {...props} />).container)
   await summary.findByText('Review #42')
-  const reset = () =>
-    act(async () => {
-      views.reset(true)
-      await views.refresh()
-    })
-  approved = true
-  await reset()
+  await act(() => props.views.refresh())
   expect(workers).toHaveLength(0)
-  generation = 3
-  await reset()
-  expect(workers).toHaveLength(1)
-  workers[0].emit(frame(workers[0]))
-  expect(summary.getByText('Filter')).toBeTruthy()
-  approved = false
-  await reset()
-  expect(workers[0].terminate).toHaveBeenCalledOnce()
+  expect(request.mock.calls.map(([name]) => name)).not.toContain('plugin.ui_manifest')
   expect(summary.getByText('Review #42')).toBeTruthy()
-  expect(summary.queryByText('Filter')).toBeNull()
 })
 
 it('mounts only expanded views, isolates clicks and retires handlers across shared readings', async () => {
@@ -583,8 +556,7 @@ function formFrame(worker: ViewWorker, counter = 1, text = '', files = ['A', 'B'
 }
 
 async function mountForm(live = true) {
-  const props = fixture()
-  if (!live) props.views.workers = undefined
+  const props = fixture(live ? 'summary' : 'static')
   let current = formReading()
   const result = Promise.withResolvers<OutputFor<'plugin.surface.invoke'>>()
   request.mockImplementation(async (name) => {
@@ -688,11 +660,11 @@ it('uses untouched defaults and explicit clears on the static path and locks out
   expect(save().disabled).toBe(false)
 })
 
-it('retires Worker handlers on approval expiry without losing a draft, sending twice or clearing another target', async () => {
-  const { view, message, worker, save, invocations, result, props, refresh } = await mountForm()
+it('retires Worker handlers on fallback without losing a draft, sending twice or clearing another target', async () => {
+  const { view, message, worker, save, invocations, result, refresh } = await mountForm()
   worker.emit(formFrame(worker))
   fireEvent.change(message, { target: { value: 'Keep' } })
-  await act(async () => props.views.reset(true))
+  await refresh({ ...formReading(2), viewProps: undefined })
   expect(worker.terminate).toHaveBeenCalledOnce()
   expect(message.value).toBe('Keep')
   fireEvent.click(save())

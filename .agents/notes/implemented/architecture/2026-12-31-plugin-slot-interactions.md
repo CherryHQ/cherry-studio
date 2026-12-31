@@ -26,7 +26,7 @@ A **slot** is a host placement. A **reading** is the Server's snapshot for one s
 
 ## Ownership and boundaries
 
-[GenUI content](2026-12-28-gen-ui-content-protocol.md) and [layout](2026-12-30-gen-ui-layout-composition.md) describe renderable data. The renderer owns native controls, focus, keyboard input, accessibility and the last displayed values. A [live view](2026-12-27-gen-ui-live-views.md) owns React state and composition. Within slots, only approved [Workers](2026-12-27-plugin-slot-web-worker.md) run plugin UI code.
+[GenUI content](2026-12-28-gen-ui-content-protocol.md) and [layout](2026-12-30-gen-ui-layout-composition.md) describe renderable data. The renderer owns native controls, focus, keyboard input, accessibility and the last displayed values. A [live view](2026-12-27-gen-ui-live-views.md) owns React state and composition. Within slots, only verified package [Workers](2026-12-27-plugin-slot-web-worker.md) run plugin UI code.
 
 The Server publishes the fallback, display props and permitted actions. Main owns the private bindings, authority checks and lifetime of each [publication](2026-12-27-plugin-ui-surfaces.md). [Host extensions](2026-12-28-plugin-host-extensions.md) still own placement, visibility, ordering and surrounding controls. The [diff viewer](2026-12-15-host-diff-surface.md) and workspace wizard remain native.
 
@@ -38,7 +38,7 @@ The Server publishes the fallback, display props and permitted actions. Main own
 - Only a page selection needs a panel. A command or native host action works without `panel`, `readPage` or `apps/index.html`. A commit must neither depend on nor trigger page navigation.
 - The Server fallback binds the exact button ID, accessible label, visible facts and opaque reference within a slot. A Worker may narrow availability. It cannot substitute a target, add a field to a submission, change an approved choice or enable a forbidden operation.
 - Edits never query the Server. A refresh can replace available actions without changing the target of an existing draft. A click uses the effective values the user reviewed, including untouched defaults and explicit empty values.
-- For a Git commit, the model can only suggest text. The user can inspect, replace or cancel the draft. The comparison, prompt, output and Worker grant confer no authority to run Git. No Agent turn or tool is involved.
+- For a Git commit, the model can only suggest text. The user can inspect, replace or cancel the draft. The comparison, prompt, output and Worker state confer no authority to run Git. No Agent turn or tool is involved.
 
 ## Lifecycle, failure, and recovery
 

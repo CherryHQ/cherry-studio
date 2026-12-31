@@ -59,11 +59,6 @@ function PluginAccess({ engines, hostAccess }: Pick<PluginManifestPreview, 'engi
           'agent.conversation.embed',
           t('extensions.install.official.permissions.agent.conversation.embed'),
           t('marketplace.plugin.access.conversation')
-        ),
-        permission(
-          'ui.worker',
-          t('extensions.install.official.permissions.ui.worker'),
-          t('marketplace.plugin.access.worker')
         )
       ]
     }

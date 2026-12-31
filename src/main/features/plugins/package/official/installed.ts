@@ -9,6 +9,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { validatePluginName } from '../containment'
+import { officialHostAccess } from './access'
 import type { OfficialPayload } from './OfficialPluginClient'
 
 // A killed atomicWriteFile can leave a sibling temporary file. It never counts as an installed package.
@@ -65,7 +66,7 @@ export async function readOfficialDisplay({
       shortDescription: manifest.description || undefined,
       logoDataUrl: artwork['icon.svg']
     },
-    hostAccess: [...manifest.extension.hostAccess],
+    hostAccess: officialHostAccess(manifest.extension.hostAccess),
     artwork
   }
 }

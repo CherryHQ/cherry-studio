@@ -69,7 +69,6 @@ export function useSurfaceSetup(
   useEffect(() => {
     if (!setup) return
     return ipcApi.on('plugin.surface.reset', (event) => {
-      if (event.documentsOnly) return
       if (event.pluginId === pluginId && event.generation === generation) void mutate(undefined, { revalidate: true })
     })
   }, [pluginId, generation, setup, mutate])

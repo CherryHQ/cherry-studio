@@ -30,7 +30,7 @@ For PR 42, the title, number and check status describe one action. The filter be
 ## Ownership and boundaries
 
 - The [plugin server](../../../../packages/plugin-sdk/src/server/genUi.ts) supplies localized facts, the static fallback and current action bindings from one reading. Main retains the targets and validates each selection.
-- The approved Worker chooses the visible rows and their internal layout with ordinary React and TSX. The server and Worker SDKs translate typed props and plugin-local components into catalog nodes before transmission. The Worker receives neither a DOM handle nor a renderer import.
+- The declared Worker chooses the visible rows and their internal layout with ordinary React and TSX. The server and Worker SDKs translate typed props and plugin-local components into catalog nodes before transmission. The Worker receives neither a DOM handle nor a renderer import.
 - The [protocol](../../../../packages/gen-ui-protocol/README.md) owns portable values, legal child roles, reading order and text projection. Chat owns the original `render_ui` input and message submission.
 - The [renderer](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx) maps nodes to Cherry controls. It measures, wraps, applies [design tokens](../../../../DESIGN.md), manages keyboard behavior and positions overlays. The [host extension protocol](2026-12-28-plugin-host-extensions.md) retains placement and permissions.
 
@@ -46,7 +46,7 @@ For PR 42, the title, number and check status describe one action. The filter be
 ```mermaid
 flowchart TD
   S[Server reading] -->|Server SDK resolves TSX| F[Validated fallback and bindings]
-  S -->|Display props| W[Approved Worker]
+  S -->|Display props| W[Verified package Worker]
   W -->|Worker SDK emits complete catalog frame| V[Check layout and bind actions]
   F --> V
   V -->|Accepted| P[Portable reader]
@@ -65,7 +65,7 @@ flowchart TD
 
 While revision 7 is visible, a user opens its menu. Revision 8 reorders PRs 42 and 17. Retire the old events and dismiss the old menu before accepting a selection. Preserve the filter on the same mount. Restore focus to the surviving trigger by ID when available, otherwise to a safe control in that view. Never select the new occupant of a screen position.
 
-Without Worker approval, render the current fallback. Ignore stale frames. On a malformed current frame, timeout or crash, follow [Worker recovery](2026-12-27-plugin-slot-web-worker.md) without replaying a gesture. A failed read leaves retained content inert. Withdrawal or unmount dismisses overlays and releases handlers. A fresh mount starts closed.
+When the slot has no Worker, render the current fallback. Ignore stale frames. On a malformed current frame, timeout or crash, follow [Worker recovery](2026-12-27-plugin-slot-web-worker.md) without replaying a gesture. A failed read leaves retained content inert. Withdrawal or unmount dismisses overlays and releases handlers. A fresh mount starts closed.
 
 ## Falsifiable assumptions and revisit conditions
 

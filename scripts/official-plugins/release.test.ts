@@ -197,7 +197,7 @@ it('rejects an append that would consume emergency revocation space', async () =
 it('binds carried approvals to a new sequence and drops revoked or mismatched archives', async () => {
   const { path, out, archive } = fixture()
   const { pluginId, version } = archive.manifest
-  const decision = { pluginId, version, integrity: archive.integrity, live: true, worker: false }
+  const decision = { pluginId, version, integrity: archive.integrity, live: true }
   const sign = cli.bind(null, catalog.privateKey)
   sign('append', '-', out, path, sha)
   const original = readFileSync(out)
@@ -207,6 +207,8 @@ it('binds carried approvals to a new sequence and drops revoked or mismatched ar
   })
   vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([{ ...decision, version: '2.0.0' }]))
   expect(() => sign('approvals', out, proof)).toThrow('Unavailable approval target')
+  vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([{ ...decision, worker: true }]))
+  expect(() => sign('approvals', out, proof)).toThrow(/worker/)
   vi.stubEnv('PLUGIN_APPROVALS', JSON.stringify([decision]))
   sign('approvals', out, proof)
   expect(await verifyApprovals(readFileSync(proof), key, await verifyCatalog(original, key))).toEqual({

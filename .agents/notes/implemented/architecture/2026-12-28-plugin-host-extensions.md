@@ -106,7 +106,7 @@ ctx.registerSurfaces({
 })
 ```
 
-The server supplies the repository choices. A single scoped read feeds the badge, header and summary, including the fallback for a separately [approved Worker](2026-12-27-plugin-slot-web-worker.md). A refresh changes content only. The host checks `scope.workspacePath` before offering this panel or its overview shortcut. With no valid selection, the overview shortcut opens the summary. Only a bound selection opens a PR detail page.
+The server supplies the repository choices. A single scoped read feeds the badge, header and summary, including the fallback for a [declared Worker](2026-12-27-plugin-slot-web-worker.md). A refresh changes content only. The host checks `scope.workspacePath` before offering this panel or its overview shortcut. With no valid selection, the overview shortcut opens the summary. Only a bound selection opens a PR detail page.
 
 ### Slot defaults and package assets
 
@@ -137,10 +137,10 @@ Both plugins need compatible signed releases in the public catalog before deskto
 The [desktop replay](https://github.com/CherryHQ/cherry-studio/pull/30637/artifacts/1) uses a temporary signing key, local catalog, fixture CLI and a fresh profile. It proves the install and activation paths, not public availability.
 
 - AC1 — `SurfacePublication.test.ts` publishes a badge, summary, settings section or workspace source independently with no HTML, refuses navigation and rejects a missing required document.
-- AC2 — `build.test.ts` and `PluginSurfaceSlots.test.tsx` check packaged artwork and per-entry fallback. In the [desktop comparisons](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1) Git appears first, GitHub shows its logo and the disabled entry retains its identity. Both server and approved Worker runs used the same slot IDs.
+- AC2 — `build.test.ts` and `PluginSurfaceSlots.test.tsx` check packaged artwork and per-entry fallback. In the [desktop comparisons](https://github.com/CherryHQ/cherry-studio/pull/30636/artifacts/1) Git appears first, GitHub shows its logo and the disabled entry retains its identity. Both server and Worker runs used the same slot IDs.
 - AC3 — `PluginSurfaceSlots.test.tsx` checks badge defaults, panel title, workspace availability and independent overview order. With no selection the panel probe showed the summary and opened zero pages. Opting in showed PR 42 with two failed checks from the shared reading.
 - AC4 — The trial build rejects desktop imports of GitHub. `PluginRegistryService.test.ts` checks the registered servers and separate repository and worktree roots. A fresh profile shows Git without GitHub. Preferences stay with the original owner.
 - AC5 — GitHub's `surfaces.test.ts` distinguishes missing CLI, signed out and temporary errors. Recheck after login showed the private repository and avatar. `WorkspaceSelector.test.tsx` preserves a manual icon and `PluginSurfaceSlots.test.tsx` drops a choice on account reset.
-- AC6 — The host opens pages through explicit placements and rejects implicit ones. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and the independent Worker grant. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) with and without the grant.
+- AC6 — The host opens pages through explicit placements and rejects implicit ones. `officialManifest.test.ts`, `officialDownload.test.ts` and `PluginManagerService.test.ts` exercise engine ranges, eligible versions and Worker activation. The GitHub package uses the same [slot IDs](../../../../plugins/github/src/slots.ts) for the Worker and its fallback.
 - AC7 — `PluginManagerService.test.ts` rejects cancelled, expired and cross-window previews. The [installer trace](https://github.com/CherryHQ/cherry-studio/pull/30635/artifacts/1) showed only catalog requests before Download. Install left the switch off until explicit enablement.
 - AC8 — Incompatible releases were filtered before download. Missing and invalid catalogs offered no package. Retry loaded the restored signed fixture. Disable and restart did not restore GitHub.

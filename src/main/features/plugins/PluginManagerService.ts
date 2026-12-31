@@ -732,11 +732,7 @@ export class PluginManagerService extends BaseService {
       else delete grants[pluginId]
       await preferences.set('plugin.official.denied_access', grants)
       this.installer?.discard((p) => p.release.pluginId === pluginId)
-      try {
-        if (key === 'ui.worker') await this.activation?.revalidate(row)
-      } finally {
-        this.broadcastOfficial(pluginId)
-      }
+      this.broadcastOfficial(pluginId)
     })
   }
 

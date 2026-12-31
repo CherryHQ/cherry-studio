@@ -31,7 +31,7 @@ Publishing advances the signed catalog. Updating changes the installed release. 
 
 | Owner | Writes and consumers |
 | --- | --- |
-| Publisher | Publishes an immutable package, compatible engine ranges, signed catalog record and any explicit execution approvals. The host verifies them. |
+| Publisher | Publishes an immutable package, compatible engine ranges, signed catalog record and any live update approvals. The host verifies them. |
 | Plugin author | Owns business logic, bundled pages, styles and registrations through [`setup(ctx)`](../../../../packages/plugin-sdk/src/server/index.ts). The host owns the available APIs and slot types. |
 | Plugin manager | Selects offers, binds consent to a window and base, serializes changes by plugin ID and owns the installation commit. Windows display its state. |
 | Activation and [registry](../../../../src/main/services/plugins/PluginRegistryService.ts) | Stop new calls, release the old generation, prepare registrations privately and publish committed ones. The [window host](2026-12-27-plugin-ui-surfaces.md) retires views and action bindings. |
@@ -96,7 +96,7 @@ The [first-release decision](../simplification/2026-12-29-plugin-contribution-de
 
 ### Offer an update to an installed plugin
 
-The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) adds scheduled discovery and notifications. It removes separate Worker consent and approval, and automates live approval. This decision retains ownership of offer selection, confirmation of other host permissions, activation and recovery.
+The [update delivery proposal](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md) covers the Worker rule below. Scheduled discovery, notifications and automatic live approval remain proposed. This decision retains ownership of offer selection, host permissions, activation and recovery.
 
 Preserve [first-install consent](2026-12-28-plugin-host-extensions.md). On a catalog check, compare eligible versions with the installed official version, including disabled plugins. Show the highest newer match, size and current version. Keep initial installation and update distinct in IPC. Main must reject a stale base, a duplicate pending update, a downgrade or a change of source. Do not download automatically.
 
@@ -110,21 +110,21 @@ The installed package records what the user accepted. Per-plugin opt-outs in `pl
 
 The [existing release process](../../../../docs/dev/references/plugin/publishing.md) publishes a separately signed `approvals.json` alongside the catalog. The catalog remains readable by clients that reject unknown fields. Bind the file to the current catalog sequence, and each decision to the plugin ID, version and archive digest. Verify it with the pinned key. A declaration in the package cannot approve itself.
 
-Review live replacement and [Worker execution](2026-12-27-plugin-slot-web-worker.md) independently. Missing, stale or invalid evidence denies only the corresponding option. Without live approval, use restart activation. Without Worker approval, render the validated static GenUI document.
+Review [Worker code](2026-12-27-plugin-slot-web-worker.md) with the official package. Enabling the verified package makes its declared Workers available. The host ignores a former `worker` field on signed approvals. Missing, stale or invalid live evidence defers replacement of a running version until restart.
 
-The [client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) keeps approvals in memory and rechecks them even on a catalog HTTP 304. [Activation](../../../../src/main/features/plugins/package/official/OfficialActivation.ts) revalidates active packages on refresh. A Worker grant change refreshes mounted slot documents without replacing the server or reassigning page selections.
+The [client](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts) keeps approvals in memory and rechecks them even on a catalog HTTP 304. [Activation](../../../../src/main/features/plugins/package/official/OfficialActivation.ts) revalidates active packages on refresh. Changes to live approval alone preserve mounted slot documents, Workers and page selections.
 
 Switch live only when both releases have approval, the host can track all resources and no work or edits would be lost. Otherwise show “Update pending” with the reason and offer retry or restart. After releasing the old instance, reuse the startup path. Prepare privately without exposing hooks, sending business events or making irreversible writes. Revalidate, commit and publish across windows. Show the version as active only after publication. Restore a destination only after a fresh read confirms the same target.
 
 ## Compatibility and migration
 
-This host accepts compatible plugins independently of the desktop release cycle. Existing signed bytes, installation rows, pending descriptors and immutable schema tags remain valid under the same eligibility rules. The new generated contract uses `schema-v1.1.0`. Git and GitHub keep their SDK ranges. GitHub requests `ui.worker` for its summary. A user updating from a server-only package must approve the added permission. Older clients retain their previous limits. A development build number alone cannot establish installer availability.
+This host accepts compatible plugins independently of the desktop release cycle. Existing signed bytes, installation rows, pending descriptors and immutable schema tags remain valid under the same eligibility rules. The new generated contract uses `schema-v1.1.0`. Git and GitHub keep their SDK ranges. The v1 `ui.worker` marker stays in the signed digest. Adding a Worker alone requires no additional grant. Older clients retain their previous limits. A development build number alone cannot establish installer availability.
 
 The [distribution decision](2026-12-18-official-plugin-distribution-and-server.md) still owns signing, offline recovery and revocation.
 
 ## Consequences
 
-A trusted plugin can hold resources outside the registry. Untracked providers require a restart, and every open plugin page counts as busy because the host cannot reliably identify unsaved edits. Users can close the page and retry. A delayed approval can temporarily remove interaction. A verified catalog revocation still takes effect when the approval request times out.
+A trusted plugin can hold resources outside the registry. Untracked providers require a restart, and every open plugin page counts as busy because the host cannot reliably identify unsaved edits. Users can close the page and retry. A delayed live decision can postpone replacement. A verified catalog revocation still takes effect when the approval request times out.
 
 ## Verification
 
@@ -133,6 +133,6 @@ A trusted plugin can hold resources outside the registry. Untracked providers re
 - AC3 — `PluginManagerService.test.ts`, `hostApi.test.ts` and `PluginHostIntegration.test.tsx` exercised the new RPC after restart and blocked undeclared hooks, denied host calls and obsolete handles.
 - AC4 — `PluginManagerService.test.ts` and `ExtensionsCenter.test.tsx` covered cancellation, competing senders, changed grants, uninstall, additional consent and deferred activation for disabled installations.
 - AC5 — `trial.sh --updates` switched two windows to 1.1.0 and 1.3.0. Each showed matching page and Worker versions with one registration. The previous PR 42 action failed after PR 17 replaced it.
-- AC6 — `trial.sh --updates` preserved an unsaved selection, waited for clone cancellation and kept 1.4.0 pending across disable and enable. After restart the static slot regained interaction when the matching approval arrived.
+- AC6 — `trial.sh --updates` preserved an unsaved selection, waited for clone cancellation and kept 1.4.0 pending across disable and enable. After restart the new Worker runs before live approval arrives.
 - AC7 — `PluginManagerService.test.ts` injected drain, trial, commit and publication failures and exercised expiry and revocation. `trial.sh --verify` recorded one approved creation across crash recovery and offline restart.
-- AC8 — The `b6f6a4bcfdbe` catalog verifier accepted renewed Git and GitHub catalogs. `release.test.ts` and `officialDownload.test.ts` checked separate flags, stale sequences, wrong archives and revocation despite a late approval timeout.
+- AC8 — The `b6f6a4bcfdbe` catalog verifier accepted renewed Git and GitHub catalogs. `release.test.ts` and `officialDownload.test.ts` cover legacy signatures, live eligibility, stale sequences, wrong archives and revocation despite a late approval timeout.

@@ -500,7 +500,7 @@ export type PluginEventSchemas = {
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
-  'plugin.surface.reset': { pluginId: string; generation: number; documentsOnly?: boolean }
+  'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
   'plugin.storage_cleared': PluginStorageClearedEvent
