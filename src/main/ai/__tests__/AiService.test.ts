@@ -430,11 +430,11 @@ describe('AiService', () => {
     const previousProxy = session.defaultSession.resolveProxy
     Object.assign(session.defaultSession, { resolveProxy: vi.fn().mockResolvedValue('DIRECT') })
     vi.mocked(customFetch).mockImplementationOnce((input, init) => fetch(input, init))
-    mockCreateAgent.mockImplementationOnce(({ providerSettings, modelId }) => ({
-      stream: (options: Parameters<typeof streamText>[0]) =>
+    mockCreateExecutor.mockImplementation((_providerId, providerSettings) => ({
+      streamText: (options: Parameters<typeof streamText>[0] & { model: string }) =>
         streamText({
           ...options,
-          model: createOpenAI(providerSettings).responses(modelId),
+          model: createOpenAI(providerSettings).responses(options.model),
           maxRetries: 0,
           onError: () => {}
         })
@@ -4190,8 +4190,8 @@ describe('AiService tool approval', () => {
       ]
     } as never)
 
-    const agentParams = mockCreateAgent.mock.calls.at(-1)?.[0]
-    expect(agentParams).toBeDefined()
+    const executorCall = mockCreateExecutor.mock.calls.at(-1)
+    expect(executorCall).toBeDefined()
     const dispatchedMessages = mockAgentGenerate.mock.calls.at(-1)?.[0]?.messages as Array<{
       content: Array<{ type: string; image?: string }>
     }>

@@ -5,6 +5,7 @@ import type { StringKeys } from '@cherrystudio/model-runtime/runtime'
 import { runPortableSingleStepText, type SingleStepExecutorStreamResult } from '@cherrystudio/model-runtime/runtime'
 import { logAiFailure } from '@main/ai/errorReporting'
 
+import { fitModelMessagesToHardBodyLimit } from '../../messages/outboundMediaBudget'
 import type { AppProviderSettingsMap } from '../../types'
 import { classifyAiSdkFailure } from './failureFacts'
 import { logger } from './loop/hookRunner'
@@ -25,6 +26,7 @@ export type SingleStepTextParams<T extends AppProviderKey = AppProviderKey> = Pi
   | 'hookParts'
   | 'mediaCapabilities'
   | 'toolResultMediaCapabilities'
+  | 'mediaBudget'
 >
 
 export async function runSingleStepText<T extends AppProviderKey>(
@@ -39,6 +41,12 @@ export async function runSingleStepText<T extends AppProviderKey>(
     input,
     {
       logger,
+      ...(params.mediaBudget?.hardBodyLimit !== undefined
+        ? {
+            transformMessages: (messages) =>
+              fitModelMessagesToHardBodyLimit(messages, params.mediaBudget!.hardBodyLimit!)
+          }
+        : {}),
       createExecutor: async () => {
         const executor = await createExecutor<AppProviderSettingsMap, T>(
           params.providerId,

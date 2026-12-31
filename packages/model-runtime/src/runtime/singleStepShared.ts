@@ -1,4 +1,11 @@
-import { type FinishReason, type LanguageModelUsage, stepCountIs, type TextStreamPart, type ToolSet } from 'ai'
+import {
+  type FinishReason,
+  type LanguageModelUsage,
+  type ModelMessage,
+  stepCountIs,
+  type TextStreamPart,
+  type ToolSet
+} from 'ai'
 
 import type { RuntimeLogger } from '../host'
 import type { WrapLanguageModel } from '../retry/createRetryableWrap'
@@ -35,6 +42,7 @@ export interface SingleStepFailureReport {
 
 export interface SingleStepRunnerHost {
   readonly createExecutor: () => Promise<SingleStepExecutor>
+  readonly transformMessages?: (messages: ModelMessage[]) => Promise<ModelMessage[]> | ModelMessage[]
   readonly logger?: RuntimeLogger
   readonly reportFailure?: (report: SingleStepFailureReport) => void
 }

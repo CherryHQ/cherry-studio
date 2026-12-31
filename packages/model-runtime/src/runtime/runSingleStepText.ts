@@ -33,15 +33,21 @@ export async function runPortableSingleStepText(
     const executor = await host.createExecutor()
     const singleStep = buildSingleStepBaseCallOptions(params, wrapForwardedHook('onStepFinish', hooks.onStepFinish))
 
+    const routedMessages =
+      'prompt' in input
+        ? undefined
+        : routeToolResultMedia(
+            input.messages,
+            params.mediaCapabilities ?? ALL_MEDIA,
+            params.toolResultMediaCapabilities ?? params.mediaCapabilities ?? ALL_MEDIA
+          )
+    const finalMessages =
+      routedMessages && host.transformMessages ? await host.transformMessages(routedMessages) : routedMessages
     const generateInput =
       'prompt' in input
         ? { prompt: input.prompt, ...(signal && { abortSignal: signal }) }
         : {
-            messages: routeToolResultMedia(
-              input.messages,
-              params.mediaCapabilities ?? ALL_MEDIA,
-              params.toolResultMediaCapabilities ?? params.mediaCapabilities ?? ALL_MEDIA
-            ),
+            messages: finalMessages!,
             ...(signal && { abortSignal: signal })
           }
 

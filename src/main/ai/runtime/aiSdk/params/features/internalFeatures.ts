@@ -36,6 +36,7 @@ import { qwenAnthropicWebToolsFeature } from './qwenAnthropicWebTools'
 import { qwenEnableThinkingFeature } from './qwenEnableThinking'
 import { qwenThinkingFeature } from './qwenThinking'
 import { reasoningExtractionFeature } from './reasoningExtraction'
+import { simulateStreamingFeature } from './simulateStreaming'
 import { steerYieldFeature } from './steerYield'
 import { stripReasoningReplayFeature } from './stripReasoningReplay'
 import { terminalToolFailureFeature } from './terminalToolFailure'
@@ -51,6 +52,7 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   grokReasoningReplayFeature,
   conversationStateReplayFeature,
   reasoningExtractionFeature,
+  simulateStreamingFeature,
   // Must precede anthropic-cache: middleware array order = transformParams
   // order, and truncation has to rewrite tool results BEFORE cache markers
   // are placed on trailing messages (part-level providerOptions survive

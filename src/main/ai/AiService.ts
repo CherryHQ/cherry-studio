@@ -1743,7 +1743,8 @@ export class AiService extends BaseService {
       options: wrapModel ? { ...options, maxRetries: sdkMaxRetries } : options,
       hookParts: [this.analyticsHookPart(model, request.tokenUsageSource ?? 'chat'), ...hookParts],
       mediaCapabilities,
-      toolResultMediaCapabilities
+      toolResultMediaCapabilities,
+      ...(textMediaBudget ? { mediaBudget: textMediaBudget } : {})
     }
 
     // prompt and messages are mutually exclusive in AI SDK; preserve that.
@@ -1751,8 +1752,7 @@ export class AiService extends BaseService {
       hasExecutableTools
         ? new Agent({
             ...stepParams,
-            contextOwner: request.contextOwner,
-            ...(textMediaBudget ? { mediaBudget: textMediaBudget } : {})
+            contextOwner: request.contextOwner
           }).generate(generationInput, signal, effectiveMode, onTextDelta)
         : runSingleStepText(stepParams, generationInput, signal, effectiveMode, onTextDelta)
     )
