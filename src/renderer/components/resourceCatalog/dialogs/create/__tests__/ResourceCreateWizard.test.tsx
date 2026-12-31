@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AutoConfigProgressView } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
+import { getPermissionModeCards } from '@renderer/utils/agent'
 import type { AgentType } from '@shared/data/types/agent'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
@@ -315,6 +316,13 @@ function StepHarness({
           onClick={() => {
             form.setValue('agentType', runtime)
             form.setValue('modelId', null)
+            // The production permission select is a controlled Radix Select whose options follow the engine: a mode the
+            // new engine does not offer is rewritten to one it does. Mirror that here, so a test can tell whether the
+            // wizard puts the previous engine's own choice back.
+            const cards = getPermissionModeCards(runtime)
+            const current = form.getValues('permissionMode')
+            if (current && !cards.some((card) => card.mode === current))
+              form.setValue('permissionMode', cards[0].mode, { shouldDirty: true })
           }}>
           switch to {runtime}
         </button>
@@ -888,6 +896,23 @@ describe('ResourceCreateWizard', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({ agentType: runtime, permissionMode: 'bypassPermissions' })
     )
+  })
+
+  it('restores a mode the engine offered before a switch away and back', async () => {
+    const user = userEvent.setup()
+    render(
+      <ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
+    )
+
+    // `plan` is offered by claude-code and not by pi-durable, so switching engines rewrites the value the way the
+    // production selector does. Coming back must restore it instead of keeping the rewritten mode.
+    await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
+    await user.click(screen.getByRole('button', { name: 'use plan mode' }))
+    await user.click(screen.getByRole('button', { name: 'switch to pi-durable' }))
+    expect(screen.getByTestId('permission-mode')).not.toHaveTextContent('plan')
+
+    await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
+    expect(screen.getByTestId('permission-mode')).toHaveTextContent('plan')
   })
 
   it('restores Pi Durable and its permission default after canceling and reopening', async () => {
