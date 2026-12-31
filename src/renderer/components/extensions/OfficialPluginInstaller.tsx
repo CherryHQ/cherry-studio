@@ -15,8 +15,8 @@ export const updateTimingLabel = {
   expired: 'extensions.install.official.update.expired'
 } as const
 
-interface Props {
-  onlyPlugin?: string
+type Props = ({ onlyPlugin: string; release?: never } | { release: OfficialPluginRelease; onlyPlugin?: never }) & {
+  displayName: string
   installing: boolean
   setInstalling: (value: boolean) => void
   onCancel: () => void
@@ -27,12 +27,20 @@ function cancelPreview(previewId: string) {
   void ipcApi.request('plugin.official.cancel', { previewId }).catch(() => {})
 }
 
-export function OfficialPluginInstaller({ installing, setInstalling, onCancel, onInstalled, onlyPlugin }: Props) {
+export function OfficialPluginInstaller({
+  displayName,
+  installing,
+  setInstalling,
+  onCancel,
+  onInstalled,
+  onlyPlugin,
+  release
+}: Props) {
   const { t } = useTranslation()
   const checkboxId = useId()
   const [accepted, setAccepted] = useState(false)
   const [releases, setReleases] = useState<OfficialPluginRelease[]>()
-  const [target, setTarget] = useState<OfficialPluginRelease>()
+  const [target, setTarget] = useState(release)
   const [preview, setPreview] = useState<OfficialPluginPreview>()
   const [failure, setFailure] = useState<string>()
   const [attempt, setAttempt] = useState(0)
@@ -41,10 +49,9 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
   useEffect(() => {
     let active = true
     if (!target) {
-      void ipcApi.request('plugin.official.list').then(
+      void ipcApi.request('plugin.official.list', undefined).then(
         (items) => {
-          if (active)
-            setReleases(onlyPlugin ? items.filter((item) => item.pluginId === onlyPlugin && item.base) : items)
+          if (active) setReleases(items.filter((item) => item.pluginId === onlyPlugin && item.base))
         },
         () => {
           if (active) setFailure('extensions.install.official.unavailable')
@@ -77,11 +84,12 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
     setAccepted(false)
     setFailure(undefined)
     setPreview(undefined)
-    setTarget(undefined)
+    setTarget(release)
     setReleases(undefined)
     setAttempt((n) => n + 1)
   }
 
+  const name = preview?.displayName || displayName
   const update = preview?.update
   const needsConsent = !!update?.added.length && !accepted
   async function install() {
@@ -99,12 +107,12 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
         if (result.runtimeState === 'faulted') toast.error({ title: t('extensions.install.official.update.fault') })
         else if (result.version === preview.version && result.runtimeState === 'active')
           toast.success({
-            title: t('extensions.install.official.update.success', { name: preview.pluginId, version: preview.version })
+            title: t('extensions.install.official.update.success', { name, version: preview.version })
           })
         else toast.warning({ title: t('extensions.install.official.update.pending', { version: preview.version }) })
       } else {
         await ipcApi.request('plugin.official.confirm', { previewId, capabilityDigest })
-        toast.success({ title: t('settings.plugins.installSuccess', { name: preview.pluginId }) })
+        toast.success({ title: t('settings.plugins.installSuccess', { name }) })
       }
       onInstalled()
     } catch {
@@ -123,8 +131,8 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
       ) : preview ? (
         <>
           <div>
-            <p className="font-medium wrap-anywhere">{preview.pluginId}</p>
-            <p className="text-xs text-muted-foreground wrap-anywhere">
+            <p className="font-medium wrap-anywhere">{name}</p>
+            <p className="text-xs wrap-anywhere text-muted-foreground">
               {update && update.base.version + ' → '}
               {preview.version}
             </p>
@@ -185,14 +193,14 @@ export function OfficialPluginInstaller({ installing, setInstalling, onCancel, o
         <p role="status">{target ? t('settings.plugins.loadingPreview') : t('common.loading')}</p>
       ) : releases.length === 0 ? (
         <p role="status" className="text-muted-foreground">
-          {onlyPlugin ? t('extensions.install.official.update.none') : t('extensions.install.official.empty')}
+          {t('extensions.install.official.update.none')}
         </p>
       ) : (
         <ul className="divide-y divide-border-subtle">
           {releases.map((release) => (
             <li key={release.pluginId} className="flex items-center justify-between gap-3 py-2">
               <div className="min-w-0 wrap-anywhere">
-                <p className="font-medium">{release.pluginId}</p>
+                <p className="font-medium">{displayName}</p>
                 <p className="text-xs text-muted-foreground">
                   {release.base && release.base.version + ' → '}
                   {release.version} · {formatFileSize(release.tarballLength)}

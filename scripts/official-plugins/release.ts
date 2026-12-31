@@ -5,14 +5,15 @@ import { isDeepStrictEqual } from 'node:util'
 import { FlattenedSign } from 'jose'
 import semver from 'semver'
 
-import { maxTarballBytes, npmPackage } from '../../src/main/features/plugins/package/official/archive'
+import { maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
+
 import {
   approvals,
   type Catalog,
   type ExecutionApprovals,
   type Release
 } from '../../src/main/features/plugins/package/official/contracts'
-import { readOfficialJson } from '../../src/main/features/plugins/package/official/manifest'
 import {
   approvalsHeader,
   eligibleApprovals,
@@ -26,7 +27,7 @@ import {
   verifyCatalog
 } from '../../src/main/features/plugins/package/official/trust'
 import { inspectReleaseArchive, npmMetadata, readRegularFile } from './package'
-import { releaseTarget } from './target'
+import { releaseTarget, versionedPlugins } from './target'
 
 function required(name: string) {
   const value = process.env[name]
@@ -50,8 +51,9 @@ function packageRelease(path: string, sourceSha: string): Release {
   const bytes = readRegularFile(path, maxTarballBytes)
   const archive = inspectReleaseArchive(bytes)
   const { manifest, integrity } = archive
-  if (process.env.PLUGIN_ID !== undefined) releaseTarget(required('PLUGIN_ID')).check(archive.inventory)
-  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha)))
+  const target = process.env.PLUGIN_ID !== undefined ? releaseTarget(required('PLUGIN_ID')) : undefined
+  target?.check(archive.inventory)
+  if (!isDeepStrictEqual(archive.metadata, npmMetadata(manifest, sourceSha, target?.directory)))
     throw new Error('Unexpected npm package identity')
   return {
     pluginId: manifest.pluginId,
@@ -88,18 +90,23 @@ async function updateCatalog(action: string, previous: string, out: string, args
   }
 
   const [first, second] = args
-  if (action === 'append' && args.length === 2) {
-    const release = packageRelease(first, second)
-    if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
-      if (
-        current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
-        semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
-      )
-        throw new Error('Release unavailable')
-      return replay(checkpoint)
+  if (action === 'append' && args.length >= 2 && args.length % 2 === 0) {
+    let added = false
+    for (let i = 0; i < args.length; i += 2) {
+      const release = packageRelease(args[i], args[i + 1])
+      if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
+        if (
+          current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
+          semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
+        )
+          throw new Error('Release unavailable')
+        continue
+      }
+      current.releases.push(release)
+      current.minimumSafeVersions[release.pluginId] ??= release.version
+      added = true
     }
-    current.releases.push(release)
-    current.minimumSafeVersions[release.pluginId] ??= release.version
+    if (!added && checkpoint) return replay(checkpoint)
   } else if (action === 'revoke' && args.length === 2) {
     const target = current.releases.find((r) => r.pluginId === first && r.integrity === second)
     if (!target) throw new Error('Unknown revocation target')
@@ -114,7 +121,8 @@ async function updateCatalog(action: string, previous: string, out: string, args
     throw new Error('Expected append <archive> <source-sha>, revoke <id> <digest>, floor <id> <version> or renew')
   }
   current.sequence++
-  current.expiresAt = Math.floor(Date.now() / 1000) + 30 * 86400
+  // Keep a valid far-future expiresAt for older clients without creating a 30-day renewal cliff.
+  current.expiresAt = Math.floor(Date.now() / 1000) + 10 * 365 * 86400
   const envelope = await sign(Buffer.from(JSON.stringify(current)))
   if (action === 'append' || action === 'floor') {
     // Leave room to revoke every remaining digest, even across sequence digit boundaries.
@@ -156,6 +164,7 @@ async function signApprovals(path: string, out: string, previous: string[]) {
 }
 
 async function run([command, ...args]: string[]) {
+  if (command === 'targets' && args.length === 0) return versionedPlugins()
   if (command === 'verify-pin' && args.length === 0) {
     if (!publicKey().equals(pinnedCatalogKey())) throw new Error('Unexpected catalog public key')
     return { verified: true }
@@ -173,7 +182,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected targets, verify-pin, approvals <catalog> <output> [previous-catalog previous-approvals], sequence <catalog>, check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 

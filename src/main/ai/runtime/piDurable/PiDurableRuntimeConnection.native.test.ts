@@ -115,6 +115,8 @@ import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { ConversationImportService } from '@main/services/conversationImport/ConversationImportService'
+import { initializeBuiltinPlugins } from '@main/services/plugins/builtinAgentPlugins'
+import { patchBuiltinComponentAccess } from '@main/services/plugins/builtinPluginAccess'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 import * as commandResolver from '@main/utils/commandResolver'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
@@ -126,6 +128,7 @@ import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollow
 import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
@@ -473,7 +476,9 @@ describe('desktop Pi Durable connection', () => {
         if (sessionId !== input.sessionId) throw new Error('Wrong Doctor session')
         return { scope: 'global', reportRunId: 'doctor-report' }
       },
-      reportForSession: () => ({ checks: ['diagnostic-marker'] })
+      reportForSession: () => ({ checks: ['diagnostic-marker'] }),
+      // A report-only analysis has no failed message, so Doctor mounts no conversation tools.
+      incidentForSession: () => undefined
     })
     onTestFinished(() => MockApplicationUtils.resetServices())
     setScript([
@@ -1087,6 +1092,84 @@ describe('desktop Pi Durable connection', () => {
     } finally {
       await desktop.close()
     }
+  })
+
+  describe('Cherry Assistant in a channel', () => {
+    const APP_TOOLS = ['navigate', 'diagnose', 'product_info', 'apply_setting', 'prepare_diagnostic_report']
+
+    /** Mounts the real built-in servers for a channel turn, where nobody can answer an approval. */
+    async function channelDesktop(permissionMode: AgentPermissionMode) {
+      sharedHosts()
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation(buildAgentMcpServers)
+      mocks.interaction.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      // The channel's mode wins over the looser one the Assistant has on the desktop.
+      snapshot.agent.configuration = { permission_mode: 'auto', builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+      snapshot.linkedChannel = { id: 'channel-1', type: 'telegram' } as PiConnectionSnapshot['linkedChannel']
+      input.headless = true
+      input.permissionModeOverride = permissionMode
+      const desktop = await prepareDurableDesktop(input)
+      onTestFinished(() => desktop.close())
+      const thread = runtimeId<'thread'>('root')
+      const runs = async (tool: string, args: Record<string, string> = {}) => {
+        const { kind } = await fixtureGate(desktop.approval, thread).authorize(
+          { tool, args, thread, key: callKeyOf(tool), nested: false, signal: new AbortController().signal },
+          async () => false,
+          (ask) => ask()
+        )
+        return kind === 'granted'
+      }
+      return { tools: desktop.mcp.extension.tools!.map(({ name }) => name), runs }
+    }
+
+    it('mounts the five app tools without a host file tool or one that creates or updates Agents', async () => {
+      const { tools } = await channelDesktop('default')
+
+      expect(tools.filter((name) => name.startsWith('mcp__app__')).sort()).toEqual(
+        APP_TOOLS.map((name) => `mcp__app__${name}`).sort()
+      )
+      expect(tools.filter((name) => /__(read_file|save_attachment|move_to_trash)$/.test(name))).toEqual([])
+      expect(
+        tools.filter((name) =>
+          /__(create_agent|create_assistant|update_agent|.*(agent|assistant)_create|config_update)$/.test(name)
+        )
+      ).toEqual([])
+    })
+
+    it.each([
+      ['default', false, ['navigate', 'product_info']],
+      ['auto', false, ['navigate', 'product_info']],
+      ['default', true, ['navigate', 'diagnose', 'product_info', 'apply_setting']],
+      ['bypassPermissions', false, ['navigate', 'diagnose', 'product_info', 'apply_setting']]
+    ] as const)('in %s with Auto Approve stored earlier: %s, runs only %j', async (mode, autoApprove, expected) => {
+      const plugin = 'builtin.app'
+      onTestFinished(() => initializeBuiltinPlugins([]))
+      initializeBuiltinPlugins([plugin])
+      if (autoApprove) {
+        for (const name of ['diagnose', 'apply_setting', 'prepare_diagnostic_report'])
+          patchBuiltinComponentAccess(plugin, { kind: 'tool', field: 'autoApprove', server: 'app', name, value: true })
+        // The next start of the app reads the choices back from the database.
+        initializeBuiltinPlugins([plugin])
+      }
+      const { runs } = await channelDesktop(mode)
+
+      const ran: string[] = []
+      for (const tool of APP_TOOLS) if (await runs(`mcp__app__${tool}`)) ran.push(tool)
+
+      expect(ran).toEqual(expected)
+    })
+
+    it('denies every shell command in Ask Before Acting, read-only ones included', async () => {
+      const { runs } = await channelDesktop('default')
+      for (const command of ['ls', 'pwd', 'git status', 'whoami', 'touch marker']) {
+        await expect(runs('bash', { command })).resolves.toBe(false)
+      }
+    })
+
+    it('still runs an allowed command where the channel uses Approve for Me', async () => {
+      const { runs } = await channelDesktop('auto')
+      await expect(runs('bash', { command: 'ls' })).resolves.toBe(true)
+    })
   })
 
   it.each([
@@ -2492,7 +2575,8 @@ describe('desktop Pi Durable connection', () => {
       .toBuffer()
     const content = bytes.toString('base64')
     const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
-    MockApplicationUtils.setService('FileManager', { read })
+    const currentPath = join(directory, 'relocated.png')
+    MockApplicationUtils.setService('FileManager', { read, getPhysicalPath: () => currentPath })
     onTestFinished(() => MockApplicationUtils.resetServices())
     dbh.db
       .insert(fileEntryTable)
@@ -2544,6 +2628,8 @@ describe('desktop Pi Durable connection', () => {
       expect(read).toHaveBeenCalledTimes(1)
     } else {
       expect(request?.content).toContain('sample.png')
+      expect(request?.content).toContain(currentPath)
+      expect(request?.content).not.toContain(join(directory, 'sample.png'))
       expect(read).not.toHaveBeenCalled()
     }
     expect(text(events)).toContain('Hello world')
@@ -7553,6 +7639,71 @@ Instructions.
         MockApplicationUtils.resetServices()
       }
     })
+
+    it('restores a paused queue when the conversation opens after a cold service restart', async () => {
+      const held = gate()
+      script = respondingModel((call) => {
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        return last.includes('Retained followup')
+          ? assistantReply('Resumed retained input')
+          : held.wait(assistantReply('Stopped answer'))
+      })
+      let harness = setupServiceTurnHarness()
+      const topicId = `agent-session:${input.sessionId}`
+      const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)
+      try {
+        await harness.service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        const sending = harness.sendTurn('Initial question')
+        await held.reached
+        const queued = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: 'Retained followup' }] } }
+        })
+        harness.service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await expect
+          .poll(() => application.get('CacheService').getShared(key)?.items)
+          .toMatchObject([{ id: queued.id }])
+        await harness.service.stopSession(input.sessionId, 'user-requested')
+        await sending
+        await harness.service._doDestroy()
+        application.get('CacheService').deleteShared(key)
+
+        harness = setupServiceTurnHarness()
+        MockApplicationUtils.setService('AgentSessionRuntimeService', harness.service)
+        await harness.service._doInit()
+        await harness.service._doAllReady()
+        expect(application.get('CacheService').getShared(key)).toBeUndefined()
+        await harness.service.refreshSessionCommands(input.sessionId)
+        await expect
+          .poll(() => application.get('CacheService').getShared(key))
+          .toMatchObject({
+            paused: true,
+            items: [{ id: queued.id, parts: [{ type: 'text', text: 'Retained followup' }] }]
+          })
+        expect(script.calls).toHaveLength(1)
+        await expect(harness.service.changeFollowups(topicId, { type: 'resume' })).resolves.toBe(true)
+        await expect.poll(() => messages.replyTo(input.sessionId, queued.id)).toBeTruthy()
+        await expect
+          .poll(() => {
+            const reply = messages.replyTo(input.sessionId, queued.id)
+            return reply && messages.getSessionMessage(input.sessionId, reply.id)
+          })
+          .toMatchObject({
+            status: 'success',
+            data: {
+              parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Resumed retained input' })])
+            }
+          })
+        expect(script.calls).toHaveLength(2)
+      } finally {
+        held.open()
+        if (harness.service.isReady) await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }, 20_000)
 
     it('withdraws paused durable follow-ups on /clear and starts the next turn clean', async () => {
       const held = gate()

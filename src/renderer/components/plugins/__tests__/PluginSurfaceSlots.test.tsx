@@ -2,21 +2,26 @@ import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentWorkspaceSourceSlot,
-  agentSessionSidebarBadgeSlot,
-  agentSessionHeaderSlot,
-  agentSessionDetailsSlot,
-  agentRightPanelSlot
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import type * as ipc from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   translatePluginNamespaceKey,
   UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
+import {
+  agentWorkspaceSourceSlot,
+  agentSessionSidebarBadgeSlot,
+  agentSessionHeaderSlot,
+  agentSessionDetailsSlot,
+  agentRightPanelSlot
+} from '@renderer/utils/agentPluginSlots'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
+
+import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
+
+vi.unmock('@cherrystudio/ui')
 
 const { request, on } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn() }))
 vi.mock('@renderer/ipc', async (importOriginal) => ({
@@ -102,7 +107,7 @@ it('publishes the entire group atomically and retracts retired contributions', a
   expect(host.getExtensions(agentRightPanelSlot)).toHaveLength(0)
   expect(host.getExtensions(appLaunchpadPageSlot)).toHaveLength(0)
   expect(host.getSettingsPage(active.id)).toBeUndefined()
-  expect(off).toHaveBeenCalledTimes(2)
+  expect(off).toHaveBeenCalledTimes(on.mock.calls.length)
 })
 
 it('publishes a clone-only version control source without granting a renderer API', async () => {
@@ -133,10 +138,10 @@ it('opens only from a valid selection, closes on unmount, and reopens after a cr
     if (name === 'plugin.surface.read')
       return {
         revision: 1,
-        refs: ['review'],
+        bindings: [{ kind: 'page', ref: 'review', slot: 'summary' }],
         summary: { elements: [{ id: 'a', type: 'Button', props: { label: 'Inspect', actionRef: 'review' } }] }
       }
-    if (name === 'plugin.surface.select') return selection.promise
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: await selection.promise }
     if (name === 'plugin.page.open')
       return { id: String(++page), src: 'https://plugin.invalid/', partition: 'plugin-page:' + page }
     if (name === 'plugin.page.close') close(body.id)
@@ -162,12 +167,17 @@ it('opens only from a valid selection, closes on unmount, and reopens after a cr
     'plugin.page.open',
     expect.objectContaining({ route: expect.objectContaining({ kind: 'selection', token: 'token' }) })
   )
+  const guest = view.container.querySelector('webview')
+  await act(async () => host.notifyStorageCleared(active.id, 'cache', 2))
+  expect(view.container.querySelector('webview')).toBe(guest)
+  expect(close).not.toHaveBeenCalled()
+  expect(request.mock.calls.filter(([method]) => method === 'plugin.surface.read')).toHaveLength(2)
   act(() => events.get('plugin.page.closed')!({ id: '1' }))
   expect(view.container.querySelector('webview')).toBeNull()
   expect(page).toBe(1)
   fireEvent.click(within(view.getByRole('alert')).getByRole('button'))
   await waitFor(() => expect(view.container.querySelector('webview')?.getAttribute('partition')).toBe('plugin-page:2'))
-  expect(request.mock.calls.filter(([name]) => name === 'plugin.surface.select')).toHaveLength(1)
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.surface.invoke')).toHaveLength(1)
   view.unmount()
   expect(close).toHaveBeenCalledWith('2')
   section.unmount()
@@ -206,11 +216,11 @@ async function mountOverview() {
     if (name === 'plugin.surface.read')
       return {
         revision: 1,
-        refs: ['inspect'],
+        bindings: [{ kind: 'page', ref: 'inspect', slot: 'summary' }],
         badge: { label: '1 open', tone: 'neutral' },
         summary: { elements: [{ id: 'show', type: 'Button', props: { label: 'Inspect', actionRef: 'inspect' } }] }
       }
-    if (name === 'plugin.surface.select') return selected.promise
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: await selected.promise }
     if (name === 'plugin.page.open')
       return { id: 'page', src: 'https://example.plugin.invalid/', partition: 'plugin-page:0' }
     return undefined
@@ -257,10 +267,10 @@ it('opens a bound page from a header without a summary and never falls back to a
     if (name === 'plugin.surface.read')
       return {
         revision: 1,
-        refs: ['task'],
+        bindings: [{ kind: 'page', ref: 'task', slot: 'header' }],
         header: { elements: [{ id: 'open', type: 'Button', props: { label: 'Open task', actionRef: 'task' } }] }
       }
-    if (name === 'plugin.surface.select') return 'selection'
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: 'selection' }
     if (name === 'plugin.page.open') return { id: 'page', src: 'https://plugin.invalid/', partition: 'plugin-page:1' }
     return undefined
   })
@@ -295,12 +305,12 @@ it('renders plugin-composed header and summary actions from the same reading, in
     if (name === 'plugin.surface.read')
       return {
         revision: 7,
-        refs: ['build'],
+        bindings: [{ kind: 'page', ref: 'build', slot: 'header' }],
         header: { elements: [{ id: 'open', type: 'Button', props: { label: 'Open build', actionRef: 'build' } }] },
         summary: { elements: [{ id: 'status', type: 'Text', props: { text: 'Running' } }] },
         summaryCount: 3
       }
-    if (name === 'plugin.surface.select') return 'selected'
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: 'selected' }
     return undefined
   })
   await host.sync(active, false, loadSurfaces)
@@ -326,7 +336,150 @@ it('renders plugin-composed header and summary actions from the same reading, in
   expect(request.mock.calls.filter(([name]) => name === 'plugin.surface.read')).toHaveLength(1)
   fireEvent.click(view.getByRole('button', { name: 'Open build' }))
   await waitFor(() => expect(openRightPanel).toHaveBeenCalledOnce())
-  expect(request).toHaveBeenCalledWith('plugin.surface.select', expect.objectContaining({ revision: 7, ref: 'build' }))
+  expect(request).toHaveBeenCalledWith('plugin.surface.invoke', expect.objectContaining({ revision: 7, ref: 'build' }))
+  host.releaseInstallations()
+})
+
+it('opens the badge page in its own session and ignores a late selection after leaving the row', async () => {
+  const host = new UiPluginRegistry()
+  const user = userEvent.setup()
+  const pending = Promise.withResolvers<string>()
+  const label = '#42 · 2 checks failed'
+  on.mockReturnValue(() => {})
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 7,
+        badge: { label, tone: 'error', actionRef: 'review' },
+        bindings: [{ kind: 'page', slot: 'badge', ref: 'review' }]
+      }
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: await pending.promise }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const openRightPanel = vi.fn()
+  const selectSession = vi.fn()
+  const sidebar = (sessionId: string) => (
+    <AgentSessionPluginProvider scope={{ ...scope, sessionId }} actions={{ openRightPanel }}>
+      <Badge scope={scope} onSelectSession={selectSession} />
+    </AgentSessionPluginProvider>
+  )
+  const view = render(sidebar(scope.sessionId))
+  const button = await view.findByRole('button', { name: label })
+  expect(button).toHaveAttribute('title', label)
+  await user.click(button)
+  expect(selectSession).toHaveBeenCalledOnce()
+  expect(request).toHaveBeenCalledWith(
+    'plugin.surface.invoke',
+    expect.objectContaining({ slot: 'badge', revision: 7, ref: 'review' })
+  )
+  view.rerender(sidebar('other'))
+  await act(async () => pending.resolve('token'))
+  expect(openRightPanel).not.toHaveBeenCalled()
+  view.rerender(sidebar(scope.sessionId))
+  button.focus()
+  await user.keyboard('{Enter}')
+  expect(selectSession).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(openRightPanel).toHaveBeenCalledExactlyOnceWith(panel.id))
+  host.releaseInstallations()
+})
+
+it('reuses the open guest on same-target re-activation, refreshes inactive tab metadata from server reads, and clears it on full reset', async () => {
+  const host = new UiPluginRegistry()
+  const user = userEvent.setup()
+  const listeners = new Map<string, (event: unknown) => void>()
+  on.mockImplementation((channel, listener) => {
+    listeners.set(channel, listener)
+    return () => listeners.delete(channel)
+  })
+  let pageSeq = 0
+  let readRevision = 7
+  let selectedTab: { token: string; tab: { label: string } | null } | undefined
+  request.mockImplementation(async (name, input) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: readRevision,
+        badge: { label: '#42 · Open', tone: 'neutral', actionRef: 'review' },
+        summary: { elements: [{ type: 'Button', id: 'other', props: { label: 'Open #43', actionRef: 'other' } }] },
+        bindings: [
+          { kind: 'page', slot: 'badge', ref: 'review' },
+          { kind: 'page', slot: 'summary', ref: 'other' }
+        ],
+        ...(selectedTab && { selectedTab })
+      }
+    if (name === 'plugin.surface.invoke')
+      return input.ref === 'review'
+        ? { kind: 'page', token: 'tok-42', tab: { label: '#42 · Open' } }
+        : { kind: 'page', token: 'tok-43', tab: { label: '#43 · Draft' } }
+    if (name === 'plugin.page.open')
+      return { id: String(++pageSeq), src: 'https://plugin.invalid/', partition: 'plugin-page:0' }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const Summary = host.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+  const panelEntry = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const Panel = panelEntry.component!
+  const resolved = panelEntry.resolve(scope)
+  expect(resolved?.tab).toBeDefined()
+  const onTabChange = vi.fn()
+  const offTab = resolved!.tab!.subscribe(onTabChange)
+  const openRightPanel = vi.fn()
+  const renderScene = (panelActive: boolean) => (
+    <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+      <Badge scope={scope} />
+      <Summary scope={scope} />
+      <Panel active={panelActive} panelId={panelEntry.id} scope={scope} />
+    </AgentSessionPluginProvider>
+  )
+  const view = render(renderScene(true))
+  const badgeBtn = await view.findByRole('button', { name: '#42 · Open' })
+  await user.click(badgeBtn)
+  await waitFor(() => expect(view.container.querySelector('webview')).not.toBeNull())
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(1)
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+
+  // Re-activating the same target focuses the panel without closing or reopening the guest.
+  await user.click(badgeBtn)
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(1)
+  expect(request.mock.calls.filter(([name]) => name === 'plugin.page.close')).toHaveLength(0)
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+
+  // While the panel is inactive, server-projected selectedTab refreshes update the tab live.
+  view.rerender(renderScene(false))
+  readRevision = 8
+  selectedTab = { token: 'tok-42', tab: { label: '#42 · Queued' } }
+  await act(async () => {
+    listeners.get('plugin.surface.invalidate')?.({
+      pluginId: publication.pluginId,
+      generation: publication.generation
+    })
+  })
+  await waitFor(() => expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Queued' }))
+
+  // A full reset clears inactive tab metadata immediately.
+  selectedTab = undefined
+  readRevision = 9
+  act(() =>
+    listeners.get('plugin.surface.reset')?.({ pluginId: publication.pluginId, generation: publication.generation })
+  )
+  expect(resolved!.tab!.getSnapshot()).toBeNull()
+  expect(onTabChange).toHaveBeenCalled()
+
+  // Navigating to a different target opens a new guest and updates tab metadata.
+  view.rerender(renderScene(true))
+  await user.click(await view.findByRole('button', { name: '#42 · Open' }))
+  await waitFor(() => expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(2))
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#42 · Open' })
+  await user.click(await view.findByRole('button', { name: 'Open #43' }))
+  await waitFor(() => expect(request.mock.calls.filter(([name]) => name === 'plugin.page.open')).toHaveLength(3))
+  expect(resolved!.tab!.getSnapshot()).toEqual({ label: '#43 · Draft' })
+
+  offTab()
   host.releaseInstallations()
 })
 
@@ -623,5 +776,129 @@ it('rechecks account setup before listing choices and clears the selected icon o
   await view.findByText('Sign in first')
   expect(change.mock.lastCall?.[0]).toMatchObject({ canSubmit: false })
   expect(change.mock.lastCall?.[0].suggestedIcon).toBeUndefined()
+  host.releaseInstallations()
+})
+
+it('opens a native file from a summary with no page and discards a late diff from another session', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => () => {})
+  const pending = Promise.withResolvers<void>()
+  const diff = { type: 'openDiffReview', sourceId: 'source', scopeId: 'workspace', filePath: 'src/view.ts' }
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest')
+      return {
+        ...publication,
+        declaration: {
+          summary: { id: 'list', labelKey: 'Changes' },
+          versionControl: { version: 1, diff: { id: 'source' } }
+        }
+      }
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 1,
+        bindings: [{ kind: 'host', slot: 'summary', ref: 'item' }],
+        summary: { elements: [{ type: 'Button', id: 'file', props: { label: 'Inspect', actionRef: 'item' } }] }
+      }
+    if (name === 'plugin.surface.invoke') {
+      await pending.promise
+      return { kind: 'host', request: diff }
+    }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Summary = host.getExtensions(agentSessionDetailsSlot)[0].contribution.component
+  const actions = { openDiffReview: vi.fn(), openRightPanel: vi.fn() }
+  const renderSummary = (sessionId: string) => {
+    const current = { ...scope, sessionId }
+    return (
+      <CherryPluginUiHostProvider registry={host}>
+        <AgentSessionPluginProvider scope={current} actions={actions}>
+          <PluginScopeProvider pluginId={active.id}>
+            <Summary scope={current} />
+          </PluginScopeProvider>
+        </AgentSessionPluginProvider>
+      </CherryPluginUiHostProvider>
+    )
+  }
+  const view = render(renderSummary('first'))
+  fireEvent.click(await view.findByRole('button', { name: 'Inspect' }))
+  expect(request).toHaveBeenCalledWith(
+    'plugin.surface.invoke',
+    expect.objectContaining({ slot: 'summary', ref: 'item' })
+  )
+  view.rerender(renderSummary('second'))
+  await act(async () => pending.resolve())
+  expect(actions.openDiffReview).not.toHaveBeenCalled()
+  fireEvent.click(await view.findByRole('button', { name: 'Inspect' }))
+  await waitFor(() =>
+    expect(actions.openDiffReview).toHaveBeenCalledExactlyOnceWith({
+      kind: 'scope',
+      scopeId: 'workspace',
+      filePath: 'src/view.ts'
+    })
+  )
+  expect(actions.openRightPanel).not.toHaveBeenCalled()
+  expect(request.mock.calls.some(([method]) => method === 'plugin.page.open')).toBe(false)
+  host.releaseInstallations()
+})
+
+it('marks version-control summary as replacing host changes, falls back when empty, and preserves explicit plugin scope on click', async () => {
+  const host = new UiPluginRegistry()
+  on.mockReturnValue(() => () => {})
+  let summaryPayload: unknown = { revision: 1, bindings: [] }
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest')
+      return {
+        ...publication,
+        declaration: {
+          summary: { id: 'git-changes', labelKey: 'Changes' },
+          versionControl: { version: 1, diff: { id: 'vcs.changes' } }
+        }
+      }
+    if (name === 'plugin.surface.read') return summaryPayload
+    if (name === 'plugin.surface.invoke')
+      return { kind: 'host', request: { type: 'openDiffReview', sourceId: 'vcs.changes', scopeId: 'vcs:target:main' } }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const extension = host.getExtensions(agentSessionDetailsSlot)[0]
+  expect(extension.contribution.replacesSection).toBe('changes')
+  const Summary = extension.contribution.component
+  const actions = { openDiffReview: vi.fn(), openRightPanel: vi.fn() }
+  const renderSummary = (sessionId: string) => {
+    const current = { ...scope, sessionId }
+    return (
+      <CherryPluginUiHostProvider registry={host}>
+        <AgentSessionPluginProvider scope={current} actions={actions}>
+          <PluginScopeProvider pluginId={active.id}>
+            <Summary scope={current} fallback={<div data-testid="host-fallback">Host session edits</div>} />
+          </PluginScopeProvider>
+        </AgentSessionPluginProvider>
+      </CherryPluginUiHostProvider>
+    )
+  }
+
+  // Empty plugin summary falls back to host session edits.
+  const view = render(renderSummary('empty-git'))
+  expect(await view.findByTestId('host-fallback')).toBeVisible()
+
+  // Once the plugin publishes a summary, it replaces the host fallback and clicks preserve its explicit comparison scope.
+  summaryPayload = {
+    revision: 2,
+    bindings: [{ kind: 'host', slot: 'summary', ref: 'review' }],
+    summaryInline: {},
+    summary: { elements: [{ type: 'Button', id: 'open', props: { label: 'Changes vs main', actionRef: 'review' } }] }
+  }
+  view.rerender(renderSummary('active-git'))
+  const button = await view.findByRole('button', { name: 'Changes vs main' })
+  expect(view.queryByTestId('host-fallback')).toBeNull()
+  fireEvent.click(button)
+  await waitFor(() =>
+    expect(actions.openDiffReview).toHaveBeenCalledExactlyOnceWith({
+      kind: 'scope',
+      scopeId: 'vcs:target:main',
+      filePath: undefined
+    })
+  )
   host.releaseInstallations()
 })

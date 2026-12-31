@@ -1,0 +1,117 @@
+name: Release plugin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency: plugin-version-main
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 12
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: changesets/action@v2
+        with:
+          version-script: pnpm run version:plugin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'changeset-release/main' &&
+      github.event.pull_request.user.login == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    outputs:
+      integrity: ${{ steps.pack.outputs.integrity }}
+      artifact: ${{ steps.pack.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          version: 12
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec cherry-plugin validate .
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - id: pack
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/plugin.tgz"
+          pnpm exec cherry-plugin pack dist "$archive"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+          pnpm exec cherry-plugin verify "$archive" --integrity "$integrity"
+          echo "integrity=$integrity" >> "$GITHUB_OUTPUT"
+          echo "artifact=plugin-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: ${{ runner.temp }}/plugin.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /plugin.json
+            /README*.md
+            /CHANGELOG*.md
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Prepare the pinned CLI outside the source checkout
+        working-directory: ${{ runner.temp }}
+        run: npm install --prefix tool --ignore-scripts --no-audit --no-fund @cherrystudio/plugin-cli@__CLI_VERSION__
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/verified
+      - run: git show HEAD^:plugin.json > "$RUNNER_TEMP/previous.json"
+      - name: Publish the verified plugin or reconcile an interrupted upload
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          INTEGRITY: ${{ needs.build.outputs.integrity }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+        run: |
+          options=()
+          if [[ "$ARTIFACT" != "plugin-$GITHUB_RUN_ATTEMPT" ]]; then options+=(--retry); fi
+          "$RUNNER_TEMP/tool/node_modules/.bin/cherry-plugin" publish "$RUNNER_TEMP/verified/plugin.tgz" \
+            --integrity "${INTEGRITY:?Missing build digest}" --previous "$RUNNER_TEMP/previous.json" "${options[@]}"

@@ -21,6 +21,7 @@ const files = execFileSync(
     ':(glob)packages/agent-runtime*/**',
     'packages/remote-protocol',
     'packages/gen-ui-protocol',
+    'packages/ui',
     'packages/remote-transport',
     'packages/sandbox',
     'native/system-speech'

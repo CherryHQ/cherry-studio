@@ -87,7 +87,10 @@ import {
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
@@ -124,6 +127,7 @@ import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
 import { excludeComposerDraftTokens } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { ComposerInputFilePreviewAction } from '../filePreview'
 import { createComposerFolderToken } from '../folderToken'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
@@ -179,7 +183,11 @@ import {
   getAgentComposerTokenIds
 } from './agentComposerTokens'
 import { createEditableMessageDraft } from './chat/messageEditingDraft'
-import { ComposerDictationButton } from './shared/ComposerDictationButton'
+import {
+  ComposerDictationAccessory,
+  ComposerDictationButton,
+  ComposerDictationPreview
+} from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
@@ -994,9 +1002,12 @@ const AgentComposerInner = ({
   const serviceTier = activeServiceTierOverride?.value ?? canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
   const capabilities = agent ? AGENT_RUNTIME_CAPABILITIES[agent.type] : undefined
-  const supportsCherrySkills = capabilities?.skills !== false
-  const supportsCherryMcp = capabilities?.mcp !== false
-  const supportsKnowledgeBases = capabilities?.knowledgeBases !== false
+  const localEffectiveCaps =
+    agent?.type === 'local' ? resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime) : undefined
+  const supportsLocalSessionMcp = localEffectiveCaps?.supportsSessionMcp ?? true
+  const supportsCherrySkills = capabilities ? capabilities.skills && supportsLocalSessionMcp : true
+  const supportsCherryMcp = capabilities ? capabilities.mcp && supportsLocalSessionMcp : true
+  const supportsKnowledgeBases = capabilities ? capabilities.knowledgeBases && supportsLocalSessionMcp : true
   const revision = useComposerDraftSnapshot(draftCacheKey)
   const ordinaryDraft = useMemo(
     () => restoreAgentDraft(revision, { workspaceKey, agentId }),
@@ -2716,25 +2727,36 @@ const AgentComposerInner = ({
 
   const isEditingLaunch = Boolean(launchOptions?.editing)
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
-    (inputAdapter) => (
-      <>
-        <AgentComposerModelAccessory
-          agent={agent}
-          model={model}
-          sessionId={sessionId}
-          selectModelLabel={t('button.select_model')}
-          canChangeModel={canChangeModel}
-          onModelSelect={handleModelSelect}
-          modelFilter={agentModelFilter}
-          speedControl={modelSpeedControl}
-          minimalMode={minimalMode}
-          isEditing={isEditingLaunch}
-          isStreaming={isStreaming}
-        />
-        <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        {!minimalMode && <ComposerDictationButton inputAdapter={inputAdapter} />}
-      </>
-    ),
+    (inputAdapter) => {
+      const modelAccessory = (
+        <>
+          <AgentComposerModelAccessory
+            agent={agent}
+            model={model}
+            sessionId={sessionId}
+            selectModelLabel={t('button.select_model')}
+            canChangeModel={canChangeModel}
+            onModelSelect={handleModelSelect}
+            modelFilter={agentModelFilter}
+            speedControl={modelSpeedControl}
+            minimalMode={minimalMode}
+            isEditing={isEditingLaunch}
+            isStreaming={isStreaming}
+          />
+          <AgentComposerContextUsage model={model} sessionId={sessionId} />
+        </>
+      )
+      return minimalMode ? (
+        <ComposerDictationAccessory inputAdapter={inputAdapter} showRecoveryActions={!showMinimalIdleAction}>
+          {modelAccessory}
+        </ComposerDictationAccessory>
+      ) : (
+        <>
+          {modelAccessory}
+          <ComposerDictationButton inputAdapter={inputAdapter} />
+        </>
+      )
+    },
     [
       agent,
       agentModelFilter,
@@ -2746,6 +2768,7 @@ const AgentComposerInner = ({
       model,
       modelSpeedControl,
       sessionId,
+      showMinimalIdleAction,
       t
     ]
   )
@@ -2767,6 +2790,10 @@ const AgentComposerInner = ({
         : undefined,
     [belowControls, slotRenderBelowControls]
   )
+  // The session composer stays mounted while another one edits a message, so each needs its own target.
+  const voiceTargetId = launchOptions?.editing
+    ? `composer:session:${sessionId}:edit:${launchOptions.editing.messageId}`
+    : `composer:session:${sessionId}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2778,7 +2805,7 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: sessionId }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
@@ -2796,6 +2823,7 @@ const AgentComposerInner = ({
           resolveKnowledgeBaseMarker={resolveKnowledgeBaseMarker}
           resolveSkillMarker={resolveSkillMarker}
           placeholder={placeholderText}
+          editorOverlay={minimalMode && !hasDraftContent && draftTokens.length === 0 && <ComposerDictationPreview />}
           promptSuggestion={promptSuggestion.text}
           onDismissPromptSuggestion={promptSuggestion.dismiss}
           sendMessageShortcut={sendMessageShortcut}
@@ -2836,6 +2864,7 @@ const AgentComposerInner = ({
                 showNonVisionImageNotice={showNonVisionImageNotice}
                 onRemoveImages={handleRemoveImageAttachments}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
               )}

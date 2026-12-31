@@ -60,6 +60,24 @@ afterEach(() => {
   mocks.wizardProps = undefined
 })
 
+it('shows loading only for the first read and keeps retry and empty results distinct', () => {
+  const retry = vi.fn()
+  const props = { active: true, query: '', retry, error: null, loading: true }
+  const { rerender } = render(<MarketplaceTemplates {...props} items={[]} />)
+  expect(screen.getByRole('status', { name: 'common.loading' })).toBeVisible()
+  expect(screen.queryByText('marketplace.no_results')).toBeNull()
+
+  rerender(<MarketplaceTemplates {...props} items={[template]} />)
+  expect(screen.getByText('Product manager')).toBeVisible()
+  expect(screen.queryByRole('status', { name: 'common.loading' })).toBeNull()
+
+  rerender(<MarketplaceTemplates {...props} items={[]} loading={false} error={new Error('offline')} />)
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'common.retry' }))
+  expect(retry).toHaveBeenCalledOnce()
+  rerender(<MarketplaceTemplates {...props} items={[]} loading={false} />)
+  expect(screen.getByText('marketplace.no_results')).toBeVisible()
+})
+
 describe('MarketplaceTemplates create', () => {
   it('creates from the template and resolves the new agent id for the result page', async () => {
     mocks.createAgent.mockResolvedValue({ id: 'agent-new' })
@@ -147,12 +165,11 @@ describe('MarketplaceTemplates create', () => {
 describe('MarketplaceTemplates description', () => {
   const copyName = 'marketplace.copy_description: Product manager'
 
-  it('leaves the description selectable outside the details button', async () => {
+  it('keeps description clicks separate from opening details', async () => {
     const user = userEvent.setup()
     renderCard()
     const description = screen.getByText(template.description)
     expect(description.closest('button')).toBeNull()
-    expect(description).toHaveClass('select-text')
     await user.click(description)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto'
 import { app } from 'electron'
 
 import { application } from '@application'
+import { hostSdkVersion, officialPagePath } from '@cherrystudio/agent-plugin-format/extension'
+import { workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
-import { workerSlots } from '@shared/utils/pluginWorkerSlots'
 
 import { officialAccess } from './access'
-import { catalog, officialPagePath } from './contracts'
+import { catalog } from './contracts'
 import { linkOfficialServer, serverHostModules } from './link'
 import { OfficialPluginClient, type OfficialHost, type VerifiedPackage } from './OfficialPluginClient'
 import { pinnedCatalogKey } from './trust'
@@ -22,8 +23,9 @@ export function officialHost(): OfficialHost | undefined {
   return {
     platform: platform.data,
     channel: 'stable',
-    cherry: app.getVersion(),
-    sdk: '1.0.0'
+    // The Preview workflow appends the source commit to the desktop version that defines plugin compatibility.
+    cherry: app.getVersion().replace(/^(\d+\.\d+\.\d+)-preview-[0-9a-f]{7}$/, '$1'),
+    sdk: hostSdkVersion
   }
 }
 
@@ -44,7 +46,7 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
     throw new Error('Unexpected server identity')
   const page = files[officialPagePath]
   const pageHtml = page && new TextDecoder('utf-8', { fatal: true }).decode(page)
-  const access = officialAccess(pluginId, extension.hostAccess)
+  const access = { ...officialAccess(pluginId, extension.hostAccess), displayName: pkg.archive.manifest.displayName }
   let workers: SurfaceWorkers | undefined
   if (extension.workers) {
     workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }

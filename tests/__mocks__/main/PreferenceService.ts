@@ -1,7 +1,14 @@
+import { and, eq } from 'drizzle-orm'
 import { vi } from 'vitest'
 
+import { preferenceTable } from '@data/db/schemas/preference'
+import type { DbType } from '@data/db/types'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
-import type { UnifiedPreferenceKeyType, UnifiedPreferenceType } from '@shared/data/preference/preferenceTypes'
+import type {
+  PreferenceKeyType,
+  UnifiedPreferenceKeyType,
+  UnifiedPreferenceType
+} from '@shared/data/preference/preferenceTypes'
 
 /**
  * Mock PreferenceService for main process testing
@@ -66,6 +73,28 @@ export class MockMainPreferenceService {
       const oldValue = mockPreferenceState.get(key)
       mockPreferenceState.set(key, value)
       notifyMainSubscribers(key, value, oldValue)
+    }
+  )
+
+  public clearDeletedProviderExemptionsTx = vi.fn()
+
+  public clearMatchingDefaultValuesTx = vi.fn(
+    <K extends PreferenceKeyType>(
+      tx: Pick<DbType, 'select' | 'update'>,
+      keys: readonly K[],
+      values: readonly string[]
+    ): K[] => {
+      if (keys.length === 0 || values.length === 0) return []
+      const valueSet = new Set(values)
+      const clearedKeys: K[] = []
+      for (const key of keys) {
+        const where = and(eq(preferenceTable.scope, 'default'), eq(preferenceTable.key, key))
+        const row = tx.select({ value: preferenceTable.value }).from(preferenceTable).where(where).get()
+        if (typeof row?.value !== 'string' || !valueSet.has(row.value)) continue
+        tx.update(preferenceTable).set({ value: null }).where(where).run()
+        clearedKeys.push(key)
+      }
+      return clearedKeys
     }
   )
 

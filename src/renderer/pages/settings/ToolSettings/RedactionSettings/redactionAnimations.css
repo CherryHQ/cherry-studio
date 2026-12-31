@@ -1,0 +1,13 @@
+@media (prefers-reduced-motion: no-preference) {
+  .redaction-bar {
+    transform-origin: bottom;
+    animation: redaction-rise 260ms ease-out;
+    transition: height 200ms ease;
+  }
+}
+
+@keyframes redaction-rise {
+  from {
+    transform: scaleY(0);
+  }
+}

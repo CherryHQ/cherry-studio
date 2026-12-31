@@ -580,6 +580,8 @@ export interface PreferenceSchemas {
     // redux/settings/readClipboardAtStartup
     'feature.quick_assistant.read_clipboard_at_startup': boolean
     // target-key-definitions/complex/complex
+    'feature.redaction.settings': PreferenceTypes.RedactionPreferences
+    // target-key-definitions/complex/complex
     'feature.remote_access.advertised_endpoint': PreferenceTypes.AdvertisedRemoteEndpoint | null
     // target-key-definitions/complex/complex
     'feature.remote_access.relay_enabled': boolean
@@ -840,7 +842,7 @@ export interface PreferenceSchemas {
 export const DefaultPreferences: PreferenceSchemas = {
   default: {
     'agent.commit_attribution.enabled': true,
-    'agent.details.sections': [{ id: 'workspace', visible: true }, { id: 'desktop_control', visible: true }, { id: 'mcp_servers', visible: true }, { id: 'automations', visible: true }, { id: 'plan', visible: true }, { id: 'subagents', visible: true }, { id: 'workflows', visible: true }, { id: 'shells', visible: true }, { id: 'other', visible: true }, { id: 'artifacts', visible: true }, { id: 'context', visible: true }],
+    'agent.details.sections': [{ id: 'workspace', visible: true }, { id: 'desktop_control', visible: true }, { id: 'mcp_servers', visible: true }, { id: 'automations', visible: true }, { id: 'plan', visible: true }, { id: 'subagents', visible: true }, { id: 'workflows', visible: true }, { id: 'shells', visible: true }, { id: 'other', visible: true }, { id: 'artifacts', visible: true }, { id: 'changes', visible: true }, { id: 'context', visible: true }],
     'agent.icon_type': 'emoji',
     'agent.input.suggestions.enabled': true,
     'agent.input.toolbar.pinned_tools': ['composer:new-session', 'skills', 'permission-mode'],
@@ -1111,6 +1113,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.quick_assistant.enabled': false,
     'feature.quick_assistant.model_id': null,
     'feature.quick_assistant.read_clipboard_at_startup': true,
+    'feature.redaction.settings': { enabled: false, layers: { secrets: true, rules: true, localModel: false }, exemptProviderIds: [], exemptModelIds: [], exemptLocalModels: true, retentionDays: 30, failureMode: 'fail-open' },
     'feature.remote_access.advertised_endpoint': null,
     'feature.remote_access.relay_enabled': false,
     'feature.remote_access.relay_mode': 'auto',
@@ -1264,7 +1267,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 399
+ * - 总配置项: 400
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

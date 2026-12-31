@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-26-community-plugin-distribution.zh.md)
 
+[Independent plugin tooling](2026-12-31-plugin-authoring-and-publication.md) defines the author CLI and format 2 entry inventory. This decision owns author identity, reviewed pins, unlisting and preview-only admission.
+
 ## Problem
 
 The [official plugin platform proposal](2026-12-18-official-plugin-distribution-and-server.md) defines first-party native plugin distribution for reviewed source under `plugins/`, but leaves independent community authors with no separate publication, review-pinning, or discovery contract. Merging every community plugin into the host repository couples independent releases to desktop releases, while letting community packages share official release jobs, naming, or catalog signing keys would collapse the trust boundary between first-party native code and third-party code.

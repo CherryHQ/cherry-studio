@@ -68,7 +68,8 @@ export function extractHtmlTitle(html: string): string {
  */
 export function getFileNameFromHtmlTitle(title: string): string {
   if (!title) return ''
-  return title.replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, '-')
+  // Hindi, Thai and others write vowels as marks; variation selectors are marks too, but only trail emoji.
+  return title.replace(/[^\p{L}\p{Mn}\p{Mc}\p{N}\s]|\p{Variation_Selector}/gu, '').replace(/\s+/g, '-')
 }
 
 export function removeSvgEmptyLines(text: string): string {

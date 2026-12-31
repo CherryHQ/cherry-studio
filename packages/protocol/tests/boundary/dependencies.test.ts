@@ -55,9 +55,10 @@ describe('@cherrystudio/protocol package boundary', () => {
       './domain/agent-session',
       './domain/entity',
       './domain/mcp',
-      './domain/plugin-event',
-      './domain/plugin-slots',
+      './plugin/event',
+      './plugin/surfaces',
       './ui/diff',
+      './domain/version-control',
       './ui/right-panel',
       './domain/command-target',
       './ui/menu'
@@ -70,9 +71,11 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/domain/mcp.ts',
-      '../../src/domain/pluginEvent.ts',
-      '../../src/domain/pluginSlots.ts',
+      '../../src/plugin/event.ts',
+      '../../src/plugin/surfaces.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
@@ -91,9 +94,11 @@ describe('@cherrystudio/protocol package boundary', () => {
       '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/domain/mcp.ts',
-      '../../src/domain/pluginEvent.ts',
-      '../../src/domain/pluginSlots.ts',
+      '../../src/plugin/event.ts',
+      '../../src/plugin/surfaces.ts',
+      '../../src/domain/diff.ts',
       '../../src/ui/diff.ts',
+      '../../src/domain/versionControl.ts',
       '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {

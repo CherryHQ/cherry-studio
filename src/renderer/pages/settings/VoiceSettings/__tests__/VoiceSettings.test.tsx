@@ -539,7 +539,10 @@ describe('VoiceSettings', () => {
     render(<VoiceSettings />)
     const user = userEvent.setup()
     await user.click(screen.getByRole('combobox', { name: 'Recognition model' }))
-    expect(await screen.findByRole('option', { name: /FunASR Nano Downloading/ })).toBeEnabled()
+    const downloading = await screen.findByRole('option', { name: /FunASR Nano Downloading/ })
+    expect(downloading).toBeEnabled()
+    expect(downloading.querySelector('[data-slot="resource-option-mark"]')).toHaveAttribute('data-state', 'busy')
+    expect(within(downloading).getByText(/^Downloading/)).toHaveClass('sr-only')
     voice.getModelStatus.mockClear()
     voice.resolveTranscription.mockClear()
     publishAsrInstallation({ status: 'downloading', percent: 75 })
@@ -734,6 +737,51 @@ describe('VoiceSettings', () => {
     await waitFor(() => expect(language).toBeEnabled())
     await user.click(language)
     expect(screen.getByRole('option', { name: /Follow interface/ })).not.toHaveTextContent('Download')
+  })
+
+  it('marks only languages that need a download, with an icon whose label is not visible text', async () => {
+    const user = userEvent.setup()
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    await user.click(language)
+
+    const missing = await screen.findByRole('option', { name: /Chinese.*Download/ })
+    const mark = missing.querySelector('[data-slot="resource-option-mark"]')
+    expect(mark).toHaveAttribute('data-state', 'idle')
+    expect(mark?.querySelector('svg')).toBeInTheDocument()
+    // The label reaches assistive technology and the tooltip only; the row shows the icon.
+    expect(within(missing).getByText('Download')).toHaveClass('sr-only')
+    expect(screen.getByRole('option', { name: /Follow interface/ })).not.toContainElement(
+      document.querySelector('[data-slot="resource-option-mark"]') as HTMLElement
+    )
+    expect(document.querySelectorAll('[data-slot="resource-option-mark"]')).toHaveLength(1)
+
+    await user.hover(mark as HTMLElement)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Download')
+    // Pointing at the mark only explains it; the download starts when the row is chosen.
+    expect(voice.install).not.toHaveBeenCalled()
+  })
+
+  it('starts the language download from the keyboard', async () => {
+    const user = userEvent.setup()
+    voice.install.mockReturnValue({ result: Promise.resolve() })
+    voice.listTranscriptionLocales.mockResolvedValue({ supported: ['en-US', 'zh-CN'], installed: ['en-US'] })
+    voice.resolveTranscription.mockResolvedValue({ modelId: APPLE_ASR_MODEL_ID, status: { status: 'ready' } })
+    render(<VoiceSettings />)
+    const language = screen.getByRole('combobox', { name: 'Recognition language' })
+    await waitFor(() => expect(language).toBeEnabled())
+    language.focus()
+    await user.keyboard('{Enter}')
+    const missing = await screen.findByRole('option', { name: /Chinese.*Download/ })
+    for (let step = 0; step < 6 && document.activeElement !== missing; step += 1) await user.keyboard('{ArrowDown}')
+    expect(missing).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(voice.install).toHaveBeenCalledWith({ modelId: APPLE_ASR_MODEL_ID, language: 'zh-CN', source: 'settings' })
+    )
   })
 
   it.each(['hidden', 'visible'] as const)(

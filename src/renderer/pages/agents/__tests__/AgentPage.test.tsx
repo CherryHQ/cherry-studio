@@ -1,5 +1,5 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Activity, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +10,8 @@ import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/ag
 import { useCommandHandler } from '@renderer/hooks/command'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+
+vi.unmock('@cherrystudio/ui')
 
 const agentPageMocks = vi.hoisted(() => ({
   historyOnActiveRecordChange: undefined as ((sessionId: string | null) => void) | undefined,
@@ -360,7 +362,7 @@ vi.mock('react-i18next', () => {
       init: vi.fn(),
       type: '3rdParty'
     },
-    useTranslation: () => ({ t })
+    useTranslation: () => ({ t, i18n: { language: 'en-US' } })
   }
 })
 
@@ -381,6 +383,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount,
       resourcePane,
       showResourceListControls,
+      minimalSessionListButton,
       onSidebarToggle,
       sessionPaneOpen,
       onSessionPaneOpenChange,
@@ -411,6 +414,7 @@ vi.mock('../AgentChat', () => {
       resourcePaneCount?: { label: string; count: number }
       resourcePane?: { node?: ReactNode; label?: string } | null
       showResourceListControls?: boolean
+      minimalSessionListButton?: ReactNode
       onSidebarToggle?: () => void
       sessionPaneOpen?: boolean
       onSessionPaneOpenChange?: (open: boolean) => void
@@ -497,7 +501,8 @@ vi.mock('../AgentChat', () => {
             Collapse pane
           </button>
         )}
-        {pane}
+        {minimalSessionListButton}
+        {(!minimalSessionListButton || paneOpen) && pane}
         {resourcePane?.node}
         {centerSurface && (
           <section data-testid="agent-conversation-page-shell">
@@ -528,10 +533,11 @@ vi.mock('../AgentSidePanel', () => ({
     historyRecordsActive,
     agentSessionsSource,
     onAddAgent,
+    onManageAgents,
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
-    onCreateSessionForAgent,
+    minimalNavigation,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -544,7 +550,7 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
-        <button type="button" onClick={() => void onCreateSessionForAgent('agent-b')}>
+        <button type="button" onClick={() => void minimalNavigation.openLatestSession('agent-b')}>
           Start with agent B
         </button>
         <button
@@ -570,6 +576,11 @@ vi.mock('../AgentSidePanel', () => ({
         {onOpenHistoryRecords && (
           <button type="button" onClick={onOpenHistoryRecords}>
             Open history records
+          </button>
+        )}
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
           </button>
         )}
         {onSetPanePosition && (
@@ -611,6 +622,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource,
     onAddAgent,
     onActiveAgentDeleted,
+    onManageAgents,
     onOpenHistoryRecords,
     onSelectedAgentClick
   }: {
@@ -620,6 +632,7 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
     agentSessionsSource?: unknown
     onAddAgent?: () => void | Promise<void>
     onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
+    onManageAgents?: () => void
     onOpenHistoryRecords?: () => void | Promise<void>
     onSelectedAgentClick?: () => void | Promise<void>
   }) => {
@@ -637,6 +650,11 @@ vi.mock('@renderer/components/chat/resourceList/AgentResourceList', () => ({
         <button type="button" onClick={() => void onOpenHistoryRecords?.()}>
           Open history records
         </button>
+        {onManageAgents && (
+          <button type="button" onClick={onManageAgents}>
+            Manage agents
+          </button>
+        )}
         <button type="button" onClick={() => void onActiveAgentDeleted?.(activeAgentId ?? '')}>
           Delete active agent
         </button>
@@ -698,6 +716,12 @@ vi.mock('../components/sessions', () => ({
       </div>
     )
   }
+}))
+
+vi.mock('@renderer/components/resourceCatalog/conversation', () => ({
+  ConversationResourceView: ({ kind, toolbarLeading }: { kind: string; toolbarLeading?: ReactNode }) => (
+    <section aria-label={`Manage ${kind} resources`}>{toolbarLeading}</section>
+  )
 }))
 
 vi.mock('@renderer/components/history/HistoryRecordsView', () => ({
@@ -829,6 +853,38 @@ describe('AgentPage', () => {
 
     ipcMocks.request.mockReset()
     ipcMocks.request.mockResolvedValue(undefined)
+  })
+
+  it('opens the current agent’s conversations from the header with the sidebar closed', async () => {
+    const user = userEvent.setup()
+    const selected = { ...agentPageMocks.persistedSession, id: 'session-initial', name: 'Current conversation' }
+    const older = { ...selected, id: 'older', name: 'Earlier conversation' }
+    agentPageMocks.classicLayoutSessions = [
+      selected,
+      older,
+      { ...older, id: 'unrelated', agentId: 'agent-b', name: 'Another agent conversation' }
+    ]
+    activeSessionMocks.session = selected
+    activeSessionMocks.sessionSource = 'query'
+    render(
+      <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentPage />
+        </TabIdContext>
+      </MinimalModeContext>
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Collapse pane' }))
+    expect(screen.queryByTestId('agent-side-panel')).not.toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'minimal.session_list' })
+    await user.click(trigger)
+    const drawer = await screen.findByRole('dialog', { name: 'minimal.session_list Agent A' })
+    expect(within(drawer).getByRole('button', { name: 'Current conversation', pressed: true })).toBeVisible()
+    expect(within(drawer).getByRole('button', { name: 'Earlier conversation' })).toBeVisible()
+    expect(within(drawer).queryByRole('button', { name: 'Another agent conversation' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(drawer).not.toBeInTheDocument())
+    expect(trigger).toHaveFocus()
   })
 
   it('preserves the manually collapsed minimal sidebar when its home becomes visible again', () => {
@@ -1116,6 +1172,29 @@ describe('AgentPage', () => {
       expect(screen.getByTestId('active-session')).toHaveTextContent(agentPageMocks.persistedSession.id)
       expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
       expect(agentPageMocks.setShowSidebar).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['time', 'agent'] as const)(
+    'opens agent management in the current %s workspace and returns to its session',
+    (displayMode) => {
+      const session = { ...agentPageMocks.persistedSession, id: 'session-initial' }
+      agentPageMocks.sessionDisplayMode = displayMode
+      agentPageMocks.showSidebar = true
+      activeSessionMocks.session = session
+      activeSessionMocks.sessionSource = 'query'
+      render(<AgentPage />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Manage agents' }))
+      const management = screen.getByRole('region', { name: 'Manage agent resources' })
+      expect(management).toBeVisible()
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
+
+      fireEvent.click(within(management).getByRole('button', { name: '返回' }))
+      expect(management).not.toBeInTheDocument()
+      expect(screen.getByTestId('active-session')).toHaveTextContent(session.id)
+      expect(screen.getByTestId('pane-open')).toHaveTextContent('true')
+      expect(agentPageMocks.navigate).not.toHaveBeenCalled()
     }
   )
 

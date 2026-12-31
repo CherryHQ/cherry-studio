@@ -15,17 +15,8 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  agentRightPanelSlot,
-  agentSessionDetailsSlot,
-  agentSessionHeaderSlot,
-  type AgentSessionScope,
-  type DiffReviewTarget,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
   HoverCard as RealHoverCard,
@@ -41,10 +32,23 @@ import type { StyledDiffViewProps } from '@renderer/components/diff/StyledDiffVi
 import { useOptionalFilePreviewNavigation } from '@renderer/components/FilePreview/useFilePreviewNavigation'
 import type { WebviewAnnotationSavedPayload } from '@renderer/components/WebviewAnnotationControls'
 import type * as CommandHooks from '@renderer/hooks/command'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import {
+  type PluginUiHostBridge,
+  PluginUiHostProvider,
+  usePluginTranslation
+} from '@renderer/hooks/plugins/pluginScope'
 import type * as RendererIpc from '@renderer/ipc'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { FileLocation } from '@renderer/types/fileLocation'
+import {
+  agentDiffSourcePoint,
+  agentRightPanelSlot,
+  agentSessionDetailsSlot,
+  agentSessionHeaderSlot
+} from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -983,14 +987,6 @@ describe('AgentRightPane', () => {
       subscribeEvent: () => () => {},
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
-      useQuery: () => ({
-        data: undefined,
-        error: undefined,
-        isLoading: false,
-        isFetching: false,
-        updatedAt: undefined,
-        refresh: vi.fn(async () => undefined)
-      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4720,6 +4716,82 @@ describe('AgentRightPane', () => {
     }
   })
 
+  it('clears consumed tool-call targets before remount and opens preferred diff scope from host Overview changes summary', async () => {
+    const user = userEvent.setup()
+
+    function ToolCallTrigger() {
+      const { openDiffReview } = useAgentRightPaneActions()
+      return (
+        <button
+          type="button"
+          onClick={() => openDiffReview({ kind: 'tool-call', toolCallId: 'tc-edit-1', filePath: 'src/main.ts' })}>
+          Open tool diff
+        </button>
+      )
+    }
+
+    const editPart = {
+      type: 'dynamic-tool',
+      toolCallId: 'tc-edit-1',
+      toolName: 'Edit',
+      state: 'output-available',
+      input: {
+        file_path: '/workspace/src/main.ts',
+        old_string: 'const a = 1',
+        new_string: 'const a = 2'
+      },
+      output: 'ok'
+    } as unknown as CherryMessagePart
+
+    const messages = [
+      { id: 'u1', role: 'user', parts: [] },
+      { id: 'turn-1', role: 'assistant', parts: [editPart] }
+    ] as unknown as CherryUIMessage[]
+
+    render(
+      <TestAgentRightPane
+        sessionId="session-overview-changes"
+        workspacePath="/workspace"
+        messages={messages}
+        partsByMessageId={{ 'turn-1': [editPart] }}>
+        <ToolCallTrigger />
+        <ActivePanelProbe />
+        <AgentRightPane.Shortcuts />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    // 1. Open explicit tool-call diff -> shows "Tool edit" scope.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+
+    // 2. Open Overview -> host built-in changes summary shows tool-edit totals and clicking it exits Tool edit.
+    await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
+    const summaryButton = await screen.findByTestId('agent-session-changes-summary')
+    expect(summaryButton).toHaveTextContent('+1')
+    expect(summaryButton).toHaveTextContent('−1')
+    await user.click(summaryButton)
+    expect(screen.queryByRole('dialog', { name: 'agent.right_pane.tabs.details' })).toBeNull()
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+
+    // 3. Re-open tool-call diff, then close and reopen the Changes tab -> stale tool-call must not replay.
+    await user.click(screen.getByRole('button', { name: 'Open tool diff' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    const changesTab = document.querySelector<HTMLElement>('[data-workbench-tab-key="changes"]')
+    expect(changesTab).toBeTruthy()
+    await user.click(within(changesTab!).getByRole('button', { name: /common\.close/i }))
+    await openWorkbenchTool(user, 'changes')
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.all_session_changes')
+    )
+  })
+
   it('scopes plugin right-panel shortcut icons to their pluginId and isolates throwing shortcut icons', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const user = userEvent.setup()
@@ -4738,13 +4810,6 @@ describe('AgentRightPane', () => {
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
-      useQuery: () => ({
-        data: undefined,
-        error: undefined,
-        isLoading: false,
-        isFetching: false,
-        refresh: vi.fn(async () => undefined)
-      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }
@@ -4879,13 +4944,6 @@ describe('AgentRightPane', () => {
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
-      useQuery: () => ({
-        data: undefined,
-        error: undefined,
-        isLoading: false,
-        isFetching: false,
-        refresh: vi.fn(async () => undefined)
-      }),
       useContextKey: () => {},
       useTranslation: (pluginId) => ({ t: (key) => `${pluginId}:${key}` })
     }

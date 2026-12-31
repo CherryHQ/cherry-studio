@@ -167,6 +167,47 @@ describe('DataApiSwrProvider', () => {
     expect(observedCache?.inactiveSize).toBeLessThanOrEqual(2)
   })
 
+  it('keeps pending pages with their original list when the query changes', async () => {
+    const pending = Promise.withResolvers<string>()
+    const fetchPage = vi.fn(async ([list, previous]: readonly [string, string | null]) => list + (previous ? '2' : '1'))
+    let cache!: BoundedSwrCache
+    let loadMore!: () => Promise<unknown>
+
+    function List({ name }: { name: string }) {
+      cache = useSWRConfig().cache as BoundedSwrCache
+      const { data, setSize } = useSWRInfinite((_, previous: string | null) => [name, previous] as const, fetchPage)
+      loadMore = () => setSize(2)
+      return <div>{data?.join(',')}</div>
+    }
+
+    const app = (name: string) => (
+      <DataApiSwrProvider>
+        <List name={name} />
+      </DataApiSwrProvider>
+    )
+    const view = render(app('A'))
+    await view.findByText('A1')
+
+    // Loading the next page revalidates the first one before deriving the next key.
+    fetchPage.mockReturnValueOnce(pending.promise)
+    let loading!: Promise<unknown>
+    act(() => {
+      loading = loadMore()
+    })
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2))
+    view.rerender(app('B'))
+    await view.findByText('B1')
+    await act(async () => {
+      pending.resolve('A1')
+      await loading
+    })
+
+    expect(fetchPage).toHaveBeenLastCalledWith(['A', 'A1'])
+    expect(cache.activeSize).toBe(2) // Only B's aggregate and first page remain mounted.
+    view.rerender(app('A'))
+    expect(view.container.textContent).toBe('A1,A2')
+  })
+
   it('pins useFileHydration-style batch loaders whose getKey returns null when called without index (F3)', async () => {
     const fetchBatch = vi.fn(async ([, ids]: readonly [string, readonly string[]]) =>
       Object.fromEntries(ids.map((id) => [id, `meta:${id}`]))

@@ -10,9 +10,9 @@ A user sees a failed check for PR 42, opens its diff and asks the Agent about se
 
 ## Current behavior and evidence
 
-The former built-in [GitHub registration](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) combined launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embeds a host conversation. The [workspace picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplies preflight and preparation callbacks. Neither dependency travels as JSON.
+The former built-in [GitHub registration](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) combined launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embedded a host conversation. The [workspace picker](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplied preflight and preparation callbacks. Neither dependency travels as JSON.
 
-The [badge](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx) use the same session and workspace cache key but both manage refreshes. An external page cannot be the only owner of these results because both must update before that page exists.
+The [badge](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSummarySection.tsx) used the same session and workspace cache key but managed refreshes independently. An external page cannot be the only owner of these results because both must update before that page exists.
 
 ## Bounded context and domain model
 
@@ -95,7 +95,7 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
-An approved plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
+An enabled, verified official plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. The host loads only the Worker entries declared in the signed package.
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,12 @@ flowchart TD
   Snapshot --> Header[GenUI header]
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
+  Badge -->|page only| Gate
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Snapshot -->|selected action tab| Tab[Host panel tab]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -121,9 +125,15 @@ flowchart TD
 
 **Workspace.** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) keeps one opaque handle per repository choice in a window and login. A failed task can restore its selection when a later page loads. A different host or login invalidates the handle, even for an identical label. The provider uses the verified host for both preflight and clone. Progress and cancellation belong to a window and operation ID. Closing a page leaves accepted work with its owner.
 
+**Panel tabs.** A provider can attach an optional `tab` label and icon to each page `SurfaceAction` in `read`. The host validates them, applies the projected tab immediately on selection, and refreshes it on subsequent surface reads even while the panel is inactive. Re-activating the same authorized target within the same scope and identity reuses the existing selection token so the live guest keeps unsent edits. A full reset clears the selection and tab metadata across both active and inactive tabs. GitHub shows the PR number and state in the tab and reports checks separately.
+
+**Badge navigation.** The [badge contract](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) lets a plugin bind one page to a session badge. GitHub opens the numbered PR even when more reviews are available. Activating a badge selects its session. If the user then changes sessions, a late result cannot open a panel in the new session.
+
 **Authoring.** Badges and fixed shortcuts use declared properties. Plugins compose dynamic headers and summaries in [GenUI TSX](2026-12-27-gen-ui-composition.md). The host maps the serialized nodes to themed Cherry components. GitHub chooses View or Create for the current branch and lists the session’s reviews independently. Pages bundle their own scripts and CSS separately. Page scripts cannot become slot callbacks.
 
 ## Compatibility and migration
+
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) binds actions to the current reading and the slot that displays them. The Server reads the union of mounted slots. Only a page action requires a panel and selection token. A command or native diff works without any guest.
 
 At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
 

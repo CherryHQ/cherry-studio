@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import type { TiptapEditorHTMLElement } from '@tiptap/core'
 import { t } from 'i18next'
-import { Profiler, useEffect, useState } from 'react'
+import { Profiler, useEffect, useLayoutEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { CommandContextKeyProvider } from '@renderer/components/command/CommandContextKeyProvider'
@@ -44,6 +44,7 @@ interface FixtureOptions {
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
+  onRootPanelOpen?: () => void
   commands?: typeof COMMANDS
   tools?: ({ label: string } & Pick<
     ComposerToolLauncher,
@@ -63,6 +64,7 @@ function Composer({
   tools = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }],
   version = 1,
   hasAgentCommands = true,
+  onRootPanelOpen,
   onCompositionChange
 }: FixtureOptions & { select: (label: string) => void }) {
   const [text, setText] = useState('')
@@ -93,6 +95,7 @@ function Composer({
       fontSize={14}
       narrowMode={false}
       agentSlashCommands={hasAgentCommands ? commands : undefined}
+      onRootPanelOpen={onRootPanelOpen}
       toolLaunchersVersion={version}
       getToolLaunchers={() =>
         tools.map((tool) => ({
@@ -472,9 +475,30 @@ it.each([
   expect(input.textContent).toBe(draft)
 })
 
-function ComposerWithMcpSkills() {
+function QuickPanelVisibilityRecorder({ onVisible }: { onVisible: (symbol: string | undefined) => void }) {
+  const { isVisible, symbol } = useQuickPanelSession()
+  useLayoutEffect(() => {
+    if (isVisible) onVisible(symbol)
+  }, [isVisible, onVisible, symbol])
+  return null
+}
+
+function ComposerWithMcpSkills({
+  hasAgentCommands = true,
+  onRootPanelOpen
+}: {
+  hasAgentCommands?: boolean
+  onRootPanelOpen?: () => void
+}) {
   const version = useMcpSkillLauncherVersion()
-  return <Composer select={vi.fn()} version={version} />
+  return (
+    <Composer
+      select={vi.fn()}
+      version={version}
+      hasAgentCommands={hasAgentCommands}
+      onRootPanelOpen={onRootPanelOpen}
+    />
+  )
 }
 
 function moveToDraftStart(input: TiptapEditorHTMLElement) {
@@ -484,37 +508,163 @@ function moveToDraftStart(input: TiptapEditorHTMLElement) {
   })
 }
 
-it.each(['/', '/z'])('keeps "%s" editable before existing text with cached MCP skills', async (prefix) => {
-  const user = userEvent.setup({ delay: 20 })
-  const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'mcp.server.list_skills') return { ok: true, data: [] }
-    if (route === 'mcp.request.cancel') return { ok: true, data: undefined }
-    throw new Error(`Unexpected route: ${route}`)
-  })
-  const { container } = render(
-    <QuickPanelProvider>
-      <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
-        <ComposerWithMcpSkills />
-      </ComposerToolRuntimeProvider>
-    </QuickPanelProvider>
-  )
-  const input = focusEditor(container)
-  await user.click(getPlusButton())
-  await waitFor(() => expect(request).toHaveBeenCalledWith('mcp.server.list_skills', expect.anything()))
-  await user.keyboard('{Escape}')
-  await waitForEditorFocus()
-  request.mockClear()
-
-  await user.keyboard('draft')
-  moveToDraftStart(input)
-  await user.keyboard(prefix)
-  expect(input.textContent).toBe(`${prefix}draft`)
-  // Flush the panel's scheduled updates before the next keystroke can end the query.
+async function flushAnimationFrame() {
   await act(async () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
-  expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
-  await user.keyboard(' ')
-  expect(input.textContent).toBe(`${prefix} draft`)
-  expect(request).not.toHaveBeenCalledWith('mcp.server.list_skills', expect.anything())
+}
+
+it.each([
+  {
+    label: 'leading "/" before draft in agent composer',
+    hasAgentCommands: true,
+    trigger: '/',
+    setup: 'draft' as const,
+    expectedBeforeSpace: '/draft',
+    expectedAfterSpace: '/ draft'
+  },
+  {
+    label: 'leading "/z" before draft in agent composer',
+    hasAgentCommands: true,
+    trigger: '/z',
+    setup: 'draft' as const,
+    expectedBeforeSpace: '/zdraft',
+    expectedAfterSpace: '/z draft'
+  },
+  {
+    label: 'ideographic comma before draft in agent composer',
+    hasAgentCommands: true,
+    trigger: '、',
+    setup: 'draft' as const,
+    expectedBeforeSpace: '、draft',
+    expectedAfterSpace: '、 draft'
+  },
+  {
+    label: 'inline slash before draft in agent composer',
+    hasAgentCommands: true,
+    trigger: '/',
+    setup: 'inline' as const,
+    expectedBeforeSpace: 'hello /draft',
+    expectedAfterSpace: 'hello / draft'
+  },
+  {
+    label: 'second-line slash before draft in agent composer',
+    hasAgentCommands: true,
+    trigger: '/',
+    setup: 'second-line' as const,
+    expectedBeforeSpace: 'line1\n/draft',
+    expectedAfterSpace: 'line1\n/ draft'
+  },
+  {
+    label: 'leading slash before draft in chat composer',
+    hasAgentCommands: false,
+    trigger: '/',
+    setup: 'draft' as const,
+    expectedBeforeSpace: '/draft',
+    expectedAfterSpace: '/ draft'
+  }
+])(
+  'keeps $label closed without skill refreshes or panel flashes',
+  async ({ hasAgentCommands, trigger, setup, expectedBeforeSpace, expectedAfterSpace }) => {
+    const user = userEvent.setup({ delay: 20 })
+    const onRootPanelOpen = vi.fn()
+    const onVisible = vi.fn()
+    const request = vi.spyOn(window.api.ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'mcp.server.list_skills') return { ok: true, data: [] }
+      if (route === 'mcp.request.cancel') return { ok: true, data: undefined }
+      throw new Error(`Unexpected route: ${route}`)
+    })
+    const { container } = render(
+      <QuickPanelProvider>
+        <QuickPanelVisibilityRecorder onVisible={onVisible} />
+        <ComposerToolRuntimeProvider actions={{ addNewTopic: vi.fn(), onTextChange: vi.fn() }}>
+          <ComposerWithMcpSkills hasAgentCommands={hasAgentCommands} onRootPanelOpen={onRootPanelOpen} />
+        </ComposerToolRuntimeProvider>
+      </QuickPanelProvider>
+    )
+    const input: TiptapEditorHTMLElement = focusEditor(container)
+    await user.click(getPlusButton())
+    await waitFor(() => expect(request).toHaveBeenCalledWith('mcp.server.list_skills', expect.anything()))
+    await user.keyboard('{Escape}')
+    await waitForEditorFocus()
+    request.mockClear()
+    onRootPanelOpen.mockClear()
+    onVisible.mockClear()
+
+    if (setup === 'draft') {
+      await user.keyboard('draft')
+      moveToDraftStart(input)
+    } else if (setup === 'inline') {
+      await user.keyboard('hello draft')
+      act(() => {
+        input.editor!.commands.setTextSelection(7)
+      })
+      expect(input.editor!.state.doc.textBetween(0, input.editor!.state.selection.from, '\n')).toBe('hello ')
+    } else {
+      act(() => {
+        input.editor!.commands.setContent([
+          { type: 'paragraph', content: [{ type: 'text', text: 'line1' }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'draft' }] }
+        ])
+        input.editor!.commands.setTextSelection(8)
+      })
+      expect(input.editor!.state.doc.textBetween(0, input.editor!.state.selection.from, '\n')).toBe('line1\n')
+    }
+
+    await user.keyboard(trigger)
+    expect(input.editor!.state.doc.textBetween(0, input.editor!.state.doc.content.size, '\n')).toBe(expectedBeforeSpace)
+    // Flush the panel's scheduled updates before the next keystroke can end the query.
+    await flushAnimationFrame()
+    expect(screen.getByTestId('quick-panel')).toHaveAttribute('inert')
+    expect(onVisible).not.toHaveBeenCalled()
+    await user.keyboard(' ')
+    expect(input.editor!.state.doc.textBetween(0, input.editor!.state.doc.content.size, '\n')).toBe(expectedAfterSpace)
+    expect(request).not.toHaveBeenCalledWith('mcp.server.list_skills', expect.anything())
+    expect(request).not.toHaveBeenCalledWith('mcp.request.cancel', expect.anything())
+    expect(onRootPanelOpen).not.toHaveBeenCalled()
+  }
+)
+
+it('opens valid root triggers and invokes onRootPanelOpen without reopening on double slash', async () => {
+  const user = userEvent.setup({ delay: 20 })
+  const onRootPanelOpen = vi.fn()
+  const { container, unmount } = render(createFixture(vi.fn(), { onRootPanelOpen }))
+  focusEditor(container)
+  const panel = screen.getByTestId('quick-panel')
+
+  await user.keyboard('/')
+  expect(await within(panel).findByText('Alpha')).toBeVisible()
+  expect(onRootPanelOpen).toHaveBeenCalledTimes(1)
+
+  await user.keyboard('/')
+  await waitFor(() => expect(panel).toHaveAttribute('inert'))
+  expect(onRootPanelOpen).toHaveBeenCalledTimes(1)
+  unmount()
+
+  onRootPanelOpen.mockClear()
+  const spaced = render(createFixture(vi.fn(), { onRootPanelOpen }))
+  const spacedInput: TiptapEditorHTMLElement = focusEditor(spaced.container)
+  await user.keyboard(' draft')
+  moveToDraftStart(spacedInput)
+  await user.keyboard('/')
+  expect(await within(screen.getByTestId('quick-panel')).findByText('Alpha')).toBeVisible()
+  expect(onRootPanelOpen).toHaveBeenCalledTimes(1)
+  spaced.unmount()
+
+  onRootPanelOpen.mockClear()
+  const multiline = render(createFixture(vi.fn(), { onRootPanelOpen }))
+  const multilineInput: TiptapEditorHTMLElement = focusEditor(multiline.container)
+  act(() => {
+    multilineInput.editor!.commands.setContent([
+      { type: 'paragraph', content: [{ type: 'text', text: 'line1' }] },
+      { type: 'paragraph' }
+    ])
+    multilineInput.editor!.commands.setTextSelection(8)
+  })
+  expect(multilineInput.editor!.state.doc.textBetween(0, multilineInput.editor!.state.selection.from, '\n')).toBe(
+    'line1\n'
+  )
+  await user.keyboard('/')
+  expect(await within(screen.getByTestId('quick-panel')).findByText('Alpha')).toBeVisible()
+  expect(onRootPanelOpen).toHaveBeenCalledTimes(1)
 })
 
 it.each(['/', '/gz'])('closes the /goal completion when editing /g to %s before existing text', async (prefix) => {

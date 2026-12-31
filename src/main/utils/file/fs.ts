@@ -135,14 +135,21 @@ export async function exists(path: AbsoluteFilePath): Promise<boolean> {
 export type PathReadability = 'readable' | 'missing' | 'unverifiable'
 
 /**
- * Like {@link exists}, but distinguishes a path that is genuinely absent (`ENOENT` → `missing`)
+ * Like {@link exists}, but distinguishes an absent path or a different entry kind (`missing`)
  * from one that could not be checked (`EACCES` / `EMFILE` / `EIO` / a network-drive timeout →
  * `unverifiable`). Callers that drive a destructive remediation off "absent" — e.g. telling the
  * user to delete and re-add a source — need this so a transient failure is not reported as deletion.
  */
-export async function probeReadable(path: AbsoluteFilePath): Promise<PathReadability> {
+export async function probeReadable(
+  path: AbsoluteFilePath,
+  expectedKind?: 'file' | 'directory'
+): Promise<PathReadability> {
   try {
     await access(path, constants.R_OK)
+    if (expectedKind) {
+      const entry = await fsStat(path)
+      if (expectedKind === 'directory' ? !entry.isDirectory() : !entry.isFile()) return 'missing'
+    }
     return 'readable'
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'unverifiable'
@@ -187,7 +194,11 @@ export async function write(target: AbsoluteFilePath, data: string | Uint8Array)
 }
 
 function tmpNameFor(target: string): string {
-  return `${target}.tmp-${randomUUID()}`
+  const suffix = `.tmp-${randomUUID()}`
+  // Keep the sibling within the common 255-byte filename limit.
+  return Buffer.byteLength(path.basename(target) + suffix) <= 255
+    ? target + suffix
+    : path.join(path.dirname(target), suffix)
 }
 
 /** The tmp file's mode: the caller's, else an existing target's (POSIX only), else the umask default. */
@@ -301,7 +312,7 @@ async function bestEffortUnlinkTmp(tmp: string): Promise<void> {
  *
  * Follows the POSIX atomic flow documented in
  * `docs/dev/references/file/file-manager-architecture.md §5.1`:
- * 1. open `{target}.tmp-{uuid}` in the same directory
+ * 1. open a unique temporary sibling in the same directory
  * 2. write data, fsync the tmp fd
  * 3. rename(tmp, target) — atomic replacement on POSIX
  * 4. fsync(dir fd) — flush rename metadata; ignored on Windows
@@ -524,8 +535,12 @@ async function resolveWriteTarget(target: AbsoluteFilePath): Promise<AbsoluteFil
         code: 'ELOOP'
       })
     }
+    const destination = await fsReadlink(hop)
+    // Resolve the physical parent before applying ".." in a relative link.
+    hop = AbsoluteFilePathSchema.parse(
+      path.isAbsolute(destination) ? destination : path.resolve(await fsRealpath(path.dirname(hop)), destination)
+    )
     try {
-      hop = AbsoluteFilePathSchema.parse(path.resolve(path.dirname(hop), await fsReadlink(hop)))
       if (!(await fsLstat(hop)).isSymbolicLink()) return hop
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return hop

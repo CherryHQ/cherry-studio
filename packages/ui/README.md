@@ -31,6 +31,12 @@ npm install motion react react-dom tailwindcss
 > `@cherrystudio/ui/styles/tokens.css`
 > `@cherrystudio/ui/styles/theme.css`
 >
+### Packaged WebViews
+
+Import `@cherrystudio/ui/styles/typography.css` in the [page entry](../../plugins/github/src/ui/GitHubApp.tsx) to bundle the desktop fonts. Import `@cherrystudio/ui/styles/tailwind.css` in the [page stylesheet](../../plugins/github/src/ui/page.css) to include the theme and utility classes used by the distributed components. Scan only the page’s own sources. The UI package declares its own Tailwind sources.
+
+For an annotated single-file patch, import `PatchDiff` from `@cherrystudio/ui/diff` and pass the page’s light or dark mode. This entry keeps the diff library out of the main UI entry.
+
 ### Two Integration Modes
 
 #### Mode 1: Full Theme Contract ✨
@@ -423,6 +429,19 @@ The Shadcn-compatible native input primitive.
 - accepts standard React input props, including native `type`, `value`, and event-based `onChange`
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
+
+### Composer
+
+Branded lightweight composer shell for comment boxes, reply drafts, and plugin inputs. Composes `Composer`,
+`ComposerHeader`, `ComposerInput`, `ComposerFooter`, `ComposerTools`, and `ComposerSubmit`.
+
+- Owns `--composer-surface`, border radius, focus-visible ring/halo, borderless auto-sizing input padding, and
+  `Cmd/Ctrl+Enter` submission.
+- Supports `size` (`default` | `sm`) and `layout` (`stacked` | `inline`).
+- `ComposerSubmit` renders a circular icon send button when given no children (supply `aria-label`) or a labeled
+  primary button when given children.
+- Keep consumer `className` on `Composer` limited to outer layout positioning (e.g. width/margin); do not restyle
+  its surface, border, radius, or padding.
 
 ### ControlRow and ControlSlot
 

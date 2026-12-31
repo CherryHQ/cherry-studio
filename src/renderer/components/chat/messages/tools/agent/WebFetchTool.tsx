@@ -50,7 +50,7 @@ function PageLink({ page }: { page: ReturnType<typeof pageResult> }) {
 function PageExtract({ page }: { page: ReturnType<typeof pageResult> }) {
   const { t } = useTranslation()
   return (
-    <p className="m-0 whitespace-pre-wrap break-words text-[13px] text-muted-foreground">
+    <p className="m-0 text-[13px] break-words whitespace-pre-wrap text-muted-foreground">
       {page.codeText && <span className="block">{page.codeText}</span>}
       {page.text || (!page.codeText && t('local_agents.tool_result_unknown'))}
       {page.text.length === 2000 && '…'}
@@ -111,7 +111,7 @@ function FetchLabel({ count, empty, output }: { output: unknown; count: number; 
       <WebProviderMark output={output} fallback={<Globe size={14} aria-hidden />} />
       <span className="sr-only">{t('message.tools.labels.webFetch')}</span>
       {count > 1 && count}
-      {empty && <span className="text-muted-foreground text-xs">{t('message.tools.noData')}</span>}
+      {empty && <span className="text-xs text-muted-foreground">{t('message.tools.noData')}</span>}
     </span>
   )
 }
@@ -161,7 +161,7 @@ function FetchSourceChip({ page, className }: { page: ReturnType<typeof pageResu
     <span
       title={source?.label ?? label}
       className={cn(
-        'relative flex h-6 min-w-0 max-w-[340px] shrink items-center gap-1 rounded-full border border-border-subtle bg-card pr-2 pl-2 text-xs text-muted-foreground shadow-xs ring-2 ring-background',
+        'relative flex h-6 max-w-[340px] min-w-0 shrink items-center gap-1 rounded-full border border-border-subtle bg-card pr-2 pl-2 text-xs text-muted-foreground shadow-xs ring-2 ring-background',
         className
       )}>
       {source ? (

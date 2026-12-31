@@ -170,7 +170,7 @@ function createExportView(parts: any[], role: 'user' | 'assistant' | 'system' = 
 function createPastedTextExportView(
   sourceId: string,
   fileUrl: string,
-  options?: { label?: string; preface?: string }
+  options?: { label?: string; preface?: string; suffix?: string }
 ): MessageExportView {
   const label = options?.label ?? 'Pasted text.txt'
   const preface = options?.preface ?? 'Look at this:'
@@ -178,7 +178,7 @@ function createPastedTextExportView(
     [
       {
         type: 'text',
-        text: preface,
+        text: preface + (options?.suffix ?? ''),
         providerMetadata: {
           cherry: {
             composer: {
@@ -218,6 +218,17 @@ describe('export', () => {
       expect(getTitleFromString('标题，其余内容')).toBe('标题')
       expect(getTitleFromString('标题.其余内容')).toBe('标题')
       expect(getTitleFromString('标题,其余内容')).toBe('标题')
+    })
+
+    it('does not end the title at a period or comma inside a word or number', () => {
+      expect(getTitleFromString('Node.js is a JavaScript runtime. It uses V8.')).toBe('Node.js is a JavaScript runtime')
+      expect(getTitleFromString('Python 3.12 adds f-strings, and more')).toBe('Python 3.12 adds f-strings')
+      expect(getTitleFromString('About 1,500 people attended, says the report')).toBe('About 1,500 people attended')
+    })
+
+    it('does not reduce the title to the number of a list item', () => {
+      expect(getTitleFromString('1. Install the package\n2. Run it')).toBe('1. Install the package')
+      expect(getTitleFromString('1.2. Install the package. Then run it')).toBe('1.2. Install the package')
     })
 
     it('should extract first line if no punctuation', () => {
@@ -373,6 +384,35 @@ describe('export', () => {
       expect(result).toBe('Look at this:the full pasted content')
       expect(result).not.toContain('Pasted text.txt')
       expect(readTextMock).toHaveBeenCalledWith('/tmp/pasted_text.txt')
+    })
+
+    it.each(['<add key="Region" value="east" />', '  # Setup\n**literal** [cite:3f2a1b9c-1]\n'])(
+      'keeps pasted text literal when stripping Markdown from the surrounding message: %s',
+      async (pasted) => {
+        const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+        vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+        readTextMock.mockResolvedValue(pasted)
+        const message = createPastedTextExportView('config', 'file:///tmp/config.txt', { preface: '**Check**: ' })
+
+        expect.soft(await messageToPlainText(message)).toBe(`Check: ${pasted}`)
+        expect.soft(await messagesToPlainText([message])).toBe(`User:\nCheck: ${pasted}`)
+      }
+    )
+
+    it.each([
+      ['Error [ERR_MODULE_NOT_FOUND]: Cannot find package ', '', 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package '],
+      ['**Explain** [ERROR]: ', '', 'Explain [ERROR]: '],
+      ['**Explain** [cite:', '] **now**', 'Explain [cite:']
+    ])('keeps terminal output and formats prose around %s', async (preface, suffix, expected) => {
+      const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+      vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+      const pasted = 'Traceback\n    at main'
+      readTextMock.mockResolvedValue(pasted)
+      const message = createPastedTextExportView('trace', 'file:///tmp/trace.txt', { preface, suffix })
+      const plain = expected + pasted + (suffix ? '] now' : '')
+
+      expect.soft(await messageToPlainText(message)).toBe(plain)
+      expect.soft(await messagesToPlainText([message])).toBe(`User:\n${plain}`)
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {

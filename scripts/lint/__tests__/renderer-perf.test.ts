@@ -204,7 +204,7 @@ export function CodeViewer() {
 
 it('allows module-scoped action factories and small independent useCallback hooks', () => {
   const { diagnostics } = lintSources({
-    [`${dir}CleanCallbacks.tsx`]: `import { useCallback, useMemo, useRef, useState } from 'react'
+    [`${dir}CleanCallbacks.tsx`]: `import { useCallback, useLayoutEffect, useState } from 'react'
 
 function createActions(depsRef: { current: { setCount: (n: number) => void } }) {
   return {
@@ -215,9 +215,11 @@ function createActions(depsRef: { current: { setCount: (n: number) => void } }) 
 
 export function CleanProvider() {
   const [count, setCount] = useState(0)
-  const depsRef = useRef({ setCount })
-  depsRef.current = { setCount }
-  const actions = useMemo(() => createActions(depsRef), [])
+  const [depsRef] = useState(() => ({ current: { setCount } }))
+  useLayoutEffect(() => {
+    depsRef.current = { setCount }
+  }, [setCount, depsRef])
+  const [actions] = useState(() => createActions(depsRef))
   const inc = useCallback(() => setCount((v) => v + 1), [])
   const dec = useCallback(() => setCount((v) => v - 1), [])
   return (
@@ -230,5 +232,252 @@ export function CleanProvider() {
 }`
   })
 
-  expect(diagnostics.filter((d) => d.ruleId === 'renderer-perf/no-chained-callback-cluster')).toEqual([])
+  expect(diagnostics.filter((d) => d.ruleId.startsWith('renderer-perf/'))).toEqual([])
+})
+
+it('rejects unmemoized context values on both React 19 <*Context> and React 18 <*.Provider>', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}BadContextValue.tsx`]: `import { createContext, type ReactNode } from 'react'
+
+const TabsContext = createContext<{ id: string } | null>(null)
+const LegacyContext = createContext<unknown>(null)
+
+export function BadContextValue({ id, children }: { id: string; children: ReactNode }) {
+  const localValue = { id }
+  return (
+    <TabsContext value={localValue}>
+      <TabsContext value={{ id }}>
+        <LegacyContext.Provider value={[id]}>
+          <LegacyContext.Provider value={() => id}>
+            <LegacyContext.Provider value={new Map([[id, true]])}>
+              {children}
+            </LegacyContext.Provider>
+          </LegacyContext.Provider>
+        </LegacyContext.Provider>
+      </TabsContext>
+    </TabsContext>
+  )
+}`
+  })
+
+  const ctxDiagnostics = diagnostics.filter((d) => d.ruleId === 'renderer-perf/no-constructed-context-value')
+  expect(ctxDiagnostics).toHaveLength(5)
+  expect(ctxDiagnostics.every((d) => d.severity === 'error')).toBe(true)
+  expect(ctxDiagnostics.filter((d) => d.message.includes('TabsContext'))).toHaveLength(2)
+  expect(ctxDiagnostics.filter((d) => d.message.includes('LegacyContext.Provider'))).toHaveLength(3)
+})
+
+it('allows memoized, stateful, primitive, and module-constant context values', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}GoodContextValue.tsx`]: `import { createContext, useMemo, useState, type ReactNode } from 'react'
+
+const TabsContext = createContext<{ id: string } | null>(null)
+const FlagContext = createContext(false)
+const STATIC_VALUE = { id: 'static' }
+
+function useStableController(id: string) {
+  return useMemo(() => ({ id }), [id])
+}
+
+export function GoodContextValue({ id, children }: { id: string; children: ReactNode }) {
+  const memoValue = useMemo(() => ({ id }), [id])
+  const [stateValue] = useState(() => ({ id }))
+  const hookValue = useStableController(id)
+  return (
+    <TabsContext value={memoValue}>
+      <TabsContext value={stateValue}>
+        <TabsContext value={STATIC_VALUE}>
+          <TabsContext value={hookValue}>
+            <FlagContext value={true}>{children}</FlagContext>
+          </TabsContext>
+        </TabsContext>
+      </TabsContext>
+    </TabsContext>
+  )
+}`
+  })
+
+  expect(diagnostics.filter((d) => d.ruleId === 'renderer-perf/no-constructed-context-value')).toEqual([])
+})
+
+it('rejects render-phase ref mutations and synchronous render-phase calls to depsRef-backed controllers', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}BadRenderRef.tsx`]: `import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+
+class SampleController {
+  constructor(private readonly depsRef: { current: { items: string[] } }) {}
+  canDelete = () => this.depsRef.current.items.length > 0
+}
+
+function createSampleActions(depsRef: { current: { items: string[] } }) {
+  return {
+    getCount: () => depsRef.current.items.length
+  }
+}
+
+export function useBadRenderRef(items: string[]) {
+  const latestRef = useRef(items)
+  latestRef.current = items
+
+  const nestedRef = useRef({ count: 0 })
+  nestedRef.current.count += 1
+
+  const [depsRef] = useState(() => ({ current: { items } }))
+  useLayoutEffect(() => {
+    depsRef.current = { items }
+  }, [items, depsRef])
+
+  const [controller] = useState(() => new SampleController(depsRef))
+  const actions = useMemo(() => createSampleActions(depsRef), [depsRef])
+
+  const canDelete = controller.canDelete()
+  const count = useMemo(() => {
+    latestRef.current = items
+    return actions.getCount()
+  }, [items, actions])
+
+  return { canDelete, count }
+}`
+  })
+
+  const refDiagnostics = diagnostics.filter((d) => d.ruleId === 'renderer-perf/no-render-phase-ref-mutation')
+  expect(refDiagnostics).toHaveLength(5)
+  expect(refDiagnostics.every((d) => d.severity === 'error')).toBe(true)
+  expect(refDiagnostics.filter((d) => d.message.includes('latestRef.current'))).toHaveLength(2)
+  expect(refDiagnostics.some((d) => d.message.includes('nestedRef.current'))).toBe(true)
+  expect(refDiagnostics.some((d) => d.message.includes('controller.canDelete'))).toBe(true)
+  expect(refDiagnostics.some((d) => d.message.includes('actions.getCount'))).toBe(true)
+})
+
+it('allows guarded lazy ref initialization, effect/handler ref mutations, and non-invoked controller method references', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}GoodRenderRef.tsx`]: `import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+
+class SampleController {
+  constructor(private readonly depsRef: { current: { value: number } }) {}
+  run = () => this.depsRef.current.value + 1
+  dispose = () => {}
+}
+
+export function GoodRenderRef({ value }: { value: number }) {
+  const lazyRef = useRef<{ ready: boolean } | null>(null)
+  if (!lazyRef.current) {
+    lazyRef.current = { ready: true }
+  }
+
+  const nullishRef = useRef<number | null>(null)
+  nullishRef.current ??= value
+
+  const [depsRef] = useState(() => ({ current: { value } }))
+  useLayoutEffect(() => {
+    depsRef.current = { value }
+  }, [value, depsRef])
+
+  const [controller] = useState(() => new SampleController(depsRef))
+
+  useEffect(() => () => controller.dispose(), [controller])
+
+  const onClick = useCallback(() => {
+    nullishRef.current = controller.run()
+  }, [controller])
+
+  const handlers = useMemo(
+    () => ({
+      trigger: () => {
+        nullishRef.current = controller.run()
+      }
+    }),
+    [controller]
+  )
+
+  return (
+    <button type="button" onClick={onClick} onDoubleClick={controller.run} onMouseEnter={handlers.trigger}>
+      {value}
+    </button>
+  )
+}`
+  })
+
+  expect(diagnostics.filter((d) => d.ruleId === 'renderer-perf/no-render-phase-ref-mutation')).toEqual([])
+})
+
+it('rejects module-scope stateful closure controller factories with many lets and closures', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}BadStatefulFactory.ts`]: `export function createHeavyController() {
+  let active = false
+  let frameId: number | null = null
+  let scrollTop = 0
+
+  const start = () => { active = true }
+  const stop = () => { active = false }
+  const reset = () => { scrollTop = 0 }
+  const schedule = () => { frameId = 1 }
+  const cancel = () => { frameId = null }
+  const getActive = () => active
+  const getFrameId = () => frameId
+  const getScrollTop = () => scrollTop
+
+  const api = { start, stop, reset, schedule, cancel, getActive, getFrameId, getScrollTop }
+  return api
+}`
+  })
+
+  const factoryDiagnostics = diagnostics.filter(
+    (d) => d.ruleId === 'renderer-perf/prefer-class-for-stateful-controller'
+  )
+  expect(factoryDiagnostics).toHaveLength(1)
+  expect(factoryDiagnostics[0].severity).toBe('error')
+  expect(factoryDiagnostics[0].message).toContain('createHeavyController')
+  expect(factoryDiagnostics[0].message).toContain('3 mutable')
+  expect(factoryDiagnostics[0].message).toContain('8 nested/returned closures')
+})
+
+it('allows prototype classes, stateless action factories, and non-controller helpers', () => {
+  const { diagnostics } = lintSources({
+    [`${dir}GoodControllerPatterns.ts`]: `export class HeavyController {
+  private active = false
+  private frameId: number | null = null
+  private scrollTop = 0
+
+  start = () => { this.active = true }
+  stop = () => { this.active = false }
+  reset = () => { this.scrollTop = 0 }
+  schedule = () => { this.frameId = 1 }
+  cancel = () => { this.frameId = null }
+  getActive = () => this.active
+  getFrameId = () => this.frameId
+  getScrollTop = () => this.scrollTop
+}
+
+export function createStatelessActions(depsRef: { current: { run: (n: number) => void } }) {
+  return {
+    a: () => depsRef.current.run(1),
+    b: () => depsRef.current.run(2),
+    c: () => depsRef.current.run(3),
+    d: () => depsRef.current.run(4),
+    e: () => depsRef.current.run(5),
+    f: () => depsRef.current.run(6),
+    g: () => depsRef.current.run(7),
+    h: () => depsRef.current.run(8)
+  }
+}
+
+export function parseItems(items: string[]) {
+  let count = 0
+  let totalLength = 0
+  let last = ''
+  for (let i = 0; i < items.length; i += 1) {
+    count += 1
+    totalLength += items[i].length
+    last = items[i]
+  }
+  const normalized = items
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0)
+    .map((x) => x.toLowerCase())
+  return { count, totalLength, last, normalized }
+}`
+  })
+
+  expect(diagnostics.filter((d) => d.ruleId === 'renderer-perf/prefer-class-for-stateful-controller')).toEqual([])
 })
