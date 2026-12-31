@@ -24,7 +24,7 @@ import {
   type LlmInitData,
   type LlmLoadPlan
 } from '../llm/protocol'
-import { translationPrompt } from './prompt'
+import { translationPrompt } from './prompts'
 
 /** Room for one stretch of speech and its translation. More context only costs memory. */
 const CONTEXT_TOKENS = 2048
