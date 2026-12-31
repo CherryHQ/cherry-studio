@@ -8,6 +8,31 @@ schema_tag=$(jq -er .schemaTag "$distribution")
 work=${RUNNER_TEMP:?}
 checkout="$work/distribution"
 cli=(node --import tsx scripts/official-plugins/release.ts)
+source_sha=${PLUGIN_SOURCE_SHA:-${GITHUB_SHA:-}}
+
+release_source() {
+  local sha=$GITHUB_SHA project=$GITHUB_REPOSITORY ancestor pulls matches
+  if [[ ${BOOTSTRAP:-false} == true ]]; then echo "$sha"; return; fi
+  if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+    sha=${VALUE:?Expected the original version merge SHA}
+    [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full merge SHA' >&2; exit 1; }
+    ancestor=$(gh api --jq '.merge_base_commit.sha' "repos/$project/compare/$sha...$GITHUB_SHA?per_page=1")
+    [[ $ancestor == "$sha" ]] || { echo 'Release commit is outside main' >&2; exit 1; }
+  fi
+  pulls=$(gh api --paginate --slurp "repos/$project/commits/$sha/pulls?per_page=100")
+  matches=$(jq -r --arg sha "$sha" --arg project "$project" '
+    [.[][] | select(.merged_at and .merge_commit_sha == $sha and
+      .base.repo.full_name == $project and .base.ref == "main" and
+      .head.repo.full_name == $project and .head.ref == "changeset-release/main")] | length' <<< "$pulls")
+  if [[ $matches == 1 ]]; then
+    echo "$sha"
+  elif [[ $GITHUB_EVENT_NAME == push && $matches == 0 ]]; then
+    echo 'Skipping a push outside the Changesets version PR' >&2
+  else
+    echo 'Expected exactly one merged Changesets version PR' >&2
+    exit 1
+  fi
+}
 
 download() {
   curl -q --proto '=https' --fail --silent --show-error --max-time 90 --retry 2 --retry-all-errors --retry-max-time 300 --max-filesize "$3" -o "$2" "$1"
@@ -92,16 +117,17 @@ publish_schemas() {
 }
 
 publish_npm() {
-  local file=$1 metadata url status tag
+  local operation=$1 file=$2 metadata url status tag
   : "${PLUGIN_ID:?Expected an official plugin ID}"
-  metadata=$("${cli[@]}" check "$file" "$GITHUB_SHA")
+  metadata=$("${cli[@]}" check "$file" "$source_sha")
   url=$(jq -er .assetUrl <<<"$metadata")
   tag=$(jq -er .channel <<<"$metadata")
   status=$(curl -q --proto '=https' --silent --show-error --max-time 30 --head -o /dev/null --write-out '%{http_code}' "$url")
   case "$status" in
     200) download "$url" "$work/existing.tgz" "$(jq -er .tarballLength <<<"$metadata")"
          cmp "$file" "$work/existing.tgz" ;;
-    404) npm publish "$file" --ignore-scripts --access public --provenance --tag "$tag" --registry=https://registry.npmjs.org ;;
+    404) [[ $operation == npm ]] || { echo 'Recovery requires an existing npm archive' >&2; exit 1; }
+         npm publish "$file" --ignore-scripts --access public --provenance --tag "$tag" --registry=https://registry.npmjs.org ;;
     *) echo "Unexpected npm response: $status" >&2; exit 1 ;;
   esac
 }
@@ -136,7 +162,7 @@ sign_catalog() {
   if [[ ${BOOTSTRAP:-false} == true && ! -f $previous ]]; then previous=-; fi
   set --
   case "$ACTION" in
-    append) set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$GITHUB_SHA" ;;
+    append) set -- "$work/package/${PLUGIN_ID:?}/package.tgz" "$source_sha" ;;
     revoke|floor) set -- "${PLUGIN_ID:?}" "${VALUE:?}" ;;
     renew) ;;
     *) exit 1 ;;
@@ -158,7 +184,7 @@ push_catalog() {
     # Replaying bootstrap can only verify the original publication.
     if [[ ${BOOTSTRAP:-false} == true && -f $work/previous.json ]]; then exit 1; fi
     git -C "$checkout" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-      commit -m "chore(plugins): $ACTION from $GITHUB_SHA"
+      commit -m "chore(plugins): $ACTION from $source_sha"
   fi
   # A concurrent update rejects this fast-forward. Rebuild against the new checkpoint on retry.
   git -C "$checkout" -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/catalog
@@ -173,8 +199,9 @@ push_catalog() {
 }
 
 case "$1" in
+  source) release_source ;;
   schemas) publish_schemas ;;
-  npm) [[ $# == 2 ]] || exit 1; publish_npm "$2" ;;
+  npm|verify-npm) [[ $# == 2 ]] || exit 1; publish_npm "$@" ;;
   verify-schemas) require_schemas ;;
   prepare) prepare_catalog ;;
   sign) sign_catalog ;;

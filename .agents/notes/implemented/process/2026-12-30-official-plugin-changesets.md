@@ -22,7 +22,7 @@ Publishing private workspaces directly would distribute source packages without 
 
 ## Consequences
 
-A listing can briefly precede npm mirror availability. Installation still checks signed integrity and length. If a job fails, rerun the same commit after propagation. A new digest still needs a separate Worker or live update decision. Restore catalog reviewers before rolling back either workflow.
+A listing can briefly precede npm mirror availability. Installation still checks signed integrity and length. Retry failed pushes at the same commit after propagation. For older PR runs rejected by the environment, use [catalog recovery from main](../bug-fix/2026-12-31-official-plugin-main-deployment.md). A new digest still needs a separate Worker or live update decision. Restore catalog reviewers before rolling back either workflow.
 
 ## Verification
 
