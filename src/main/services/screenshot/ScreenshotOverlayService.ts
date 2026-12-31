@@ -371,6 +371,9 @@ export class ScreenshotOverlayService extends BaseService {
           this.overlayMediaIds.set(windowId, mediaId)
           snapOverlays.push({ windowId, display })
 
+          // Interface scaling also zooms pooled windows. The frozen display must stay in screen coordinates.
+          window.webContents.zoomFactor = 1
+
           // Transparent first so the OS show animation is never visible.
           window.setOpacity(0)
           // macOS drops the fullscreen-auxiliary collection behavior on hide(). Reapply it

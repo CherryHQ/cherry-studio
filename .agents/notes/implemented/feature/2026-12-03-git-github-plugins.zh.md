@@ -8,7 +8,7 @@ Status: implemented
 
 [Git 官方包决策](../architecture/2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
-[服务端查询契约](../architecture/2026-12-30-github-server-queries.md)为 Git 和 GitHub 各提供一个 `ctx.query` 客户端。Git 包发布操作入口，负责查询和写入。渲染进程的原生控件保留提交草稿、已选文件和差异导航。回合快照、仓库预览和列表偏好存入 `ctx.cache`。清缓存后，评审会话关联仍保存在 `ctx.storage`。本文继续约定工作树安全、写入前的实时检查和评审进度。
+[服务端查询契约](../architecture/2026-12-30-github-server-queries.md)为 Git 和 GitHub 各提供一个 `ctx.query` 客户端。Git 包发布操作入口，负责查询和写入。渲染进程的原生控件保留提交草稿和差异导航。回合快照、仓库预览和列表偏好存入 `ctx.cache`。清缓存后，评审会话关联仍保存在 `ctx.storage`。本文继续约定工作树安全、写入前的实时检查和评审进度。
 
 ## Problem
 
@@ -125,7 +125,7 @@ Git 和 GitHub 在 Server 的 `setup` 中调用 `ctx.registerSurfaces` 注册扩
    - **视图模式**：宿主 `Changes` 面板直接消费 `plugins/vcs` 提供的文件摘要（含 `+add/-del` 统计），提供单子目录自动压缩的文件树（如 `src/main/services`）与路径过滤。
    - **Reviewed 审阅流**：每个文件行与 diff 顶栏都提供一键 **Reviewed** 切换按钮，顶栏展示 `已审 X / Y` 进度、**隐藏已审** 开关，diff 视图提供 **标记已审并跳下一个** 快捷操作；后续回合或编辑改动文件时指纹变化，自动重置未审并提示“上次审阅后有变更”。
    - **Diff 渲染**：`plugins/vcs` 经由 `agentDiffSourcePoint` 向宿主提供 diff 作用域、文件摘要、patch、可选全文与 Git 操作；点击任何文件均在宿主自有的 `DiffReviewPanel.tsx` / `StyledDiffView.tsx` 适配层（详见 [Host Diff 渲染底座](../architecture/2026-12-15-host-diff-surface.md)）及共享 Pierre Worker 池中渲染，`plugins/vcs` 零直接导入 `@pierre/diffs`。
-   - **Git 写操作**：单文件与批量 **Stage**、**Unstage**、**Discard**（二次确认，删除未跟踪文件给出显式提示），以及内联 **Commit**（提交信息、`Amend` 开关、空暂存区时支持一键“暂存全部并提交”）。
+   - **Git 操作**：[概览行](../architecture/2026-12-31-plugin-slot-interactions.md)打开原生差异并提供仓库操作。提交对话框核对全部本地变更的提交信息。在差异中查看文件不会将其选作提交范围。
 
 ### 6. 业务逻辑：GitHub 鉴权与 `PR` 右侧边栏
 
@@ -215,7 +215,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 - AC1 — `packages/plugin-sdk/package.json`、`packages/plugin-sdk/tests/boundary/dependencies.test.ts`、`packages/plugin-sdk/tests/unit/sdk.test.ts`、`plugins/vcs/src/contract/index.ts`、`plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts`、`plugins/github/src/server/__tests__/moduleBoundaries.test.ts`、`oxlint.config.mts` 与 `src/renderer/components/plugins/__tests__/PluginHostIntegration.test.tsx` 验证了宿主侧 SDK 边界、仅限 `./contract` 的跨插件导入与 oRPC 传输。
 - AC2 — `plugins/vcs/src/server/worktreeProvisioner.ts`、`plugins/vcs/src/server/__tests__/worktreeProvisioner.test.ts` 与 `plugins/vcs/src/server/__tests__/targetBranchRef.test.ts` 覆盖了规范仓库校验、托管 worktree 环境绑定、会话目标分支持久化、detached HEAD 处理及移入回收站不删 worktree。
 - AC3 — `plugins/vcs/src/server/turnSnapshots.ts`、`plugins/vcs/src/server/snapshot.ts` 与 `plugins/vcs/src/server/__tests__/turnSnapshots.test.ts` 验证了基于临时索引存入 `ctx.cache.namespace("turn-snapshots", { persist: true })` 的每回合树快照、`incomplete` 基线标记以及清缓存不触碰 worktree。
-- AC4 — `src/renderer/components/plugins/versionControl/vcsDiffSource.ts`、`src/renderer/components/plugins/versionControl/__tests__/vcsDiffSource.test.ts`、`src/renderer/components/plugins/versionControl/VcsChangesSection.tsx`、`src/renderer/components/plugins/versionControl/__tests__/VcsChangesSection.test.tsx`、`src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 覆盖了经由 `agentDiffSourcePoint` 接入宿主 Changes 面板的 VCS diff 作用域。
+- AC4 — `src/renderer/components/plugins/versionControl/vcsDiffSource.ts`、`src/renderer/components/plugins/versionControl/__tests__/vcsDiffSource.test.ts`、`plugins/vcs/src/server/changesSummary.tsx`、`src/renderer/components/plugins/__tests__/PluginSurfaceWorker.test.tsx`、`src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 覆盖了经由 `agentDiffSourcePoint` 接入宿主 Changes 面板的 VCS diff 作用域。
 - AC5 — `src/renderer/components/diff/DiffReviewPanel.tsx` 与 `src/renderer/components/diff/__tests__/DiffReviewPanel.test.tsx` 验证了按指纹持久化已审状态、计数、隐藏已审、标记已审并跳下一个及再次修改后的自动失效。
 - AC6 — `plugins/vcs/src/server/git.ts`、`plugins/vcs/src/server/vcsProvider.ts`、`plugins/vcs/src/server/__tests__/git.test.ts`、`plugins/vcs/src/server/__tests__/vcsProvider.test.ts`、`plugins/vcs/src/server/__tests__/refs.test.ts`、`src/renderer/components/plugins/versionControl/VcsDiffHeaderActions.tsx` 与 `src/renderer/components/plugins/versionControl/__tests__/VcsDiffHeaderActions.test.tsx` 覆盖了参数数组 Git 操作、目标分支切换与冲突提示。
 - AC7 — `plugins/github/src/server/githubAdapter.ts`、`plugins/github/src/server/cli.ts`、`plugins/github/src/server/__tests__/githubAdapter.test.ts`、`plugins/github/src/server/__tests__/cli.test.ts` 与 `plugins/github/src/server/__tests__/cli.stdin.test.ts` 覆盖了 `gh` CLI 探测、Device Flow 与 PAT 存入 `ctx.storage.kv` / `ctx.secrets` 以及令牌隔离。

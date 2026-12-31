@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type Dispatch, type SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useSharedCacheValue } from '@data/hooks/useCache'
@@ -13,13 +13,28 @@ import { cliTabIcon } from '@renderer/utils/tabIcons'
 import type { CliProviderConfig } from '@shared/data/preference/preferenceTypes'
 import type { Provider } from '@shared/data/types/provider'
 import { CodeCli, isApiGatewayProviderId } from '@shared/types/codeCli'
+import { redactEmbeddedUrls, redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 import { useManagedToolStatus } from './useManagedToolStatus'
 
 const logger = loggerService.withContext('useOpenClawGatewayController')
 
+export type OpenClawStartupError = {
+  operation: StartupOperation
+  message: string
+  /** A thrown failure with the same redaction as `message`, kept for Details. */
+  cause?: { name: string; message: string; stack?: string }
+}
+export type OpenClawStartupErrorState = readonly [
+  OpenClawStartupError | null,
+  Dispatch<SetStateAction<OpenClawStartupError | null>>
+]
+
 interface UseOpenClawGatewayControllerOptions {
   selectedCliTool: CodeCli
+  /** Page-scoped owner for the retained startup error; falls back to local state when omitted. */
+  startupErrorState?: OpenClawStartupErrorState
+  openClawVersion?: string
   enabledProvider?: Provider
   currentProviderConfig?: CliProviderConfig | null
   upsertProviderConfig: (
@@ -27,6 +42,17 @@ interface UseOpenClawGatewayControllerOptions {
     partial: Pick<CliProviderConfig, 'modelId'> & Partial<CliProviderConfig>
   ) => Promise<string>
   setCurrentProvider: (providerId: string | null) => Promise<void>
+}
+
+export type StartupOperation = 'Sync OpenClaw configuration' | 'Start OpenClaw gateway' | 'Open OpenClaw dashboard'
+
+const redactStartupText = (text: string) => redactSecretTokens(redactSecretText(redactEmbeddedUrls(text)))
+
+function startupErrorFrom(operation: StartupOperation, thrown: unknown): OpenClawStartupError {
+  const message = redactStartupText(thrown instanceof Error ? thrown.message : String(thrown))
+  if (!(thrown instanceof Error)) return { operation, message }
+  const stack = thrown.stack ? redactStartupText(thrown.stack) : undefined
+  return { operation, message, cause: { name: thrown.name, message, stack } }
 }
 
 interface OpenClawGatewayController {
@@ -37,11 +63,16 @@ interface OpenClawGatewayController {
   stopping: boolean
   onLaunch: () => Promise<void>
   onStop: () => Promise<void>
+  startupError: OpenClawStartupError | null
   onOpenDashboard: () => Promise<void>
+  onCopyStartupError: () => Promise<void>
+  onDismissStartupError: () => void
 }
 
 export function useOpenClawGatewayController({
   selectedCliTool,
+  openClawVersion,
+  startupErrorState,
   enabledProvider,
   currentProviderConfig,
   upsertProviderConfig,
@@ -57,6 +88,8 @@ export function useOpenClawGatewayController({
   const owned = useSharedCacheValue('feature.openclaw.gateway_owned')
   const [launching, setLaunching] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const localStartupErrorState = useState<OpenClawStartupError | null>(null)
+  const [startupError, setStartupError] = startupErrorState ?? localStartupErrorState
 
   const openDashboard = useCallback(async () => {
     const dashboardUrl = await ipcApi.request('openclaw.get_dashboard_url')
@@ -83,7 +116,7 @@ export function useOpenClawGatewayController({
     })
     if (!parsedModelId) return
 
-    let step = 'openclaw.sync_config'
+    let operation: StartupOperation = 'Sync OpenClaw configuration'
     try {
       setLaunching(true)
       const syncResult = await ipcApi.request('openclaw.sync_config', {
@@ -92,35 +125,51 @@ export function useOpenClawGatewayController({
         ...(enabledProvider && isApiGatewayProviderId(enabledProvider.id) && { viaGateway: true })
       })
       if (!syncResult.success) {
-        const detail = syncResult.message?.trim()
-        toast.error({
-          title: t('code.apply_failed'),
-          description: detail,
-          cause: detail ? { message: detail } : undefined,
-          data: { source: 'code.openclaw', operation: 'openclaw.sync_config' }
-        })
+        setStartupError({ operation, message: redactStartupText(syncResult.message) })
         return
       }
 
-      step = 'openclaw.start_gateway'
+      operation = 'Start OpenClaw gateway'
       const startResult = await ipcApi.request('openclaw.start_gateway', { port: gatewayPort })
       if (!startResult.success) {
-        const detail = startResult.message?.trim()
-        toast.error({
-          title: t('code.launch.error'),
-          description: detail,
-          cause: detail ? { message: detail } : undefined,
-          data: { source: 'code.openclaw', operation: 'openclaw.start_gateway' }
-        })
+        setStartupError({ operation, message: redactStartupText(startResult.message) })
         return
       }
     } catch (err) {
       logger.error('Failed to launch OpenClaw dashboard:', err as Error)
-      toastAppError(t('code.launch.error'), err, { source: 'code.openclaw', operation: step })
+      setStartupError(startupErrorFrom(operation, err))
     } finally {
       setLaunching(false)
     }
-  }, [currentProviderConfig, enabledProvider, gatewayPort, setCurrentProvider, upsertProviderConfig, t])
+  }, [currentProviderConfig, enabledProvider, gatewayPort, setCurrentProvider, setStartupError, upsertProviderConfig])
+
+  const handleCopyStartupError = useCallback(async () => {
+    if (!startupError) return
+
+    const appVersion = await ipcApi
+      .request('app.get_info')
+      .then(({ version }) => version)
+      .catch(() => 'unknown')
+    // A system-installed OpenClaw has no version in the binary snapshot, so ask the
+    // service (it runs `--version`) rather than reporting "unknown" for a working install.
+    const resolvedOpenClawVersion =
+      openClawVersion ?? (await ipcApi.request('openclaw.get_version').catch(() => undefined))
+    const details = [
+      `Operation: ${startupError.operation}`,
+      `Error: ${startupError.message}`,
+      `Cherry Studio version: ${appVersion}`,
+      `OpenClaw version: ${resolvedOpenClawVersion ?? 'unknown'}`
+    ].join('\n')
+
+    try {
+      await navigator.clipboard.writeText(redactStartupText(details))
+      toast.success(t('common.copied'))
+    } catch {
+      toast.error(t('common.copy_failed'))
+    }
+  }, [openClawVersion, startupError, t])
+
+  const handleDismissStartupError = useCallback(() => setStartupError(null), [setStartupError])
 
   const handleStop = useCallback(async () => {
     try {
@@ -148,29 +197,23 @@ export function useOpenClawGatewayController({
   }, [t])
 
   const handleOpenDashboard = useCallback(async () => {
-    let step = 'openclaw.start_gateway'
+    let operation: StartupOperation = 'Start OpenClaw gateway'
     try {
       setLaunching(true)
       const result = await ipcApi.request('openclaw.start_gateway', { port: gatewayPort })
       if (!result.success) {
-        const detail = result.message?.trim()
-        toast.error({
-          title: t('code.launch.error'),
-          description: detail,
-          cause: detail ? { message: detail } : undefined,
-          data: { source: 'code.openclaw', operation: step }
-        })
+        setStartupError({ operation, message: redactStartupText(result.message) })
         return
       }
-      step = 'openclaw.open_dashboard'
+      operation = 'Open OpenClaw dashboard'
       await openDashboard()
     } catch (err) {
       logger.error('Failed to open OpenClaw dashboard:', err as Error)
-      toastAppError(t('code.launch.error'), err, { source: 'code.openclaw', operation: step })
+      setStartupError(startupErrorFrom(operation, err))
     } finally {
       setLaunching(false)
     }
-  }, [gatewayPort, openDashboard, t])
+  }, [gatewayPort, openDashboard, setStartupError])
 
   return {
     canStop: !!owned,
@@ -180,6 +223,9 @@ export function useOpenClawGatewayController({
     stopping,
     onLaunch: handleLaunch,
     onStop: handleStop,
-    onOpenDashboard: handleOpenDashboard
+    startupError,
+    onOpenDashboard: handleOpenDashboard,
+    onCopyStartupError: handleCopyStartupError,
+    onDismissStartupError: handleDismissStartupError
   }
 }

@@ -66,7 +66,12 @@ function reviewState(row: Row, labels: Language) {
   return row.isDraft ? labels['pr.state.draft'] : undefined
 }
 
-function snapshot(rows: Row[], labels: Language, account: string, repository?: ExpectedGitHubRepo): SurfaceSnapshot {
+function snapshot(
+  rows: Row[],
+  labels: Language,
+  account: string,
+  repository?: ExpectedGitHubRepo
+): SurfaceSnapshot<SurfaceAction> {
   const entries = rows.map((row) => {
     const { host, owner, repo, number, checksFailed, checksPending, checksPassed } = row
     const target = { host, owner, repo, number, account }
@@ -193,7 +198,7 @@ export function createReviewSurfaces(
   bindings: Bindings,
   i18n: Readonly<Record<string, Language>>,
   events?: ServerPluginContext['events']
-): SurfaceProvider<GitHubModel> {
+): SurfaceProvider<GitHubModel, SurfaceAction> {
   const declaration: SurfaceDeclaration = {
     workspace: {
       ...githubSlots.workspace,

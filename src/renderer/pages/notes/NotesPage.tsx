@@ -1221,7 +1221,7 @@ const NotesPage: FC<NotesPageProps> = ({ notePath, onNoteOpened }) => {
           {shouldRetainMissingDraft && (
             <div
               role="alert"
-              className="border-warning-border bg-warning-subtle text-warning-subtle-foreground shrink-0 border-b px-3 py-2 text-xs">
+              className="shrink-0 border-b border-warning-border bg-warning-subtle px-3 py-2 text-xs text-warning-subtle-foreground">
               {t('notes.file_removed_draft')}
             </div>
           )}

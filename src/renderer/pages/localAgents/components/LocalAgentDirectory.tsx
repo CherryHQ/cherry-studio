@@ -71,6 +71,7 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
+import { isBaseLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
@@ -279,10 +280,11 @@ export function LocalAgentDirectory({
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
   })
-  const localAgents = [
+  const allAgents = [
     ...agents,
     ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ].filter((a) => a.type === 'local')
+  ]
+  const localAgents = allAgents.filter((a) => isBaseLocalAgent(a))
   const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
     !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
       ? 2
@@ -311,7 +313,13 @@ export function LocalAgentDirectory({
   )
   const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
-  const entry = entries.find((e) => e.id === selected || e.agent?.id === selected)
+  const selectedAgent = allAgents.find((a) => a.id === selected)
+  const baseOwner =
+    selectedAgent && !isBaseLocalAgent(selectedAgent)
+      ? resolveBaseLocalRuntimeAgent(localAgents, selectedAgent.localRuntime)
+      : undefined
+  const effectiveSelected = baseOwner?.localRuntime?.presetId ?? baseOwner?.id ?? selected
+  const entry = entries.find((e) => e.id === effectiveSelected || e.agent?.id === effectiveSelected)
   const sharedInstallEntry =
     entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
       ? sharedInstallingAgents?.[entry.preset.id]
@@ -721,7 +729,9 @@ export function LocalAgentDetails({
     !modelList && available && initial.enabled,
     agent
   )
-  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
+  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [], undefined, {
+    profileEnv: agent?.configuration?.env_vars
+  })
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
     autoUpgrade: true
   })

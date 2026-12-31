@@ -10,7 +10,7 @@ Status: implemented
 
 ## 当前行为与证据
 
-在 `001c222ca864` 上，只把 [GitHub 清单](../../../../plugins/github/plugin.json)中的版本从 `1.0.0` 改为 `1.1.0`，可以通过[离线解析](../../../../src/main/features/plugins/package/official/manifest.ts)。增加 `extensions["com.cherryai.github"]` 不改变宿主读取的字段。在 `com.cherryai.studio` 内增加 `metadata`，或只把嵌套 Schema 的标签改为 `schema-v1.0.1`，都会被拒绝。
+在 `001c222ca864` 上，只把 [GitHub 清单](../../../../plugins/github/plugin.json)中的版本从 `1.0.0` 改为 `1.1.0`，可以通过[离线解析](../../../../packages/agent-plugin-format/src/manifest.ts)。增加 `extensions["com.cherryai.github"]` 不改变宿主读取的字段。在 `com.cherryai.studio` 内增加 `metadata`，或只把嵌套 Schema 的标签改为 `schema-v1.0.1`，都会被拒绝。
 
 当时[目录客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)能筛选兼容版本，但[管理器](../../../../src/main/features/plugins/PluginManagerService.ts)会剔除已安装的 ID，[IPC 处理器](../../../../src/main/ipc/handlers/plugin.ts)固定传入 `installOnly: true`。[重启测试](../../../../src/main/features/plugins/__tests__/PluginManagerService.test.ts)绕过 IPC，直接暂存更新。当时只有隔离试跑提供 Worker 执行审批。
 
@@ -31,7 +31,7 @@ Status: implemented
 
 | 所有者 | 写入内容与使用方 |
 | --- | --- |
-| 发布方 | 发布不可变的包、兼容版本范围、签名目录记录和明确授予的执行审批。宿主负责验证。 |
+| 发布方 | 发布不可变的包、兼容版本范围、签名目录记录和热更新审批。宿主负责验证。 |
 | 插件作者 | 负责业务逻辑、随包页面和样式，并通过 [`setup(ctx)`](../../../../packages/plugin-sdk/src/server/index.ts) 注册贡献。宿主定义可用 API 和插槽类型。 |
 | 插件管理器 | 选择可更新版本，将用户确认绑定到窗口和基础版本，按插件 ID 串行处理变更并提交安装记录。各窗口展示它提供的状态。 |
 | 激活逻辑与[注册表](../../../../src/main/services/plugins/PluginRegistryService.ts) | 停止接收新调用，释放旧实例，在内部准备注册，提交后再公开。[窗口宿主](2026-12-27-plugin-ui-surfaces.md)负责移除旧视图并使动作绑定失效。 |
@@ -96,6 +96,8 @@ CLI、发布流程和安装器共用语义校验器。拒绝格式错误或无�
 
 ### 让已安装的插件可以更新
 
+[更新交付提案](../../proposed/architecture/2026-12-31-official-plugin-update-delivery.md)包含下文的 Worker 规则。定时检查、通知和自动判定热切换资格仍处于提案阶段。可用更新的筛选、宿主权限、激活与恢复仍由本决策约束。
+
 保留[首次安装确认流程](2026-12-28-plugin-host-extensions.md)。检查目录时，将符合条件的发布版本与本机已安装的官方版本比较，停用的插件也参与。展示当前版本、兼容的最高新版本和包大小。IPC 区分首次安装与更新。主进程拒绝基础版本已变、更换来源、降级或已有待处理更新的请求。未经用户选择不自动下载。
 
 [安装器](../../../../src/main/features/plugins/package/official/OfficialInstaller.ts)将 `plugin.official.preview_update` 绑定到已安装版本和摘要。只有 `plugin.official.confirm_update` 可以暂存这次预览。[设置面板](../../../../src/renderer/pages/extensions/plugins/OfficialPluginSettings.tsx)从安装记录读取待生效状态，重试时复用已下载的包。
@@ -108,21 +110,21 @@ CLI、发布流程和安装器共用语义校验器。拒绝格式错误或无�
 
 [现有发布流程](../../../../docs/dev/references/plugin/publishing.md)在目录旁发布单独签名的 `approvals.json`。目录结构不变，拒绝未知字段的客户端仍可读取。文件绑定当前目录序号，每项审批绑定插件 ID、版本和归档摘要。宿主使用内置公钥验证。插件不能通过包内声明自行取得审批。
 
-分别审批热切换和 [Worker 执行](2026-12-27-plugin-slot-web-worker.md)。审批缺失、过期或无效时，只关闭对应选项。缺少热切换审批时重启生效，缺少 Worker 审批时显示已校验的静态 GenUI 文档。
+评审官方包时一并检查 [Worker 代码](2026-12-27-plugin-slot-web-worker.md)。启用已验签的插件包即可使用其声明的 Worker。宿主忽略旧签名审批中的 `worker` 字段。热切换依据缺失、过期或无效时，正在运行的版本需等到重启后再替换。
 
-[客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)只在内存中保留审批，即使目录返回 HTTP 304 也重新校验。[激活模块](../../../../src/main/features/plugins/package/official/OfficialActivation.ts)在刷新后重新验证运行中的包。Worker 授权变化时，只刷新已挂载的插槽文档，保留服务端实例和页面选择。
+[客户端](../../../../src/main/features/plugins/package/official/OfficialPluginClient.ts)只在内存中保留审批，即使目录返回 HTTP 304 也重新校验。[激活模块](../../../../src/main/features/plugins/package/official/OfficialActivation.ts)在刷新后重新验证运行中的包。只有热切换资格变化时，保留已挂载的插槽文档、Worker 和页面选择。
 
 只有新旧版本均获准热切换、宿主可以追踪全部资源且不会丢失工作或编辑时，才在当前进程切换。否则展示“更新待生效”、具体原因和重试或重启入口。旧实例完整释放后复用启动流程。内部准备阶段不得公开 Hook、发送业务事件或执行不可逆写入。复核并提交后，向所有窗口公开新实例。只有公开成功才能显示新版本正在运行。重新读取数据并确认目标相同后，才可恢复原页面。
 
 ## 兼容性与迁移
 
-支持此流程的宿主可以独立更新兼容插件。现有签名内容、安装记录、待切换描述和不可变的 Schema 标签仍按原有准入规则使用。新生成的契约使用 `schema-v1.1.0`。Git 和 GitHub 保留原 SDK 范围。GitHub 为摘要请求 `ui.worker`，从纯服务端包更新的用户需要确认新增权限。此前的客户端仍受原有限制。不能用开发构建的版本号推断首个支持安装器的版本。
+支持此流程的宿主可以独立更新兼容插件。现有签名内容、安装记录、待切换描述和不可变的 Schema 标签仍按原有准入规则使用。新生成的契约使用 `schema-v1.1.0`。Git 和 GitHub 保留原 SDK 范围。v1 的 `ui.worker` 标记保留在签名摘要中。仅新增 Worker 无需额外授权。此前的客户端仍受原有限制。不能用开发构建的版本号推断首个支持安装器的版本。
 
 [分发决策](2026-12-18-official-plugin-distribution-and-server.md)继续负责签名、离线恢复和撤销。
 
 ## 后果
 
-受信任插件可能持有注册表无法追踪的资源。存在这类提供方时需要重启。宿主无法可靠识别未保存的编辑，因此将所有打开的插件页面视为忙碌。用户可以关闭页面后重试。审批迟到可能使插槽暂时失去交互能力。审批请求超时时，已验签的目录撤销记录仍然生效。
+受信任插件可能持有注册表无法追踪的资源。存在这类提供方时需要重启。宿主无法可靠识别未保存的编辑，因此将所有打开的插件页面视为忙碌。用户可以关闭页面后重试。热切换审批延迟可能推迟版本替换。审批请求超时时，已验签的目录撤销记录仍然生效。
 
 ## 验证
 
@@ -131,6 +133,6 @@ CLI、发布流程和安装器共用语义校验器。拒绝格式错误或无�
 - AC3 — `PluginManagerService.test.ts`、`hostApi.test.ts` 和 `PluginHostIntegration.test.tsx` 验证重启后新 RPC 可用，并拦截未声明的 Hook、被拒绝的宿主调用和过时代次的句柄。
 - AC4 — `PluginManagerService.test.ts` 和 `ExtensionsCenter.test.tsx` 覆盖取消、跨窗口竞争、权限变化、卸载、新增授权和停用插件延迟激活。
 - AC5 — `trial.sh --updates` 将两个窗口先后切换到 1.1.0 和 1.3.0。页面和 Worker 版本一致，插件只有一份注册。切换到 PR 17 后，旧的 PR 42 动作失效。
-- AC6 — `trial.sh --updates` 保留未保存的选择，等克隆取消后再切换。停用并重新启用后 1.4.0 仍待生效。重启后静态插槽在收到匹配的审批时恢复交互。
+- AC6 — `trial.sh --updates` 保留未保存的选择，等克隆取消后再切换。停用并重新启用后 1.4.0 仍待生效。重启后，新的 Worker 在热切换审批到达前就能运行。
 - AC7 — `PluginManagerService.test.ts` 注入释放、试运行、提交和发布故障，并覆盖过期及撤销。`trial.sh --verify` 在崩溃恢复和离线重启后仅记录一次获批的创建操作。
-- AC8 — `b6f6a4bcfdbe` 的目录校验器接受续期后的 Git 和 GitHub 目录。`release.test.ts` 和 `officialDownload.test.ts` 验证两个独立开关、过期序号、错误归档，以及审批超时仍执行撤销。
+- AC8 — `b6f6a4bcfdbe` 的目录校验器接受续期后的 Git 和 GitHub 目录。`release.test.ts` 和 `officialDownload.test.ts` 验证旧签名、热切换资格、过期序号、错误归档，以及审批超时仍执行撤销。

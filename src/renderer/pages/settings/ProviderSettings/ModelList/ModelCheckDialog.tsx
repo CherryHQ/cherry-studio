@@ -100,7 +100,7 @@ function renderModelOptionContent(model: Model, description?: string) {
         <OverflowTitle title={model.name}>
           <div className="truncate">{model.name}</div>
         </OverflowTitle>
-        {description ? <div className="truncate text-muted-foreground text-xs">{description}</div> : null}
+        {description ? <div className="truncate text-xs text-muted-foreground">{description}</div> : null}
       </div>
     </div>
   )
@@ -197,7 +197,7 @@ function ApiKeyScopeField({
     return (
       <div className="space-y-2">
         <Label id={labelId}>{t('settings.models.check.key_scope')}</Label>
-        <p className="text-muted-foreground text-sm">{t('message.error.enter.api.label')}</p>
+        <p className="text-sm text-muted-foreground">{t('message.error.enter.api.label')}</p>
       </div>
     )
   }
@@ -502,7 +502,7 @@ export default function ModelCheckDialog() {
                     className="w-24"
                     onBlur={(value) => setTimeoutSeconds(value ?? 5)}
                   />
-                  <span className="text-muted-foreground text-sm">{t('settings.models.check.timeout_unit')}</span>
+                  <span className="text-sm text-muted-foreground">{t('settings.models.check.timeout_unit')}</span>
                 </div>
               </div>
             </div>

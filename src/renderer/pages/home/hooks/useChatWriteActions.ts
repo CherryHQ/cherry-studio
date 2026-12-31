@@ -86,6 +86,7 @@ interface Params {
   startNewContextBlocked: boolean
   assistant?: Assistant
   composerModelId?: UniqueModelId
+  composerTurnOptions?: AssistantTurnOptions
 }
 
 interface Result {
@@ -109,7 +110,8 @@ export function useChatWriteActions(params: Params): Result {
     scrollToBottom,
     startNewContextBlocked,
     assistant,
-    composerModelId
+    composerModelId,
+    composerTurnOptions
   } = params
   const {
     branchWithoutIds,
@@ -340,7 +342,7 @@ export function useChatWriteActions(params: Params): Result {
       // Only a persisted explicit selection pins the model; sibling history cannot establish intent.
       const effectiveRegenerateModelId =
         target?.metadata?.modelSelection === 'explicit' ? retryModelId : regenerateModelId
-      const turnOptions = options?.turnOptions ?? getInheritedTurnOptions(uiMessages, target)
+      const turnOptions = options?.turnOptions ?? composerTurnOptions ?? getInheritedTurnOptions(uiMessages, target)
       const canRetryInPlace =
         isFailedAssistant &&
         parentAnchorId !== undefined &&
@@ -397,7 +399,7 @@ export function useChatWriteActions(params: Params): Result {
         }
       })
     },
-    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId]
+    [regenerate, capabilityBody, uiMessages, seedReservedMessages, topic.id, composerModelId, composerTurnOptions]
   )
 
   const handleForkAndResend = useCallback<ChatWriteActions['forkAndResend']>(
