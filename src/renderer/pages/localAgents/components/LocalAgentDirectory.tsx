@@ -345,7 +345,7 @@ export function LocalAgentDirectory({
         void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
       }
       await Promise.allSettled([refetchRuntimes(), refetchAgents()])
-      toast.success(t('common.deleted', { defaultValue: 'Deleted' }))
+      toast.success(t('common.delete_success'))
     } catch (error) {
       toast.error(formatErrorMessage(error))
     } finally {
