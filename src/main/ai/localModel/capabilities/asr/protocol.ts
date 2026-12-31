@@ -43,6 +43,14 @@ export interface RecognizedWord {
   start: number
 }
 
+/** How speech is found in the sound. What suits a voice near the microphone may miss one across the room. */
+export interface SpeechDetection {
+  /** From 0 to 1. A lower value notices quieter speech and fewer pauses. */
+  threshold?: number
+  /** Audio kept from before speech was noticed, so that the first syllable is not cut off. */
+  lookbackSeconds?: number
+}
+
 /** One stretch of speech between two pauses. */
 export interface RecognitionSegment {
   /** Counts from 0 within the stream. */
@@ -58,3 +66,10 @@ export interface RecognitionSegment {
   end: number
   final: boolean
 }
+
+export type RecognitionUpdate =
+  | { type: 'segment'; segment: RecognitionSegment }
+  /** The recogniser has listened up to `at`, in seconds of the stream, and has nothing new to write. */
+  | { type: 'progress'; at: number; speaking: boolean }
+  /** Answers one `settle()`. Everything before it has been reported. */
+  | { type: 'settled' }

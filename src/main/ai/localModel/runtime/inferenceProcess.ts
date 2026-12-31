@@ -8,7 +8,13 @@ import type {
 } from '@main/core/utilityProcess/types'
 
 import type { SharedArtifactId } from '../acquisition/runtimeArtifacts'
-import type { AsrSegment, AsrTranscribePayload, StreamingAsrModelPaths } from '../capabilities/asr/protocol'
+import type {
+  AsrSegment,
+  AsrTranscribePayload,
+  RecognitionUpdate,
+  SpeechDetection,
+  StreamingAsrModelPaths
+} from '../capabilities/asr/protocol'
 import type { EmbeddingCountTokensPayload, EmbeddingEmbedPayload } from '../capabilities/embedding/protocol'
 import type { OcrLine, OcrRecognizePayload } from '../capabilities/ocr/protocol'
 import type { RedactionDetectPayload, RedactionDetectResult } from '../capabilities/redaction/protocol'
@@ -52,13 +58,14 @@ export type AsrInferenceContract = {
     >
     /** Has no length limit. */
     recognize: UtilityProcessStreamMethod<
-      { modelPaths: StreamingAsrModelPaths },
+      { modelPaths: StreamingAsrModelPaths; detection?: SpeechDetection },
       /** Only audio has a payload. */
       { metadata: { type: 'audio'; startFrame: number } | { type: 'settle' }; payload?: Uint8Array },
       {
         metadata:
           | { type: 'ready' }
           | { type: 'segment'; index: number; revision: number; start: number; end: number; final: boolean }
+          | Exclude<RecognitionUpdate, { type: 'segment' }>
         /** The words of a segment as JSON, because frame metadata is flat. */
         payload?: Uint8Array
       },

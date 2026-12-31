@@ -33,7 +33,7 @@ import { UtilityProcessManager } from '@main/core/utilityProcess/UtilityProcessM
 
 import type { AsrInferenceContract } from '../../../runtime/inferenceProcess'
 import { AsrInferenceService, type LiveRecognition } from '../AsrInferenceService'
-import type { RecognitionSegment } from '../protocol'
+import type { RecognitionSegment, RecognitionUpdate } from '../protocol'
 
 const X_ASR = 'x-asr-zh-en-960ms-int8'
 type Recognize = UtilityProcessStreamHandlers<AsrInferenceContract>['recognize']
@@ -116,6 +116,32 @@ describe('live recognition', () => {
     ])
     await live.completed
     expect(received).toEqual(['/x-asr/encoder.int8.onnx', [0, 1600], [1600, 1600], [3200, 800], 'settle', [4000, 100]])
+  })
+
+  it('passes the settings for detection on and returns progress between segments', async () => {
+    let detection: unknown
+    const { service } = await createService(async (request, { write }) => {
+      detection = request.detection
+      await write({ metadata: { type: 'ready' } })
+      await write({ metadata: { type: 'progress', at: 0.1, speaking: true } })
+      await write({
+        metadata: { type: 'segment', index: 0, revision: 1, start: 0, end: 1, final: true },
+        payload: words('好')
+      })
+      await write({ metadata: { type: 'settled' } })
+      return null
+    })
+
+    const live = await service.recognize(X_ASR, new AbortController().signal, { lookbackSeconds: 1 })
+    const updates: RecognitionUpdate[] = []
+    for await (const update of live.updates) updates.push(update)
+
+    expect(detection).toEqual({ lookbackSeconds: 1 })
+    expect(updates).toEqual([
+      { type: 'progress', at: 0.1, speaking: true },
+      { type: 'segment', segment: expect.objectContaining({ text: '好', final: true }) },
+      { type: 'settled' }
+    ])
   })
 
   it('fails to start when the model does not load, and can be tried again', async () => {

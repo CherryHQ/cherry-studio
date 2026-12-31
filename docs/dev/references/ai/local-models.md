@@ -847,7 +847,7 @@ copies with the same digests and records the archive as provenance. The copies a
 repositories, whose owners can remove them; the digests only rule out changed files. The bundle has
 its own copy of the Silero voice detection model.
 
-`AsrInferenceService.recognize(modelId, signal)` resolves once the model is loaded. The caller
+`AsrInferenceService.recognize(modelId, signal, detection?)` resolves once the model is loaded. The caller
 writes mono 16 kHz audio and reads **segments**, each one stretch of speech between two pauses:
 
 - A segment has versions. Each version replaces the one before it, and only its last word can
@@ -856,8 +856,14 @@ writes mono 16 kHz audio and reads **segments**, each one stretch of speech betw
   into sentences. Word times run 0.2 to 0.3 seconds late.
 - Voice detection ends a stretch at a pause of 0.4 seconds. After 15 seconds it accepts a shorter
   pause, and after 30 seconds the worker cuts the speech where it is.
+- `detection` sets the threshold (0.2) and the look-back (0.5 seconds): audio from before speech was
+  noticed that the recogniser still hears. No audio reaches the recogniser twice, however long it is.
 - `settle()` closes the open segment and keeps the stream. `finish()` ends the stream. Aborting
   `signal` ends the process, as for every other recogniser.
+
+`segments` holds only the segments. `updates` adds what a caller needs to follow the stream: `progress`
+says how far the recogniser has listened and whether someone is speaking, and `settled` answers `settle()`
+once everything before it was reported.
 
 A stream has no length limit. The worker reuses one native stream for all segments, because only
 the garbage collector frees native streams and it cannot see how much memory they hold.
