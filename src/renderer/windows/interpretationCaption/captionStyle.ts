@@ -48,12 +48,22 @@ const PRESETS = {
   light: { translation: '#171717', original: '#404040', background: '#ffffff', backgroundOpacity: 90 }
 } as const satisfies Record<InterpretationCaptionPreset, object>
 
-/** Fonts that come with the systems and have Chinese characters. `sans` is the font of the application. */
-const FONTS: Readonly<Record<InterpretationCaptionFont, string | undefined>> = {
-  sans: undefined,
-  serif: '"Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, serif',
-  rounded: '"Yuanti SC", YouYuan, "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif',
-  kai: '"Kaiti SC", KaiTi, STKaiti, "LXGW WenKai", serif'
+/**
+ * Fonts that come with the systems or are free, and have Chinese characters. Each has every name a system lists it
+ * by, because Windows lists them by their Chinese ones. `sans` is the font of the application.
+ */
+const FAMILIES: Readonly<Record<InterpretationCaptionFont, readonly string[]>> = {
+  sans: [],
+  serif: ['Songti SC', 'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', '思源宋体', 'SimSun', '宋体'],
+  rounded: ['Yuanti SC', 'YouYuan', '幼圆'],
+  kai: ['Kaiti SC', 'KaiTi', '楷体', 'STKaiti', '华文楷体', 'LXGW WenKai', '霞鹜文楷']
+}
+
+/** Shown when none of them is installed. */
+const SIMILAR: Readonly<Record<Exclude<InterpretationCaptionFont, 'sans'>, string>> = {
+  serif: 'serif',
+  rounded: '"Hiragino Maru Gothic ProN", "PingFang SC", sans-serif',
+  kai: 'serif'
 }
 
 const EDGES: Readonly<Record<InterpretationCaptionEdge, readonly string[]>> = {
@@ -104,6 +114,14 @@ export function presetLook(preset: InterpretationCaptionPreset) {
 export const hasOwnColor = ({ translationColor, originalColor, backgroundColor }: CaptionLook): boolean =>
   Boolean(translationColor || originalColor || backgroundColor)
 
+/** The fonts that a system with these font families does not have. None if the families could not be listed. */
+export function missingFonts(installed: readonly string[]): ReadonlySet<InterpretationCaptionFont> {
+  const names = new Set(installed.map((name) => name.toLowerCase()))
+  const isInstalled = (family: string) => names.has(family.toLowerCase())
+  const fonts = Object.keys(FAMILIES) as InterpretationCaptionFont[]
+  return new Set(names.size ? fonts.filter((font) => font !== 'sans' && !FAMILIES[font].some(isInstalled)) : [])
+}
+
 /** Preferences may come from another version or be edited by hand. */
 export function limitLook(look: CaptionLook): CaptionLook {
   const within = (range: CaptionRange) => clamp(Math.round(look[range]), LOOK_LIMITS[range].min, LOOK_LIMITS[range].max)
@@ -113,7 +131,7 @@ export function limitLook(look: CaptionLook): CaptionLook {
   return {
     ...look,
     preset: known(PRESETS, look.preset, 'dark'),
-    font: known(FONTS, look.font, 'sans'),
+    font: known(FAMILIES, look.font, 'sans'),
     edge: known(EDGES, look.edge, 'none'),
     translationColor: color(look.translationColor),
     originalColor: color(look.originalColor),
@@ -147,6 +165,9 @@ export function captionStyle(look: CaptionLook): CaptionStyle {
   }
 }
 
+const fontFamily = (font: InterpretationCaptionFont): string | undefined =>
+  font === 'sans' ? undefined : [...FAMILIES[font].map((family) => `"${family}"`), SIMILAR[font]].join(', ')
+
 export interface CaptionMetrics extends Omit<StageLayout, 'countLines'> {
   readonly fontFamily?: string
   readonly fontSize: Readonly<Record<CaptionSide, number>>
@@ -175,7 +196,7 @@ export function captionMetrics(
   while (maxLines > 1 && heightFor(maxLines) + 2 * paddingY > maxCaptionHeight) maxLines--
   const labelSize = clamp(Math.round(smallFont * 0.86), 11, 22)
   return {
-    fontFamily: FONTS[font],
+    fontFamily: fontFamily(font),
     fontSize: { source: source.font, translation: large.font },
     lineHeight,
     gap,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { type CaptionLook, captionMetrics, captionStyle, limitLook } from '../captionStyle'
+import { type CaptionLook, captionMetrics, captionStyle, limitLook, missingFonts } from '../captionStyle'
 
 const LOOK: CaptionLook = {
   preset: 'dark',
@@ -46,6 +46,36 @@ describe('caption style', () => {
     } as unknown as CaptionLook
     expect(limitLook(broken)).toEqual(LOOK)
     expect(limitLook({ ...LOOK, translationColor: '#FFe45c' }).translationColor).toBe('#FFe45c')
+  })
+
+  describe('fonts of this computer', () => {
+    const OTHERS = ['Arial', 'PingFang SC', 'Hiragino Maru Gothic ProN', '微软雅黑']
+
+    it.each([
+      ['a Mac without extra fonts', ['Songti SC'], ['rounded', 'kai']],
+      ['a Mac with a free Kai font', ['Songti SC', 'LXGW WenKai'], ['rounded']],
+      ['Windows, which lists Chinese names', ['宋体', '楷体', '幼圆'], []],
+      ['Windows without the Chinese fonts', ['宋体'], ['rounded', 'kai']],
+      ['Windows with English names, however they are written', ['simsun', 'KAITI'], ['rounded']],
+      ['Linux', ['Noto Serif CJK SC'], ['rounded', 'kai']],
+      ['a system without any of them', [], ['serif', 'rounded', 'kai']]
+    ])('knows what is missing on %s', (_system, installed, missing) => {
+      expect([...missingFonts([...OTHERS, ...installed])]).toEqual(missing)
+    })
+
+    it('offers everything when the fonts could not be listed', () => {
+      expect(missingFonts([]).size).toBe(0)
+    })
+
+    it.each(['Songti SC', '宋体', 'Yuanti SC', '幼圆', 'Kaiti SC', '楷体', '霞鹜文楷'])(
+      'shows the captions in %s if that is what makes a font available',
+      (family) => {
+        const all = ['serif', 'rounded', 'kai'] as const
+        const available = all.filter((font) => !missingFonts([family]).has(font))
+        expect(available).toHaveLength(1)
+        expect(captionMetrics({ ...LOOK, font: available[0] }).fontFamily).toContain(`"${family}"`)
+      }
+    )
   })
 
   describe('edge', () => {
