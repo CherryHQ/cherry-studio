@@ -247,9 +247,13 @@ const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<s
     }
     return getComposerTokenClipboardText(token)
   })
-  const plain = citedTextToPlainText(getToolCitationExport(message, content).content).trim()
+  const cited = getToolCitationExport(message, content).content
+  const plain = citedTextToPlainText(cited).trim()
   if (!pastes.length) return plain
-  return plain.replace(new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g'), (_, index) => pastes[Number(index)])
+  // Reference definitions and HTML can swallow markers. Keep the original prose if cleanup lost a paste.
+  const markers = new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g')
+  const safe = plain.match(markers)?.length === pastes.length ? plain : cited.trim()
+  return safe.replace(markers, (_, index) => pastes[Number(index)])
 }
 
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {

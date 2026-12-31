@@ -399,6 +399,18 @@ describe('export', () => {
       }
     )
 
+    it('keeps terminal output after a reference-like error summary', async () => {
+      const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+      vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+      const preface = 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package '
+      const pasted = 'Traceback\n    at main'
+      readTextMock.mockResolvedValue(pasted)
+      const message = createPastedTextExportView('trace', 'file:///tmp/trace.txt', { preface })
+
+      expect(await messageToPlainText(message)).toBe(preface + pasted)
+      expect(await messagesToPlainText([message])).toBe(`User:\n${preface}${pasted}`)
+    })
+
     it('should keep the token label when the pasted text file is unreadable', async () => {
       readTextMock.mockRejectedValue(new Error('ENOENT'))
       const testMessage = createExportView(
