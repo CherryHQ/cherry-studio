@@ -420,6 +420,24 @@ Use the same classes for conditional replacement icons and custom `loadingIcon` 
 when the icon should inherit the button variant's text color, such as a primary or destructive action. Avoid
 hard-coded colors, `!important`, or page-level SVG overrides to bypass this contract.
 
+### Icon
+
+Shared UI icon primitive that owns Cherry Studio's default icon scale (`xs`: 12px, `sm`: 14px, `md`: 16px, `lg`: 20px,
+`xl`: 24px), stroke weight (`DEFAULT_ICON_STROKE_WIDTH = 1.5`), and semantic tone contract.
+
+```tsx
+import { FileDiff } from 'lucide-react'
+import { Icon } from '@cherrystudio/ui'
+
+<Icon icon={FileDiff} size="sm" tone="muted" />
+```
+
+- Non-default `tone` values (`muted`, `info`, `success`, `warning`, `error`, `destructive`) automatically apply
+  `lucide-custom` alongside the semantic text token so `Button` does not override them.
+- Decorative icons default to `aria-hidden="true"`; pass `aria-label` to expose `role="img"`.
+- `GenUiIcon` builds on this same contract so plugin and GenUI icons match host stroke weight and sizing without
+  encoding visual tokens in layout helpers.
+
 ### Input
 
 The Shadcn-compatible native input primitive.
