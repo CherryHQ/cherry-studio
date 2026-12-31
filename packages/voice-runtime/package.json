@@ -42,9 +42,9 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/voice-runtime/tsconfig.json"
   },
   "devDependencies": {
-    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "@typescript/native": "npm:typescript@7.1.2",
     "tsdown": "0.23.8",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   }
 }
