@@ -12,6 +12,8 @@ import {
   type KnowledgeFilePreflight
 } from '@shared/data/presets/knowledgeFormats'
 
+import { isDevelopmentDependencyDirectory } from '../pipeline/sources/directory'
+
 export async function preflightKnowledgeFile(
   path: string,
   fileProcessorId?: string | null
@@ -83,6 +85,9 @@ export async function preflightKnowledgePaths(
     }
     for (const entry of await readdir(path, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+      // Mirror the import's own exclusions: a file the import never copies must not raise a
+      // requirement that blocks the folder.
+      if (entry.isDirectory() && isDevelopmentDependencyDirectory(entry.name)) continue
       const child = join(path, entry.name)
       if (entry.isDirectory()) await inspect(child)
       else if (entry.isFile()) results.push(await preflightKnowledgeFile(child, fileProcessorId))
