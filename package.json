@@ -40,7 +40,7 @@
     "changeset:check": "node scripts/release/check-changesets.mjs",
     "changeset:publish": "changeset publish",
     "changeset:status": "changeset status",
-    "changeset:version": "changeset version && node scripts/release/plugin-changesets.mjs && pnpm format",
+    "changeset:version": "changeset version && node scripts/release/plugin-changesets.mjs && node -e \"const {execFileSync}=require('node:child_process');const f=execFileSync('git',['diff','--name-only','--diff-filter=ACMR'],{encoding:'utf8'}).trim().split('\\n').filter(Boolean);if(f.length)execFileSync('pnpm',['exec','oxfmt','--write',...f],{stdio:'inherit'})\"",
     "check": "node scripts/validation/run.mjs",
     "check:all": "pnpm check --all",
     "check:case-collisions": "tsx scripts/check-case-sensitive-collisions.ts",

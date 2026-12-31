@@ -46,8 +46,7 @@ jobs:
       - name: Checkout Repo
         uses: actions/checkout@v7
         with:
-          # Changesets action resets its version branch to the triggering event SHA.
-          ref: ${{ github.sha }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -109,21 +108,9 @@ jobs:
           pnpm --filter @cherrystudio/cherry-avatar typecheck
           pnpm --filter @cherrystudio/cherry-avatar test
 
-      - name: Check release commit is still current
-        id: release-head
-        shell: bash
-        run: |
-          release_head=$(git ls-remote --exit-code origin refs/heads/main)
-          if [[ "${release_head%%[[:space:]]*}" == "$(git rev-parse HEAD)" ]]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping obsolete release commit; run Release Packages on main to process the latest changes."
-          fi
-
       - name: Create Release Pull Request or Publish to npm
         id: changesets
-        if: steps.release-head.outputs.current == 'true' && !inputs.ui_version
+        if: ${{ !inputs.ui_version }}
         uses: changesets/action@v2
         with:
           create-github-releases: false
@@ -139,7 +126,7 @@ jobs:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish checked UI alpha
-        if: steps.release-head.outputs.current == 'true' && github.event_name == 'workflow_dispatch' && inputs.ui_version != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.ui_version != ''
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish "$RUNNER_TEMP/ui.tgz" --ignore-scripts --access public --tag latest --registry=https://registry.npmjs.org

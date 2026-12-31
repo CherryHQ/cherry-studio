@@ -58,6 +58,7 @@ import type {
 } from '../types'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
+import { findEnvKeyCaseInsensitive, normalizeToolSearchEnvValue, TOOL_SEARCH_ENV_KEY } from './environment'
 import { resolveClaudeLaunch } from './localClaudeLaunch'
 import { buildLocalClaudeRefusalAttribution } from './refusalPresentation'
 
@@ -186,9 +187,14 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     return context
   }
 
+  protected override resolveGatewayToolDisplayInfo(wireName: string) {
+    return this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+  }
+
   protected override onContextReplaced(context: AgentSessionContextRow): void {
     this.target = { ...this.target, kind: 'resume', context }
     this.capabilityHost.syncIdentityState(context.runtimeMeta?.injectedIdentityHash)
+    this.capabilityHost.syncSkillsState(context.runtimeMeta?.injectedSkillsHash)
   }
 
   protected override bindNativeContext(context: AgentSessionContextRow, nativeId: string): AgentSessionContextRow {
@@ -234,6 +240,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       nativeId && wasConfirmed && !context.nativeThreadId ? this.bindNativeContext(context, nativeId) : context
     if (previousContextId && previousContextId !== this.context.id) {
       this.capabilityHost.syncIdentityState(this.context.runtimeMeta?.injectedIdentityHash)
+      this.capabilityHost.syncSkillsState(this.context.runtimeMeta?.injectedSkillsHash)
     }
     return true
   }
@@ -248,7 +255,20 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       signal.throwIfAborted()
     }
     this.profileSignatures = this.input.profileSignatures
-    this.capabilityHost.configureSkills(this.input.attachedSkills, Boolean(this.input.useSkillBridge))
+    this.capabilityHost.configureSkills(this.input.attachedSkills, Boolean(this.input.useSkillBridge), {
+      previousHash: this.target.kind === 'resume' ? this.target.context.runtimeMeta?.injectedSkillsHash : undefined,
+      onCommitHash: (hash) => {
+        if (!this.context?.id) return
+        try {
+          this.context = agentSessionContextService.setInjectedSkillsHash(this.context.id, hash) ?? this.context
+          if (this.target.kind === 'resume') {
+            this.target = { ...this.target, context: this.context }
+          }
+        } catch {
+          // Best-effort persistence keeps unit tests without DB storage safe.
+        }
+      }
+    })
     this.capabilityHost.configureIdentity(agentId, {
       previousHash: this.target.kind === 'resume' ? this.target.context.runtimeMeta?.injectedIdentityHash : undefined,
       onCommitHash: (hash) => {
@@ -263,17 +283,29 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
       }
     })
+    const settingsEnv = launch.modelBinding?.settingsEnv
+    const settingsToolSearchKey = findEnvKeyCaseInsensitive(settingsEnv, TOOL_SEARCH_ENV_KEY)
+    const envToolSearchKey = findEnvKeyCaseInsensitive(launch.env, TOOL_SEARCH_ENV_KEY)
+    const rawToolSearch =
+      settingsToolSearchKey !== undefined
+        ? settingsEnv?.[settingsToolSearchKey]
+        : envToolSearchKey !== undefined
+          ? launch.env[envToolSearchKey]
+          : undefined
+    const claudeCapabilityTier = normalizeToolSearchEnvValue(rawToolSearch) === 'false' ? 'on-demand' : 'native-ts'
     const gatewayLease = await this.capabilityHost.acquireGateway({
       sessionId,
       agentId,
       headless,
       signal,
+      turnSignal: () => this.getTurnSignal(),
       permissionMode: () => this.effectivePermissionMode,
       selectedKnowledgeBaseIds: this.input.knowledgeBaseIds,
       isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(this.config),
       isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.effectivePermissionMode),
       attachedSkills: this.input.attachedSkills,
-      includeSkillBridge: Boolean(this.input.useSkillBridge)
+      includeSkillBridge: Boolean(this.input.useSkillBridge),
+      capabilityTier: claudeCapabilityTier
     })
     if (signal.aborted) {
       await this.disposeSettings()
@@ -284,7 +316,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     const systemPromptText =
       typeof this.input.systemPrompt === 'string' ? this.input.systemPrompt : this.input.systemPrompt?.text
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
-    const settingsEnv = launch.modelBinding?.settingsEnv
     if (settingsEnv || gatewayLease) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'
@@ -367,7 +398,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         }
 
         const answer = await this.approve(options.toolUseID, name, input, options.signal, {
-          canonicalTool: projectBuiltinToolCall(name, input) ?? projectClaudeToolCall(name, input),
+          canonicalTool:
+            projectBuiltinToolCall(name, input, undefined, {
+              resolveGatewayToolDisplayInfo: (wireName) => this.resolveGatewayToolDisplayInfo(wireName)
+            }) ?? projectClaudeToolCall(name, input),
           approval: {
             acceptsDenialReason: true,
             options: [
@@ -434,11 +468,15 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (this.target.kind === 'new' && !this.claimLocalContext(input.message.id))
       throw new Error('Local agent binding changed before input was admitted')
     const identityUpdate = await this.capabilityHost.prepareTurnIdentityUpdate()
-    const command = identityUpdate
-      ? { ...input, context: [{ type: 'text' as const, text: identityUpdate.block }, ...(input.context ?? [])] }
-      : input
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
+    const extraContext = [
+      ...(identityUpdate ? [{ type: 'text' as const, text: identityUpdate.block }] : []),
+      ...(skillsUpdate ? [{ type: 'text' as const, text: skillsUpdate.block }] : [])
+    ]
+    const command = extraContext.length > 0 ? { ...input, context: [...extraContext, ...(input.context ?? [])] } : input
     await super.send(command)
     identityUpdate?.commit()
+    skillsUpdate?.commit()
   }
 
   override runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
@@ -467,7 +505,11 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
   ): Promise<DispatchDecision> {
     const approvalId = randomUUID()
     const canonicalTool =
-      options?.canonicalTool ?? projectBuiltinToolCall(toolName, input) ?? projectClaudeToolCall(toolName, input)
+      options?.canonicalTool ??
+      projectBuiltinToolCall(toolName, input, undefined, {
+        resolveGatewayToolDisplayInfo: (wireName) => this.resolveGatewayToolDisplayInfo(wireName)
+      }) ??
+      projectClaudeToolCall(toolName, input)
     const providerMetadata = buildCherryProviderMetadata({
       canonicalTool,
       ...(options?.approval && { approval: options.approval })

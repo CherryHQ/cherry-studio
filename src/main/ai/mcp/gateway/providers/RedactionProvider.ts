@@ -101,7 +101,9 @@ export class RedactionProvider implements SessionMcpCapabilityProvider {
     if (!this.connection) {
       return { isError: true, content: [{ type: 'text', text: 'Redaction tools are unavailable' }] }
     }
-    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal)
+    return callInProcessTool(this.connection.client, descriptor.rawToolName, args, ctx.signal, {
+      onProgress: ctx.onProgress
+    })
   }
 
   async dispose(): Promise<void> {

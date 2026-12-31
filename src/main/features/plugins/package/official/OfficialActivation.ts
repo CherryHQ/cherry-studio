@@ -129,23 +129,17 @@ export class OfficialActivation {
     )
   }
 
-  timing(row: InstalledPlugin, version: string, digest: string) {
+  timing(row: InstalledPlugin) {
     if (row.installState !== 'installed-enabled') return 'disabled'
-    return this.switchState(row, version, digest)
+    return this.switchState(row)
   }
 
-  private switchState(row: InstalledPlugin, version: string, digest: string): 'live' | 'busy' | 'restart' {
+  private switchState(row: InstalledPlugin): 'live' | 'busy' | 'restart' {
     const { id } = row
     const previous = this.executed.get(id)
     if (this.restartRequired.has(id) || this.faulted.has(id)) return 'restart'
     if (!previous) return 'live'
-    if (
-      previous.digest !== row.digest ||
-      !previous.tracked ||
-      !this.client.approvesLive(id, row.version, row.digest) ||
-      !this.client.approvesLive(id, version, digest)
-    )
-      return 'restart'
+    if (previous.digest !== row.digest || !previous.tracked) return 'restart'
     const running = this.live.get(id)
     return running ? (running.switchState?.() ?? 'restart') : 'live'
   }
@@ -169,10 +163,10 @@ export class OfficialActivation {
     if (!pending || pending.phase !== 'approved' || pending.base !== row.digest)
       throw new Error('Missing approved update')
     await this.revalidate(row)
-    if (!this.live.has(id) || this.switchState(row, pending.version, pending.candidate) !== 'live') return row
+    if (!this.live.has(id) || this.switchState(row) !== 'live') return row
     // Recheck after the last await. dispose fences dispatch synchronously in the very same turn.
-    const next = await this.inspect(row, pending, (pkg) => {
-      if (!pkg.approval?.live || this.switchState(row, pending.version, pending.candidate) !== 'live') return
+    const next = await this.inspect(row, pending, () => {
+      if (this.switchState(row) !== 'live') return
       return { drain: this.disable(id) }
     })
     if (!next) return row
@@ -207,7 +201,7 @@ export class OfficialActivation {
         pending &&
         pending.phase === 'approved' &&
         pending.base === row.digest &&
-        this.switchState(row, pending.version, pending.candidate) === 'live' &&
+        this.switchState(row) === 'live' &&
         !(await this.client.needsCatalogRefresh())
       ) {
         await writePending(id, { ...pending, phase: 'trial' })
@@ -215,12 +209,7 @@ export class OfficialActivation {
       }
       const verified = await this.inspect(row, change, (pkg) => pkg)
       this.client.signal.throwIfAborted()
-      if (
-        change &&
-        previous &&
-        (!verified.approval?.live || this.switchState(row, change.version, change.candidate) !== 'live')
-      )
-        throw new Error('Live replacement approval changed')
+      if (change && previous && this.switchState(row) !== 'live') throw new Error('Live replacement state changed')
       const generation = (this.generations.get(id) ?? 0) + 1
       this.generations.set(id, generation)
       enteredTrial = !!change
@@ -236,8 +225,6 @@ export class OfficialActivation {
       const serverIds = new Map<string, string>()
       // Health checks may overlap revocation or local tampering. Re-read before publishing.
       committed = await this.inspect(row, change, (pkg) => {
-        if (change && previous && (!pkg.approval?.live || !this.client.approvesLive(id, row.version, row.digest)))
-          throw new Error('Live replacement approval changed')
         return application.get('DbService').withWriteTx((tx) => {
           this.client.signal.throwIfAborted()
           const base = pluginInstallationService.getByIdTx(tx, id)

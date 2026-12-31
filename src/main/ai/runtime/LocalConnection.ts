@@ -12,6 +12,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
+import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
@@ -77,6 +78,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   private turnHasProductInput = false
   private nativeThreadId?: string
   private pendingForkIdentity?: { readonly threadId: string; readonly hash: string }
+  private pendingForkSkills?: { readonly threadId: string; readonly hash: string }
   private activeSource?: LocalSource
   private contentPart?: { type: 'text' | 'reasoning'; part: number }
   get contextId() {
@@ -117,6 +119,17 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       previousHash: this.injectedIdentityHash,
       onCommitHash: (hash) => this.commitInjectedIdentityHash(hash)
     })
+    this.capabilityHost.syncSkillsState(this.injectedSkillsHash)
+  }
+
+  protected configureSkillsWithPersistence(
+    skills: readonly AttachedLocalSkillDescriptor[] | undefined,
+    useSkillBridge: boolean
+  ): void {
+    this.capabilityHost.configureSkills(skills, useSkillBridge, {
+      previousHash: this.injectedSkillsHash,
+      onCommitHash: (hash) => this.commitInjectedSkillsHash(hash)
+    })
   }
 
   protected setProfileSignatures(signatures: LocalAgentProfileSignatures): void {
@@ -129,6 +142,10 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
 
   protected get injectedIdentityHash(): string | undefined {
     return this.context?.runtimeMeta?.injectedIdentityHash
+  }
+
+  protected get injectedSkillsHash(): string | undefined {
+    return this.context?.runtimeMeta?.injectedSkillsHash
   }
 
   protected commitFallbackSystemPromptHash(nextHash: string | undefined): void {
@@ -163,6 +180,29 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
 
   protected commitInjectedIdentityHash(nextHash: string | undefined): void {
     if (nextHash !== undefined) this.setPersistedIdentityHash(nextHash)
+  }
+
+  protected setPersistedSkillsHash(nextHash: string | undefined): void {
+    if (!this.context) return
+    try {
+      this.context = agentSessionContextService.setInjectedSkillsHash(this.context.id, nextHash ?? '') ?? this.context
+      if (this.target.kind === 'resume') {
+        this.target = { ...this.target, context: this.context }
+      }
+    } catch (error) {
+      localConnectionLogger.warn('Failed to persist injected skills hash', {
+        sessionId: this.sessionId,
+        error
+      })
+    }
+  }
+
+  protected commitInjectedSkillsHash(nextHash: string | undefined): void {
+    if (nextHash !== undefined) this.setPersistedSkillsHash(nextHash)
+  }
+
+  protected async onGatewayToolsHotReloaded(): Promise<'current' | 'rebuild'> {
+    return 'current'
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -225,7 +265,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       const gatewayChanged = latest.gatewayCapabilitySignature !== this.profileSignatures.gatewayCapabilitySignature
       const skillsChanged = latest.skillSignature !== this.profileSignatures.skillSignature
       if (gatewayChanged || skillsChanged) {
-        // Rebuild when skills are first attached without a mounted SkillsProvider or prompt appendix.
+        // Rebuild when skills change without an active gateway skill bridge (e.g. Claude `--plugin-dir`).
         if (skillsChanged && !this.capabilityHost.hasSkillBridge) {
           return 'rebuild'
         }
@@ -237,6 +277,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           }
           await this.capabilityHost.notifyToolsChanged()
           this.profileSignatures = latest
+          if ((await this.onGatewayToolsHotReloaded()) === 'rebuild') return 'rebuild'
         } else {
           return 'rebuild'
         }
@@ -254,7 +295,14 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
     const canMountGateway =
       resolveEffectiveLocalRuntimeCapabilities(this.config).supportsSessionMcp && isSessionMcpGatewayAvailable()
-    return this.capabilityHost.syncSelectedKnowledgeBaseIds(this.agentId, knowledgeBaseIds, { canMountGateway })
+    const kbResult = await this.capabilityHost.syncSelectedKnowledgeBaseIds(this.agentId, knowledgeBaseIds, {
+      canMountGateway
+    })
+    if (kbResult === 'rebuild') return 'rebuild'
+    if (knowledgeBaseIds !== undefined && this.capabilityHost.hasGateway && this.capabilityHost.canHotReloadTools()) {
+      if ((await this.onGatewayToolsHotReloaded()) === 'rebuild') return 'rebuild'
+    }
+    return 'current'
   }
 
   protected publishResumeToken(token: string, options?: { preservesHistory?: boolean }) {
@@ -262,15 +310,22 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const inheritedIdentityHash = options?.preservesHistory
       ? (this.injectedIdentityHash ?? this.capabilityHost.currentDeliveredIdentityHash)
       : undefined
+    const inheritedSkillsHash = options?.preservesHistory
+      ? (this.injectedSkillsHash ?? this.capabilityHost.currentDeliveredSkillsHash)
+      : undefined
     this.nativeThreadId = token
     if (this.context && !this.context.nativeThreadId) this.context = bindLocalContext(this.context.id, token)
     if (switchedThread && (!this.context || this.context.nativeThreadId !== token)) {
       if (options?.preservesHistory) {
         this.pendingForkIdentity = inheritedIdentityHash ? { threadId: token, hash: inheritedIdentityHash } : undefined
+        this.pendingForkSkills = inheritedSkillsHash ? { threadId: token, hash: inheritedSkillsHash } : undefined
         this.capabilityHost.syncIdentityState(inheritedIdentityHash)
+        this.capabilityHost.syncSkillsState(inheritedSkillsHash)
       } else {
         this.pendingForkIdentity = undefined
+        this.pendingForkSkills = undefined
         this.capabilityHost.syncIdentityState(undefined)
+        this.capabilityHost.syncSkillsState(undefined)
         this.capabilityHost.fallbackPrompt.clear()
       }
     }
@@ -280,6 +335,9 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   protected switchLocalContext(parentId: string, nativeId: string, options?: { preservesHistory?: boolean }): string {
     const inheritedIdentityHash = options?.preservesHistory
       ? (this.injectedIdentityHash ?? this.capabilityHost.currentDeliveredIdentityHash)
+      : undefined
+    const inheritedSkillsHash = options?.preservesHistory
+      ? (this.injectedSkillsHash ?? this.capabilityHost.currentDeliveredSkillsHash)
       : undefined
     const { anchor, context } = agentSessionMessageService.persistContextBoundary(
       this.sessionId,
@@ -303,11 +361,15 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.context = context
     this.target = { ...this.target, kind: 'resume', context }
     this.pendingForkIdentity = undefined
+    this.pendingForkSkills = undefined
     if (options?.preservesHistory) {
       if (inheritedIdentityHash) this.commitInjectedIdentityHash(inheritedIdentityHash)
+      if (inheritedSkillsHash) this.commitInjectedSkillsHash(inheritedSkillsHash)
       this.capabilityHost.syncIdentityState(inheritedIdentityHash)
+      this.capabilityHost.syncSkillsState(inheritedSkillsHash)
     } else {
       this.capabilityHost.syncIdentityState(context.runtimeMeta?.injectedIdentityHash)
+      this.capabilityHost.syncSkillsState(context.runtimeMeta?.injectedSkillsHash)
       this.capabilityHost.fallbackPrompt.clear()
     }
     this.events.push({ type: 'context-boundary', anchor })
@@ -319,10 +381,12 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     const context = agentSessionContextService.localRootForThread(this.sessionId, this.config.providerId, nativeId)
     if (!context) return false
     if (this.pendingForkIdentity?.threadId !== nativeId) this.pendingForkIdentity = undefined
+    if (this.pendingForkSkills?.threadId !== nativeId) this.pendingForkSkills = undefined
     this.context = context
     this.nativeThreadId = nativeId
     this.target = { ...this.target, kind: 'resume', context }
     this.capabilityHost.syncIdentityState(context.runtimeMeta?.injectedIdentityHash)
+    this.capabilityHost.syncSkillsState(context.runtimeMeta?.injectedSkillsHash)
     return true
   }
 
@@ -359,6 +423,16 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       this.capabilityHost.syncIdentityState(this.context.runtimeMeta?.injectedIdentityHash ?? pendingFork?.hash)
     } else if (pendingFork) {
       this.capabilityHost.syncIdentityState(this.context.runtimeMeta?.injectedIdentityHash ?? pendingFork.hash)
+    }
+    const pendingForkSkills = resume && this.pendingForkSkills?.threadId === resume ? this.pendingForkSkills : undefined
+    if (pendingForkSkills) this.pendingForkSkills = undefined
+    if (pendingForkSkills && !this.context.runtimeMeta?.injectedSkillsHash) {
+      this.commitInjectedSkillsHash(pendingForkSkills.hash)
+    }
+    if (previousContextId && previousContextId !== this.context.id) {
+      this.capabilityHost.syncSkillsState(this.context.runtimeMeta?.injectedSkillsHash ?? pendingForkSkills?.hash)
+    } else if (pendingForkSkills) {
+      this.capabilityHost.syncSkillsState(this.context.runtimeMeta?.injectedSkillsHash ?? pendingForkSkills.hash)
     }
     return true
   }
