@@ -11,6 +11,8 @@ import type {
 import { Activity, cloneElement, createContext, isValidElement, use } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryUI from '@cherrystudio/ui'
+
 import type { AccountPullRequestDetail, PrMergeMethod } from '../../server/rpcContract'
 import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
 import { reviewModel } from './reviewModel'
@@ -34,7 +36,8 @@ vi.mock('../pageApi', () => ({
   })
 }))
 
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const { Composer, ComposerFooter, ComposerInput, ComposerSubmit } = await importOriginal<typeof CherryUI>()
   const Button = ({
     children,
     type = 'button',
@@ -120,6 +123,10 @@ vi.mock('@cherrystudio/ui', () => {
     Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     Button,
     Checkbox,
+    Composer,
+    ComposerFooter,
+    ComposerInput,
+    ComposerSubmit,
     Dialog,
     DialogContent,
     DialogDescription,
