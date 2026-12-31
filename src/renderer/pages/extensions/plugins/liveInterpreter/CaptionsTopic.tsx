@@ -1,4 +1,4 @@
-import { type CSSProperties, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SegmentedControl } from '@cherrystudio/ui'
@@ -61,12 +61,6 @@ const EDGE_LABELS = {
   outline: 'interpretation.settings.edge_outline',
   shadow: 'interpretation.settings.edge_shadow'
 } as const satisfies Record<CaptionLook['edge'], string>
-/** What the names of the edges look like themselves. */
-const EDGE_SAMPLES: Readonly<Record<CaptionLook['edge'], CSSProperties>> = {
-  none: {},
-  outline: { textShadow: '0 0 2px currentColor, 0 0 3px currentColor' },
-  shadow: { textShadow: '1px 2px 3px currentColor' }
-}
 const EDGES = Object.keys(EDGE_LABELS) as CaptionLook['edge'][]
 
 const COLOR_LABELS = {
@@ -255,12 +249,30 @@ function TextSettings(controls: CaptionLookControls) {
           value={look.edge}
           options={EDGES.map((value) => ({
             value,
-            label: <span style={EDGE_SAMPLES[value]}>{t(EDGE_LABELS[value])}</span>
+            label: (
+              <span className="flex items-center gap-1.5">
+                <EdgeSample edge={value} />
+                {t(EDGE_LABELS[value])}
+              </span>
+            )
           }))}
           onValueChange={(next) => save({ edge: next })}
         />
       </Setting>
     </>
+  )
+}
+
+/** Light captions as they are drawn, on a ground where a black edge can still be seen. */
+function EdgeSample({ edge }: Pick<CaptionLook, 'edge'>) {
+  const { text } = captionStyle({ ...defaultLook('dark'), edge, backgroundOpacity: 100 })
+  return (
+    <span
+      aria-hidden
+      className="rounded-sm bg-[#5f6b76] px-1.5 text-sm leading-5 font-semibold"
+      style={text.translation}>
+      Aa
+    </span>
   )
 }
 
