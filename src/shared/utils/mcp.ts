@@ -33,6 +33,7 @@ export const BuiltinMcpServerNames = {
   cloudbase: '@cherry/cloudbase',
   browser: '@cherry/browser',
   nowledgeMem: '@cherry/nowledge-mem',
+  dejaVu: '@cherry/deja-vu',
   hub: '@cherry/hub'
 } as const
 
