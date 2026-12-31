@@ -28,7 +28,8 @@ vi.mock('@cherrystudio/ui', () => {
     SelectValue: Box,
     Switch: Box,
     Tooltip: Box,
-    HelpTooltip: Box
+    HelpTooltip: Box,
+    ScrollArea: Box
   }
 })
 vi.mock('@data/hooks/usePreference', () => ({ usePreference: () => [false, vi.fn()] }))

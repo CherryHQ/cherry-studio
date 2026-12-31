@@ -811,11 +811,16 @@ class ProviderService {
       const endpointConfigs = { ...row.endpointConfigs }
       for (const [endpoint, config] of Object.entries(configs)) {
         const family = config?.adapterFamily
-        if (family !== 'newapi' && family !== 'gateway') continue
-        endpointConfigs[endpoint as EndpointType] = {
-          ...endpointConfigs[endpoint as EndpointType],
-          adapterFamily: family
+        const next = { ...endpointConfigs[endpoint as EndpointType] }
+        if (family === 'newapi' || family === 'gateway') {
+          next.adapterFamily = family
+        } else {
+          // The file carries this endpoint without a hint, so Replace has to reproduce that state.
+          // Keeping the destination hint here leaves the provider on the legacy newapi/gateway
+          // protocol even though the exported config routes through the inferred one.
+          delete next.adapterFamily
         }
+        endpointConfigs[endpoint as EndpointType] = next
       }
       tx.update(userProviderTable).set({ endpointConfigs }).where(eq(userProviderTable.providerId, providerId)).run()
     })
