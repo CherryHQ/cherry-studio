@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -271,6 +271,54 @@ describe('resolveTurnHandover', () => {
         deltaMessageCount: 2
       }
     })
+  })
+
+  it.each([
+    { fromAgent: 'ag-pi-1', kind: 'none' },
+    { fromAgent: 'ag-pi-2', kind: 'native_reuse' }
+  ])('previews a long conversation without reading its archived tool results ($kind)', async ({ fromAgent, kind }) => {
+    const context = contexts.activateContext(prepareDurableBranch('session-1').id, '1', {
+      supersedeSession: false
+    }).activated
+    const messageSnapshot = { id: fromAgent, name: 'Pi' }
+    const user = messages.saveMessage({
+      sessionId: 'session-1',
+      contextId: context.id,
+      message: { role: 'user', status: 'success', messageSnapshot, data: { parts: [{ type: 'text', text: 'u' }] } }
+    })
+    messages.bindInputContextTx(dbh.db, 'session-1', user.id, context.id)
+    const reply = messages.saveMessage({
+      sessionId: 'session-1',
+      parentId: user.id,
+      contextId: context.id,
+      message: {
+        role: 'assistant',
+        status: 'success',
+        messageSnapshot,
+        data: {
+          parts: [
+            {
+              type: 'dynamic-tool',
+              toolName: 'bash',
+              toolCallId: 'call-1',
+              state: 'output-available',
+              input: { command: 'cat big.log' },
+              output: { content: [{ type: 'text', text: 'x'.repeat(200_000) }] }
+            }
+          ]
+        }
+      }
+    })
+    const { data } = messages.getSessionMessage('session-1', reply.id, { deferToolOutputs: true })
+    expect(JSON.stringify(data).length).toBeLessThan(10_000)
+
+    const prepare = vi.spyOn(dbh.sqlite, 'prepare')
+    try {
+      expect((await previewSessionTransition('session-1')).kind).toBe(kind)
+      expect(prepare.mock.calls.filter(([query]) => query.includes('agent_session_tool_output'))).toEqual([])
+    } finally {
+      prepare.mockRestore()
+    }
   })
 
   it('distinguishes a healthy native edit fork from a rebuilt missing edit fork', () => {

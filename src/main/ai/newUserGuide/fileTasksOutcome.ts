@@ -43,6 +43,7 @@ export function noteFileTasksCall(sessionId: string, toolCallId: string): void {
 }
 
 export function readFileTasksOutcome(guide: Guide): FileTasksOutcome {
+  if (!guide.fileTasksCalls?.length) return { kind: 'other' }
   let cursor: string | undefined
   do {
     const page = agentSessionMessageService.listSessionMessages(guide.sessionId, { cursor, limit: PAGE_SIZE })

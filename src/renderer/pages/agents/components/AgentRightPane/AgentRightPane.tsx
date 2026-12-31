@@ -1105,6 +1105,7 @@ function createRightPaneFileActions(depsRef: RefObject<RightPaneFileActionDeps>)
 function SessionChangesOwner({
   workspacePath,
   sessionId,
+  agentId,
   messages,
   partsByMessageId,
   hasOlder,
@@ -1112,12 +1113,16 @@ function SessionChangesOwner({
 }: {
   workspacePath?: string | null
   sessionId?: string
+  agentId?: string
   messages: readonly CherryUIMessage[]
   partsByMessageId: MessagePartRows
   hasOlder?: boolean
   children: ReactNode
 }) {
-  const index = useMemo(() => new SessionChangeIndex(workspacePath, sessionId), [workspacePath, sessionId])
+  const index = useMemo(
+    () => new SessionChangeIndex(workspacePath, sessionId, agentId),
+    [workspacePath, sessionId, agentId]
+  )
   const diffToolParts = useAgentToolParts(sessionId, partsByMessageId, isAgentDiffToolPart)
   useLayoutEffect(() => {
     index.reconcile(messages, diffToolParts, hasOlder)
@@ -1756,6 +1761,7 @@ function AgentRightPaneStateProvider({
             <SessionChangesOwner
               workspacePath={workspacePath}
               sessionId={sessionId}
+              agentId={agentId}
               messages={messages}
               partsByMessageId={partsByMessageId}
               hasOlder={hasOlder}>

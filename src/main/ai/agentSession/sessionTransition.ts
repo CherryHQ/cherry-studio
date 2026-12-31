@@ -8,7 +8,11 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { readAgentSessionPath, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import {
+  followsOnlyGuideLinesTx,
+  readAgentSessionPath,
+  getAgentSessionHead
+} from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { providerService } from '@data/services/ProviderService'
@@ -228,10 +232,11 @@ export async function previewSessionTransition(
     target,
     head
   )
-  if (!hasVisibleHistory || followsOnlyGuideLinesTx(db, sessionId, head)) return { kind: 'none' }
+  if (!hasVisibleHistory) return { kind: 'none' }
   if (plan.kind === 'reuse' && (!lastCommittedAgent?.id || lastCommittedAgent.id === agent.id)) {
     return { kind: 'none' }
   }
+  if (followsOnlyGuideLinesTx(db, sessionId, head)) return { kind: 'none' }
 
   const kind: AgentSessionTransitionPreview['kind'] =
     plan.kind === 'resume_with_delta' ? 'delta' : plan.kind === 'create_fresh' ? 'full' : 'native_reuse'
@@ -269,19 +274,6 @@ type TurnHandoverInput = {
 export function resolveTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {
   const { handoff, ...plan } = planTurnHandover(db, input)
   return handoff && !followsOnlyGuideLinesTx(db, input.sessionId, input.userMessageId) ? { ...plan, handoff } : plan
-}
-
-/**
- * Whether lines of the new-user guide are all that was answered up to `head`. The model receives them as
- * history, but no other context is handed over, so the timeline says nothing about a handoff. A first send
- * that failed and is tried again changes nothing about that.
- */
-function followsOnlyGuideLinesTx(db: DbOrTx, sessionId: string, head: string): boolean {
-  const path = readAgentSessionPath(db, sessionId, head)
-  const isAnswered = path.some(
-    (row) => row.role === 'assistant' && !row.data.guideLine && (row.status === 'success' || row.status === 'paused')
-  )
-  return !isAnswered && path.some((row) => row.data.guideLine)
 }
 
 function planTurnHandover(db: DbOrTx, input: TurnHandoverInput): TurnHandoverPlan {

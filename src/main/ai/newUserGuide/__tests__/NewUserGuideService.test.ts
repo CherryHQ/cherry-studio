@@ -281,6 +281,14 @@ describe('NewUserGuideService', () => {
       expect(new NewUserGuideService().getView(sessionId)?.choices.map(({ id }) => id)).toEqual(choicesOf())
     })
 
+    it('does not go through the conversation as long as the script never ran', () => {
+      send([text('Which folder?')])
+      const list = vi.spyOn(agentSessionMessageService, 'listSessionMessages')
+      expect(choicesOf()).toEqual(['leave'])
+      expect(list).not.toHaveBeenCalled()
+      list.mockRestore()
+    })
+
     it('waits for the last round', () => {
       send([plan('tidy'), text('This is the plan.')])
       send([applied(500), text('500 are left. Go on?')])
@@ -322,7 +330,7 @@ describe('NewUserGuideService', () => {
         target: { kind: 'pi-durable', agentId: agent.id, agentUpdatedAt: agent.updatedAt }
       })
     }
-    const save = (role: 'user' | 'assistant', value: string, status: 'success' | 'error' = 'success') =>
+    const save = (role: 'user' | 'assistant', value: string, status: 'success' | 'paused' | 'error' = 'success') =>
       agentSessionMessageService.saveMessage({
         sessionId,
         message: { role, status, data: { parts: [text(value)] } }
@@ -372,9 +380,9 @@ describe('NewUserGuideService', () => {
       }
     })
 
-    it('shows the handoff again once a real reply is part of the history', () => {
+    it.each(['success', 'paused'] as const)('shows the handoff again once a real reply (%s) is there', (status) => {
       save('user', 'Go')
-      save('assistant', 'Done.')
+      save('assistant', 'Done.', status)
       expect(handover(save('user', 'And now?')).handoff).toBeDefined()
     })
 
