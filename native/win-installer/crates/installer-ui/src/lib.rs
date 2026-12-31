@@ -1101,4 +1101,32 @@ mod tests {
             Some("per_machine")
         );
     }
+
+    #[test]
+    fn browse_folder_appends_app_name_unless_existing_install_or_already_named() {
+        let root = std::env::temp_dir().join(format!("cherry-ui-browse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace_dir = root.join("Workspace");
+        std::fs::create_dir_all(&workspace_dir).unwrap();
+        assert_eq!(
+            app::normalize_browsed_install_dir(&workspace_dir),
+            workspace_dir.join("Cherry Studio")
+        );
+
+        // Folder already ending in "Cherry Studio" (case-insensitive) must not double-nest.
+        let named_dir = root.join("cherry studio");
+        std::fs::create_dir_all(&named_dir).unwrap();
+        assert_eq!(app::normalize_browsed_install_dir(&named_dir), named_dir);
+
+        // Existing Cherry Studio install in a custom-named folder must be reused as-is.
+        let existing_custom = root.join("MyCherryApp");
+        std::fs::create_dir_all(&existing_custom).unwrap();
+        std::fs::write(existing_custom.join("Cherry Studio.exe"), b"stub").unwrap();
+        assert_eq!(
+            app::normalize_browsed_install_dir(&existing_custom),
+            existing_custom
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
