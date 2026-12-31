@@ -101,6 +101,9 @@ async function aggregateStreamResult(
         // First error wins: a later error part with an undefined payload must not erase it.
         if (part.type === 'error' && terminalStreamError === undefined && part.error !== undefined) {
           terminalStreamError = part.error
+          // A terminal error ends the turn: stop reading instead of waiting for a provider that
+          // keeps its body open, which would leave the watcher settling only at EOF or never.
+          return
         }
         if (part.type === 'finish') sawFinish = true
         if (part.type === 'abort') sawAbort = true
