@@ -47,7 +47,12 @@ export interface VoiceActivityDetector {
   resume(): void
 }
 
-/** Finds speech in live audio. Holds a fixed amount of memory and nothing that needs releasing. */
+/**
+ * Finds speech in live audio. Holds a fixed amount of memory and nothing that needs releasing.
+ *
+ * It keeps no audio, so look-back belongs to the caller. `speech-started` arrives about `minSpeechMs` after `atMs`; to
+ * read from `atMs - lookBackMs`, buffer `lookBackMs`, `minSpeechMs` rounded up to 32 ms, and one chunk.
+ */
 export async function createVoiceActivityDetector(
   options: VoiceActivityDetectorOptions = {}
 ): Promise<VoiceActivityDetector> {

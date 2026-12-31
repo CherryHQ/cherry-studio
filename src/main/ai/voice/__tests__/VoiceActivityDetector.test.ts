@@ -158,6 +158,23 @@ describe('voice activity detector', () => {
     expect(lenient.events).toHaveLength(1)
   })
 
+  it('starts and ends speech around the threshold, however low that is', async () => {
+    const process = vi.spyOn(SileroVad.prototype, 'process').mockReturnValue(0.006)
+    try {
+      const { detector, events } = await detect({ threshold: 0.005 })
+      const frame = push(detector, silence(1000))
+      expect(detector.reading).toMatchObject({ speaking: true, silenceMs: 0 })
+      process.mockReturnValue(0)
+      push(detector, silence(1000), frame)
+      expectEvents(events, [
+        ['speech-started', 0],
+        ['speech-ended', 1000]
+      ])
+    } finally {
+      process.mockRestore()
+    }
+  })
+
   it('gives the same result for any chunk size', async () => {
     const audio = join(silence(300), voice(1000), silence(1000))
     const whole = await detect()

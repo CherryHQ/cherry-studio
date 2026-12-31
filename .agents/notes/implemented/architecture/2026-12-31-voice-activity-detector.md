@@ -44,6 +44,7 @@ This module does not modify `VoiceSessionService`, `PcmCapture`, `src/main/ai/lo
 - Output events and `reading` are identical regardless of input chunk size once the same stream of frames is pushed.
 - `atMs` reports voice onset or offset on the `startFrame / 16` clock, never the later confirmation timestamp.
 - Hysteresis keeps `releaseThreshold <= threshold` even when callers configure a threshold below `0.01`.
+- The detector keeps no audio. A caller that needs the sound before `speech-started` buffers its own look-back, `minSpeechMs` rounded up to 32 ms, and one chunk, and reads from `atMs - lookBackMs`.
 - Non-finite samples or invalid `startFrame` values (negative, non-integer, unsafe integer, or `NaN`) throw `VoiceRuntimeError('invalid_audio')` without mutating internal model or window state.
 - Invalid configuration (`threshold` outside `(0, 1]`, or negative / non-finite `minSpeechMs` or `minSilenceMs`) rejects with `RangeError`.
 - `pause()` emits `speech-ended` at the last voiced frame if speech is open, resets RNN and window buffers, resets `reading` to idle, and ignores incoming audio until `resume()`.
@@ -68,7 +69,7 @@ This module does not modify `VoiceSessionService`, `PcmCapture`, `src/main/ai/lo
 
 - **Pure TypeScript CPU cost is negligible on the main process** for 16 kHz mono streams. Revisit by moving execution to a worker or utility process if profiling shows main-process event-loop contention under concurrent sessions.
 - **Bundling 1.24 MB of safetensors weights is acceptable** in the desktop installer. Revisit if asset size budgets tighten.
-- **A fixed `0.15` hysteresis margin fits both dictation and live interpretation.** Revisit if real-world testing shows callers need a configurable release threshold.
+- **A fixed `0.15` hysteresis margin fits both dictation and live interpretation.** For dictation, a replay over recorded headset and room speech found no better release threshold. Revisit if live interpretation needs a configurable one.
 - **Silero v6.3 weights remain unchanged in topology.** If weights are upgraded, update the SHA-256 note and regenerate the official ONNX golden probabilities in the unit test.
 
 ## Alternatives considered
@@ -100,6 +101,6 @@ This change is purely additive. No IPC route, preference key, database schema, `
 
 ## Verification
 
-- AC1 — `pnpm test:main src/main/ai/voice/__tests__/VoiceActivityDetector.test.ts src/main/core/paths/__tests__/pathRegistry.test.ts`: 17 VAD tests and 90 path registry tests pass, including ONNX golden parity, onset/offset timestamps, hysteresis/thresholds, chunk-size invariance, pause/resume (including re-entrant pause during normal and frame-jump events), invalid audio/frame/options rejection, reading-only usage, forced segmentation clock alignment, truncated/invalid safetensors rejection, memory stability, and `NO_ENSURE` path registration.
+- AC1 — `pnpm test:main src/main/ai/voice/__tests__/VoiceActivityDetector.test.ts src/main/core/paths/__tests__/pathRegistry.test.ts`: 18 VAD tests and 90 path registry tests pass, including ONNX golden parity, onset/offset timestamps, hysteresis/thresholds, chunk-size invariance, pause/resume (including re-entrant pause during normal and frame-jump events), invalid audio/frame/options rejection, reading-only usage, forced segmentation clock alignment, truncated/invalid safetensors rejection, memory stability, and `NO_ENSURE` path registration.
 - AC2 — `pnpm typecheck:node` and `pnpm exec oxlint` on the five changed TypeScript files: 0 errors and 0 warnings.
-- AC3 — Fault evidence and 6-hour endurance benchmark: 21 of 22 deliberate mutations failed at their intended assertions in `VoiceActivityDetector.test.ts` (`threshold < 0.01` hysteresis clamping had no dedicated test); running `SileroVad` over 21,565 s (5.99 h, 2,160 blocks) of synthetic 16 kHz audio with `--expose-gc` measured 14.99 MB baseline and 14.75–14.78 MB across hours 1–6 (delta -0.21 MB, 2,160/2,160 blocks identical) at 1.54% of one CPU core (333.11 s CPU).
+- AC3 — Fault evidence and 6-hour endurance benchmark: all 22 deliberate mutations failed at their intended assertions in `VoiceActivityDetector.test.ts`; running `SileroVad` over 21,565 s (5.99 h, 2,160 blocks) of synthetic 16 kHz audio with `--expose-gc` measured 14.99 MB baseline and 14.75–14.78 MB across hours 1–6 (delta -0.21 MB, 2,160/2,160 blocks identical) at 1.54% of one CPU core (333.11 s CPU).
