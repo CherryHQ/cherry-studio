@@ -250,10 +250,16 @@ const MessageTokenDetailsCard = ({
   const nativeSummary = hasProviderUsage ? undefined : localTurnUsage
   const nativeUsage = nativeSummary?.usage
   const { inputTokens, outputTokens, totalTokens } = nativeUsage ?? getMessageTokenUsage(stats)
-  const reasoningTokens = Math.min(
-    Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0),
-    outputTokens ?? 0
-  )
+  const rawReasoningTokens = Math.max(nativeUsage?.reasoningTokens ?? stats.outputTokenDetails?.reasoningTokens ?? 0, 0)
+  const reasoningExcludedFromOutput =
+    nativeUsage !== undefined &&
+    rawReasoningTokens > 0 &&
+    inputTokens !== undefined &&
+    outputTokens !== undefined &&
+    totalTokens === inputTokens + outputTokens + rawReasoningTokens
+  const reasoningTokens = reasoningExcludedFromOutput
+    ? rawReasoningTokens
+    : Math.min(rawReasoningTokens, outputTokens ?? 0)
   const cacheReadTokens = nativeUsage?.cacheReadTokens ?? stats.inputTokenDetails?.cacheReadTokens ?? 0
   const cacheWriteTokens = nativeUsage?.cacheWriteTokens ?? stats.inputTokenDetails?.cacheWriteTokens ?? 0
   const noCacheTokens = nativeUsage?.noCacheTokens ?? stats.inputTokenDetails?.noCacheTokens ?? 0

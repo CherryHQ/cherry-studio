@@ -196,6 +196,29 @@ describe('native-only message details', () => {
     expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('882,211 Tokens')
     expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('99,125 Tokens')
   })
+
+  it('does not clamp independent reasoningTokens to outputTokens when totalTokens includes reasoning separately', () => {
+    const message = createMessage({ requestCount: 0 })
+    message.localTurnUsage = {
+      nativeSessionId: 'native-opencode',
+      model: 'gpt-5',
+      reportedAt: 5_000,
+      correlation: 'unknown',
+      usage: {
+        inputTokens: 457,
+        outputTokens: 13,
+        totalTokens: 12_772,
+        cacheReadTokens: 12_288,
+        reasoningTokens: 14
+      }
+    }
+    render(<MessageTokenDetailsCard message={message} />)
+    expect(screen.getByTestId('message-metric-input')).toHaveTextContent('12,745 Tokens')
+    expect(screen.getByTestId('message-metric-output')).toHaveTextContent('13 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('14 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('12,288 Tokens')
+    expect(screen.getByTestId('message-secondary-metrics')).toHaveTextContent('457 Tokens')
+  })
 })
 
 describe('Cherry Cloud Auto replies', () => {

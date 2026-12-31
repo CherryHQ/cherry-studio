@@ -1574,7 +1574,7 @@ describe('local protocol processes', () => {
       cacheReadTokens: 40,
       cacheWriteTokens: 10
     })
-    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5, noCacheTokens: 3 })
+    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5 })
     expect(invocations.every((summary) => summary.nativeSessionId && summary.correlation === 'unknown')).toBe(true)
     expect(events.filter((event) => event.type === 'usage')).toEqual([])
   })
@@ -1820,8 +1820,8 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await closeAndDrain()
     expect(events.flatMap((event) => (event.type === 'local-turn-usage' ? [event.summary.usage] : []))).toEqual([
-      { inputTokens: 7, outputTokens: 2, totalTokens: 9, noCacheTokens: 7 },
-      { inputTokens: 0, outputTokens: 0, totalTokens: 0, noCacheTokens: 0 }
+      { inputTokens: 7, outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     ])
   })
 

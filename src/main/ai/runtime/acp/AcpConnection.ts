@@ -2957,6 +2957,16 @@ export class AcpConnection extends LocalConnection {
       }
       if (used < 0) return
       const model = this.localSessionInfo.activeModel?.id ?? ''
+      // Billing-only usage_update frames (e.g. CodeBuddy) carry used=0, size=0; keep any confirmed window.
+      if (
+        size <= 0 &&
+        used === 0 &&
+        this.lastPublishedUsage &&
+        this.lastPublishedUsage.model === model &&
+        (this.lastPublishedUsage.contextWindow ?? 0) > 0
+      ) {
+        return
+      }
       const contextWindow =
         size > 0
           ? size
@@ -3528,6 +3538,7 @@ export class AcpConnection extends LocalConnection {
     }
   }
   private publishTurnUsage(usage: AcpTurnUsage, nativeSessionId: string, model: string | null): void {
+    const hasCacheTelemetry = usage.cachedReadTokens != null || usage.cachedWriteTokens != null
     const cachedRead = usage.cachedReadTokens ?? 0
     const cachedWrite = usage.cachedWriteTokens ?? 0
     const summary = LocalAgentTurnUsageSchema.safeParse({
@@ -3539,7 +3550,7 @@ export class AcpConnection extends LocalConnection {
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         totalTokens: usage.totalTokens,
-        noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite),
+        ...(hasCacheTelemetry ? { noCacheTokens: Math.max(0, usage.inputTokens - cachedRead - cachedWrite) } : {}),
         ...(usage.thoughtTokens != null ? { reasoningTokens: usage.thoughtTokens } : {}),
         ...(usage.cachedReadTokens != null ? { cacheReadTokens: usage.cachedReadTokens } : {}),
         ...(usage.cachedWriteTokens != null ? { cacheWriteTokens: usage.cachedWriteTokens } : {})
