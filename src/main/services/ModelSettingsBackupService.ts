@@ -11,6 +11,7 @@ import { userProviderTable, type UserProviderRow } from '@data/db/schemas/userPr
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
+import { authReference } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -27,6 +28,7 @@ import {
   type ModelSettingsImportPreview,
   type ModelSettingsImportResult
 } from '@shared/types/modelSettingsBackup'
+import { providerApiKey, providerAuthConfig } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('ModelSettingsBackupService')
 
@@ -310,11 +312,33 @@ class ModelSettingsBackupService {
       .all()
       .filter((row) => providerIds.has(row.providerId))
 
+    // A migrated profile stores device-local vault references in these columns, and a reference
+    // cannot be replayed in another profile. Resolve them the way the full backup does, and fail
+    // loudly on a locked vault rather than writing references into a portable file.
+    const vault = application.getExisting('VaultService')
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
+
     return {
       format: MODEL_SETTINGS_FORMAT,
       version: MODEL_SETTINGS_VERSION,
       exportedAt: Date.now(),
-      providers: providerRows.map(toExportedProvider),
+      providers: providerRows.map((row) => {
+        const exported = toExportedProvider(row)
+        if (!vault) return exported
+        const authRef = authReference(row.authConfig)
+        return {
+          ...exported,
+          apiKeys: row.apiKeys?.map((entry) => ({
+            ...entry,
+            key: vault.getSecretTx(db, providerApiKey(row.providerId, entry.id), entry.key)
+          })),
+          authConfig: authRef
+            ? (JSON.parse(
+                vault.getSecretTx(db, providerAuthConfig(row.providerId), authRef)
+              ) as ExportedProvider['authConfig'])
+            : exported.authConfig
+        }
+      }),
       models: modelRows.map(toExportedModel)
     }
   }
