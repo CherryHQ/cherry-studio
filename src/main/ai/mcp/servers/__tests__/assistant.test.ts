@@ -105,6 +105,8 @@ async function connectWorkspaceHostClient(
       workspacePath: '/tmp/workspace',
       trustedNotifyChannels: [],
       allowAnyOwnedNotifyChannel: false,
+      ownerSessionId: 'agent-session:session-1',
+      roots: [{ uri: '/tmp/workspace', name: 'session-workspace' }],
       defaultModel,
       hostWorkspaceTools: enabledToolNames
     })

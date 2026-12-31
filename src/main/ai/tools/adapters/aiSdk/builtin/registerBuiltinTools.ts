@@ -5,7 +5,6 @@ import { createMcpResourceListToolEntry } from './McpResourceListTool'
 import { createMcpResourceReadToolEntry } from './McpResourceReadTool'
 import { createMiniAppToolEntry } from './MiniAppAuthoringTool'
 import { createMiniappBrowserToolEntry } from './MiniappBrowserTool'
-import { createGenerateImageToolEntry } from './PaintingTool'
 import { createReadFileToolEntry } from './ReadFileTool'
 
 export function registerBuiltinTools(reg: ToolRegistry = registry): void {

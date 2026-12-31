@@ -9,7 +9,7 @@
  *
  * Domain tools that act on behalf of the session's agent live in sibling providers this
  * server merely registers — it stays unaware of their domain logic:
- * - {@link registerAutonomyTools} (`…__cron`, `…__notify`, `…__config`, `…__session_*`) —
+ * - {@link registerMcpTasks} (`…__cron`, `…__notify`, `…__config`, `…__session_*`) —
  *   schedules, notifies, delegates, and self-configures the agent.
  * - {@link registerKnowledgeTools} (`…__kb_search`, `…__kb_read`, `…__kb_list`,
  *   `…__kb_manage`) — owns knowledge-base exposure and per-call scope authorization.
@@ -67,7 +67,7 @@ import {
   webSearchInputSchema
 } from '@shared/ai/builtinTools'
 
-import { type AutonomyToolsContext, registerAutonomyTools } from './cherryAutonomyTools'
+import { type AutonomyToolsContext, registerMcpTasks } from './cherryAutonomyTools'
 import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
 import { type MiniAppToolsContext, registerMiniAppTools } from './cherryMiniAppTools'
@@ -169,7 +169,7 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
   registerBuiltinTools(server, options)
   if (options.genUiEnabled) registerGenUiTool(server)
   registerKnowledgeTools(server, options)
-  registerAutonomyTools(server, options)
+  registerMcpTasks(server, options)
   registerCliTools(server)
   registerDocumentTools(server, options)
   registerMiniAppTools(server, options)

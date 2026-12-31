@@ -14,6 +14,7 @@ import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveAgentNotificationContext } from '@main/ai/runtime/agentMcpServers'
 import { isLocalHeadlessBuiltinToolExposed, type LocalLeasedMcpTarget } from '@main/ai/toolApproval/mcpApproval'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isCustomLocalAgent } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
@@ -251,6 +252,11 @@ export class BuiltinDomainProvider implements SessionMcpCapabilityProvider {
       mountDomain(CHERRY_MCP_SERVER.WORKSPACE, (allowedTools, resolvedGuidance) =>
         createWorkspaceServer({
           ...autonomyContext,
+          // The mini_app authoring core's owning identity and workspace authorization:
+          // the session's TOPIC id (what the renderer's artifact actions submit) and its
+          // roots, both derived host-side from the session record.
+          ownerSessionId: buildAgentSessionTopicId(session.id),
+          roots: [{ uri: workingDirectory, name: 'session-workspace' }],
           hostWorkspaceTools: builtin.exposure.hostWorkspaceTools,
           memoryInstructions: agent.configuration?.prompt_overrides?.memories,
           allowedTools,

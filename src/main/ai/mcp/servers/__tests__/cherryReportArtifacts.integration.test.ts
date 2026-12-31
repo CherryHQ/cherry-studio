@@ -27,7 +27,6 @@ describe('report_artifacts indexes the Agent outputs', () => {
       agentDataPath: workspacePath,
       sessionId,
       workspacePath,
-      trustedNotifyChannels: [],
       allowAnyOwnedNotifyChannel: false,
       ownerSessionId: `agent-session:${sessionId}`,
       roots: [{ uri: pathToFileURL(workspacePath).href, name: 'workspace' }],

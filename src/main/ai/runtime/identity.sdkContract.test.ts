@@ -149,6 +149,8 @@ describe('Identity delivered by the native SDKs', () => {
                       workspacePath: root,
                       trustedNotifyChannels: [],
                       allowAnyOwnedNotifyChannel: false,
+                      ownerSessionId: 'agent-session:session-1',
+                      roots: [{ uri: root, name: 'session-workspace' }],
                       disabledTools: disabled ? ['mcp__workspace__memory'] : []
                     })
                   )
