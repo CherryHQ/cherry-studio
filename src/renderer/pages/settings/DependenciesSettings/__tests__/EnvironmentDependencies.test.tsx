@@ -542,11 +542,11 @@ describe('EnvironmentDependencies', () => {
   it('paints an installed grid tile in the success family and a missing one in muted tones', async () => {
     setSnapshots({
       uv: miseSnapshot('uv', 'uv', '1.0.0'),
-      mytool: { name: 'mytool', availability: { source: 'none' } }
+      fd: { name: 'fd', availability: { source: 'none' } }
     })
     render(<EnvironmentDependencies layout="grid" />)
     const installedCard = (await screen.findByText('uv')).closest('[role="listitem"]') as HTMLElement
-    const missingCard = (await screen.findByText('mytool')).closest('[role="listitem"]') as HTMLElement
+    const missingCard = (await screen.findByText('fd')).closest('[role="listitem"]') as HTMLElement
     const installedTile = installedCard.querySelector('div[aria-hidden="true"].rounded-xl') as HTMLElement
     const missingTile = missingCard.querySelector('div[aria-hidden="true"].rounded-xl') as HTMLElement
     // Muted Cherry sits next to the error colour, so an installed tile reads as success, not brand.
