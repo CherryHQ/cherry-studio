@@ -15,6 +15,7 @@ export function useMessageListRenderConfig() {
   const [thoughtAutoCollapse] = usePreference('chat.message.thought.auto_collapse')
   const [keepIntermediateAssistantText] = usePreference('chat.message.keep_intermediate_text')
   const [expandLiveToolSteps] = usePreference('chat.message.expand_live_process')
+  const [showCitationMarkers] = usePreference('chat.message.show_citation_markers')
   const [mathEnableSingleDollar] = usePreference('chat.message.math.single_dollar')
   const [showMessageOutline] = usePreference('chat.message.show_outline')
   const [showMessageHeader] = usePreference('chat.message.show_header')
@@ -43,6 +44,7 @@ export function useMessageListRenderConfig() {
       expandToolSteps: false,
       expandLiveToolSteps,
       keepIntermediateAssistantText,
+      showCitationMarkers,
       mathEnableSingleDollar,
       showMessageOutline,
       showMessageHeader,
@@ -58,6 +60,7 @@ export function useMessageListRenderConfig() {
       expandLiveToolSteps,
       keepIntermediateAssistantText,
       mathEnableSingleDollar,
+      showCitationMarkers,
       messageFont,
       messageStyle,
       multiModelFoldDisplayMode,

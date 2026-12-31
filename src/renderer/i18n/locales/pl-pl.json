@@ -6849,6 +6849,8 @@
   "settings.messages.preview.user": "Jakieś pomysły na weekend?",
   "settings.messages.scroll_to_bottom_on_send.hint": "Automatycznie przewijaj do najnowszej wiadomości po pomyślnym wysłaniu wiadomości.",
   "settings.messages.scroll_to_bottom_on_send.label": "Przewijaj do najnowszej wiadomości po wysłaniu",
+  "settings.messages.show_citation_markers.hint": "Pokazuj w odpowiedziach znaczniki źródeł korzystających z baz wiedzy lub wyszukiwania w sieci. Źródła pozostają wymienione pod wiadomością, a po ukryciu znaczniki są pomijane przy kopiowaniu.",
+  "settings.messages.show_citation_markers.label": "Pokazuj znaczniki cytowań",
   "settings.messages.show_header.hint": "Pokazuje awatar, nazwę, model i godzinę nad wiadomościami asystenta. Po wyłączeniu awatar i nazwa są widoczne u góry rozmowy. W stylu „Zwykły tekst” zawsze włączone. Przy odpowiedziach wielu modeli obok siebie nazwa modelu pozostaje widoczna.",
   "settings.messages.show_header.label": "Pokaż nagłówek wiadomości",
   "settings.messages.show_message_outline": "Pokaż konspekt wiadomości",

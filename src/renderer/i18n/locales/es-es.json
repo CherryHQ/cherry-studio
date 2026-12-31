@@ -6745,6 +6745,8 @@
   "settings.messages.preview.user": "¿Alguna idea para el fin de semana?",
   "settings.messages.scroll_to_bottom_on_send.hint": "Desplazarse automáticamente al último mensaje tras enviar un mensaje correctamente.",
   "settings.messages.scroll_to_bottom_on_send.label": "Ir al último mensaje al enviar",
+  "settings.messages.show_citation_markers.hint": "Mostrar marcadores de fuente en línea en las respuestas que usan bases de conocimiento o búsqueda web. Las fuentes siguen listadas bajo el mensaje y, al ocultarlos, se omiten al copiar.",
+  "settings.messages.show_citation_markers.label": "Mostrar marcadores de cita",
   "settings.messages.show_header.hint": "Muestra el avatar, el nombre, el modelo y la hora encima de los mensajes del asistente. Si se desactiva, el avatar y el nombre aparecen en la parte superior de la conversación. Siempre activo con el estilo Simple. Cuando varios modelos responden en paralelo, el nombre del modelo sigue visible.",
   "settings.messages.show_header.label": "Mostrar encabezado del mensaje",
   "settings.messages.show_message_outline": "Mostrar esquema del mensaje",

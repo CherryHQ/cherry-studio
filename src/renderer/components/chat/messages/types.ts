@@ -316,6 +316,7 @@ export interface MessageRenderConfig {
   /** Keep intermediate assistant text outside process groups while a turn is actively running. */
   keepLiveIntermediateAssistantText?: boolean
   keepIntermediateAssistantText: boolean
+  showCitationMarkers: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
   /** Off hides the header of bubble-style assistant messages; side-by-side replies and selection keep the model. */
@@ -341,6 +342,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   expandToolSteps: false,
   expandLiveToolSteps: false,
   keepIntermediateAssistantText: false,
+  showCitationMarkers: true,
   mathEnableSingleDollar: false,
   showMessageOutline: false,
   showMessageHeader: true,

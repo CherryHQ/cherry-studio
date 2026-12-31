@@ -6745,6 +6745,8 @@
   "settings.messages.preview.user": "週末有什麼推薦的活動？",
   "settings.messages.scroll_to_bottom_on_send.hint": "成功傳送訊息後，自動捲動至最新訊息。",
   "settings.messages.scroll_to_bottom_on_send.label": "傳送後捲動至最新訊息",
+  "settings.messages.show_citation_markers.hint": "在使用知識庫或網路搜尋的回答中顯示行內來源標記。來源仍會列在訊息下方，隱藏後複製時會省略這些標記。",
+  "settings.messages.show_citation_markers.label": "顯示引用標記",
   "settings.messages.show_header.hint": "在助手訊息上方顯示頭像、名稱、模型和時間。關閉後，頭像和名稱會顯示在對話頂部。使用簡潔樣式時一律開啟。多個模型並排回答時，仍會顯示模型名稱。",
   "settings.messages.show_header.label": "顯示訊息標頭",
   "settings.messages.show_message_outline": "顯示訊息大綱",

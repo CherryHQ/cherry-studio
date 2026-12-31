@@ -273,6 +273,8 @@ export interface PreferenceSchemas {
     'chat.message.render_as_markdown': boolean
     // target-key-definitions/complex/complex
     'chat.message.scroll_to_bottom_on_send': boolean
+    // target-key-definitions/complex/complex
+    'chat.message.show_citation_markers': boolean
     // redux/settings/showMessageDivider
     'chat.message.show_divider': boolean
     // target-key-definitions/complex/complex
@@ -960,6 +962,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.message.navigation_mode': 'anchor',
     'chat.message.render_as_markdown': false,
     'chat.message.scroll_to_bottom_on_send': true,
+    'chat.message.show_citation_markers': true,
     'chat.message.show_divider': true,
     'chat.message.show_header': true,
     'chat.message.show_outline': false,
@@ -1267,7 +1270,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 400
+ * - 总配置项: 401
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

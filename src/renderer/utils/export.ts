@@ -1,3 +1,4 @@
+import { preferenceService } from '@data/PreferenceService'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { readTextFile } from '@renderer/utils/file'
 import { markdownToPlainText } from '@renderer/utils/markdown'
@@ -214,11 +215,15 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
 const citedTextToPlainText = (content: string): string =>
   markdownToPlainText(content.replace(/\[(\d+)\](?![(:])/g, '\uE001$1\uE002')).replace(/\uE001(\d+)\uE002/g, '[$1]')
 
-const formatMessageAsPlainText = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
+const formatMessageAsPlainText = (
+  message: ExportableMessage,
+  contents: ReadonlyMap<string, string>,
+  hideCitationMarkers = false
+): string => {
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  return `${roleText}\n${copyableTextContent(message, contents)}`
+  return `${roleText}\n${copyableTextContent(message, contents, hideCitationMarkers)}`
 }
 
 /**
@@ -230,7 +235,11 @@ const formatMessageAsPlainText = (message: ExportableMessage, contents: Readonly
  * runs: left in, `remove-markdown` mangles a chain of them down to a bare
  * `cite:<id>` and the internal id ends up on the clipboard.
  */
-const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<string, string>): string => {
+const copyableTextContent = (
+  message: ExportableMessage,
+  contents: ReadonlyMap<string, string>,
+  hideCitationMarkers = false
+): string => {
   // Pasted files are literal text. Expanding them before citation and Markdown cleanup can erase entire XML files.
   const text = getNamingTextContent(message)
   const pastes: string[] = []
@@ -247,7 +256,10 @@ const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<s
     }
     return getComposerTokenClipboardText(token)
   })
-  const format = (value: string) => citedTextToPlainText(getToolCitationExport(message, value).content)
+  const format = (value: string) =>
+    citedTextToPlainText(
+      getToolCitationExport(message, value, hideCitationMarkers && message.role === 'assistant').content
+    )
   const plain = format(content).trim()
   if (!pastes.length) return plain
   const markers = new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g')
@@ -267,12 +279,17 @@ const copyableTextContent = (message: ExportableMessage, contents: ReadonlyMap<s
     .join('')
 }
 
+const readHideCitationMarkers = async () =>
+  (await preferenceService.get('chat.message.show_citation_markers')) === false
+
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
-  return copyableTextContent(message, contents)
+  const hideCitationMarkers = await readHideCitationMarkers()
+  return copyableTextContent(message, contents, hideCitationMarkers)
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {
   const contents = await readPastedTextFileContents(messages)
-  return messages.map((message) => formatMessageAsPlainText(message, contents)).join('\n\n')
+  const hideCitationMarkers = await readHideCitationMarkers()
+  return messages.map((message) => formatMessageAsPlainText(message, contents, hideCitationMarkers)).join('\n\n')
 }

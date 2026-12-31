@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     'chat.message.thought.auto_collapse': true,
     'chat.message.keep_intermediate_text': false,
     'chat.message.expand_live_process': false,
+    'chat.message.show_citation_markers': true,
     'chat.message.user_content.default_expanded': false,
     'chat.message.multi_model.style': 'horizontal',
     'chat.message.math.single_dollar': true,
@@ -174,6 +175,15 @@ describe('ChatPreferenceSections', () => {
     )
     mocks.loadThemeNames.mockClear()
     mocks.setPreference.mockClear()
+  })
+
+  it('binds the citation marker switch to its preference and preserves its default', () => {
+    mocks.preferenceValues['chat.message.show_citation_markers'] = true
+    render(<ChatPreferenceSections />)
+    const toggle = screen.getByRole('button', { name: 'settings.messages.show_citation_markers.label' })
+    expect(toggle).toHaveAttribute('data-checked', 'true')
+    fireEvent.click(toggle)
+    expect(mocks.setPreference).toHaveBeenCalledWith('chat.message.show_citation_markers', false)
   })
 
   it('separates each group heading and final setting from the rest of the page', () => {

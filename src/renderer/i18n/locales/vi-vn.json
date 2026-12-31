@@ -6745,6 +6745,8 @@
   "settings.messages.preview.user": "Cuối tuần này nên làm gì nhỉ?",
   "settings.messages.scroll_to_bottom_on_send.hint": "Tự động cuộn đến tin nhắn mới nhất sau khi gửi tin nhắn thành công.",
   "settings.messages.scroll_to_bottom_on_send.label": "Cuộn đến tin nhắn mới nhất khi gửi",
+  "settings.messages.show_citation_markers.hint": "Hiển thị dấu nguồn trong câu trả lời dùng cơ sở tri thức hoặc tìm kiếm web. Các nguồn vẫn được liệt kê dưới tin nhắn, và khi ẩn, dấu này sẽ bị bỏ qua khi sao chép.",
+  "settings.messages.show_citation_markers.label": "Hiển thị dấu trích dẫn",
   "settings.messages.show_header.hint": "Hiển thị ảnh đại diện, tên, mô hình và thời gian phía trên tin nhắn của trợ lý. Khi tắt, ảnh đại diện và tên hiển thị ở đầu cuộc trò chuyện. Luôn bật ở kiểu Trơn. Khi nhiều mô hình trả lời cạnh nhau, tên mô hình vẫn hiển thị.",
   "settings.messages.show_header.label": "Hiển thị phần đầu tin nhắn",
   "settings.messages.show_message_outline": "Hiển thị dàn bộ tin nhắn",

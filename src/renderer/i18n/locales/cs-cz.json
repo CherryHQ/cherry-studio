@@ -6750,6 +6750,8 @@
   "settings.messages.preview.user": "Máš nějaký tip na víkend?",
   "settings.messages.scroll_to_bottom_on_send.hint": "Po úspěšném odeslání zprávy automaticky přejít na nejnovější zprávu.",
   "settings.messages.scroll_to_bottom_on_send.label": "Po odeslání přejít na nejnovější zprávu",
+  "settings.messages.show_citation_markers.hint": "Zobrazovat v odpovědích značky zdrojů, které používají znalostní báze nebo webové vyhledávání. Zdroje zůstávají uvedeny pod zprávou a při skrytí se značky při kopírování vynechají.",
+  "settings.messages.show_citation_markers.label": "Zobrazovat značky citací",
   "settings.messages.show_header.hint": "Zobrazí nad zprávami asistenta avatar, jméno, model a čas. Když je vypnuto, avatar a jméno se zobrazují nahoře v konverzaci. Ve stylu Prostý je vždy zapnuto. Když vedle sebe odpovídá více modelů, zůstává název modelu viditelný.",
   "settings.messages.show_header.label": "Zobrazit záhlaví zprávy",
   "settings.messages.show_message_outline": "Zobrazit osnovu zpráv",
