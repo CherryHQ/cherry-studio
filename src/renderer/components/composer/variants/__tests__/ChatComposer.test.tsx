@@ -6520,6 +6520,7 @@ describe('ChatComposer', () => {
                 isModelPending: false,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />
@@ -6570,6 +6571,7 @@ describe('ChatComposer', () => {
                 isModelPending: true,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />
@@ -6622,6 +6624,7 @@ describe('ChatComposer', () => {
                 isModelPending: false,
                 isModelMissing: false,
                 setModel: mocks.setModel,
+                previewModelSwitch: mocks.previewModelSwitch,
                 updateAssistantSettings: mocks.updateAssistantSettings
               }}
             />

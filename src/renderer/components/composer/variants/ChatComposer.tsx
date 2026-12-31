@@ -769,13 +769,10 @@ const ChatComposerInner = ({
       if (!nextModel) return
       if (!assistant) return
 
+      // The effort the switch will actually write: the target's remembered choice, reconciled,
+      // not the outgoing model's. A send during the pending PATCH uses it.
       const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : // The effort the switch will actually write: the target's remembered choice,
-            // reconciled, not the outgoing model's. A send during the pending PATCH uses it.
-            (previewModelSwitch(nextModel)?.reasoning_effort ??
-            resolveReasoningEffortForModel(nextModel, reasoningEffort))
+        previewModelSwitch(nextModel)?.reasoning_effort ?? resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -1185,16 +1182,6 @@ const ChatComposerInner = ({
     (option: ReasoningEffortOption, owner?: { model?: Model }) => {
       if (!selectedAssistantId) return
       const ownerModel = owner ? owner.model : effectiveSubmittedModel
-      if (
-        option === 'minimal' &&
-        ownerModel &&
-        isOpenAIWebSearchModel(ownerModel) &&
-        isGPT5SeriesReasoningModel(ownerModel) &&
-        assistant?.settings.enableWebSearch
-      ) {
-        toast.warning(t('chat.web_search.warning.openai'))
-        return
-      }
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: selectedAssistantId,
