@@ -242,6 +242,25 @@ describe('CaptionWindow', () => {
       expect(screen.getByRole('button', { name: 'Start again' })).toBeVisible()
     })
 
+    it.each([
+      [100, ''],
+      [999, ''],
+      [1_000, 'The connection was lost. 1 s have no captions.'],
+      [1_499, 'The connection was lost. 1 s have no captions.'],
+      [1_500, 'The connection was lost. 2 s have no captions.']
+    ])('neither mentions a gap below one second nor exaggerates a longer one (%i ms)', async (duration, text) => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 5_000, toMs: 5_000 + duration, reason: 'connection-lost' } })
+      expect(status()).toBe(text)
+    })
+
+    it('keeps telling about a gap when a negligible one follows', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 7_100, reason: 'connection-lost' } })
+      expect(status()).toBe('The connection was lost. 5 s have no captions.')
+    })
+
     it('continues a paused session', async () => {
       await open(snapshot('paused', { state: { reason: 'screen-locked' } }))
       await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -411,10 +430,13 @@ describe('CaptionWindow', () => {
         segment('b', 1, 'Thanks.', { speaker: GUEST, translation: zh('谢谢。'), final: true, startMs: 65_000 }),
         segment('c', 1, 'And now', { speaker: LIN, startMs: 70_000 })
       ],
-      gaps: [{ fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }]
+      gaps: [
+        { fromMs: 20_000, toMs: 20_100, reason: 'connection-lost' as const },
+        { fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }
+      ]
     }
 
-    it('lists what is finished, with time and speaker, and marks where something is missing', async () => {
+    it('lists what is finished, with time and speaker, and marks where a second or more is missing', async () => {
       await open(snapshot('running', conversation))
       await userEvent.click(opener())
       expect(opener()).toHaveAttribute('aria-expanded', 'true')

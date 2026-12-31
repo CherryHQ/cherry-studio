@@ -68,11 +68,13 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 | A display is unplugged or changes size | The caption box moves into the nearest work area | Drag it elsewhere |
 | A translation never completes | The next group waits at most three seconds | None needed |
 | Nobody speaks for ten seconds | A notice tells silence, noise and a missing signal apart | Check the microphone |
+| A gap is recorded | From one second on, a notice gives the reason and the length, rounded to the nearest second; a shorter gap stays in the record without a notice | None needed |
 
 ## Falsifiable assumptions and revisit conditions
 
 - **Losing the audio of a restart is acceptable when it is marked.** Revisit if a chosen engine takes longer than a second or two to restart; the service could then hold the audio back and replay it.
 - **One strip is enough.** The toolbar shows the state in words, so a notice and the toolbar never need to be visible together. Revisit if a notice needs more than one line.
+- **A gap below one second needs no notice.** It costs a word or two, and the notice takes longer to read than the gap lasted. Revisit if an engine loses speech in many short pieces, which nobody would then be told about.
 - **The strip may block clicks.** Clicks beside the toolbar do not reach the application below. Revisit with click-through, which needs the same mechanism.
 - **Captions on the screen need no correction after they are final.** Revisit when an engine often corrects finished utterances; the record already keeps the correction.
 
@@ -117,7 +119,7 @@ The session types change shape before anything outside their own layer uses them
 - AC10 — A window that reads the snapshot in the middle of a session shows the captions, state and gaps that later events lead to, and ignores events the snapshot already contains. (verification: renderer)
 - AC11 — Speaker, original and translation appear, move and leave as one group; the next group waits for the previous translation, but no longer than three seconds if it does not come, and leaves a complete group on the screen for one second before pushing it out. (verification: renderer)
 - AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink, and tentative text looks different from settled text. (verification: renderer)
-- AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap, failure and stopped are each shown with their next step. (verification: renderer)
+- AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap of one second or longer, failure and stopped are each shown with their next step; a gap's length is rounded to the nearest second, and a shorter gap is not mentioned. (verification: renderer)
 - AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
 - AC15 — Presets, size and both opacities stay within their limits and survive a restart, and text on a faint background is outlined. (verification: renderer)
 - AC16 — With reduced motion nothing slides, and the toolbar, notices and cards follow the light and dark themes. (verification: renderer)
