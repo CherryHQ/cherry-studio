@@ -4,12 +4,16 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
+import { useTabSelfVisuals } from '@renderer/hooks/tab'
 import {
   type UiPluginRegistry,
   uiPluginRegistry,
+  usePluginNamespaceTranslation,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
+
+import { buildPluginPageUrl } from './pluginPageRoute'
 
 function PluginPageErrorFallback(): ReactNode {
   const { t } = useTranslation()
@@ -28,6 +32,7 @@ export function PluginAppPage({
   readonly registry?: UiPluginRegistry
 }) {
   const { t } = useTranslation()
+  const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const snapshot = useUiPluginRegistrySnapshot(registry)
   const entry = useMemo(() => {
     snapshot.version
@@ -35,6 +40,11 @@ export function PluginAppPage({
       .getExtensions(appLaunchpadPageSlot)
       .find((item) => item.pluginId === pluginId && item.contribution.id === pageId)
   }, [pageId, pluginId, registry, snapshot.version])
+
+  useTabSelfVisuals({
+    title: entry ? tPlugin(entry.contribution.titleKey, { defaultValue: pageId }) : pageId,
+    routePrefix: buildPluginPageUrl(pluginId, pageId)
+  })
 
   if (!entry) {
     return (

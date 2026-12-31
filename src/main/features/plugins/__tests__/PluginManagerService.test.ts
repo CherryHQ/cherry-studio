@@ -445,7 +445,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
     const download = () => pluginHandlers['plugin.official.preview'](target, sender)
     const preview = await download()
-    expect(preview).toMatchObject({ ...target, hostAccess: ['agent.context.provide'] })
+    expect(preview).toMatchObject({ ...target, displayName: 'GitHub', hostAccess: ['agent.context.provide'] })
     expect(fetch).toHaveBeenCalledTimes(3)
     expect(pluginInstallationService.getById(id)).toBeNull()
     const { previewId, capabilityDigest } = preview

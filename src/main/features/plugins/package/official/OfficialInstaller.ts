@@ -144,6 +144,7 @@ export class OfficialInstaller {
     return {
       previewId,
       pluginId,
+      displayName: archive.manifest.displayName,
       version,
       digest: archive.digest,
       capabilityDigest: release.capabilityDigest,
