@@ -171,6 +171,18 @@ vLLM 是一个类似 Ollama 的快速且易于使用的 LLM 推理库。以下�
    * **端点设置 → Anthropic：** `https://api.oaklm.com/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
 3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `deepseek-v4.1-flash-1214`、`glm-5.4`、`glm-5.3` 等模型 ID。全部模型与价格可查看 [https://oaklm.com/models](https://oaklm.com/models)。
 
+## 使用 Flatkey 作为自定义 AI 服务商
+
+[Flatkey](https://flatkey.ai/) 是一项独立的付费服务，与模型厂商没有关联，用一个 API 密钥提供图像、视频和文本模型，兼容 OpenAI 与 Anthropic 接口。数据处理方式见[隐私政策](https://flatkey.ai/privacy)（英文）。
+
+1. **获取 API 密钥：** 登录 [Flatkey 控制台](https://console.flatkey.ai/keys)，充值后创建 API Key。
+2. **添加自定义服务商：**
+   * **提供商名称：** `Flatkey`
+   * **API 密钥：** 填入您的 Flatkey API Key。
+   * **端点设置 → OpenAI：** `https://router.flatkey.ai/v1`
+   * **端点设置 → Anthropic：** `https://router.flatkey.ai/v1`（Cherry Studio 会自动拼接 `/messages`，请勿手动追加 `/messages`）。
+3. **同步模型列表：** 点击“同步模型”，Cherry Studio 会通过 `GET /v1/models` 自动发现可用模型，或手动添加如 `gemini-4-neon`、`MiniMax-M4`、`glm-5.4` 等模型 ID。列表中还包含图像、视频和音频模型，用于聊天时请添加文本模型。更多说明见 [Flatkey 文档](https://docs.flatkey.ai)（英文）。
+
 ## 提示与技巧
 
 * **仔细阅读文档：** 在添加自定义服务商之前，请务必仔细阅读您所使用的 AI 服务商的官方文档，了解 API 密钥、访问地址、模型名称等关键信息。
