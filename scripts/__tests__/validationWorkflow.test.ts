@@ -888,7 +888,7 @@ describe('affected PR test shards', () => {
     for (const event of ['push', 'schedule', 'workflow_dispatch']) expect(runsOn(event, true)).toBe(false)
   })
 
-  it('chooses the matrix from inserted and deleted lines relative to the checked-out commit’s first parent', () => {
+  it('sizes shards against the first parent for PRs and the selected merge base for manual runs', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'cherry-ci-shards-'))
     directories.push(cwd)
     const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' })
@@ -915,12 +915,18 @@ describe('affected PR test shards', () => {
       git('checkout', '--detach', '--quiet', base)
       writeFileSync(source, '// new line\n'.repeat(lines - 1))
       commit()
-      writeFileSync(output, '')
-      execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
-        cwd,
-        env: { ...process.env, GITHUB_OUTPUT: output }
-      })
-      expect(readFileSync(output, 'utf8').trim()).toBe(`shards=${shards}`)
+      const selectShards = (testBase: string) => {
+        writeFileSync(output, '')
+        execFileSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+          cwd,
+          env: { ...process.env, GITHUB_OUTPUT: output, TEST_BASE: testBase }
+        })
+        return readFileSync(output, 'utf8').trim()
+      }
+      expect(selectShards('')).toBe(`shards=${shards}`)
+      git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'follow-up')
+      expect(selectShards('')).toBe('shards=[1]')
+      expect(selectShards(base)).toBe(`shards=${shards}`)
     }
   })
 
