@@ -31,6 +31,7 @@ import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './dura
 import { buildDurablePrompt } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
+import { wrapPiCodingTools, wrapPiShellTool } from './piCodingToolWrappers'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -189,31 +190,35 @@ export async function prepareDurableDesktop(
         toolCallId: call.toolCallId
       }
     }
-    const bash = sandbox
-      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
-      : terminalTools.bindDurable(
-          withDurableShellTimeout(
-            tools.createBashTool({
-              ...bashOptions,
-              background: terminalTools.durableBackground(
-                () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
-                resolveShellWakeup
-              )
-            }),
-            canManage
+    const bash = wrapPiShellTool(
+      sandbox
+        ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool(bashOptions)))
+        : terminalTools.bindDurable(
+            withDurableShellTimeout(
+              tools.createBashTool({
+                ...bashOptions,
+                background: terminalTools.durableBackground(
+                  () => (canManage() ? PI_SHELL_TIMEOUT_SECONDS : undefined),
+                  resolveShellWakeup
+                )
+              }),
+              canManage
+            )
           )
-        )
+    )
     registry.install(
       native.defineExtension({
         ...coding,
         tools: [
-          ...(coding.tools ?? []).filter((tool) => tool.name !== 'bash'),
+          ...wrapPiCodingTools((coding.tools ?? []).filter((tool) => tool.name !== 'bash')),
           bash,
           ...(process.platform === 'win32'
             ? [
-                sandbox
-                  ? withDurableShellTimeout(tools.createPowerShellTool())
-                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                wrapPiShellTool(
+                  sandbox
+                    ? withDurableShellTimeout(tools.createPowerShellTool())
+                    : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                )
               ]
             : []),
           ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
