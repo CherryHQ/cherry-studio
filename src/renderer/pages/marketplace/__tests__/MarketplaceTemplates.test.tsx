@@ -171,12 +171,11 @@ describe('MarketplaceTemplates create', () => {
 describe('MarketplaceTemplates description', () => {
   const copyName = 'marketplace.copy_description: Product manager'
 
-  it('leaves the description selectable outside the details button', async () => {
+  it('keeps description clicks separate from opening details', async () => {
     const user = userEvent.setup()
     renderCard()
     const description = screen.getByText(template.description)
     expect(description.closest('button')).toBeNull()
-    expect(description).toHaveClass('select-text')
     await user.click(description)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })

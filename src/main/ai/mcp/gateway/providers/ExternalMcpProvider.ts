@@ -385,6 +385,14 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
       audience: 'model' as const,
       signal: waitTimer.signal,
       interactionContext: enrichedInteractionContext,
+      ...(!ctx.elicitInput
+        ? {
+            onDesktopElicitation: () => {
+              waitTimer.pause()
+              return () => waitTimer.resume()
+            }
+          }
+        : {}),
       onProgress,
       timeoutOverride: {
         timeoutMs: maxTotalTimeoutMs,
