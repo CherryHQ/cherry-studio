@@ -3146,7 +3146,32 @@
         }
       },
       "name": "Command Code"
+    },
+    {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "Aesoteric - AI model provider",
+      "endpointConfigs": {
+        "anthropic-messages": {
+          "adapterFamily": "anthropic",
+          "baseUrl": "https://api.aesoteric.ai"
+        },
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.aesoteric.ai/v1"
+        }
+      },
+      "id": "aesoteric",
+      "metadata": {
+        "website": {
+          "apiKey": "https://app.aesoteric.ai/keys",
+          "docs": "https://docs.aesoteric.ai",
+          "models": "https://app.aesoteric.ai/models",
+          "official": "https://aesoteric.ai"
+        }
+      },
+      "name": "Aesoteric"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "1102d6b816542086"
 }
