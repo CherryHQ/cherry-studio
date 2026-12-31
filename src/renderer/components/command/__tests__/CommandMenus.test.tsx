@@ -43,6 +43,16 @@ vi.mock('@cherrystudio/ui', async () => {
   const React = require('react') as typeof ReactType
   const MenuOpenContext = React.createContext<((open: boolean) => void) | null>(null)
 
+  function MenuItem({
+    onSelect,
+    onCheckedChange,
+    ...props
+  }: React.ComponentProps<'button'> & {
+    onCheckedChange?: () => void
+  }) {
+    return <button type="button" {...props} onClick={onCheckedChange ?? onSelect} />
+  }
+
   return {
     KeyboardLayerProvider,
     ContextMenu: ({
@@ -98,32 +108,8 @@ vi.mock('@cherrystudio/ui', async () => {
     ContextMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     ContextMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     ContextMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    ContextMenuCheckboxItem: ({
-      children,
-      disabled,
-      onCheckedChange
-    }: {
-      children: React.ReactNode
-      disabled?: boolean
-      onCheckedChange?: () => void
-    }) => (
-      <button type="button" disabled={disabled} onClick={onCheckedChange}>
-        {children}
-      </button>
-    ),
-    ContextMenuItem: ({
-      children,
-      disabled,
-      onSelect
-    }: {
-      children: React.ReactNode
-      disabled?: boolean
-      onSelect?: () => void
-    }) => (
-      <button type="button" disabled={disabled} onClick={onSelect}>
-        {children}
-      </button>
-    ),
+    ContextMenuCheckboxItem: MenuItem,
+    ContextMenuItem: MenuItem,
     ContextMenuItemContent: ({
       children,
       icon,
@@ -179,32 +165,8 @@ vi.mock('@cherrystudio/ui', async () => {
     DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    DropdownMenuCheckboxItem: ({
-      children,
-      disabled,
-      onCheckedChange
-    }: {
-      children: React.ReactNode
-      disabled?: boolean
-      onCheckedChange?: () => void
-    }) => (
-      <button type="button" disabled={disabled} onClick={onCheckedChange}>
-        {children}
-      </button>
-    ),
-    DropdownMenuItem: ({
-      children,
-      disabled,
-      onSelect
-    }: {
-      children: React.ReactNode
-      disabled?: boolean
-      onSelect?: () => void
-    }) => (
-      <button type="button" disabled={disabled} onClick={onSelect}>
-        {children}
-      </button>
-    ),
+    DropdownMenuCheckboxItem: MenuItem,
+    DropdownMenuItem: MenuItem,
     Tooltip: ({ children, content }: { children: React.ReactNode; content?: React.ReactNode }) => (
       <span data-testid="mock-tooltip" data-content={typeof content === 'string' ? content : undefined}>
         {children}
@@ -1357,7 +1319,10 @@ describe('CommandContextMenu', () => {
       'You are already at the end of this branch.'
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /New Branch/ }))
+    const branch = screen.getByRole('button', { name: /New Branch/ })
+    expect(branch).toHaveAttribute('aria-disabled', 'true')
+    expect(branch).toHaveAccessibleDescription('You are already at the end of this branch.')
+    fireEvent.click(branch)
     expect(onSelect).not.toHaveBeenCalled()
   })
 
