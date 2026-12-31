@@ -62,7 +62,22 @@ export default defineServerPlugin({
     const refs = createGitRefReader(git, ctx.query, lifetime.signal)
     const provider = createGitVcsProvider(git, {
       tempDir: path.join(ctx.paths.data, 'tmp'),
-      storage: ctx.storage
+      storage: ctx.storage,
+      onTargetBranchHintChanged: ({ workspacePath, sessionId, target }) => {
+        changes.invalidate(workspacePath)
+        if (target) {
+          ctx.events.emit(
+            vcsTargetBranchChangedEvent,
+            {
+              workspacePath,
+              sessionId,
+              target,
+              source: 'inferred'
+            },
+            { sessionId, workspacePath }
+          )
+        }
+      }
     })
     function observe<Args extends unknown[], Result>(write: (workspacePath: string, ...args: Args) => Promise<Result>) {
       return (workspacePath: string, ...args: Args) => mutate(workspacePath, () => write(workspacePath, ...args))
@@ -291,7 +306,8 @@ export default defineServerPlugin({
               {
                 workspacePath: input.workspacePath,
                 sessionId: input.sessionId,
-                target
+                target,
+                source: 'manual'
               },
               { sessionId: input.sessionId, workspacePath: input.workspacePath }
             )

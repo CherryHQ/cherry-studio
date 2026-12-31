@@ -61,6 +61,8 @@ function harness(
       initialize: async () => {},
       readTranscriptionPreferenceInput: async () => ({ modelId: QWEN3_ASR_MODEL_ID }),
       resolveTranscriptionPreferences: async () => ({ modelId: QWEN3_ASR_MODEL_ID, streaming: true }),
+      findInstallableTranscriptionAsset: async () => null,
+      installTranscriptionAsset: () => ({ sessionId: 'install', requestId: 'install', result: Promise.resolve() }),
       subscribeCommands: (listener) => {
         command = listener
         return () => {}

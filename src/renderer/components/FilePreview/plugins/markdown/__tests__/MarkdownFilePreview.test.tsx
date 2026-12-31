@@ -2,21 +2,33 @@ import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type * as MarkdownModule from '@renderer/components/markdown'
 import type { AbsoluteFilePath } from '@shared/types/file'
 
 import type { FilePreviewType } from '../../../types'
 import MarkdownFilePreview from '../MarkdownFilePreview'
 
 const mocks = vi.hoisted(() => ({
-  readText: vi.fn()
+  readText: vi.fn(),
+  renderStaticMarkdown: undefined as undefined | ((props: { children: string }) => ReactNode)
 }))
 
 vi.mock('@renderer/components/FileEditor', () => ({
   default: (props: { value: string }) => <div data-testid="code-viewer">{props.value}</div>
 }))
+
+vi.mock('@renderer/components/markdown', async (importOriginal) => {
+  const actual = await importOriginal<typeof MarkdownModule>()
+  return {
+    ...actual,
+    StaticMarkdown: (props: ComponentProps<typeof actual.StaticMarkdown>) =>
+      mocks.renderStaticMarkdown ? mocks.renderStaticMarkdown(props) : <actual.StaticMarkdown {...props} />
+  }
+})
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryStudioUi>()),
@@ -193,6 +205,7 @@ describe('MarkdownFilePreview', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.renderStaticMarkdown = undefined
     mocks.readText.mockResolvedValue('# File preview')
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -287,14 +300,16 @@ describe('MarkdownFilePreview', () => {
 
   it('opens a formula-heavy paper as complete source and lets the reader opt into preview', async () => {
     const source = '# Paper\n\n' + ('A result $x^2$ ' + 'text '.repeat(42) + '\n\n').repeat(2400)
+    // Opt-in verifies switching out of source mode without typesetting 2,400 KaTeX formulas in jsdom.
+    mocks.renderStaticMarkdown = ({ children }) => <div data-testid="markdown-viewer">{children}</div>
     mocks.readText.mockResolvedValueOnce(source)
     renderPreview({ size: source.length })
 
     expect((await screen.findByTestId('code-viewer')).textContent).toBe(source)
-    expect(screen.queryByRole('heading', { name: 'Paper' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('markdown-viewer')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'file_preview.markdown.mode.preview' }))
-    expect(await screen.findByRole('heading', { name: 'Paper' })).toBeInTheDocument()
-  }, 20_000)
+    expect((await screen.findByTestId('markdown-viewer')).textContent).toBe(source)
+  })
 
   it('also guards LaTeX math on refresh and returns to preview for ordinary text', async () => {
     const view = renderPreview()
@@ -308,21 +323,23 @@ describe('MarkdownFilePreview', () => {
     mocks.readText.mockResolvedValueOnce('# Revised')
     view.rerender(<MarkdownFilePreview {...props} refreshKey={2} />)
     expect(await screen.findByRole('heading', { name: 'Revised' })).toBeInTheDocument()
-  }, 20_000)
+  })
 
   it('renders a document larger than 8 MiB without truncating its contents', async () => {
     const paragraph = `${'ordinary text '.repeat(600)}\n\n`
     const source = `# Large document\n\n${paragraph.repeat(1_000)}## End of document`
+    // StaticMarkdown is tested separately; avoid parsing 8.4 MiB through micromark's dev tokenizer in jsdom.
+    mocks.renderStaticMarkdown = ({ children }) => <div data-testid="markdown-viewer">{children}</div>
     mocks.readText.mockResolvedValueOnce(source)
     const user = userEvent.setup()
     renderPreview({ size: new TextEncoder().encode(source).byteLength })
 
-    expect(await screen.findByRole('heading', { name: 'End of document' })).toBeInTheDocument()
+    expect((await screen.findByTestId('markdown-viewer')).textContent).toBe(source)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'file_preview.markdown.mode.source' }))
     expect((await screen.findByTestId('code-viewer')).textContent).toBe(source)
-  }, 20_000)
+  })
 
   it('logs the actual read error but shows only a localized description', async () => {
     const loggerError = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})

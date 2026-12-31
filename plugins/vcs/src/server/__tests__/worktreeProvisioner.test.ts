@@ -19,6 +19,7 @@ import {
   isFilesystemRootPath,
   isSafeManagedRoot,
   parseStatus,
+  readBranchBaseRef,
   readBranchFetchSource,
   type WorktreeState
 } from '../worktreeProvisioner'
@@ -2005,5 +2006,80 @@ describe('createWorktreeProvisioner with settings', () => {
     await expect(
       p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
+  })
+
+  it('records branch-scoped cherryBaseRef for remote and local branch worktrees, excludes PR refs and SHAs, and cleans up on rollback', async () => {
+    const bare = path.join(tmp, 'base-origin.git')
+    await mkdir(bare)
+    sh(bare, 'init', '--bare', '-b', 'main')
+    sh(repo, 'remote', 'add', 'origin', bare)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    sh(repo, 'checkout', '-b', 'release/1.0')
+    await writeFile(path.join(repo, 'rel.txt'), 'rel')
+    sh(repo, 'add', '.')
+    sh(repo, 'commit', '-m', 'release 1.0')
+    sh(repo, 'push', '-u', 'origin', 'release/1.0')
+    const relSha = sh(repo, 'rev-parse', 'HEAD')
+    sh(repo, 'push', 'origin', 'HEAD:refs/pull/55/head')
+    sh(repo, 'checkout', 'main')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    // Remote branch fetch -> records refs/remotes/origin/release/1.0.
+    const remoteWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-remote', fetchRemote: 'origin', fetchRef: 'refs/heads/release/1.0' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(remoteWt.state.recordedBaseRef).toBe('refs/remotes/origin/release/1.0')
+    expect(await readBranchBaseRef(git, repo, remoteWt.state.branch)).toBe('refs/remotes/origin/release/1.0')
+
+    // Local branch base -> records refs/heads/release/1.0.
+    const localWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-local', baseRef: 'release/1.0' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(localWt.state.recordedBaseRef).toBe('refs/heads/release/1.0')
+    expect(await readBranchBaseRef(git, repo, localWt.state.branch)).toBe('refs/heads/release/1.0')
+
+    // PR review ref (`refs/pull/55/head`) -> excluded from cherryBaseRef.
+    const prWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/55-review', fetchRemote: 'origin', fetchRef: 'refs/pull/55/head' },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(prWt.state.recordedBaseRef).toBeUndefined()
+    expect(await readBranchBaseRef(git, repo, prWt.state.branch)).toBeNull()
+
+    // Bare commit SHA -> excluded from cherryBaseRef.
+    const shaWt = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'feat/from-sha', baseRef: relSha },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(shaWt.state.recordedBaseRef).toBeUndefined()
+    expect(await readBranchBaseRef(git, repo, shaWt.state.branch)).toBeNull()
+
+    // Rollback clears cherryBaseRef along with branch creation state.
+    await p.rollback({ path: remoteWt.path, state: remoteWt.state }, call())
+    expect(await readBranchBaseRef(git, repo, remoteWt.state.branch)).toBeNull()
   })
 })

@@ -796,6 +796,7 @@ function AgentEditDialogContent({
           agentId={resource.id}
           agentType={resource.type}
           permissionMode={values.permissionMode as AgentPermissionMode}
+          isCherryAssistant={resource.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT}
           portalContainer={dialogContentElement}
         />
       ) : null}

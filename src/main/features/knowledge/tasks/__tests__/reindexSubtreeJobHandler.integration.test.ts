@@ -19,6 +19,7 @@ import { createKnowledgeIndexStoreAtPath } from '../../pipeline/vectorstore/inde
 import type { KnowledgeIndexStore } from '../../pipeline/vectorstore/indexStore/KnowledgeIndexStore'
 import { toKnowledgeBaseId, toKnowledgeItemId } from '../../types'
 import { createIndexDocumentsJobHandler } from '../indexDocumentsJobHandler'
+import { createPrepareRootJobHandler } from '../prepareRootJobHandler'
 import { createReindexSubtreeJobHandler } from '../reindexSubtreeJobHandler'
 
 type QueuedJob = {
@@ -111,6 +112,7 @@ describe('reindex vector reuse on a real index store', () => {
     const waits = new FileProcessingWaitManager()
     ingestion = new KnowledgeIngestionService(lock, waits)
     handlers = {
+      'knowledge.prepare-root': createPrepareRootJobHandler(lock, ingestion),
       'knowledge.index-documents': createIndexDocumentsJobHandler(lock),
       'knowledge.reindex-subtree': createReindexSubtreeJobHandler(lock, ingestion, waits)
     }
@@ -226,6 +228,34 @@ describe('reindex vector reuse on a real index store', () => {
   function indexedTexts(id = ITEM_ID): string[] {
     return store.listMaterialUnits(id).map((unit) => unit.text)
   }
+
+  it('keeps the indexed folder if a regular file replaces its source while reindex is queued', async () => {
+    writeSource('guide.txt', ['Harbour hours'])
+    await ingestion.addItems(BASE_ID, [{ type: 'directory', data: { source: sourceDir } }])
+    await drainJobs()
+    const [folder] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+    const [guide] = knowledgeItemService.getSubtreeItems(BASE_ID, [folder.id])
+    expect(indexedTexts(guide.id)).toEqual(['Harbour hours'])
+
+    await ingestion.reindexItems(BASE_ID, [folder.id])
+    fs.renameSync(sourceDir, sourceDir + '.old')
+    fs.writeFileSync(sourceDir, 'See the wiki')
+    await drainJobs()
+
+    expect(knowledgeItemService.getById(folder.id).status).toBe('completed')
+    expect(indexedTexts(guide.id)).toEqual(['Harbour hours'])
+    expect(fs.readFileSync(rawPath('originals/guide.txt'), 'utf8')).toBe('Harbour hours')
+  })
+
+  it('rejects reindex before enqueue when a directory replaces a file', async () => {
+    await addIndexedFile(ITEM_ID, 'guide.txt', ['Harbour hours'])
+    const source = path.join(sourceDir, 'guide.txt')
+    fs.renameSync(source, source + '.old')
+    fs.mkdirSync(source)
+
+    await expect(ingestion.reindexItems(BASE_ID, [ITEM_ID])).rejects.toThrow('source file or folder no longer exists')
+    expect(knowledgeItemService.getById(ITEM_ID).status).toBe('completed')
+  })
 
   it('does not call the embedding provider when an unchanged file is reindexed', async () => {
     await addIndexedFile(ITEM_ID, 'guide.txt', PARAGRAPHS)

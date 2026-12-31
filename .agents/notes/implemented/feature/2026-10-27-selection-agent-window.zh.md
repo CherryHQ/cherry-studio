@@ -15,7 +15,7 @@ Status: implemented
 ### 产品约定
 
 - **入口。** 内置工具栏动作 `ask-agent` 打开指令条。自定义动作可以改为绑定智能体和工作目录，而不是助手；这类动作跳过指令条，直接发送按模板展开的提示词。助手动作继续使用动作窗口，不做改动。
-- **会话。** 第一次发送时，在选定的智能体和工作目录下创建一个 `conversation` 会话；在此之前不创建任何东西。绑定了智能体的，通过 `POST /agent-sessions` 创建。没有绑定智能体的 `ask-agent` 改走 `ai.agent.assistant_session.create`：这个接口接受可选的工作目录参数，并会在 Cherry Assistant 被删除时重建它。这个会话就是普通的智能体会话：出现在主窗口的会话列表里，也可以在那里继续。如果主进程拒绝了首条消息（例如备份恢复期间流被暂停，或工作目录、服务商不可用），它不会保存任何内容；对话窗口照常打开，消息连同引用回到输入框，可以再次发送。
+- **会话。** 第一次发送时，在选定的智能体和工作目录下创建一个 `conversation` 会话；在此之前不创建任何东西。绑定了智能体的，通过 `POST /agent-sessions` 创建。没有绑定智能体的 `ask-agent` 改走 `ai.agent.assistant_session.create`：这个接口接受可选的工作目录参数。它不再重建已删除的 Cherry Assistant，这一部分已由[只保留一个 Cherry Assistant](../../proposed/feature/2026-12-29-single-cherry-assistant.md)取代。Cherry Assistant 不存在时，智能体标签会说明这一点，发送按钮变成**加回并发送**：把 Cherry Assistant 加回来，再用同一个工作目录发送同一条消息。按 Enter 只会把焦点移到这个按钮上，因为发送并不代表同意添加智能体。这个会话就是普通的智能体会话：出现在主窗口的会话列表里，也可以在那里继续。如果主进程拒绝了首条消息（例如备份恢复期间流被暂停，或工作目录、服务商不可用），它不会保存任何内容；对话窗口照常打开，消息连同引用回到输入框，可以再次发送。
 - **消息内容。** 选中文本以输入框现有的 `quote` token 进入第一条消息，自定义动作沿用助手动作的 `{{text}}` 模板规则。除此之外不追加任何内容：指令条显示来源应用，但不发送它。
 - **外壳。** 没有系统标题栏色带，整个窗口使用 popover 表面。44px 的头部由应用绘制。macOS 保留嵌在头部里的系统红绿灯。Windows 和 Linux 绘制最小化按钮（提示文字「收起为胶囊」）和关闭按钮。右侧依次是在主窗口打开、置顶和透明度。
 - **指令条 → 对话窗口。** 指令条宽 560，高度随内容，包含选中文本、指令输入框，以及标明所绑定智能体和工作目录的标签。点击任一标签会在主窗口打开划词设置，在那里更改绑定，已打开的指令条会跟着更新。第一次发送后向下长成对话窗口（默认 560×620，最小 420×480）；下方空间不够时，保持底边不动向上长高。对话区复用主窗口的消息渲染、工具卡片和审批输入区。
@@ -55,7 +55,7 @@ Status: implemented
 | 划词动作数据 | `SelectionActionItem` 和 `SelectionActionSchema`（`@shared/types/selection`） | 存储形态有 `runner?`（`default`、`assistant` 或 `agent`）、`agentId?` 和 `agentWorkspace?`（`AgentSessionWorkspaceSource`）。业务代码通过以 `isBuiltIn` 为判别字段的联合类型解析它：内置动作再按 `id` 区分，只带各自的字段；自定义动作必须有 `runner`。`runner` 决定自定义动作由谁运行，`assistantId`、`agentId` 和 `agentWorkspace` 则保留每种方式上次的选择。`ask-agent` 没有 `agentId` 时，解析为 `builtin_role` 为 `assistant` 的内置智能体。没有工作目录即表示系统工作目录。 |
 | 默认值与升级 | `classification.json` 和 `SelectionActionItemsUpgradeSeeder` | 新装用户默认启用 `ask-agent`。已有的存储数组只补一次，未启用并追加在末尾，不改变用户条目的顺序和内容。这个 seeder 还按 `assistantId` 给已有的自定义动作补上 `runner`。 |
 | 划词来源 | 工具栏 renderer 和 `selection.process_action` 的输入 | 把 `programName` 和选中文本一起传递，供指令条显示。 |
-| 智能体可用性 | 工具栏 renderer 和 `SelectionAssistantSettings` | 智能体没有可用的模型（未设置，或模型连同服务商已被删除），或绑定的智能体已不存在时，对应的智能体动作在工具栏上不可用。hover 时按钮文字换成原因；工具栏窗口显示期间不会改变大小，所以按钮按两段文字中较长的那段预留宽度。紧凑模式下改为图标变灰并加标记。设置页在该动作及其弹窗里高亮同样的原因。Cherry Assistant 不存在时，没有绑定智能体的 `ask-agent` 仍然可用，因为发送时会重建它。 |
+| 智能体可用性 | 工具栏 renderer 和 `SelectionAssistantSettings` | 智能体没有可用的模型（未设置，或模型连同服务商已被删除），或绑定的智能体已不存在时，对应的智能体动作在工具栏上不可用。hover 时按钮文字换成原因；工具栏窗口显示期间不会改变大小，所以按钮按两段文字中较长的那段预留宽度。紧凑模式下改为图标变灰并加标记。设置页在该动作及其弹窗里高亮同样的原因。Cherry Assistant 不存在时，没有绑定智能体的 `ask-agent` 仍然可用，因为窗口会提供把它加回来的按钮。 |
 | 设置 | `SelectionAssistantSettings` | `ask-agent` 在名称旁显示默认智能体，并有一个设置默认智能体和工作目录的弹窗。绑定智能体的自定义动作显示智能体名。自定义动作弹窗有智能体选项、智能体选择和工作目录选择。 |
 
 ### 导航解耦
