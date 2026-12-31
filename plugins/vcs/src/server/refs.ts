@@ -2,7 +2,7 @@ import { realpath } from 'node:fs/promises'
 
 import type { Git } from './git'
 import { currentHeadRef, readRepo } from './repo'
-import type { BranchRow, GitRefItem, InspectSwitchResult, ListRefsInput, RefListResult } from './rpcContract'
+import type { GitBranchRow, GitRefItem, InspectSwitchResult, ListRefsInput, RefListResult } from './rpcContract'
 import { parseStatus } from './worktreeProvisioner'
 import { listWorktrees } from './worktrees'
 
@@ -220,9 +220,9 @@ export async function listCheckoutRefs(
   }
 }
 
-export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): BranchRow[] {
-  const branches = new Map<string, BranchRow>()
-  let active: BranchRow | undefined
+export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): GitBranchRow[] {
+  const branches = new Map<string, GitBranchRow>()
+  let active: GitBranchRow | undefined
   for (const item of items) {
     const name = item.kind === 'remote' ? item.name.slice(item.name.indexOf('/') + 1) : item.name
     let row = branches.get(name)
@@ -521,4 +521,10 @@ function resolveDefaultBranch(originHeadRef: string, localNames: ReadonlySet<str
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+export function formatRefDisplayName(ref: string): string {
+  if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length)
+  if (ref.startsWith('refs/remotes/')) return ref.slice('refs/remotes/'.length)
+  return ref
 }

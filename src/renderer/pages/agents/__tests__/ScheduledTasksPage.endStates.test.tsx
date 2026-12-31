@@ -8,6 +8,7 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import type ConversationShell from '@renderer/components/chat/shell/ConversationShell'
+import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
@@ -167,9 +168,11 @@ async function openPage({
   const { Wrapper } = createSWRTestWrapper()
   render(
     <I18nextProvider i18n={i18n}>
-      <Wrapper>
-        <RouterProvider router={router} />
-      </Wrapper>
+      <CodeStyleProvider>
+        <Wrapper>
+          <RouterProvider router={router} />
+        </Wrapper>
+      </CodeStyleProvider>
     </I18nextProvider>
   )
   return { router, tasks }

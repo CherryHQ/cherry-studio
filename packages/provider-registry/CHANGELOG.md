@@ -1,5 +1,17 @@
 # @cherrystudio/provider-registry
 
+## 0.14.0
+
+### Minor Changes
+
+- [#29955](https://github.com/CherryHQ/cherry-studio/pull/29955) [`ffc53e2`](https://github.com/CherryHQ/cherry-studio/commit/ffc53e252a9ae8315c85a63120f6938fd2a7c1eb) Thanks [@1lck](https://github.com/1lck)! - Add the `redaction` model task and the pinned AstrLink Guard INT8 assets for local detection of sensitive data.
+
+## 0.13.9
+
+### Patch Changes
+
+- [#31086](https://github.com/CherryHQ/cherry-studio/pull/31086) [`979fc30`](https://github.com/CherryHQ/cherry-studio/commit/979fc301ef5ee50b282ff75acfb4528349ac254d) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Pair Anthropic always-on and between-tools adaptive thinking default mode with resolved `effort` so default-tier requests emit `output_config.effort` alongside `thinking.type="adaptive"`.
+
 ## 0.13.8
 
 ### Patch Changes

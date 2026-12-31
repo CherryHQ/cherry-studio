@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import type { DiffFileSummary, DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import type { DeleteMessageOptions, MessageDeleteAvailability } from '@renderer/hooks/chat/ChatWriteContext'
 import type { SerializedError } from '@renderer/types/error'
@@ -36,7 +37,6 @@ import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ContextHandoffPartData } from '@shared/data/types/uiParts'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FileUrlString } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 
 import type { MenuCommandBinding } from '../actions/bindMenu'
 import type { ActionAvailabilityInput } from '../actions/menuPresentation'

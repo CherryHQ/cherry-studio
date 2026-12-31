@@ -10,6 +10,31 @@ const windowA = { windowId: 'a', instance: 'one' }
 const windowB = { windowId: 'b', instance: 'two' }
 const signal = new AbortController().signal
 
+async function select(
+  publication: SurfacePublication,
+  owner: typeof windowA,
+  revision: number,
+  ref: string,
+  signal: AbortSignal,
+  slot: 'summary' | 'header' = 'summary'
+) {
+  const result = await publication.invoke(owner, { revision, ref, slot }, signal)
+  if (result.kind !== 'page') throw new Error('Not a selection')
+  return result.token
+}
+
+async function open(
+  publication: SurfacePublication,
+  owner: typeof windowA,
+  revision: number,
+  ref: string,
+  signal: AbortSignal,
+  slot: 'summary' | 'header' = 'summary'
+) {
+  const token = await select(publication, owner, revision, ref, signal, slot)
+  return (await publication.openPage(owner.windowId, { kind: 'selection', token, scope }, signal)).request
+}
+
 function snapshot(...ids: number[]): SurfaceSnapshot {
   return {
     badge: { label: String(ids.length), tone: 'error' },
@@ -48,25 +73,57 @@ function fixture(header?: SurfaceDeclaration['header']) {
   }
 }
 
+it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
+  const { provider, read } = fixture()
+  const changed = vi.fn()
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, undefined, changed)
+  await publication.read(windowA, scope, signal)
+  const first = read.mock.calls[0][2]!
+  first.changed()
+  first.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledExactlyOnceWith(windowA)
+  await publication.read(windowA, scope, signal)
+  expect(first.signal.aborted).toBe(true)
+  const second = read.mock.calls[1][2]!
+  second.changed()
+  publication.releaseWindow(windowA.windowId)
+  await Promise.resolve()
+  expect(second.signal.aborted).toBe(true)
+  expect(changed).toHaveBeenCalledOnce()
+  await publication.read(windowB, scope, signal)
+  const last = read.mock.calls[2][2]!
+  publication.dispose()
+  expect(last.signal.aborted).toBe(true)
+  last.changed()
+  await Promise.resolve()
+  expect(changed).toHaveBeenCalledOnce()
+})
+
 it('binds one revision to the actual window and instance and never addresses a row by its position', async () => {
   const { publication, read } = fixture()
   const first = await publication.read(windowA, scope, signal)
-  expect(first).toMatchObject({ badge: { label: '2' }, summary: snapshot(42, 13).summary, refs: ['pr-42', 'pr-13'] })
+  expect(first).toMatchObject({
+    badge: { label: '2' },
+    summary: snapshot(42, 13).summary,
+    bindings: [
+      { kind: 'page', slot: 'summary', ref: 'pr-42' },
+      { kind: 'page', slot: 'summary', ref: 'pr-13' }
+    ]
+  })
   expect(first).not.toHaveProperty('actions')
-  await expect(publication.resolve({ ...windowA, windowId: 'b' }, first.revision, 'pr-42', signal)).rejects.toThrow()
-  await expect(
-    publication.resolve({ ...windowA, instance: 'other' }, first.revision, 'pr-42', signal)
-  ).rejects.toThrow()
+  await expect(open(publication, { ...windowA, windowId: 'b' }, first.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, { ...windowA, instance: 'other' }, first.revision, 'pr-42', signal)).rejects.toThrow()
   read.mockResolvedValueOnce(snapshot(13, 42))
   const next = await publication.read(windowA, scope, signal)
-  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
-  await expect(publication.resolve(windowA, next.revision, 'pr-42', signal)).resolves.toMatchObject({
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, windowA, next.revision, 'pr-42', signal)).resolves.toMatchObject({
     target: { number: 42 }
   })
-  await expect(publication.resolve(windowA, next.revision, 'copy', signal)).rejects.toThrow()
+  await expect(open(publication, windowA, next.revision, 'copy', signal)).rejects.toThrow()
   await expect(publication.read(windowA, { ...scope, sessionId: 'other' }, signal)).rejects.toThrow()
   publication.release(windowA)
-  await expect(publication.resolve(windowA, next.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, windowA, next.revision, 'pr-42', signal)).rejects.toThrow()
 })
 
 it('binds a composed header and summary to one revision without exposing the navigation target', async () => {
@@ -78,9 +135,16 @@ it('binds a composed header and summary to one revision without exposing the nav
   const { publication, read } = fixture({ id: 'shortcuts', labelKey: 'Shortcuts' })
   read.mockResolvedValueOnce(result)
   const reading = surfaceReading.parse(await publication.read(windowA, scope, signal))
-  expect(reading).toMatchObject({ header, summaryCount: 1, refs: ['pr-40', 'pr-52'] })
+  expect(reading).toMatchObject({
+    header,
+    summaryCount: 1,
+    bindings: [
+      { kind: 'page', slot: 'summary', ref: 'pr-40' },
+      { kind: 'page', slot: 'header', ref: 'pr-52' }
+    ]
+  })
   expect(reading).not.toHaveProperty('actions')
-  await expect(publication.resolve(windowA, reading.revision, 'pr-52', signal)).resolves.toMatchObject({
+  await expect(open(publication, windowA, reading.revision, 'pr-52', signal, 'header')).resolves.toMatchObject({
     target: { number: 52 }
   })
   read.mockResolvedValueOnce({
@@ -99,12 +163,17 @@ it('keeps opaque action references distinct across publication, IPC and resoluti
         { id: 'b', type: 'Button', props: { label: 'Second', actionRef: ' open ' } }
       ]
     },
-    actions: [{ ref: ' open ', route: 'detail', target: { number: 13 } }]
+    actions: [
+      { ref: 'open', route: 'detail', target: { number: 42 } },
+      { ref: ' open ', route: 'detail', target: { number: 13 } }
+    ]
   })
   const reading = surfaceReading.parse(await publication.read(windowA, scope, signal))
-  expect(reading.refs).toEqual([' open '])
-  await expect(publication.resolve(windowA, reading.revision, 'open', signal)).rejects.toThrow()
-  await expect(publication.resolve(windowA, reading.revision, ' open ', signal)).resolves.toMatchObject({
+  expect(reading.bindings.map(({ ref }) => ref)).toEqual(['open', ' open '])
+  await expect(open(publication, windowA, reading.revision, 'open', signal)).resolves.toMatchObject({
+    target: { number: 42 }
+  })
+  await expect(open(publication, windowA, reading.revision, ' open ', signal)).resolves.toMatchObject({
     target: { number: 13 }
   })
 })
@@ -112,7 +181,7 @@ it('keeps opaque action references distinct across publication, IPC and resoluti
 it('keeps the displayed action live until a valid replacement arrives, never after an account switch', async () => {
   const { publication, read, account } = fixture()
   const first = await publication.read(windowA, scope, signal)
-  const click = () => publication.resolve(windowA, first.revision, 'pr-42', signal)
+  const click = () => open(publication, windowA, first.revision, 'pr-42', signal)
   const slow = Promise.withResolvers<SurfaceSnapshot>()
   read.mockImplementationOnce(() => slow.promise)
   const pending = publication.read(windowA, scope, signal)
@@ -127,9 +196,35 @@ it('keeps the displayed action live until a valid replacement arrives, never aft
   read.mockImplementationOnce(() => replacement.promise)
   const switching = publication.read(windowA, scope, signal)
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
-  await expect(publication.resolve(windowA, next.revision, 'pr-13', signal)).rejects.toThrow()
+  await expect(open(publication, windowA, next.revision, 'pr-13', signal)).rejects.toThrow()
   replacement.resolve(snapshot(7))
-  expect((await switching).refs).toEqual(['pr-7'])
+  expect((await switching).bindings.map(({ ref }) => ref)).toEqual(['pr-7'])
+})
+
+it('revokes stale actions after a failed refresh but keeps the mounted slot subscribed until release', async () => {
+  const { publication, read } = fixture()
+  const first = await publication.read(windowA, scope, signal)
+  read.mockRejectedValueOnce(new Error('offline'))
+  await expect(publication.read(windowA, scope, signal)).rejects.toThrow('offline')
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  const reload = vi.fn()
+  const change = () =>
+    publication.onEvent(
+      {
+        pluginId: 'cherry.reviews',
+        event: 'review.updated',
+        visibility: 'private',
+        source: 'mutation',
+        payload: {}
+      },
+      true,
+      reload
+    )
+  change()
+  expect(reload).toHaveBeenCalledExactlyOnceWith(windowA)
+  publication.release(windowA)
+  change()
+  expect(reload).toHaveBeenCalledOnce()
 })
 
 it('does not let a superseded read replace or retire a newer binding', async () => {
@@ -141,7 +236,7 @@ it('does not let a superseded read replace or retire a newer binding', async () 
   const current = await publication.read(windowA, scope, signal)
   late.resolve(snapshot(9))
   await expect(pending).rejects.toThrow()
-  await expect(publication.resolve(windowA, current.revision, 'pr-42', signal)).resolves.toMatchObject({
+  await expect(open(publication, windowA, current.revision, 'pr-42', signal)).resolves.toMatchObject({
     target: { number: 42 }
   })
 })
@@ -151,11 +246,11 @@ it('refuses incomplete replacement groups and pauses actions while disconnected'
   const first = await publication.read(windowA, scope, signal)
   read.mockResolvedValueOnce({ ...snapshot(1), actions: [{ ref: 'pr-1', route: '../other', target: {} }] })
   await expect(publication.read(windowA, scope, signal)).rejects.toThrow()
-  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   read.mockResolvedValueOnce(snapshot(1))
   const next = await publication.read(windowA, scope, signal)
   expect(next.badge?.label).toBe('1')
-  await expect(publication.resolve(windowA, next.revision, 'pr-1', signal)).resolves.toMatchObject({
+  await expect(open(publication, windowA, next.revision, 'pr-1', signal)).resolves.toMatchObject({
     target: { number: 1 }
   })
 })
@@ -170,7 +265,7 @@ it('rejects a single-window read when the account changes while the provider is 
   slow.resolve(snapshot(9))
   await expect(pending).rejects.toThrow()
   read.mockResolvedValueOnce(snapshot(7))
-  expect((await publication.read(windowA, scope, signal)).refs).toEqual(['pr-7'])
+  expect((await publication.read(windowA, scope, signal)).bindings.map(({ ref }) => ref)).toEqual(['pr-7'])
 })
 
 it('drops late reads and clicks after an account switch, including other windows', async () => {
@@ -184,12 +279,12 @@ it('drops late reads and clicks after an account switch, including other windows
   const current = await publication.read(windowB, scope, signal)
   slow.resolve(snapshot(9))
   await expect(pending).rejects.toThrow()
-  await expect(publication.resolve(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
-  await expect(publication.resolve(windowB, current.revision, 'pr-42', signal)).resolves.toMatchObject({
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, windowB, current.revision, 'pr-42', signal)).resolves.toMatchObject({
     target: { number: 42 }
   })
   publication.dispose()
-  await expect(publication.resolve(windowB, current.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(open(publication, windowB, current.revision, 'pr-42', signal)).rejects.toThrow()
   await expect(publication.read(windowB, scope, signal)).rejects.toThrow()
 })
 
@@ -224,7 +319,7 @@ it('cancels in-flight reads on release and rejects mixed or malformed action doc
 it('keeps the chosen target across unmount and reconnect, and forgets it on account change', async () => {
   const { publication, account } = fixture()
   const reading = await publication.read(windowA, scope, signal)
-  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  const token = await select(publication, windowA, reading.revision, 'pr-42', signal)
   publication.release(windowA)
   const route = { kind: 'selection' as const, token, scope }
   await expect(publication.openPage('b', route, signal)).rejects.toThrow()
@@ -254,7 +349,7 @@ it('uses one verified document for distinct destinations and keeps the selected 
   const html = '<main>shared</main>'
   const publication = new SurfacePublication({ ...provider, declaration }, html)
   const reading = await publication.read(windowA, scope, signal)
-  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  const token = await select(publication, windowA, reading.revision, 'pr-42', signal)
   const detail = await publication.openPage('a', { kind: 'selection', scope, token }, signal)
   const header = await publication.openPage('a', { kind: 'header', scope }, signal)
   const inbox = await publication.openPage('a', { kind: 'launchpad', route: 'inbox', locale: 'en-us' }, signal)
@@ -280,13 +375,13 @@ it('refreshes the account before saving and never saves again when reopening', a
   const save = vi.fn()
   provider.rememberSelection = save
   const reading = await publication.read(windowA, scope, signal)
-  await expect(publication.select(windowB, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(select(publication, windowB, reading.revision, 'pr-42', signal)).rejects.toThrow()
   expect(save).not.toHaveBeenCalled()
-  const token = await publication.select(windowA, reading.revision, 'pr-42', signal)
+  const token = await select(publication, windowA, reading.revision, 'pr-42', signal)
   expect(save).toHaveBeenCalledWith(scope.sessionId, snapshot(42).actions[0], expect.any(AbortSignal))
   await publication.openPage('a', { kind: 'selection', scope, token }, signal)
   provider.identity = async (_, refresh) => (refresh ? 'bob' : 'alice')
-  await expect(publication.select(windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(select(publication, windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
   expect(save).toHaveBeenCalledOnce()
 })
 
@@ -297,8 +392,8 @@ it('saves and opens only the latest click when the earlier account check finishe
   const { revision } = await publication.read(windowA, scope, signal)
   const slow = Promise.withResolvers<string>()
   vi.spyOn(provider, 'identity').mockImplementationOnce(() => slow.promise)
-  const older = publication.select(windowA, revision, 'pr-42', signal)
-  const token = await publication.select(windowA, revision, 'pr-13', signal)
+  const older = select(publication, windowA, revision, 'pr-42', signal)
+  const token = await select(publication, windowA, revision, 'pr-13', signal)
   slow.resolve('alice')
   await expect(older).rejects.toThrow()
   expect(save).toHaveBeenCalledExactlyOnceWith(scope.sessionId, snapshot(13).actions[0], expect.any(AbortSignal))
@@ -312,11 +407,11 @@ it('keeps the last selection across locale changes even if an older request fini
   const second = { ...windowA, instance: 'translated' }
   const en = await publication.read(windowA, scope, signal)
   const zh = await publication.read(second, localized, signal)
-  const first = await publication.select(windowA, en.revision, 'pr-42', signal)
+  const first = await select(publication, windowA, en.revision, 'pr-42', signal)
   const delay = Promise.withResolvers<string>()
   vi.spyOn(provider, 'identity').mockImplementationOnce(() => delay.promise)
-  const late = publication.select(windowA, en.revision, 'pr-42', signal)
-  const latest = await publication.select(second, zh.revision, 'pr-13', signal)
+  const late = select(publication, windowA, en.revision, 'pr-42', signal)
+  const latest = await select(publication, second, zh.revision, 'pr-13', signal)
   delay.resolve('alice')
   await expect(late).rejects.toThrow()
   await expect(publication.openPage('a', { kind: 'selection', token: first, scope }, signal)).rejects.toThrow()
@@ -324,26 +419,26 @@ it('keeps the last selection across locale changes even if an older request fini
   expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
 })
 
-it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
+it('limits display props to the declared Worker contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
   const html = 'page'
   const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
-  const expiry = Date.now() + 60_000
-  const publication = new SurfacePublication({ ...provider, declaration }, html)
-  publication.setWorkers(workers, expiry)
-  expect(() => new SurfacePublication(provider, html).setWorkers(workers, expiry)).toThrow(/contribution/)
-  expect(() =>
-    new SurfacePublication(
-      {
-        ...provider,
-        declaration: {
-          ...declaration,
-          header: { ...declaration.header, route: 'detail' }
-        }
-      },
-      html
-    ).setWorkers(workers, expiry)
+  const publication = new SurfacePublication({ ...provider, declaration }, html, workers)
+  expect(() => new SurfacePublication(provider, html, workers)).toThrow(/contribution/)
+  expect(
+    () =>
+      new SurfacePublication(
+        {
+          ...provider,
+          declaration: {
+            ...declaration,
+            header: { ...declaration.header, route: 'detail' }
+          }
+        },
+        html,
+        workers
+      )
   ).toThrow(/contribution/)
   const viewProps = { header: { number: 42 }, summary: { number: 17 } }
   const source = { ...snapshot(17), header: snapshot(42).summary, actions: snapshot(42, 17).actions, viewProps }
@@ -354,7 +449,7 @@ it('limits display props to the approved contribution and requires a matching fa
   expect(read).toHaveBeenCalledOnce()
   read.mockResolvedValueOnce({ ...snapshot(17), viewProps })
   await expect(publication.read(windowA, scope, signal)).rejects.toThrow(/fallback/)
-  await expect(publication.select(windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  await expect(select(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
   const invalid: Array<Record<string, string | number | string[]>> = [
     { key: 'replace' },
     { ref: 'replace' },
@@ -423,8 +518,8 @@ it('keeps read-only slot text and drops unsupported controls without issuing act
   })
   const reading = await publication.read(windowA, scope, signal)
   expect(reading.badge).toEqual({ label: 'Passed', tone: 'success' })
-  expect(reading.refs).toEqual([])
-  await expect(publication.resolve(windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
+  expect(reading.bindings.map(({ ref }) => ref)).toEqual([])
+  await expect(open(publication, windowA, reading.revision, 'pr-42', signal)).rejects.toThrow()
   await expect(publication.readStatus('en-us', signal)).resolves.toEqual({ ready: false, label: 'Install the CLI' })
   publication.dispose()
   await expect(publication.readStatus('en-us', signal)).rejects.toThrow()
@@ -454,6 +549,9 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
   const summary = { id: 'files', labelKey: 'changes' }
   for (const invalid of [
     { versionControl: { version: 1 } },
+    { versionControl: { version: 1, changeEvent: 'change' } },
+    { versionControl: { ...versionControl, changeEvent: ' invalid' } },
+    { versionControl: { ...versionControl, diff: { id: 'changes', events: [''] } } },
     { versionControl: { ...versionControl, version: 2 } },
     { versionControl: { ...versionControl, branch: { id: 'current', component: 'entry.js' } } },
     { versionControl: { ...versionControl, options: { id: 'options' } } },
@@ -461,4 +559,29 @@ it('admits a subset of owner-provided version controls and rejects ambiguous or 
     { summary, versionControl: { ...versionControl, summary } }
   ])
     expect(surfaceDeclaration.safeParse(invalid).success).toBe(false)
+})
+
+it('keeps compact badges single-line and binds a composed row only to its current revision', async () => {
+  const { publication, read } = fixture()
+  const data = snapshot(42)
+  const title = { type: 'Text' as const, id: 'title', props: { text: 'Report', lineClamp: 2 as const } }
+  read.mockResolvedValueOnce({
+    ...data,
+    badge: { label: 'Ready', tone: 'success', content: { elements: [title] } },
+    summary: {
+      elements: [
+        { type: 'Button', id: 'row-42', children: ['row'], props: { label: 'Report ready', actionRef: 'pr-42' } },
+        { type: 'Grid', id: 'row', props: { columns: 1 }, children: ['title'] },
+        title
+      ]
+    }
+  })
+  const first = await publication.read(windowA, scope, signal)
+  expect(first.badge).toEqual({ label: 'Ready', tone: 'success' })
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).resolves.toMatchObject({
+    target: { number: 42 }
+  })
+  await publication.read(windowA, scope, signal)
+  await expect(open(publication, windowA, first.revision, 'pr-42', signal)).rejects.toThrow()
+  publication.dispose()
 })

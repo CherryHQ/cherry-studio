@@ -5,6 +5,7 @@ import type { DefaultValues, UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -34,12 +35,7 @@ import { toast } from '@renderer/services/toast'
 import { parseKeyValueString } from '@renderer/utils/env'
 import { cn } from '@renderer/utils/style'
 import { vaultMask } from '@renderer/utils/vaultCredentials'
-import {
-  type McpOAuthConfig,
-  type McpServer,
-  type McpServerType,
-  McpServerTypeSchema
-} from '@shared/data/types/mcpServer'
+import { type McpOAuthConfig, type McpServer, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 const DEFAULT_OAUTH_CALLBACK_PORT = 12346
@@ -377,7 +373,13 @@ interface FieldsProps {
 }
 
 /** Name / type / description — always visible. */
-export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleColumn }: FieldsProps) {
+export function McpIdentityFields({
+  form,
+  onServerTypeChange,
+  isBuiltin,
+  singleColumn,
+  readOnlyName
+}: FieldsProps & { readOnlyName?: string }) {
   const { t } = useTranslation()
 
   return (
@@ -389,7 +391,13 @@ export function McpIdentityFields({ form, onServerTypeChange, isBuiltin, singleC
           <FormItem className="min-w-0 gap-3">
             <FormLabel required>{t('settings.mcp.name')}</FormLabel>
             <FormControl>
-              <Input required placeholder={t('common.name')} disabled={isBuiltin} {...field} />
+              <Input
+                required
+                placeholder={t('common.name')}
+                disabled={isBuiltin || readOnlyName !== undefined}
+                {...field}
+                value={readOnlyName ?? field.value}
+              />
             </FormControl>
             <FormMessage />
           </FormItem>
@@ -672,7 +680,7 @@ export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: Fie
                   className="h-8 w-24 py-0"
                 />
               </FormControl>
-              <span className="text-foreground-tertiary text-xs">s</span>
+              <span className="text-xs text-foreground-tertiary">s</span>
             </div>
           </FormItem>
         )}

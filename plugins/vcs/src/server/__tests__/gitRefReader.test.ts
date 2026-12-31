@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { pluginServerFixture } from '../../../../../tests/helpers/pluginServer'
 import type { Git } from '../git'
 import { createGitRefReader } from '../gitRefReader'
 
@@ -8,17 +9,7 @@ const PICKER_INPUT = { workspacePath: WORKSPACE_PATH, preloadLimit: 50, readMode
 const LIST_INPUT = { parentPath: WORKSPACE_PATH, limit: PICKER_INPUT.preloadLimit }
 
 function setup() {
-  const values = new Map<string, { value: unknown; expiresAt: number }>()
-  const cache = {
-    get: <T>(key: string) => {
-      const entry = values.get(key)
-      return entry && entry.expiresAt > Date.now() ? (entry.value as T) : undefined
-    },
-    set: (key: string, value: unknown, { ttlMs = Infinity } = {}) =>
-      values.set(key, { value, expiresAt: Date.now() + ttlMs }),
-    delete: (key: string) => values.delete(key),
-    clear: () => values.clear()
-  }
+  const { query: cache } = pluginServerFixture()
   const scan = vi.fn(async () => 'refs/heads/main\tmain\t\n')
   const head = vi.fn(async () => 'refs/heads/main\n')
   const git: Git = {
@@ -147,7 +138,7 @@ describe('Git picker reads', () => {
     expect(await reader.listRefs(LIST_INPUT)).toEqual(second)
     expect(scan).toHaveBeenCalledTimes(2)
 
-    const reactivated = createGitRefReader(git, cache, new AbortController().signal)
+    const reactivated = createGitRefReader(git, pluginServerFixture().query, new AbortController().signal)
     expect(reactivated.getCachedRefs(LIST_INPUT)).toBeNull()
   })
 })

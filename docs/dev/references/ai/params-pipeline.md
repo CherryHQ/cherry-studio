@@ -2,10 +2,14 @@
 description: buildAgentParams and the RequestFeature model composing plugins, tools, hooks, and provider quirks per request
 sources:
   - src/main/ai/utils/modelParameters.ts
+  - src/main/ai/contextBuild/resolveCompressionModel.ts
+  - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
+  - src/main/ai/runtime/aiSdk/params/customParamsFetch.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
+  - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
   - src/main/ai/runtime/aiSdk/params/features/conversationStateReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/geminiHistorySignatureReplay.ts
   - src/main/ai/runtime/aiSdk/params/features/anthropicThinkingBinding.ts
@@ -68,6 +72,15 @@ and forward tool choice, active tools and structured `Output` settings to caller
 Provider-scoped options merge after capability defaults, so explicit Gemini safety settings and
 cached context reach the same provider for HTTP and object callers.
 
+On `openai-chat-completions`, `openai-responses`, and `anthropic-messages`,
+tool-schema middleware strips disallowed top-level root keywords (`oneOf`,
+`anyOf`, `allOf`, `enum`, `const`, `not`), hoisting object-branch properties and
+merged `required` constraints (`allOf` union, `oneOf`/`anyOf` intersection)
+while keeping constraint summaries in `description` and collapsing
+unrepresentable non-object roots to an empty object schema with a warning.
+Original schemas remain intact for local MCP validation, and native Gemini keeps
+its existing `anyOf` handling.
+
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
 and `const` values (turning compatible string `const` into a single-value `enum` and
 moving other `const` values into `description`) and removes `propertyNames` for
@@ -103,9 +116,11 @@ Responses, and Ollama Chat use the same route comparison. The endpoint adapter
 owns the wire representation, including signed blocks, plaintext thinking,
 encrypted reasoning, and Responses item references.
 
-Completed turns retain ordinary text and tool pairs when their tagged state is
-omitted on a new route. The saved history can replay again on the original
-route. Older Gemini 3 and 4 text and tool calls can use the recorded provider and
+Completed turns retain ordinary text and client tool calls with their results.
+Chat Completions and Ollama Chat omit provider-executed calls and their inline
+results from history. Native Gemini keeps them when they carry Gemini server
+tool IDs and types. The saved history can replay again on the original route.
+Older Gemini 3 and 4 text and tool calls can use the recorded provider and
 model identity. The native and compatible Gemini paths suppress signature
 backfill for marked tool calls. A tool result in the active turn stays on the
 route that produced its required state, including when that route was a Chat
@@ -134,29 +149,17 @@ interface RequestFeature {
 (default `true`), then collects its model adapters and hook parts. The
 result feeds `plugins` and `hookParts` in `BuiltAgentParams`.
 
-Order matters because AI SDK plugin order is significant. The list lives
-in `src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts`:
+The [internal feature list](../../../../src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts)
+defines the order of model adapters. Reasoning extraction runs before simulated streaming.
+After `contextBuildFeature` prepares the prompt, `privacyRedactionFeature` masks readable
+content before cache markers and text flattening. See [Privacy Redaction](./privacy-redaction.md)
+for exemptions, failure handling and response restoration.
 
-```ts
-export const INTERNAL_FEATURES = [
-  devtoolsFeature,
-  gatewayUsageNormalizeFeature,
-  deepseekDsmlParserFeature,
-  reasoningExtractionFeature,     // must run before simulateStreamingFeature
-  simulateStreamingFeature,
-  anthropicCacheFeature,
-  anthropicHeadersFeature,
-  openrouterReasoningFeature,
-  noThinkFeature,
-  qwenThinkingFeature,
-  skipGeminiThoughtSignatureFeature,
-  providerWebSearchFeature,
-  providerUrlContextFeature,
-  qwenAnthropicWebToolsFeature,
-  terminalToolFailureFeature,
-  steerYieldFeature
-]
-```
+Compression and tool argument repair create separate executors. Both use
+`maybeCreatePrivacyRedactionPlugin` to check the destination provider and
+model. The compression resolver uses the executor's plugin chain for a
+protected request. Repair sends the original arguments as the user message
+through that chain and omits validation text that could repeat a secret.
 
 Callers can append per-request `extraFeatures`; those run after the
 internal set. (AiService's analytics is *not* one of these — it is injected
@@ -346,7 +349,21 @@ AI SDK serializes its JSON POST body. This preserves provider-defined wire names
 such as `snake_case` keys that an adapter schema does not recognize. Provider
 namespace bags remain exclusive to `providerOptions`, non-JSON requests are
 left unchanged, and SDK-produced body fields take precedence over custom
-parameters.
+parameters. Top-level fields use shallow replacement by default, with two
+endpoint-allowlisted exceptions when both custom parameters and the SDK body
+supply plain objects:
+
+- `output_config` on `anthropic-messages` performs shallow top-level sibling
+  merging so SDK subkeys (such as `effort` or `format`) replace their
+  corresponding custom subkey wholesale without cross-variant deep merging
+  while preserving custom sibling keys.
+- `reasoning` on `openai-responses` uses recursive plain-object merging
+  (`mergePlainObjects`) so SDK leaf keys win while custom sibling keys (such as
+  `reasoning.summary`) are preserved; arrays, primitives, `null`, and other
+  non-plain values replace wholesale, and prototype-pollution keys are ignored.
+
+`thinking` on `anthropic-messages` stays excluded from merging so SDK `thinking`
+still replaces the raw object as a whole before the adaptive-budget guard runs.
 
 For Anthropic Messages, each model attempt applies flat model custom
 `tool_choice` strings (`auto`, `none`, `any`, and `required`) through AI SDK

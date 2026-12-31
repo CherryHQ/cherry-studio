@@ -18,7 +18,7 @@ import type {
   VcsStatus
 } from '../contract'
 import { gitProviderId, parseTargetBranchRef } from '../contract'
-import { checkIgnoredPaths, createDiffRevisionCache, readDiffSummary, readFileDiff } from './diff'
+import { checkIgnoredPaths, createDiffRevisionCache, readDiffSummary, readFileDiff, readWorkingRenames } from './diff'
 import type { Git } from './git'
 import { listGitRefs } from './refs'
 import { currentBranch, type GitRepo, readRepo } from './repo'
@@ -37,7 +37,6 @@ const WORKTREE_ENTITY_NAMESPACE = 'worktree'
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
-  readonly onCheckout?: () => void
   readonly storage?: PluginStorageHandle
 }
 
@@ -346,10 +345,14 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const signal = toSignal(callOpts)
       const repo = await requireRepo(cwd, callOpts)
       const { root } = repo
-      const [branch, entries, tracking] = await Promise.all([
+      const [branch, entries, tracking, headOid] = await Promise.all([
         currentBranch(git, root, signal),
         readPorcelainStatus(git, root, signal),
-        readTracking(git, root, signal)
+        readTracking(git, root, signal),
+        git
+          .run(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: root, signal })
+          .then((out) => out.trim())
+          .catch(() => undefined)
       ])
       const [pushConfig, fetchSource] = await Promise.all([
         readPushConfig(git, root, branch, signal),
@@ -358,10 +361,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       const head: VcsHead = branch
         ? { kind: 'branch', name: branch }
-        : { kind: 'detached', sha: (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
+        : { kind: 'detached', sha: headOid ?? (await git.run(['rev-parse', 'HEAD'], { cwd: root, signal })).trim() }
 
       const status: VcsStatus = {
         head,
+        headOid,
         fetchSource,
         upstream: tracking.upstream,
         ahead: tracking.ahead,
@@ -484,7 +488,6 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         await git.run(args, { cwd: root, signal })
       } finally {
         invalidateCaches()
-        opts.onCheckout?.()
       }
     },
 
@@ -708,13 +711,15 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       const commitPaths = new Set(requestedPaths)
       const untrackedToTrack: string[] = []
 
-      for (const filePath of requestedPaths) {
-        const pathEntries = entriesByPath.get(filePath)
-        if (!pathEntries) continue
-        for (const entry of pathEntries) {
-          if (entry.index === 'R' && entry.previousPath && !entriesByPath.has(entry.previousPath)) {
-            commitPaths.add(entry.previousPath)
-          }
+      // The working diff can pair a staged addition with an unstaged deletion that porcelain reports separately.
+      if (entries.some(({ index, worktree }) => index === 'R' || index === 'D' || worktree === 'D')) {
+        for (const { path, previousPath } of await readWorkingRenames(git, root, signal)) {
+          if (
+            previousPath &&
+            commitPaths.has(path) &&
+            !entriesByPath.get(previousPath)?.some((entry) => entry.untracked)
+          )
+            commitPaths.add(previousPath)
         }
       }
 
@@ -736,21 +741,29 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         }
       }
 
+      // The whole selection must fit one commit, even when its path list exceeds the OS argument limit.
+      const pathspec = ['--pathspec-from-file=-', '--pathspec-file-nul']
+      if (requestedPaths.some((name) => name.includes('\0'))) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid commit path', { outcome: 'response-received' })
+      }
+      const untracked = untrackedToTrack.join('\0') + '\0'
       if (untrackedToTrack.length > 0) {
-        await git.run(['--literal-pathspecs', 'add', '-N', '--', ...untrackedToTrack], { cwd: root, signal })
+        await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })
       }
 
       try {
-        await git.run(['--literal-pathspecs', ...args, '--only', '--', ...commitPaths], {
+        await git.run(['--literal-pathspecs', ...args, '--only', ...pathspec], {
           cwd: root,
           signal,
+          input: [...commitPaths].join('\0') + '\0',
           timeoutMs: WRITE_TIMEOUT_MS
         })
       } catch (err) {
         if (untrackedToTrack.length > 0) {
           await git
-            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', '--', ...untrackedToTrack], {
-              cwd: root
+            .succeeds(['--literal-pathspecs', 'rm', '--cached', '-f', '--quiet', ...pathspec], {
+              cwd: root,
+              input: untracked
             })
             .catch(() => {})
         }
@@ -777,7 +790,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
         if (remote === '.') {
           throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Cannot publish to the current repository (".").', {
             outcome: 'response-received',
-            data: { reason: 'local_publish_target' }
+            data: { reason: 'local_publish_target', labelKey: 'changes.push.local_target' }
           })
         }
       }

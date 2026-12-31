@@ -4993,7 +4993,7 @@ describe('AgentSessionMessageService', () => {
       id: '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce',
       sessionId: 'session-ranked-shapes',
       role: 'assistant',
-      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好' }] },
+      data: { parts: [{ type: 'text', text: 'TEST_ECHO_42 今天天气很好 IP 地址' }] },
       status: 'success',
       createdAt: 100,
       updatedAt: 100
@@ -5003,6 +5003,9 @@ describe('AgentSessionMessageService', () => {
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
     expect(agentSessionMessageService.searchRanked({ q: '天气' }).map((item) => item.messageId)).toEqual([
+      '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
+    ])
+    expect(agentSessionMessageService.searchRanked({ q: 'IP地址' }).map((item) => item.messageId)).toEqual([
       '018f6ed6-73b8-7f40-8d0d-9bb2f8f1d1ce'
     ])
     expect(agentSessionMessageService.searchRanked({ q: '全部不存在xyzzy' })).toEqual([])

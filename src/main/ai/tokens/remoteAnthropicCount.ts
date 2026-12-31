@@ -4,6 +4,7 @@ import type { MessageCountTokensParams } from '@anthropic-ai/sdk/resources'
 import { loggerService } from '@logger'
 import { providerToAiSdkConfig } from '@main/ai/provider/config'
 import type { ResolvedEndpoint } from '@main/ai/provider/endpoint'
+import { redactionService } from '@main/ai/redaction/RedactionService'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
@@ -46,6 +47,23 @@ export async function tryRemoteAnthropicCount(
     // in other fields → undefined here → local fallback.
     const baseURL = settings.baseURL?.replace(/\/v1\/?$/, '')
     if (!apiKey || !baseURL) return undefined
+
+    // This SDK call bypasses generation middleware and would send the unredacted prompt.
+    const redaction = redactionService.getSettings()
+    if (
+      redaction.enabled &&
+      !redactionService.shouldExempt(
+        {
+          providerId: provider.id,
+          providerType: provider.presetProviderId,
+          modelId: model.id,
+          baseUrl: settings.baseURL
+        },
+        redaction
+      )
+    ) {
+      return undefined
+    }
 
     const client = new Anthropic({
       apiKey,

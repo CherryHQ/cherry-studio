@@ -9,6 +9,7 @@ import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
+import { getPluginDisplayName } from '@renderer/utils/pluginDisplay'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
@@ -179,7 +180,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         id: `plugin:${plugin.id}`,
         entityId: plugin.id,
         kind: 'plugin',
-        name: plugin.display?.displayName ?? plugin.id,
+        name: getPluginDisplayName(plugin, t),
         timestamp
       })
     }
@@ -215,7 +216,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     }
 
     return items.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5)
-  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, truePlugins])
+  }, [nonBrowserMcpServers, skills, standaloneSkillWrapperIds, t, truePlugins])
 
   const openInstallPackage = useCallback((opts: ExtensionsInstallPackageOptions = {}) => {
     setInstallDialogOpts(opts)

@@ -289,6 +289,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // with it — `prepareSteerContinuation` reads `userMessage.modelId`. Steer is single-model: if
       // multiple models were @-mentioned, only the first is used (multi-model steer is unsupported).
       const steerModelId = req.mentionedModelIds?.[0] ?? defaultModelId
+      resolveModels([steerModelId], steerModelId)
       const userMessage = messageService.create(req.topicId, {
         role: 'user',
         parentId: req.parentAnchorId,
@@ -621,7 +622,7 @@ export class PersistentChatContextProvider implements ChatContextProvider {
       // Reset only after all async context preparation and the final admission succeed. This atomic
       // update deliberately does not write topic.activeNodeId, so retrying an off-path branch cannot
       // activate it.
-      const resetMessage = messageService.resetAssistantForRetry(target.id)
+      const resetMessage = messageService.resetAssistantForRetry(target.id, { turnOptions })
       const listeners: StreamListener[] = [
         subscriber,
         new PersistenceListener({

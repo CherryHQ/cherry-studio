@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Publicar ramo",
   "header.quick.pull": "Pull",
   "header.quick.push": "Push",
-  "header.quick.view_pr": "Ver PR",
   "header.status.conflicts": "Resolva os conflitos antes de fazer commit ou pull",
   "header.status.dirty_count": "{{count}} alterações",
   "header.status.synced": "Atualizado",

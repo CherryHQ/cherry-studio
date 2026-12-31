@@ -504,6 +504,20 @@
       "when": 1798574805366,
       "tag": "0071_lowly_joshua_kane",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1798610563833,
+      "tag": "0072_redaction_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1798701540938,
+      "tag": "0073_redaction_audit_source_agent_id",
+      "breakpoints": true
     }
   ],
   "version": "7"

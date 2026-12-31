@@ -2,10 +2,10 @@ import i18n from 'i18next'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { COMMAND_REPLACEMENT_SETTING } from '@cherrystudio/plugin-sdk'
-import { defineExtensionPoint, defineUiPlugin, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ipcApi } from '@renderer/ipc'
 import { commandService, pluginCommandHost, windowContributions, menuRegistryService } from '@renderer/services/command'
+import { agentRightPanelSlot, agentWorkspaceProvisionerOptionsSlot } from '@renderer/utils/agentPluginSlots'
+import { defineExtensionPoint, defineUiPlugin, getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { resolveKeybinding } from '@shared/utils/command'
 import type { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 

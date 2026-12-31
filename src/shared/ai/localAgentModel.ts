@@ -4,7 +4,13 @@ import type { CliLaunchBinding, CliModelConfig, CliModelSupport } from '@cherrys
 import type { CliConfigTarget, ModelConfiguredCli } from '@shared/cliConfig'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 
-import { getLocalAgentPreset, getLocalAgentPresetByCliTool, LOCAL_AGENT_PRESETS } from './localAgent'
+import {
+  getLocalAgentPreset,
+  getLocalAgentPresetByCliTool,
+  LOCAL_AGENT_PRESETS,
+  type LocalAgentConfiguration,
+  usesPresetAcpLaunch
+} from './localAgent'
 
 type LocalAgentModelConfigEntry = CliModelConfig<CliConfigTarget> & { tool: ModelConfiguredCli }
 
@@ -74,4 +80,15 @@ export function extractLocalAgentGatewayModelAddress(
   route: string
 ): string | undefined {
   return presetId === dshCli.id ? dshModelAddress(modelId, route) : undefined
+}
+
+/** True when DeepSeek Harness uses the managed default ACP profile and supports Cherry gateway models. */
+export function supportsManagedDeepSeekHarnessGateway(
+  config: Pick<LocalAgentConfiguration, 'presetId' | 'executableOverride' | 'args' | 'env'> | undefined,
+  profileEnv?: Readonly<Record<string, string>>
+): boolean {
+  if (!config || config.presetId !== dshCli.id || !usesPresetAcpLaunch(config)) return false
+  const hasProfileDshHome = profileEnv !== undefined && Object.prototype.hasOwnProperty.call(profileEnv, 'DSH_HOME')
+  const effectiveDshHome = hasProfileDshHome ? profileEnv.DSH_HOME : config.env.DSH_HOME
+  return !effectiveDshHome
 }

@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import type { McpServerType } from '@cherrystudio/protocol/domain/mcp'
 import {
   Accordion,
   AccordionContent,
@@ -57,7 +58,7 @@ import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
+import type { McpServer } from '@shared/data/types/mcpServer'
 
 export type CustomMcpDialogTab = 'form' | 'json'
 
@@ -273,7 +274,7 @@ export function AddCustomMcpDialog({
           </TabsList>
 
           <TabsContent value="form" className="mt-4 flex min-h-0 flex-auto flex-col">
-            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[55vh]">
+            <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 max-h-[55vh] min-h-0">
               <Form {...form}>
                 <form className="flex flex-col gap-7" id="extensions-custom-mcp-form">
                   <McpIdentityFields {...fieldsProps} />
@@ -328,7 +329,7 @@ export function AddCustomMcpDialog({
                             }}
                           />
                         </FormControl>
-                        <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                        <FormMessage className="wrap-anywhere whitespace-pre-line" />
                       </FormItem>
                     )}
                   />

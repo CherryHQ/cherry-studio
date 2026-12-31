@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { BarVisualizer, Button, NormalTooltip } from '@cherrystudio/ui'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { dictationService, voiceTargetManager } from '@renderer/services/voice'
+import { DICTATION_RESTART_ERRORS, dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { DictationErrorCategory, DictationPhase } from '@renderer/services/voice'
 
 const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
@@ -18,7 +18,6 @@ const SETTINGS_RECOVERY_ERRORS = new Set<DictationErrorCategory>([
   'microphone_unavailable',
   'microphone_unreadable'
 ])
-const RESTART_ERRORS = new Set<DictationErrorCategory>(['asset_required', 'locale_limit_reached', 'preparation_failed'])
 const ERROR_KEYS: Partial<Record<DictationErrorCategory, string>> = {
   no_speech: 'settings.voice.status.no_speech',
   microphone_unavailable: 'settings.voice.status.microphone_unavailable',
@@ -158,7 +157,7 @@ export function DictationControls({
             </Button>
           ) : (
             snapshot.error &&
-            RESTART_ERRORS.has(snapshot.error) && (
+            DICTATION_RESTART_ERRORS.has(snapshot.error) && (
               <Button
                 type="button"
                 variant="ghost"
