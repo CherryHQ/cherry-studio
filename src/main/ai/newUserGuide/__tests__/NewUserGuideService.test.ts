@@ -39,14 +39,23 @@ const PLAIN_MODEL = createUniqueModelId('demo', 'plain')
 const SCRIPT = "bun '/skills/cherry-file-tasks/scripts/file-tasks.mjs'"
 
 const text = (value: string): CherryMessagePart => ({ type: 'text', text: value })
-const shell = (command: string, result: object): CherryMessagePart => ({
-  type: 'dynamic-tool',
-  toolName: 'bash',
-  toolCallId: command,
-  state: 'output-available',
-  input: { command: `${SCRIPT} ${command}` },
-  output: { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false }
-})
+/** The script exits with 1 unless the result is `ok`, and the runtime stores that as a failed call. */
+const shell = (command: string, result: { ok: boolean; [key: string]: unknown }): CherryMessagePart => {
+  const call = {
+    type: 'dynamic-tool' as const,
+    toolName: 'bash',
+    toolCallId: command,
+    input: { command: `${SCRIPT} ${command}` }
+  }
+  const output = JSON.stringify(result)
+  return result.ok
+    ? { ...call, state: 'output-available', output: { content: [{ type: 'text', text: output }], isError: false } }
+    : {
+        ...call,
+        state: 'output-error',
+        errorText: `${output}\n\n<harness>\n[error] Command exited with code 1\n</harness>`
+      }
+}
 const plan = (task: 'tidy' | 'rename') =>
   shell('plan --scan 1', { ok: true, command: 'plan', plan: '1'.repeat(32), task, files: 2 })
 const applied = (remaining?: number) => shell('apply --plan 1', { ok: true, command: 'apply', moved: 2, remaining })
@@ -295,6 +304,13 @@ describe('NewUserGuideService', () => {
       expect(choicesOf()).toEqual(['leave'])
       send([plan('tidy'), text('This is the next plan.')])
       expect(choicesOf()).toEqual(['go_ahead', 'change', 'leave'])
+    })
+
+    it('does not offer to go ahead with a plan that stopped halfway', () => {
+      send([plan('tidy'), text('This is the plan.')])
+      send([shell('apply --plan 1', { ok: false, command: 'apply', error: 'in_use', moved: 1 }), text('It stopped.')])
+      expect(service.getView(sessionId)?.phase).toBe('working')
+      expect(choicesOf()).toEqual(['leave'])
     })
 
     it.each([
