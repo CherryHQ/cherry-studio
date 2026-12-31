@@ -327,6 +327,8 @@ export async function avatarPickerPopoverBounds(
     })
 
     await test.step('5) Escape closes only the popover and the editor still closes normally', async () => {
+      // Picking a color can close the picker while the assistant refetches, so reopen it before testing Escape.
+      if (!(await popover().isVisible())) await openPicker()
       // The picked swatch still shows its tooltip; leave it so Escape reaches the popover layer, not the tooltip.
       const box = await popover().boundingBox()
       if (!box) throw new Error('The avatar popover has no layout')
