@@ -10,9 +10,9 @@ Status: implemented
 
 ## 现状与证据
 
-原内置 [GitHub 注册入口](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) 包含启动台页面、顶栏操作、会话详情、徽标、面板与工作区选择。[抽屉](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) 内嵌宿主对话。[工作区选择器](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) 提供预检和准备回调。两种依赖都无法直接经 JSON 传递。
+原内置 [GitHub 注册入口](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) 包含启动台页面、顶栏操作、会话详情、徽标、面板与工作区选择。旧版[抽屉](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrAgentDrawer.tsx) 内嵌宿主对话。[工作区选择器](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) 提供预检和准备回调。两种依赖都无法直接经 JSON 传递。
 
-[徽标](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx)和[摘要](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx)使用相同的会话与工作区缓存键，但各自管理刷新。两者都要在页面打开之前更新，因此外部页面不能独占这份数据。
+旧版[徽标](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSidebarBadge.tsx)和[摘要](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSummarySection.tsx)使用相同的会话与工作区缓存键，但各自管理刷新。两者都要在页面打开之前更新，因此外部页面不能独占这份数据。
 
 ## 限界上下文与领域模型
 
@@ -95,7 +95,7 @@ sequenceDiagram
 
 按交互归属选择展示方式。宿主在插槽中渲染紧凑值和 GenUI 文档。隔离 WebView 承载完整页面。两者使用相同范围内的业务事实。
 
-获准的插件还可以通过 [Web Worker](2026-12-27-plugin-slot-web-worker.md) 根据局部手势更新动态顶部操作或摘要。宿主仍负责插槽注册、渲染和动作校验。仅获准运行服务端或页面的插件没有启动 Worker 的权限。
+已验签且启用的官方插件还可以通过 [Web Worker](2026-12-27-plugin-slot-web-worker.md) 根据局部手势更新动态顶部操作或摘要。宿主仍负责插槽注册、渲染和动作校验。宿主只加载签名包中声明的 Worker 入口。
 
 ```mermaid
 flowchart TD
@@ -105,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -124,6 +126,8 @@ flowchart TD
 **作者入口。** 徽标和固定入口使用声明的属性。插件用 [GenUI TSX](2026-12-27-gen-ui-composition.md) 编排动态顶部操作和摘要，宿主将可序列化节点映射到当前主题的 Cherry 组件。GitHub 插件根据当前分支选择查看或创建入口，独立列出会话关联的 PR。页面单独打包自己的脚本和 CSS。页面脚本不能成为插槽回调。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)把操作绑定到当前快照及显示它的插槽。服务端按已挂载插槽的需求并集读取。只有页面操作需要面板和选择令牌。命令和原生差异查看无需创建 WebView。
 
 首次交付时 GitHub 为内置插件。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial)省去内置注册，安装校验过的独立包。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。
 

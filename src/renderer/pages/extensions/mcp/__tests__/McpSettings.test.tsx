@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { McpServerLogEntry } from '@cherrystudio/protocol/domain/mcp'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpServerLogEntry } from '@shared/types/mcp'
 
 import McpSettings from '../McpSettings'
 import { formatMcpLogs } from '../utils'
@@ -14,6 +15,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 
 const mockUseMcpServer = vi.hoisted(() => vi.fn())
 const mocks = vi.hoisted(() => ({
+  extensions: vi.fn(),
   confirm: vi.fn(),
   popupError: vi.fn(),
   invalidate: vi.fn(),
@@ -43,6 +45,10 @@ const mocks = vi.hoisted(() => ({
 
 let currentServer: McpServer
 let currentSearch: { autoEnable?: 'true' }
+
+vi.mock('@renderer/components/extensions/ExtensionsContext', () => ({
+  useOptionalExtensionsContext: mocks.extensions
+}))
 
 // Keep the real useMcpServerMutations so the delete tests exercise the actual
 // remove flow (IPC channel + cache invalidation), not a stand-in.
@@ -120,12 +126,6 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
   return {
     ...actual,
     McpEndpointField: () => null,
-    McpIdentityFields: ({ form }: { form: { register: (name: 'name') => Record<string, unknown> } }) => (
-      <label>
-        Server name
-        <input {...form.register('name')} />
-      </label>
-    ),
     McpRuntimeFields: ({
       form
     }: {
@@ -149,13 +149,22 @@ vi.mock('react-i18next', async (importOriginal) => {
   const actual = await importOriginal<object>()
   return {
     ...actual,
-    useTranslation: () => ({ t: (key: string, fallback?: unknown) => (typeof fallback === 'string' ? fallback : key) })
+    useTranslation: () => ({
+      t: (key: string, fallback?: unknown) => {
+        if (key === 'settings.mcp.name') return 'Server name'
+        if (key === 'settings.mcp.managedByPluginDescription' && typeof fallback === 'object') {
+          return i18n.t(key, { ...fallback, lng: 'en-us' })
+        }
+        return typeof fallback === 'string' ? fallback : key
+      }
+    })
   }
 })
 
 describe('McpSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.extensions.mockReturnValue(null)
     currentServer = {
       id: 'protocol-server-id',
       name: 'protocol-server',
@@ -527,6 +536,45 @@ describe('McpSettings', () => {
     expect(mocks.popupError).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { extraServers: [], label: 'GitHub' },
+    {
+      extraServers: [{ key: 'issues', installedServerId: 'another', type: 'inMemory', name: 'cherry.github / issues' }],
+      label: 'GitHub / review'
+    }
+  ])('shows $label when the catalog arrives without renaming the hosted server', ({ extraServers, label }) => {
+    currentSearch = {}
+    currentServer = {
+      id: 'hosted',
+      name: 'cherry.github / review',
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github',
+      isActive: false
+    }
+    const { rerender } = render(<McpSettings />)
+    expect(screen.getByText(/managed by plugin "cherry.github"/)).toBeVisible()
+    mocks.extensions.mockReturnValue({
+      pluginsCatalog: [
+        {
+          id: 'cherry.github',
+          display: { displayName: 'GitHub' },
+          official: {},
+          mcpServers: [
+            { key: 'review', installedServerId: currentServer.id, type: 'inMemory', name: currentServer.name },
+            ...extraServers
+          ]
+        }
+      ]
+    })
+    rerender(<McpSettings />)
+    expect(screen.getByText(label)).toBeVisible()
+    expect(screen.getByText(/managed by plugin "GitHub"/)).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Server name' })).toHaveValue(label)
+    expect(currentServer.name).toBe('cherry.github / review')
+    expect(mocks.updateMcpServer).not.toHaveBeenCalled()
+  })
+
   it('locks package-managed fields, hides delete, saves runtime fields only, and links to plugin details', async () => {
     currentSearch = {}
     currentServer = {
@@ -547,7 +595,9 @@ describe('McpSettings', () => {
     render(<McpSettings />)
 
     expect(screen.getByText('settings.mcp.managedByPluginTitle')).toBeInTheDocument()
-    expect(screen.getByLabelText('Server name')).toBeDisabled()
+    const name = screen.getByRole('textbox', { name: 'Server name' })
+    expect(name).toBeDisabled()
+    expect(name).toHaveValue(currentServer.name)
     expect(screen.queryByRole('button', { name: /common\.delete/ })).not.toBeInTheDocument()
 
     const timeoutInput = screen.getByLabelText('Timeout')

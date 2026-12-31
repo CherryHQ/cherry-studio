@@ -18,9 +18,9 @@ import { type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteError
 import type { DbOrTx, DbType } from '@data/db/types'
 import { getDataService, registerDataService } from '@data/services/dataServiceRegistry'
 import {
-  clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
-  type CompressionModelChanges,
+  clearDeletedLocalAgentModelsTx,
+  clearDeletedModelReferencesTx,
+  createModelDeletionReferenceChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -1260,8 +1260,9 @@ class ProviderService {
     const defaultModelIds = getUserDefaultModelIds()
     const providerModelIds: string[] = []
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
-    const deletedModelCount = application.get('DbService').withWriteTx((tx) => {
+    const referenceChanges = createModelDeletionReferenceChanges()
+    const preferences = application.get('PreferenceService')
+    const { deletedModelCount, redactionSettings } = application.get('DbService').withWriteTx((tx) => {
       const [provider] = tx
         .select(providerAvailabilityColumns)
         .from(userProviderTable)
@@ -1304,9 +1305,9 @@ class ProviderService {
       // cascade clears agent_session.model (via user_model) inside this same tx.
       affectedSessionIds = [
         ...selectSessionsUsingModelsTx(tx, providerModelIds),
-        ...clearSessionsUsingLocalModelsTx(tx, providerModelIds)
+        ...clearDeletedLocalAgentModelsTx(tx, providerModelIds)
       ]
-      clearDeletedCompressionModelsTx(tx, providerModelIds, compressionChanges)
+      clearDeletedModelReferencesTx(tx, providerModelIds, referenceChanges)
 
       // DB-only: drop the logo slot's ref (the file is preserved per the
       // file layer's policy). The FK cascade would also clear it on row delete;
@@ -1324,11 +1325,19 @@ class ProviderService {
       }
 
       application.get('VaultService').deleteSecretScopeTx(tx, 'providers', [providerId])
-      return models.length
+      return {
+        deletedModelCount: models.length,
+        redactionSettings: preferences.clearDeletedProviderExemptionsTx(tx, providerId)
+      }
     })
 
+    if (redactionSettings) {
+      void preferences
+        .syncCommittedValue('feature.redaction.settings', redactionSettings)
+        .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
+    }
     if (deletedModelCount > 0) pinService.notifyPurged()
-    notifyModelsDeleted(providerModelIds, affectedSessionIds, compressionChanges)
+    notifyModelsDeleted(providerModelIds, affectedSessionIds, referenceChanges)
 
     logger.info('Deleted provider', { providerId })
   }

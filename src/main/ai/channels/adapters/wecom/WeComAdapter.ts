@@ -30,8 +30,11 @@ import { fetchRemoteBytes } from '@main/utils/remoteFetch'
 import { sanitizeFilename } from '@shared/utils/file'
 
 import {
+  CHANNEL_HANDSHAKE_TIMEOUT_MS,
   ChannelAdapter,
   type ChannelAdapterConfig,
+  ChannelAuthError,
+  type ChannelRecovery,
   type ChannelStreamOutcome,
   type SendMessageOptions
 } from '../../ChannelAdapter'
@@ -131,12 +134,17 @@ export class WeComAdapter extends ChannelAdapter {
     const client = new WSClient({
       botId: this.cfg.bot_id,
       secret: this.cfg.secret,
+      // Default auth retries take 31s, so the 30s handshake would restart a rejected subscription.
+      maxAuthFailureAttempts: 0,
       // SDK diagnostics can contain callback bodies and attachment decryption keys.
       logger: { debug() {}, info() {}, warn() {}, error() {} }
     })
     this.client = client
+    let authenticated = false
+    let startupAuthError: ChannelAuthError | undefined
     client.on('authenticated', () => {
       if (!this.alive || this.client !== client) return
+      authenticated = true
       this.markConnected()
       this.log.info('WeCom authenticated')
       for (const context of this.responses.values()) {
@@ -150,28 +158,36 @@ export class WeComAdapter extends ChannelAdapter {
     })
     client.on('error', (error) => {
       if (!this.alive) return
-      if (error instanceof WSAuthFailureError || error instanceof WSReconnectExhaustedError) {
-        this.retire(t('common.wecom_connection_failed'))
+      if (error instanceof WSAuthFailureError) {
+        // Before the first authentication the caller is still waiting. Later SDK recovery has no caller.
+        const message = t('common.wecom_connection_failed')
+        if (!authenticated) startupAuthError = new ChannelAuthError(message)
+        this.retire(message, authenticated ? 'manual' : undefined)
+      } else if (error instanceof WSReconnectExhaustedError) {
+        this.retire(t('common.wecom_connection_failed'), 'restart')
       } else {
         this.log.warn('WeCom transport error')
       }
     })
-    client.on('event.disconnected_event', () => this.retire(t('common.wecom_replaced')))
+    client.on('event.disconnected_event', () => this.retire(t('common.wecom_replaced'), 'manual'))
     client.on('message', (frame) => {
       void this.receive(frame).catch(() => this.log.warn('WeCom inbound message failed'))
     })
-    const connected = this.waitConnected(30_000, signal)
+    const connected = this.waitConnected(CHANNEL_HANDSHAKE_TIMEOUT_MS, signal)
     try {
       client.connect()
       await connected
     } catch {
-      this.retire(t('common.wecom_connection_failed'))
+      const retired = !this.alive
+      if (!retired) this.retire(t('common.wecom_connection_failed'))
       await connected.catch(() => {})
+      if (startupAuthError) throw startupAuthError
+      if (retired) return
       throw new Error(t('common.wecom_connection_failed'))
     }
   }
 
-  private retire(reason: string): void {
+  private retire(reason: string, recovery?: ChannelRecovery): void {
     this.alive = false
     this.lifetime.abort()
     this.client?.disconnect()
@@ -180,7 +196,7 @@ export class WeComAdapter extends ChannelAdapter {
     this.responses.clear()
     this.downloads.clear()
     this.deliveries.clear()
-    this.markDisconnected(reason)
+    this.markDisconnected(reason, recovery)
   }
 
   protected async performDisconnect(): Promise<void> {

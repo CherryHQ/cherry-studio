@@ -1,6 +1,8 @@
 import type { SurfaceDeclaration } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeId } from '../contract'
+import { versionControlEvents } from '../contract/events'
+import { DEFAULT_VCS_SETTINGS, VCS_SETTING_KEYS } from './settings'
 
 const catalogs = import.meta.glob<Record<string, string>>('../locales/*.json', { eager: true, import: 'default' })
 
@@ -8,22 +10,31 @@ export const surfaces: SurfaceDeclaration = {
   i18n: Object.fromEntries(
     Object.entries(catalogs).map(([path, labels]) => [path.slice(path.lastIndexOf('/') + 1, -5), labels])
   ),
+  badge: {
+    id: 'worktree',
+    order: 10,
+    labelKey: 'sidebar.badge.worktree.label',
+    defaultVisible: false,
+    icon: 'git-branch'
+  },
+  summary: { id: 'git-changes', icon: 'file-diff', order: 5, labelKey: 'changes.title' },
   versionControl: {
     version: 1,
-    header: { id: 'git-quick-actions', order: 10, labelKey: 'changes.quick.title' },
-    summary: { id: 'git-changes', order: 5, labelKey: 'changes.title' },
+    changeEvent: versionControlEvents.changes,
     branch: { id: 'git-branch-status' },
     options: { id: 'worktree-options', provisionerId: gitWorktreeId },
     projectSettings: { id: 'worktree-project-settings' },
-    clone: { id: 'git-clone', order: 10, labelKey: 'workspace.source.git_clone.label' },
-    badge: {
-      id: 'worktree',
+    clone: {
+      id: 'git-clone',
+      progressEvent: versionControlEvents.clone,
       order: 10,
-      labelKey: 'sidebar.badge.worktree.label',
-      defaultVisible: false,
-      provisionerId: gitWorktreeId
+      labelKey: 'workspace.source.clone.label'
     },
-    diff: { id: 'vcs.changes', order: 10 },
+    diff: {
+      id: 'vcs.changes',
+      order: 10,
+      events: [versionControlEvents.changes, versionControlEvents.target, versionControlEvents.turn]
+    },
     statusTitleKey: 'settings.status.title'
   },
   settings: {
@@ -78,6 +89,15 @@ export const surfaces: SurfaceDeclaration = {
         labelKey: 'settings.git.inject_agent_context.label',
         descriptionKey: 'settings.git.inject_agent_context.description',
         defaultValue: true
+      },
+      {
+        key: VCS_SETTING_KEYS.gitCommitPrompt,
+        type: 'string',
+        sectionKey: 'settings.section.git',
+        inputKind: 'text',
+        labelKey: 'settings.git.commit_prompt.label',
+        descriptionKey: 'settings.git.commit_prompt.description',
+        defaultValue: DEFAULT_VCS_SETTINGS.gitCommitPrompt
       },
       {
         key: 'git.executablePath',

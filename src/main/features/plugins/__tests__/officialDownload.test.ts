@@ -2,10 +2,13 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { app } from 'electron'
 import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 
+import { OfficialPluginClient } from '../package/official/OfficialPluginClient'
+import { officialHost } from '../package/official/runtime'
 import { approvalsUrl, catalogUrl } from '../package/official/trust'
 import { officialFixture } from './officialFixture'
 
@@ -18,6 +21,30 @@ async function fixture() {
   vi.spyOn(application, 'getPath').mockImplementation((key, filename) => join(dir, key, filename ?? ''))
   return officialFixture()
 }
+
+async function desktopFixture(version: string) {
+  const { publicKey, releases, id } = await fixture()
+  vi.mocked(app.getVersion).mockReturnValueOnce(version)
+  return { client: new OfficialPluginClient(publicKey, officialHost()!), release: releases[0], id }
+}
+
+it.each(['2.2.12', '2.2.12-preview-72357f3', '2.2.13-preview-abcdef0'])(
+  'lists and verifies a signed package on compatible desktop %s',
+  async (version) => {
+    const { client, release, id } = await desktopFixture(version)
+    expect(await client.refresh()).toContainEqual(release)
+    expect((await client.download(id, release.version)).archive.integrity).toBe(release.integrity)
+  }
+)
+
+it.each(['2.2.11-preview-72357f3', '3.0.0-preview-72357f3', '2.2.13-beta.1', '2.2.13-preview-local'])(
+  'keeps incompatible desktop %s out of the official catalog and download path',
+  async (version) => {
+    const { client, release, id } = await desktopFixture(version)
+    expect(await client.refresh()).toEqual([])
+    await expect(client.download(id, release.version)).rejects.toThrow('Incompatible release')
+  }
+)
 
 it('shares refresh, revalidates a 304 after restart and retains the last signed checkpoint across rollback', async () => {
   const { client, fetch, publish, id, releases } = await fixture()
@@ -161,15 +188,15 @@ it.each([
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, approvalsUrl])
 })
 
-it('separates reviewed execution options by catalog sequence, identity and exact archive, including on 304', async () => {
+it('verifies live update eligibility by catalog sequence, identity and exact archive, including on 304', async () => {
   const { client, fetch, assets, id, releases, approve, publish } = await fixture()
   const service = client()
   const [first, second] = releases
-  const entry = { pluginId: id, version: first.version, integrity: first.integrity, live: true, worker: false }
+  const entry = { pluginId: id, version: first.version, integrity: first.integrity, live: true }
   const read = async () => (await service.download(id, first.version)).approval
   await approve(1, [entry])
   await service.refresh()
-  expect(await read()).toMatchObject({ live: true, worker: false })
+  expect(await read()).toMatchObject({ live: true })
   expect((await service.download(id, second.version)).approval).toBeUndefined()
   await publish(2)
   await service.refresh()
@@ -182,7 +209,7 @@ it('separates reviewed execution options by catalog sequence, identity and exact
   await approve(2, [{ ...entry, live: false, worker: true }])
   fetch.mockResolvedValueOnce(new Response(null, { status: 304 }))
   await service.refresh()
-  expect(await read()).toMatchObject({ live: false, worker: true })
+  expect(await read()).toEqual({ ...entry, live: false })
   assets.set(approvalsUrl, assets.get(catalogUrl)!)
   await service.refresh()
   expect(await read()).toBeUndefined()

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,11 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsChangedFile, VcsProvider } from '../../contract'
+import { executeAction, reviewRevision } from '../actions'
 import { createGit } from '../git'
 import { createGitVcsProvider } from '../vcsProvider'
 
 const env = {
   ...process.env,
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t',
   GIT_COMMITTER_NAME: 't',
@@ -695,6 +698,44 @@ describe('createGitVcsProvider', () => {
     expect(await provider.getStatus(repo)).toMatchObject({ dirtyCount: 0 })
   })
 
+  it('commits one large literal selection without including unrelated staged files', async () => {
+    const dir = process.platform === 'win32' ? 'd'.repeat(88) + '/' : ('d'.repeat(180) + '/').repeat(4)
+    await mkdir(path.join(repo, dir), { recursive: true })
+    const files = Array.from(
+      { length: process.platform === 'win32' ? 360 : 1600 },
+      (_, i) => dir + 'file #' + i + '.md'
+    )
+    for (const name of files) await writeFile(path.join(repo, name), 'changed\n')
+    await writeFile(path.join(repo, 'b.txt'), 'keep outside\n')
+    sh(repo, 'add', 'b.txt')
+    const { sha } = await provider.commit(repo, { message: 'select long paths', paths: files })
+    const actual = execFileSync('git', ['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', sha], {
+      cwd: repo,
+      encoding: 'utf8',
+      env,
+      maxBuffer: 4 * 1024 * 1024
+    })
+      .split('\0')
+      .filter(Boolean)
+    expect(actual.sort()).toEqual(files.sort())
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toEqual('b.txt')
+    expect(sh(repo, 'rev-parse', 'HEAD^')).toEqual(sh(repo, 'rev-parse', 'origin/main'))
+  }, 60000)
+
+  it('rejects an embedded path separator before adding either untracked file', async () => {
+    for (const name of ['x', 'y']) await writeFile(path.join(repo, name), name)
+    await expect(provider.commit(repo, { message: 'invalid selection', paths: ['x\0y'] })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    expect(sh(repo, 'status', '--porcelain')).toBe('?? x\n?? y')
+  })
+
+  it('reports Git rejection even when the process exits before consuming the path list', async () => {
+    await expect(git.run(['add', '--invalid-flag'], { cwd: repo, input: 'x\0'.repeat(600000) })).rejects.toMatchObject({
+      exitCode: 129
+    })
+  })
+
   it('does not leak hidden staged edits when committing selected paths', async () => {
     await writeFile(path.join(repo, 'hidden.ts'), 'staged-only\n')
     await writeFile(path.join(repo, 'other.ts'), 'o1\n')
@@ -762,6 +803,45 @@ describe('createGitVcsProvider', () => {
       'a.txt',
       'b.txt'
     ])
+  })
+
+  it.each(['commit', 'commit-push'])(
+    'includes the unstaged source deletion and other staged files in a reviewed rename on %s',
+    async (actionId) => {
+      await rename(path.join(repo, 'a.txt'), path.join(repo, 'renamed a.txt'))
+      await writeFile(path.join(repo, 'b.txt'), 'staged separately\n')
+      await provider.stage(repo, ['renamed a.txt', 'b.txt'])
+      const files = await provider.getDiffSummary(repo, { kind: 'working' })
+      expect(files).toContainEqual(
+        expect.objectContaining({ kind: 'renamed', previousPath: 'a.txt', path: 'renamed a.txt' })
+      )
+      const result = await executeAction(
+        provider,
+        {
+          workspacePath: repo,
+          actionId,
+          target: 'main',
+          message: 'move a',
+          revision: reviewRevision(repo, await provider.getStatus(repo), files)
+        },
+        new AbortController().signal
+      )
+      expect(result.kind).toBe('success')
+      expect(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(['b.txt', 'renamed a.txt'])
+      expect(sh(repo, 'show', 'HEAD:renamed a.txt')).toBe('a1\na2')
+      expect(sh(repo, 'show', 'HEAD:b.txt')).toBe('staged separately')
+      expect(sh(repo, 'status', '--porcelain')).toBe('')
+      if (actionId === 'commit-push') expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    }
+  )
+
+  it('does not include the new contents of a separately recreated rename source', async () => {
+    sh(repo, 'mv', 'a.txt', 'moved.txt')
+    await writeFile(path.join(repo, 'a.txt'), 'not selected\n')
+    await provider.commit(repo, { message: 'move only', paths: ['moved.txt'] })
+    expect(sh(repo, 'show', 'HEAD:moved.txt')).toBe('a1\na2')
+    expect(sh(repo, 'show', 'HEAD:a.txt')).toBe('a1\na2')
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('not selected\n')
   })
 
   it('allows stage and selective commit for already-staged renames and deletions', async () => {

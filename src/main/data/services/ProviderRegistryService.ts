@@ -1083,11 +1083,12 @@ class ProviderRegistryService {
     context: ReasoningProviderContext,
     presetModel: ProtoModelConfig | null,
     registryOverride: ProtoProviderModelOverride | null,
-    fallbackModelId: string
+    fallbackModelId: string,
+    modelEndpointTypes?: EndpointType[]
   ): ResolvedReasoningProfile {
     const profileProvider = this.findProfileProvider(context)
     const endpointType = resolveChatEndpointType(
-      registryOverride?.endpointTypes,
+      modelEndpointTypes?.length ? modelEndpointTypes : registryOverride?.endpointTypes,
       context.defaultChatEndpoint ?? profileProvider?.defaultChatEndpoint ?? undefined
     )
     const contract = endpointType ? registryOverride?.reasoningContracts?.[endpointType] : undefined
@@ -1158,19 +1159,27 @@ class ProviderRegistryService {
       if (contract) break
     }
 
+    const catalogReasoning = loader.findModel(model.apiModelId ?? '')?.reasoning
     const presetReasoning = loader.findModel(matchedOverride?.modelId ?? model.presetModelId ?? '')?.reasoning
     const support = mergeReasoningSupport(presetReasoning ?? model.reasoning, contract?.support)
     if (support && model.userDefaultReasoningEffort !== undefined) {
       support.defaultEffort = model.userDefaultReasoningEffort
+    } else if (support && support.defaultEffort === undefined && catalogReasoning) {
+      // Backfill catalog defaultEffort on runtime support only; never mutate userDefaultReasoningEffort.
+      const catalogDefaultEffort =
+        catalogReasoning.defaultEffort ??
+        (catalogReasoning.controls ? deriveLegacyReasoningFields(catalogReasoning.controls).defaultEffort : undefined)
+      if (catalogDefaultEffort !== undefined) {
+        support.defaultEffort = catalogDefaultEffort
+      }
     }
 
     // The dialect is a CATALOG fact that is deliberately not persisted on the
     // row (`projectRuntimeReasoning` drops it), so a catalog-backed CUSTOM row —
     // resolvable `apiModelId`, no `presetModelId` — must re-resolve it here.
     // Without this the row silently takes the newer wire and Claude <=4.5 /
-    // Gemini 2.x emit a dialect their API rejects. Support resolution above is
-    // untouched: controls still come from the row, only the dialect is looked up.
-    const wireDialect = support?.wireDialect ?? loader.findModel(model.apiModelId ?? '')?.reasoning?.wireDialect
+    // Gemini 2.x emit a dialect their API rejects.
+    const wireDialect = support?.wireDialect ?? catalogReasoning?.wireDialect
 
     const resolved = resolveReasoningProfileFromRegistry({
       endpointType: effectiveEndpoint,
@@ -1254,7 +1263,8 @@ class ProviderRegistryService {
   /** Resolve registry metadata from explicit provider context without querying SQLite. */
   resolveModel(
     providerContext: ReasoningProviderContext,
-    modelId: string
+    modelId: string,
+    modelEndpointTypes?: EndpointType[]
   ): {
     providerModel?: Model
     presetModel: ProtoModelConfig | null
@@ -1290,7 +1300,13 @@ class ProviderRegistryService {
     return {
       presetModel,
       registryOverride,
-      reasoningProfile: this.resolveProfileForModelData(providerContext, presetModel, registryOverride, modelId),
+      reasoningProfile: this.resolveProfileForModelData(
+        providerContext,
+        presetModel,
+        registryOverride,
+        modelId,
+        modelEndpointTypes
+      ),
       serviceTierControl: this.resolveServiceTierControlForModelData(providerContext, registryOverride)
     }
   }

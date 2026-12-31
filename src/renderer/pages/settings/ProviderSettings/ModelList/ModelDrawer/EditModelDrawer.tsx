@@ -518,7 +518,7 @@ export default function EditModelDrawer({ providerId, open, model: modelProp, on
                 <div className={drawerClasses.switchCard}>
                   <div className="flex min-w-0 items-center justify-between gap-3">
                     <label
-                      className="truncate font-normal text-[13px] text-muted-foreground leading-5"
+                      className="truncate text-[13px] leading-5 font-normal text-muted-foreground"
                       htmlFor="model-default-reasoning-effort">
                       {t('settings.models.edit.default_reasoning_effort')}
                     </label>

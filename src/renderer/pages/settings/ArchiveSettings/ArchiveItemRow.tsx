@@ -127,7 +127,7 @@ const ArchiveItemRow: FC<ArchiveItemRowProps> = ({
           )}
         </ItemDescription>
       </ItemContent>
-      <ItemActions className="ms-auto shrink-0 gap-1 @max-[14rem]/archive-list:col-[-2/-1] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:ms-0 @max-[14rem]/archive-list:justify-self-end @max-[14rem]/archive-list:self-center">
+      <ItemActions className="ms-auto shrink-0 gap-1 @max-[14rem]/archive-list:col-[-2/-1] @max-[14rem]/archive-list:row-start-2 @max-[14rem]/archive-list:ms-0 @max-[14rem]/archive-list:self-center @max-[14rem]/archive-list:justify-self-end">
         <Tooltip title={t('settings.data.trash.restore.label')}>
           <Button
             variant="ghost"

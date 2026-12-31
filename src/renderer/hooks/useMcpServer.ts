@@ -62,26 +62,29 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
 }
 
 /**
- * Prompt and resource sources for one conversation. Hosted servers only provide tools.
+ * Prompt and resource sources for one conversation. Only a bound Agent session sees hosted servers.
  * Use `'all'` for auto mode, explicit IDs for manual / Agent bindings and `null` to skip the query.
  *
  * Pass a memoized `boundServerIds` array; it is a dependency of the filter.
  */
 export const useScopedMcpServers = (
   boundServerIds: readonly string[] | 'all' | null,
-  options: { enabled?: boolean } = {}
+  { enabled = true, agentSession = false }: { enabled?: boolean; agentSession?: boolean } = {}
 ) => {
   const { mcpServers, isLoading } = useMcpServers(undefined, {
-    enabled: (options.enabled ?? true) && boundServerIds !== null
+    enabled: enabled && boundServerIds !== null
   })
 
   const servers = useMemo(() => {
     if (boundServerIds === null) return []
     const bound = boundServerIds === 'all' ? null : new Set(boundServerIds)
     return mcpServers.filter(
-      (server) => server.isActive && !isHostedMcpServer(server) && (!bound || bound.has(server.id))
+      (server) =>
+        server.isActive &&
+        (!bound || bound.has(server.id)) &&
+        (!isHostedMcpServer(server) || (agentSession && bound !== null))
     )
-  }, [boundServerIds, mcpServers])
+  }, [boundServerIds, mcpServers, agentSession])
 
   return { servers, isLoading }
 }

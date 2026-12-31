@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { Mutex } from 'async-mutex'
 
 import { application } from '@application'
+import { nativeEntries } from '@cherrystudio/agent-plugin-format/extension'
 import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
+import { pluginService } from '@data/services/PluginService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
@@ -33,6 +36,7 @@ import type { ComponentChange, McpComponentAccess } from '@shared/data/types/mcp
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import type {
+  OfficialPluginBrowse,
   OfficialUpdateBase,
   PluginCatalogItem,
   PluginInstallPreview,
@@ -56,8 +60,13 @@ import {
   type PackageDigest
 } from './package/containment'
 import { deniedAccess } from './package/official/access'
-import { nativeEntries } from './package/official/contracts'
+import type { Release } from './package/official/contracts'
 import { readOfficialDisplay } from './package/official/installed'
+import {
+  latestOfficialRelease,
+  retiredBuiltinOfficialSuccessors,
+  type RetiredBuiltinSuccessor
+} from './package/official/legacyBuiltins'
 import { OfficialActivation, type PrepareOfficialPlugin, readPending } from './package/official/OfficialActivation'
 import { OfficialInstaller, officialOffers } from './package/official/OfficialInstaller'
 import type { DownloadOptions, OfficialPluginClient } from './package/official/OfficialPluginClient'
@@ -112,6 +121,7 @@ interface PendingPreview {
   readonly stagingDir: string
   readonly fetched: FetchedPluginSource
   readonly parsed: ParsedPluginPackage
+  readonly pluginIdOverride?: string
   readonly digest: string
   readonly isUpgrade: boolean
   readonly existingVersion: string | null
@@ -139,6 +149,35 @@ function getManifestFamily(manifestSource: string): PluginManifestFamily {
 function normalizeIdentityText(value?: string | null): string | undefined {
   const trimmed = value?.trim().toLowerCase()
   return trimmed ? trimmed : undefined
+}
+
+function normalizeSkillIdentityName(value?: string | null): string | undefined {
+  const trimmed = value?.normalize('NFC').trim().toLowerCase()
+  return trimmed ? trimmed : undefined
+}
+
+async function resolveCanonicalLocalSourcePath(rawSourceUrl?: string | null): Promise<string | null> {
+  const trimmed = rawSourceUrl?.trim()
+  if (!trimmed) return null
+  let localPath: string
+  if (trimmed.startsWith('file:')) {
+    try {
+      localPath = fileURLToPath(trimmed)
+    } catch {
+      return null
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    return null
+  } else {
+    localPath = trimmed
+  }
+  const resolved = path.resolve(localPath)
+  return fs.promises.realpath(resolved).catch(() => resolved)
+}
+
+function normalizeLocalPathKey(canonicalPath: string): string {
+  const normalized = canonicalPath.normalize('NFC')
+  return process.platform === 'win32' || process.platform === 'darwin' ? normalized.toLowerCase() : normalized
 }
 
 function normalizeIdentityUrl(rawUrl?: string | null): string | undefined {
@@ -390,6 +429,7 @@ export class PluginManagerService extends BaseService {
   private official?: OfficialPluginClient
   private installer?: OfficialInstaller
   private catalogRevision = 0
+  private readonly localSkillInstallLock = new Mutex()
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly skillRepositoryCheckout = new SkillRepositoryCheckout()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
@@ -402,6 +442,7 @@ export class PluginManagerService extends BaseService {
   >()
 
   private pruneTask?: Promise<void>
+  private retiredBuiltinMigrationTask?: Promise<void>
   private startupPrunes: Set<string> | undefined = new Set()
 
   private async mountBuiltin(mod: ServerPluginModule): Promise<void> {
@@ -478,14 +519,124 @@ export class PluginManagerService extends BaseService {
     }, PREVIEW_SWEEP_INTERVAL_MS)
   }
 
-  protected override onAllReady(): void {
+  protected override onAllReady(): Promise<void> | void {
     const pending = this.startupPrunes
     this.startupPrunes = undefined
-    if (!pending?.size) return
-    const timer = setTimeout(() => {
-      if (this.isReady) this.pruneTask = this.resumePrunes(pending)
-    }, 1000)
-    this.registerDisposable(() => clearTimeout(timer))
+    if (pending?.size) {
+      const timer = setTimeout(() => {
+        if (this.isReady) this.pruneTask = this.resumePrunes(pending)
+      }, 1000)
+      this.registerDisposable(() => clearTimeout(timer))
+    }
+    if (!this.isReady) return
+    const task = this.migrateRetiredBuiltinOfficialPlugins()
+    this.retiredBuiltinMigrationTask = task
+    return task
+  }
+
+  private pendingRetiredBuiltinSuccessors(): RetiredBuiltinSuccessor[] {
+    const states = pluginService.readBuiltinStates(retiredBuiltinOfficialSuccessors.map((entry) => entry.builtinId))
+    const pending: RetiredBuiltinSuccessor[] = []
+    for (const entry of retiredBuiltinOfficialSuccessors) {
+      if (!states.get(entry.builtinId)?.enabled) continue
+      if (findBuiltin(entry.officialId)) continue
+      const existing = pluginInstallationService.getById(entry.officialId)
+      if (existing) {
+        if (existing.source === 'official') {
+          application.get('DbService').withWriteTx((tx) => {
+            pluginService.disableExistingBuiltinTx(tx, entry.builtinId)
+          })
+        }
+        continue
+      }
+      if (pluginService.exists(entry.officialId)) continue
+      pending.push(entry)
+    }
+    return pending
+  }
+
+  private async migrateRetiredBuiltinOfficialPlugins(): Promise<void> {
+    if (!this.isReady || !this.official || !this.installer || !this.activation) return
+    const pending = this.pendingRetiredBuiltinSuccessors()
+    if (pending.length === 0) return
+
+    let releases: Release[]
+    try {
+      releases = await this.refreshOfficialCatalog()
+    } catch (error) {
+      if (this.isReady && !this.official.signal.aborted) {
+        logger.warn('Deferred official migration for retired built-in plugins because catalog refresh failed', {
+          error
+        })
+      }
+      return
+    }
+
+    for (const { builtinId, officialId } of pending) {
+      if (!this.isReady || this.official.signal.aborted) return
+      const release = latestOfficialRelease(releases, officialId)
+      if (!release) {
+        logger.warn('No compatible official release available for retired built-in plugin migration', {
+          builtinId,
+          officialId
+        })
+        continue
+      }
+      try {
+        await this.migrateRetiredBuiltinOfficialPlugin(builtinId, release)
+      } catch (error) {
+        if (this.isReady && !this.official.signal.aborted) {
+          logger.warn('Failed to migrate retired built-in plugin to official package', {
+            builtinId,
+            officialId,
+            version: release.version,
+            error
+          })
+        }
+      }
+    }
+  }
+
+  private async migrateRetiredBuiltinOfficialPlugin(builtinId: string, release: Release): Promise<void> {
+    const { pluginId, version } = release
+    const client = this.official
+    const installer = this.installer
+    const activation = this.activation
+    if (!client || !installer || !activation || !this.isReady || client.signal.aborted) return
+
+    const pkg = await client.download(pluginId, version)
+    if (!this.isReady || client.signal.aborted) return
+
+    await this.getPluginLock(pluginId).runExclusive(async () => {
+      if (!this.isReady || client.signal.aborted) return
+      await this.recoverUninstall(pluginId)
+      if (findBuiltin(pluginId)) return
+      const existing = pluginInstallationService.getById(pluginId)
+      if (existing) {
+        if (existing.source === 'official') {
+          application.get('DbService').withWriteTx((tx) => {
+            pluginService.disableExistingBuiltinTx(tx, builtinId)
+          })
+        }
+        return
+      }
+      if (pluginService.exists(pluginId)) return
+      if (
+        (await this.pathExists(application.getPath('feature.plugins.data', pluginId))) &&
+        !(await application.get('PluginRegistryService').hasOnlyProtectedData(pluginId))
+      ) {
+        throw new Error('Plugin identity already occupied')
+      }
+      const saved = await installer.installMigrated(pkg, builtinId, client.signal)
+      if (!saved) return
+      try {
+        const enabled = await activation.enable(saved)
+        this.broadcastStateChanged(this.installedSummary(enabled))
+      } catch (error) {
+        this.broadcastOfficial(pluginId)
+        throw error
+      }
+    })
   }
 
   private async resumePrunes(pending: Set<string>): Promise<void> {
@@ -503,6 +654,9 @@ export class PluginManagerService extends BaseService {
     this.official?.close()
     this.installer?.discard(() => true)
     await this.pruneTask
+    await this.retiredBuiltinMigrationTask
+    this.retiredBuiltinMigrationTask = undefined
+    await this.localSkillInstallLock.waitForUnlock()
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
     await this.activation?.stop()
   }
@@ -650,9 +804,13 @@ export class PluginManagerService extends BaseService {
     )
   }
 
-  async listOfficialPlugins() {
+  async listOfficialPlugins(browse?: OfficialPluginBrowse, signal?: AbortSignal) {
     const releases = await this.refreshOfficialCatalog()
-    return officialOffers(releases, new Set(availableBuiltins().map((mod) => mod.id)))
+    return officialOffers(
+      releases,
+      new Set(availableBuiltins().map((mod) => mod.id)),
+      browse && { ...browse, client: this.officialClient(), signal }
+    )
   }
 
   async pendingOfficialVersion(id: string) {
@@ -694,11 +852,7 @@ export class PluginManagerService extends BaseService {
       else delete grants[pluginId]
       await preferences.set('plugin.official.denied_access', grants)
       this.installer?.discard((p) => p.release.pluginId === pluginId)
-      try {
-        if (key === 'ui.worker') await this.activation?.revalidate(row)
-      } finally {
-        this.broadcastOfficial(pluginId)
-      }
+      this.broadcastOfficial(pluginId)
     })
   }
 
@@ -814,7 +968,31 @@ export class PluginManagerService extends BaseService {
     fetched: FetchedPluginSource,
     senderId: WindowId | null
   ): Promise<PluginInstallPreview> {
-    const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+    let parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
+    let pluginIdOverride: string | undefined
+
+    if (
+      fetched.sourceKind === 'local' &&
+      parsed.manifestSource === 'SKILL.md' &&
+      parsed.skills.length === 1 &&
+      parsed.mcpServers.length === 0 &&
+      (parsed.rejectedMcpServerKeys?.length ?? 0) === 0 &&
+      !pluginInstallationService.getById(parsed.id)
+    ) {
+      const canonicalSourcePath = fetched.sourceUrl ? await resolveCanonicalLocalSourcePath(fetched.sourceUrl) : null
+      const matchedPluginId = await this.findMatchingLocalStandaloneSkillPluginId({
+        canonicalSourcePath,
+        skillName: parsed.skills[0].name,
+        developerName: parsed.display.developerName
+      })
+      if (matchedPluginId) {
+        pluginIdOverride = matchedPluginId
+        parsed = await parsePluginPackage(fetched.packageRoot, {
+          fallbackName: fetched.fallbackName,
+          pluginIdOverride: matchedPluginId
+        })
+      }
+    }
 
     if (isReservedPluginId(parsed.id)) {
       throw new IpcError(
@@ -840,6 +1018,7 @@ export class PluginManagerService extends BaseService {
       stagingDir,
       fetched,
       parsed,
+      pluginIdOverride,
       digest,
       isUpgrade,
       existingVersion
@@ -911,6 +1090,7 @@ export class PluginManagerService extends BaseService {
         minProjectedSkills,
         fetched: entry.fetched,
         digest: entry.digest,
+        pluginIdOverride: entry.pluginIdOverride,
         verifyStagedDigest: true,
         isUpgrade: entry.isUpgrade,
         allowUpgrade: entry.isUpgrade,
@@ -941,7 +1121,78 @@ export class PluginManagerService extends BaseService {
   }
 
   async installSkillFromDirectory(options: SkillInstallFromDirectoryOptions): Promise<InstalledSkill> {
-    return installSkillFromDirectory(this, options)
+    return this.localSkillInstallLock.runExclusive(() => installSkillFromDirectory(this, options))
+  }
+
+  /**
+   * Locate an already-installed standalone local single-skill package matching the incoming
+   * directory path or skill name so re-imports upgrade in place instead of creating duplicate packages.
+   */
+  async findMatchingLocalStandaloneSkillPluginId(input: {
+    readonly canonicalSourcePath?: string | null
+    readonly skillName: string
+    readonly developerName?: string | null
+  }): Promise<string | null> {
+    const targetPathKey = input.canonicalSourcePath ? normalizeLocalPathKey(input.canonicalSourcePath) : null
+    const targetSkillName = normalizeSkillIdentityName(input.skillName)
+    const incomingDev = normalizeIdentityText(input.developerName)
+    const localRows = pluginInstallationService
+      .listAll()
+      .filter((row) => row.source === 'local' && !findBuiltin(row.id))
+
+    if (localRows.length === 0) return null
+
+    const candidates: Array<{ row: InstalledPlugin; skill: InstalledSkill }> = []
+    for (const row of localRows) {
+      const skills = agentGlobalSkillService.listBySourcePluginId(row.id)
+      if (skills.length !== 1) continue
+      candidates.push({ row, skill: skills[0] })
+    }
+
+    const matchesStandaloneWrapper = async (row: InstalledPlugin, projectedSkill: InstalledSkill): Promise<boolean> => {
+      const skillComponents = pluginComponentService.listByPluginAndKind(row.id, 'skill')
+      if (skillComponents.length > 1 || skillComponents.some((component) => component.targetId !== projectedSkill.id)) {
+        return false
+      }
+      if (mcpServerService.listBySourcePluginId(row.id).length > 0) return false
+      if (pluginComponentService.listByPluginAndKind(row.id, 'mcp').length > 0) return false
+
+      const packageDir = application.getPath('feature.plugins.packages', row.id)
+      const dataDir = application.getPath('feature.plugins.data', row.id)
+      try {
+        const parsed = await this.parseInstalledPackage(row.id, packageDir, dataDir, true)
+        if (
+          parsed.manifestSource !== 'SKILL.md' ||
+          parsed.skills.length !== 1 ||
+          parsed.mcpServers.length > 0 ||
+          (parsed.rejectedMcpServerKeys?.length ?? 0) > 0
+        ) {
+          return false
+        }
+        const existingDev = normalizeIdentityText(parsed.display.developerName)
+        if (existingDev && incomingDev && existingDev !== incomingDev) return false
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    if (targetPathKey) {
+      for (const { row, skill } of candidates) {
+        const existingCanonical = await resolveCanonicalLocalSourcePath(row.sourceUrl ?? skill.sourceUrl)
+        if (!existingCanonical || normalizeLocalPathKey(existingCanonical) !== targetPathKey) continue
+        if (await matchesStandaloneWrapper(row, skill)) return row.id
+      }
+    }
+
+    if (targetSkillName) {
+      for (const { row, skill } of candidates) {
+        if (normalizeSkillIdentityName(skill.name) !== targetSkillName) continue
+        if (await matchesStandaloneWrapper(row, skill)) return row.id
+      }
+    }
+
+    return null
   }
 
   async importSystemSkill(options: SkillImportSystemOptions): Promise<InstalledSkill> {
