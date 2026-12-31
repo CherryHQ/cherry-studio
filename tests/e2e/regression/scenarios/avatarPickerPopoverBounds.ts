@@ -139,11 +139,20 @@ const readSwatches = (colorGroup: Locator): Promise<SwatchStyle[]> =>
 
 const selectedLabels = (swatches: SwatchStyle[]) => swatches.filter(({ pressed }) => pressed === 'true')
 
+/** Chromium normalizes the inline palette hex to `rgb(...)` once it is rendered, so compare normalized values. */
+function normalizeColor(value: string): string {
+  const trimmed = value.trim()
+  const hex = /^#([0-9a-f]{6})$/i.exec(trimmed)
+  if (!hex) return trimmed.toLowerCase().replace(/\s+/g, ' ')
+  const int = Number.parseInt(hex[1], 16)
+  return `rgb(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255})`
+}
+
 /** Every palette color is rendered once, named from the catalog and filled with its own swatch color. */
 function expectPaletteSwatches(swatches: SwatchStyle[]): void {
   expect(swatches.map(({ label }) => label)).toEqual(CHERRY_IP_COLOR_IDS.map(colorLabel))
   CHERRY_IP_COLOR_IDS.forEach((id, index) => {
-    expect(swatches[index].background.toLowerCase()).toBe(CHERRY_IP_COLORS[id].swatch.toLowerCase())
+    expect(normalizeColor(swatches[index].background)).toBe(normalizeColor(CHERRY_IP_COLORS[id].swatch))
   })
 }
 
