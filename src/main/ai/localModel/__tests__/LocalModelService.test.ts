@@ -348,7 +348,9 @@ describe('lifecycle', () => {
     expect(service.refreshStatus(OCR)).toMatchObject({ status: 'error', errorCode: 'download_failed' })
 
     // Importing that runtime through another model has to clear OCR's stale failure as well.
-    isArtifactReady.mockReturnValue(true)
+    importArtifactMock.mockImplementation(async () => {
+      isArtifactReady.mockReturnValue(true)
+    })
     await service.importRuntime(EMBEDDING, '/tmp/runtime')
 
     expect(importArtifactMock).toHaveBeenCalledWith('onnxruntime-node', '/tmp/runtime')
