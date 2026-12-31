@@ -1,7 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import { type GenUiFieldNode, type GenUiInput, readGenUi, resolveGenUiForm } from '@cherrystudio/gen-ui-protocol'
 import { GenUiRenderer, type GenUiRendererProps } from '@cherrystudio/ui/gen-ui'
 import type { SurfaceEdit as Edit, SurfaceReading, SurfaceViews, SurfaceScope } from '@renderer/services/SurfaceViews'
@@ -74,7 +73,7 @@ export function SurfaceDocument({
   views: SurfaceViews
   source: SurfaceScope
   reading: SurfaceReading
-  slot: WorkerSlot
+  slot: string
   code?: string
   current: () => SurfaceReading | undefined
   select: (ref: string) => void
@@ -91,8 +90,9 @@ export function SurfaceDocument({
   const [reset, setReset] = useState(0)
   const busy = useRef(false)
   const channel = useRef<SurfaceWorker | undefined>(undefined)
-  const props = reading.viewProps?.[slot]
-  const fallback = reading[slot]!
+  const isLegacySlot = slot === 'summary' || slot === 'header'
+  const props = isLegacySlot ? reading.viewProps?.[slot] : reading.contributions?.[slot]?.viewProps
+  const fallback = (isLegacySlot ? reading[slot] : reading.contributions?.[slot]?.content)!
   const approved = useMemo(() => readGenUi(fallback)!, [fallback])
   const bindings = useMemo(() => reading.bindings.filter((binding) => binding.slot === slot), [reading.bindings, slot])
   const fields = useMemo(

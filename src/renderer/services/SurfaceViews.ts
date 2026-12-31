@@ -33,7 +33,12 @@ interface Source {
 
 function suspend(source: Source) {
   if (!source.reading) return
-  source.reading = { ...source.reading, failed: true, viewProps: undefined }
+  const contributions = source.reading.contributions
+    ? Object.fromEntries(
+        Object.entries(source.reading.contributions).map(([id, entry]) => [id, { ...entry, viewProps: undefined }])
+      )
+    : undefined
+  source.reading = { ...source.reading, failed: true, viewProps: undefined, ...(contributions && { contributions }) }
   for (const notify of source.listeners.keys()) notify()
 }
 
@@ -314,14 +319,20 @@ export class SurfaceViews {
     if (removed.length && source.reading) {
       const reading = { ...source.reading }
       for (const previous of removed) {
-        delete reading[previous]
-        if (previous === 'summary') {
-          delete reading.summaryCount
-          delete reading.summaryInline
-          delete reading.summaryRow
+        if (previous === 'badge' || previous === 'summary' || previous === 'header') {
+          delete reading[previous]
+          if (previous === 'summary') {
+            delete reading.summaryCount
+            delete reading.summaryInline
+            delete reading.summaryRow
+          }
+          if (previous !== 'badge' && reading.viewProps)
+            reading.viewProps = { ...reading.viewProps, [previous]: undefined }
+        } else if (reading.contributions && previous in reading.contributions) {
+          const next = { ...reading.contributions }
+          delete next[previous]
+          reading.contributions = next
         }
-        if (previous !== 'badge' && reading.viewProps)
-          reading.viewProps = { ...reading.viewProps, [previous]: undefined }
         reading.bindings = reading.bindings.filter(({ slot }) => slot !== previous)
       }
       source.reading = reading
@@ -356,11 +367,34 @@ export class SurfaceViews {
           !reading.bindings.some((binding) => binding.slot === 'summary' && binding.kind === 'page') &&
           isEqual(previous.bindings, reading.bindings) &&
           isEqual(previous.summaryRow, reading.summaryRow)
+        let contributions = reading.contributions
+        if (contributions && previous?.owner === owner && !previous.failed && previous.contributions) {
+          const preserved = { ...contributions }
+          let mutated = false
+          for (const [id, entry] of Object.entries(contributions)) {
+            const prevEntry = previous.contributions[id]
+            if (
+              entry.row &&
+              prevEntry?.row &&
+              !reading.bindings.some((binding) => binding.slot === id && binding.kind === 'page') &&
+              isEqual(
+                previous.bindings.filter((binding) => binding.slot === id),
+                reading.bindings.filter((binding) => binding.slot === id)
+              ) &&
+              isEqual(prevEntry.row, entry.row)
+            ) {
+              preserved[id] = { ...entry, row: prevEntry.row }
+              mutated = true
+            }
+          }
+          if (mutated) contributions = preserved
+        }
         source.reading = {
           ...reading,
           owner,
           summary: keepInline ? previous.summary : reading.summary,
-          summaryRow: keepRow ? previous.summaryRow : reading.summaryRow
+          summaryRow: keepRow ? previous.summaryRow : reading.summaryRow,
+          ...(contributions && { contributions })
         }
         if (
           reading.selectedTab &&
@@ -375,8 +409,22 @@ export class SurfaceViews {
         }
       })
       .catch(() => {
-        if (source.loading === loading && source.reading)
-          source.reading = { ...source.reading, failed: true, viewProps: undefined }
+        if (source.loading === loading && source.reading) {
+          const contributions = source.reading.contributions
+            ? Object.fromEntries(
+                Object.entries(source.reading.contributions).map(([id, entry]) => [
+                  id,
+                  { ...entry, viewProps: undefined }
+                ])
+              )
+            : undefined
+          source.reading = {
+            ...source.reading,
+            failed: true,
+            viewProps: undefined,
+            ...(contributions && { contributions })
+          }
+        }
       })
       .finally(() => {
         if (source.loading !== loading) return

@@ -62,6 +62,20 @@ export interface SurfaceArtwork {
 
 export type SurfaceContribution = LabeledSlot & SurfaceArtwork & { readonly labelKey: string }
 
+export type SurfacePlacement = 'agent.session.badge' | 'agent.overview' | 'agent.header' | 'settings.section'
+export type SurfaceContributionKind = 'badge' | 'row' | 'section' | 'action' | 'canvas'
+
+export interface SurfacePlacementContribution extends SurfaceContribution {
+  readonly placement: SurfacePlacement
+  readonly kind: SurfaceContributionKind
+  /** Optional named Worker view ID declared in the verified package manifest. */
+  readonly viewId?: string
+  /** Optional fixed route (e.g. shortcut header button). Disallows Worker attachment. */
+  readonly route?: string
+  /** Optional host Overview section replaced by this contribution. */
+  readonly replaces?: 'changes'
+}
+
 /** Native controls call the publishing server's VersionControlContract. A package opts into each placement separately. */
 export interface SurfaceVersionControlSlots {
   readonly version: 1
@@ -85,11 +99,13 @@ export interface SurfaceDeclaration {
   readonly setup?: { readonly titleKey: string; readonly recheckKey: string }
   readonly settings?: SettingsLabels & { readonly schema: readonly SettingsFieldSchema[] }
   readonly badge?: SurfaceContribution
-  readonly summary?: SurfaceContribution
+  readonly summary?: SurfaceContribution & { readonly viewId?: string }
   readonly workspace?: WorkspaceSourceSlot &
     SurfaceArtwork & { readonly search: string; readonly empty: string; readonly more: string }
   /** A fixed route renders a shortcut. Omit it to publish a GenUI header with the reading. */
-  readonly header?: SurfaceContribution & { readonly route?: string }
+  readonly header?: SurfaceContribution & { readonly route?: string; readonly viewId?: string }
+  /** Placement-keyed contributions allowing multiple independent blocks per placement and non-Overview placements. */
+  readonly contributions?: readonly SurfacePlacementContribution[]
 }
 
 export interface SurfaceIcon {
@@ -194,6 +210,14 @@ export interface SurfaceRowData<TContent = unknown> {
   readonly menu?: SurfaceRowMenu
 }
 
+export interface SurfaceContributionSnapshotData<TContent = unknown> {
+  readonly content?: TContent
+  readonly count?: number
+  readonly row?: SurfaceRowData<TContent>
+  readonly badge?: SurfaceBadgeData<TContent>
+  readonly viewProps?: Readonly<Record<string, SurfaceDisplayValue>>
+}
+
 export interface SurfaceSnapshotData<TContent = unknown> {
   /** Optional JSON display data for the corresponding packaged view, alongside its required fallback. */
   readonly viewProps?: Partial<Record<'summary' | 'header', Readonly<Record<string, SurfaceDisplayValue>>>>
@@ -205,6 +229,8 @@ export interface SurfaceSnapshotData<TContent = unknown> {
   readonly summaryInline?: SurfaceSummaryInlineData<TContent>
   /** A host-rendered single-line Overview row with semantic fields, optional GenUI hint, and optional menu. */
   readonly summaryRow?: SurfaceRowData<TContent>
+  /** Contribution-keyed snapshots for multi-contribution and cross-placement surface registrations. */
+  readonly contributions?: Readonly<Record<string, SurfaceContributionSnapshotData<TContent>>>
 }
 
 export interface SurfaceStatusData<TContent = unknown> {
@@ -214,6 +240,7 @@ export interface SurfaceStatusData<TContent = unknown> {
 }
 
 export type SurfaceSlot = 'badge' | 'summary' | 'header'
+export type SurfaceChannel = string
 
 export type PageWindowAction =
   | { kind: 'link'; url: string }

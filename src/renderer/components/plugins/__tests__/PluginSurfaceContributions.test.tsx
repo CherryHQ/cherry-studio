@@ -1,0 +1,400 @@
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
+import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
+import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { SurfaceViews } from '@renderer/services/SurfaceViews'
+import { agentSessionDetailsSlot } from '@renderer/utils/agentPluginSlots'
+import type { OutputFor } from '@shared/ipc/types'
+
+import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
+
+const { request, on, notify } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn(), notify: vi.fn() }))
+vi.mock('@renderer/hooks/plugins/pluginScope', () => ({ useWindow: () => ({ notify }) }))
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request, on } }))
+
+const scope = { sessionId: 'session', workspaceId: 'work', workspacePath: '/repo', isStreaming: false }
+const digest = 'a'.repeat(128)
+const workers: MockWorker[] = []
+const revoked = vi.fn()
+
+class MockWorker {
+  onmessage?: (event: { data: string }) => void
+  onerror?: () => void
+  onmessageerror?: () => void
+  terminate = vi.fn()
+  postMessage = vi.fn<(message: ViewRequest) => void>()
+  constructor(readonly url: string) {
+    workers.push(this)
+  }
+  get latest() {
+    return this.postMessage.mock.calls.at(-1)![0]
+  }
+  emit(data: unknown) {
+    act(() => this.onmessage?.({ data: JSON.stringify(data) }))
+  }
+  crash() {
+    act(() => this.onerror?.())
+  }
+}
+
+beforeEach(() => {
+  on.mockReturnValue(() => {})
+  vi.stubGlobal('Worker', MockWorker)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = () => 'blob:worker-' + workers.length
+      static revokeObjectURL = revoked
+    }
+  )
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  workers.length = 0
+  request.mockReset()
+  on.mockReset()
+  notify.mockReset()
+  revoked.mockReset()
+})
+
+const loadSurfaces = () => import('../surfaceModule')
+
+describe('contributionId routing, placement policies, settings.section & Worker ceiling (AC6-AC8, AC10)', () => {
+  it('never spawns a Worker for agent.session.badge even when viewProps and code exist (AC6)', async () => {
+    const views = new SurfaceViews('cherry.policy', 1, {
+      protocol: 2,
+      digest,
+      views: [{ id: 'badge-view', source: 'worker-code' }]
+    })
+    request.mockResolvedValue({
+      revision: 1,
+      bindings: [],
+      contributions: {
+        'badge-item': {
+          badge: { label: '2 alerts', tone: 'error' },
+          content: { elements: [{ id: 'txt', type: 'Text', props: { text: 'Static badge' } }] },
+          viewProps: { count: 2 }
+        }
+      }
+    } satisfies OutputFor<'plugin.surface.read'>)
+
+    const view = render(
+      <>
+        <SurfaceBadge views={views} scope={scope} slot="badge-item" />
+        <SurfaceContent
+          views={views}
+          scope={scope}
+          slot="badge-item"
+          placement="agent.session.badge"
+          viewId="badge-view"
+          open={async () => {}}
+        />
+      </>
+    )
+    expect(await view.findByText('2 alerts')).toBeTruthy()
+    expect(await view.findByText('Static badge')).toBeTruthy()
+    expect(workers).toHaveLength(0)
+    act(() => views.dispose())
+  })
+
+  it('isolates two independent agent.overview contributions from one plugin across updates and Worker crashes (AC7)', async () => {
+    const host = new UiPluginRegistry()
+    const publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.multi',
+      generation: 1,
+      declaration: {
+        panel: { id: 'panel', titleKey: 'Details' },
+        contributions: [
+          { id: 'prs', placement: 'agent.overview', kind: 'section', labelKey: 'PRs', viewId: 'pr-view' },
+          { id: 'checks', placement: 'agent.overview', kind: 'section', labelKey: 'Checks', viewId: 'check-view' }
+        ]
+      },
+      workers: {
+        protocol: 2,
+        digest,
+        views: [
+          { id: 'pr-view', source: 'pr-worker' },
+          { id: 'check-view', source: 'check-worker' }
+        ]
+      }
+    }
+    const readResult: OutputFor<'plugin.surface.read'> = {
+      revision: 1,
+      bindings: [
+        { kind: 'page', slot: 'prs', ref: 'open-pr' },
+        { kind: 'page', slot: 'checks', ref: 'open-check' }
+      ],
+      contributions: {
+        prs: {
+          content: {
+            elements: [{ id: 'pr-btn', type: 'Button', props: { label: 'Static PR', actionRef: 'open-pr' } }]
+          },
+          viewProps: { count: 1 }
+        },
+        checks: {
+          content: {
+            elements: [{ id: 'check-btn', type: 'Button', props: { label: 'Static Check', actionRef: 'open-check' } }]
+          },
+          viewProps: { failed: 2 }
+        }
+      }
+    }
+    request.mockImplementation(async (method: string) => {
+      if (method === 'plugin.ui_manifest') return publication
+      if (method === 'plugin.surface.read') return readResult
+      return undefined
+    })
+
+    await host.sync(
+      { id: 'cherry.multi', generation: 1, revision: 1, runtimeState: 'active', installState: 'installed-enabled' },
+      false,
+      loadSurfaces
+    )
+    const overviewExts = host.getExtensions(agentSessionDetailsSlot)
+    expect(overviewExts).toHaveLength(2)
+    const First = overviewExts[0].contribution.component
+    const Second = overviewExts[1].contribution.component
+
+    const app = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel: vi.fn() }}>
+        <First scope={scope} />
+        <Second scope={scope} />
+      </AgentSessionPluginProvider>
+    )
+    await app.findByRole('button', { name: 'Static PR' })
+    await app.findByRole('button', { name: 'Static Check' })
+    expect(workers).toHaveLength(2)
+    const [prWorker, checkWorker] = workers
+
+    // Emit live interactive frames for both contributions.
+    prWorker.emit({
+      mountId: prWorker.latest.mountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'pr-filter', eventId: 1 }],
+      elements: [
+        { id: 'pr-filter', type: 'Button', props: { label: 'PR Live Filter' } },
+        { id: 'pr-btn', type: 'Button', props: { label: 'Static PR', actionRef: 'open-pr' } }
+      ]
+    })
+    checkWorker.emit({
+      mountId: checkWorker.latest.mountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'check-filter', eventId: 1 }],
+      elements: [
+        { id: 'check-filter', type: 'Button', props: { label: 'Check Live Filter' } },
+        { id: 'check-btn', type: 'Button', props: { label: 'Static Check', actionRef: 'open-check' } }
+      ]
+    })
+    expect(app.getByText('PR Live Filter')).toBeTruthy()
+    expect(app.getByText('Check Live Filter')).toBeTruthy()
+
+    // Crashing PR's Worker restores PR's static fallback while Checks' live Worker stays active.
+    prWorker.crash()
+    expect(app.queryByText('PR Live Filter')).toBeNull()
+    expect(app.getByRole('button', { name: 'Static PR' })).toBeTruthy()
+    expect(app.getByText('Check Live Filter')).toBeTruthy()
+    expect(prWorker.terminate).toHaveBeenCalledOnce()
+    expect(checkWorker.terminate).not.toHaveBeenCalled()
+
+    // Sibling Worker still receives local click events cleanly.
+    fireEvent.click(app.getByRole('button', { name: 'Check Live Filter' }))
+    expect(checkWorker.latest).toMatchObject({ kind: 'click', eventId: 1 })
+
+    app.unmount()
+    host.releaseInstallations()
+    expect(checkWorker.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('mounts a named Worker in settings.section, preserves state across refreshes, and falls back on timeout (AC8)', async () => {
+    const host = new UiPluginRegistry()
+    const publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.settings',
+      generation: 2,
+      declaration: {
+        settings: { titleKey: 'Settings', schema: [] },
+        contributions: [
+          {
+            id: 'diag-section',
+            placement: 'settings.section',
+            kind: 'canvas',
+            labelKey: 'Diagnostics',
+            viewId: 'diag-view'
+          }
+        ]
+      },
+      workers: {
+        protocol: 2,
+        digest,
+        views: [{ id: 'diag-view', source: 'diag-worker' }]
+      }
+    }
+    let rev = 1
+    request.mockImplementation(async (method: string) => {
+      if (method === 'plugin.ui_manifest') return publication
+      if (method === 'plugin.surface.read') {
+        return {
+          revision: rev,
+          bindings: [],
+          contributions: {
+            'diag-section': {
+              content: { elements: [{ id: 'static', type: 'Text', props: { text: `Static Diag v${rev}` } }] },
+              viewProps: { version: rev }
+            }
+          }
+        } satisfies OutputFor<'plugin.surface.read'>
+      }
+      return undefined
+    })
+
+    await host.sync(
+      { id: 'cherry.settings', generation: 2, revision: 1, runtimeState: 'active', installState: 'installed-enabled' },
+      false,
+      loadSurfaces
+    )
+    const SettingsCard = host.getSettingsPage('cherry.settings')!.contribution.component!
+    const app = render(<SettingsCard pluginId="cherry.settings" enabled />)
+    expect(await app.findByText('Static Diag v1')).toBeTruthy()
+    expect(workers).toHaveLength(1)
+    const [diagWorker] = workers
+    const mountId = diagWorker.latest.mountId
+
+    // Worker renders live view in settings.section.
+    diagWorker.emit({
+      mountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'toggle', eventId: 1 }],
+      elements: [{ id: 'toggle', type: 'Button', props: { label: 'Live Diag Filtered' } }]
+    })
+    expect(app.getByText('Live Diag Filtered')).toBeTruthy()
+
+    // Triggering a prop refresh reuses the same Worker mountId (preserving Worker React state).
+    vi.useFakeTimers()
+    rev = 2
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(workers).toHaveLength(1)
+    expect(diagWorker.latest).toMatchObject({ kind: 'render', mountId, revision: 2, props: { version: 2 } })
+
+    // If Worker times out (3000ms), host terminates it and falls back cleanly to static GenUI.
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(diagWorker.terminate).toHaveBeenCalledOnce()
+    expect(app.queryByText('Live Diag Filtered')).toBeNull()
+    expect(app.getByText('Static Diag v2')).toBeTruthy()
+
+    app.unmount()
+    host.releaseInstallations()
+  })
+
+  it('enforces the 8-Worker per-renderer ceiling, unmount termination, and generation teardown across placements (AC10)', async () => {
+    const ids = Array.from({ length: 9 }, (_, i) => `view-${i}`)
+    const views = new SurfaceViews('cherry.cap', 3, {
+      protocol: 2,
+      digest,
+      views: ids.slice(0, 8).map((id) => ({ id, source: `code-${id}` }))
+    })
+    const secondGen = new SurfaceViews('cherry.cap2', 4, {
+      protocol: 2,
+      digest,
+      views: [{ id: 'view-8', source: 'code-view-8' }]
+    })
+    const contributions = Object.fromEntries(
+      ids.map((id) => [
+        id,
+        {
+          content: { elements: [{ id: `txt-${id}`, type: 'Text' as const, props: { text: `Static ${id}` } }] },
+          viewProps: { id }
+        }
+      ])
+    )
+    request.mockResolvedValue({
+      revision: 1,
+      bindings: [],
+      contributions
+    } satisfies OutputFor<'plugin.surface.read'>)
+
+    const mounts = ids
+      .slice(0, 8)
+      .map((id, i) =>
+        render(
+          <SurfaceContent
+            views={views}
+            scope={scope}
+            slot={id}
+            placement={i % 2 === 0 ? 'agent.overview' : 'settings.section'}
+            viewId={id}
+            open={async () => {}}
+          />
+        )
+      )
+    await waitFor(() => expect(workers).toHaveLength(8))
+
+    // 9th contribution hits the 8-Worker per-renderer ceiling and stays on static fallback.
+    const ninth = render(
+      <SurfaceContent
+        views={secondGen}
+        scope={scope}
+        slot="view-8"
+        placement="agent.header"
+        viewId="view-8"
+        open={async () => {}}
+      />
+    )
+    expect(await ninth.findByText('Static view-8')).toBeTruthy()
+    expect(workers).toHaveLength(8)
+
+    // Unmounting 1 of the 8 terminates that Worker, freeing capacity for a new mount.
+    mounts[0].unmount()
+    expect(workers[0].terminate).toHaveBeenCalledOnce()
+    expect(revoked).toHaveBeenCalledTimes(1)
+
+    ninth.unmount()
+    const ninthRetry = render(
+      <SurfaceContent
+        views={secondGen}
+        scope={scope}
+        slot="view-8"
+        placement="agent.header"
+        viewId="view-8"
+        open={async () => {}}
+      />
+    )
+    await waitFor(() => expect(workers).toHaveLength(9))
+    const ninthWorker = workers[8]
+
+    // Generation teardown terminates every remaining Worker and ignores late callbacks.
+    act(() => {
+      views.dispose()
+      secondGen.dispose()
+    })
+    for (const worker of workers) {
+      expect(worker.terminate).toHaveBeenCalledOnce()
+    }
+    expect(revoked).toHaveBeenCalledTimes(9)
+    // Late message on disposed Worker is a safe no-op.
+    ninthWorker.emit({
+      mountId: ninthWorker.latest.mountId,
+      revision: 1,
+      frame: 1,
+      events: [],
+      elements: [{ id: 'stale', type: 'Text', props: { text: 'Stale frame' } }]
+    })
+    expect(ninthRetry.queryByText('Stale frame')).toBeNull()
+  })
+})

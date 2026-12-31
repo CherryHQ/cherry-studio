@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest'
 
-import type { SurfaceDeclaration, SurfaceProvider, SurfaceSlot, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
+import type {
+  SurfaceChannel,
+  SurfaceDeclaration,
+  SurfaceProvider,
+  SurfaceSnapshot
+} from '@cherrystudio/plugin-sdk/server'
 import { surfaceDeclaration, surfaceInvocation, surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
@@ -16,7 +21,7 @@ async function select(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: SurfaceSlot = 'summary'
+  slot: SurfaceChannel = 'summary'
 ) {
   const result = await publication.invoke(owner, { revision, ref, slot }, signal)
   if (result.kind !== 'page') throw new Error('Not a selection')
@@ -29,7 +34,7 @@ async function open(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: SurfaceSlot = 'summary'
+  slot: SurfaceChannel = 'summary'
 ) {
   const token = await select(publication, owner, revision, ref, signal, slot)
   return (await publication.openPage(owner.windowId, { kind: 'selection', token, scope }, signal)).request

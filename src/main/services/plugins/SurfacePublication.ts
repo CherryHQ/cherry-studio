@@ -7,16 +7,17 @@ import type {
   PageWindowAction,
   PluginEventToken,
   SurfaceAction,
+  SurfaceChannel,
   SurfaceEventTarget,
   SurfaceProvider,
   SurfaceReader,
   SurfaceScope,
-  SurfaceSlot,
   SurfacePageRequest
 } from '@cherrystudio/plugin-sdk/server'
 import { loggerService } from '@logger'
 import type { EventPayload, WindowId } from '@shared/ipc/types'
 import {
+  type PublishedDeclaration,
   type SurfaceInvocation,
   type SurfaceResult,
   commandResult,
@@ -24,11 +25,13 @@ import {
   type SurfaceWorkers,
   matchesWorkerSlots,
   resolveSlotWorker,
+  resolveWorkerView,
   surfaceStatus,
   surfaceDeclaration,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
 import { validateSubmission } from '@shared/utils/surfaceForm'
+import { isWorkerAllowedInPlacement } from '@shared/utils/surfacePlacements'
 
 import { type Binding, bindingKey, bindSurface } from './surfaceBindings'
 import { WorkspaceChoices } from './WorkspaceChoices'
@@ -129,7 +132,11 @@ export class SurfacePublication {
     owner: Owner,
     scope: SurfaceScope,
     signal: AbortSignal,
-    demand: readonly SurfaceSlot[] = ['badge', ...workerSlots]
+    demand: readonly SurfaceChannel[] = [
+      'badge',
+      ...workerSlots,
+      ...(this.declaration.contributions?.map((c) => c.id) ?? [])
+    ]
   ) {
     this.lifetime.signal.throwIfAborted()
     const { instance, windowId } = owner
@@ -190,16 +197,38 @@ export class SurfacePublication {
       })
       await this.identify(signal)
       signal.throwIfAborted()
-      const { bound, pageActions, viewProps, reading } = bindSurface(this.declaration, result, demand)
+      const { bound, pageActions, viewProps, contributionViewProps, reading } = bindSurface(
+        this.declaration,
+        result,
+        demand
+      )
       const workers = this.workers
       const props =
         viewProps &&
         workers &&
         mapWorkerSlots((slot) =>
           demand.includes(slot)
-            ? resolveSlotWorker(workers, slot, this.declaration[slot]?.id) && viewProps[slot]
+            ? resolveSlotWorker(workers, slot, this.declaration[slot]?.viewId ?? this.declaration[slot]?.id) &&
+              viewProps[slot]
             : undefined
         )
+      if (reading.contributions && workers) {
+        const declaredById = new Map<string, NonNullable<PublishedDeclaration['contributions']>[number]>()
+        for (const item of this.declaration.contributions ?? []) declaredById.set(item.id, item)
+        for (const [contributionId, entry] of Object.entries(reading.contributions)) {
+          const declared = declaredById.get(contributionId)
+          const rawProps = contributionViewProps[contributionId]
+          if (
+            declared &&
+            rawProps &&
+            !declared.route &&
+            isWorkerAllowedInPlacement(declared.placement) &&
+            resolveWorkerView(workers, declared.viewId ?? declared.id)
+          ) {
+            entry.viewProps = rawProps as typeof entry.viewProps
+          }
+        }
+      }
       const selection = this.selections.get(surfaceSelectionKey(view.scope, owner.windowId))
       const matched =
         selection?.windowId === owner.windowId

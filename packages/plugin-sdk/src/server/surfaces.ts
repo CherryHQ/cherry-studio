@@ -2,12 +2,17 @@ import type { GenUiInput } from '@cherrystudio/gen-ui-protocol'
 import type {
   PageWindowAction,
   SurfaceAction,
+  SurfaceChannel,
   SurfaceCommandMetadata,
   SurfaceCommandResult,
+  SurfaceContributionKind,
+  SurfaceContributionSnapshotData,
   SurfaceDeclaration,
   SurfaceHostAction,
   SurfaceIcon,
   SurfacePageTab,
+  SurfacePlacement,
+  SurfacePlacementContribution,
   SurfaceRowData,
   SurfaceRowMenu,
   SurfaceRowMenuItem,
@@ -27,11 +32,16 @@ import type { PluginEventToken } from '../shared'
 export type {
   PageWindowAction,
   SurfaceAction,
+  SurfaceChannel,
   SurfaceCommandResult,
+  SurfaceContributionKind,
+  SurfaceContributionSnapshotData,
   SurfaceDeclaration,
   SurfaceHostAction,
   SurfaceIcon,
   SurfacePageTab,
+  SurfacePlacement,
+  SurfacePlacementContribution,
   SurfaceRowData,
   SurfaceRowMenu,
   SurfaceRowMenuItem,
@@ -102,7 +112,7 @@ export interface SurfaceReader {
 }
 
 export interface SurfaceSlotReader extends SurfaceReader {
-  readonly demand: readonly SurfaceSlot[]
+  readonly demand: readonly SurfaceChannel[]
   /** Older hosts reject unknown badge fields. Only supply an action when supported. */
   readonly supportsBadgeAction?: boolean
   /** Older hosts reject unknown summaryRow fields. Only supply summaryRow when supported. */
