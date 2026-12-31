@@ -344,11 +344,17 @@ describe('the approval summary', () => {
       'cut-off-between.txt': { at: [old, 'Texts'], records: [start('apply', 3)], apply: true, undo: true },
       'cut-off-after.txt': { at: ['Texts'], records: [start('apply', 4)], apply: false, undo: true },
       'skipped.txt': { at: [old], records: [start('apply', 5), skip('apply', 5)], apply: true, undo: false },
-      'put-back.txt': { at: [old], records: [done('apply', 6), done('undo', 6)], apply: true, undo: false },
-      'undo-cut-off.txt': { at: ['Texts'], records: [done('apply', 7), start('undo', 7)], apply: false, undo: true },
-      'undo-skipped.txt': { at: ['Texts'], records: [done('apply', 8), skip('undo', 8)], apply: false, undo: true },
-      'back-by-hand.txt': { at: [old], records: [done('apply', 9)], apply: true, undo: false },
-      'behind-a-link.txt': { at: ['Link'], records: [start('apply', 10)], apply: false, undo: false }
+      'half-skipped.txt': {
+        at: [old, 'Texts'],
+        records: [start('apply', 6), skip('apply', 6)],
+        apply: true,
+        undo: true
+      },
+      'put-back.txt': { at: [old], records: [done('apply', 7), done('undo', 7)], apply: true, undo: false },
+      'undo-cut-off.txt': { at: ['Texts'], records: [done('apply', 8), start('undo', 8)], apply: false, undo: true },
+      'undo-skipped.txt': { at: ['Texts'], records: [done('apply', 9), skip('undo', 9)], apply: false, undo: true },
+      'back-by-hand.txt': { at: [old], records: [done('apply', 10)], apply: true, undo: false },
+      'behind-a-link.txt': { at: ['Link'], records: [start('apply', 11)], apply: false, undo: false }
     }
     for (const command of ['apply', 'undo'] as const) {
       for (const directory of ['Texts', 'outside']) {
@@ -387,6 +393,50 @@ describe('the approval summary', () => {
       )
       expect(handled, command).toEqual(expected)
       expect(fs.readdirSync(path.join(downloads, 'outside'))).toEqual(['behind-a-link.txt'])
+    }
+  })
+
+  // Catches a card without its list, or with files of other subfolders missing, because one subfolder is closed.
+  it.skipIf(!process.getuid?.())('lists every file that the script tries when a subfolder does not open', async () => {
+    const closed = path.join(downloads, 'Closed')
+    fs.mkdirSync(closed)
+    const names = ['done.txt', 'cut-off.txt', 'skipped.txt', 'undo-skipped.txt']
+    const files = names.map((name) => {
+      const file = path.join(name === 'skipped.txt' ? downloads : closed, name)
+      fs.writeFileSync(file, name)
+      const { size, mtimeNs, ino } = fs.lstatSync(file, { bigint: true })
+      return { from: name, to: 'Closed', name, id: `${size}:${mtimeNs}:${ino}` }
+    })
+    const id = storePlan({ task: 'tidy', lang: 'en', folder: downloads, files }, [
+      { command: 'apply', file: 0, step: 'done' },
+      { command: 'apply', file: 1, step: 'start' },
+      { command: 'apply', file: 2, step: 'skip', code: 'no_permission' },
+      { command: 'undo', file: 3, step: 'skip', code: 'no_permission' }
+    ])
+    // The undo of this one ended halfway, so it has both names.
+    fs.linkSync(path.join(closed, 'undo-skipped.txt'), path.join(downloads, 'undo-skipped.txt'))
+    fs.chmodSync(closed, 0)
+    try {
+      for (const [command, expected] of [
+        ['undo', ['done.txt', 'cut-off.txt', 'undo-skipped.txt']],
+        ['apply', ['cut-off.txt', 'skipped.txt']]
+      ] as const) {
+        const summary = await summaryOf(`${command} --plan ${id}`)
+        const listed = summary?.files?.map(({ from, to }) => path.posix.basename(command === 'apply' ? from : to))
+        expect(listed, command).toEqual(expected)
+        const file = path.join(context.agentDataPath, 'file-tasks', 'records', `${id}.jsonl`)
+        const before = fs.readFileSync(file, 'utf8')
+        spawnSync(process.execPath, [installed, command, '--plan', id], {
+          cwd,
+          env: { PATH: process.env.PATH, HOME: root, CHERRY_STUDIO_AGENT_DATA_DIR: context.agentDataPath }
+        })
+        const added = fs.readFileSync(file, 'utf8').slice(before.length)
+        const tried = [...added.matchAll(/"file":(\d+),"step":"start"/g)].map(([, index]) => names[Number(index)])
+        expect(tried.sort(), command).toEqual([...expected].sort())
+        fs.writeFileSync(file, before)
+      }
+    } finally {
+      fs.chmodSync(closed, 0o700)
     }
   })
 
