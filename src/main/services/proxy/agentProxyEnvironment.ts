@@ -10,7 +10,7 @@ interface AgentProxyEnvironmentOptions {
   additionalBypassRule?: string
 }
 
-const AGENT_PROXY_ENDPOINT_KEYS = [
+export const AGENT_PROXY_ENDPOINT_KEYS = [
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'http_proxy',
@@ -22,7 +22,7 @@ const AGENT_PROXY_ENDPOINT_KEYS = [
   'grpc_proxy'
 ] as const
 
-const AGENT_PROXY_BYPASS_KEYS = ['NO_PROXY', 'no_proxy'] as const
+export const AGENT_PROXY_BYPASS_KEYS = ['NO_PROXY', 'no_proxy'] as const
 const AGENT_PROXY_ENVIRONMENT_KEYS = [...AGENT_PROXY_ENDPOINT_KEYS, ...AGENT_PROXY_BYPASS_KEYS] as const
 const AGENT_PROXY_ENVIRONMENT_KEY_SET = new Set<string>(AGENT_PROXY_ENVIRONMENT_KEYS)
 const AGENT_PROXY_ENDPOINT_NORMALIZED_KEYS = [...new Set(AGENT_PROXY_ENDPOINT_KEYS.map((key) => key.toLowerCase()))]
@@ -143,6 +143,21 @@ export const isAgentProxyEnvironmentKey = (key: string, options: AgentProxyEnvir
       ? AGENT_PROXY_ENVIRONMENT_NORMALIZED_KEY_SET.has(key.toLowerCase())
       : AGENT_PROXY_ENVIRONMENT_KEY_SET.has(key)
   return isProxyKey || CHERRY_PROXY_MARKER_KEY_SET.has(key.toUpperCase())
+}
+
+export const getActiveAgentProxyValues = (
+  environment: Environment,
+  keys: readonly string[],
+  options: AgentProxyEnvironmentOptions = {}
+): string[] => {
+  const platform = options.platform ?? process.platform
+  if (platform === 'win32') {
+    const normalized = new Set(keys.map((key) => key.toLowerCase()))
+    return [...selectWindowsEnvironmentEntries(environment, normalized).values()]
+      .map(([, value]) => value)
+      .filter(isNonEmpty)
+  }
+  return keys.map((key) => environment[key]).filter(isNonEmpty)
 }
 
 export const mergeAgentLoopbackProxyBypass = (

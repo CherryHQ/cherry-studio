@@ -401,6 +401,7 @@
   "pr.state.closed": "Closed",
   "pr.state.draft": "DRAFT",
   "pr.state.merged": "Merged",
+  "pr.state.queued": "Queued",
   "pr.tabs.artifacts": "Artifacts",
   "pr.tabs.checks": "Checks",
   "pr.tabs.overview": "Overview",

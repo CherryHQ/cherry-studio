@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto'
-import fs from 'node:fs/promises'
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
@@ -12,7 +10,6 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
@@ -147,37 +144,8 @@ export function resolveLocalSessionBinding(sessionId: string, agentId: string, h
   return resolveLocalLaunch(sessionId, agentId, head)?.config
 }
 
-const LOCAL_PROFILE_PERSONA_FILES = ['SOUL.md', 'USER.md'] as const
-
-async function readPersonaRevisionsAsync(agentId: string): Promise<Record<string, string>> {
-  const revisions: Record<string, string> = {}
-  let dataRoot: string
-  try {
-    dataRoot = application.getPath('feature.agents.data')
-  } catch {
-    return revisions
-  }
-  const agentDir = agentDataDirectoryPath(dataRoot, agentId)
-  const entries = await Promise.all(
-    LOCAL_PROFILE_PERSONA_FILES.map(async (relativePath) => {
-      try {
-        const stat = await fs.stat(path.join(agentDir, relativePath))
-        if (stat.isFile()) return [relativePath, `${stat.size}:${stat.mtimeMs}`] as const
-      } catch {
-        // Missing or unreadable persona file contributes no revision.
-      }
-      return undefined
-    })
-  )
-  // Insert in fixed declaration order so JSON.stringify hashing never depends on fs.stat completion order.
-  for (const entry of entries) {
-    if (entry) revisions[entry[0]] = entry[1]
-  }
-  return revisions
-}
-
 export interface LocalAgentProfileSignatures {
-  /** Changes here require restarting the CLI process (`env_vars`, `instructions`, persona files, `language`). */
+  /** Changes here require restarting the CLI process (`env_vars`, `instructions`, `memoryOverride`, `language`). */
   readonly launchProfileSignature: string
   /** Persistent KB/MCP changes eligible for live `notifications/tools/list_changed` refresh when SSE is active (D2). */
   readonly gatewayCapabilitySignature: string
@@ -215,7 +183,8 @@ function computeGatewayCapabilityFromAgent(
 
 /**
  * Compute split launch, gateway-capability, and skill signatures asynchronously (D2).
- * Excludes `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections so they never restart the CLI.
+ * Excludes `SOUL.md`, `USER.md`, `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections
+ * so they hot-update without restarting the CLI.
  */
 export async function computeLocalAgentSignaturesAsync(
   agent: AgentEntity | null | undefined,
@@ -232,15 +201,13 @@ export async function computeLocalAgentSignaturesAsync(
   const language = application.getExisting('PreferenceService')
     ? getEffectiveAgentLanguage(agent)
     : (agent.configuration?.language ?? null)
-  const personaRevisions = await readPersonaRevisionsAsync(agent.id)
   const launchProfileSignature = createHash('sha256')
     .update(
       JSON.stringify({
         instructions: agent.instructions ?? '',
         memoryOverride,
         envVars,
-        language,
-        personaRevisions
+        language
       })
     )
     .digest('base64url')
