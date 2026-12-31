@@ -141,7 +141,7 @@ function ModelPricingTierFields({
       {tierIndex > 0 ? <div className={drawerClasses.divider} /> : null}
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-medium text-foreground text-sm leading-5">
+          <div className="text-sm leading-5 font-medium text-foreground">
             {t('models.price.tier', { index: displayIndex })}
           </div>
           {tier.minInputTokens.trim() ? (
@@ -469,7 +469,7 @@ export function ModelPricingFields({ pricing, retrySave, onCommit }: ModelPricin
           <Button
             type="button"
             variant="outline"
-            className="h-auto w-full gap-1.5 rounded-md border-border-subtle border-dashed py-2 text-muted-foreground text-xs shadow-none hover:border-border-strong hover:bg-accent/40 hover:text-foreground"
+            className="h-auto w-full gap-1.5 rounded-md border-dashed border-border-subtle py-2 text-xs text-muted-foreground shadow-none hover:border-border-strong hover:bg-accent/40 hover:text-foreground"
             onClick={handleAddTier}>
             <Plus aria-hidden className="size-3.5" />
             {t('models.price.add_tier')}

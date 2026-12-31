@@ -5,6 +5,7 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { readOfficialJson } from '@cherrystudio/agent-plugin-format/manifest'
 import type { PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { type InstalledPlugin, pluginInstallationService } from '@data/services/PluginInstallationService'
@@ -15,7 +16,6 @@ import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { applyPluginMcpProjectionTx } from '../../projection/mcpProjector'
 import { officialRoot, packagePath, readPayload } from './installed'
-import { readOfficialJson } from './manifest'
 import type { OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
 
 const logger = loggerService.withContext('OfficialActivation')

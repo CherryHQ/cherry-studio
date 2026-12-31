@@ -7,7 +7,7 @@ sources:
   - scripts/official-plugins/publish.test.sh
   - scripts/official-plugins/release.ts
   - scripts/official-plugins/reproduce.ts
-  - src/main/features/plugins/package/official/distribution.json
+  - packages/agent-plugin-format/src/distribution.json
   - src/main/features/plugins/package/official/runtime.ts
   - src/main/features/plugins/package/official/trust.ts
   - src/main/features/plugins/package/official/OfficialActivation.ts
@@ -22,7 +22,7 @@ sources:
 
 [English](publishing.md) | 中文
 
-两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../src/main/features/plugins/package/official/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
+两个工作流都从 `CherryHQ/cherry-studio` 受保护的 `main` 分支上已评审的提交运行。[分发配置](../../../../packages/agent-plugin-format/src/distribution.json)指定公开仓库和 Schema 标签。两个环境都只允许从 `main` 部署，并要求发布审批。
 
 ## 配置发布权限
 
@@ -39,7 +39,7 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 
 ## 准备插件介绍
 
-官方插件与社区插件采用同一种源码布局。无论插件在独立仓库还是在工作区内，都把文档放在 `plugin.json` 旁边。可参考 [GitHub 插件](../../../../plugins/github/README.md)及其[版本历史](../../../../plugins/github/CHANGELOG.md)。
+官方插件与[社区插件](authoring.md)采用同一种源码布局。无论插件在独立仓库还是在工作区内，都把文档放在 `plugin.json` 旁边。可参考 [GitHub 插件](../../../../plugins/github/README.md)及其[版本历史](../../../../plugins/github/CHANGELOG.md)。
 
 ```text
 my-plugin/

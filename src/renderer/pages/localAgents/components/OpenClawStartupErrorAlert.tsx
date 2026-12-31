@@ -17,7 +17,7 @@ export const OpenClawStartupErrorAlert: FC<OpenClawStartupErrorAlertProps> = ({ 
       type="error"
       showIcon
       message={t('code.launch.error')}
-      description={<pre className="selectable whitespace-pre-wrap break-words font-sans">{startupError.message}</pre>}
+      description={<pre className="selectable font-sans break-words whitespace-pre-wrap">{startupError.message}</pre>}
       action={
         <div className="flex items-center gap-1">
           <Button type="button" variant="outline" size="sm" onClick={onCopy}>

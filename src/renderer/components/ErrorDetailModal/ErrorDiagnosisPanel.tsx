@@ -171,7 +171,7 @@ export function ErrorDiagnosisPanel({ doctorController, subject, incident }: Err
         </div>
       ) : isDoctorPending ? (
         <div
-          className="flex min-w-0 items-center gap-1.5 px-4 py-3 text-[13px] text-foreground-tertiary leading-5"
+          className="flex min-w-0 items-center gap-1.5 px-4 py-3 text-[13px] leading-5 text-foreground-tertiary"
           role="status"
           aria-live="polite">
           <span className="min-w-0 truncate whitespace-nowrap">{progress}</span>

@@ -224,12 +224,12 @@ function PreviewMessageRow({
           isActive && 'border-border-selected bg-accent/55'
         )}>
         {reportLabel ? (
-          <div data-testid="global-search-preview-report" className="truncate text-muted-foreground text-xs">
+          <div data-testid="global-search-preview-report" className="truncate text-xs text-muted-foreground">
             {reportLabel}
           </div>
         ) : (
           <>
-            <div className="mb-1 font-medium text-muted-foreground text-xs">{roleLabel}</div>
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{roleLabel}</div>
             <div ref={bodyRef} data-global-search-preview-message-body="true">
               <MessageContent message={message} />
             </div>
@@ -399,13 +399,13 @@ export function GlobalSearchMessagePreviewPanel({
   const conversation = minimal || target.sourceType === 'topic'
   return (
     <aside className={cn('relative flex min-h-0 flex-col bg-background', className)}>
-      <div className="flex h-14 shrink-0 items-center gap-3 border-border-subtle border-b px-5">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border-subtle px-5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground">
           {conversation ? <MessageSquare className="size-4" /> : <MousePointerClick className="size-4" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-foreground text-sm">{target.title || t('common.unnamed')}</div>
-          <div className="text-muted-foreground text-xs">
+          <div className="truncate text-sm font-medium text-foreground">{target.title || t('common.unnamed')}</div>
+          <div className="text-xs text-muted-foreground">
             {t(
               conversation ? 'globalSearch.messageSearch.sources.topic' : 'globalSearch.messageSearch.sources.session'
             )}
@@ -422,19 +422,19 @@ export function GlobalSearchMessagePreviewPanel({
 
       {isLoading && messages.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('common.loading')}
           </div>
         </div>
       ) : error && messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('globalSearch.error')}
           </div>
         </div>
       ) : messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('common.no_results')}
           </div>
         </div>
@@ -460,12 +460,12 @@ export function GlobalSearchMessagePreviewPanel({
                 {error && (
                   <div
                     role="alert"
-                    className="mb-4 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs leading-4">
+                    className="mb-4 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs leading-4 text-error-subtle-foreground">
                     {t('globalSearch.error')}
                   </div>
                 )}
                 {isLoadingMore && (
-                  <div className="py-2 text-center text-muted-foreground text-xs">{t('common.loading')}</div>
+                  <div className="py-2 text-center text-xs text-muted-foreground">{t('common.loading')}</div>
                 )}
               </>
             }>
@@ -493,7 +493,7 @@ export function GlobalSearchMessagePreviewPanel({
         <Button
           type="button"
           variant="ghost"
-          className="pointer-events-auto h-8 gap-1.5 rounded-full border border-border-subtle bg-background/95 px-3 font-medium text-xs shadow-sm hover:bg-muted/70"
+          className="pointer-events-auto h-8 gap-1.5 rounded-full border border-border-subtle bg-background/95 px-3 text-xs font-medium shadow-sm hover:bg-muted/70"
           onClick={() => openPreviewMessage(activeMessageId)}>
           <ExternalLink className="size-3.5" />
           {t('common.open')}
