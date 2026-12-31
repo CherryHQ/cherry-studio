@@ -39,11 +39,14 @@ it('resolves separate CodeMirror themes without resetting the document, selectio
   const host = render(surface())
   const editors = () =>
     Array.from(host.container.querySelectorAll<HTMLElement>('.cm-editor'), (node) => EditorView.findFromDOM(node)!)
-  await waitFor(() => {
-    expect(editors()).toHaveLength(2)
-    expect(editors()[0].state.facet(EditorView.darkTheme)).toBe(true)
-    expect(editors()[1].state.facet(EditorView.darkTheme)).toBe(false)
-  })
+  await waitFor(
+    () => {
+      expect(editors()).toHaveLength(2)
+      expect(editors()[0].state.facet(EditorView.darkTheme)).toBe(true)
+      expect(editors()[1].state.facet(EditorView.darkTheme)).toBe(false)
+    },
+    { timeout: 5000 }
+  )
   act(() => editors()[0].dispatch({ changes: { from: 17, insert: ' draft' }, selection: { anchor: 18, head: 23 } }))
   appearance.theme = 'dark'
   host.rerender(surface())

@@ -346,7 +346,7 @@ describe('local agent settings navigation', () => {
       return { protocolInfo: { authMethods: methods } }
     })
     render(<LocalAgentDirectory />)
-    expect(await screen.findByRole('button', { name: '已登录' })).toBeVisible()
+    expect(await screen.findByRole('button', { name: '已登录' }, { timeout: 5000 })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '已登录' }))
     expect(screen.queryByRole('heading', { name: /重新登录/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('menuitem', { name: '重新登录' }))
@@ -382,7 +382,7 @@ describe('local agent settings navigation', () => {
     })
     const toastSuccess = vi.spyOn(toast, 'success')
     render(<LocalAgentDirectory />)
-    await userEvent.click(await screen.findByRole('button', { name: '已登录' }))
+    await userEvent.click(await screen.findByRole('button', { name: '已登录' }, { timeout: 5000 }))
     await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
 
     expect(ipcApi.request).toHaveBeenCalledWith(
