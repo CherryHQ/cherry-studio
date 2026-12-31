@@ -1,7 +1,9 @@
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
 import { approveLocalLeasedMcpTool, isLocalExternalMcpToolVisible } from '@main/ai/toolApproval/mcpApproval'
+import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
@@ -57,12 +59,19 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     expect(scope.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.WORKSPACE)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)).toEqual(
+      builtinMcpContext(custom, [], emptyNotification).toolsByServer.get(CHERRY_MCP_SERVER.WORKSPACE)
+    )
+    expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(AGENT_CREATE_TOOL_NAME)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(ASSISTANT_CREATE_TOOL_NAME)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has('create_agent')).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.SCHEDULES)).toBe(true)
     expect(scope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(true)
 
     const headlessScope = resolveLocalBuiltinDomainScope(custom, ['kb-1'], true, emptyNotification)
     expect(headlessScope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(false)
     expect(headlessScope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(true)
+    expect(headlessScope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(AGENT_CREATE_TOOL_NAME)).toBe(false)
   })
 
   it('allows skills target in Plan and headless turns while honoring live disabledTools', async () => {

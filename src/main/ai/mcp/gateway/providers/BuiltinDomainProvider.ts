@@ -30,28 +30,6 @@ import { callInProcessTool, connectInProcessMcpServer, listInProcessTools } from
 
 const logger = loggerService.withContext('BuiltinDomainProvider')
 
-/**
- * D1 restrained default for Custom Local Profiles:
- * - Only Cherry-specific non-overlapping workspace tools (memory, Cherry session/config helpers).
- * - Omit `files`, `extensions`, `web-search`, and `image-generation` by default.
- * - Base Local Singletons receive 0 default domains (only `knowledge` when KBs are bound/selected).
- */
-const CUSTOM_DEFAULT_WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
-  'memory',
-  'session_list',
-  'agent_list',
-  'session_search',
-  'session_read',
-  'session_rename',
-  'session_create',
-  'session_send',
-  'session_deliveries',
-  'delegation_cancel',
-  'agent_delegate',
-  'config',
-  'config_update'
-])
-
 function canonicalWirePrefix(serverId: string): string {
   return serverId.replaceAll('-', '_')
 }
@@ -85,7 +63,7 @@ function normalizeIds(ids: readonly string[]): string[] {
 /**
  * Compute which built-in domains and tools should mount for a local agent under D1:
  * - Base Local Singleton: ONLY `knowledge` when bound or selected in composer (0 default domains).
- * - Custom Local Profile: `workspace` (Cherry-only subset), `schedules`, `gen-ui` (non-headless),
+ * - Custom Local Profile: `workspace` (from `builtinMcpContext`), `schedules`, `gen-ui` (non-headless),
  *   plus `knowledge` when bound or selected.
  */
 export function resolveLocalBuiltinDomainScope(
@@ -117,9 +95,6 @@ export function resolveLocalBuiltinDomainScope(
 
     const filtered = new Set<string>()
     for (const tool of rawAllowed) {
-      if (isCustom && serverId === CHERRY_MCP_SERVER.WORKSPACE && !CUSTOM_DEFAULT_WORKSPACE_TOOLS.has(tool)) {
-        continue
-      }
       if (headless && !isLocalHeadlessBuiltinToolExposed(serverId, tool)) continue
       filtered.add(tool)
     }
