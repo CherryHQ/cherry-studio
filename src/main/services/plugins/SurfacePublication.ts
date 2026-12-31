@@ -80,7 +80,7 @@ export class SurfacePublication {
     private readonly onChange?: (owner: Owner) => void
   ) {
     this.declaration = surfaceDeclaration.parse(provider.declaration)
-    if (workers && !matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
+    if (!matchesWorkerSlots(this.declaration, workers)) throw new Error('Wrong Worker contribution')
     if (Boolean(this.declaration.setup) !== Boolean(provider.readStatus)) throw new Error('Missing setup provider')
     if (Boolean(this.declaration.workspace) !== Boolean(provider.workspace))
       throw new Error('Missing workspace provider')
@@ -178,14 +178,26 @@ export class SurfacePublication {
         this.accountLifetime.signal
       ])
       let queued = false
+      const badgeDemanded =
+        demand.includes('badge') ||
+        (this.declaration.contributions?.some(
+          (entry) => entry.placement === 'agent.session.badge' && demand.includes(entry.id)
+        ) ??
+          false)
+      const summaryRowDemanded =
+        demand.includes('summary') ||
+        (this.declaration.contributions?.some(
+          (entry) => entry.placement === 'agent.overview' && entry.kind === 'row' && demand.includes(entry.id)
+        ) ??
+          false)
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
         supportsBadgeAction:
-          demand.includes('badge') &&
+          badgeDemanded &&
           !!this.declaration.panel &&
           (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
-        supportsSummaryRow: demand.includes('summary'),
+        supportsSummaryRow: summaryRowDemanded,
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -389,9 +401,13 @@ export class SurfacePublication {
       const { route, target } = selection.action
       request = { route, target, scope, locale: scope.locale }
     } else if (source.kind === 'header') {
-      const header = this.declaration.header
-      if (!header?.route) throw new Error('Missing header')
-      request = { route: header.route, scope: source.scope, locale: source.scope.locale, target: {} }
+      const headerTarget = source.contributionId
+        ? this.declaration.contributions?.find(
+            (entry) => entry.id === source.contributionId && entry.placement === 'agent.header' && entry.route
+          )
+        : this.declaration.header
+      if (!headerTarget?.route) throw new Error('Missing header')
+      request = { route: headerTarget.route, scope: source.scope, locale: source.scope.locale, target: {} }
     } else {
       if (!this.declaration.launchpad.some((item) => item.route === source.route))
         throw new Error('Unknown launchpad route')

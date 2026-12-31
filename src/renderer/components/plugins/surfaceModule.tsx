@@ -56,7 +56,7 @@ function useSurfaceAction(
       active.current = undefined
     }
   }, [source, selected])
-  return async (gesture?: SurfaceGesture) => {
+  return async (gesture?: SurfaceGesture, headerContributionId?: string) => {
     if (
       gesture &&
       views
@@ -84,7 +84,8 @@ function useSurfaceAction(
       return
     }
     // A sidebar badge can retain a source after its overview has switched sessions.
-    if (panelId && (await views.navigate(source, gesture)) && active.current === source) openRightPanel(panelId)
+    if (panelId && (await views.navigate(source, gesture, headerContributionId)) && active.current === source)
+      openRightPanel(panelId)
   }
 }
 
@@ -312,6 +313,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       component: function Panel({ scope, active }) {
         const source = useSurfaceScope(scope, views.pluginId)
         const token = useSyncExternalStore(views.onNavigation, () => views.target(source))
+        const headerContributionId = useSyncExternalStore(views.onNavigation, () => views.headerContribution(source))
         const { t } = useTranslation()
         if (!active) return null
         if (token === undefined && summary)
@@ -326,12 +328,23 @@ export function createSurfaceModule(pluginId: string, generation: number, source
               />
             </ScrollArea>
           )
-        if (!token && !header?.route)
+        const activeHeader = headerContributionId
+          ? contributions.find(
+              (entry) => entry.id === headerContributionId && entry.placement === 'agent.header' && entry.route
+            )
+          : header?.route
+            ? header
+            : undefined
+        if (!token && !activeHeader)
           return <p className="p-3 text-sm text-muted-foreground">{t('sidebar.resource_unavailable')}</p>
         const route = token
           ? { kind: 'selection' as const, scope: source, token }
-          : { kind: 'header' as const, scope: source }
-        return <PluginPage {...identity} route={route} label={token ? panel.titleKey : header!.labelKey} />
+          : {
+              kind: 'header' as const,
+              scope: source,
+              ...(headerContributionId && { contributionId: headerContributionId })
+            }
+        return <PluginPage {...identity} route={route} label={token ? panel.titleKey : activeHeader!.labelKey} />
       }
     })
   const settingsContributions = contributions.filter((entry) => entry.placement === 'settings.section')
@@ -368,21 +381,41 @@ export function createSurfaceModule(pluginId: string, generation: number, source
         defaultVisible: entry.defaultVisible,
         ...(entry.replaces ? { replacesSection: entry.replaces } : undefined),
         ...artwork(entry),
-        component: function OverviewContribution({ scope, renderSection, fallback }) {
-          const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
-          return (
-            <SurfaceContent
-              scope={scope}
-              views={views}
-              slot={entry.id}
-              placement="agent.overview"
-              viewId={entry.viewId ?? entry.id}
-              renderSection={renderSection}
-              open={open}
-              fallback={fallback}
-            />
-          )
-        }
+        component: vcs?.diff
+          ? function VersionControlOverviewContribution({ scope, renderSection, fallback }) {
+              const { openDialog, dialog } = useCommitDialog(scope)
+              const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
+              return (
+                <>
+                  <SurfaceContent
+                    scope={scope}
+                    views={views}
+                    slot={entry.id}
+                    placement="agent.overview"
+                    viewId={entry.viewId ?? entry.id}
+                    renderSection={renderSection}
+                    open={open}
+                    fallback={fallback}
+                  />
+                  {dialog}
+                </>
+              )
+            }
+          : function OverviewContribution({ scope, renderSection, fallback }) {
+              const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
+              return (
+                <SurfaceContent
+                  scope={scope}
+                  views={views}
+                  slot={entry.id}
+                  placement="agent.overview"
+                  viewId={entry.viewId ?? entry.id}
+                  renderSection={renderSection}
+                  open={open}
+                  fallback={fallback}
+                />
+              )
+            }
       })
     } else if (entry.placement === 'agent.header') {
       const { icon: Icon } = artwork(entry)
@@ -408,7 +441,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
             )
           if (!scope.workspacePath) return null
           return (
-            <Button size="sm" variant="ghost" onClick={() => void open()}>
+            <Button size="sm" variant="ghost" onClick={() => void open(undefined, entry.id)}>
               <Icon />
               {t(entry.labelKey)}
             </Button>
@@ -426,7 +459,6 @@ export function createSurfaceModule(pluginId: string, generation: number, source
           enabled === false ? undefined : setup,
           settingsRevision
         ).content
-        const open = useSurfaceAction(views, settingsScope, panelId, vcs?.diff?.id)
         if (enabled === false) return null
         return (
           <div className="flex flex-col gap-3">
@@ -442,19 +474,21 @@ export function createSurfaceModule(pluginId: string, generation: number, source
                 slot={entry.id}
                 placement="settings.section"
                 viewId={entry.viewId ?? entry.id}
-                open={open}
+                open={async () => {}}
               />
             ))}
           </div>
         )
       }
     : undefined
+  const resolvedSettings =
+    settings ?? (settingsContributions.length ? { titleKey: settingsContributions[0].labelKey, schema: [] } : undefined)
   return {
     id: pluginId,
     execution: 'declarative' as const,
     svgIcon,
-    settings: settings && {
-      ...settings,
+    settings: resolvedSettings && {
+      ...resolvedSettings,
       svgIcon,
       ...(settingsComponent
         ? {

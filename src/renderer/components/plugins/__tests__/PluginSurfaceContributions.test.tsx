@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
 import { AgentSessionPluginProvider } from '@renderer/hooks/plugins/agentScope'
-import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { SurfaceViews } from '@renderer/services/SurfaceViews'
-import { agentSessionDetailsSlot } from '@renderer/utils/agentPluginSlots'
+import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@renderer/utils/agentPluginSlots'
 import type { OutputFor } from '@shared/ipc/types'
 
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
+
+vi.unmock('@cherrystudio/ui')
 
 const { request, on, notify } = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn(), notify: vi.fn() }))
 vi.mock('@renderer/hooks/plugins/pluginScope', () => ({ useWindow: () => ({ notify }) }))
@@ -396,5 +398,80 @@ describe('contributionId routing, placement policies, settings.section & Worker 
       elements: [{ id: 'stale', type: 'Text', props: { text: 'Stale frame' } }]
     })
     expect(ninthRetry.queryByText('Stale frame')).toBeNull()
+  })
+
+  it('publishes standalone settings.section without declaration.settings and routes two fixed named agent.header buttons independently (F2, F4)', async () => {
+    const host = new UiPluginRegistry()
+    const bridge = attachPluginI18nBridge(host)
+    const publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.headers',
+      generation: 1,
+      declaration: {
+        i18n: { 'en-us': { 'Open A': 'Open A', 'Open B': 'Open B', Standalone: 'Standalone', Details: 'Details' } },
+        panel: { id: 'panel', titleKey: 'Details' },
+        contributions: [
+          { id: 'hdr-a', placement: 'agent.header', kind: 'action', labelKey: 'Open A', route: 'route-a' },
+          { id: 'hdr-b', placement: 'agent.header', kind: 'action', labelKey: 'Open B', route: 'route-b' },
+          { id: 'standalone-settings', placement: 'settings.section', kind: 'canvas', labelKey: 'Standalone' }
+        ]
+      }
+    }
+    let pageSeq = 0
+    request.mockImplementation(async (method: string) => {
+      if (method === 'plugin.ui_manifest') return publication
+      if (method === 'plugin.page.open')
+        return { id: String(++pageSeq), src: 'https://plugin.invalid/', partition: 'plugin-page:' + pageSeq }
+      return undefined
+    })
+
+    try {
+      await host.sync(
+        { id: 'cherry.headers', generation: 1, revision: 1, runtimeState: 'active', installState: 'installed-enabled' },
+        false,
+        loadSurfaces
+      )
+
+      // F4: standalone settings.section still publishes a settings page with an empty schema.
+      const settingsPage = host.getSettingsPage('cherry.headers')
+      expect(settingsPage?.contribution.component).toBeTypeOf('function')
+      expect(settingsPage?.contribution.schema).toEqual([])
+
+      // F2: clicking two distinct named fixed headers opens the panel with each contributionId.
+      const headers = host.getExtensions(agentSessionHeaderSlot)
+      expect(headers).toHaveLength(2)
+      const HeaderA = headers[0].contribution.component
+      const HeaderB = headers[1].contribution.component
+      const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+      const Panel = panel.component!
+      const openRightPanel = vi.fn()
+
+      const app = render(
+        <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+          <HeaderA scope={scope} />
+          <HeaderB scope={scope} />
+          <Panel active panelId={panel.id} scope={scope} />
+        </AgentSessionPluginProvider>
+      )
+      fireEvent.click(await app.findByRole('button', { name: 'Open A' }))
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith(
+          'plugin.page.open',
+          expect.objectContaining({ route: expect.objectContaining({ kind: 'header', contributionId: 'hdr-a' }) })
+        )
+      )
+      fireEvent.click(await app.findByRole('button', { name: 'Open B' }))
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith(
+          'plugin.page.open',
+          expect.objectContaining({ route: expect.objectContaining({ kind: 'header', contributionId: 'hdr-b' }) })
+        )
+      )
+      expect(openRightPanel).toHaveBeenCalledTimes(2)
+      app.unmount()
+    } finally {
+      host.releaseInstallations()
+      bridge.dispose()
+    }
   })
 })

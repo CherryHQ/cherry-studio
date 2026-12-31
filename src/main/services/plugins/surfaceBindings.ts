@@ -99,8 +99,10 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
 
   const declaredContributions = new Map((declaration.contributions ?? []).map((entry) => [entry.id, entry]))
   const badgeChannels = new Set<string>(['badge'])
+  const settingsChannels = new Set<string>()
   for (const entry of declaration.contributions ?? []) {
     if (entry.placement === 'agent.session.badge') badgeChannels.add(entry.id)
+    if (entry.placement === 'settings.section') settingsChannels.add(entry.id)
   }
 
   const buttons = new Map<string, Set<SurfaceChannel>>()
@@ -203,6 +205,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     buttons.delete(ref)
     if (!('kind' in action)) {
       if (!declaration.panel) throw new Error('Page action requires a panel')
+      if ([...slots].some((slot) => settingsChannels.has(slot))) throw new Error('Settings cannot open a session page')
       pageActions.push(action)
       for (const slot of slots) {
         if (demand.includes(slot)) {
@@ -216,6 +219,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     if (slots.size > 1) throw new Error('Duplicate surface action')
     const [slot] = slots
     if (action.kind === 'host') {
+      if (settingsChannels.has(slot)) throw new Error('Settings cannot run workspace actions')
       if (action.request.sourceId !== declaration.versionControl?.diff?.id) throw new Error('Unknown diff source')
       const overviewSlot = slot === 'summary' || declaredContributions.get(slot)?.placement === 'agent.overview'
       if (action.request.type === 'openCommitDialog' && !overviewSlot) throw new Error('Expected summary')

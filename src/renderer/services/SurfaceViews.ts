@@ -48,6 +48,7 @@ interface SurfaceEpochState {
   readonly writing: Map<string, symbol>
   readonly pending: Map<string, symbol>
   readonly selected: Map<string, string | null>
+  readonly headerTargets: Map<string, string | null>
   readonly tabs: Map<string, { target: string | null; tab: SurfacePageTab }>
 }
 
@@ -57,6 +58,7 @@ function createEpochState(): SurfaceEpochState {
     writing: new Map(),
     pending: new Map(),
     selected: new Map(),
+    headerTargets: new Map(),
     tabs: new Map()
   }
 }
@@ -132,6 +134,10 @@ export class SurfaceViews {
 
   target(scope: Scope) {
     return this.epoch.selected.get(surfaceSelectionKey(scope))
+  }
+
+  headerContribution(scope: Scope) {
+    return this.epoch.headerTargets.get(surfaceSelectionKey(scope))
   }
 
   tab(scope: Scope): SurfacePageTab | null {
@@ -225,7 +231,7 @@ export class SurfaceViews {
     }
   }
 
-  async navigate(scope: Scope, gesture?: SurfaceGesture) {
+  async navigate(scope: Scope, gesture?: SurfaceGesture, headerContributionId?: string) {
     if (this.retired) return false
     const key = surfaceSelectionKey(scope)
     const { epoch } = this
@@ -243,6 +249,7 @@ export class SurfaceViews {
         return false
       const next = result?.token ?? null
       epoch.selected.set(key, next)
+      epoch.headerTargets.set(key, next ? null : (headerContributionId ?? null))
       tabChanged = this.syncTab(epoch, key, next, result?.tab ?? null)
     } catch (error) {
       if (this.epoch !== epoch || epoch.pending.get(key) !== request) return false

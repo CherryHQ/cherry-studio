@@ -48,6 +48,8 @@ const location = {
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
 const reservedLegacyChannels = new Set(['badge', 'summary', 'header'])
+const maxNamedContributions = 32
+const maxSurfaceDemand = maxNamedContributions + reservedLegacyChannels.size
 const surfacePlacement = z.enum(['agent.session.badge', 'agent.overview', 'agent.header', 'settings.section'])
 const surfaceContributionKind = z.enum(['badge', 'row', 'section', 'action', 'canvas'])
 const placementContribution = contribution
@@ -124,7 +126,7 @@ export const surfaceDeclaration = z
     header: contribution.extend({ route: id.optional(), viewId: id.optional() }).optional(),
     contributions: z
       .array(placementContribution)
-      .max(32)
+      .max(maxNamedContributions)
       .refine(
         (entries) => new Set(entries.map((entry) => entry.id)).size === entries.length,
         'Duplicate contribution id'
@@ -229,7 +231,7 @@ const surfaceChannel = id
 export const surfaceDemand = z
   .array(surfaceChannel)
   .min(1)
-  .max(32)
+  .max(maxSurfaceDemand)
   .refine((items) => new Set(items).size === items.length)
 const formId = z.string().min(1).max(256)
 const fieldName = z
@@ -421,21 +423,22 @@ export function resolveSlotWorker(
   return workers[slot]
 }
 
-export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
+export function matchesWorkerSlots(declaration: PublishedDeclaration, workers?: SurfaceWorkers) {
   if (declaration.header?.route && declaration.header.viewId) return false
   if (declaration.contributions?.some((entry) => entry.route && entry.viewId)) return false
+  const declaredViewRefs: string[] = []
+  if (declaration.summary?.viewId) declaredViewRefs.push(declaration.summary.viewId)
+  if (declaration.header && !declaration.header.route && declaration.header.viewId) {
+    declaredViewRefs.push(declaration.header.viewId)
+  }
+  for (const entry of declaration.contributions ?? []) {
+    if (isWorkerAllowedInPlacement(entry.placement) && !entry.route && entry.viewId) {
+      declaredViewRefs.push(entry.viewId)
+    }
+  }
+  if (!workers) return declaredViewRefs.length === 0
   if (workers.protocol === workerProtocolV2) {
     const viewIds = new Set(workers.views.map((view) => view.id))
-    const declaredViewRefs: string[] = []
-    if (declaration.summary?.viewId) declaredViewRefs.push(declaration.summary.viewId)
-    if (declaration.header && !declaration.header.route && declaration.header.viewId) {
-      declaredViewRefs.push(declaration.header.viewId)
-    }
-    for (const entry of declaration.contributions ?? []) {
-      if (isWorkerAllowedInPlacement(entry.placement) && !entry.route && entry.viewId) {
-        declaredViewRefs.push(entry.viewId)
-      }
-    }
     if (declaredViewRefs.length > 0) {
       return declaredViewRefs.every((viewId) => viewIds.has(viewId))
     }
@@ -449,7 +452,18 @@ export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: S
     return workers.views.every((view) => allowedIds.has(view.id))
   }
   if (workers.header && declaration.header?.route) return false
-  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
+  if (declaration.summary?.viewId && workers.summary?.id !== declaration.summary.viewId) return false
+  if (
+    declaration.header &&
+    !declaration.header.route &&
+    declaration.header.viewId &&
+    workers.header?.id !== declaration.header.viewId
+  )
+    return false
+  if (declaredViewRefs.some((viewId) => !resolveWorkerView(workers, viewId))) return false
+  return workerSlots.every(
+    (slot) => !workers[slot] || workers[slot].id === (declaration[slot]?.viewId ?? declaration[slot]?.id)
+  )
 }
 
 export const publishedSurfaces = z
@@ -469,10 +483,7 @@ export const publishedSurfaces = z
       .optional(),
     workers: surfaceWorkers.optional()
   })
-  .refine(
-    ({ declaration, workers }) => !workers || matchesWorkerSlots(declaration, workers),
-    'Wrong Worker contribution'
-  )
+  .refine(({ declaration, workers }) => matchesWorkerSlots(declaration, workers), 'Wrong Worker contribution')
 
 export const surfacePageAction = z.strictObject({
   ref: actionRef,
@@ -485,7 +496,7 @@ export const surfaceCommand = command.extend({ permission: controlEvent.optional
 
 export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('selection'), token: z.uuid(), scope: surfaceScope }),
-  z.strictObject({ kind: z.literal('header'), scope: surfaceScope }),
+  z.strictObject({ kind: z.literal('header'), scope: surfaceScope, contributionId: id.optional() }),
   z.strictObject({ kind: z.literal('launchpad'), route: id, locale: surfaceScope.shape.locale })
 ])
 export type WorkspaceLabels = NonNullable<PublishedDeclaration['workspace']>

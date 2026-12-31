@@ -204,4 +204,87 @@ describe('SurfacePublication placement policies and contributionId routing (AC6,
     expect(runA).toHaveBeenCalledOnce()
     expect(runB).not.toHaveBeenCalled()
   })
+
+  it('enforces explicit viewId validation without v2 workers, settings action eligibility, named badge supportsBadgeAction, fixed header routing, and 35-channel demand (F2, F5, F6, F7, F8)', async () => {
+    const { publishedSurfaces, surfaceDemand } = await import('@shared/utils/pluginSurfaces')
+
+    // F7: explicit summary.viewId fails closed with no Worker manifest and with mismatched v1 Workers.
+    expect(() =>
+      publishedSurfaces.parse({
+        kind: 'surfaces',
+        pluginId: 'cherry.f7',
+        generation: 1,
+        declaration: { summary: { id: 'list', viewId: 'missing', labelKey: 'List' } }
+      })
+    ).toThrow('Wrong Worker contribution')
+    expect(
+      () =>
+        new SurfacePublication({
+          declaration: { summary: { id: 'list', viewId: 'missing', labelKey: 'List' } },
+          identity: async () => 'acct',
+          read: async () => ({ actions: [] })
+        })
+    ).toThrow('Wrong Worker contribution')
+    expect(() =>
+      publishedSurfaces.parse({
+        kind: 'surfaces',
+        pluginId: 'cherry.f7',
+        generation: 1,
+        declaration: { summary: { id: 'list', viewId: 'missing', labelKey: 'List' } },
+        workers: { protocol: 1, digest, summary: { id: 'list', source: 'code' } }
+      })
+    ).toThrow('Wrong Worker contribution')
+
+    // F8: 32 named contributions plus legacy channels fit within surfaceDemand (35 channels).
+    const named32 = Array.from({ length: 32 }, (_, i) => `sec-${i}`)
+    expect(surfaceDemand.parse(['badge', 'summary', 'header', ...named32])).toHaveLength(35)
+    expect(() => surfaceDemand.parse(['badge', 'summary', 'header', ...named32, 'overflow'])).toThrow()
+
+    // F2 + F6: two distinct fixed-route headers open their own routes, and named badge advertises supportsBadgeAction.
+    let observedBadgeAction: boolean | undefined
+    const pub = new SurfacePublication(
+      {
+        declaration: {
+          panel: { id: 'panel', titleKey: 'Details', requiresWorkspace: true },
+          contributions: [
+            { id: 'status-badge', placement: 'agent.session.badge', kind: 'badge', labelKey: 'Status' },
+            { id: 'hdr-create', placement: 'agent.header', kind: 'action', labelKey: 'Create', route: 'create' },
+            { id: 'hdr-review', placement: 'agent.header', kind: 'action', labelKey: 'Review', route: 'review' },
+            { id: 'settings-box', placement: 'settings.section', kind: 'canvas', labelKey: 'Settings' }
+          ]
+        },
+        identity: async () => 'acct',
+        read: async (_s, _sig, reader) => {
+          observedBadgeAction = reader?.supportsBadgeAction
+          return {
+            contributions: {
+              'settings-box': {
+                content: { elements: [{ id: 'go', type: 'Button', props: { label: 'Go', actionRef: 'open-page' } }] }
+              }
+            },
+            actions: [{ ref: 'open-page', route: 'detail', target: { id: 1 } }]
+          }
+        }
+      },
+      '<html></html>'
+    )
+    const createPage = await pub.openPage(
+      'win-1',
+      { kind: 'header', scope, contributionId: 'hdr-create' },
+      new AbortController().signal
+    )
+    const reviewPage = await pub.openPage(
+      'win-1',
+      { kind: 'header', scope, contributionId: 'hdr-review' },
+      new AbortController().signal
+    )
+    expect(createPage.request.route).toBe('create')
+    expect(reviewPage.request.route).toBe('review')
+
+    // F5: settings.section rejects session page actions, while F6 advertises supportsBadgeAction for named badge demand.
+    await expect(
+      pub.read(owner, scope, new AbortController().signal, ['status-badge', 'settings-box'])
+    ).rejects.toThrow('Settings cannot open a session page')
+    expect(observedBadgeAction).toBe(true)
+  })
 })
