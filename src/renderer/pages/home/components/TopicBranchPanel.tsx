@@ -321,10 +321,10 @@ const TopicBranchPanel: FC<Props> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden text-card-foreground">
-      <div className="flex min-h-10 shrink-0 items-center gap-2 border-border border-b-[0.5px] px-3 text-xs">
+      <div className="flex min-h-10 shrink-0 items-center gap-2 border-b-[0.5px] border-border px-3 text-xs">
         {topicName && (
           <>
-            <span className="min-w-0 max-w-55 truncate text-foreground-tertiary">{topicName}</span>
+            <span className="max-w-55 min-w-0 truncate text-foreground-tertiary">{topicName}</span>
             <span className="shrink-0 text-foreground-tertiary">·</span>
           </>
         )}
@@ -338,11 +338,11 @@ const TopicBranchPanel: FC<Props> = ({
       </div>
       <div className="min-h-0 flex-1">
         {error && !data ? (
-          <div className="flex h-full min-h-80 items-center justify-center text-destructive text-sm" role="alert">
+          <div className="flex h-full min-h-80 items-center justify-center text-sm text-destructive" role="alert">
             {t('common.error')}
           </div>
         ) : isLoading && !data ? (
-          <div className="flex h-full min-h-80 items-center justify-center text-foreground-tertiary text-sm">
+          <div className="flex h-full min-h-80 items-center justify-center text-sm text-foreground-tertiary">
             {t('common.loading')}
           </div>
         ) : (

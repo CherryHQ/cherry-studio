@@ -5,8 +5,10 @@ export {
   localClaudeOptions,
   probeClaudeModels,
   readClaudeSubscriptionUsage,
-  type LocalClaudeLaunch
+  type LocalClaudeLaunch,
+  type LocalClaudeLaunchOptions
 } from './localLaunch'
+export { claudeSkillMountAdapter } from './skillMount'
 export type {
   ClaudeSessionOptions,
   ClaudeCodeRuntimeOptions,

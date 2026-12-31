@@ -330,7 +330,7 @@ export async function parseSkillMetadata(
   sourcePath: string,
   category: string,
   options: { calculateSize?: boolean; fallbackName?: string } = {}
-): Promise<PluginMetadata> {
+): Promise<PluginMetadata & { declaredName?: string }> {
   // Input validation
   if (!skillFolderPath || !path.isAbsolute(skillFolderPath)) {
     throw new PluginError('INVALID_METADATA', skillFolderPath, 'Skill folder path must be absolute')
@@ -409,9 +409,9 @@ export async function parseSkillMetadata(
   const tags = toStringArray(data.tags)
 
   // Validate and sanitize name
-  const rawName = toString(data.name)
+  const declaredName = toString(data.name)?.trim() || undefined
   const fallbackName = options.fallbackName?.trim()
-  const name = rawName && rawName.trim() ? rawName.trim() : fallbackName || folderName
+  const name = declaredName || fallbackName || folderName
   const slug = toString(data.slug)
 
   // Validate and sanitize description
@@ -436,6 +436,7 @@ export async function parseSkillMetadata(
     sourcePath, // e.g., "skills/my-skill"
     filename: folderName, // e.g., "my-skill" (folder name, NO .md extension)
     name,
+    declaredName,
     slug,
     description,
     allowed_tools: allowedTools,

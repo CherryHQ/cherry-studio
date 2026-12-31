@@ -433,7 +433,7 @@ const TaskConversationPicker: FC<{
       <SelectContent className="max-h-[min(20rem,var(--radix-select-content-available-height))] w-(--radix-select-trigger-width) min-w-0">
         <SelectItem value={NEW_CONVERSATION}>{t('agent.tasks.runMode.conversation.new')}</SelectItem>
         {items.map((session) => (
-          <SelectItem key={session.id} value={session.id} className="whitespace-normal break-all">
+          <SelectItem key={session.id} value={session.id} className="break-all whitespace-normal">
             {session.name || t('common.unnamed')}
             {(nameCounts.get(session.name || t('common.unnamed')) ?? 0) > 1 && getSessionWorkingDirectory(session) && (
               <span className="ml-2 text-muted-foreground">{getSessionWorkingDirectory(session)}</span>
@@ -483,7 +483,7 @@ const TaskRunModeField: FC<{
             )}>
             <span className="min-w-0">
               <span className="block font-medium">{option.label}</span>
-              <span className="block text-muted-foreground text-xs">{option.description}</span>
+              <span className="block text-xs text-muted-foreground">{option.description}</span>
             </span>
           </ControlRow>
         ))}
@@ -701,7 +701,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           </DialogDescription>
         </DialogHeader>
         {props.agentNotice}
-        <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[70dvh]">
+        <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 max-h-[70dvh] min-h-0">
           <FieldGroup className="gap-4">
             <Field data-invalid={(submitted && !name.trim()) || undefined}>
               <FieldLabel required htmlFor="task-form-name">

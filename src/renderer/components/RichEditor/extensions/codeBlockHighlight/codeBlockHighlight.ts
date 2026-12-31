@@ -24,6 +24,28 @@ export const CodeBlockHighlight = CodeBlock.extend<CodeBlockHighlightOptions>({
     } as CodeBlockHighlightOptions
   },
 
+  parseMarkdown(token, helpers) {
+    // Marked already identified a code block. Its raw fence may still have leading spaces.
+    return helpers.createNode(
+      'codeBlock',
+      { language: token.lang || null },
+      token.text ? [helpers.createTextNode(token.text)] : []
+    )
+  },
+
+  renderMarkdown(node, helpers) {
+    const language = node.attrs?.language ?? ''
+    const code = helpers.renderChildren(node.content ?? [])
+    // Backtick fences cannot contain backticks in their info string.
+    const marker = language.includes('`') ? '~' : '`'
+    let length = 3
+    for (const [run] of code.matchAll(marker === '`' ? /`{3,}/g : /~{3,}/g)) {
+      length = Math.max(length, run.length + 1)
+    }
+    const fence = marker.repeat(length)
+    return [fence + language, code, fence].join('\n')
+  },
+
   addInputRules() {
     const parent = this.parent?.()
 

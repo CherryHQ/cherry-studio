@@ -1,4 +1,4 @@
-import { Play, Trash2 } from 'lucide-react'
+import { ChevronRight, Play, Trash2 } from 'lucide-react'
 import type { KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -100,6 +100,7 @@ export function ResourceCard({
   const cfg = RESOURCE_TYPE_META[r.type]
   const isSettings = variant === 'settings'
   const isSkillSettings = isSettings && r.type === 'skill'
+  const showEdit = isSettings && r.type !== 'skill'
   const [descriptionRef, descriptionOverflows] = useTextOverflow<HTMLParagraphElement>(r.description ?? '')
   const ownershipContext = extensionsCtx
     ? {
@@ -116,16 +117,22 @@ export function ResourceCard({
   const visibleGroup = r.type === 'assistant' ? r.groupName : undefined
   const rawSkillVersion = r.type === 'skill' ? r.raw.version?.trim() : undefined
   const skillVersion = rawSkillVersion && rawSkillVersion !== '0.0.0' ? rawSkillVersion : undefined
-  const ContentRow = isSkillSettings ? SettingRow : 'div'
+  const ContentRow = isSettings ? SettingRow : 'div'
+  const groupBadge = visibleGroup && (
+    <Badge
+      variant="secondary"
+      className="max-w-24 shrink-0 truncate border-0 bg-secondary px-1.5 py-px text-xs text-muted-foreground">
+      {visibleGroup}
+    </Badge>
+  )
 
   return (
     <div
       className={cn(
-        'group relative cursor-pointer border bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring',
+        'group relative cursor-pointer',
         isSettings
-          ? 'hover:border-border-strong rounded-xl border-border'
-          : 'rounded-lg border-border-subtle hover:border-border-subtle',
-        isSkillSettings && 'rounded-md border-0 bg-transparent shadow-none hover:shadow-none'
+          ? 'rounded-md bg-transparent'
+          : 'rounded-lg border border-border-subtle bg-card transition-[border-color,box-shadow] hover:shadow-sm focus-visible:border-ring'
       )}
       style={
         r.type === 'skill' && !isSkillSettings
@@ -137,14 +144,15 @@ export function ResourceCard({
       aria-label={r.name}
       onClick={() => onEdit(r)}
       onKeyDown={(e) => activateCardOnKeyDown(e, () => onEdit(r))}>
-      <div className={isSkillSettings ? 'py-1' : isSettings ? 'p-4' : 'p-3.5'}>
-        <ContentRow className={isSkillSettings ? 'flex-nowrap gap-3' : 'flex items-center gap-3'}>
+      <div className={isSettings ? 'py-1' : 'p-3.5'}>
+        <ContentRow className={isSettings ? 'flex-nowrap gap-3' : 'flex items-center gap-3'}>
           {isSkillSettings ? (
             <MarketplaceSkillIcon skill={{ icon: null, sourceUrl: r.raw.sourceUrl ?? null }} size="sm" />
           ) : (
             <div
               className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-lg text-base',
+                'flex shrink-0 items-center justify-center rounded-lg text-base',
+                showEdit ? 'size-8' : 'size-10',
                 showTypeIcon ? cfg.color : 'bg-secondary text-secondary-foreground'
               )}>
               {showTypeIcon ? (
@@ -153,7 +161,7 @@ export function ResourceCard({
                 <AssistantAvatarImage
                   src={r.avatarSrc}
                   alt={r.name}
-                  className="size-10 rounded-lg object-cover"
+                  className={cn('rounded-lg object-cover', showEdit ? 'size-8' : 'size-10')}
                   fallback={r.avatar}
                 />
               )}
@@ -162,11 +170,12 @@ export function ResourceCard({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <h4 className="min-w-0 truncate text-sm leading-5 font-medium text-foreground">{r.name}</h4>
+              {isSettings && groupBadge}
               {skillVersion && (
                 <Badge
                   variant="secondary"
                   className={cn(
-                    'text-muted-foreground shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal',
+                    'shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground',
                     isSkillSettings && 'bg-transparent px-0'
                   )}>
                   {skillVersion}
@@ -180,34 +189,31 @@ export function ResourceCard({
                 />
               ) : null}
             </div>
-            {(!isSkillSettings || r.description) && (
+            {(!isSettings || r.description) && (
               <Tooltip
                 title={r.description}
                 delay={1000}
-                isDisabled={!isSkillSettings}
+                isDisabled={!isSettings}
                 isOpen={descriptionOverflows ? undefined : false}
                 asChild>
                 <p
-                  ref={isSkillSettings ? descriptionRef : undefined}
-                  className={cn(
-                    'text-muted-foreground mt-0.5 text-xs leading-4',
-                    isSettings && !isSkillSettings ? 'line-clamp-2 min-h-8' : 'truncate'
-                  )}
-                  tabIndex={isSkillSettings && descriptionOverflows ? 0 : undefined}>
+                  ref={isSettings ? descriptionRef : undefined}
+                  className="mt-0.5 truncate text-xs leading-4 text-muted-foreground"
+                  tabIndex={isSettings && descriptionOverflows ? 0 : undefined}>
                   {r.description}
                 </p>
               </Tooltip>
             )}
-            {visibleGroup && (
-              <div className="mt-1.5 flex min-w-0 items-center gap-1">
-                <Badge
-                  variant="secondary"
-                  className="text-muted-foreground max-w-24 truncate border-0 bg-secondary px-1.5 py-px text-xs">
-                  {visibleGroup}
-                </Badge>
-              </div>
-            )}
+            {!isSettings && groupBadge && <div className="mt-1.5 flex min-w-0 items-center gap-1">{groupBadge}</div>}
           </div>
+          {showEdit && (
+            <span
+              aria-hidden
+              className="inline-flex h-8 shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground group-hover:text-foreground">
+              {t('common.edit')}
+              <ChevronRight className="size-3.5" />
+            </span>
+          )}
           <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
             {r.type === 'skill' && isSettings ? (
               <div className="flex items-center gap-3">
@@ -243,7 +249,12 @@ export function ResourceCard({
                 onExport={onExport}
                 onManagePlugin={onManagePlugin}
                 allGroups={allGroups}
-                triggerClassName="text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                triggerClassName={cn(
+                  'text-muted-foreground hover:text-foreground',
+                  isSettings
+                    ? 'size-8'
+                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
+                )}
               />
             ) : !isPluginSkill ? (
               <Button
@@ -251,7 +262,7 @@ export function ResourceCard({
                 size="icon-sm"
                 aria-label={t('common.delete')}
                 onClick={() => onDelete(r)}
-                className="text-muted-foreground hover:bg-error-subtle hover:text-error-subtle-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+                className="text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-error-subtle hover:text-error-subtle-foreground focus-visible:opacity-100">
                 <Trash2 size={12} className="lucide-custom" />
               </Button>
             ) : null}

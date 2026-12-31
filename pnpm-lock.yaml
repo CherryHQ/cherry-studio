@@ -377,6 +377,9 @@ importers:
       '@vectorstores/readers':
         specifier: ^0.1.8
         version: 0.1.8(@vectorstores/core@0.1.8)(@vectorstores/env@0.1.0)(encoding@0.1.13)(supports-color@8.1.1)
+      '@webrtc-node/webrtc':
+        specifier: 1.0.3
+        version: 1.0.3
       ai:
         specifier: 6.0.185
         version: 6.0.185(patch_hash=60551aa990b00cb21d2caedc33754b3d9183ee1d0de7eb7d9f275766564e5c05)(zod@4.6.6)
@@ -398,9 +401,6 @@ importers:
       koffi:
         specifier: 3.3.8
         version: 3.3.8
-      node-datachannel:
-        specifier: 0.33.7
-        version: 0.33.7
       node-pty:
         specifier: 1.1.0
         version: 1.1.0(patch_hash=585e606b20b92e4790cb8d9b065b1c741ddd0809960346c7b1be45ee56100e7a)
@@ -525,6 +525,12 @@ importers:
       '@babel/runtime':
         specifier: ^7.29.7
         version: 7.29.7
+      '@changesets/apply-release-plan':
+        specifier: ^8.1.1
+        version: 8.1.1
+      '@changesets/assemble-release-plan':
+        specifier: ^7.0.0
+        version: 7.0.0
       '@changesets/changelog-github':
         specifier: ^1.0.1
         version: 1.0.1
@@ -540,6 +546,9 @@ importers:
       '@cherryinternal/accounts-portal':
         specifier: 0.3.1
         version: 0.3.1
+      '@cherrystudio/agent-plugin-format':
+        specifier: workspace:*
+        version: link:packages/agent-plugin-format
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:packages/agent-runtime
@@ -1323,9 +1332,6 @@ importers:
       katex:
         specifier: 0.16.22
         version: 0.16.22
-      libnpmpack:
-        specifier: 9.1.16
-        version: 9.1.16(supports-color@8.1.1)
       linguist-languages:
         specifier: ^8.1.0
         version: 8.2.0
@@ -1735,30 +1741,6 @@ importers:
       '@napi-rs/system-ocr-win32-x64-msvc':
         specifier: 1.2.0
         version: 1.2.0
-      '@node-datachannel/darwin-arm64':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/darwin-x64':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/linux-arm64-gnu':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/linux-arm64-musl':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/linux-x64-gnu':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/linux-x64-musl':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/win32-arm64-msvc':
-        specifier: 0.33.7
-        version: 0.33.7
-      '@node-datachannel/win32-x64-msvc':
-        specifier: 0.33.7
-        version: 0.33.7
       '@node-rs/xxhash-darwin-arm64':
         specifier: 1.7.6
         version: 1.7.6
@@ -1783,6 +1765,30 @@ importers:
       '@node-rs/xxhash-win32-x64-msvc':
         specifier: 1.7.6
         version: 1.7.6
+      '@webrtc-node/webrtc-darwin-arm64':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-darwin-x64':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-linux-arm64-glibc':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-linux-arm64-musl':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-linux-x64-glibc':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-linux-x64-musl':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-win32-arm64':
+        specifier: 1.0.3
+        version: 1.0.3
+      '@webrtc-node/webrtc-win32-x64':
+        specifier: 1.0.3
+        version: 1.0.3
       node-mac-permissions:
         specifier: ^2.5.0
         version: 2.5.0
@@ -1829,6 +1835,37 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@7.1.2))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
+  packages/agent-plugin-format:
+    dependencies:
+      '@cherrystudio/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
+      acorn:
+        specifier: 8.15.0
+        version: 8.15.0
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
+      semver:
+        specifier: 7.7.1
+        version: 7.7.1
+      tar:
+        specifier: 7.5.21
+        version: 7.5.21
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.4
+        version: 24.10.4
+      '@types/semver':
+        specifier: ^7.7.1
+        version: 7.7.1
 
   packages/agent-runtime:
     dependencies:
@@ -2855,28 +2892,85 @@ importers:
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      acorn:
+        specifier: 8.15.0
+        version: 8.15.0
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
+      libnpmpack:
+        specifier: 9.1.16
+        version: 9.1.16(supports-color@10.2.2)
+      mdast-util-from-markdown:
+        specifier: ^2.0.2
+        version: 2.1.0(supports-color@10.2.2)
+      semver:
+        specifier: 7.7.1
+        version: 7.7.1
+      tar:
+        specifier: 7.5.21
+        version: 7.5.21
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@cherrystudio/agent-plugin-format':
+        specifier: workspace:*
+        version: link:../agent-plugin-format
       '@tailwindcss/vite':
         specifier: ^4.3.3
         version: 4.3.3(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
-    devDependencies:
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.7
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.7)
+      '@types/semver':
+        specifier: ^7.7.1
+        version: 7.7.1
+      '@typescript/native':
+        specifier: npm:typescript@7.1.2
+        version: typescript@7.1.2
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      react-reconciler:
+        specifier: 0.34.0
+        version: 0.34.0(react@19.3.1)
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(oxc-resolver@11.21.2)(tsrs@7.1.0)(tsx@4.21.0)(typescript@7.1.2)(unrun@0.2.27(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
       vite:
         specifier: 8.4.1
         version: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@7.1.2))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
 
   packages/plugin-sdk:
     dependencies:
       '@cherrystudio/gen-ui-protocol':
         specifier: workspace:*
         version: link:../gen-ui-protocol
-      '@cherrystudio/protocol':
-        specifier: workspace:*
-        version: link:../protocol
+      '@modelcontextprotocol/core':
+        specifier: 2.6.0
+        version: 2.6.0
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
       '@orpc/client':
         specifier: 1.17.3
         version: 1.17.3(@opentelemetry/api@1.9.1)
@@ -2893,9 +2987,9 @@ importers:
         specifier: 5.109.0
         version: 5.109.0
     devDependencies:
-      '@modelcontextprotocol/server':
-        specifier: 2.6.0
-        version: 2.6.0
+      '@cherrystudio/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
@@ -2920,6 +3014,9 @@ importers:
       react-reconciler:
         specifier: 0.34.0
         version: 0.34.0(react@19.3.1)
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(oxc-resolver@11.21.2)(tsrs@7.1.0)(tsx@4.21.0)(typescript@7.1.2)(unrun@0.2.27(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
       typescript:
         specifier: 7.1.2
         version: 7.1.2
@@ -6071,55 +6168,6 @@ packages:
 
   '@nodable/entities@3.1.0':
     resolution: {integrity: sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ==}
-
-  '@node-datachannel/android-arm64@0.33.7':
-    resolution: {integrity: sha512-Ts3cJMNIIzPh4Z3gowWsy0PUT+Xc/k33E9VuDcB011GyLl8nbi/Il15GrAAn+kRC6YmlvF/VvvWKTwXJCYVyyw==}
-    cpu: [arm64]
-    os: [android]
-
-  '@node-datachannel/darwin-arm64@0.33.7':
-    resolution: {integrity: sha512-w5Wepi1Q5315+2EZAakidBF4D1BOUdAvONU+T0YY+erTYzgf7+U7ZrN3xzr2gCS55L87zlpSk0KGegMf3ebW+w==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@node-datachannel/darwin-x64@0.33.7':
-    resolution: {integrity: sha512-FEaHzypupjro65D4aKXMse0djvSs/SR8NQhxQC0vCOR/8tG7yCUnWrY/CuPOxJCM389QpNeO9lzXtRmMElzH3g==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@node-datachannel/linux-arm64-gnu@0.33.7':
-    resolution: {integrity: sha512-yWARkZ+acB8AXcLVWhFwjwLCR34uk0lbNl/ARWEmWiNxwz8/lToAPvDpCjyQDnh/b9DI0yTybrbESyvsGBx+zg==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@node-datachannel/linux-arm64-musl@0.33.7':
-    resolution: {integrity: sha512-MHxO5ldX1x/UoZ0NKDUtpEwARt9xW7tlo6v4xr7SeIGPBub3pd9WiPHBtVE7W5swqhs+BZEDbEiD6csGk9T1SA==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@node-datachannel/linux-x64-gnu@0.33.7':
-    resolution: {integrity: sha512-hVa3lD6wDU2nShh48tu/RjmOVlLKjpcj+v/7fL8I9gKlUbUudm796KNJzM9+AB2gcPUcw6yJhwgSGAax/QeP3g==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@node-datachannel/linux-x64-musl@0.33.7':
-    resolution: {integrity: sha512-UxKeIdExVsHwi1Incklsvt0OfP8+SAiyOgtoBun5x6eubACBPoAubTM+mq3vDVE0dfyPfxTuIeQ5jxGR9ccNPw==}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@node-datachannel/win32-arm64-msvc@0.33.7':
-    resolution: {integrity: sha512-nR0+vkNosz6UySuWPbfjLqMeTlY5aE7Zsoa9gIRIVTzLy9YUNcuSH0wkqoxUb4WJaQ1F2LN+JsTQQTSf85VulQ==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@node-datachannel/win32-x64-msvc@0.33.7':
-    resolution: {integrity: sha512-aGWqdG7tquq5ys+v3Spy8ZVU7YiQlb/dWJu1bfsNUQR7zzt9ApCdCp5DPebbKfNFHFB7c8kHxCApQJ6coqIBoA==}
-    cpu: [x64]
-    os: [win32]
 
   '@node-rs/xxhash-android-arm-eabi@1.7.6':
     resolution: {integrity: sha512-ptmfpFZ8SgTef58Us+0HsZ9BKhyX/gZYbhLkuzPt7qUoMqMSJK85NC7LEgzDgjUiG+S5GahEEQ9/tfh9BVvKhw==}
@@ -10810,6 +10858,62 @@ packages:
   '@webcontainer/env@1.1.1':
     resolution: {integrity: sha512-6aN99yL695Hi9SuIk1oC88l9o0gmxL1nGWWQ/kNy81HigJ0FoaoTXpytCj6ItzgyCEwA9kF1wixsTuv5cjsgng==}
 
+  '@webrtc-node/webrtc-darwin-arm64@1.0.3':
+    resolution: {integrity: sha512-zM3F/km9a2W/gRNyWJ2QUBlhb5g347EjTjujqLOx9IOLhXv0NqWpotJKvlpZkKc0N6c7NT2og+dREF/1oWRJdA==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@webrtc-node/webrtc-darwin-x64@1.0.3':
+    resolution: {integrity: sha512-F6x4ETjqd0U/UB9UsdLzNl1IvDjeq8Kt0AYAuC8RcJ6NO8nbTXPHvzzytxyPlibc0OQm4GPqZQykqVPvTJt2Jg==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@webrtc-node/webrtc-linux-arm64-glibc@1.0.3':
+    resolution: {integrity: sha512-Vik8VY8wl5IrklddPyjgxpMGACI0xiixuqS/V6Nu42DuwJYjuzQAdXe1wIrdKKD3mSDQ0Vjse5W/vIPYSO4Aqg==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@webrtc-node/webrtc-linux-arm64-musl@1.0.3':
+    resolution: {integrity: sha512-VLBn3bzRHb4O0i10MBNox2BBtu/4KxcgMpyhIxlZIgr1ZBQ1CFMhf/Q3+gHH8kATGIblOiqFX+xZvCuFdki0Og==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@webrtc-node/webrtc-linux-x64-glibc@1.0.3':
+    resolution: {integrity: sha512-HXg8zeY2xhxjsbH1AX9BsGnBcCgLtWddxwApOYZnlQ+/uX1bwoI8poaLO2WHfxjQd65fLUfXN6gWp6oXNOFwAg==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@webrtc-node/webrtc-linux-x64-musl@1.0.3':
+    resolution: {integrity: sha512-0yfU2h+9NZ2HXpvzJRdy6kuAagkSz02zl9FUXs5YwECo//eZ3KKTXE9R5ADlru58+ydU3u1/xDXYfcy+V05s/w==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@webrtc-node/webrtc-win32-arm64@1.0.3':
+    resolution: {integrity: sha512-SK9KPVZ6LT0rhCIMLFhY1cV+I9D1AfT21KE9WX4q2j9esX7hzrSao/XLrr00OqrrBk0wZaQUHSd4ZkQmmCMtaA==}
+    engines: {node: '>=20'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@webrtc-node/webrtc-win32-x64@1.0.3':
+    resolution: {integrity: sha512-4qJSU1moQucEXs7mu2c7ltsvC4q60r0uJ4fdr87z/VLk9Z0kkFZhvrSVP7+bc+2fbGpHy+qk4XkFhuMg/H4AoA==}
+    engines: {node: '>=20'}
+    cpu: [x64]
+    os: [win32]
+
+  '@webrtc-node/webrtc@1.0.3':
+    resolution: {integrity: sha512-sksbvPT7oMK+ayD9VEA4LdTNxqskwiGYdwrULHHP0sPGiqaiWRzkVxqzz1XE4kJ3ROm5/zYUjSV6RraeKTihsw==}
+    engines: {node: '>=20'}
+
   '@wecom/aibot-node-sdk@1.0.7':
     resolution: {integrity: sha512-51w+sTqunry6GD3HFvmuh0gArMSJDFE418vyvR1wMJHj1N6DaFuGD3HuaY2fazZs3mb9FWeQFX3+vU5t0Qhwmw==}
 
@@ -14643,10 +14747,6 @@ packages:
 
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
-
-  node-datachannel@0.33.7:
-    resolution: {integrity: sha512-rIxbsUYCAcLznFnWWSebBQzrqaMfmQk/I3to85bp9IR7hiFRpHctJhovIDWl0gJIc7wQJbpinnMWLJwKle9U9g==}
-    engines: {node: '>=18.20.0'}
 
   node-domexception@1.0.0:
     resolution: {integrity: sha512-/jKZoMpw0F8GRwl4/eLROPA3cfcXtLApP0QzLmUT/HuPCZWyB7IY9ZrMeKw2O/nFIqPQB3PVM9aYm0F312AXDQ==}
@@ -18834,7 +18934,7 @@ snapshots:
       '@changesets/types': 7.0.0
       import-meta-resolve: 4.2.0
       jsonc-parser: 3.3.1
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@changesets/assemble-release-plan@7.0.0':
     dependencies:
@@ -18842,7 +18942,7 @@ snapshots:
       '@changesets/get-dependents-graph': 3.0.0
       '@changesets/should-skip-package': 1.0.0
       '@changesets/types': 7.0.0
-      semver: 7.8.5
+      semver: 7.8.6
 
   '@changesets/changelog-git@1.0.0':
     dependencies:
@@ -21252,33 +21352,6 @@ snapshots:
 
   '@nodable/entities@3.1.0': {}
 
-  '@node-datachannel/android-arm64@0.33.7':
-    optional: true
-
-  '@node-datachannel/darwin-arm64@0.33.7':
-    optional: true
-
-  '@node-datachannel/darwin-x64@0.33.7':
-    optional: true
-
-  '@node-datachannel/linux-arm64-gnu@0.33.7':
-    optional: true
-
-  '@node-datachannel/linux-arm64-musl@0.33.7':
-    optional: true
-
-  '@node-datachannel/linux-x64-gnu@0.33.7':
-    optional: true
-
-  '@node-datachannel/linux-x64-musl@0.33.7':
-    optional: true
-
-  '@node-datachannel/win32-arm64-msvc@0.33.7':
-    optional: true
-
-  '@node-datachannel/win32-x64-msvc@0.33.7':
-    optional: true
-
   '@node-rs/xxhash-android-arm-eabi@1.7.6':
     optional: true
 
@@ -21354,24 +21427,24 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@npmcli/agent@4.0.2(supports-color@8.1.1)':
+  '@npmcli/agent@4.0.2(supports-color@10.2.2)':
     dependencies:
       agent-base: 7.1.4
-      http-proxy-agent: 7.0.2(supports-color@8.1.1)
-      https-proxy-agent: 7.0.6(supports-color@8.1.1)
+      http-proxy-agent: 7.0.2(supports-color@10.2.2)
+      https-proxy-agent: 7.0.6(supports-color@10.2.2)
       lru-cache: 11.2.4
-      socks-proxy-agent: 8.0.5(supports-color@8.1.1)
+      socks-proxy-agent: 8.0.5(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 
-  '@npmcli/arborist@9.9.4(supports-color@8.1.1)':
+  '@npmcli/arborist@9.9.4(supports-color@10.2.2)':
     dependencies:
       '@gar/promise-retry': 1.0.3
       '@isaacs/string-locale-compare': 1.1.0
       '@npmcli/fs': 5.0.0
       '@npmcli/installed-package-contents': 4.0.0
       '@npmcli/map-workspaces': 5.0.3
-      '@npmcli/metavuln-calculator': 9.0.3(supports-color@8.1.1)
+      '@npmcli/metavuln-calculator': 9.0.3(supports-color@10.2.2)
       '@npmcli/name-from-folder': 4.0.0
       '@npmcli/node-gyp': 5.0.0
       '@npmcli/package-json': 7.0.5
@@ -21389,8 +21462,8 @@ snapshots:
       npm-install-checks: 8.0.0
       npm-package-arg: 13.0.2
       npm-pick-manifest: 11.0.3
-      npm-registry-fetch: 19.1.1(supports-color@8.1.1)
-      pacote: 21.5.3(supports-color@8.1.1)
+      npm-registry-fetch: 19.1.1(supports-color@10.2.2)
+      pacote: 21.5.3(supports-color@10.2.2)
       parse-conflict-json: 5.0.1
       proc-log: 6.1.0
       proggy: 4.0.0
@@ -21430,11 +21503,11 @@ snapshots:
       glob: 15.0.12
       minimatch: 11.0.23
 
-  '@npmcli/metavuln-calculator@9.0.3(supports-color@8.1.1)':
+  '@npmcli/metavuln-calculator@9.0.3(supports-color@10.2.2)':
     dependencies:
       cacache: 20.0.4
       json-parse-even-better-errors: 5.0.0
-      pacote: 21.5.3(supports-color@8.1.1)
+      pacote: 21.5.3(supports-color@10.2.2)
       proc-log: 6.1.0
       semver: 7.7.1
     transitivePeerDependencies:
@@ -23523,21 +23596,21 @@ snapshots:
 
   '@sigstore/protobuf-specs@0.5.2': {}
 
-  '@sigstore/sign@4.1.1(supports-color@8.1.1)':
+  '@sigstore/sign@4.1.1(supports-color@10.2.2)':
     dependencies:
       '@gar/promise-retry': 1.0.3
       '@sigstore/bundle': 4.0.0
       '@sigstore/core': 3.2.1
       '@sigstore/protobuf-specs': 0.5.2
-      make-fetch-happen: 15.0.6(supports-color@8.1.1)
+      make-fetch-happen: 15.0.6(supports-color@10.2.2)
       proc-log: 6.1.0
     transitivePeerDependencies:
       - supports-color
 
-  '@sigstore/tuf@4.0.2(supports-color@8.1.1)':
+  '@sigstore/tuf@4.0.2(supports-color@10.2.2)':
     dependencies:
       '@sigstore/protobuf-specs': 0.5.2
-      tuf-js: 4.1.0(supports-color@8.1.1)
+      tuf-js: 4.1.0(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 
@@ -25868,6 +25941,43 @@ snapshots:
       simple-yenc: 1.0.4
 
   '@webcontainer/env@1.1.1': {}
+
+  '@webrtc-node/webrtc-darwin-arm64@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-darwin-x64@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-linux-arm64-glibc@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-linux-arm64-musl@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-linux-x64-glibc@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-linux-x64-musl@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-win32-arm64@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc-win32-x64@1.0.3':
+    optional: true
+
+  '@webrtc-node/webrtc@1.0.3':
+    dependencies:
+      detect-libc: 2.1.2
+    optionalDependencies:
+      '@webrtc-node/webrtc-darwin-arm64': 1.0.3
+      '@webrtc-node/webrtc-darwin-x64': 1.0.3
+      '@webrtc-node/webrtc-linux-arm64-glibc': 1.0.3
+      '@webrtc-node/webrtc-linux-arm64-musl': 1.0.3
+      '@webrtc-node/webrtc-linux-x64-glibc': 1.0.3
+      '@webrtc-node/webrtc-linux-x64-musl': 1.0.3
+      '@webrtc-node/webrtc-win32-arm64': 1.0.3
+      '@webrtc-node/webrtc-win32-x64': 1.0.3
 
   '@wecom/aibot-node-sdk@1.0.7(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)':
     dependencies:
@@ -29301,12 +29411,12 @@ snapshots:
     dependencies:
       isomorphic.js: 0.2.5
 
-  libnpmpack@9.1.16(supports-color@8.1.1):
+  libnpmpack@9.1.16(supports-color@10.2.2):
     dependencies:
-      '@npmcli/arborist': 9.9.4(supports-color@8.1.1)
+      '@npmcli/arborist': 9.9.4(supports-color@10.2.2)
       '@npmcli/run-script': 10.0.4
       npm-package-arg: 13.0.2
-      pacote: 21.5.3(supports-color@8.1.1)
+      pacote: 21.5.3(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 
@@ -29567,10 +29677,10 @@ snapshots:
       semver: 6.3.1
     optional: true
 
-  make-fetch-happen@15.0.6(supports-color@8.1.1):
+  make-fetch-happen@15.0.6(supports-color@10.2.2):
     dependencies:
       '@gar/promise-retry': 1.0.3
-      '@npmcli/agent': 4.0.2(supports-color@8.1.1)
+      '@npmcli/agent': 4.0.2(supports-color@10.2.2)
       '@npmcli/redact': 4.0.0
       cacache: 20.0.4
       http-cache-semantics: 4.2.0
@@ -29713,6 +29823,23 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  mdast-util-from-markdown@2.1.0(supports-color@10.2.2):
+    dependencies:
+      '@types/mdast': 4.0.4
+      '@types/unist': 3.0.3
+      decode-named-character-reference: 1.3.0
+      devlop: 1.1.0
+      mdast-util-to-string: 4.0.0
+      micromark: 4.0.2(supports-color@10.2.2)
+      micromark-util-decode-numeric-character-reference: 2.0.2
+      micromark-util-decode-string: 2.0.1
+      micromark-util-normalize-identifier: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+      unist-util-stringify-position: 4.0.0
+    transitivePeerDependencies:
+      - supports-color
+
   mdast-util-from-markdown@2.1.0(supports-color@8.1.1):
     dependencies:
       '@types/mdast': 4.0.4
@@ -29725,7 +29852,7 @@ snapshots:
       micromark-util-decode-string: 2.0.1
       micromark-util-normalize-identifier: 2.0.1
       micromark-util-symbol: 2.0.1
-      micromark-util-types: 2.0.2
+      micromark-util-types: 2.0.3
       unist-util-stringify-position: 4.0.0
     transitivePeerDependencies:
       - supports-color
@@ -30640,20 +30767,6 @@ snapshots:
     dependencies:
       semver: 7.7.1
 
-  node-datachannel@0.33.7:
-    dependencies:
-      detect-libc: 2.1.2
-    optionalDependencies:
-      '@node-datachannel/android-arm64': 0.33.7
-      '@node-datachannel/darwin-arm64': 0.33.7
-      '@node-datachannel/darwin-x64': 0.33.7
-      '@node-datachannel/linux-arm64-gnu': 0.33.7
-      '@node-datachannel/linux-arm64-musl': 0.33.7
-      '@node-datachannel/linux-x64-gnu': 0.33.7
-      '@node-datachannel/linux-x64-musl': 0.33.7
-      '@node-datachannel/win32-arm64-msvc': 0.33.7
-      '@node-datachannel/win32-x64-msvc': 0.33.7
-
   node-domexception@1.0.0: {}
 
   node-emoji@2.2.0:
@@ -30795,11 +30908,11 @@ snapshots:
       npm-package-arg: 13.0.2
       semver: 7.7.1
 
-  npm-registry-fetch@19.1.1(supports-color@8.1.1):
+  npm-registry-fetch@19.1.1(supports-color@10.2.2):
     dependencies:
       '@npmcli/redact': 4.0.0
       jsonparse: 1.3.1
-      make-fetch-happen: 15.0.6(supports-color@8.1.1)
+      make-fetch-happen: 15.0.6(supports-color@10.2.2)
       minipass: 7.1.3
       minipass-fetch: 5.0.2
       minizlib: 3.1.0
@@ -31176,7 +31289,7 @@ snapshots:
 
   package-manager-detector@1.9.0: {}
 
-  pacote@21.5.3(supports-color@8.1.1):
+  pacote@21.5.3(supports-color@10.2.2):
     dependencies:
       '@gar/promise-retry': 1.0.3
       '@npmcli/git': 7.0.2
@@ -31190,9 +31303,9 @@ snapshots:
       npm-package-arg: 13.0.2
       npm-packlist: 10.0.4
       npm-pick-manifest: 11.0.3
-      npm-registry-fetch: 19.1.1(supports-color@8.1.1)
+      npm-registry-fetch: 19.1.1(supports-color@10.2.2)
       proc-log: 6.1.0
-      sigstore: 4.1.1(supports-color@8.1.1)
+      sigstore: 4.1.1(supports-color@10.2.2)
       ssri: 13.0.1
       tar: 7.5.21
     transitivePeerDependencies:
@@ -32695,13 +32808,13 @@ snapshots:
 
   signal-exit@4.1.0: {}
 
-  sigstore@4.1.1(supports-color@8.1.1):
+  sigstore@4.1.1(supports-color@10.2.2):
     dependencies:
       '@sigstore/bundle': 4.0.0
       '@sigstore/core': 3.2.1
       '@sigstore/protobuf-specs': 0.5.2
-      '@sigstore/sign': 4.1.1(supports-color@8.1.1)
-      '@sigstore/tuf': 4.0.2(supports-color@8.1.1)
+      '@sigstore/sign': 4.1.1(supports-color@10.2.2)
+      '@sigstore/tuf': 4.0.2(supports-color@10.2.2)
       '@sigstore/verify': 3.1.1
     transitivePeerDependencies:
       - supports-color
@@ -32744,6 +32857,14 @@ snapshots:
   socks-proxy-agent@10.1.0(supports-color@10.2.2):
     dependencies:
       agent-base: 9.0.0
+      debug: 4.4.3(supports-color@10.2.2)
+      socks: 2.8.7
+    transitivePeerDependencies:
+      - supports-color
+
+  socks-proxy-agent@8.0.5(supports-color@10.2.2):
+    dependencies:
+      agent-base: 7.1.4
       debug: 4.4.3(supports-color@10.2.2)
       socks: 2.8.7
     transitivePeerDependencies:
@@ -33335,11 +33456,11 @@ snapshots:
     optionalDependencies:
       fsevents: 2.3.3
 
-  tuf-js@4.1.0(supports-color@8.1.1):
+  tuf-js@4.1.0(supports-color@10.2.2):
     dependencies:
       '@tufjs/models': 4.1.0
-      debug: 4.4.3(supports-color@8.1.1)
-      make-fetch-happen: 15.0.6(supports-color@8.1.1)
+      debug: 4.4.3(supports-color@10.2.2)
+      make-fetch-happen: 15.0.6(supports-color@10.2.2)
     transitivePeerDependencies:
       - supports-color
 
@@ -33850,31 +33971,6 @@ snapshots:
       '@vitest/coverage-v8': 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       jsdom: 26.1.0(supports-color@8.1.1)
-    transitivePeerDependencies:
-      - msw
-
-  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)):
-    dependencies:
-      '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
-      chai: 6.3.0
-      es-module-lexer: 2.3.2
-      expect-type: 1.4.0
-      magic-string: 1.4.5
-      obug: 3.0.0
-      picomatch: 4.0.4
-      std-env: 4.3.0
-      tinybench: 6.2.5
-      tinyexec: 1.3.1
-      tinyglobby: 0.2.17
-      vite: 8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2)
-      why-is-node-running: 3.2.1
-    optionalDependencies:
-      '@opentelemetry/api': 1.9.1
-      '@types/node': 24.10.4
-      '@vitest/coverage-v8': 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
-      '@vitest/ui': 5.1.2(vitest@5.1.2)
-      jsdom: 26.1.0(supports-color@10.2.2)
     transitivePeerDependencies:
       - msw
 

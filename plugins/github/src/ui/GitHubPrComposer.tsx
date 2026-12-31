@@ -1,7 +1,18 @@
 import { ShieldCheck, Trash2, X } from 'lucide-react'
 import { useMemo } from 'react'
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Textarea, Tooltip } from '@cherrystudio/ui'
+import {
+  Button,
+  Composer,
+  ComposerFooter,
+  ComposerInput,
+  ComposerSubmit,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Textarea,
+  Tooltip
+} from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail } from '../server/rpcContract'
 import { type PendingReviewComment, reviewDraftStore, useReviewDraft } from './prReviewDraftStore'
@@ -72,7 +83,7 @@ export function GitHubPrReviewPopover({
         align="end"
         side="bottom"
         sideOffset={6}
-        className="w-[420px] max-w-[calc(100vw-2rem)] space-y-3 p-3.5 shadow-lg">
+        className="w-[420px] max-w-[calc(100vw-2rem)] space-y-3 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-foreground">
             {draft.comments.length > 0
@@ -153,6 +164,7 @@ export function GitHubPrReviewPopover({
 
         <Textarea.Input
           rows={4}
+          size="sm"
           value={draft.summary}
           onChange={(e) => reviewDraftStore.setSummary(prKey, e.target.value)}
           placeholder={t('pr.review.placeholder')}
@@ -219,22 +231,18 @@ export function GitHubPrCommentBox({
   }
 
   return (
-    <div
+    <Composer
       data-testid="github-pr-comment-box"
-      className="space-y-2.5 rounded-xl border border-border bg-card p-3.5 shadow-2xs">
-      <Textarea.Input
+      size="sm"
+      canSubmit={!submitting && Boolean(value.trim())}
+      onSubmit={() => void postComment()}>
+      <ComposerInput
         rows={3}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={t('pr.overview.add_comment_placeholder')}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && value.trim() && !submitting) {
-            e.preventDefault()
-            void postComment()
-          }
-        }}
       />
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <ComposerFooter>
         {detail.state === 'OPEN' && (
           <Button
             type="button"
@@ -257,15 +265,8 @@ export function GitHubPrCommentBox({
             {value.trim() ? t('pr.composer.comment_and_reopen') : t('pr.actions.reopen')}
           </Button>
         )}
-        <Button
-          type="button"
-          size="sm"
-          disabled={submitting || !value.trim()}
-          className="h-7 text-xs"
-          onClick={() => void postComment()}>
-          {t('pr.overview.post_comment')}
-        </Button>
-      </div>
-    </div>
+        <ComposerSubmit>{t('pr.overview.post_comment')}</ComposerSubmit>
+      </ComposerFooter>
+    </Composer>
   )
 }

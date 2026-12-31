@@ -25,8 +25,25 @@ export type {
   RuntimeMcpServerLike,
   RuntimeSessionOptionKey
 } from './capabilities'
-export { buildSkillCommandPrompt, formatRuntimeCommand, skillCommand } from './commands'
-export type { RuntimeCommand, RuntimeCommandCatalog, RuntimeCommandInvocation, RuntimeSkillCommand } from './commands'
+export {
+  buildAttachedSkillPromptAppendix,
+  buildGatewaySkillCommandPrompt,
+  buildSkillCommandPrompt,
+  expandAttachedSkillPrompt,
+  extractSystemPromptText,
+  formatRuntimeCommand,
+  skillCommand
+} from './commands'
+export type {
+  AttachedSkillDescriptor,
+  AttachedSkillPromptMode,
+  RuntimeCommand,
+  RuntimeCommandCatalog,
+  RuntimeCommandInvocation,
+  RuntimeSkillCommand
+} from './commands'
+export { isRuntimeMcpWireTool, normalizeRuntimeMcpToolName } from './mcpEndpoint'
+export type { RuntimeMcpEndpoint } from './mcpEndpoint'
 export type {
   RuntimeId,
   BackendId,

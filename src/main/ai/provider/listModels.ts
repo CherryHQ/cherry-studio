@@ -821,6 +821,7 @@ const openRouterFetcher: ModelFetcher = {
       imageModelsResponse,
       rerankModelsResponse
     )
+    const embeddingModelIds = new Set(embedModelsResponse.data.map((model) => model.id.trim()))
     const imageModelsById = new Map(imageModelsResponse.data.map((model) => [model.id, model]))
     const rerankModelIds = new Set(rerankModelsResponse.data.map((model) => model.id.trim()))
     const { supported, excluded } = partitionOpenAIModels(provider, [
@@ -848,6 +849,9 @@ const openRouterFetcher: ModelFetcher = {
               }
             : {})
         })
+        if (embeddingModelIds.has(m.id.trim())) {
+          model.capabilities = [...(model.capabilities ?? []), MODEL_CAPABILITY.EMBEDDING]
+        }
         if (rerankModelIds.has(m.id.trim())) {
           model.capabilities = Array.from(new Set([...(model.capabilities ?? []), MODEL_CAPABILITY.RERANK]))
         }
@@ -905,7 +909,7 @@ const ppioFetcher: ModelFetcher = {
     ])
     warnSkippedOpenAIModelEntries(provider.id, chat, embed, reranker)
     const modelsById = new Map<string, Partial<Model>>()
-    const mergeModel = (model: OpenAIModelResponseItem, capability?: (typeof MODEL_CAPABILITY.RERANK)[]) => {
+    const mergeModel = (model: OpenAIModelResponseItem, capability?: Model['capabilities']) => {
       const id = model.id?.trim()
       if (!id) return
 
@@ -921,7 +925,7 @@ const ppioFetcher: ModelFetcher = {
     }
 
     for (const model of chat.data) mergeModel(model)
-    for (const model of embed.data) mergeModel(model)
+    for (const model of embed.data) mergeModel(model, [MODEL_CAPABILITY.EMBEDDING])
     for (const model of reranker.data) mergeModel(model, [MODEL_CAPABILITY.RERANK])
 
     return listing(Array.from(modelsById.values()))

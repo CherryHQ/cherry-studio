@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 import type { PermissionModeCard } from '@renderer/types/agent'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { isCustomLocalAgent, LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentConfiguration, AgentType } from '@shared/data/types/agent'
 import type { ModelSnapshot } from '@shared/data/types/message'
@@ -44,7 +44,11 @@ export function getAgentDescriptionForDisplay(
 ): string {
   if (agent.localRuntime) {
     const preset = LOCAL_AGENT_PRESETS.find((p) => p.id === agent.localRuntime?.presetId)
-    return `${t('local_agents.badge')} · ${preset?.name ?? 'ACP'}`
+    const runtimeName = preset?.name ?? 'ACP'
+    if (isCustomLocalAgent(agent)) {
+      return agent.description ? `${runtimeName} · ${agent.description}` : runtimeName
+    }
+    return `${t('local_agents.badge')} · ${runtimeName}`
   }
   if (agent.description) return agent.description
   // Builtin contract: an empty DB description means the bundle/UI owns the localized

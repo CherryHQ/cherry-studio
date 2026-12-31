@@ -1,11 +1,17 @@
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
+import { afterEach, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { OutputFor } from '@shared/ipc/types'
+import { surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfaceBadge, SurfaceContent } from '../PluginSurface'
+import { SurfaceGenUi } from '../SurfaceDocument'
+
+vi.unmock('@cherrystudio/ui')
 
 const scope = { sessionId: 'session', workspaceId: 'work', workspacePath: '/repo', isStreaming: false }
 const { request, on, resets, events } = vi.hoisted(() => {
@@ -38,7 +44,7 @@ function reading(count: number, revision: number): OutputFor<'plugin.surface.rea
   return {
     badge: { label: String(count), tone: 'error' },
     revision,
-    refs: ['detail'],
+    bindings: [{ kind: 'page', ref: 'detail', slot: 'summary' }],
     summary: {
       elements: [
         { type: 'Text', id: 'check', props: { text: count + ' failed' } },
@@ -47,6 +53,77 @@ function reading(count: number, revision: number): OutputFor<'plugin.surface.rea
     }
   }
 }
+
+it('keeps the full badge name and only activates an explicitly bound host control, including on text fallback', async () => {
+  const user = userEvent.setup()
+  const label = '#42 · 2 checks failed'
+  const snapshot = (revision: number, content: unknown) =>
+    surfaceReading.parse({
+      revision,
+      bindings: [{ kind: 'page', slot: 'badge', ref: 'review' }],
+      badge: { label, tone: 'error', actionRef: 'review', content }
+    })
+  request.mockResolvedValueOnce(snapshot(1, { elements: [{ type: 'Text', id: 'n', props: { text: '#42' } }] }))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const activate = vi.fn().mockResolvedValue(undefined)
+  const parent = vi.fn()
+  const row = (onActivate?: () => Promise<void>) => (
+    <div onClick={parent}>
+      <SurfaceBadge scope={scope} views={views} onActivate={onActivate} />
+      <button type="button">Next</button>
+    </div>
+  )
+  const app = render(row())
+  const pane = within(app.container)
+  const name = { name: label }
+  expect((await pane.findByRole('img', name)).title).toBe(label)
+  await user.tab()
+  expect(pane.getByRole('button', { name: 'Next' })).toHaveFocus()
+  app.rerender(row(activate))
+  await user.tab({ shift: true })
+  const button = pane.getByRole('button', name)
+  expect(button).toHaveFocus()
+  await user.keyboard('{Enter} ')
+  await user.click(within(button).getByText('#42'))
+  expect(activate).toHaveBeenCalledTimes(3)
+  expect(parent).not.toHaveBeenCalled()
+  request.mockResolvedValueOnce(snapshot(2, { elements: [{ type: 'Button', id: 'bad', props: { label: 'Go' } }] }))
+  await act(() => views.refresh())
+  fireEvent(window, new Event('resize'))
+  expect(button).toHaveFocus()
+  expect(button.title).toBe(label)
+  expect(within(button).getByText(label)).toBeTruthy()
+  await user.keyboard('{Enter}')
+  expect(activate).toHaveBeenCalledTimes(4)
+  app.rerender(row())
+  expect(pane.queryByRole('button', name)).toBeNull()
+  expect(pane.getByTitle(label)).toHaveAccessibleName(label)
+  fireEvent.click(button)
+  expect(activate).toHaveBeenCalledTimes(4)
+  act(() => views.dispose())
+})
+
+it('ignores extra styling and JSX overrides on plugin documents and their hints', async () => {
+  type Props = ComponentProps<typeof SurfaceGenUi>
+  expectTypeOf<Extract<keyof Props, 'style' | 'className' | 'actionHint' | 'imageComponent'>>().toEqualTypeOf<never>()
+  const extras = { className: 'untrusted-style', style: { opacity: 0.23 } }
+  const props = {
+    input: reading(3, 1).summary,
+    actions: new Map([['detail', vi.fn()]]),
+    hint: {
+      actionRef: 'detail',
+      content: { elements: [{ id: 'preview', type: 'Text' as const, props: { text: 'Approved preview' } }] },
+      ...extras
+    },
+    actionHint: { actionRef: 'detail', content: <span>Injected preview</span> },
+    ...extras
+  }
+  const app = render(<SurfaceGenUi {...props} layout="inline" interactive />)
+  fireEvent.keyDown(document, { key: 'Tab' })
+  await act(async () => app.getByRole('button', { name: 'Inspect' }).focus())
+  expect(await app.findByRole('tooltip')).toHaveTextContent('Approved preview')
+  expect(document.querySelector('.untrusted-style, [style*="0.23"]')).toBeNull()
+})
 
 it('shares one reading between slots, preserves historical data and disconnects stale actions', async () => {
   const saved = reading(3, 1)
@@ -94,6 +171,7 @@ it('removes a previous scope synchronously and ignores late reads from retired m
   request.mockImplementation((path: string) => (path === 'plugin.surface.read' ? pending.promise : Promise.resolve()))
   const views = new SurfaceViews('cherry.demo', 1)
   const live = render(<SurfaceBadge views={views} scope={scope} />)
+  await act(async () => {})
   const first = request.mock.calls[0][1].instance
   request.mockImplementation((path: string) =>
     Promise.resolve(path === 'plugin.surface.read' ? reading(1, 1) : undefined)
@@ -109,13 +187,19 @@ it('removes a previous scope synchronously and ignores late reads from retired m
 
 it('keeps view filters local across windows and never rolls a live reading back', async () => {
   const { default: tasks } = await import('@cherrystudio/gen-ui-protocol/fixtures/tasks.json')
-  request.mockResolvedValue({ ...reading(3, 4), summary: tasks, refs: ['open-build'] })
+  request.mockResolvedValue({
+    ...reading(3, 4),
+    summary: tasks,
+    bindings: [{ kind: 'page', ref: 'open-build', slot: 'summary' }]
+  })
   const left = new SurfaceViews('cherry.demo', 3)
   const right = new SurfaceViews('cherry.demo', 3)
   const open = vi.fn(async () => {})
   const first = within(render(<SurfaceContent scope={scope} views={left} open={open} />).container)
   const other = within(render(<SurfaceContent scope={scope} views={right} open={open} />).container)
   fireEvent.click(await first.findByRole('radio', { name: 'Failed' }))
+  fireEvent(window, new Event('resize'))
+  expect(request).toHaveBeenCalledTimes(2)
   expect(first.getAllByRole('row')).toHaveLength(2)
   expect(other.getAllByRole('row')).toHaveLength(3)
   const before = request.mock.calls[0][1].instance
@@ -140,6 +224,7 @@ it('refreshes one shared reading after a server mutation and ignores a pre-mutat
       <SurfaceContent scope={scope} views={views} open={vi.fn()} />
     </>
   )
+  await act(async () => {})
   const event = { pluginId: 'cherry.demo', generation: 3, instance: request.mock.calls[0][1].instance }
   act(() => {
     events.get('plugin.surface.invalidate')?.({ ...event, pluginId: 'another.plugin' })
@@ -168,7 +253,7 @@ it('releases hidden slots and picks up the current result after returning withou
   request.mockImplementation(async (name: string) => (name === 'plugin.surface.read' ? reading(3, 1) : undefined))
   const views = new SurfaceViews('cherry.demo', 3)
   const visible = { ...scope, environmentId: null, locale: 'en-us' }
-  const off = views.subscribe(visible, vi.fn())
+  const off = views.subscribe(visible, 'badge', vi.fn())
   await vi.advanceTimersByTimeAsync(0)
   const first = views.current(visible)!
   expect(first.badge?.label).toBe('3')
@@ -176,6 +261,9 @@ it('releases hidden slots and picks up the current result after returning withou
   document.dispatchEvent(new Event('visibilitychange'))
   expect(request).toHaveBeenLastCalledWith('plugin.surface.release', first.owner)
   request.mockClear()
+  await expect(
+    views.invoke(visible, { ...first.owner, revision: first.revision, slot: 'summary', ref: 'read-3' })
+  ).rejects.toThrow()
   window.dispatchEvent(new Event('focus'))
   window.dispatchEvent(new Event('online'))
   await vi.advanceTimersByTimeAsync(180_000)
@@ -274,8 +362,8 @@ it('refreshes translated readings while keeping only the latest selection for th
   const en = { sessionId: 's', workspaceId: 'work', workspacePath: '/repo', environmentId: 'tree', locale: 'en-us' }
   const zh = { ...en, locale: 'zh-cn' }
   request.mockResolvedValueOnce(reading(1, 1)).mockResolvedValueOnce(reading(2, 2))
-  const offEn = views.subscribe(en, vi.fn())
-  const offZh = views.subscribe(zh, vi.fn())
+  const offEn = views.subscribe(en, 'badge', vi.fn())
+  const offZh = views.subscribe(zh, 'badge', vi.fn())
   await views.refresh()
   expect(views.current(en)?.owner.instance).not.toBe(views.current(zh)?.owner.instance)
   for (const [source, token] of [
@@ -283,8 +371,13 @@ it('refreshes translated readings while keeping only the latest selection for th
     [zh, 'latest']
   ] as const) {
     const current = views.current(source)!
-    request.mockResolvedValueOnce(token)
-    await views.navigate(source, { ...current.owner, revision: current.revision, ref: current.refs[0] })
+    request.mockResolvedValueOnce({ kind: 'page', token })
+    await views.navigate(source, {
+      ...current.owner,
+      revision: current.revision,
+      ref: current.bindings[0].ref,
+      slot: 'summary'
+    })
   }
   expect(views.target(en)).toBe('latest')
   expect(views.target({ ...en, environmentId: 'other' })).toBeUndefined()
@@ -315,4 +408,113 @@ it('projects the environment label only to its owner and refreshes it on rename'
   expect(pane.queryByText('feat/one')).toBeNull()
   live.unmount()
   views.dispose()
+})
+
+it('coalesces mount demand, drops the summary on shrink and ignores the late larger reading', async () => {
+  const pending = Promise.withResolvers<OutputFor<'plugin.surface.read'>>()
+  const source = { sessionId: 's', workspaceId: 'work', workspacePath: '/repo', environmentId: null, locale: 'en-us' }
+  const views = new SurfaceViews('cherry.demo', 3)
+  const demand: string[][] = []
+  request.mockImplementation(async (name, input) => {
+    if (name !== 'plugin.surface.read') return
+    demand.push(input.demand)
+    return demand.length === 2
+      ? pending.promise
+      : { revision: demand.length, bindings: [], badge: { label: 'Current', tone: 'neutral' } }
+  })
+  const badge = views.subscribe(source, 'badge', vi.fn())
+  await views.refresh()
+  expect(demand).toEqual([['badge']])
+  const first = views.subscribe(source, 'summary', vi.fn())
+  const second = views.subscribe(source, 'summary', vi.fn())
+  await Promise.resolve()
+  expect(demand).toEqual([['badge'], ['badge', 'summary']])
+  first()
+  await Promise.resolve()
+  expect(demand).toHaveLength(2)
+  second()
+  await Promise.resolve()
+  await views.refresh()
+  pending.resolve(reading(10, 99))
+  await Promise.resolve()
+  expect(demand).toEqual([['badge'], ['badge', 'summary'], ['badge']])
+  expect(views.current(source)?.summary).toBeUndefined()
+  expect(views.current(source)?.badge?.label).toBe('Current')
+  badge()
+  expect(request).toHaveBeenLastCalledWith(
+    'plugin.surface.release',
+    expect.objectContaining({ pluginId: 'cherry.demo' })
+  )
+  views.dispose()
+})
+
+it('renders an inline summary once and exposes its preview on keyboard focus without invoking the action', async () => {
+  request.mockResolvedValue({
+    ...reading(3, 1),
+    summary: {
+      elements: [
+        { type: 'Button', id: 'inspect', props: { label: 'Inspect', actionRef: 'detail' } },
+        { type: 'Menu', id: 'menu', props: { label: 'More', compact: true }, children: ['edit'] },
+        { type: 'Button', id: 'edit', props: { label: 'Edit', actionRef: 'edit' } }
+      ]
+    },
+    bindings: [
+      { kind: 'page', slot: 'summary', ref: 'detail' },
+      { kind: 'page', slot: 'summary', ref: 'edit' }
+    ],
+    summaryInline: {
+      hint: { actionRef: 'detail', content: { elements: [{ type: 'Text', id: 'tests', props: { text: 'Tests +3' } }] } }
+    }
+  })
+  const views = new SurfaceViews('cherry.demo', 3)
+  const open = vi.fn(async () => {})
+  const renderSection = vi.fn((body) => body)
+  const app = render(<SurfaceContent scope={scope} views={views} open={open} renderSection={renderSection} />)
+  const button = await within(app.container).findByRole('button', { name: 'Inspect' })
+  expect(renderSection).not.toHaveBeenCalled()
+  fireEvent.keyDown(document, { key: 'Tab' })
+  await act(async () => button.focus())
+  await waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Tests +3'))
+  expect(button.getAttribute('aria-describedby')).toBe(document.querySelector('[role="tooltip"]')?.id)
+  const menu = within(app.container).getByRole('button', { name: 'More' })
+  await act(async () => menu.focus())
+  await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull())
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(button)
+  expect(open).toHaveBeenCalledOnce()
+  act(() => views.dispose())
+})
+
+it('keeps an unchanged inline menu open across focus refreshes and closes it when its choices change', async () => {
+  const row = (revision: number, label = 'Commit') => ({
+    revision,
+    summaryInline: {},
+    summary: {
+      elements: [
+        { type: 'Menu', id: 'menu', props: { label: 'More', compact: true }, children: ['item'] },
+        { type: 'Button', id: 'item', props: { label, actionRef: 'commit' } }
+      ]
+    },
+    bindings: [{ kind: 'host', slot: 'summary', ref: 'commit' }]
+  })
+  request.mockResolvedValueOnce(row(1))
+  const views = new SurfaceViews('cherry.demo', 3)
+  const open = vi.fn(async () => {})
+  const app = render(<SurfaceContent scope={scope} views={views} open={open} />)
+  const menu = await within(app.container).findByRole('button', { name: 'More' })
+  const show = async () => {
+    fireEvent.keyDown(menu, { key: 'Enter' })
+    await within(document.body).findByRole('menuitem', { name: 'Commit' })
+  }
+  await show()
+  request.mockResolvedValueOnce(row(2))
+  await act(() => views.refresh())
+  fireEvent.click(within(document.body).getByRole('menuitem', { name: 'Commit' }))
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ revision: 2, ref: 'commit' }))
+  await show()
+  request.mockResolvedValueOnce(row(3, 'Push'))
+  await act(() => views.refresh())
+  await waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+  expect(open).toHaveBeenCalledOnce()
+  act(() => views.dispose())
 })

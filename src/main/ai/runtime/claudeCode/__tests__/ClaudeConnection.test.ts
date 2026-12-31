@@ -8,6 +8,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
@@ -15,13 +16,13 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { bindLocalContext, localContext, type LocalLaunchTarget } from '@main/ai/agentSession/localContext'
+import type { IssueSessionMcpGatewayInput } from '@main/ai/mcp/gateway/types'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
 import * as processRunner from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
-import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection, probeLocalClaude } from '../LocalClaudeConnection'
@@ -55,10 +56,6 @@ vi.mock('@cherrystudio/agent-runtime-claude-code', async () => {
 vi.mock(import('../localClaudeLaunch'), async (load) => ({
   ...(await load()),
   resolveClaudeLaunch: vi.fn()
-}))
-vi.mock(import('../../../mcp/localAgentBrowserBridge'), async (load) => ({
-  ...(await load()),
-  acquireLocalAgentBrowserLease: vi.fn()
 }))
 
 const db = setupTestDatabase()
@@ -323,13 +320,21 @@ it('applies session permissions and effort on the active query and still asks in
 
 function provideBrowserLease() {
   const dispose = vi.fn(async () => {})
-  vi.mocked(acquireLocalAgentBrowserLease).mockResolvedValue({
+  const issueSessionMcpGateway = vi.fn(async (_input: IssueSessionMcpGatewayInput) => ({
+    serverName: 'cherry_studio' as const,
+    leaseId: 'lease-1',
     url: 'http://localhost/mcp',
     token: 'test',
     headers: { Authorization: 'Bearer browser-lease-secret' },
+    listApprovedToolNames: async () => ['automation__js', 'automation__reset'],
+    resolveToolDisplayInfo: () => undefined,
+    hasActiveSseSubscriber: () => false,
+    notifyToolsChanged: async () => {},
     dispose
-  })
-  return dispose
+  }))
+  vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
+    name === 'ApiGatewayService' ? { issueSessionMcpGateway } : undefined) as typeof application.getExisting)
+  return { dispose, issueSessionMcpGateway }
 }
 
 it('keeps Cherry model credentials off the command line on the first compatible CLI', async () => {
@@ -355,14 +360,14 @@ it.each([
 
 it('binds browser permissions to the session mode and releases its lease', async () => {
   vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce('2.1.326 (Claude Code)')
-  const dispose = provideBrowserLease()
+  const { dispose, issueSessionMcpGateway } = provideBrowserLease()
   const { connection, options, spawn } = await session()
-  const browser = vi.mocked(acquireLocalAgentBrowserLease).mock.calls[0][0]
-  expect(options.mcpServers?.automation).toMatchObject({ type: 'http', url: 'http://localhost/mcp' })
+  const gatewayInput = issueSessionMcpGateway.mock.calls[0][0]
+  expect(options.mcpServers?.cherry_studio).toMatchObject({ type: 'http', url: 'http://localhost/mcp' })
   expect(spawn.mock.calls[0][0].args.join(' ')).not.toContain('browser-lease-secret')
-  expect(browser.permissionMode()).not.toBe('plan')
+  expect(gatewayInput.permissionMode?.()).not.toBe('plan')
   await connection.setMode('claude-mode', 'plan')
-  expect(browser.permissionMode()).toBe('plan')
+  expect(gatewayInput.permissionMode?.()).toBe('plan')
   await connection.close()
   expect(dispose).toHaveBeenCalledTimes(1)
 })

@@ -5,6 +5,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { messageHandlers } from '@data/api/handlers/messages'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
@@ -15,6 +16,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { messageService } from '@data/services/MessageService'
 import { topicService } from '@data/services/TopicService'
 import { generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({
   notifyDataApiDataChangeMock: vi.fn()
@@ -680,6 +682,40 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1')?.updatedAt).toBe(Date.parse(before.updatedAt))
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
+    })
+
+    it('updates turnOptions when provided and preserves existing turnOptions when omitted', async () => {
+      await seedMultiModelTree()
+      const initialTurnOptions = { reasoningEffort: 'low' as const, serviceTier: 'flex' as const, fastMode: true }
+      const nextTurnOptions = { reasoningEffort: 'high' as const, serviceTier: 'standard' as const, fastMode: false }
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: {
+            parts: [{ type: 'data-error', data: { message: 'failed' } }],
+            modelSelection: 'explicit',
+            turnOptions: initialTurnOptions
+          },
+          status: 'error'
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const preserved = messageService.resetAssistantForRetry('m-a1')
+      expect(preserved.data).toMatchObject({ modelSelection: 'explicit', turnOptions: initialTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: initialTurnOptions
+      })
+
+      dbh.db.update(messageTable).set({ status: 'error' }).where(eq(messageTable.id, 'm-a1')).run()
+
+      const overridden = messageService.resetAssistantForRetry('m-a1', { turnOptions: nextTurnOptions })
+      expect(overridden.data).toMatchObject({ modelSelection: 'explicit', turnOptions: nextTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: nextTurnOptions
+      })
     })
   })
 
@@ -2147,6 +2183,31 @@ describe('MessageService', () => {
     })
   })
 
+  it('keeps a saved edit when an inline translation finishes or is removed', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000fa08'
+    await seedTopicWithRoot('topic-translation')
+    await seedFileEntry(fileId)
+    const data = partsWithPersistedToolOutput(fileId)
+    const { id } = messageService.create('topic-translation', { role: 'assistant', status: 'success', data })
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    messageService.update(id, { translation: { ...translation, content: '' } })
+    const parts = messageService.getById(id).data.parts!
+    const edited = { type: 'text' as const, text: 'Edited' }
+    messageService.update(id, { data: { parts: [edited, ...parts.slice(1)] } })
+
+    const route = messageHandlers['/messages/:id']
+    const reply = await route.PATCH({ params: { id }, query: undefined, body: { translation } })
+    const translated = { type: 'data-translation', data: translation }
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1], translated])
+    expect(reply).toMatchObject({
+      data: { parts: [edited, { output: { $deferredToolResult: { messageId: id } } }, translated] }
+    })
+
+    await route.PATCH({ params: { id }, query: undefined, body: { translation: null } })
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1]])
+    expect(dbh.db.select().from(chatMessageFileRefTable).all()).toMatchObject([{ sourceId: id, fileEntryId: fileId }])
+  })
+
   describe('update — parent validation', () => {
     it('rejects a self-parent without persisting any part of the patch', async () => {
       const rootId = await seedTopicWithRoot('topic-parent')
@@ -2402,6 +2463,26 @@ describe('MessageService', () => {
       expect(refs[0]).toMatchObject({ fileEntryId: fileId, sourceId: message.id, role: 'attachment' })
     })
 
+    it('preserves tool results when an edit echoes their previews, including repeated call IDs', async () => {
+      const topicId = 'topic-edit-tool-previews'
+      const files = ['019606a0-0000-7000-8000-00000000fa08', '019606a0-0000-7000-8000-00000000fa09']
+      await seedTopicWithRoot(topicId)
+      for (const file of files) await seedFileEntry(file)
+      const tools = files.map((file) => partsWithPersistedToolOutput(file).parts![1])
+      const { id } = messageService.create(topicId, { role: 'assistant', status: 'success', data: { parts: tools } })
+
+      const previews = projectMessagePartsForRenderer(tools, topicId, id)
+      expect(previews[0]).toMatchObject({ output: { $deferredToolResult: { messageId: id } } })
+      const text = { type: 'text' as const, text: 'Edited answer' }
+      const body = { data: { parts: [text, ...previews] } }
+      const reply = await messageHandlers['/messages/:id'].PATCH({ params: { id }, query: undefined, body })
+
+      expect(messageService.getById(id).data.parts).toEqual([text, ...tools])
+      expect(reply).toMatchObject(body)
+      const refs = dbh.db.select().from(chatMessageFileRefTable).where(eq(chatMessageFileRefTable.sourceId, id)).all()
+      expect(refs.map((ref) => ref.fileEntryId).sort()).toEqual(files)
+    })
+
     it('writes a tool_output ref for a persisted tool-output envelope', async () => {
       const topicId = 'topic-ref-tool-output'
       const fileId = '019606a0-0000-7000-8000-00000000fa08'
@@ -2651,6 +2732,79 @@ describe('MessageService', () => {
 
       const [topic] = await dbh.db.select().from(topicTable).where(eq(topicTable.id, 'topic-sibling-status')).limit(1)
       expect(topic.activeNodeId).toBe(sibling.id)
+    })
+
+    it('ignores a disabled provider on an inactive ungrouped reply', async () => {
+      await seedMultiModelTree()
+      dbh.db.update(messageTable).set({ siblingsGroupId: 0 }).run()
+      dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+      dbh.db
+        .update(userProviderTable)
+        .set({ isEnabled: false })
+        .where(eq(userProviderTable.providerId, 'provider-a'))
+        .run()
+
+      const sibling = messageService.createSibling('m-root', mainText('edited'))
+      expect(topicService.getById('topic-1').activeNodeId).toBe(sibling.id)
+    })
+
+    it.each(['yi', 'local-llm'])(
+      'rejects a persisted but unavailable %s resend target before forking',
+      async (providerId) => {
+        await seedMultiModelTree()
+        dbh.db.insert(userProviderTable).values({ providerId, name: providerId, orderKey: 'z1' }).run()
+        dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+        const id = createUniqueModelId(providerId, 'missing-bundle')
+        dbh.db
+          .insert(userModelTable)
+          .values({
+            id,
+            providerId,
+            modelId: 'missing-bundle',
+            presetModelId: 'missing-bundle',
+            name: 'Model',
+            orderKey: 'z1',
+            isEnabled: true
+          })
+          .run()
+        dbh.db.update(messageTable).set({ modelId: id }).where(eq(messageTable.id, 'm-a2')).run()
+
+        expect(() => messageService.createSibling('m-root', mainText('edited'))).toThrow(
+          expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+        )
+        expect(topicService.getById('topic-1').activeNodeId).toBe('m-follow')
+        expect(messageService.getById('m-root').siblingsGroupId).toBe(0)
+      }
+    )
+
+    it.each(['model', 'provider'])('keeps the active branch when a resend %s was deleted', async (removed) => {
+      await seedMultiModelTree()
+      dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+      dbh.db
+        .update(messageTable)
+        .set({
+          messageSnapshot: {
+            id: 'assistant',
+            name: 'Assistant',
+            model: { id: 'model-B', name: 'B', provider: 'provider-b' }
+          }
+        })
+        .where(eq(messageTable.id, 'm-a2'))
+        .run()
+      if (removed === 'provider') {
+        dbh.db.delete(userProviderTable).where(eq(userProviderTable.providerId, 'provider-b')).run()
+      } else {
+        dbh.db
+          .delete(userModelTable)
+          .where(eq(userModelTable.id, createUniqueModelId('provider-b', 'model-B')))
+          .run()
+      }
+
+      expect(() => messageService.createSibling('m-root', mainText('edited'))).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+      expect(topicService.getById('topic-1').activeNodeId).toBe('m-follow')
+      expect(messageService.getById('m-root').siblingsGroupId).toBe(0)
     })
 
     it('rejects before mutating sibling grouping or inserting a row when the inherited resend provider is disabled (#29970)', async () => {

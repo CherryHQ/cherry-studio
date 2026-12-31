@@ -49,11 +49,20 @@ export { CancelledError, type QueryClient, QueryObserver } from '@tanstack/query
 export type { PluginCache, PluginCacheNamespace, PluginCacheNamespaceOptions } from './cache'
 export type {
   SurfaceAction,
+  SurfaceBinding,
+  SurfaceCommand,
+  SurfaceCommandResult,
+  SurfaceHostAction,
+  SurfaceIcon,
+  SurfaceSlot,
+  SurfaceSlotReader,
+  SurfaceValues,
   SurfaceDeclaration,
   SurfaceEventTarget,
   PageWindowAction,
   SurfacePageAction,
   SurfacePageRequest,
+  SurfacePageTab,
   SurfaceProvider,
   SurfaceReader,
   SurfaceScope,
@@ -211,6 +220,11 @@ export interface PluginEntityWriteIntent {
   readonly value: unknown
 }
 
+export interface PluginGeneratedImage {
+  readonly mimeType: string
+  readonly base64: string
+}
+
 export interface ServerPluginContext {
   readonly api: ServerPluginApi
   readonly pluginId: string
@@ -218,6 +232,17 @@ export interface ServerPluginContext {
   readonly logger: ServerPluginLogger
   /** Share current reads from local or remote sources within this activation. Observe live views and invalidate after writes. */
   readonly query: QueryClient
+  readonly model: {
+    /** Requires model.generate. Quick uses default chat when the user has not set a quick model. */
+    generateText(input: {
+      model: 'default' | 'quick'
+      prompt: string
+      system?: string
+      signal?: AbortSignal
+    }): Promise<string>
+    /** Requires model.image.generate. The host returns generated image bytes without file paths or credentials. */
+    generateImage(input: { prompt: string; signal?: AbortSignal }): Promise<readonly PluginGeneratedImage[]>
+  }
   /** Explicit disposable values such as turn snapshots. Use query for loads, storage for durable state and secrets for credentials. */
   readonly cache: PluginCache
   readonly storage: PluginStorageHandle

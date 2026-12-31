@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { t } from '@main/i18n'
+
 vi.mock('@logger', () => ({
   loggerService: {
     withContext: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
-  }
-}))
-
-vi.mock('electron', () => ({
-  app: {
-    getPath: () => '/mock/userData'
   }
 }))
 
@@ -215,6 +211,26 @@ describe('WeChatAdapter', () => {
         userName: 'user-123',
         text: 'Hello bot'
       })
+    )
+  })
+
+  it('asks the sender to retry when no media arrives and keeps usable parts on partial failure', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const message = vi.fn()
+    adapter.on('message', message)
+    const incoming = { userId: 'user-1', text: '', _imageItems: [{}], _fileItems: [{}] }
+
+    await messageHandler!(incoming)
+    expect(message).not.toHaveBeenCalled()
+    expect(mockBot.reply).toHaveBeenCalledWith(incoming, t('common.channel_message_dropped'))
+
+    mockBot.downloadImage.mockResolvedValueOnce('data:image/png;base64,YQ==')
+    mockBot.reply.mockRejectedValueOnce(new Error('offline'))
+    await messageHandler!({ ...incoming, text: '[video]' })
+    expect(mockBot.reply).toHaveBeenLastCalledWith(expect.anything(), t('common.channel_attachment_dropped'))
+    expect(message).toHaveBeenCalledWith(
+      expect.objectContaining({ text: '[video]', images: [{ media_type: 'image/png', data: 'YQ==' }] })
     )
   })
 
