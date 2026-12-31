@@ -143,7 +143,7 @@ const HistoryTopBar = ({
                   event.stopPropagation()
                   onStatusSelect(ALL_SOURCE_ID)
                 }}
-                className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/status-select:pointer-events-auto group-focus-within/status-select:opacity-100 group-hover/status-select:pointer-events-auto group-hover/status-select:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
+                className="pointer-events-none absolute top-1/2 right-2 flex size-5 min-h-0 shrink-0 -translate-y-1/2 items-center justify-center rounded-full bg-transparent p-0 text-muted-foreground opacity-0 shadow-none transition-[background-color,color,opacity] group-focus-within/status-select:pointer-events-auto group-focus-within/status-select:opacity-100 group-hover/status-select:pointer-events-auto group-hover/status-select:opacity-100 hover:bg-muted hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 no-hover:pointer-events-auto no-hover:opacity-100">
                 <X size={12} />
               </Button>
             ) : null}
@@ -190,7 +190,7 @@ const HistoryTopBar = ({
         description={t('history.records.bulkMoveTopics.description', { count: selectedCount })}
         content={
           <div className="space-y-2">
-            <div className="text-muted-foreground text-xs leading-4 font-medium">
+            <div className="text-xs leading-4 font-medium text-muted-foreground">
               {t('history.records.bulkMoveTopics.target')}
             </div>
             <SelectDropdown

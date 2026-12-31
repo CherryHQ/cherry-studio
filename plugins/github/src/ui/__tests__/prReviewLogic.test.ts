@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { summarizeChecks } from '../../review'
 import type { AccountPullRequestDetail, PullRequestCheck } from '../../server/rpcContract'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import {
   countUnresolvedThreadsByFile,
-  summarizeChecks,
   formatCheckDuration,
   applyReactionToggle,
   buildConversation,

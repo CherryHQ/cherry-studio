@@ -64,6 +64,7 @@ import type {
 } from '@cherrystudio/agent-runtime-pi-durable'
 import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
@@ -131,7 +132,6 @@ import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
 import { withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
-import type { McpTool } from '@shared/types/mcp'
 
 import type * as AgentMcpServers from '../agentMcpServers'
 import { prepareClaudeBranch } from '../claudeCode/claudeContext'
@@ -226,7 +226,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
     }
   }
 })
-vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
+vi.mock('./gatewayModelBinding', async (importOriginal) => ({
+  ...(await importOriginal<typeof GatewayBinding>()),
+  createPiGatewayModelBinding: mocks.binding
+}))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
@@ -450,7 +453,6 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
-        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
@@ -2490,7 +2492,8 @@ describe('desktop Pi Durable connection', () => {
       .toBuffer()
     const content = bytes.toString('base64')
     const read = vi.fn().mockResolvedValue({ content, mime: 'image/png' })
-    MockApplicationUtils.setService('FileManager', { read })
+    const currentPath = join(directory, 'relocated.png')
+    MockApplicationUtils.setService('FileManager', { read, getPhysicalPath: () => currentPath })
     onTestFinished(() => MockApplicationUtils.resetServices())
     dbh.db
       .insert(fileEntryTable)
@@ -2542,6 +2545,8 @@ describe('desktop Pi Durable connection', () => {
       expect(read).toHaveBeenCalledTimes(1)
     } else {
       expect(request?.content).toContain('sample.png')
+      expect(request?.content).toContain(currentPath)
+      expect(request?.content).not.toContain(join(directory, 'sample.png'))
       expect(read).not.toHaveBeenCalled()
     }
     expect(text(events)).toContain('Hello world')
@@ -3203,12 +3208,9 @@ describe('desktop Pi Durable connection', () => {
     }
   })
 
-  it.each([
-    { modelLimit: 0, summaryBudget: 13_107 },
-    { modelLimit: 4096, summaryBudget: 4096 }
-  ])(
+  it.each([{ modelLimit: 0 }, { modelLimit: 4096 }])(
     'writes a standalone compaction summary with a model limit of $modelLimit',
-    async ({ modelLimit, summaryBudget }) => {
+    async ({ modelLimit }) => {
       mocks.binding.mockImplementation(async () =>
         createTestBinding({
           model: { ...MODEL, contextWindow: 1_000_000, maxTokens: modelLimit },
@@ -3225,10 +3227,11 @@ describe('desktop Pi Durable connection', () => {
 
       await expect(connection.compact!()).resolves.toEqual({
         status: 'confirmed',
-        value: { compacted: true, summary: 'Compacted history' }
+        value: { compacted: true, summary: 'Compacted history', firstKeptMessageId: expect.any(String) }
       })
       expect(script.calls).toHaveLength(3)
-      expect(script.calls[2].maxTokens).toBe(summaryBudget)
+      // Pi Durable 1.12+ leaves summary maxTokens unset so the provider sizes output from the model limit (#13546).
+      expect(script.calls[2].maxTokens).toBeUndefined()
     }
   )
 
@@ -7553,6 +7556,71 @@ Instructions.
         MockApplicationUtils.resetServices()
       }
     })
+
+    it('restores a paused queue when the conversation opens after a cold service restart', async () => {
+      const held = gate()
+      script = respondingModel((call) => {
+        const last = JSON.stringify(call.messages.findLast((entry) => entry.role === 'user'))
+        return last.includes('Retained followup')
+          ? assistantReply('Resumed retained input')
+          : held.wait(assistantReply('Stopped answer'))
+      })
+      let harness = setupServiceTurnHarness()
+      const topicId = `agent-session:${input.sessionId}`
+      const key = AGENT_SESSION_FOLLOWUPS_CACHE_KEY(topicId)
+      try {
+        await harness.service._doInit()
+        registerRuntimeDrivers()
+        sharedHosts()
+        const sending = harness.sendTurn('Initial question')
+        await held.reached
+        const queued = messages.saveMessage({
+          sessionId: input.sessionId,
+          stageFollowup: true,
+          message: { role: 'user', data: { parts: [{ type: 'text', text: 'Retained followup' }] } }
+        })
+        harness.service.enqueueUserMessage(input.sessionId, queued, { followUp: true })
+        await expect
+          .poll(() => application.get('CacheService').getShared(key)?.items)
+          .toMatchObject([{ id: queued.id }])
+        await harness.service.stopSession(input.sessionId, 'user-requested')
+        await sending
+        await harness.service._doDestroy()
+        application.get('CacheService').deleteShared(key)
+
+        harness = setupServiceTurnHarness()
+        MockApplicationUtils.setService('AgentSessionRuntimeService', harness.service)
+        await harness.service._doInit()
+        await harness.service._doAllReady()
+        expect(application.get('CacheService').getShared(key)).toBeUndefined()
+        await harness.service.refreshSessionCommands(input.sessionId)
+        await expect
+          .poll(() => application.get('CacheService').getShared(key))
+          .toMatchObject({
+            paused: true,
+            items: [{ id: queued.id, parts: [{ type: 'text', text: 'Retained followup' }] }]
+          })
+        expect(script.calls).toHaveLength(1)
+        await expect(harness.service.changeFollowups(topicId, { type: 'resume' })).resolves.toBe(true)
+        await expect.poll(() => messages.replyTo(input.sessionId, queued.id)).toBeTruthy()
+        await expect
+          .poll(() => {
+            const reply = messages.replyTo(input.sessionId, queued.id)
+            return reply && messages.getSessionMessage(input.sessionId, reply.id)
+          })
+          .toMatchObject({
+            status: 'success',
+            data: {
+              parts: expect.arrayContaining([expect.objectContaining({ type: 'text', text: 'Resumed retained input' })])
+            }
+          })
+        expect(script.calls).toHaveLength(2)
+      } finally {
+        held.open()
+        if (harness.service.isReady) await harness.service._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }, 20_000)
 
     it('withdraws paused durable follow-ups on /clear and starts the next turn clean', async () => {
       const held = gate()

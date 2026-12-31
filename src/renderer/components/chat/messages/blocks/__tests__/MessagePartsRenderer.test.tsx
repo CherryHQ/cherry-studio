@@ -4803,6 +4803,87 @@ describe('MessagePartsRenderer', () => {
       stop()
     })
 
+    it('renders and clears data-runtime-status on the agent-session liveLayout path', async () => {
+      vi.useFakeTimers()
+      const ipc = projectionIpc()
+      const store = new MessageProjectionService()
+      const target = { kind: 'topic', topicId: 't-runtime' } as const
+      const stop = store.subscribe(target, () => {})
+      const attachment = ipc.attachments[0]
+      const statusPart: CherryMessagePart = {
+        type: 'data-runtime-status',
+        id: 'runtime-status',
+        data: { phase: 'handshaking', startedAt: Date.now(), agentName: 'Mock ACP' }
+      }
+      const row = {
+        id: 'msg-1',
+        role: 'assistant' as const,
+        partIds: ['p-runtime'],
+        parts: [statusPart]
+      }
+      await act(async () => attachment.resolve({ ...target, revision: 0, executions: [], messages: [row] }))
+      activateTurn('streaming')
+      const rendered = render(
+        <ProjectionReaderProvider reader={store.partsFor(target)}>
+          {renderPartsTree(row.parts, msg({ status: 'pending', partIds: row.partIds }))}
+        </ProjectionReaderProvider>
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(150)
+      })
+      const placeholder = screen.getByTestId('message-status-placeholder')
+      expect(placeholder).toHaveAttribute('data-runtime-phase', 'handshaking')
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent(
+        'message.tools.placeholder.runtime.handshaking'
+      )
+
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 1,
+          patches: [
+            {
+              type: 'part-put',
+              partId: 'p-runtime',
+              part: {
+                type: 'data-runtime-status',
+                id: 'runtime-status',
+                data: { phase: 'creating', startedAt: Date.now(), agentName: 'Mock ACP' }
+              }
+            }
+          ]
+        })
+      )
+      expect(screen.getByTestId('message-status-placeholder')).toHaveAttribute('data-runtime-phase', 'creating')
+      expect(screen.getByTestId('message-status-text')).toHaveTextContent('message.tools.placeholder.runtime.creating')
+
+      act(() =>
+        ipc.emit(attachment.subscriptionId, {
+          kind: 'topic',
+          type: 'parts',
+          revision: 2,
+          patches: [
+            {
+              type: 'part-put',
+              partId: 'p-runtime',
+              part: {
+                type: 'data-runtime-status',
+                id: 'runtime-status',
+                data: null
+              }
+            }
+          ]
+        })
+      )
+      expect(screen.getByTestId('message-status-placeholder')).not.toHaveAttribute('data-runtime-phase')
+      expect(screen.getByTestId('message-status-text')).not.toHaveTextContent(
+        'message.tools.placeholder.runtime.creating'
+      )
+      rendered.unmount()
+      stop()
+    })
+
     it('keeps prompt progress visible beneath RetryStatusBlock during an active retry and hides it when progress clears', async () => {
       vi.useFakeTimers()
       activateTurn('streaming')

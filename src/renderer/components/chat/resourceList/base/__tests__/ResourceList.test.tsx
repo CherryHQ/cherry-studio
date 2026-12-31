@@ -375,6 +375,63 @@ describe('ResourceList', () => {
     expect(ITEMS.map((item) => item.id).join(',')).toBe(originalOrder)
   })
 
+  it('shows the empty label below an expanded section without duplicating seeded group hints', async () => {
+    const Provider = ResourceList.Provider<TestItem>
+    const user = userEvent.setup()
+    const section = { id: 'projects', label: 'Projects' }
+    const body = (
+      <ResourceList.Frame>
+        <ResourceList.Body<TestItem>
+          emptyFallback={<div>No conversations</div>}
+          renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+        />
+      </ResourceList.Frame>
+    )
+    const view = render(
+      <Provider
+        items={[]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+
+    view.rerender(
+      <Provider
+        items={[]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupSeeds={[{ id: 'backlog', label: 'Backlog', section }]}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+    expect(screen.getByRole('button', { name: 'Backlog' })).toBeInTheDocument()
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+
+    view.rerender(
+      <Provider
+        items={[ITEMS[0]]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+    expect(screen.getByRole('option', { name: 'Alpha' })).toBeInTheDocument()
+    expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+  })
+
   it('renders an empty-group label only while a seeded empty group is expanded', async () => {
     const Provider = ResourceList.Provider<TestItem>
     const user = userEvent.setup()

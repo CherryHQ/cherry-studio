@@ -446,9 +446,7 @@ describe('ConfigEditPanel', () => {
   it('keeps an unsaved detailed Claude model when toggling back to common and detailed modes', async () => {
     renderPanel(vi.fn(), { isCurrentProvider: false, providerConfig: null })
 
-    await waitFor(() =>
-      expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, { includeEmpty: true })
-    )
+    await waitFor(() => expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, 'anthropic'))
 
     fireEvent.click(screen.getByText('code.model_mode.detailed'))
     fireEvent.click(screen.getByText('select detailed model'))
@@ -465,9 +463,7 @@ describe('ConfigEditPanel', () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     renderPanel(onSubmit, { isCurrentProvider: false, providerConfig: null })
 
-    await waitFor(() =>
-      expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, { includeEmpty: true })
-    )
+    await waitFor(() => expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, 'anthropic'))
 
     const saveButton = screen.getByText('common.save')
     expect(saveButton).toBeDisabled()
@@ -501,9 +497,7 @@ describe('ConfigEditPanel', () => {
   it('shows the empty model placeholder when the provider has no saved model', async () => {
     renderPanel(vi.fn(), { isCurrentProvider: false, providerConfig: null })
 
-    await waitFor(() =>
-      expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, { includeEmpty: true })
-    )
+    await waitFor(() => expect(readCliConfigFilesMock).toHaveBeenCalledWith(CodeCli.CLAUDE_CODE, 'anthropic'))
 
     expect(screen.getByText('settings.models.empty')).toBeInTheDocument()
     expect(screen.queryByText('Claude Old')).not.toBeInTheDocument()

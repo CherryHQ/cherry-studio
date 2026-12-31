@@ -8,7 +8,7 @@ import type { WebSearchExecutionConfig } from '@shared/data/types/webSearch'
 const mocks = vi.hoisted(() => ({
   extractReadableMarkdown: vi.fn(),
   fetch: vi.fn(),
-  fetchRemoteText: vi.fn(),
+  fetchPageHtml: vi.fn(),
   loggerWarn: vi.fn(),
   isInChina: vi.fn()
 }))
@@ -31,7 +31,11 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('@main/utils/remoteFetch', () => ({
-  fetchRemoteText: mocks.fetchRemoteText
+  fetchRemoteBytesWithUrl: async (url: string, init?: RequestInit) => ({
+    body: Buffer.from(await mocks.fetchPageHtml(url, init)),
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    url
+  })
 }))
 
 vi.mock('@main/services/readableContent', () => ({
@@ -65,7 +69,7 @@ import { ExaMcpProvider } from '../mcp/ExaMcpProvider'
 
 const { readFileSync } = await vi.importActual<typeof NodeFs>('node:fs')
 const fetchMock = mocks.fetch
-const fetchRemoteTextMock = mocks.fetchRemoteText
+const fetchPageHtmlMock = mocks.fetchPageHtml
 
 const runtimeConfig: WebSearchExecutionConfig = {
   maxResults: 4,
@@ -186,7 +190,7 @@ describe('main web search API providers', () => {
         : { title: 'Resolved Page Title', content: 'Resolved content from the target page.' }
     )
     fetchMock.mockReset()
-    fetchRemoteTextMock.mockReset()
+    fetchPageHtmlMock.mockReset()
     mocks.loggerWarn.mockReset()
     mocks.isInChina.mockReset()
     mocks.isInChina.mockResolvedValue(false)
@@ -815,7 +819,7 @@ describe('main web search API providers', () => {
   })
 
   it('fetches a URL without API key or API host', async () => {
-    fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+    fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
     const provider = createProviderDriver(
       FetchProvider,
@@ -830,7 +834,7 @@ describe('main web search API providers', () => {
     const result = await provider.fetchUrls('https://example.com/article', runtimeConfig)
 
     expect({
-      request: toRequestSnapshot(fetchRemoteTextMock.mock.lastCall as [string, RequestInit | undefined]),
+      request: toRequestSnapshot(fetchPageHtmlMock.mock.lastCall as [string, RequestInit | undefined]),
       result
     }).toMatchInlineSnapshot(`
       {
@@ -1208,7 +1212,7 @@ describe('main web search API providers', () => {
 
   it('matches Searxng search requests and parsed content snapshots from fixtures', async () => {
     fetchMock.mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1226,7 +1230,7 @@ describe('main web search API providers', () => {
 
     expect({
       searchRequest: toRequestSnapshot(fetchMock.mock.calls[0] as [string, RequestInit | undefined]),
-      contentRequest: toRequestSnapshot(fetchRemoteTextMock.mock.calls[0] as [string, RequestInit | undefined]),
+      contentRequest: toRequestSnapshot(fetchPageHtmlMock.mock.calls[0] as [string, RequestInit | undefined]),
       result
     }).toMatchInlineSnapshot(`
       {
@@ -1268,7 +1272,7 @@ describe('main web search API providers', () => {
     fetchMock
       .mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-config-response.json')))
       .mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1314,7 +1318,7 @@ describe('main web search API providers', () => {
         })
       )
       .mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1347,7 +1351,7 @@ describe('main web search API providers', () => {
         })
       )
       .mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1395,7 +1399,7 @@ describe('main web search API providers', () => {
 
   it('falls back to the Searxng snippet when the result page yields no readable content', async () => {
     fetchMock.mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockResolvedValueOnce('<html><body><div></div></body></html>')
+    fetchPageHtmlMock.mockResolvedValueOnce('<html><body><div></div></body></html>')
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1427,7 +1431,7 @@ describe('main web search API providers', () => {
 
   it('falls back to the Searxng snippet when the result page cannot be fetched', async () => {
     fetchMock.mockResolvedValueOnce(createJsonResponse(loadFixtureJson('searxng-search-response.json')))
-    fetchRemoteTextMock.mockRejectedValueOnce(new Error('HTTP error: 403'))
+    fetchPageHtmlMock.mockRejectedValueOnce(new Error('HTTP error: 403'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1465,7 +1469,7 @@ describe('main web search API providers', () => {
         ]
       })
     )
-    fetchRemoteTextMock.mockRejectedValueOnce(new Error('HTTP error: 403'))
+    fetchPageHtmlMock.mockRejectedValueOnce(new Error('HTTP error: 403'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1499,7 +1503,7 @@ describe('main web search API providers', () => {
         ]
       })
     )
-    fetchRemoteTextMock
+    fetchPageHtmlMock
       .mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
       .mockRejectedValueOnce(new Error('HTTP error: 403'))
 
@@ -1530,7 +1534,7 @@ describe('main web search API providers', () => {
     fetchMock.mockResolvedValueOnce(
       createJsonResponse({ results: [{ url: 'https://searx.example/empty', content: '   ', snippet: '' }] })
     )
-    fetchRemoteTextMock.mockResolvedValueOnce('<html><body><div></div></body></html>')
+    fetchPageHtmlMock.mockResolvedValueOnce('<html><body><div></div></body></html>')
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1568,7 +1572,7 @@ describe('main web search API providers', () => {
     const result = await provider.searchKeywords('hello', runtimeConfig)
 
     expect(result.results).toEqual([])
-    expect(fetchRemoteTextMock).not.toHaveBeenCalled()
+    expect(fetchPageHtmlMock).not.toHaveBeenCalled()
   })
 
   it('keeps successful Searxng content fetches when some results fail', async () => {
@@ -1587,7 +1591,7 @@ describe('main web search API providers', () => {
         ]
       })
     )
-    fetchRemoteTextMock
+    fetchPageHtmlMock
       .mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
       .mockRejectedValueOnce(new Error('HTTP error: 500'))
 
@@ -1636,9 +1640,7 @@ describe('main web search API providers', () => {
       })
     )
     const abortLikeError = Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
-    fetchRemoteTextMock
-      .mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
-      .mockRejectedValueOnce(abortLikeError)
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html')).mockRejectedValueOnce(abortLikeError)
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1681,7 +1683,7 @@ describe('main web search API providers', () => {
     )
     const controller = new AbortController()
     const abortError = Object.assign(new Error('Search cancelled'), { name: 'AbortError' })
-    fetchRemoteTextMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html')).mockRejectedValueOnce(abortError)
+    fetchPageHtmlMock.mockResolvedValueOnce(loadFixtureText('searxng-page.html')).mockRejectedValueOnce(abortError)
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -1713,7 +1715,7 @@ describe('main web search API providers', () => {
         ]
       })
     )
-    fetchRemoteTextMock.mockRejectedValueOnce(new Error('HTTP error: 500'))
+    fetchPageHtmlMock.mockRejectedValueOnce(new Error('HTTP error: 500'))
 
     const provider = createProviderDriver(
       SearxngProvider,
@@ -2825,7 +2827,7 @@ describe('main web search API providers', () => {
   describe('DuckduckgoProvider', () => {
     it('decodes redirect URLs, skips ads and non-http links, and fetches content per result', async () => {
       fetchMock.mockResolvedValueOnce(createTextResponse(loadFixtureText('duckduckgo-search.html'), 'text/html'))
-      fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+      fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,
@@ -2835,7 +2837,7 @@ describe('main web search API providers', () => {
       const result = await provider.searchKeywords('hello', runtimeConfig)
 
       expect(fetchMock.mock.calls[0][0]).toBe('https://html.duckduckgo.com/html/?q=hello')
-      expect(fetchRemoteTextMock.mock.calls.map(([url]) => url)).toEqual([
+      expect(fetchPageHtmlMock.mock.calls.map(([url]) => url)).toEqual([
         'https://example.com/hello',
         'https://example.org/direct'
       ])
@@ -2864,7 +2866,7 @@ describe('main web search API providers', () => {
           'text/html'
         )
       )
-      fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+      fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,
@@ -2891,7 +2893,7 @@ describe('main web search API providers', () => {
       )
 
       await expect(provider.searchKeywords('hello', runtimeConfig)).rejects.toThrow(/bot-detection challenge/)
-      expect(fetchRemoteTextMock).not.toHaveBeenCalled()
+      expect(fetchPageHtmlMock).not.toHaveBeenCalled()
     })
 
     it('treats a 202 response as a bot-detection challenge even without anomaly markers', async () => {
@@ -2903,7 +2905,7 @@ describe('main web search API providers', () => {
       )
 
       await expect(provider.searchKeywords('hello', runtimeConfig)).rejects.toThrow(/bot-detection challenge/)
-      expect(fetchRemoteTextMock).not.toHaveBeenCalled()
+      expect(fetchPageHtmlMock).not.toHaveBeenCalled()
     })
 
     it('returns empty results for a legitimate no-hit search instead of throwing', async () => {
@@ -2927,7 +2929,7 @@ describe('main web search API providers', () => {
           'text/html'
         )
       )
-      fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+      fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,
@@ -2946,7 +2948,7 @@ describe('main web search API providers', () => {
           'text/html'
         )
       )
-      fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+      fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,
@@ -2961,7 +2963,7 @@ describe('main web search API providers', () => {
 
     it('caps parsed results at the configured max results', async () => {
       fetchMock.mockResolvedValueOnce(createTextResponse(loadFixtureText('duckduckgo-search.html'), 'text/html'))
-      fetchRemoteTextMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
+      fetchPageHtmlMock.mockResolvedValue(loadFixtureText('searxng-page.html'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,
@@ -2970,14 +2972,14 @@ describe('main web search API providers', () => {
 
       const result = await provider.searchKeywords('hello', { ...runtimeConfig, maxResults: 1 })
 
-      expect(fetchRemoteTextMock).toHaveBeenCalledOnce()
+      expect(fetchPageHtmlMock).toHaveBeenCalledOnce()
       expect(result.results).toHaveLength(1)
       expect(result.results[0].url).toBe('https://example.com/hello')
     })
 
     it('keeps successful content fetches when some result pages fail', async () => {
       fetchMock.mockResolvedValueOnce(createTextResponse(loadFixtureText('duckduckgo-search.html'), 'text/html'))
-      fetchRemoteTextMock
+      fetchPageHtmlMock
         .mockResolvedValueOnce(loadFixtureText('searxng-page.html'))
         .mockRejectedValueOnce(new Error('connection reset'))
 
@@ -3031,7 +3033,7 @@ describe('main web search API providers', () => {
 
     it('throws when every result content fetch fails', async () => {
       fetchMock.mockResolvedValueOnce(createTextResponse(loadFixtureText('duckduckgo-search.html'), 'text/html'))
-      fetchRemoteTextMock.mockRejectedValue(new Error('connection reset'))
+      fetchPageHtmlMock.mockRejectedValue(new Error('connection reset'))
 
       const provider = createProviderDriver(
         DuckduckgoProvider,

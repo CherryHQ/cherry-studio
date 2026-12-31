@@ -1,5 +1,5 @@
 import { XIcon } from 'lucide-react'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { parse, stringify } from 'yaml'
 
 import {
@@ -228,6 +228,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
     vaults === null
       ? i18n.t('chat.topics.export.obsidian_fetch_error')
       : currentDirectory?.files === null && i18n.t('chat.topics.export.obsidian_fetch_folders_error')
+  const dismissed = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [exportReasoning, setExportReasoning] = useState(false)
 
@@ -279,6 +280,8 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
       } else {
         markdown = ''
       }
+      if (dismissed.current) return
+
       let content = ''
       if (note.processingMethod !== ObsidianProcessingMethod.NEW_OR_OVERWRITE) {
         content = `\n---\n${markdown}`
@@ -299,6 +302,8 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
         return
       }
       await navigator.clipboard.writeText(content)
+      if (dismissed.current) return
+
       const success = await exportMarkdownToObsidian({
         ...note,
         destination: selection?.entry,
@@ -317,9 +322,14 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const [openState, setOpen] = useState(open)
   useEffect(() => {
     setOpen(open)
+    dismissed.current = !open
+    return () => {
+      dismissed.current = true
+    }
   }, [open])
 
   const handleCancel = () => {
+    dismissed.current = true
     setOpen(false)
     resolve(false)
   }

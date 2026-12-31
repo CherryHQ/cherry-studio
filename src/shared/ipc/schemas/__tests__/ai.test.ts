@@ -357,4 +357,81 @@ describe('composer follow-up queue IPC schemas', () => {
     const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
     expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)
   })
+
+  it('accepts prePublishedPart on queued attachments and rejects malformed file parts', () => {
+    const withPrePublished = {
+      topicId: 'topic-1',
+      draft: validDraft,
+      payload: {
+        ...validPayload,
+        attachments: [
+          {
+            fileTokenSourceId: 'remote-1',
+            previewUrl: 'file:///internal/remote-1.txt',
+            name: 'remote.txt',
+            origin_name: 'remote.txt',
+            ext: '.txt',
+            size: 10,
+            type: 'document',
+            prePublishedPart: {
+              type: 'file',
+              url: 'file:///internal/remote-1.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt'
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withPrePublished).success).toBe(true)
+
+    const withBadPrePublished = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [{ ...withPrePublished.payload.attachments[0], prePublishedPart: { type: 'text', text: 'bad' } }]
+      }
+    }
+    expect(enqueue.safeParse(withBadPrePublished).success).toBe(false)
+
+    // Reject non-file:// URLs, empty media types, and malformed fileEntryId metadata.
+    const withHttpUrl = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'https://evil.example/payload.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt'
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withHttpUrl).success).toBe(false)
+
+    const withBadFileEntryId = {
+      ...withPrePublished,
+      payload: {
+        ...withPrePublished.payload,
+        attachments: [
+          {
+            ...withPrePublished.payload.attachments[0],
+            prePublishedPart: {
+              type: 'file',
+              url: 'file:///internal/remote-1.txt',
+              mediaType: 'text/plain',
+              filename: 'remote.txt',
+              providerMetadata: { cherry: { fileEntryId: '../escape' } }
+            }
+          }
+        ]
+      }
+    }
+    expect(enqueue.safeParse(withBadFileEntryId).success).toBe(false)
+  })
 })

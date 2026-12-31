@@ -128,7 +128,7 @@ async function serializeForMain(
     const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
     const attachment = attachments?.find((candidate) => candidate.fileTokenSourceId === sourceId)
     if (!attachment) return token
-    const { data, ...displayAttachment } = attachment
+    const { data, prePublishedPart, ...displayAttachment } = attachment
     return { ...token, payload: displayAttachment }
   })
   return {

@@ -19,6 +19,7 @@ import {
   WEB_SEARCH_TOOL_NAME,
   webSearchOutputSchema
 } from '@shared/ai/builtinTools'
+import { hasMcpAppResult } from '@shared/ai/mcpApp'
 import type { LivePartPatch, NonTextPartWrite, PartPlacement } from '@shared/ai/messageProjection'
 import { hasPersistedToolMediaRef } from '@shared/ai/toolMediaRef'
 import {
@@ -31,7 +32,6 @@ import {
 } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
-import { hasMcpAppResult } from '@shared/types/mcpApp'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 import { isPlainRecord } from '@shared/utils/type'
 

@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
-import { collectGenUiIssues, GEN_UI_ICON_NAMES, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -24,26 +25,31 @@ const assetName = z
 const location = {
   id,
   order,
-  icon: z.enum(GEN_UI_ICON_NAMES).optional(),
+  icon: genUiIconSymbol.optional(),
   artwork: assetName.optional()
 }
 const contribution = z.strictObject({ ...location, labelKey: label, defaultVisible: z.boolean().optional() })
 const control = z.strictObject({ id, order })
-const labeledControl = control.extend({ labelKey: label })
+const labeledControl = z.strictObject({ ...location, labelKey: label })
+const controlEvent = z.string().regex(/^[a-zA-Z][\w.-]{0,127}$/)
+const sourceId = z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/)
 const versionControl = z
   .strictObject({
     version: z.literal(1),
+    changeEvent: controlEvent.optional(),
     branch: control.optional(),
-    header: labeledControl.optional(),
-    summary: labeledControl.optional(),
-    clone: labeledControl.extend({ descriptionKey: label.optional() }).optional(),
+    clone: labeledControl
+      .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
+      .optional(),
     projectSettings: control.optional(),
     options: control.extend({ provisionerId: id }).optional(),
-    badge: labeledControl.extend({ provisionerId: id, defaultVisible: z.boolean().optional() }).optional(),
-    diff: control.extend({ id: z.string().regex(/^[a-zA-Z][\w.-]{0,95}$/) }).optional(),
+    diff: control.extend({ id: sourceId, events: z.array(controlEvent).max(8).optional() }).optional(),
     statusTitleKey: label.optional()
   })
-  .refine(({ version: _version, ...controls }) => Object.values(controls).some(Boolean), 'No version controls')
+  .refine(
+    ({ version: _version, changeEvent: _event, ...controls }) => Object.values(controls).some(Boolean),
+    'No version controls'
+  )
 export const surfaceDeclaration = z
   .strictObject({
     i18n: pluginResources.optional(),
@@ -58,7 +64,6 @@ export const surfaceDeclaration = z
       .optional(),
     versionControl: versionControl.optional(),
     setup: z.strictObject({ titleKey: label, recheckKey: label }).optional(),
-    routes: z.array(z.strictObject({ id })).max(16).default([]),
     launchpad: z
       .array(z.strictObject({ ...location, route: id, titleKey: label }))
       .max(16)
@@ -86,25 +91,17 @@ export const surfaceDeclaration = z
     header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(
-    ({ versionControl: vcs, badge, header, summary, workspace, settings, setup }) =>
-      !vcs ||
-      (!(vcs.header && header) &&
-        !(vcs.summary && summary) &&
-        !(vcs.badge && badge) &&
-        !(vcs.clone && workspace) &&
-        (!vcs.statusTitleKey || (settings && !setup))),
+    ({ versionControl: vcs, workspace, settings, setup }) =>
+      !vcs || (!(vcs.clone && workspace) && (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
   )
-  .refine(({ routes, header, panel, summary, launchpad }) => {
-    const ids = new Set(routes.map((route) => route.id))
-    return (
-      ids.size === routes.length &&
+  .refine(
+    ({ header, panel, summary, launchpad }) =>
       new Set(launchpad.map((entry) => entry.id)).size === launchpad.length &&
-      launchpad.every((entry) => ids.has(entry.route)) &&
-      (!header?.route || (panel && ids.has(header.route))) &&
-      (!panel || (routes.length > 0 && !!(summary || header)))
-    )
-  }, 'Ambiguous or missing route')
+      (!header?.route || !!panel) &&
+      (!panel || !!(summary || header)),
+    'Duplicate launcher or missing panel contribution'
+  )
 
 export type PublishedDeclaration = z.infer<typeof surfaceDeclaration>
 
@@ -112,6 +109,7 @@ export const surfaceScope = z.strictObject({
   sessionId: z.string().min(1).max(256),
   workspaceId: z.string().min(1).max(256).nullable(),
   environmentId: z.string().min(1).max(256).nullable(),
+  environment: z.strictObject({ provisionerId: id, label: z.string().max(4096) }).optional(),
   workspacePath: z.string().min(1).max(4096).nullable(),
   locale: z.string().min(1).max(64)
 })
@@ -138,53 +136,151 @@ const displayProps = SerializableSchema.refine(
 ).pipe(z.record(z.string(), z.json()))
 
 // Read-only slots retain the text projection even if the optional layout is unsupported.
-function statusContent(compact: boolean) {
-  return genUiInputSchema
-    .refine((doc) => {
-      const { elements } = doc
-      if (
-        elements.length > (compact ? 6 : 12) ||
-        !elements.some((node) => node.type === 'Text' || node.type === 'Badge')
-      )
-        return false
-      if (
-        compact &&
-        elements.length > 1 &&
-        (elements[0].type !== 'Stack' || elements[0].children?.length !== elements.length - 1)
-      )
-        return false
-      return (
-        elements.every((node) => {
-          switch (node.type) {
-            case 'Stack':
-              return !compact || (node.props.direction === 'horizontal' && !node.props.wrap)
-            case 'Text':
-              return node.props.text.length <= (compact ? 48 : 512)
-            case 'Badge':
-              return node.props.label.length <= 48
-            case 'Icon':
-              return !compact || node.props.size !== 'lg'
-            default:
-              return false
-          }
-        }) && !collectGenUiIssues(doc, { localImages: false }).length
-      )
-    })
-    .optional()
-    .catch(undefined)
+function statusContent(compact: boolean, limit = compact ? 6 : 12) {
+  return genUiInputSchema.refine((doc) => {
+    const { elements } = doc
+    if (elements.length > limit || !elements.some((node) => node.type === 'Text' || node.type === 'Badge')) return false
+    if (
+      compact &&
+      elements.length > 1 &&
+      (elements[0].type !== 'Stack' || elements[0].children?.length !== elements.length - 1)
+    )
+      return false
+    return (
+      elements.every((node) => {
+        switch (node.type) {
+          case 'Stack':
+            return (
+              !compact ||
+              (node.props.direction === 'horizontal' &&
+                !node.props.wrap &&
+                Object.keys(node.props).every((key) => ['direction', 'wrap', 'align', 'justify', 'gap'].includes(key)))
+            )
+          case 'Text':
+            return (
+              node.props.text.length <= (compact ? 48 : 512) &&
+              (!compact ||
+                ((node.props.lineClamp ?? 1) === 1 &&
+                  node.props.basis === undefined &&
+                  node.props.grow === undefined &&
+                  node.props.shrink === undefined &&
+                  node.props.alignSelf === undefined))
+            )
+          case 'Badge':
+            return node.props.label.length <= 48
+          case 'Icon':
+            return !compact || node.props.size !== 'lg'
+          default:
+            return false
+        }
+      }) && !collectGenUiIssues(doc, { localImages: false }).length
+    )
+  })
 }
-export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content: statusContent(false) })
+export const surfaceStatus = z.strictObject({
+  label,
+  ready: z.boolean(),
+  content: statusContent(false).optional().catch(undefined)
+})
+
+const slot = z.enum(workerSlots)
+export const surfaceDemand = z
+  .array(z.enum(['badge', ...workerSlots]))
+  .min(1)
+  .max(3)
+  .refine((items) => new Set(items).size === items.length)
+const formId = z.string().min(1).max(256)
+const fieldName = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((key) => !['__proto__', 'constructor', 'prototype'].includes(key))
+const entry = z.string().max(16384)
+export const surfaceValues = z
+  .record(fieldName, z.union([entry, z.array(entry).max(1024)]))
+  .refine((values) => Object.keys(values).length <= 1024 && JSON.stringify(values).length <= 256 * 1024)
+const command = z.strictObject({
+  kind: z.literal('command'),
+  ref: actionRef,
+  form: formId,
+  fields: z
+    .array(fieldName)
+    .max(1024)
+    .refine((fields) => new Set(fields).size === fields.length),
+  disabled: z.boolean().optional()
+})
+const host = z.strictObject({ kind: z.literal('host'), ref: actionRef })
+const hostRequest = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('openCommitDialog'),
+    sourceId,
+    actionId: id,
+    target: z.string().min(1).max(4096).nullable(),
+    revision: z.string().min(1).max(128),
+    count: z.int().positive(),
+    labelKey: label,
+    titleKey: label
+  }),
+  z.strictObject({
+    type: z.literal('openDiffReview'),
+    sourceId,
+    scopeId: z.string().min(1).max(256),
+    filePath: z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine((path) => !path.includes('\0'))
+      .optional()
+  })
+])
+const binding = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
+  host.extend({ slot }),
+  command.extend({ slot })
+])
+export type SurfaceBindingInfo = z.infer<typeof binding>
+export const surfaceInvocation = z.strictObject({
+  slot,
+  revision: z.int().positive(),
+  ref: actionRef,
+  form: z.strictObject({ id: formId, values: surfaceValues }).optional()
+})
+export type SurfaceInvocation = z.infer<typeof surfaceInvocation>
+const feedback = z.string().min(1).max(2048)
+export const commandResult = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.enum(['success', 'failure', 'unknown']), message: feedback }),
+  z.strictObject({ status: z.literal('partial'), revision: z.string().min(1).max(256), message: feedback })
+])
+export type SurfaceCommandResult = z.infer<typeof commandResult>
+export const surfaceResult = z.union([
+  z.strictObject({ kind: z.literal('page'), token: z.uuid() }),
+  z.strictObject({ kind: z.literal('host'), request: hostRequest }),
+  z.strictObject({ kind: z.literal('command'), result: commandResult })
+])
+export type SurfaceResult = z.infer<typeof surfaceResult>
 
 export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
-  viewProps: z.strictObject({ summary: displayProps.optional(), header: displayProps.optional() }).optional(),
+  viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
   badge: z
-    .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
+    .strictObject({
+      label,
+      content: statusContent(true).optional().catch(undefined),
+      tone: z.enum(['success', 'warning', 'error', 'neutral'])
+    })
     .optional(),
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
   summaryCount: z.int().nonnegative().optional(),
-  refs: z.array(actionRef).max(1024)
+  summaryInline: z
+    .strictObject({
+      hint: z
+        .strictObject({ actionRef, content: statusContent(false, 24) })
+        .optional()
+        .catch(undefined)
+    })
+    .optional(),
+  bindings: z.array(binding).max(1024)
 })
 
 const workerEntry = z.strictObject({
@@ -195,18 +291,15 @@ const workerEntry = z.strictObject({
     .max(512 * 1024)
 })
 const surfaceWorkers = z.strictObject({
-  protocol: z.literal(1),
+  protocol: z.literal(workerProtocol),
   digest: officialPackageDigestSchema,
-  summary: workerEntry.optional(),
-  header: workerEntry.optional()
+  ...mapWorkerSlots(() => workerEntry.optional())
 })
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
 
 export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
-  return (
-    (!workers.summary || workers.summary.id === declaration.summary?.id) &&
-    (!workers.header || (!declaration.header?.route && workers.header.id === declaration.header?.id))
-  )
+  if (workers.header && declaration.header?.route) return false
+  return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
 }
 
 export const publishedSurfaces = z
@@ -231,17 +324,13 @@ export const publishedSurfaces = z
     'Wrong Worker contribution'
   )
 
-export const surfaceSnapshot = surfaceReading.omit({ revision: true, refs: true }).extend({
-  actions: z
-    .array(
-      z.strictObject({
-        ref: actionRef,
-        route: id,
-        target: z.record(id, z.union([z.string().max(4096), z.number()]))
-      })
-    )
-    .max(1024)
+export const surfacePageAction = z.strictObject({
+  ref: actionRef,
+  route: id,
+  target: z.record(id, z.union([z.string().max(4096), z.number()]))
 })
+export const surfaceHostAction = host.extend({ request: hostRequest })
+export const surfaceCommand = command.extend({ permission: controlEvent.optional() })
 
 export const pageRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('selection'), token: z.uuid(), scope: surfaceScope }),

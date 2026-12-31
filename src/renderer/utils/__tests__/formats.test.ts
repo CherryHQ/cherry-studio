@@ -57,6 +57,16 @@ describe('formats', () => {
       }
     )
 
+    it.each([
+      ['<title>Q&amp;A Dashboard</title>', 'Q&A Dashboard', 'QA-Dashboard'],
+      ['<title>Tom &amp; Jerry&#39;s Caf&eacute;</title>', "Tom & Jerry's Café", 'Tom-Jerrys-Café'],
+      ['<title>Using the &lt;b&gt; tag</title>', 'Using the <b> tag', 'Using-the-b-tag'],
+      ['<title>\n  R&amp;D Report\n<head>', 'R&D Report', 'RD-Report']
+    ])('should decode character references in %s', (html, title, fileName) => {
+      expect(extractHtmlTitle(html)).toBe(title)
+      expect(getFileNameFromHtmlTitle(title)).toBe(fileName)
+    })
+
     it('should handle HTML without title tag', () => {
       const html = '<html><head></head><body>Content</body></html>'
       expect(extractHtmlTitle(html)).toBe('')
@@ -86,6 +96,16 @@ describe('formats', () => {
     it('should preserve Chinese characters', () => {
       expect(getFileNameFromHtmlTitle('中文标题')).toBe('中文标题')
       expect(getFileNameFromHtmlTitle('中文标题 测试')).toBe('中文标题-测试')
+    })
+
+    it('should preserve combining vowel signs and tone marks', () => {
+      expect(getFileNameFromHtmlTitle('हिन्दी रिपोर्ट')).toBe('हिन्दी-रिपोर्ट')
+      expect(getFileNameFromHtmlTitle('คู่มือการใช้งาน')).toBe('คู่มือการใช้งาน')
+    })
+
+    it('should remove emoji together with their variation selectors and keycaps', () => {
+      expect(getFileNameFromHtmlTitle('Hello ❤️')).toBe('Hello-')
+      expect(getFileNameFromHtmlTitle('1️⃣ Intro')).toBe('1-Intro')
     })
 
     it('should preserve alphanumeric characters', () => {

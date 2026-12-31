@@ -28,6 +28,26 @@ describe('ConfirmDialog', () => {
     await act(async () => pending.resolve())
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
+
+  it('requires an explicit choice when dismissal is guarded', async () => {
+    const user = userEvent.setup()
+    function Confirmation() {
+      const [open, setOpen] = useState(true)
+      return (
+        <ConfirmDialog open={open} guardDismiss title="File conflict" cancelText="Keep draft" onOpenChange={setOpen} />
+      )
+    }
+
+    render(<Confirmation />)
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBeVisible()
+    fireEvent.click(document.querySelector('[data-slot="dialog-overlay"]')!)
+    expect(screen.getByRole('dialog')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Keep draft' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
   it('guards a disabled confirmation without blocking cancellation', async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn()

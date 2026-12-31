@@ -66,10 +66,13 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
     const model = modelService.getByKey(providerId, modelId)
     if (!model) throw new Error(`Image generation job: model '${modelId}' not found for provider '${providerId}'`)
 
-    const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model)
+    const resolvedEndpoint = resolveEffectiveEndpoint(provider, model, undefined, 'image')
+    const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model, {
+      resolvedEndpoint
+    })
     const sdkConfig = {
       ...config,
-      modelId: resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+      modelId: resolveWireModelId(model, resolvedEndpoint.endpointType)
     }
 
     const transport = resolveImageTransport(sdkConfig.providerId, sdkConfig.modelId, sdkConfig.providerSettings)
@@ -217,7 +220,7 @@ async function pollUntilDone(
 /** Resolve a transport result to a base64 data URL: inline `data:` results (from
  *  `b64_json`-style responses) are used as-is; anything else is downloaded. */
 async function resolveImageDataUrl(url: string): Promise<Base64String | null> {
-  if (url.startsWith('data:')) return url as Base64String
+  if (/^data:/i.test(url)) return url as Base64String
   const downloaded = await downloadImageAsBase64(url)
   if (!downloaded) return null
   return `data:${downloaded.media_type || 'image/png'};base64,${downloaded.data}`

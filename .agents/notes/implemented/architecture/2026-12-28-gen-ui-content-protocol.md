@@ -49,14 +49,14 @@ flowchart TD
   Compact -->|Unsupported| Text[Text only, no actions]
   Host --> Fallback[Current fallback document]
   Fallback --> Reader
-  Host -->|Display props| Worker[Approved React Worker]
+  Host -->|Display props| Worker[Verified package Worker]
   Worker -->|Frame and local event IDs| Check[Host checks against fallback]
   Check -->|Accepted nodes| Reader
   Check -->|Failure| Fallback
   Reader --> UI[Themed host controls]
   UI -->|Built-in edit| Local[State in this mount]
   UI -->|Current local event ID| Worker
-  UI -->|Bound plugin selection| Main[Main validates reference]
+  UI -->|Bound plugin action| Main[Main validates reference]
   UI -->|Explicit chat submission| Send[Chat validates message]
 ```
 
@@ -83,13 +83,15 @@ A GitHub row type or an asset resolver in the catalog would make portable reader
 
 ### Keep the content portable
 
+The [layout rules](2026-12-30-gen-ui-layout-composition.md) describe how an action can reflow while keeping its approved content. This decision still separates document content from placement and governs compact read-only views.
+
 Reuse the same display nodes in chat, Agent and plugin slots. For a sidebar badge or setup hint, the host accepts read-only content within the available space. Keep that check at the slot boundary. The plugin composes the layout and supplies localized text. The host applies the theme, spacing limits and accessible control semantics. If a reading contains unsupported status content, show its text projection without actions. Summaries and dynamic headers remain interactive. No slot ID or plugin-specific node enters the document.
 
 ### Use the existing document and event path
 
-Keep `Icon.name` as the portable fallback and read existing `symbol` refinements, including `pull-request` and `create-pull-request`. Resolve entry artwork through the host contribution. The [content icon catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) no longer determines which plugins can display a logo. Keep the current chat image rules separate from package artwork.
+Keep `Icon.name` as the portable fallback and read existing `pull-request` and `create-pull-request` symbols. An optional `symbol` names a local icon in kebab case, such as `git-branch`. Readers look up the glyph in their local library and fall back to `name` when unavailable. Adding a glyph needs no protocol entry. Resolve entry artwork through the host contribution. The [content icon catalog](../../../../packages/gen-ui-protocol/src/catalog.ts) no longer determines which plugins can display a logo. Keep the current chat image rules separate from package artwork.
 
-The following buttons can coexist in an approved Worker. The first changes the visible rows. The second requests the exact action already displayed in the server fallback.
+The following buttons can coexist in one Worker. The first changes the visible rows. The second requests the exact action already displayed in the server fallback.
 
 ```tsx
 <ui.Stack id="actions" gap="xs">
@@ -98,11 +100,13 @@ The following buttons can coexist in an approved Worker. The first changes the v
 </ui.Stack>
 ```
 
-The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved children. Only an actual activation reaches `plugin.surface.select`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
+The local callback stays in the Worker. The host can return its transient event ID only while that frame is on screen. For the bound button the host checks the ID, label and exact `actionRef` against this slot's fallback and restores its approved content while keeping the allowed grouping. Only an actual activation reaches `plugin.surface.invoke`. Keep targets, RPC clients and credentials on the server. Neither a content document nor a Worker frame can name a program to execute.
 
 ## Compatibility and migration
 
-The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker approval and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
+The [slot adapter](2026-12-31-plugin-slot-interactions.md) resolves defaults and explicit clears for the fields named by each command. `plugin.surface.invoke` carries the exact reference and those values. The content schema carries no target or executable behavior.
+
+The host retains the [protocol core](2026-12-14-gen-ui-protocol-core-module.md), existing TSX transform, Worker validation and [recovery rules](2026-12-27-plugin-slot-web-worker.md). The slot adapter still supports older icon names. Readers keep published icon names, legacy scalar rows and original `render_ui` arguments. No document rewrite, new evaluator, RPC dispatcher or backend service is needed.
 
 ## Consequences
 

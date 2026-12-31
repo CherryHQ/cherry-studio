@@ -28,9 +28,10 @@ export function registerSqliteFunctions(sqlite: Database.Database): void {
 
   // SQLite's built-in lower() only converts ASCII letters.
   sqlite.function('unicode_lower', { deterministic: true }, (text: string) => text.toLowerCase())
-  sqlite.function('search_regexp', { deterministic: true }, (pattern: string, text: string) =>
-    Number(getCachedRegexp(pattern).test(stripMarkdownFormatting(text)))
-  )
+  sqlite.function('search_regexp', { deterministic: true }, (pattern: string, text: string) => {
+    const regex = getCachedRegexp(pattern)
+    return Number(regex.test(text) || regex.test(stripMarkdownFormatting(text)))
+  })
   sqlite.function('browser_url_search_text', { deterministic: true }, (value: string) => {
     if (!/[%+]|xn--/.test(value)) return ''
     const url = URL.parse(value)

@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
-import { SWRConfig } from 'swr'
 
 import {
   assertPluginValueCloneable,
@@ -9,14 +8,11 @@ import {
   PluginErrorCode,
   type PluginEventMeta
 } from '@cherrystudio/plugin-sdk'
-import { type BoundPluginScope, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import type { PluginQueryOptions, PluginQueryResult, UiPluginModule } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
-import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
-import { useHostPluginQuery } from '@renderer/hooks/plugins/useHostPluginQuery'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   readPluginUiPersistCacheEpoch,
@@ -24,7 +20,6 @@ import {
   setPluginUiPersistCacheValue,
   subscribePluginUiPersistCache
 } from '@renderer/services/plugins/pluginUiPersistCache'
-import { PluginQueryHostManager } from '@renderer/services/plugins/pluginUiQuery'
 import {
   isBoxedPluginSharedValue,
   PLUGIN_UI_SHARED_CACHE_MAX_KEYS,
@@ -39,6 +34,7 @@ import {
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
+import type { UiPluginModule } from '@renderer/utils/pluginUi'
 
 import { createCherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
@@ -138,7 +134,8 @@ async function invokePluginRpc(
   pluginId: string,
   path: readonly string[],
   input: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  generation?: number
 ): Promise<unknown> {
   if (signal?.aborted) {
     throw new PluginError(PluginErrorCode.CANCELLED, 'Plugin RPC call was aborted before dispatch', {
@@ -153,6 +150,7 @@ async function invokePluginRpc(
   try {
     const response = await ipcApi.request('plugin.rpc.call', {
       pluginId,
+      ...(generation && { generation }),
       path: [...path],
       input,
       callId
@@ -190,7 +188,7 @@ function subscribePluginEvent<TPayload>(
     try {
       listener(envelope.payload as TPayload, envelope.scope, meta)
     } catch (error) {
-      // Isolate throwing subscribers so one listener cannot abort ipcApi fan-out to later query invalidators.
+      // Isolate throwing subscribers so other controls still receive the event.
       logger.warn(`Plugin UI event subscriber failed for "${pluginId}:${event}"`, error as Error)
     }
   })
@@ -213,47 +211,23 @@ export function CherryPluginUiHostProvider({
     () => windowOverrides ?? createCherryPluginWindowCommands(registry),
     [registry, windowOverrides]
   )
-  const queryManager = useMemo(() => new PluginQueryHostManager(registry), [registry])
-
-  useEffect(() => {
-    return () => {
-      queryManager.dispose()
-    }
-  }, [queryManager])
-
-  // Disable SWR's native focus/reconnect scans over historical plugin keys; useHostPluginQuery owns those policies.
-  const swrConfigValue = useMemo(
-    () => ({
-      provider: () => queryManager.cache,
-      initFocus: () => () => {},
-      initReconnect: () => () => {}
-    }),
-    [queryManager]
-  )
-
   const bridge = useMemo<PluginUiHostBridge>(() => {
     const usePersistCache = createPluginPersistCacheBridge(registry)
     const useSharedCache = createPluginSharedCacheBridge(registry)
-    const useQuery = <T,>(
-      pluginId: string,
-      options: PluginQueryOptions<T>,
-      subscribeEvent: BoundPluginScope['subscribeEvent']
-    ): PluginQueryResult<T> => useHostPluginQuery(queryManager, registry, pluginId, options, subscribeEvent)
 
     return {
       getApi: (id) => registry.getApi(id),
       subscribeApi: registry.subscribe,
+      getBarrier: (id) => registry.getBarrier(id),
+      subscribeBarrier: (id, listener) => registry.onBarrierChange(id, listener),
       invokeRpc: invokePluginRpc,
       subscribeEvent: subscribePluginEvent,
       usePersistCache,
       useSharedCache,
-      useQuery,
       useContextKey: usePluginContextKeyBridge,
-      useTranslation: usePluginTranslationBridge,
-      wrapScope: (scopeChildren) => <SWRConfig value={swrConfigValue}>{scopeChildren}</SWRConfig>,
-      DiffViewComponent: LazyPluginDiffView
+      useTranslation: usePluginTranslationBridge
     }
-  }, [queryManager, registry, swrConfigValue])
+  }, [registry])
 
   useEffect(() => {
     const store = new DisposableStore()
@@ -287,10 +261,6 @@ export function CherryPluginUiHostProvider({
     void registry.sync(summary, false, loadSurfaces)
   })
 
-  useIpcOn('plugin.event', (envelope) => {
-    queryManager.handleEvent(envelope.pluginId, envelope.event, envelope.visibility, envelope.payload)
-  })
-
   useIpcOn('plugin.storage_cleared', (event) => {
     // Main broadcast already reaches every window; clear local caches without rebroadcast loops.
     clearPluginUiCaches(event.pluginId, event.scope, registry, event.cacheEpoch, {
@@ -302,12 +272,5 @@ export function CherryPluginUiHostProvider({
     })
   })
 
-  // Anchor SWRGlobalState for queryManager.cache once for this host's lifetime without wrapping
-  // host application children (so host useDataApi stays on SWR's default global cache).
-  return (
-    <>
-      <SWRConfig value={swrConfigValue}>{null}</SWRConfig>
-      <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
-    </>
-  )
+  return <PluginUiHostProvider bridge={bridge}>{children}</PluginUiHostProvider>
 }

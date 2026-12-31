@@ -51,7 +51,6 @@
   "header.quick.publish_branch": "Branch veröffentlichen",
   "header.quick.pull": "Pullen",
   "header.quick.push": "Pushen",
-  "header.quick.view_pr": "PR ansehen",
   "header.status.conflicts": "Merge-Konflikte vor dem Commit oder Pull lösen",
   "header.status.dirty_count": "{{count}} Änderungen",
   "header.status.synced": "Aktuell",

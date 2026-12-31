@@ -3,7 +3,7 @@ import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { AgentSessionScope, AgentSessionSidebarBadgeSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Kbd, Tooltip } from '@cherrystudio/ui'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import {
@@ -41,6 +41,7 @@ import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
+import type { AgentSessionSidebarBadgeSlotContribution } from '@renderer/utils/agentPluginSlots'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir, isSystemWorkspaceSession } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
@@ -196,7 +197,7 @@ const SessionItem = ({
         })}
       </span>
       {workspacePath && (
-        <span className="text-muted-foreground flex items-center gap-1">
+        <span className="flex items-center gap-1 text-muted-foreground">
           <WorkspaceIcon icon={session.workspace.icon} size={12} />
           <span className="truncate">{session.workspace.name || workspacePath}</span>
         </span>
@@ -592,14 +593,14 @@ const SessionItem = ({
         {shouldRenderMetaRow && (
           <div
             data-testid="agent-session-meta-row"
-            className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] leading-4 text-muted-foreground empty:hidden">
+            className="flex min-w-0 items-center gap-1 text-[11px] leading-4 text-muted-foreground empty:hidden">
             {showProjectChip && (
               <span
                 data-testid="agent-session-meta-project"
                 title={session.workspace.name || session.workspace.path}
-                className="inline-flex min-w-0 max-w-28 shrink items-center gap-1">
+                className="inline-flex max-w-max min-w-3 flex-1 items-center gap-1">
                 <WorkspaceIcon icon={session.workspace.icon} size={11} className="shrink-0" />
-                <span className="truncate">
+                <span className="max-w-24 truncate">
                   {session.workspace.name || getWorkspacePathLabel(session.workspace.path)}
                 </span>
               </span>
@@ -610,7 +611,7 @@ const SessionItem = ({
                 title={
                   timeValue === session.lastActivityAt ? lastActivityLabel : formatSessionTime(timeValue, i18n.language)
                 }
-                className="truncate tabular-nums">
+                className="max-w-max min-w-0 flex-1 truncate tabular-nums">
                 {timeGroupDay !== undefined
                   ? formatSessionTime(timeValue, i18n.language, timeGroupDay)
                   : formatRelativeTime(timeValue, i18n.language)}
@@ -618,7 +619,9 @@ const SessionItem = ({
             )}
             {showModelChip && modelLabel && (
               <OverflowTitle title={modelLabel}>
-                <span data-testid="agent-session-meta-model" className="min-w-0 max-w-28 shrink truncate">
+                <span
+                  data-testid="agent-session-meta-model"
+                  className="max-w-[calc-size(max-content,min(size,7rem))] min-w-0 flex-1 truncate">
                   {modelLabel}
                 </span>
               </OverflowTitle>

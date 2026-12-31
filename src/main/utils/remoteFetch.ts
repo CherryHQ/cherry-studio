@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises'
 
 import { application } from '@application'
 
-import { decodeRemoteText } from './decodeRemoteText'
+import { decodeRemoteDocument } from './decodeRemoteText'
 import { type ResolvedRemoteFetchTarget, resolveRemoteFetchTarget } from './remoteUrlSafety'
 
 export const DEFAULT_REMOTE_FETCH_TIMEOUT_MS = 30000
@@ -268,8 +268,13 @@ async function fetchRemoteResponse(
  * DNS address. Redirects are opt-in and response bodies are bounded.
  */
 export async function fetchRemoteText(url: string, options: FetchRemoteTextOptions = {}): Promise<string> {
+  return (await fetchRemoteDocument(url, options)).text
+}
+
+/** Keep the final response type alongside the decoded document for HTML-aware consumers. */
+export async function fetchRemoteDocument(url: string, options: FetchRemoteTextOptions = {}) {
   const { body, headers } = await fetchRemoteBytes(url, options)
-  return decodeRemoteText(body, headers['content-type'])
+  return decodeRemoteDocument(body, headers['content-type'])
 }
 
 /** Fetch bounded binary data using the same DNS, redirect and cancellation policy as text. */

@@ -246,8 +246,9 @@ export const BlockAnchorReplacer: Replacer = function* (content, find) {
   }
 }
 
+const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
+
 export const WhitespaceNormalizedReplacer: Replacer = function* (content, find) {
-  const normalizeWhitespace = (text: string) => text.replace(/\s+/g, ' ').trim()
   const normalizedFind = normalizeWhitespace(find)
 
   const lines = content.split('\n')
@@ -458,7 +459,7 @@ export const ALL_REPLACERS: Replacer[] = [
 ]
 
 /**
- * Replace oldString with newString in content using fuzzy matching
+ * Use fuzzy matches to diagnose ambiguous or stale input, never to replace different text.
  */
 export function replaceWithFuzzyMatch(
   content: string,
@@ -468,6 +469,13 @@ export function replaceWithFuzzyMatch(
 ): string {
   if (oldString === newString) {
     throw new Error('old_string and new_string must be different')
+  }
+
+  // A caller may send LF for a CRLF file. Adapt only the supplied block, never the whole file.
+  if (oldString.includes('\n') && !content.includes(oldString)) {
+    const eol = content.includes('\r\n') ? '\r\n' : '\n'
+    oldString = oldString.replace(/\r?\n/g, eol)
+    newString = newString.replace(/\r?\n/g, eol)
   }
 
   for (const replacer of ALL_REPLACERS) {
@@ -484,21 +492,22 @@ export function replaceWithFuzzyMatch(
       if (search === '' || search === match) continue
       const index = content.indexOf(search)
       if (index === -1) continue
-      if (replaceAll) {
-        // split/join keeps newString literal. String.prototype.replaceAll
-        // expands `$`-patterns ($&, $', $`, $$) in its replacement argument, so
-        // a replacement that legitimately contains one would be rewritten to
-        // the matched or surrounding text instead of being written verbatim.
-        return content.split(search).join(newString)
-      }
-      if (match !== undefined || index !== content.lastIndexOf(search)) {
+      if (!replaceAll && (match !== undefined || index !== content.lastIndexOf(search))) {
         throw new Error(
           'Found multiple matches for old_string. Provide more surrounding lines in old_string to identify the correct match.'
         )
       }
       match = search
+      if (replaceAll) break
     }
-    if (match !== undefined) return content.replace(match, () => newString)
+    if (match === undefined) continue
+
+    if (match !== oldString) {
+      throw new Error('old_string not found in content. The file may have changed. Read it again before editing.')
+    }
+
+    // Both paths must write replacement text such as `$&` literally.
+    return replaceAll ? content.split(match).join(newString) : content.replace(match, () => newString)
   }
 
   throw new Error('old_string not found in content')

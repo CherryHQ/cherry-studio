@@ -71,7 +71,7 @@ function SessionReadHeader({
       />
       {secondary && (
         <OverflowTitle title={secondary}>
-          <span className="block truncate font-mono text-foreground-tertiary text-xs">{secondary}</span>
+          <span className="block truncate font-mono text-xs text-foreground-tertiary">{secondary}</span>
         </OverflowTitle>
       )}
     </span>
@@ -86,8 +86,8 @@ function SessionReadBody({ messages }: { messages: SessionReadMessage[] }) {
         <div
           key={message.id ?? `${message.role ?? 'message'}-${index}`}
           className="rounded-md border border-border-subtle bg-background-subtle px-2.5 py-2">
-          <div className="mb-1 text-muted-foreground text-xs">{getRoleLabel(message.role, t)}</div>
-          <div className="selectable whitespace-pre-wrap break-words text-foreground text-xs leading-5">
+          <div className="mb-1 text-xs text-muted-foreground">{getRoleLabel(message.role, t)}</div>
+          <div className="selectable text-xs leading-5 break-words whitespace-pre-wrap text-foreground">
             {message.text}
           </div>
         </div>
@@ -142,7 +142,7 @@ export function SessionReadTool({
           <div className="flex flex-col gap-2">
             {detail?.messages.length ? <SessionReadBody messages={detail.messages} /> : null}
             {toolResultText ? (
-              <pre className="selectable whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-background-subtle p-2.5 font-sans text-xs leading-5 text-foreground">
+              <pre className="selectable rounded-md border border-border-subtle bg-background-subtle p-2.5 font-sans text-xs leading-5 break-words whitespace-pre-wrap text-foreground">
                 {toolResultText}
               </pre>
             ) : null}

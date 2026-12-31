@@ -24,6 +24,7 @@ const logger = loggerService.withContext('AutomationReplAdapter')
 
 export interface AutomationReplServerOptions {
   browserOnly?: boolean
+  skipApproval?: boolean
   permissionMode?: () => AgentPermissionMode | undefined
   isBrowserAllowed?: () => boolean
   isReadOnly?: () => boolean
@@ -125,7 +126,7 @@ export function createAutomationReplController(
     await finishing
     requestSignal.throwIfAborted()
     access()
-    if (options?.browserOnly) {
+    if (options?.browserOnly && !options.skipApproval) {
       await approveLocalAutomation(
         sessionId,
         tool,
@@ -137,6 +138,8 @@ export function createAutomationReplController(
         (request) => runtime.presentLocalToolApproval(sessionId, request)
       )
       requestSignal.throwIfAborted()
+      if (!access().browser || !capabilities(tool).browser) throw new Error('Browser control is disabled')
+    } else if (options?.browserOnly) {
       if (!access().browser || !capabilities(tool).browser) throw new Error('Browser control is disabled')
     }
     if (!active) {

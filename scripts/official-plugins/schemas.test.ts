@@ -1,8 +1,9 @@
 import { Ajv2020 } from 'ajv/dist/2020'
 import { describe, expect, it } from 'vitest'
 
-import { releaseVersion } from '../../src/main/features/plugins/package/official/contracts'
-import { parseOfficialManifest } from '../../src/main/features/plugins/package/official/manifest'
+import { releaseVersion } from '@cherrystudio/agent-plugin-format/extension'
+import { parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
 import { generateSchemas } from './schemas'
 
 const files = generateSchemas()
@@ -13,6 +14,27 @@ const validatePlugin = ajv.compile(load('plugin.schema.json'))
 const validateCatalog = ajv.compile(load('catalog.schema.json'))
 
 describe('generated plugin schemas', () => {
+  it.each(['model.generate', 'model.image.generate'])(
+    'accepts the %s request independently in both package formats',
+    (grant) => {
+      const plugin = load('examples/github.json')
+      const key = 'com.cherryai.studio'
+      const extension = { ...plugin.extensions[key], hostAccess: [grant] }
+      const root = { ...plugin, extensions: { [key]: extension } }
+      expect(validatePlugin(root)).toBe(true)
+      expect(parseOfficialManifest(JSON.stringify(root)).extension.hostAccess).toEqual([grant])
+      const communityFiles = generateSchemas(true)
+      const community = JSON.parse(communityFiles.get('examples/community.json')!)
+      community.extensions[key].hostAccess = [grant]
+      expect(
+        new Ajv2020({ strictRequired: false }).validate(
+          JSON.parse(communityFiles.get('community.schema.json')!),
+          community
+        )
+      ).toBe(true)
+    }
+  )
+
   it('uses the same extension for an optional, explicitly requested Worker and its fallback', () => {
     const plugin = load('examples/github.json')
     const key = 'com.cherryai.studio'
@@ -101,7 +123,7 @@ describe('generated plugin schemas', () => {
     }
   })
 
-  it.each(['^one.0.0', '>='])('rejects the malformed engine operand %s in generated schemas', (range) => {
+  it.each(['^one.0.0', '>=', '1.2.3.4'])('rejects the malformed engine operand %s in generated schemas', (range) => {
     const plugin = load('examples/minimal.json')
     const extension = plugin.extensions['com.cherryai.studio']
     for (const field of ['sdk', 'cherry']) {
@@ -139,7 +161,14 @@ describe('generated plugin schemas', () => {
     const plugin = load('plugin.schema.json')
     expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
     const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
-    expect(embedded.properties.$schema.const).toBe(load('extension.schema.json').$id)
+    const key = 'com.cherryai.studio'
+    const example = load('examples/minimal.json')
+    for (const tag of ['schema-v1.0.0', 'schema-v1.0.1', 'schema-v1.1.0', 'schema-v1.2.0', 'schema-v2.0.0']) {
+      const $schema = load('extension.schema.json').$id.replace(/schema-v[0-9.]+/, tag)
+      const extension = { ...example.extensions[key], $schema }
+      expect(validateExtension(extension)).toBe(tag.startsWith('schema-v1.'))
+      expect(validatePlugin({ ...example, extensions: { [key]: extension } })).toBe(tag.startsWith('schema-v1.'))
+    }
     expect([plugin.allOf[0].$schema, embedded.$schema]).toEqual([undefined, undefined])
   })
 

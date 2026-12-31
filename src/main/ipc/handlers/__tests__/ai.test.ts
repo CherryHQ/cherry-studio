@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
+import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
@@ -834,6 +835,14 @@ describe('aiHandlers — streaming', () => {
 
     expect(fileManager.read).toHaveBeenCalledWith('entry-1', { encoding: 'text' })
     expect(result).toEqual({ status: 'ready', purpose: 'full', output: 'the full persisted text' })
+
+    fileManager.read.mockRejectedValueOnce(new Error('missing blob'))
+    await expect(
+      aiHandlers['ai.tool.get_result'](
+        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full', allowExcerpt: false },
+        { senderId: null }
+      )
+    ).rejects.toThrow('missing blob')
   })
 
   it('reads a bounded legacy blob range without hydrating the full output', async () => {
@@ -1223,18 +1232,30 @@ describe('aiHandlers — agent task commands', () => {
     expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_NOT_FOUND)
   })
 
-  it('update translates JOB_SCHEDULE_TRIGGER_INVALID into AI_AGENT_TASK_TRIGGER_INVALID', async () => {
-    agentJobsService.updateTask.mockImplementation(() => {
+  it('update translates JOB_SCHEDULE_TRIGGER_INVALID and AgentTaskDomainError(TRIGGER_INVALID) into AI_AGENT_TASK_TRIGGER_INVALID', async () => {
+    agentJobsService.updateTask.mockImplementationOnce(() => {
       throw Object.assign(new Error('bad tz'), { code: 'JOB_SCHEDULE_TRIGGER_INVALID' })
     })
 
-    const error = await aiHandlers['ai.agent.task.update'](
+    const legacyError = await aiHandlers['ai.agent.task.update'](
       { agentId: 'agent-1', taskId: 'task-1', patch: {} },
       ctx
     ).catch((e) => e)
 
-    expect(error).toBeInstanceOf(IpcError)
-    expect(error.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
+    expect(legacyError).toBeInstanceOf(IpcError)
+    expect(legacyError.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
+
+    agentJobsService.updateTask.mockImplementationOnce(() => {
+      throw new AgentTaskDomainError('TRIGGER_INVALID', 'Invalid trigger: bad cron')
+    })
+
+    const domainError = await aiHandlers['ai.agent.task.update'](
+      { agentId: 'agent-1', taskId: 'task-1', patch: {} },
+      ctx
+    ).catch((e) => e)
+
+    expect(domainError).toBeInstanceOf(IpcError)
+    expect(domainError.code).toBe(aiErrorCodes.AI_AGENT_TASK_TRIGGER_INVALID)
   })
 
   it('pause / resume delegate and map null to AI_AGENT_TASK_NOT_FOUND', async () => {

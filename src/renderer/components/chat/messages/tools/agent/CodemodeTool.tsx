@@ -96,7 +96,7 @@ function CodemodeBody({
               <ScrollArea
                 className="max-h-72 rounded-md bg-background-subtle font-mono text-xs"
                 contentProps={{ className: 'p-2' }}>
-                <pre className="selectable whitespace-pre-wrap break-words text-foreground">{code}</pre>
+                <pre className="selectable break-words whitespace-pre-wrap text-foreground">{code}</pre>
               </ScrollArea>
             }>
             <CodeViewer
@@ -120,7 +120,7 @@ function CodemodeBody({
           <ScrollArea
             className="max-h-72 rounded-md bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2' }}>
-            <pre className="selectable whitespace-pre-wrap break-words text-foreground">{logs}</pre>
+            <pre className="selectable break-words whitespace-pre-wrap text-foreground">{logs}</pre>
           </ScrollArea>
         </div>
       ) : null}
@@ -139,7 +139,7 @@ function CodemodeBody({
           <ScrollArea
             className="max-h-72 rounded-md bg-background-subtle font-mono text-xs"
             contentProps={{ className: 'p-2' }}>
-            <pre className="selectable whitespace-pre-wrap break-words text-foreground">{result}</pre>
+            <pre className="selectable break-words whitespace-pre-wrap text-foreground">{result}</pre>
           </ScrollArea>
         </div>
       ) : null}

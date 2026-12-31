@@ -46,6 +46,10 @@ flowchart TD
   Disabled -->|Enable and validate| Active[Publish server and controls]
   Active --> Pick[Select a branch in the session]
   Pick --> RPC[Call the owning provider]
+  Active --> Row[Git comparison and actions]
+  Row -->|Review| Diff[Native comparison]
+  Row -->|Commit| Draft[Editable message from quick model or user]
+  Draft -->|Confirm local revision| RPC
   RPC --> Refresh[Refresh branch and changes]
   Active -->|Disable| Disabled
   Active -->|Uninstall| Idle
@@ -68,9 +72,11 @@ flowchart TD
 
 [Git](../../../../plugins/vcs/plugin.json) 以 `cherry.git` 的身份交付，归档 `@cherrystudio/official-git` 只含服务端入口。复用[分发契约](2026-12-18-official-plugin-distribution-and-server.md)和[宿主发布机制](2026-12-28-plugin-host-extensions.md)。宿主 SDK 1.0.0 已包含版本控制插槽。保留已有的 [Git 操作](../feature/2026-12-03-git-github-plugins.md)和[共享差异面板](2026-12-15-host-diff-surface.md)。
 
-[插件包](../../../../plugins/vcs/src/server/surfaces.ts)按需声明控件，提供 ID、顺序、标签和可见性。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)将它们绑定到已有扩展点、类型化操作和事件。Git 可执行文件的调用、文件系统检查和仓库决策由服务端负责。包在这一契约内可以独立更改配置和工作流。
+[插件包](../../../../plugins/vcs/src/server/surfaces.ts)声明控件、顺序和可见性。服务端[决定分支和工作树选项](../../../../plugins/vcs/src/server/controls.ts)、[核验并执行操作](../../../../plugins/vcs/src/server/actions.ts)，并[管理差异范围](../../../../plugins/vcs/src/server/diffScopes.ts)。[宿主](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx)通过[共享契约](../../../../packages/protocol/src/domain/versionControl.ts)提供原生分支选择、克隆、设置和差异查看控件。
 
 ## 兼容性与迁移
+
+[插槽交互](2026-12-31-plugin-slot-interactions.md)将原先的变更区块和快捷操作合并到 [Git 编排的一行摘要](../../../../plugins/vcs/src/server/changesSummary.tsx)。比较基准和统计对应原生差异视图。选择提交后，快速模型仅根据本地改动的相对路径、类型和行数生成可编辑建议。用户确认后，Git 重新核对工作树并提交全部本地改动。推送失败保留已提交的版本，重试只执行推送。安装、工作树归属和其他入口保持原有契约。
 
 这项决策取代 Git 内置例外和改名为 `builtin.vcs.git` 的计划。[迁移 0068](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) 只将 `builtin.vcs` 且供应器为 `worktree` 的环境转给 `cherry.git`。任一 ID 的归属有冲突时都跳过迁移。环境 ID、路径、状态、会话关联、存储根目录和私有数据保持不变。恢复[分叉日志](../../../../src/main/ai/agentSession/fork/AgentSessionForkOperations.ts)时也会做相同的归属检查。插件激活后，宿主验证保存的状态和目录身份，再用当前供应器重试待处理的回滚。用户需主动安装并启用 Git。旧开关或快捷入口不会为新包授权。
 

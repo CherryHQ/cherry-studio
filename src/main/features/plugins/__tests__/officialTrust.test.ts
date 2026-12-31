@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { FlattenedSign } from 'jose'
 import { expect, it } from 'vitest'
 
-import { npmPackage } from '../package/official/archive'
+import { npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+
 import type { Catalog, Release } from '../package/official/contracts'
 import {
   assetUrl,
@@ -20,7 +21,7 @@ const development = generateKeyPairSync('ed25519')
 const key = catalog.publicKey
 const archive = packFixture(
   new Map([
-    ['plugin.json', readFileSync('plugins/github/plugin.json')],
+    ['plugin.json', readFileSync('scripts/official-plugins/github.example.json')],
     ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("never import")')]
   ])
 )

@@ -336,6 +336,42 @@ describe('KnowledgeService integration', () => {
     expect(completed?.total).toBe(32_766)
   })
 
+  it('recovers independent documents from a missing folder without counting its scanned files twice', async () => {
+    const source = `${import.meta.dirname}/missing-folder`
+    dbh.db
+      .update(knowledgeItemTable)
+      .set({ type: 'directory', data: { source } })
+      .where(eq(knowledgeItemTable.id, SOURCE_ROOT_ITEM_ID))
+      .run()
+    const groupId = SOURCE_ROOT_ITEM_ID
+    const url = 'https://example.com/rates'
+    knowledgeItemService.createActive(SOURCE_BASE_ID, { type: 'url', groupId, data: { source: url, url } })
+    for (const relativePath of ['missing-folder/scanned.md', 'separate.md']) {
+      knowledgeItemService.createActive(SOURCE_BASE_ID, {
+        type: 'file',
+        groupId,
+        data: { source: `${import.meta.dirname}/${relativePath}`, relativePath: relativePath as PosixRelativeFilePath }
+      })
+    }
+
+    const { base, skippedMissingSourceCount } = await new KnowledgeService().restoreBase({
+      sourceBaseId: SOURCE_BASE_ID,
+      name: 'Recovered documents',
+      embeddingModelId,
+      dimensions: 1536
+    })
+
+    // Only the folder and the separately added file have missing sources.
+    expect(skippedMissingSourceCount).toBe(2)
+    expect(
+      knowledgeItemService
+        .getRootItemsByBaseId(base.id)
+        .map((item) => item.data.source)
+        .sort()
+    ).toEqual([url, 'source-child'])
+    expect(knowledgeItemService.getById(SOURCE_CHILD_ITEM_ID).groupId).toBe(groupId)
+  })
+
   it('restores a failed base into a new base and enqueues indexing for restored roots', async () => {
     const service = new KnowledgeService()
 
