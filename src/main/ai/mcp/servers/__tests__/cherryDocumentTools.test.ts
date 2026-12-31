@@ -19,6 +19,7 @@ const {
   getPhysicalPathMock,
   inspectPdfTextMock,
   listAgentSessionAttachmentsMock,
+  listAttachedFilePathsMock,
   loggerErrorMock,
   loggerWarnMock,
   startTaskMock,
@@ -29,6 +30,7 @@ const {
   getPhysicalPathMock: vi.fn(),
   inspectPdfTextMock: vi.fn(),
   listAgentSessionAttachmentsMock: vi.fn(),
+  listAttachedFilePathsMock: vi.fn(),
   loggerErrorMock: vi.fn(),
   loggerWarnMock: vi.fn(),
   startTaskMock: vi.fn(),
@@ -67,10 +69,12 @@ vi.mock('@main/utils/pdfText', async (importOriginal) => ({
 }))
 
 vi.mock('@main/ai/messages/agentSessionAttachments', () => ({
-  listAgentSessionAttachments: listAgentSessionAttachmentsMock
+  listAgentSessionAttachments: listAgentSessionAttachmentsMock,
+  listAttachedFilePaths: listAttachedFilePathsMock
 }))
 
 const { registerDocumentTools } = await import('../cherryDocumentTools')
+const { listConvertedAttachments } = await import('../convertedDocuments')
 const { application } = await import('@application')
 
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
@@ -109,6 +113,7 @@ describe('files to_markdown', () => {
     formatFromExtensionMock.mockReturnValue('docx')
     inspectPdfTextMock.mockResolvedValue({ pageCount: 2, hasTextlessPages: false })
     listAgentSessionAttachmentsMock.mockReturnValue([])
+    listAttachedFilePathsMock.mockReturnValue([])
     defaultDocumentProcessor = 'local-document'
     startTaskMock.mockReset().mockImplementation(async ({ file, output, processorId, context }, signal) => {
       if ((processorId ?? defaultDocumentProcessor) === 'mineru') {
@@ -148,6 +153,20 @@ describe('files to_markdown', () => {
     await expect(readFile(output.path, 'utf-8')).resolves.toBe('# Secret title\n\nbody')
     expect(formatFromExtensionMock).toHaveBeenCalledWith('.docx')
     expect(toMarkdownBytesMock).toHaveBeenCalledWith(Buffer.from([1, 2, 3]), 'docx')
+  })
+
+  // The content rule lets the model read the text of attached files only, so every other conversion must stay out.
+  it('marks only the text of a file that the user attached as theirs', async () => {
+    const { agentDataPath, tools, workspacePath } = await makeTools()
+    for (const name of ['attached.docx', 'other.docx']) await writeFile(path.join(workspacePath, name), 'document')
+    listAttachedFilePathsMock.mockReturnValue([path.join(workspacePath, 'attached.docx')])
+    toMarkdownBytesMock.mockResolvedValue('# Text')
+
+    const attached = JSON.parse(textOf(await tools.call({ path: 'attached.docx' }))).path
+    await tools.call({ path: 'other.docx' })
+
+    expect(listConvertedAttachments(agentDataPath, 'session-1')).toEqual([attached])
+    expect(listConvertedAttachments(agentDataPath, 'session-2')).toEqual([])
   })
 
   // This tool is auto-approved, so an unauthorized path must fail before the converter runs.

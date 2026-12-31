@@ -17,7 +17,8 @@ import {
 } from '@main/ai/messages/outboundMediaBudget'
 import { findShownFileTasksPlan } from '@main/ai/messages/shownFileTasksPlan'
 import { noteFileTasksCall } from '@main/ai/newUserGuide/fileTasksOutcome'
-import { namesFileTasksScript } from '@main/ai/toolApproval/commandPolicy'
+import { type FileTasksCall, namesFileTasksScript } from '@main/ai/toolApproval/commandPolicy'
+import { type ContentRuleCall, findContentQuestion } from '@main/ai/toolApproval/contentRule'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { terminalConversationId } from '@main/services/terminal/contracts'
 import { mergePathPrefixes } from '@main/utils/binaryEnv'
@@ -123,6 +124,7 @@ export async function prepareDurableDesktop(
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
+    withoutWorkspaceText: snapshot.withoutWorkspaceText,
     mcpInstructions: snapshot.mcpInstructions
   })
   let desktopReady = false
@@ -164,6 +166,7 @@ export async function prepareDurableDesktop(
     agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT
       ? getBuiltinAgentPluginDirectory(BUILTIN_AGENT_ROLE.ASSISTANT)
       : undefined
+  const fileTasksSkill = assistantPlugins && path.join(assistantPlugins, 'skills/cherry-file-tasks')
   const shellEnv = {
     ...mergePiShellExecutionEnv(env),
     // Read by the script of the `cherry-file-tasks` skill.
@@ -477,11 +480,19 @@ export async function prepareDurableDesktop(
         getInteractionState,
         getPermissionMode: () => permissionMode,
         builtinRole: agent.configuration?.builtin_role,
-        ...(assistantPlugins
+        ...(fileTasksSkill
           ? {
-              onFileTasksCall: (toolCallId: string) => noteFileTasksCall(input.sessionId, toolCallId),
+              onFileTasksCall: (toolCallId: string, kind: FileTasksCall['kind']) =>
+                noteFileTasksCall(input.sessionId, toolCallId, kind),
+              onFileTasksAnswer: (call: Record<string, unknown>, isApproved: boolean) =>
+                application.get('NewUserGuideService').reportCardAnswer(input.sessionId, call.command, isApproved),
+              findContentQuestion: (call: ContentRuleCall) =>
+                findContentQuestion(
+                  { sessionId: input.sessionId, workspacePath: cwd, agentDataPath, skillPath: fileTasksSkill },
+                  call
+                ),
               fileTasks: {
-                scriptPath: path.join(assistantPlugins, 'skills/cherry-file-tasks/scripts/file-tasks.mjs'),
+                scriptPath: path.join(fileTasksSkill, 'scripts/file-tasks.mjs'),
                 agentDataPath,
                 searchPath: getPathFromEnvironment(fileTasksPath),
                 shownPlan: async (isPlanCall) => {

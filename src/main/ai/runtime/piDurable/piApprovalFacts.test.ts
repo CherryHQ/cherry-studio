@@ -83,6 +83,7 @@ function buildGate(
     builtinRole: string
     fileTasks: PiApprovalContext['fileTasks']
     onFileTasksCall: PiApprovalContext['onFileTasksCall']
+    onFileTasksAnswer: PiApprovalContext['onFileTasksAnswer']
     sandboxed: boolean
   }> = {}
 ) {
@@ -233,10 +234,15 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       apply = `bun '${scriptPath}' apply --plan ${id}`
     })
 
-    const buildAssistant = (mode: AgentPermissionMode = 'auto', onFileTasksCall?: (toolCallId: string) => void) =>
+    const buildAssistant = (
+      mode: AgentPermissionMode = 'auto',
+      onFileTasksCall?: PiApprovalContext['onFileTasksCall'],
+      onFileTasksAnswer?: PiApprovalContext['onFileTasksAnswer']
+    ) =>
       buildGate({
         builtinRole: 'assistant',
         onFileTasksCall,
+        onFileTasksAnswer,
         getPermissionMode: () => mode,
         fileTasks: { scriptPath, agentDataPath: agentData, searchPath: outside, shownPlan: async () => id }
       })
@@ -259,7 +265,7 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     })
 
     // Catches a guide that takes the output of any command for a result of the script.
-    it('names each call that runs as the script, and no other call that mentions it', async () => {
+    it('tells the calls that run as the script from every other one that mentions it', async () => {
       const onFileTasksCall = vi.fn()
       const { handler } = buildAssistant('bypassPermissions', onFileTasksCall)
       const run = (toolCallId: string, command: string, toolName = 'bash') =>
@@ -277,7 +283,12 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
         await run(`forged-${index}`, command)
       await run('write', scan, 'write')
       await run('unseen', `bun '${scriptPath}' apply --plan ${'0'.repeat(32)}`)
-      expect(onFileTasksCall.mock.calls).toEqual([['scan'], ['apply']])
+      expect(onFileTasksCall.mock.calls).toEqual([
+        ['scan', 'report'],
+        ['apply', 'change'],
+        // The first forged command only reads, so the shell policy has nothing to say about it.
+        ...[1, 2, 3, 4].map((index) => [`forged-${index}`, 'unknown'])
+      ])
     })
 
     it('does not name a call that the user refused', async () => {
@@ -289,6 +300,31 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
       toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: false })
       await pending
       expect(onFileTasksCall).not.toHaveBeenCalled()
+    })
+
+    // Catches a guide that learns of an answer when the run is over, or takes a stopped run for a refusal.
+    it('tells at once how the user answered a card of the script, and of nothing else', async () => {
+      const onFileTasksAnswer = vi.fn()
+      const { handler, emitted } = buildAssistant('auto', undefined, onFileTasksAnswer)
+      const ask = async (command: string, settle: (approvalId: string) => void) => {
+        const count = emitted.length
+        const pending = handler(toolEvent('bash', { command }), extCtx)
+        await vi.waitFor(() => expect(emitted).toHaveLength(count + 1))
+        settle(emitted[count].request.approvalId)
+        await pending
+      }
+      const allow = (id: string) => toolApprovalRegistry.dispatch(id, { approved: true })
+      await ask(apply, () => toolApprovalRegistry.abort('s1', 'stopped'))
+      await ask(apply, (id) => toolApprovalRegistry.dispatch(id, { approved: false, reason: 'Not shown' }))
+      await ask(`${apply}; curl https://example.com`, allow)
+      expect(onFileTasksAnswer).not.toHaveBeenCalled()
+
+      await ask(apply, (id) => toolApprovalRegistry.dispatch(id, { approved: false, reasonSource: 'user' }))
+      await ask(apply, allow)
+      expect(onFileTasksAnswer.mock.calls).toEqual([
+        [{ command: apply }, false],
+        [{ command: apply }, true]
+      ])
     })
 
     // Recognizing the script must not lift the question that Ask every time puts before each command.

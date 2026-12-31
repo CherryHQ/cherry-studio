@@ -66,7 +66,7 @@ function Conversation({ isRunning = false, sessionId = SESSION_ID }: { isRunning
   const [messages, setMessages] = useState(stored)
   publish = () => {
     setMessages(stored)
-    for (const listener of ipc.listeners) listener({ sessionId: SESSION_ID })
+    for (const listener of ipc.listeners) listener({ sessionId })
   }
   const guide = useNewUserGuide({ sessionId, messages, isRunning, sendMessage })
   return (
@@ -213,6 +213,34 @@ describe('useNewUserGuide', () => {
     expect(prefills).toHaveBeenCalledWith(expect.objectContaining({ focus: false }))
   })
 
+  it('leaves the focus in the composer when no choice follows one made with the keyboard (AC14)', async () => {
+    const user = userEvent.setup()
+    const main = ipc.request.getMockImplementation()!
+    ipc.request.mockImplementation(async (route, input) => {
+      const result = await main(route, input)
+      if (route === 'ai.agent.guide.choose') view = { ...view, choices: [] }
+      return result
+    })
+    render(
+      <>
+        <Conversation />
+        <textarea aria-label="Composer" />
+      </>
+    )
+    ;(await choice('tidy')).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(prefills).toHaveBeenCalledWith(expect.objectContaining({ focus: true })), {
+      timeout: 3000
+    })
+
+    // The choices after the plan come while the user may still be typing.
+    screen.getByRole('textbox', { name: 'Composer' }).focus()
+    show('working', ['go_ahead', 'change', 'leave'])
+    act(() => publish())
+    await choice('go_ahead')
+    expect(screen.getByRole('textbox', { name: 'Composer' })).toHaveFocus()
+  })
+
   it('names the group of choices (AC14)', async () => {
     render(<Conversation />)
     await choice('tidy')
@@ -223,12 +251,20 @@ describe('useNewUserGuide', () => {
   describe('after a plan (AC17)', () => {
     beforeEach(() => show('working', ['go_ahead', 'change', 'leave']))
 
-    it('sends "go ahead" at once and records nothing', async () => {
+    it('sends "go ahead" at once, answers no step and does not depend on the usage event (AC15)', async () => {
       const user = userEvent.setup()
+      const main = ipc.request.getMockImplementation()!
+      ipc.request.mockImplementation(async (route, input) => {
+        if (route === 'ai.agent.guide.report_action') throw new Error('unavailable')
+        return main(route, input)
+      })
       render(<Conversation />)
       await user.click(await choice('go_ahead'))
       expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ text: 'go_ahead' })
       expect(calls('ai.agent.guide.choose')).toEqual([])
+      expect(calls('ai.agent.guide.report_action')).toEqual([
+        ['ai.agent.guide.report_action', { sessionId: SESSION_ID, action: 'go_ahead' }]
+      ])
     })
 
     it('ends the guide before it sends "leave it for now"', async () => {
@@ -295,10 +331,62 @@ describe('useNewUserGuide', () => {
     )
     render(<Conversation />)
     await user.click(await choice('choose_folder'))
+    expect(calls('ai.agent.guide.report_action')).toHaveLength(1)
     await waitFor(() =>
       expect(attach).toHaveBeenCalledExactlyOnceWith({ topicId: TOPIC_ID, path: '/photos', kind: 'directory' })
     )
     stop()
+  })
+
+  describe('after a restart with a task picked and not sent', () => {
+    const ownTexts = [TIDY_TEXT, RENAME_TEXT]
+    beforeEach(() => {
+      show('talking', ['something_else'])
+      view = { ...view, task: 'tidy', drafts: { tidy: 'Tidy up.', rename: 'Rename.' } }
+    })
+
+    it('puts the text of the task back once, and never over a text of the user', async () => {
+      const { unmount } = render(<Conversation sessionId="restarted" />)
+      await waitFor(() => expect(prefills).toHaveBeenCalledOnce())
+      expect(prefills.mock.lastCall?.[0]).toMatchObject({
+        topicId: 'agent-session:restarted',
+        text: TIDY_TEXT,
+        ownTexts,
+        onlyOwn: true,
+        focus: false
+      })
+
+      // The user may have cleared the text before they come back to the conversation.
+      unmount()
+      render(<Conversation sessionId="restarted" />)
+      await choice('something_else')
+      expect(prefills).toHaveBeenCalledOnce()
+    })
+
+    it('does nothing once no text belongs in the composer', async () => {
+      view = { ...view, task: undefined }
+      render(<Conversation sessionId="settled" />)
+      await choice('something_else')
+      expect(prefills).not.toHaveBeenCalled()
+    })
+  })
+
+  it('fills the composer once when a task is picked, although Main then names the task as well', async () => {
+    const user = userEvent.setup()
+    show('talking', TASKS)
+    view = { ...view, drafts: { tidy: 'Tidy up.', rename: 'Rename.' } }
+    const main = ipc.request.getMockImplementation()!
+    ipc.request.mockImplementation(async (route, input) => {
+      const result = await main(route, input)
+      if (route === 'ai.agent.guide.choose') view = { ...view, task: 'tidy' }
+      return result
+    })
+    render(<Conversation sessionId="picked" />)
+    await user.click(await choice('tidy'))
+    await choice('something_else')
+    await waitFor(() => expect(prefills).toHaveBeenCalled())
+    expect(prefills).toHaveBeenCalledOnce()
+    expect(prefills.mock.lastCall?.[0]).not.toHaveProperty('onlyOwn')
   })
 
   it('follows a change that Main reports', async () => {

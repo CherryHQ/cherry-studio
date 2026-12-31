@@ -504,6 +504,8 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.agent.guide.greet': ({ sessionId }) => application.get('NewUserGuideService').greet(sessionId),
   'ai.agent.guide.choose': ({ sessionId, step, choice }) =>
     application.get('NewUserGuideService').choose(sessionId, step, choice),
+  'ai.agent.guide.report_action': async ({ sessionId, action }) =>
+    application.get('NewUserGuideService').reportAction(sessionId, action),
   'ai.agent.attachment_selections.list': ({ sessionId }) =>
     application.get('AttachmentPresenceService').list(sessionId),
   'ai.agent.sessions.delete': ({ agentId }) =>

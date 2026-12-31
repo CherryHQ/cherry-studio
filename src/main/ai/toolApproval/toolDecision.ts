@@ -27,7 +27,7 @@ export function authorizeTool(
   access: McpAccess,
   mode: PermissionMode | undefined,
   interaction: ToolGuardInteractionState,
-  options: { planning?: boolean; explicitAsk?: boolean } = {}
+  options: { planning?: boolean; explicitAsk?: boolean; details?: JsonValue } = {}
 ): ApprovalDecision {
   if (!access.enabled) return { kind: 'block', reason: 'This MCP tool is disabled or its server is unavailable.' }
   if ((mode === 'plan' || options.planning) && !access.readOnly) return { kind: 'block', reason: PLAN_BLOCK }
@@ -40,7 +40,8 @@ export function authorizeTool(
     }
   if (!access.alwaysAsk && !options.explicitAsk && (mode === 'bypassPermissions' || access.approval === 'auto'))
     return { kind: 'allow' }
-  if (interaction.userResponse !== 'unavailable') return { kind: 'ask' }
+  if (interaction.userResponse !== 'unavailable')
+    return options.details === undefined ? { kind: 'ask' } : { kind: 'ask', details: options.details }
   return {
     kind: 'block',
     reason: !options.explicitAsk && access.approval === 'prompt' ? MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL : UNATTENDED

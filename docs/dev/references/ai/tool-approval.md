@@ -45,6 +45,7 @@ sources:
   - src/main/ai/toolApproval/commandPolicy/fileTasks.ts
   - src/main/ai/messages/shownFileTasksPlan.ts
   - src/main/ai/toolApproval/piToolGate.ts
+  - src/main/ai/toolApproval/contentRule.ts
   - src/main/ai/runtime/piDurable/durableMcp.ts
   - packages/agent-runtime-pi-durable/src/behavior/harness.ts
   - packages/agent-runtime-pi-durable/src/behavior/orchestration/gate.ts
@@ -346,6 +347,46 @@ This is a usability guard, not operating-system isolation or proof of safety. Un
 programs, script files, aliases, Git hooks and ambient configuration can still have arbitrary
 side effects, including moving or overwriting files. Shell filesystem access is not contained by this policy. SQLite protection,
 disabled tools, install and role-specific guards can independently tighten the outcome.
+
+## File contents during the new-user guide
+
+The new-user guide tells the user that file contents are not sent to the model and that the Assistant asks
+before it looks at one. `contentRule.ts` keeps that promise in the Pi tool gate. It is on for one
+conversation from the moment the user picks the tidy or rename task until that task is over: the last round
+was applied or had nothing to change after an applied one, an invoice sheet was delivered, the user left the
+task, or the conversation was deleted or handed to another Agent. An error, a stop, a refused card, a
+rewritten request and a restart leave it on. The state is the `newUserGuide:progress` record, read for every call. A record that cannot be read counts as on.
+
+While it is on, every call asks unless it is on a fixed list:
+
+- tools whose result holds no file contents, such as the to-do list, a question to the user and starting a
+  subagent. The calls that a subagent or code mode makes pass the gate one by one. `vcc_recall` is not one of
+  them, because it can return what an earlier allowed call read;
+- one recognized call of the `cherry-file-tasks` script;
+- `write` for the plan that the script asks for, if this conversation wrote that file or it does not exist
+  yet. A file anywhere else could change what a later call of the script runs, and a request of another
+  conversation can hold contents, such as the rows of invoices;
+- `read`, `read_file` and `to_markdown` for a file that the user attached to their own message, and `read` for
+  its converted text, for the files of the skill, and for the requests that this conversation wrote and the
+  plans, records and lists that its own results of the script name. An attached folder does not count for the
+  files in it. Files in the working directory are attached by their place, so they ask again once a call ran
+  that may have moved files. The check takes a path as it is written, like the tools do.
+
+Any command can print a text that looks like a result of the script. The gate therefore reports each call
+that it lets run and that names the script through `onFileTasksCall`. The progress record keeps the IDs of the
+recognized ones, and only their results open a list, end the task or change the choices of the guide, also
+after a restart. The rule also lasts until background subagents of the run are done.
+
+An unknown tool asks. The question sets `alwaysAsk`, so it also shows in Full Access and for MCP tools set to
+Auto Approve, and it is never remembered. Without anyone to answer, the call is blocked. When another rule
+also warns about the call, one card shows both. `details.summary` carries the sentence that says what
+allowing means.
+
+No tool call brings in the project instructions, workspace skills and plugin context of the working
+directory, so the prompt leaves them out while the rule is on. `withoutWorkspaceText` is part of the
+connection signature, so the next turn after the task has them again.
+
+An allowed call can read more than its card names, and code of an installed plugin runs outside the rule.
 
 ## Shell sandbox
 

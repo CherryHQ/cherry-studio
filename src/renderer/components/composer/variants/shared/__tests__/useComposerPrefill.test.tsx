@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
@@ -32,7 +33,12 @@ function Composer({
   useComposerPrefill(actionsRef, {
     topicId,
     enabled: !editing,
-    replaceDraft: setDraft
+    revision: draft,
+    replaceDraft: (next) => {
+      // oxlint-disable-next-line @eslint-react/dom-no-flush-sync -- the editor renders a chip at once, and the new draft with it.
+      if (next.tokens.length) flushSync(() => setDraft(next))
+      else setDraft(next)
+    }
   })
   return (
     <>
@@ -184,7 +190,7 @@ describe('useComposerPrefill', () => {
     const request = { text: 'Rename my photos', ownTexts: ['Tidy my folder', 'Rename my photos'] }
     const draft = () => screen.getByRole('textbox', { name: 'Draft' })
 
-    it('replaces an untouched one without asking and brings its chips along', async () => {
+    it('replaces an untouched one without asking, brings its chips along and takes the focus', async () => {
       render(<Composer initialText="Tidy my folder" initialTokens={[{ ...skillChip, id: 'skill:old' }]} />)
 
       await prefill(TOPIC_ID, { ...request, tokens: [skillChip] })
@@ -192,6 +198,7 @@ describe('useComposerPrefill', () => {
       expect(popup.confirm).not.toHaveBeenCalled()
       expect(draft()).toHaveValue('Rename my photos')
       expect(screen.getByTestId('chips')).toHaveTextContent('skill:tidy')
+      expect(screen.getByTestId('focused')).toHaveTextContent('true')
     })
 
     it.each([

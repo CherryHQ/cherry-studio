@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   resolveTargetAgentRuntime: vi.fn(),
   reserveLocalBranchTx: vi.fn(),
   acceptNewUserGuideSendTx: vi.fn(),
+  reportFirstSend: vi.fn(),
+  withWriteTx: vi.fn(),
   getModelNames: vi.fn(() => new Map<string, string>())
 }))
 
@@ -185,9 +187,11 @@ describe('AgentChatContextProvider', () => {
           editSession: mocks.runtimeEditSession
         }
       }
-      if (name === 'DbService') return { getDb: () => ({}), withWriteTx: (fn) => fn({}) }
+      if (name === 'DbService') return { getDb: () => ({}), withWriteTx: mocks.withWriteTx }
+      if (name === 'NewUserGuideService') return { reportFirstSend: mocks.reportFirstSend }
       throw new Error(`Unexpected application.get(${name})`)
     })
+    mocks.withWriteTx.mockImplementation((write) => write({}))
     mocks.runtimeBeginTurn.mockReturnValue({
       listeners: [makeSubscriber('runtime:persistence'), makeSubscriber('runtime:terminal')],
       turnId: 'turn-1'
@@ -865,13 +869,34 @@ describe('AgentChatContextProvider', () => {
     expect(validated.shouldAutoNameInitialTurn).toBe(!manual)
   })
 
+  it.each([
+    { isFirst: true, reports: [['session-1']] },
+    { isFirst: false, reports: [] }
+  ])('tells the new-user guide about its first message once it is stored (first: $isFirst)', async (row) => {
+    let isStored = false
+    mocks.withWriteTx.mockImplementationOnce((write) => {
+      const result = write({})
+      isStored = true
+      return result
+    })
+    mocks.acceptNewUserGuideSendTx.mockReturnValueOnce(row.isFirst)
+    mocks.reportFirstSend.mockImplementationOnce(() => expect(isStored).toBe(true))
+
+    await provider.prepareDispatch(makeSubscriber(), openReq())
+
+    expect(mocks.reportFirstSend.mock.calls).toEqual(row.reports)
+  })
+
   it('records an accepted send for the new-user guide in the transaction that stores the message', async () => {
     const order: string[] = []
     mocks.saveMessagesTx.mockImplementationOnce((_tx, { messages }) => {
       order.push('message')
       return messages.map((message: object, index: number) => ({ id: `saved-${index}`, ...message }))
     })
-    mocks.acceptNewUserGuideSendTx.mockImplementationOnce(() => order.push('guide'))
+    mocks.acceptNewUserGuideSendTx.mockImplementationOnce(() => {
+      order.push('guide')
+      return false
+    })
 
     await provider.prepareDispatch(makeSubscriber(), openReq())
 

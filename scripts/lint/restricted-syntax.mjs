@@ -23,8 +23,15 @@ const mcpEntries = {
     CommandDialect: ['ai/runtime/claudeCode/guardRules', 'ai/agents/builtin/assistantCommandSafety'],
     CommandSemantics: ['ai/agents/builtin/assistantCommandSafety'],
     isReadOnlyCommand: ['ai/runtime/claudeCode/guardRules'],
+    FileTasksCall: ['ai/newUserGuide/fileTasksOutcome', 'ai/runtime/piDurable/durableDesktop'],
     namesFileTasksScript: ['ai/runtime/piDurable/durableDesktop'],
     resolveInvocationCommands: ['ai/agents/builtin/assistantCommandSafety']
+  },
+  contentRule: {
+    findContentQuestion: ['ai/runtime/piDurable/durableDesktop'],
+    ContentRuleCall: ['ai/runtime/piDurable/durableDesktop'],
+    isContentRuleOn: ['ai/runtime/piDurable/piConnectionSignature'],
+    isAttachedByUser: ['ai/mcp/servers/cherryDocumentTools']
   },
   mcpApproval: {
     approveLocalAutomation: ['ai/mcp/servers/automationRepl'],

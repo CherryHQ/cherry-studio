@@ -14,12 +14,25 @@ export const NEW_USER_GUIDE_STEPS = [
 export type NewUserGuideStepChoice = (typeof NEW_USER_GUIDE_STEPS)[number]
 
 /** `choose_*` open a picker, `go_ahead` sends its label and `change` focuses the composer, all in the renderer. */
-export type NewUserGuideChoice =
-  | Exclude<NewUserGuideStepChoice, 'dismiss'>
-  | 'choose_invoices'
-  | 'choose_folder'
-  | 'go_ahead'
-  | 'change'
+export const NEW_USER_GUIDE_ACTIONS = ['choose_invoices', 'choose_folder', 'go_ahead', 'change'] as const
+export type NewUserGuideAction = (typeof NEW_USER_GUIDE_ACTIONS)[number]
+
+export type NewUserGuideChoice = Exclude<NewUserGuideStepChoice, 'dismiss'> | NewUserGuideAction
+
+/** All that a usage event of the guide says: a choice that was made, or a step that happened. */
+export type NewUserGuideEvent =
+  | { choice: NewUserGuideChoice }
+  | {
+      step:
+        | 'greeting_shown'
+        | 'first_send'
+        | 'plan_shown'
+        | 'card_approved'
+        | 'card_denied'
+        | 'result_delivered'
+        | 'undone'
+        | 'closed'
+    }
 
 export interface NewUserGuideView {
   phase: 'pending' | 'talking' | 'working' | 'ended'
@@ -30,6 +43,8 @@ export interface NewUserGuideView {
   /** Composer text of each task that can be picked, without the skill chip. */
   drafts: Partial<Record<NewUserGuideTask, string>>
   skill: LocalSkill
+  /** The task whose text belongs in the composer now. */
+  task?: NewUserGuideTask
   /** A guide task was sent in this conversation. */
   isTaskSent: boolean
 }

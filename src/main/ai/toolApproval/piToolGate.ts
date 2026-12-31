@@ -10,7 +10,12 @@ import type { CallRef, DurableThreadHost } from '@cherrystudio/agent-runtime-pi-
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { BUILTIN_AGENT_TOOL_GUARD_RULES } from '@main/ai/agents/builtin/builtinAgentGuardRules'
 import { hostedApproval } from '@main/ai/mcp/hostedMount'
-import { commandContextChangedReason, type FileTasksContext } from '@main/ai/toolApproval/commandPolicy'
+import {
+  type CommandCheck,
+  commandContextChangedReason,
+  type FileTasksCall,
+  type FileTasksContext
+} from '@main/ai/toolApproval/commandPolicy'
 import {
   isAllowedInReadonlyEventTurn,
   READONLY_EVENT_TURN_BLOCK_REASON
@@ -29,6 +34,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import { PI_TRANSPORT } from '../runtime/piDurable/PiMessageMetadata'
 import type { AgentRuntimeEvent } from '../runtime/types'
+import type { ContentRuleCall } from './contentRule'
 import { liveExternalToolAccess, sessionToolAccess, unavailableMcpTool, watchMcpRevocation } from './mcpAccess'
 import { authorizeNativeTool, type NativeToolCategory, type NativeToolFacts } from './nativeDecision'
 import { inspectShellCommand } from './nativeInspection'
@@ -58,8 +64,12 @@ export interface PiApprovalContext {
   mountedServers?: ReadonlySet<string>
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
-  /** Called before a granted call runs that `commandPolicy` recognized as the `cherry-file-tasks` script. */
-  onFileTasksCall?(toolCallId: string): void
+  /** Called before a granted call runs that names the script of the `cherry-file-tasks` skill. */
+  onFileTasksCall?(toolCallId: string, kind: FileTasksCall['kind']): void
+  /** Called as soon as the user answered the card of a call that changes files as that script. */
+  onFileTasksAnswer?(input: Input, isApproved: boolean): void
+  /** What to ask, in every permission mode, before a call that may give file contents to the model. */
+  findContentQuestion?(call: ContentRuleCall): Promise<string | undefined>
 }
 
 const BEHAVIOR_META_TOOLS = new Set([
@@ -80,7 +90,8 @@ async function inspectCall(
   fromSubagent: boolean,
   mode: AgentPermissionMode,
   interaction: ReturnType<PiApprovalContext['getInteractionState']>,
-  planning: boolean
+  planning: boolean,
+  mcp: ContentRuleCall['mcp']
 ) {
   const permissionClass = PI_BUILTIN_TOOLS.find((tool) => tool.name === name)?.permissionClass
   const category: NativeToolCategory = BEHAVIOR_META_TOOLS.has(name)
@@ -203,6 +214,14 @@ async function inspectCall(
     }))
   const contained =
     !readonlyEventTurn && name === 'bash' && runsInSandbox({ toolName: 'Bash', input, sandboxed: ctx.sandboxed })
+  const fileTasksCall = commandPolicy?.fileTasksCall
+  const isFileTasksCall = fileTasksCall === 'report' || fileTasksCall === 'change'
+  const contentQuestion = block
+    ? undefined
+    : await ctx.findContentQuestion?.({ tool: name, input, mcp, isFileTasksCall })
+  const ownReason = guard?.reason ?? (globalInstall ? t('command_approval.dependency_install') : undefined)
+  // Without a rule on the card, only the reason says that the command could not be checked.
+  const unruledReason = commandPolicy?.evidence.rules.length === 0 ? commandPolicy.reason : undefined
   const facts: NativeToolFacts = {
     category: effectiveCategory,
     hardBlock: block,
@@ -211,23 +230,33 @@ async function inspectCall(
     readOnlyShell: shell?.readOnly ?? false,
     hasShellCommand: effectiveCategory !== 'shell' || Boolean(command),
     globalInstall: Boolean(globalInstall),
-    explicitAsk: requiresConsent
+    explicitAsk: requiresConsent,
+    alwaysAsk: contentQuestion !== undefined
   }
   return {
     block,
     facts,
-    isFileTasksCall: commandPolicy?.isFileTasksCall === true,
-    command: commandPolicy && {
-      context: commandPolicy.context,
-      details: {
-        ...commandPolicy.evidence,
-        reason:
-          guard?.reason ??
-          commandPolicy.reason ??
-          (globalInstall ? t('command_approval.dependency_install') : t('command_approval.permission_required'))
-      }
-    }
+    fileTasksCall,
+    commandContext: commandPolicy?.context,
+    details:
+      contentQuestion !== undefined
+        ? contentQuestionDetails(contentQuestion, commandPolicy?.evidence, ownReason ?? unruledReason)
+        : commandPolicy && {
+            ...commandPolicy.evidence,
+            reason: ownReason ?? commandPolicy.reason ?? t('command_approval.permission_required')
+          }
   } as const
+}
+
+/** Shows the question alone when it is the only thing to say, and next to the command when a rule warns about it too. */
+function contentQuestionDetails(
+  question: string,
+  evidence: CommandCheck['evidence'] = { revision: 'file-contents', rules: [] },
+  ownReason?: string
+) {
+  if (ownReason === undefined && !evidence.rules.length)
+    return { ...evidence, reason: question, summary: { text: question } }
+  return { ...evidence, reason: ownReason === undefined ? question : `${question} ${ownReason}` }
 }
 
 const changed = (reason = 'The tool approval context changed. Retry the call.') => ({ kind: 'block' as const, reason })
@@ -346,6 +375,7 @@ export function createPiInteractionPorts(
     const input = recordSchema.parse(call.args)
     const target = ctx.mcp?.get(call.tool)
     const external = target && ctx.servers?.get(target.serverName)?.id === target.serverId
+    const mcpCall = target && { name: target.name, ...(external ? {} : { cherryServer: target.serverId }) }
     const fromSubagent = call.thread !== root()
     const mount = hostedApproval(external ? target : undefined, ctx.sessionId, call.tool, input)
     const modeNow = () => ctx.getPermissionMode() ?? 'default'
@@ -376,11 +406,11 @@ export function createPiInteractionPorts(
           return { decision: revoked, mode, signature: 'declined' }
         }
         const active = await readPlan()
-        const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active)
+        const guard = await inspectCall(ctx, call.tool, args, fromSubagent, mode, interaction, active, mcpCall)
         call.signal.throwIfAborted()
         if (mode !== modeNow() || !isDeepStrictEqual(interaction, ctx.getInteractionState())) continue
         if (!isDeepStrictEqual(call.args, input) || ctx.mcp?.get(call.tool) !== target)
-          revoked = changed(guard.command && commandContextChangedReason())
+          revoked = changed(guard.commandContext && commandContextChangedReason())
         const mcp = access(mode, interaction)
         const signature = JSON.stringify([mode, interaction, active, guard, mcp])
         if (revoked) return { decision: revoked, mode, signature }
@@ -388,16 +418,17 @@ export function createPiInteractionPorts(
           const decision = guard.block
             ? changed(guard.block)
             : mcp
-              ? authorizeTool(mcp, mode, interaction, { planning: active, explicitAsk: guard.facts.explicitAsk })
-              : authorizeNativeTool(guard.facts, mode, interaction, {
+              ? authorizeTool(mcp, mode, interaction, {
                   planning: active,
-                  details: guard.command?.details
+                  explicitAsk: guard.facts.explicitAsk || guard.facts.alwaysAsk,
+                  details: guard.details
                 })
+              : authorizeNativeTool(guard.facts, mode, interaction, { planning: active, details: guard.details })
           previous = { signature, decision }
           if (decision.kind === 'block') revoked = decision
         }
-        const { command, isFileTasksCall } = guard
-        return { decision: previous.decision, mode, command: command?.context, isFileTasksCall, signature }
+        const { commandContext: command, fileTasksCall } = guard
+        return { decision: previous.decision, mode, command, fileTasksCall, signature }
       }
       revoked = changed()
       return undefined
@@ -458,6 +489,9 @@ export function createPiInteractionPorts(
           })
           if (!response) return { kind: 'unavailable' }
           if (response.reevaluated) return { kind: 'recheck' }
+          // A card that was closed because the run stopped is refused too, but not by the user.
+          if (initial.fileTasksCall === 'change' && (response.approved || response.reasonSource === 'user'))
+            ctx.onFileTasksAnswer?.(input, response.approved)
           return response.approved
             ? {
                 kind: 'granted',
@@ -507,7 +541,8 @@ export function createPiInteractionPorts(
         return expected
       })
     }
-    if (approved.isFileTasksCall) ctx.onFileTasksCall?.((await options.toolCallIdentity(call)).toolCallId)
+    if (approved.fileTasksCall)
+      ctx.onFileTasksCall?.((await options.toolCallIdentity(call)).toolCallId, approved.fileTasksCall)
     return updated ? { kind: 'granted', args: updated } : { kind: 'granted' }
   }
   return {

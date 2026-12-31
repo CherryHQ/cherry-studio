@@ -3,7 +3,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
 
 import type { CommandDialect } from './commandParser'
-import type { FileTasksContext } from './fileTasks'
+import type { FileTasksCall, FileTasksContext } from './fileTasks'
 import { commandRuleLabel, type CommandPolicyDecision, evaluateCommandPolicy } from './policyEvaluator'
 import { isReadOnlyCommand } from './readOnlyCommand'
 
@@ -34,8 +34,11 @@ export interface CommandCheck {
   evidence: Omit<CommandApprovalDetails, 'reason'>
   /** Equal for two checks only when policy revision, dialect, cwd, role, permission mode and summary match. */
   context: string
-  /** One direct call of the unchanged `cherry-file-tasks` script on the bundled Bun. */
-  isFileTasksCall?: boolean
+  /**
+   * Set when the command names the script of the `cherry-file-tasks` skill. `report` and `change` are one direct call
+   * of the unchanged script on the bundled Bun, whose output never holds file contents.
+   */
+  fileTasksCall?: FileTasksCall['kind']
 }
 
 const MAX_CACHED_DECISIONS = 128
@@ -78,7 +81,7 @@ export async function checkCommand(input: CommandCheckInput): Promise<CommandChe
   return {
     effect: decision.effect === 'ask' && input.permissionMode !== 'auto' ? 'allow' : decision.effect,
     ...(decision.reason ? { reason: decision.reason } : {}),
-    ...(decision.isFileTasksCall ? { isFileTasksCall: true } : {}),
+    ...(decision.fileTasksCall ? { fileTasksCall: decision.fileTasksCall } : {}),
     evidence: {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       revision: decision.revision,
