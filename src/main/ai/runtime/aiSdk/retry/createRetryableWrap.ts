@@ -428,9 +428,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         }
       )
     })
+  const budgetedTransient = options.retryPolicy.enabled && retryTransient ? budgeted(retryTransient) : undefined
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
-    ...(options.retryPolicy.enabled && retryTransient ? [budgeted(retryTransient)] : [])
+    ...(budgetedTransient ? [budgetedTransient] : [])
   ]
   const canSwitchModel = error((cause, { current }) => {
     const terminal = getTerminalModelError(cause)
@@ -641,10 +642,13 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
         if (!sameModelRetries.length) return model
+        // A replacement credential keeps its own pre-content allowance: the shared operation budget
+        // bounds continuation attempts, not the first request a fresh key makes. A key that already
+        // ran continues its existing allowance instead of starting a second one.
         const retries =
           priorAttempts > 0
             ? sameModelRetries.map((rule) => limitRetriesAfterPriorAttempts(rule, priorAttempts))
-            : sameModelRetries
+            : sameModelRetries.map((rule) => (rule === budgetedTransient && retryTransient ? retryTransient : rule))
         return createRetryableModel({ model, retries: observeRetryDelays(retries), onRetry })
       }
 
