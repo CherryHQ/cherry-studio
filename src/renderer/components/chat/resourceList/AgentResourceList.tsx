@@ -27,6 +27,7 @@ import {
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
@@ -56,9 +57,11 @@ type AgentResourceListProps = {
   activeSessionId?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   agentSessionsSource: AgentSessionsSource
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSelectSession: (sessionId: string, session: AgentSessionEntity) => void
   onSelectedAgentClick?: () => void | Promise<void>
   onCreateSession: (agentId: string) => Promise<AgentSessionEntity | null>
@@ -76,9 +79,11 @@ export function AgentResourceList({
   activeSessionId,
   dataEnabled = true,
   historyRecordsActive = false,
+  manageAgentsActive = false,
   agentSessionsSource,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSelectSession,
   onSelectedAgentClick,
   onCreateSession,
@@ -306,7 +311,7 @@ export function AgentResourceList({
           icon: <SidebarShortcutIcon size={14} pinned={sidebarPinned} />,
           order: 22
         }),
-        ...(owner?.localRuntime
+        ...(isBaseLocalAgent(owner)
           ? []
           : [
               buildResolvedIconTypeMenuAction(
@@ -429,7 +434,7 @@ export function AgentResourceList({
         items={items}
         selectedId={selectedId}
         selectedClickId={activeAgentEntityId}
-        selectionSuppressed={historyRecordsActive}
+        selectionSuppressed={historyRecordsActive || manageAgentsActive}
         status={listStatus}
         ariaLabel={t('agent.sidebar_title')}
         defaultGroupLabel={t('agent.sidebar_title')}
@@ -440,9 +445,11 @@ export function AgentResourceList({
           <SessionListOptionsMenu
             placement="agent-rail"
             historyRecordsActive={historyRecordsActive}
+            manageAgentsActive={manageAgentsActive}
             mode={sessionDisplayMode}
             onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
             onOpenHistoryRecords={onOpenHistoryRecords}
+            onManageAgents={onManageAgents}
           />
         }
         permanentDelete={{

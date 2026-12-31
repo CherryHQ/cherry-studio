@@ -9,6 +9,7 @@ import {
   SESSION_DELIVERIES_TOOL_NAME,
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
+import { WORKSPACE_PLUGIN_SKILL_TOOLS } from '@shared/ai/builtinPluginTools'
 import {
   AGENT_CREATE_TOOL_NAME,
   ASSISTANT_CREATE_TOOL_NAME,
@@ -97,29 +98,7 @@ export const workspacePlugin = {
   id: 'builtin.workspace',
   displayName: 'Workspace',
   skills: ['cherry-agent-management', 'cherry-agent-collaboration'],
-  skillTools: {
-    'cherry-agent-management': [
-      CONFIG_TOOL_NAME,
-      CONFIG_UPDATE_TOOL_NAME,
-      AGENT_CREATE_TOOL_NAME,
-      ASSISTANT_CREATE_TOOL_NAME,
-      'create_agent',
-      'create_assistant',
-      'update_agent'
-    ],
-    'cherry-agent-collaboration': [
-      SESSION_LIST_TOOL_NAME,
-      AGENT_LIST_TOOL_NAME,
-      SESSION_SEARCH_TOOL_NAME,
-      SESSION_READ_TOOL_NAME,
-      SESSION_RENAME_TOOL_NAME,
-      SESSION_CREATE_TOOL_NAME,
-      DELEGATION_CANCEL_TOOL_NAME,
-      AGENT_DELEGATE_TOOL_NAME,
-      SESSION_DELIVERIES_TOOL_NAME,
-      SESSION_SEND_TOOL_NAME
-    ]
-  },
+  skillTools: WORKSPACE_PLUGIN_SKILL_TOOLS,
   runtimeOnly: true,
   mcpServers: [workspaceMcp]
 } as const

@@ -401,6 +401,7 @@
   "pr.state.closed": "已关闭",
   "pr.state.draft": "草稿",
   "pr.state.merged": "已合并",
+  "pr.state.queued": "排队中",
   "pr.tabs.artifacts": "产物",
   "pr.tabs.checks": "检查",
   "pr.tabs.overview": "概览",

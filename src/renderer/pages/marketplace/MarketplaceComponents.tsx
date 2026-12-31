@@ -14,7 +14,6 @@ import {
   DialogTitle,
   EmptyState,
   HorizontalScrollContainer,
-  Spinner,
   ScrollArea
 } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
@@ -22,10 +21,13 @@ import { settingsFlatDividerClassName } from '@renderer/components/settingsLayou
 import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { cn } from '@renderer/utils/style'
 
-export function MarketplaceFilterBar({ children }: { children: ReactNode }) {
+export function MarketplaceFilterBar({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
     <div className="flex min-w-0 shrink-0 flex-col">
-      <div className="flex min-h-8 items-center">{children}</div>
+      <div className="flex min-h-8 flex-col gap-2 @xl:flex-row @xl:items-center">
+        {children}
+        {actions}
+      </div>
       <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-2 mb-3')} />
     </div>
   )
@@ -79,28 +81,30 @@ export function MarketplaceCategoryFilter({
 export const MarketplaceCard = memo(function MarketplaceCard({
   name,
   description,
-  selectableDescription = false,
+  separateDescription = false,
   icon,
   onOpen,
+  opensDialog = false,
   action,
   children
 }: {
   name: string
   description: ReactNode
-  selectableDescription?: boolean
+  separateDescription?: boolean
   icon: ReactNode
-  onOpen: (event: MouseEvent<HTMLButtonElement>) => void
+  onOpen?: (event: MouseEvent<HTMLButtonElement>) => void
+  opensDialog?: boolean
   action: ReactNode
   children?: ReactNode
 }) {
   const nameId = useId()
   const descId = useId()
 
-  if (selectableDescription) {
+  if (separateDescription && onOpen) {
     return (
       <div
         data-testid="marketplace-card"
-        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 select-none has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
         {icon}
         <div className="min-w-0 flex-1">
           <Button
@@ -117,7 +121,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
           </Button>
           <p
             id={descId}
-            className="relative z-10 mt-0.5 line-clamp-2 cursor-text text-xs font-normal break-words whitespace-normal text-muted-foreground select-text">
+            className="relative z-10 mt-0.5 line-clamp-2 text-xs font-normal break-words whitespace-normal text-muted-foreground">
             {description}
           </p>
           {children}
@@ -127,25 +131,37 @@ export const MarketplaceCard = memo(function MarketplaceCard({
     )
   }
 
+  const body = (
+    <>
+      {icon}
+      <div className="min-w-0 flex-1">
+        <OverflowTitle title={name}>
+          <div className="truncate text-sm font-medium">{name}</div>
+        </OverflowTitle>
+        <p className="mt-0.5 line-clamp-2 text-xs font-normal break-words whitespace-normal text-muted-foreground">
+          {description}
+        </p>
+        {children}
+      </div>
+    </>
+  )
+
   return (
     <div
       data-testid="marketplace-card"
-      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
-      <Button
-        variant="ghost"
-        className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
-        onClick={onOpen}>
-        {icon}
-        <div className="min-w-0 flex-1">
-          <OverflowTitle title={name}>
-            <div className="truncate text-sm font-medium">{name}</div>
-          </OverflowTitle>
-          <p className="mt-0.5 line-clamp-2 text-xs font-normal break-words whitespace-normal text-muted-foreground">
-            {description}
-          </p>
-          {children}
-        </div>
-      </Button>
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 select-none">
+      {onOpen ? (
+        <Button
+          variant="ghost"
+          aria-label={opensDialog ? name : undefined}
+          aria-haspopup={opensDialog ? 'dialog' : undefined}
+          className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
+          onClick={onOpen}>
+          {body}
+        </Button>
+      ) : (
+        <div className="flex min-h-20 min-w-0 flex-1 items-center gap-3 p-3">{body}</div>
+      )}
       {action}
     </div>
   )
@@ -304,7 +320,7 @@ export function MarketplaceGrid<T extends { id: string }>({
   return (
     <ScrollArea
       viewportProps={{ ref: setElement }}
-      className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+      className="extensions-page-scroll -mt-[3px] -ml-[3px] min-h-0 flex-1"
       contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-grid">
       <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
@@ -408,7 +424,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
   return (
     <ScrollArea
       viewportProps={{ ref: setElement }}
-      className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
+      className="extensions-page-scroll -mt-[3px] -ml-[3px] min-h-0 flex-1"
       contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-sections">
       {header}
@@ -478,55 +494,45 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
 
 export function MarketplaceSkeleton({ count }: { count: number }) {
   const { t } = useTranslation()
+  const card = (
+    <div className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
+      <Skeleton className="size-10 rounded-xl" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-3 w-2/5" />
+        <Skeleton className="h-2.5 w-3/5" />
+        <Skeleton className="h-2.5 w-1/4" />
+      </div>
+    </div>
+  )
   return (
     <div
       role="status"
       aria-label={t('common.loading')}
       className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="flex h-21 items-center gap-3 rounded-xl border border-border-subtle px-3">
-          <Skeleton className="size-10 rounded-xl" />
-          <div className="flex-1 space-y-2">
-            <Skeleton className="h-3 w-2/5" />
-            <Skeleton className="h-2.5 w-3/5" />
-            <Skeleton className="h-2.5 w-1/4" />
-          </div>
+        <div key={i} aria-hidden>
+          {card}
         </div>
       ))}
     </div>
   )
 }
 
-export function MarketplaceLoadState({
-  loading,
-  error,
-  empty,
-  retry
-}: {
-  loading?: boolean
-  error?: unknown
-  empty: boolean
-  retry?: () => unknown
-}) {
+export function MarketplaceError({ message, retry }: { message?: string; retry: () => unknown }) {
   const { t } = useTranslation()
-  if (error)
-    return (
-      <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-error">
-        {t('marketplace.catalog_load_failed')}
-        <Button variant="outline" size="sm" onClick={() => void retry?.()}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    )
-  if (loading)
-    return (
-      <div className="flex h-24 items-center justify-center">
-        <Spinner text={t('common.loading')} />
-      </div>
-    )
-  if (empty)
-    return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
-  return null
+  return (
+    <div role="alert" className="my-3 flex items-center justify-between gap-3 text-sm text-destructive">
+      {message ?? t('marketplace.catalog_load_failed')}
+      <Button variant="outline" size="sm" onClick={() => void retry()}>
+        {t('common.retry')}
+      </Button>
+    </div>
+  )
+}
+
+export function MarketplaceEmpty() {
+  const { t } = useTranslation()
+  return <EmptyState title={t('marketplace.no_results')} description={t('marketplace.no_results_description')} />
 }
 
 export function MarketplaceDetailContent({ className, ...props }: ComponentProps<typeof DialogContent>) {

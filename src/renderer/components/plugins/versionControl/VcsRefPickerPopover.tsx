@@ -10,7 +10,6 @@ import {
   useRef,
   useState
 } from 'react'
-import { type State, SWRConfig } from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
 import type { VersionControlContract } from '@cherrystudio/plugin-sdk'
@@ -85,32 +84,18 @@ export interface VcsRefPickerRootProps {
   readonly children: ReactNode
 }
 
-export function VcsRefPickerRoot(props: VcsRefPickerRootProps) {
-  const cacheRef = useRef<Map<string, State<unknown, unknown>>>(new Map())
-  const swrConfig = useMemo(() => ({ provider: () => cacheRef.current }), [])
-  useEffect(() => {
-    const cache = cacheRef.current
-    return () => cache.clear()
-  }, [])
-  return (
-    <SWRConfig value={swrConfig}>
-      <VcsRefPickerRootInner {...props} cacheRef={cacheRef} />
-    </SWRConfig>
-  )
-}
-
-function VcsRefPickerRootInner({
+export function VcsRefPickerRoot({
   parentPath,
   activeRef,
   disabled,
   onSelect,
   onCurrentBranchChange,
-  cacheRef,
   children
-}: VcsRefPickerRootProps & { readonly cacheRef: React.RefObject<Map<string, State<unknown, unknown>>> }) {
+}: VcsRefPickerRootProps) {
   const rpc = usePluginRpcClient<VersionControlContract>()
-  const [open, setOpenState] = useState(false)
-  const [openSeq, setOpenSeq] = useState(0)
+  // Scope pagination to one opening while the window owns SWR across tab suspension.
+  const [openId, setOpenId] = useState<string>()
+  const open = openId !== undefined
   const [query, setQueryState] = useState('')
   const [pinnedRef, setPinnedRef] = useState(activeRef)
   const [cached, setCached] = useState<BranchPage>()
@@ -154,12 +139,12 @@ function VcsRefPickerRootInner({
 
   const { data, error, isValidating, size, setSize, mutate } = useSWRInfinite(
     (index, previous) =>
-      open && !isDebouncing && (!previous || index * PAGE_SIZE < previous.totalCount)
-        ? (['vcs.branches', openSeq, parentPath, activeQuery, pinnedRef, index * PAGE_SIZE] as const)
+      openId && !isDebouncing && (!previous || index * PAGE_SIZE < previous.totalCount)
+        ? (['vcs.branches', openId, parentPath, activeQuery, pinnedRef, index * PAGE_SIZE] as const)
         : null,
     async ([, , path, search, active, offset]: readonly [
       string,
-      number,
+      string,
       string,
       string,
       string | undefined,
@@ -236,21 +221,18 @@ function VcsRefPickerRootInner({
     (next: boolean) => {
       if (disabled && next) return
       abortInFlight()
-      setOpenState(next)
+      setOpenId(next ? crypto.randomUUID() : undefined)
       if (next) {
-        cacheRef.current.clear()
         // Keep the pinned row order stable while the popover is open.
         setPinnedRef(activeRef)
         setCached(undefined)
-        setOpenSeq((seq) => seq + 1)
       } else {
-        cacheRef.current.clear()
         setQueryState('')
         setDebouncedQuery('')
         setCached(undefined)
       }
     },
-    [abortInFlight, activeRef, cacheRef, disabled]
+    [abortInFlight, activeRef, disabled]
   )
 
   const retry = useCallback(() => {

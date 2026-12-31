@@ -97,6 +97,8 @@ Every key currently in `app_state`. Add a row when introducing a key.
 | `agentSession:toolMediaBackfill` | `ai/agentSession` (`toolMediaBackfillJobHandler`) | `{ version: number, scanCursor?: string \| null, pendingFailures?: Array<{ messageId: string, sessionId: string, attempts: number }> }` | One-shot startup backfill that externalizes legacy inline tool media to `*_ref`. A present `scanCursor` resumes an interrupted scan; `pendingFailures` retries only failed messages (bounded attempts); bare `{ version: 1 }` records completion. |
 | `newUserGuide:progress` | `newUserGuideProgress.ts` | `{ version: 1, phase: 'pending' \| 'talking' \| 'working' \| 'ended', step: number, sessionId: string, menu, task?, promisedNoContents: boolean, isTaskSent: boolean, fileTasksCalls?: string[] }` | The one new-user guide of this installation. Written when onboarding ends with a Cherry Cloud sign-in; its presence keeps the guide from starting again. The tool gate adds the IDs of the calls that ran as the script of the file tasks; only their results count. |
 
+`seed:cherryAssistant` is also a done-event key. From version 2 it proves that the library received Cherry Assistant, so a deleted one is not seeded again.
+
 ## Related Source Code
 
 | File                                                  | Purpose                       |

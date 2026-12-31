@@ -11,6 +11,10 @@ import { MessageKnowledgeSearchToolTitle } from '../MessageKnowledgeSearch'
 const modelNote =
   'No matches in the requested knowledge bases. If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.'
 
+const refinedModelNote =
+  `${modelNote} Try restating the core claim in domain-neutral terms without domain-specific nouns, since embedding recall clusters by topic domain. ` +
+  'You can also try alternate access paths such as concept names, author names, or synonyms rather than one keyword set.'
+
 vi.mock('lucide-react', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
@@ -160,6 +164,8 @@ describe('MessageKnowledgeSearchToolTitle', () => {
     ['plain text', completedView(modelNote)],
     ['MCP', completedView({ content: [{ type: 'text', text: modelNote }] })],
     ['ACP', acpView(modelNote)],
+    ['refined plain text', completedView(refinedModelNote)],
+    ['refined MCP', completedView({ content: [{ type: 'text', text: refinedModelNote }] })],
     ['short note', completedView('No matches in the requested knowledge bases.')]
   ] as const)('localizes expanded %s empty results without exposing model instructions', async (_, view) => {
     await i18n.changeLanguage('zh-CN')
@@ -167,7 +173,9 @@ describe('MessageKnowledgeSearchToolTitle', () => {
     expect(screen.getByText('0 个搜索结果')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button'))
     expect(await screen.findByText('在所选知识库中未找到匹配结果。')).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent(/No matches in the requested knowledge bases|kb_list|retry kb_search/i)
+    expect(document.body).not.toHaveTextContent(
+      /No matches in the requested knowledge bases|kb_list|retry kb_search|domain-neutral|alternate access paths/i
+    )
   })
 
   it('updates the expanded explanation and count when the language changes', async () => {

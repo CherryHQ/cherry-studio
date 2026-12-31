@@ -24,6 +24,7 @@ type Diagnostic = {
   code: string
   filename: string
   message: string
+  help?: string
   severity: string
   labels: { span: { line: number } }[]
 }

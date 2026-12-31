@@ -1,5 +1,12 @@
 # @cherrystudio/agent-runtime-deepagents-acp
 
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.4
+
 ## 0.1.7
 
 ### Patch Changes

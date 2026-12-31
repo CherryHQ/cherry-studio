@@ -4,7 +4,7 @@ import * as z from 'zod'
 
 import { communityPackage, readCommunityArchive } from './archive'
 import { communityName, engines, officialPagePath, requestedAccess, releaseVersion, rootSchema } from './extension'
-import { isReleaseVersion, type PluginTarget } from './manifest'
+import { assertCapabilityEngines, isReleaseVersion, type PluginTarget } from './manifest'
 import { workerSlots } from './workerSlots'
 
 export const communityId = communityName
@@ -31,6 +31,7 @@ export type CommunityPin = z.infer<typeof communityPin>
 export function inspectCommunityPackage(bytes: Uint8Array, integrity: string, target?: PluginTarget): CommunityPin {
   const { manifest, files } = readCommunityArchive(bytes, { integrity, target })
   const { pluginId, version, extension } = manifest
+  assertCapabilityEngines(extension)
   return communityPin.parse({
     format: communityFormat,
     pluginId,

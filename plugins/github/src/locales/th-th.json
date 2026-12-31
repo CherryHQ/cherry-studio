@@ -401,6 +401,7 @@
   "pr.state.closed": "ปิดแล้ว",
   "pr.state.draft": "ฉบับร่าง",
   "pr.state.merged": "ผสานแล้ว",
+  "pr.state.queued": "อยู่ในคิว",
   "pr.tabs.artifacts": "อาร์ติแฟกต์",
   "pr.tabs.checks": "การตรวจสอบ",
   "pr.tabs.overview": "ภาพรวม",

@@ -1264,6 +1264,54 @@ describe('LocalModelsSection', () => {
     expect(screen.queryByText('Qwen3.8-Flash-Next')).not.toBeInTheDocument()
   })
 
+  it('keeps an installed variant available when another variant fails, including after reopening settings', async () => {
+    const user = userEvent.setup()
+    const installed = 'qwen3.5-4b-q4_0'
+    const preferred = 'qwen3.5-4b-q4_k_m'
+    const failure = { status: 'error', percent: 0, errorCode: 'download_failed' } as const
+    publishLocalModelStatus(installed, { status: 'ready', percent: 100 })
+    publishLocalModelStatus(preferred, failure)
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: HOST,
+            models: [
+              { ...listedChat(preferred), memory: { fit: 'recommended' } },
+              { ...listedChat(installed), memory: { fit: 'runnable' } }
+            ]
+          }
+        : null
+    )
+    const first = renderSection()
+    const row = () => within(screen.getByRole('list')).getByRole('button', { name: /Qwen3.5 4B/ })
+    const ready = 'settings.dependencies.localModels.status.ready'
+    const failed = 'settings.dependencies.localModels.notice.short.downloadFailed'
+    await screen.findByText('Qwen3.5 4B')
+    expect(within(row()).getByText(ready)).toBeVisible()
+    expect(within(row()).queryByText(failed)).not.toBeInTheDocument()
+
+    act(() => publishLocalModelStatus(preferred, { status: 'downloading', percent: 37 }))
+    expect(within(row()).getByText(/37%/)).toBeVisible()
+    act(() => publishLocalModelStatus(preferred, failure))
+    expect(within(row()).getByText(ready)).toBeVisible()
+    const detail = within(await openModel('Qwen3.5 4B'))
+    expect(detail.getByText(failed)).toBeVisible()
+    expect(detail.getByRole('button', { name: 'common.retry' })).toBeEnabled()
+    await closeModel()
+    await user.click(screen.getByRole('tab', { name: 'settings.skills.source.local' }))
+    const local = within(await openModel('Qwen3.5 4B'))
+    expect(local.getByText(ready)).toBeVisible()
+    expect(local.getByRole('button', { name: 'settings.dependencies.localModels.use' })).toBeEnabled()
+    first.unmount()
+
+    renderSection()
+    await screen.findByText('Qwen3.5 4B')
+    expect(within(row()).getByText(ready)).toBeVisible()
+    act(() => publishLocalModelStatus(installed, { status: 'not_downloaded', percent: 0 }))
+    expect(within(row()).getByText(failed)).toBeVisible()
+    expect(within(row()).queryByText(ready)).not.toBeInTheDocument()
+  })
+
   it('lists vendor-tuned variants by default and keeps downloaded models first', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus('qwen3.5-9b-q4_k_m', { status: 'ready', percent: 100 })

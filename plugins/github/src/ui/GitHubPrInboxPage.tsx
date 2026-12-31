@@ -57,7 +57,7 @@ import type {
   PrReactionContent,
   PullRequestReviewThread
 } from '../server/rpcContract'
-import { PrDetailGhost } from './GitHubDetailGhosts'
+import { GitHubListGhost, PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
@@ -1435,7 +1435,7 @@ export function GitHubPrInboxPage() {
           }`}>
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              <PrStateIcon state={item.state} isDraft={item.isDraft} />
+              <PrStateIcon pr={item} />
               <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
               <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
             </div>
@@ -1661,10 +1661,7 @@ export function GitHubPrInboxPage() {
                 )}
 
                 {loadingList && !inbox ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>{t('common.loading')}</span>
-                  </div>
+                  <GitHubListGhost t={t} />
                 ) : listError && (inbox?.items.length ?? 0) === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
                     <AlertTriangle className="size-8 text-warning" />
@@ -1791,7 +1788,7 @@ export function GitHubPrInboxPage() {
                       closeLabel={t('inbox.close_tab')}
                       onSelect={() => setActiveKey(tab.key)}
                       onClose={() => closePrTab(tab.key)}
-                      icon={<PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />}
+                      icon={<PrStateIcon pr={tabDetail ?? { state: 'OPEN', isDraft: false }} />}
                     />
                   )
                 })}

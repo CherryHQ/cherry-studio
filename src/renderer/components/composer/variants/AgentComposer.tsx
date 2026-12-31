@@ -87,7 +87,10 @@ import {
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
 import { resolveReasoningEffortForModel } from '@renderer/utils/model'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import {
+  AGENT_RUNTIME_CAPABILITIES,
+  resolveEffectiveLocalRuntimeCapabilities
+} from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionFollowup } from '@shared/ai/agentSessionFollowups'
 import {
   AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY,
@@ -124,6 +127,7 @@ import { AgentGoalPanel } from '../AgentGoalPanel'
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { useComposerLayerActive } from '../ComposerContext'
 import { excludeComposerDraftTokens } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { ComposerInputFilePreviewAction } from '../filePreview'
 import { createComposerFolderToken } from '../folderToken'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
@@ -999,9 +1003,12 @@ const AgentComposerInner = ({
   const serviceTier = activeServiceTierOverride?.value ?? canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
   const capabilities = agent ? AGENT_RUNTIME_CAPABILITIES[agent.type] : undefined
-  const supportsCherrySkills = capabilities?.skills !== false
-  const supportsCherryMcp = capabilities?.mcp !== false
-  const supportsKnowledgeBases = capabilities?.knowledgeBases !== false
+  const localEffectiveCaps =
+    agent?.type === 'local' ? resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime) : undefined
+  const supportsLocalSessionMcp = localEffectiveCaps?.supportsSessionMcp ?? true
+  const supportsCherrySkills = capabilities ? capabilities.skills && supportsLocalSessionMcp : true
+  const supportsCherryMcp = capabilities ? capabilities.mcp && supportsLocalSessionMcp : true
+  const supportsKnowledgeBases = capabilities ? capabilities.knowledgeBases && supportsLocalSessionMcp : true
   const revision = useComposerDraftSnapshot(draftCacheKey)
   const ordinaryDraft = useMemo(
     () => restoreAgentDraft(revision, { workspaceKey, agentId }),
@@ -2786,6 +2793,10 @@ const AgentComposerInner = ({
         : undefined,
     [belowControls, slotRenderBelowControls]
   )
+  // The session composer stays mounted while another one edits a message, so each needs its own target.
+  const voiceTargetId = launchOptions?.editing
+    ? `composer:session:${sessionId}:edit:${launchOptions.editing.messageId}`
+    : `composer:session:${sessionId}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2797,7 +2808,7 @@ const AgentComposerInner = ({
         <ComposerSurface
           focusOnTabActivation
           markdownLivePreview={renderInputMessageAsMarkdown}
-          voiceTarget={{ targetId: `composer:session:${sessionId}`, sourceEntityId: sessionId }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: sessionId }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
@@ -2856,6 +2867,7 @@ const AgentComposerInner = ({
                 showNonVisionImageNotice={showNonVisionImageNotice}
                 onRemoveImages={handleRemoveImageAttachments}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {sessionId && goalCommand && !launchOptions?.editing && (
                 <AgentGoalPanel sessionId={sessionId} active={layerActive} subcommands={goalCommand.subcommands} />
               )}
