@@ -548,6 +548,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.width': number | null
     // target-key-definitions/complex/complex
+    'feature.interpretation.enabled': boolean
+    // target-key-definitions/complex/complex
     'feature.interpretation.engine': string | null
     // target-key-definitions/complex/complex
     'feature.interpretation.languages': PreferenceTypes.InterpretationLanguagePair
@@ -791,6 +793,10 @@ export interface PreferenceSchemas {
     'shortcut.chat.message.search': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.chat.model.select': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.interpretation.pause': PreferenceTypes.PreferenceShortcutType
+    // target-key-definitions/complex/complex
+    'shortcut.interpretation.toggle': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
     'shortcut.quick_assistant.toggle': PreferenceTypes.PreferenceShortcutType
     // target-key-definitions/complex/complex
@@ -1135,6 +1141,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.caption.text_opacity': 100,
     'feature.interpretation.caption.translation_color': '',
     'feature.interpretation.caption.width': null,
+    'feature.interpretation.enabled': false,
     'feature.interpretation.engine': null,
     'feature.interpretation.languages': { first: 'zh', second: 'en', twoWay: true },
     'feature.interpretation.local.recognition_model': 'local-voice::x-asr-zh-en',
@@ -1257,6 +1264,8 @@ export const DefaultPreferences: PreferenceSchemas = {
     'shortcut.chat.message.quote_selection': { binding: ['CommandOrControl', 'Shift', 'Y'], enabled: true },
     'shortcut.chat.message.search': { binding: ['CommandOrControl', 'F'], enabled: true },
     'shortcut.chat.model.select': { binding: ['CommandOrControl', 'Shift', 'M'], enabled: true },
+    'shortcut.interpretation.pause': { binding: [], enabled: false },
+    'shortcut.interpretation.toggle': { binding: [], enabled: false },
     'shortcut.quick_assistant.toggle': { binding: ['CommandOrControl', 'E'], enabled: false },
     'shortcut.resource.delete_permanently': { binding: ['CommandOrControl', 'Backspace'], enabled: true },
     'shortcut.screenshot.capture': { binding: ['CommandOrControl', 'Shift', 'A'], enabled: true },
@@ -1324,7 +1333,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 419
+ * - 总配置项: 422
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

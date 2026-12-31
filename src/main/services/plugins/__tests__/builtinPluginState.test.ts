@@ -15,7 +15,6 @@ import {
 } from '@main/services/plugins/builtinAgentPlugins'
 import { getBuiltinComponentAccess, patchBuiltinComponentAccess } from '@main/services/plugins/builtinPluginAccess'
 import { builtinPluginState } from '@main/services/plugins/builtinPluginState'
-import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { McpComponentAccessSchema, McpToolSettingsSchema, type ComponentChange } from '@shared/data/types/mcpServer'
 
 describe('built-in plugin presets', () => {
@@ -48,16 +47,6 @@ describe('built-in plugin presets', () => {
     expect(isBuiltinEnabled(installed)).toBe(true)
     expect(sessionToolAccess('files', 'to_markdown')?.enabled).toBe(true)
     expect(read(installed).servers.files.enabled).toBe(true)
-  })
-
-  it('leaves live interpretation off until someone switches it on, and then keeps the choice', () => {
-    initializeBuiltinPlugins([LIVE_INTERPRETER_PLUGIN_ID, id])
-    expect(isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)).toBe(false)
-    expect(isBuiltinEnabled(id)).toBe(true)
-
-    builtinPluginState.update(LIVE_INTERPRETER_PLUGIN_ID, { kind: 'plugin', enabled: true })
-    initializeBuiltinPlugins([LIVE_INTERPRETER_PLUGIN_ID, id])
-    expect(isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)).toBe(true)
   })
 
   it('invalidates skill membership for server and tool availability changes only', () => {

@@ -29,6 +29,7 @@ import {
   SettingsContentColumn,
   SettingsPageHeader
 } from '@renderer/components/SettingsPrimitives'
+import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
 import {
   getAllShortcutDefaultPreferences,
   type ShortcutSettingsGroup,
@@ -69,7 +70,6 @@ import {
 
 import { NumberShortcutSettings } from './NumberShortcutSettings'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
-import { ShortcutKeycaps } from './ShortcutKeycaps'
 
 const logger = loggerService.withContext('ShortcutSettings')
 const numberShortcutPlatform =

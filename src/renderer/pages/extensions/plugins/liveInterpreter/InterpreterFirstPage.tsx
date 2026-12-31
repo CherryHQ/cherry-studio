@@ -5,10 +5,10 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, SegmentedControl } from '@cherrystudio/ui'
 import { engineName } from '@renderer/components/interpretation/engineName'
-import { directionsOf } from '@renderer/components/interpretation/languagePair'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import { directionsOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'

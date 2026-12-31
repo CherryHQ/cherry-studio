@@ -15,7 +15,7 @@ import {
   ServicePhase,
   toDisposable
 } from '@main/core/lifecycle'
-import { builtinPluginState, isBuiltinEnabled } from '@main/services/plugins/builtinPluginState'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import {
   LIVE_INTERPRETER_PLUGIN_ID,
   type InterpretationClock,
@@ -35,6 +35,7 @@ import {
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import type { InputFor } from '@shared/ipc/types'
+import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionTranscript } from './CaptionTranscript'
 import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
@@ -135,8 +136,8 @@ export class InterpretationSessionService extends BaseService {
     this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption('screen-locked')))
     this.registerDisposable(this.registerEngine(localEngine))
     this.registerDisposable(
-      builtinPluginState.onChanged(() => {
-        if (this.session && !isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)) this.end(this.session, { phase: 'stopped' })
+      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
+        if (this.session && !enabled) this.end(this.session, { phase: 'stopped' })
       })
     )
     if (import.meta.env.DEV) {
@@ -289,6 +290,32 @@ export class InterpretationSessionService extends BaseService {
     return session.stopping
   }
 
+  /** For shortcuts: ends the session, or starts one with the saved engine and languages. */
+  async toggle(): Promise<void> {
+    if (this.session) {
+      await this.stop(this.session.id)
+      return
+    }
+    const preferences = application.get('PreferenceService')
+    try {
+      const engine = chosenEngine(await this.listEngines(), preferences.get('feature.interpretation.engine'))
+      if (!engine) throw new InterpretationRuntimeError('engine_not_found')
+      const directions = directionsOf(preferences.get('feature.interpretation.languages'))
+      await this.start({ engineId: engine.id, directions })
+    } catch (error) {
+      logger.warn('A shortcut could not start a session', error as Error)
+      // The page says what is missing.
+      openRouteInMainWindow(`/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`)
+    }
+  }
+
+  /** For shortcuts: does nothing while the session cannot be paused or resumed. */
+  togglePause(): void {
+    if (!this.session) return
+    if (this.sessionState.phase === 'paused') this.resume(this.session.id)
+    else if (this.isListening()) this.pause(this.session.id)
+  }
+
   /**
    * Boundary for microphone capture. Returns whether the engine took the chunk: audio is ignored unless this
    * session is running, reconnecting or switching. `startFrame` counts captured frames only, so it continues
@@ -344,7 +371,8 @@ export class InterpretationSessionService extends BaseService {
 
   private assertAccepting(): void {
     if (!this.accepting) throw new InterpretationRuntimeError('service_stopped')
-    if (!isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)) throw new InterpretationRuntimeError('plugin_disabled')
+    if (!application.get('PreferenceService').get('feature.interpretation.enabled'))
+      throw new InterpretationRuntimeError('plugin_disabled')
   }
 
   /** Rejects with the reason why the engine cannot interpret these directions now. */

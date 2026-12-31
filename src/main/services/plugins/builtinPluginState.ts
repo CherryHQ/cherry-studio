@@ -6,13 +6,7 @@ import { Emitter } from '@main/core/lifecycle'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { ComponentChange, McpToolChange } from '@shared/data/types/mcpServer'
 
-import {
-  builtinPreference,
-  builtinSkillOwner,
-  isBuiltinEnabledByDefault,
-  type BuiltinPlugin,
-  type ToolPreset
-} from './builtinPluginCatalog'
+import { builtinPreference, builtinSkillOwner, type BuiltinPlugin, type ToolPreset } from './builtinPluginCatalog'
 
 type Change = Exclude<ComponentChange, { kind: 'tool' }> | { kind: 'plugin'; enabled: boolean }
 
@@ -60,7 +54,7 @@ class BuiltinPluginState {
   }
 
   get(id: string): BuiltinPluginDbState {
-    return this.states.get(id) ?? { enabled: !this.isShadowed(id) && isBuiltinEnabledByDefault(id), components: {} }
+    return this.states.get(id) ?? { enabled: !this.isShadowed(id), components: {} }
   }
 
   update(id: string, change: Change) {

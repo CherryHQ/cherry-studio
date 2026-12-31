@@ -1,4 +1,4 @@
-import { Captions, Languages, ScrollText } from 'lucide-react'
+import { Captions, Languages, ScrollText, SlidersHorizontal } from 'lucide-react'
 import { type ComponentType, lazy, Suspense } from 'react'
 
 import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
@@ -45,6 +45,12 @@ export const liveInterpreterUi = defineUiPlugin({
         titleKey: 'interpretation.settings.topic_transcript',
         icon: ScrollText,
         component: loaded(() => import('./TranscriptTopic').then((page) => page.TranscriptTopic))
+      },
+      {
+        id: 'general',
+        titleKey: 'interpretation.settings.topic_general',
+        icon: SlidersHorizontal,
+        component: loaded(() => import('./GeneralTopic').then((page) => page.GeneralTopic))
       }
     ],
     // It has no package, skill or server that the page could show.

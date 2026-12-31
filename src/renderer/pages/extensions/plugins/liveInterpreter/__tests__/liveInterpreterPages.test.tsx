@@ -49,6 +49,7 @@ const PAGE = `/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`
 const RECOGNITION = `${PAGE}/recognition`
 const CAPTIONS = `${PAGE}/captions`
 const TRANSCRIPT = `${PAGE}/transcript`
+const GENERAL = `${PAGE}/general`
 const EN_ZH = { source: 'en', target: 'zh' }
 const ZH_EN = { source: 'zh', target: 'en' }
 const LOCAL = {
@@ -442,5 +443,18 @@ describe('transcript', () => {
 
     await session('starting')
     expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()
+  })
+})
+
+describe('general', () => {
+  it('shows the shortcuts and leads to where each is set', async () => {
+    storedPreferences.values = { 'shortcut.interpretation.toggle': { binding: ['Alt', 'L'], enabled: true } }
+    openAt(GENERAL)
+    const panel = within(await screen.findByRole('region', { name: 'Shortcuts' }))
+    expect(await panel.findByRole('img')).toHaveAccessibleName(/L$/)
+    expect(panel.getByText('Not set')).toBeInTheDocument()
+    expect(
+      panel.getByRole('link', { name: 'Pause or resume interpretation: Set shortcut' }).getAttribute('href')
+    ).toContain('command=interpretation.pause')
   })
 })

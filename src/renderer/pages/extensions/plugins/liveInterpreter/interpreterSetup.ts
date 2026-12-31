@@ -1,7 +1,7 @@
-import { directionsOf } from '@renderer/components/interpretation/languagePair'
 import type { InterpretationDirection, InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
 
 export type SetupProblem =
   | 'no_engine'
@@ -16,16 +16,6 @@ const NOT_READY = {
   'needs-key': 'key_required',
   unsupported: 'unsupported'
 } as const satisfies Record<Exclude<InterpretationEngineInfo['status'], 'ready'>, SetupProblem>
-
-/** Without a choice only an engine on this computer is taken, so that no sound leaves it unasked. */
-export function chosenEngine(
-  engines: readonly InterpretationEngineInfo[],
-  engineId: string | null
-): InterpretationEngineInfo | undefined {
-  if (engineId !== null) return engines.find(({ id }) => id === engineId)
-  const local = engines.filter(({ kind }) => kind === 'local')
-  return local.find(({ status }) => status === 'ready') ?? local[0]
-}
 
 export function canInterpret(
   { languages }: InterpretationEngineInfo,

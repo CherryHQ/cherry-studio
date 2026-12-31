@@ -16,6 +16,7 @@ import {
   SettingsPageHeader,
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
+import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
 import { useLocalModel } from '@renderer/hooks/useLocalModel'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
@@ -27,7 +28,6 @@ import { commandShortcutPreferenceKey } from '@shared/utils/command'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '../settingsStyles'
-import { ShortcutKeycaps } from '../ShortcutKeycaps'
 
 const logger = loggerService.withContext('ScreenshotSettings')
 

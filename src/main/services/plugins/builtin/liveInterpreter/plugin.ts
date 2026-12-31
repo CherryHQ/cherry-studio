@@ -5,7 +5,7 @@ export const liveInterpreterPlugin = {
   id: LIVE_INTERPRETER_PLUGIN_ID,
   aiSdk: [],
   displayName: 'Live Interpretation',
-  defaultEnabled: false,
+  preference: 'feature.interpretation.enabled',
   skills: [],
   runtimeOnly: false,
   mcpServers: []

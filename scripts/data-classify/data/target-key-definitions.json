@@ -1139,6 +1139,26 @@
       "description": "Command shortcut: selection.capture_text (unified command system)"
     },
     {
+      "targetKey": "shortcut.interpretation.pause",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: interpretation.pause (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.interpretation.toggle",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: interpretation.toggle (unified command system)"
+    },
+    {
       "targetKey": "shortcut.selection.toggle",
       "type": "PreferenceTypes.PreferenceShortcutType",
       "defaultValue": {
@@ -2123,6 +2143,13 @@
       "defaultValue": null,
       "status": "classified",
       "description": "Width of the interpretation captions in percent of the display. Without one, they are as wide as is easy to read"
+    },
+    {
+      "targetKey": "feature.interpretation.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Switch of the built-in plugin for live interpretation"
     },
     {
       "targetKey": "feature.interpretation.engine",

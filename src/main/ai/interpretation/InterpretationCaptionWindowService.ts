@@ -5,9 +5,7 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
-import { builtinPluginState, isBuiltinEnabled } from '@main/services/plugins/builtinPluginState'
 import {
-  LIVE_INTERPRETER_PLUGIN_ID,
   type CaptionPlace,
   type CaptionWindowPlacement,
   type InterpretationPhase,
@@ -71,8 +69,8 @@ export class InterpretationCaptionWindowService extends BaseService {
       })
     )
     this.registerDisposable(
-      builtinPluginState.onChanged(() => {
-        if (this.view && !isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)) wm.close(this.view.id)
+      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
+        if (this.view && !enabled) wm.close(this.view.id)
       })
     )
 

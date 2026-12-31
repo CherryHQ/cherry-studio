@@ -116,12 +116,6 @@ export function builtinPreference(pluginId: string) {
   return plugin && 'preference' in plugin ? plugin.preference : undefined
 }
 
-/** Applies when the plugin's row is created. From then on the row decides. */
-export function isBuiltinEnabledByDefault(pluginId: string): boolean {
-  const plugin = builtinAgentPlugins.find((p) => p.id === pluginId)
-  return !(plugin && 'defaultEnabled' in plugin) || plugin.defaultEnabled
-}
-
 export function builtinSkillOwner(skill: { source: string; folderName: string; namespace: string | null }) {
   if (skill.source !== 'builtin') return
   const folder = skill.folderName.toLowerCase()

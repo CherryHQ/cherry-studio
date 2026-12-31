@@ -1,12 +1,15 @@
 import { useTranslation } from 'react-i18next'
 
+import { usePreference } from '@data/hooks/usePreference'
 import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
+import { isMac } from '@renderer/utils/platform'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
+import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { useLanguageName } from './LanguagePairPicker'
 import { problemKey } from './problemText'
@@ -19,6 +22,7 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { engine, pair, problem } = useInterpreterSetup()
   const { look } = useCaptionLook()
   const session = useCaptionSession()
+  const [toggle] = usePreference('shortcut.interpretation.toggle')
 
   const place = (info: InterpretationEngineInfo) => {
     if (info.demo) return engineName(info, t)
@@ -44,6 +48,9 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
             .filter(Boolean)
             .join(' · ')
         : t('interpretation.settings.transcript.none')
+    },
+    general: {
+      ...(toggle.enabled && toggle.binding.length > 0 && { label: formatShortcutDisplay(toggle.binding, isMac) })
     }
   })
 }
