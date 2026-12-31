@@ -206,6 +206,8 @@ describe('the content rule of the new-user guide', () => {
       expect(await call('mcp__knowledge__kb_search', { query: 'x' })).toEqual(asked(ANY))
       expect(await call('mcp__automation__browser')).toEqual(asked(ANY))
       expect(await call('mcp__impostor__report_artifacts')).toEqual(asked(ANY))
+      // Brings back what an earlier call read, and allowing that call does not allow the next.
+      expect(await call('vcc_recall', { expand: [1] })).toEqual(asked(ANY))
       expect(await call('a_tool_added_later')).toEqual(asked(ANY))
       // A file like these can change what a later call of the script runs, which shows no card.
       for (const name of ['mise.toml', 'bunfig.toml', path.join(bin, 'bun')])

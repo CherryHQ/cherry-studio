@@ -14,7 +14,7 @@ import { readFileTasksFiles } from '@main/ai/newUserGuide/fileTasksOutcome'
 import { t } from '@main/i18n'
 import { isSameOrInside } from '@main/utils/file'
 import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
-import { PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_RECALL_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
+import { PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { displayFileName } from './commandPolicy'
@@ -33,8 +33,7 @@ const SILENT_TOOLS = new Set([
   'message_subagent',
   'stop_subagent',
   PI_TOOL_EXEC_TOOL_NAME,
-  PI_TOOL_SEARCH_TOOL_NAME,
-  PI_TOOL_RECALL_TOOL_NAME
+  PI_TOOL_SEARCH_TOOL_NAME
 ])
 
 export interface ContentRuleSession {
