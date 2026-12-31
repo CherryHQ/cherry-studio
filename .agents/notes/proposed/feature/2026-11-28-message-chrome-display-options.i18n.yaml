@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-11-28-message-chrome-display-options.md
-2026-11-28-message-chrome-display-options.md: d4ec101ec82bca2a88d44e4ed8b934aef61e3ab8
-2026-11-28-message-chrome-display-options.zh.md: 1a473ebf963cfb6b2e49bd79702a3f6b6643915e
+2026-11-28-message-chrome-display-options.md: d99d287f7769ad7188b5c91173cd7c21dac3372c
+2026-11-28-message-chrome-display-options.zh.md: 59d681ee76cb5481b55926b8d46b7919a642a049
