@@ -7,11 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 
-vi.mock('node:child_process', () => ({
-  exec: (_command: string, done: (error: null, result: { stdout: string; stderr: string }) => void) =>
-    done(null, { stdout: '', stderr: '' })
-}))
-
 const {
   appMock,
   execFileMock,
@@ -26,13 +21,11 @@ const {
   profileMock,
   protocolHandlers,
   platformMock,
-  windowManagerMock,
-  writeFileMock
+  windowManagerMock
 } = vi.hoisted(() => {
   const protocolHandlers = new Map<string, { executable?: string; args?: string[] }>()
   const profileMock = {
     root: undefined as string | undefined,
-    exeFilePath: undefined as string | undefined,
     startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
   }
   const execMock = vi.fn((_cmd: string, cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
@@ -42,9 +35,6 @@ const {
     (_file: string, _args: string[], cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
       cb?.(null, { stdout: '', stderr: '' })
     }
-  )
-  const writeFileMock = vi.fn<(_path: string, _content: string, _encoding?: string) => Promise<void>>(
-    async () => undefined
   )
   const appMock = {
     on: vi.fn(),
@@ -100,21 +90,13 @@ const {
     profileMock,
     protocolHandlers,
     platformMock,
-    windowManagerMock,
-    writeFileMock
+    windowManagerMock
   }
 })
 
 vi.mock('node:child_process', () => ({
   exec: execMock,
   execFile: execFileMock
-}))
-
-vi.mock('node:fs/promises', () => ({
-  default: {
-    writeFile: writeFileMock
-  },
-  writeFile: writeFileMock
 }))
 
 vi.mock('electron', () => ({ app: appMock }))
@@ -140,10 +122,7 @@ vi.mock('@application', () => ({
       if (name === 'WindowManager') return windowManagerMock
       throw new Error(`unexpected service: ${name}`)
     },
-    getPath: (key: string, filename?: string) => {
-      if (key === 'app.exe_file' && profileMock.exeFilePath) return profileMock.exeFilePath
-      return filename ? `/mock/${key}/${filename}` : `/mock/${key}`
-    }
+    getPath: (key: string, filename?: string) => (filename ? `/mock/${key}/${filename}` : `/mock/${key}`)
   }
 }))
 
@@ -211,7 +190,6 @@ describe('ProtocolService', () => {
     originalDefaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp
     vi.clearAllMocks()
     profileMock.root = undefined
-    profileMock.exeFilePath = undefined
     profileMock.startupWindow = undefined
     const window = Object.assign(new EventEmitter(), { webContents: new EventEmitter() })
     windowManagerMock.getWindow.mockReturnValue(window)
@@ -664,13 +642,13 @@ describe('ProtocolService', () => {
   it('quotes Linux AppImage Exec paths per freedesktop Desktop Entry spec and runs update-desktop-database without a shell', async () => {
     platformMock.isLinux = true
     const appImagePath = '/home/user/My Apps/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
-    profileMock.exeFilePath = appImagePath
+    using writeFileMock = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
     vi.stubEnv('APPIMAGE', appImagePath)
 
     await (service as any).onAllReady()
 
     expect(writeFileMock).toHaveBeenCalledTimes(1)
-    const desktopContent = writeFileMock.mock.calls[0][1]
+    const desktopContent = String(writeFileMock.mock.calls[0][1])
     const exec = desktopContent
       .split('\n')
       .find((line) => line.startsWith('Exec='))
@@ -693,7 +671,7 @@ describe('ProtocolService', () => {
   it('round-trips a generated desktop entry through GLib on Linux', async (context) => {
     platformMock.isLinux = true
     const appImagePath = '/tmp/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
-    profileMock.exeFilePath = appImagePath
+    using writeFileMock = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
     vi.stubEnv('APPIMAGE', appImagePath)
 
     await (service as any).onAllReady()
@@ -728,7 +706,7 @@ assert glib.g_shell_parse_argv(command, c.byref(argc), c.byref(argv), c.byref(er
 print(json.dumps([argv[i].decode("utf-8") for i in range(argc.value)]))
 `
       ],
-      { input: writeFileMock.mock.calls[0][1], encoding: 'utf8' }
+      { input: String(writeFileMock.mock.calls[0][1]), encoding: 'utf8' }
     )
     if ((parsed.error && 'code' in parsed.error && parsed.error.code === 'ENOENT') || parsed.status === 77) {
       context.skip('Python or GLib is unavailable')

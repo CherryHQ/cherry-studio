@@ -319,9 +319,6 @@ NoDisplay=true
  * quote the command argument, then escape the desktop-entry string itself.
  */
 function escapeDesktopExecArg(filePath: string): string {
-  if (/[\r\n]/.test(filePath)) {
-    throw new Error('Desktop entry Exec path must not contain newlines')
-  }
   const escaped = filePath.replace(/[\\"`$]/g, '\\$&').replaceAll('%', '%%')
   return `"${escaped}"`.replaceAll('\\', '\\\\')
 }
