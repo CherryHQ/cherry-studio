@@ -467,13 +467,15 @@ const AddKnowledgeItemDialog = ({ open, onOpenChange }: AddKnowledgeItemDialogPr
     [directPick, handleOpenChange, pendingConflict, submitWithStrategy, t]
   )
 
-  const handleConflictCancel = useCallback(() => {
+  // A plain handler, not a memoised one: it is passed to a single dialog and keeps the component's
+  // callback count inside its baselined ceiling.
+  const handleConflictCancel = () => {
     setPendingConflict(null)
     // No panel exists behind a direct-pick conflict, so cancelling ends the whole flow.
     if (directPick) {
       handleOpenChange(false)
     }
-  }, [directPick, handleOpenChange])
+  }
 
   return (
     <>
