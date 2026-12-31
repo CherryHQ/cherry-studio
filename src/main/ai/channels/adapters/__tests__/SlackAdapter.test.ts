@@ -481,6 +481,55 @@ describe('SlackAdapter', () => {
     expect(messageSpy).not.toHaveBeenCalled()
   })
 
+  it('isolates Slack threads while keeping text commands in the originating conversation', async () => {
+    const adapter = await connectAdapter()
+    const message = vi.fn()
+    const command = vi.fn()
+    adapter.on('message', message)
+    adapter.on('command', command)
+    const channel = 'C0ALLOWED'
+    const event = { channel, user: USER1_ID, thread_ts: '1700000000.000120' }
+    simulateMessageEvent({ ...event, ts: '1700000002.000100', text: 'Check A' }, 'a')
+    simulateMessageEvent({ ...event, thread_ts: '1700000001.000120', ts: '1700000003.000100', text: 'Check B' }, 'b')
+    simulateMessageEvent({ ...event, ts: '1700000004.000100', text: '/new' }, 'reset')
+    await vi.waitFor(() => expect(command).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(message).toHaveBeenCalledTimes(2))
+    const first = message.mock.calls.find(([m]) => m.text === 'Check A')?.[0]
+    const second = message.mock.calls.find(([m]) => m.text === 'Check B')?.[0]
+    expect(first).toMatchObject({ chatId: channel, messageId: event.thread_ts, replyInThread: true })
+    expect(first.conversationId).toBeTruthy()
+    expect(second.conversationId).toBeTruthy()
+    expect(second.conversationId).not.toBe(first.conversationId)
+    expect(command.mock.calls[0][0]).toMatchObject({
+      conversationId: first.conversationId,
+      messageId: event.thread_ts,
+      replyInThread: true
+    })
+  })
+
+  it('keeps concurrent Slack threads separate through draft edits and continuation chunks', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    const a = { replyInThread: true, replyToMessageId: '1700000000.000120' }
+    const b = { replyInThread: true, replyToMessageId: '1700000001.000120' }
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: 'draft-a' }))
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: 'draft-b' }))
+    await adapter.onTextUpdate('C0ALLOWED', 'Preview A', a)
+    await adapter.onTextUpdate('C0ALLOWED', 'Preview B', b)
+    await adapter.onStreamComplete('C0ALLOWED', 'Final B', b)
+    const done = adapter.onStreamComplete('C0ALLOWED', 'a'.repeat(4000) + 'end', a)
+    await vi.runAllTimersAsync()
+    await done
+    const requests = (method: string) =>
+      mockNetFetch.mock.calls.filter(([url]) => url.endsWith(method)).map(([, init]) => JSON.parse(init.body))
+    expect(requests('chat.postMessage').map((body) => body.thread_ts)).toEqual([
+      a.replyToMessageId,
+      b.replyToMessageId,
+      a.replyToMessageId
+    ])
+    expect(requests('chat.update').map((body) => body.ts)).toEqual(['draft-b', 'draft-a'])
+  })
+
   // ─── Slash Commands (from text) ───────────────────────────
 
   it('emits command event for /new text message', async () => {
