@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
 
-import type { Disposable, ExecutionProfile, SettingsFieldSchema } from '@cherrystudio/plugin-sdk'
+import type { Disposable, ExecutionProfile, SettingsFieldSchema, SettingsHostEntry } from '@cherrystudio/plugin-sdk'
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type { SlotContributionBase, LaunchpadSlot, SettingsLabels } from '@cherrystudio/protocol/plugin/surfaces'
@@ -107,7 +107,7 @@ export interface PluginSettingsContribution extends SettingsLabels {
   readonly icon?: PluginIconComponent
   readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
-  readonly schema?: readonly SettingsFieldSchema[]
+  readonly schema?: readonly (SettingsFieldSchema | SettingsHostEntry)[]
   /** Only an official package can declare topics. Each one is a page of its own. */
   readonly topics?: readonly PluginSettingsTopic[]
   readonly component?: ComponentType<PluginSettingsComponentProps>

@@ -35,7 +35,9 @@ export type {
 export type { PluginEventMeta, PluginEventSource, StandardJSONSchemaV1, StandardSchemaV1 }
 
 export type {
+  SettingsFieldControl,
   SettingsFieldSchema,
+  SettingsHostEntry,
   SettingsTopic,
   SettingsTopicValue,
   WorkspaceProgress

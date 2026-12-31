@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider
 } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { type ReactElement, useEffect, useEffectEvent } from 'react'
@@ -14,6 +14,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
+import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { Route as LayoutRoute } from '../../../../routes/app/marketplace'
@@ -336,5 +337,163 @@ describe('the Permissions page', () => {
     await report({ runtimeState: 'active', generation: 2 })
     expect(access).toHaveFocus()
     expect(address()).toBe(`${page}/permissions`)
+  })
+})
+
+describe('host controls on a topic page', () => {
+  const control = (entry: object) => () => ({
+    settings: { titleKey: 'Reader', topics: withTopics().settings.topics, schema: [{ topic: 'text', ...entry }] }
+  })
+  const size = control({
+    key: 'size',
+    type: 'number',
+    labelKey: 'Size',
+    defaultValue: 28,
+    control: { kind: 'slider', min: 16, max: 72 }
+  })
+  const saves = () => request.mock.calls.filter(([route]) => route === 'plugin.settings.set').map(([, input]) => input)
+
+  it('saves and resets a number with a slider', async () => {
+    const user = userEvent.setup()
+    declaration = size
+    await report()
+    openAt(`${page}/text`)
+    const slider = await screen.findByRole('slider', { name: 'Size' })
+    slider.focus()
+    await user.keyboard('{ArrowRight}')
+    await waitFor(() => expect(values.size).toBe(29))
+    expect(slider).toHaveAttribute('aria-valuenow', '29')
+    expect(screen.getByText('29')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+    await waitFor(() => expect(values.size).toBe(28))
+    expect(slider).toHaveAttribute('aria-valuenow', '28')
+    expect(saves()).toHaveLength(2)
+  })
+
+  it('saves a drag once, on release, and shows a reset after a drag that ended where it began', async () => {
+    declaration = size
+    values = { size: 40 }
+    await report()
+    openAt(`${page}/text`)
+    const thumb = await screen.findByRole('slider', { name: 'Size' })
+    const track = thumb.closest<HTMLElement>('[data-slot="slider"]')!
+    // One pixel per step from 16 to 72.
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 56, 10))
+    Object.assign(track, { setPointerCapture: vi.fn(), releasePointerCapture: vi.fn(), hasPointerCapture: () => true })
+    // jsdom has no PointerEvent, and React reads the same fields from a mouse event.
+    const pointer = (type: string, size: number) =>
+      fireEvent(track, new MouseEvent(type, { bubbles: true, cancelable: true, clientX: size - 16 }))
+    const drag = (from: number, ...path: number[]) => {
+      pointer('pointerdown', from)
+      for (const size of path) pointer('pointermove', size)
+    }
+
+    drag(40, 50, 60)
+    expect(thumb).toHaveAttribute('aria-valuenow', '60')
+    expect(saves()).toEqual([])
+    pointer('pointerup', 60)
+    await waitFor(() => expect(saves()).toEqual([expect.objectContaining({ key: 'size', value: 60 })]))
+
+    drag(60, 30, 60)
+    pointer('pointerup', 60)
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
+    await waitFor(() => expect(values.size).toBe(28))
+    expect(thumb).toHaveAttribute('aria-valuenow', '28')
+    expect(saves()).toHaveLength(2)
+  })
+
+  it('returns the slider to the saved value when saving fails', async () => {
+    declaration = size
+    await report()
+    openAt(`${page}/text`)
+    const slider = await screen.findByRole('slider', { name: 'Size' })
+    const respond = request.getMockImplementation()!
+    request.mockImplementation(async (route: string, input: unknown) => {
+      if (route === 'plugin.settings.set') throw new Error('disk full')
+      return respond(route, input)
+    })
+    slider.focus()
+    await userEvent.keyboard('{End}')
+    await waitFor(() => expect(saves()).toHaveLength(1))
+    await waitFor(() => expect(slider).toHaveAttribute('aria-valuenow', '28'))
+  })
+
+  it('saves and resets a choice with segments', async () => {
+    const user = userEvent.setup()
+    declaration = control({
+      key: 'theme',
+      type: 'select',
+      labelKey: 'Theme',
+      defaultValue: 'dark',
+      options: [
+        { value: 'dark', labelKey: 'Dark' },
+        { value: 'sepia', labelKey: 'Sepia' }
+      ],
+      control: { kind: 'segmented' }
+    })
+    await report()
+    openAt(`${page}/text`)
+    const group = within(await screen.findByRole('radiogroup', { name: 'Theme' }))
+    expect(group.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    await user.click(group.getByRole('radio', { name: 'Sepia' }))
+    await waitFor(() => expect(values.theme).toBe('sepia'))
+    await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+    await waitFor(() => expect(values.theme).toBe('dark'))
+    expect(group.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  })
+
+  it.each([
+    ['local-models', 'Local Models', '/settings/local-models'],
+    ['providers', 'Model Provider', '/settings/provider']
+  ])('opens the %s page from a link that stores nothing', async (target, name, path) => {
+    const opened = vi.fn()
+    const open = (event: Event) => {
+      event.preventDefault()
+      opened((event as OpenMainRouteEvent).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, open)
+    declaration = control({ labelKey: 'Speech', control: { kind: 'settings-link', page: target } })
+    await report()
+    openAt(`${page}/text`)
+    await userEvent.click(await screen.findByRole('button', { name }))
+    window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, open)
+    expect(opened).toHaveBeenCalledExactlyOnceWith(path)
+    expect(saves()).toEqual([])
+  })
+
+  it('moves an explanation behind an info icon when the plugin asks for it', async () => {
+    const user = userEvent.setup()
+    const help = 'Headings grow with the text.'
+    declaration = control({
+      key: 'large',
+      type: 'boolean',
+      labelKey: 'Large text',
+      descriptionKey: help,
+      descriptionStyle: 'tooltip',
+      defaultValue: false
+    })
+    await report()
+    openAt(`${page}/text`)
+    const icon = await screen.findByRole('button', { name: help })
+    expect(screen.queryByText(help)).toBeNull()
+
+    await user.hover(icon)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(help)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+    await user.unhover(icon)
+
+    await user.pointer({ keys: '[TouchA]', target: icon })
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(help)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+
+    act(() => icon.blur())
+    await user.tab({ shift: true })
+    await user.tab()
+    act(() => icon.focus())
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(help)
+    expect(saves()).toEqual([])
   })
 })

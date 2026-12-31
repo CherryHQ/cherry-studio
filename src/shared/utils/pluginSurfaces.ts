@@ -10,13 +10,38 @@ import { SerializableSchema } from './serializable'
 
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
-const field = pluginSettings.shape.schema.element.extend({
-  key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
+const settingsEntry = {
   descriptionKey: z.string().min(1).max(256).optional(),
-  placeholderKey: z.string().min(1).max(256).optional(),
+  descriptionStyle: z.enum(['text', 'tooltip']).optional(),
   sectionKey: z.string().min(1).max(256).optional(),
-  inputKind: z.enum(['text', 'code', 'path', 'directory']).optional(),
   topic: id.optional()
+}
+const slider = z
+  .strictObject({ kind: z.literal('slider'), min: z.number(), max: z.number(), step: z.number().positive().optional() })
+  .refine(({ min, max, step = 1 }) => min + step <= max)
+const field = pluginSettings.shape.schema.element
+  .extend({
+    ...settingsEntry,
+    key: z.string().regex(/^(?!__proto__$|constructor$|prototype$|allowCommandReplacement$)[a-zA-Z0-9_.-]{1,128}$/),
+    placeholderKey: z.string().min(1).max(256).optional(),
+    inputKind: z.enum(['text', 'code', 'path', 'directory']).optional(),
+    control: z.union([slider, z.strictObject({ kind: z.literal('segmented') })]).optional()
+  })
+  .refine(({ type, control, defaultValue, options }) => {
+    if (control?.kind === 'segmented') return type === 'select' && Boolean(options?.length)
+    if (control?.kind !== 'slider') return true
+    return (
+      type === 'number' &&
+      typeof defaultValue === 'number' &&
+      defaultValue >= control.min &&
+      defaultValue <= control.max
+    )
+  }, 'Unsuitable control')
+/** Cherry holds the value behind these rows, so they have no key. */
+const hostEntry = z.strictObject({
+  ...settingsEntry,
+  labelKey: label,
+  control: z.strictObject({ kind: z.literal('settings-link'), page: z.enum(['local-models', 'providers']) })
 })
 const surfaceIcon = z.strictObject({
   symbol: genUiIconSymbol,
@@ -78,9 +103,12 @@ export const surfaceDeclaration = z
         descriptionKey: label.optional(),
         topics: settingsTopics.optional(),
         schema: z
-          .array(field)
+          .array(z.union([field, hostEntry]))
           .max(64)
-          .refine((fields) => new Set(fields.map((f) => f.key)).size === fields.length)
+          .refine((entries) => {
+            const keys = entries.flatMap((entry) => ('key' in entry ? [entry.key] : []))
+            return new Set(keys).size === keys.length
+          })
       })
       .refine(
         ({ topics, schema }) => schema.every(({ topic }) => !topic || topics?.some((entry) => entry.id === topic)),
@@ -419,7 +447,9 @@ type AssertTrue<T extends true> = T
 type AssertAssignable<Actual, Expected> = Actual extends Expected ? true : false
 
 type WithHostIcon<T> = Omit<T, 'icon'> & { icon?: HostIconSymbol }
-type WithJsonDefault<T> = Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+type WithJsonDefault<T> = T extends { defaultValue: unknown }
+  ? Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+  : T
 type HostSurfaceIcon = Omit<SurfaceProtocol.SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
 type HostSurfacePageTab = Omit<SurfaceProtocol.SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
 type HostSurfaceAction = Omit<SurfaceProtocol.SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
