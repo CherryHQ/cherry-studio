@@ -19,6 +19,7 @@ import {
   useComposerToolLauncherVersion,
   useComposerToolState
 } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerDraftToken } from '@renderer/components/composer/tokens'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import {
@@ -33,6 +34,7 @@ import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
+import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   isNanoBanana3ModelId,
   isNanoBanana3Upscale8kTier,
@@ -152,6 +154,9 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /** Reference images to start with, for a draft that is being restored. */
+  initialAttachments?: ComposerAttachment[]
+  onAttachmentsChange?: (attachments: ComposerAttachment[]) => void
   /**
    * The selected provider's runtime row. Drives provider-scoped capabilities
    * (endpoint families) the model id alone cannot answer.
@@ -243,6 +248,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
   provider,
   disabled,
+  onAttachmentsChange,
   onFocusTargetChange,
   generating,
   submitting,
@@ -257,9 +263,11 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
 }) => {
   const { t } = useTranslation()
   const { files, isExpanded } = useComposerToolState()
+  useEffect(() => onAttachmentsChange?.(files), [files, onAttachmentsChange])
   const [presetsOpen, setPresetsOpen] = useState(false)
   const presetInputAdapter = useRef<QuickPanelInputAdapter | undefined>(undefined)
   const surfaceActions = useRef<ComposerSurfaceActions | null>(null)
+  const voiceTargetId = `composer:painting:${painting.id}`
   const restorePresetFocus = useRef(false)
   useEffect(() => {
     if (presetsOpen || !restorePresetFocus.current) return
@@ -422,7 +430,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         onActionsChange={(actions) => {
           surfaceActions.current = actions
         }}
-        voiceTarget={{ targetId: `composer:painting:${painting.id}`, sourceEntityId: painting.id }}
+        voiceTarget={{ targetId: voiceTargetId, sourceEntityId: painting.id }}
         text={text}
         onTextChange={handleTextChange}
         tokens={tokens}
@@ -437,6 +445,9 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
               onClearMask={() => onConfigChange({ maskDataUrl: undefined })}
             />
           ) : undefined
+        }
+        queueContent={
+          <DictationFailureNotice targetId={voiceTargetId} focusInput={() => surfaceActions.current?.focus()} />
         }
         placeholder={placeholder}
         sendDisabled={
@@ -591,7 +602,7 @@ const PaintingComposer: FC<PaintingComposerProps> = (props) => {
     // because the removed writeback kept `painting.inputFiles === files`.
     <ComposerToolRuntimeProvider
       key={painting.id}
-      initialState={{ files: [], couldAddImageFile, extensions: PAINTING_IMAGE_EXTS }}
+      initialState={{ files: props.initialAttachments ?? [], couldAddImageFile, extensions: PAINTING_IMAGE_EXTS }}
       actions={{ addNewTopic: () => {}, onTextChange: () => {} }}>
       <PaintingComposerInner {...props} model={model} couldAddImageFile={couldAddImageFile} />
     </ComposerToolRuntimeProvider>
