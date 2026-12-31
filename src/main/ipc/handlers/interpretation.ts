@@ -15,6 +15,8 @@ async function callInterpretation<T>(operation: (service: InterpretationSessionS
 export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
   'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
   'ai.interpretation.session.start': (input) => callInterpretation((service) => service.start(input)),
+  'ai.interpretation.session.set_directions': ({ sessionId, directions }) =>
+    callInterpretation((service) => service.setDirections(sessionId, directions)),
   'ai.interpretation.session.pause': ({ sessionId }) => callInterpretation((service) => service.pause(sessionId)),
   'ai.interpretation.session.resume': ({ sessionId }) => callInterpretation((service) => service.resume(sessionId)),
   'ai.interpretation.session.stop': ({ sessionId }) => callInterpretation((service) => service.stop(sessionId)),

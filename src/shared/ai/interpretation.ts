@@ -6,14 +6,20 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
-export type InterpretationEngineKind = 'local' | 'cloud'
+/** Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it. */
+export type InterpretationEngineLocation =
+  | { readonly kind: 'local' }
+  | { readonly kind: 'cloud'; readonly service: string }
+
+export type InterpretationEngineIdentity = InterpretationEngineLocation & {
+  readonly id: string
+  /** Shown to people as it is, like the name of a service. */
+  readonly name: string
+}
 
 export type InterpretationEngineStatus = 'ready' | 'needs-download' | 'needs-key' | 'unsupported'
 
-export interface InterpretationEngineInfo {
-  readonly id: string
-  /** `cloud` means audio leaves this computer. */
-  readonly kind: InterpretationEngineKind
+export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly languages: readonly InterpretationDirection[]
   /** Works without a network connection once it is ready. */
   readonly offline: boolean
@@ -70,13 +76,20 @@ export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  readonly reason: 'connection-lost'
+  readonly reason: 'connection-lost' | 'direction-change'
+}
+
+/** Session time, without pauses. While `running`, it advances from the moment it was received. */
+export interface InterpretationClock {
+  readonly elapsedMs: number
+  readonly running: boolean
 }
 
 interface InterpretationSessionIdentity {
   readonly sessionId: string
-  readonly engineId: string
-  readonly engineKind: InterpretationEngineKind
+  /** The same for the whole session. */
+  readonly engine: InterpretationEngineIdentity
+  /** Already the new ones in phase `switching`. */
   readonly directions: readonly InterpretationDirection[]
 }
 
@@ -86,7 +99,7 @@ export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
   | (InterpretationSessionIdentity & {
-      readonly phase: 'starting' | 'running' | 'reconnecting' | 'stopping' | 'stopped'
+      readonly phase: 'starting' | 'running' | 'switching' | 'reconnecting' | 'stopping' | 'stopped'
     })
   | (InterpretationSessionIdentity & { readonly phase: 'paused'; readonly reason: InterpretationPauseReason })
   | (InterpretationSessionIdentity & { readonly phase: 'failed'; readonly reason: InterpretationErrorReason })
@@ -98,7 +111,7 @@ export type InterpretationPhase = InterpretationSessionState['phase']
  * A `state` event with phase `starting` begins a new, empty transcript.
  */
 export type InterpretationSessionEvent = { readonly sequence: number; readonly sessionId: string } & (
-  | { readonly type: 'state'; readonly state: InterpretationSessionState }
+  | { readonly type: 'state'; readonly state: InterpretationSessionState; readonly clock: InterpretationClock }
   | { readonly type: 'segment'; readonly segment: CaptionSegment }
   | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
@@ -108,6 +121,7 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
 export interface InterpretationSnapshot {
   readonly sequence: number
   readonly state: InterpretationSessionState
+  readonly clock: InterpretationClock
   /** Latest revision of each segment, in the order they first appeared. */
   readonly segments: readonly CaptionSegment[]
   readonly gaps: readonly InterpretationGap[]

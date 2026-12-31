@@ -20,12 +20,14 @@ export type InterpretationEngineEvent =
 
 export interface InterpretationEngineRequest {
   readonly directions: readonly InterpretationDirection[]
-  /** Aborts when the session ends for any reason. Release everything at once; later events are ignored. */
+  /** Session time when this run begins. Above zero when the engine is restarted to change direction. */
+  readonly startMs: number
+  /** Aborts when the run ends for any reason. Release everything at once; later events are ignored. */
   readonly signal: AbortSignal
   readonly emit: (event: InterpretationEngineEvent) => void
 }
 
-/** Controls of a started engine. The service never overlaps `pause`, `resume` and `stop`. */
+/** Controls of a started engine. The service never overlaps calls, except `write`. */
 export interface InterpretationEngineRun {
   /**
    * Mono 16 kHz audio. `startFrame / 16` is the session time in milliseconds that segments and gaps refer to.
@@ -37,13 +39,21 @@ export interface InterpretationEngineRun {
   /** No audio follows. Finish the open segment, then resolve. */
   pause(): Promise<void>
   resume(): Promise<void>
-  /** Settle the last segment, then resolve. */
+  /** Settle the last segment, then resolve. While disconnected, report the gap so far first. */
   stop(): Promise<void>
+  /**
+   * Settle the open segment, use the new directions from there on, then resolve. Audio keeps arriving meanwhile.
+   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again.
+   */
+  setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
 }
+
+/** `Omit` alone would merge the local and cloud variants. */
+type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
 
 export interface InterpretationEngine {
   readonly id: string
-  getInfo(): Promise<Omit<InterpretationEngineInfo, 'id'>>
+  getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
   /** Resolves when the engine can take audio. */
   start(request: InterpretationEngineRequest): Promise<InterpretationEngineRun>
 }

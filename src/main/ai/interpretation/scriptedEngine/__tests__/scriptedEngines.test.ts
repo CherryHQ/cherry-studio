@@ -165,6 +165,37 @@ describe('scripted engines through the session service', () => {
     expect(service.getSnapshot().segments.every(({ final }) => final)).toBe(true)
   })
 
+  it.each(['scripted-local', 'scripted-cloud'])('carries on in the new direction with %s', async (engineId) => {
+    const id = await start(engineId)
+    await vi.advanceTimersByTimeAsync(3_000)
+    const before = service.getSnapshot().segments
+    await service.setDirections(id, [EN_ZH])
+    await vi.advanceTimersByTimeAsync(20_000)
+
+    const { state, segments } = service.getSnapshot()
+    expect(state).toMatchObject({ phase: 'running', directions: [EN_ZH] })
+    expect(segments.slice(0, before.length).map(({ id: segmentId }) => segmentId)).toEqual(
+      before.map((item) => item.id)
+    )
+    expect(segments[before.length - 1].final).toBe(true)
+    const after = segments.slice(before.length)
+    expect(new Set(after.map(({ source }) => source.lang))).toEqual(new Set(['en']))
+    expect(after[0].startMs).toBeGreaterThanOrEqual(before.at(-1)!.startMs)
+  })
+
+  it('reports the gap so far when it is stopped while disconnected', async () => {
+    const id = await start('scripted-cloud')
+    while (service.getSnapshot().state.phase !== 'reconnecting') await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(2_000)
+    const stopped = service.stop(id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await stopped
+    const { gaps } = service.getSnapshot()
+    expect(gaps).toMatchObject([{ reason: 'connection-lost' }])
+    expect(gaps[0].toMs - gaps[0].fromMs).toBeGreaterThanOrEqual(2_000)
+    expect(gaps[0].toMs - gaps[0].fromMs).toBeLessThan(2_500)
+  })
+
   it('interprets one way when only one direction was requested', async () => {
     await start('scripted-local', [EN_ZH])
     await vi.advanceTimersByTimeAsync(60_000)

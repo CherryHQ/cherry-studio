@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events'
 
 import { defaultServiceInstances } from '@test-mocks/main/application'
-import { vi } from 'vitest'
+import { type Mocked, vi } from 'vitest'
 
 import { application } from '@application'
-import type { CaptionSegment, InterpretationEngineInfo, InterpretationSessionEvent } from '@shared/ai/interpretation'
+import type { CaptionSegment, InterpretationSessionEvent } from '@shared/ai/interpretation'
 
 import type {
   InterpretationEngine,
@@ -57,7 +57,8 @@ export function installRuntime(services: Record<string, () => unknown>) {
 
 /** Stands in for a real engine: the test decides when it is ready and what it emits. */
 export class ManualEngine implements InterpretationEngine {
-  info: Omit<InterpretationEngineInfo, 'id'> = {
+  info: Awaited<ReturnType<InterpretationEngine['getInfo']>> = {
+    name: 'Engine',
     kind: 'local',
     languages: [ZH_EN, EN_ZH],
     offline: true,
@@ -67,7 +68,7 @@ export class ManualEngine implements InterpretationEngine {
     status: 'ready'
   }
   readonly requests: InterpretationEngineRequest[] = []
-  readonly run = {
+  readonly run: Mocked<InterpretationEngineRun> = {
     write: vi.fn<InterpretationEngineRun['write']>(),
     pause: vi.fn<InterpretationEngineRun['pause']>(async () => {}),
     resume: vi.fn<InterpretationEngineRun['resume']>(async () => {}),
