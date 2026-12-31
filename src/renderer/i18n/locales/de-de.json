@@ -2805,7 +2805,7 @@
   "library.assistant_catalog.preview_description": "Übersicht",
   "library.assistant_catalog.preview_prompt": "Aufforderung",
   "library.assistant_catalog.title": "Assistenten-Bibliothek",
-  "library.config.agent.field.auto_compact_pct.help": "Konversation komprimieren, wenn die Kontextauslastung diesen Prozentsatz des Auto-Kompaktierungsfensters erreicht, das kleiner ist als das volle Modellfenster. Niedrigere Werte komprimieren früher; das Maximum ist 80. Ein explizit gesetztes CLAUDE_AUTOCOMPACT_PCT in den Umgebungsvariablen hat Vorrang.",
+  "library.config.agent.field.auto_compact_pct.help": "Konversation komprimieren, wenn die Kontextauslastung diesen Prozentsatz des Auto-Kompaktierungsfensters erreicht, das kleiner ist als das volle Modellfenster. Niedrigere Werte komprimieren früher; das Maximum ist 80. Ein explizit gesetztes CLAUDE_AUTOCOMPACT_PCT_OVERRIDE in den Umgebungsvariablen hat Vorrang.",
   "library.config.agent.field.auto_compact_pct.label": "Auto-Kompaktierung (%)",
   "library.config.agent.field.bootstrap_disabled.hint": "Die einmalige Einrichtung zur Personalisierung für diesen Agenten nie anzeigen. Wenn du diese Option ausschaltest, gilt wieder die normale Regel: Die Einrichtung wird erst nach Abschluss oder Ablehnung nicht mehr angezeigt.",
   "library.config.agent.field.bootstrap_disabled.label": "Einrichtungsaufforderung deaktivieren",
