@@ -35,6 +35,20 @@ afterEach(async () => {
 })
 
 describe('provider entitlement toasts', () => {
+  it('configures the authentication provider identified by the current failure', async () => {
+    const message =
+      'Previous error: Provider "deepseek" cannot be routed through the internal gateway for pi agents\nCurrent failure: Authentication required for provider "openai-codex". Please sign in to continue.'
+    const key = toast.errorFromException(
+      { name: 'Error', message, statusCode: 400 },
+      { provider: { id: 'aimock', name: 'Mock' } }
+    )
+    await toast
+      .getToastQueue()
+      .toasts.find((item) => item.key === key)
+      ?.action?.onClick()
+    expect(openSettingsTab).toHaveBeenCalledWith('/settings/provider?id=openai-codex')
+  })
+
   it('shows permission without a billing action and preserves real quota recovery', () => {
     const provider = { id: 'groq', name: 'Groq' }
     const message = `service_tier auto is not available for this org. You can check your plan at
