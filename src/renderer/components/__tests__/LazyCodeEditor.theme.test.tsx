@@ -1,9 +1,11 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { EditorView } from '@uiw/react-codemirror'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
+import { getCmThemeByName } from '@cherrystudio/ui'
 import { codeBlockHighlightStyle } from '@cherrystudio/ui/code-block'
+import '@cherrystudio/ui/components/composites/code-editor/code-editor'
 
 import { CodeStyleProvider } from '../CodeStyleProvider'
 import { LazyCodeEditor } from '../LazyCodeEditor'
@@ -11,6 +13,11 @@ import { LazyCodeEditor } from '../LazyCodeEditor'
 vi.unmock('@cherrystudio/ui')
 const appearance = vi.hoisted(() => ({ theme: 'light' }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => appearance }))
+
+// Load the lazy editor and theme modules up front so the waits below only cover rendering.
+beforeAll(async () => {
+  await getCmThemeByName('dracula')
+})
 
 beforeEach(() => {
   MockUsePreferenceUtils.resetMocks()
@@ -36,7 +43,8 @@ it('resolves separate CodeMirror themes without resetting the document, selectio
       />
     </CodeStyleProvider>
   )
-  const host = render(surface())
+  // Outside act, React holds back the second lazy editor for 300 ms after the first fallback.
+  const host = await act(async () => render(surface()))
   const editors = () =>
     Array.from(host.container.querySelectorAll<HTMLElement>('.cm-editor'), (node) => EditorView.findFromDOM(node)!)
   await waitFor(

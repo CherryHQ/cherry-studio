@@ -3,7 +3,7 @@ import { mockPreferenceState } from '@test-mocks/renderer/PreferenceService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils, mockUsePreference } from '@test-mocks/renderer/usePreference'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -68,6 +68,9 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   getProviderDisplayName: (provider: { name: string }) => provider.name
 }))
 vi.unmock('@cherrystudio/ui')
+
+// This page renders about 1,000 real elements, so one wait can pass the 1 s default on a loaded runner.
+configure({ asyncUtilTimeout: 5000 })
 
 beforeEach(() => {
   clearLocalAgentAuthStatusCache()
@@ -346,12 +349,15 @@ describe('local agent settings navigation', () => {
       return { protocolInfo: { authMethods: methods } }
     })
     render(<LocalAgentDirectory />)
-    expect(await screen.findByRole('button', { name: '已登录' }, { timeout: 5000 })).toBeVisible()
+    // Role queries are slow on this page, so poll by text and check the role once.
+    await screen.findByText('已登录')
+    expect(screen.getByRole('button', { name: '已登录' })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '已登录' }))
     expect(screen.queryByRole('heading', { name: /重新登录/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('menuitem', { name: '重新登录' }))
     expect(screen.getByRole('heading', { name: /重新登录/ })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(vi.mocked(ipcApi.request).mock.calls.filter(([route]) => route === 'ai.local_agents.models')).toHaveLength(1)
     failure = 'Authentication required'
     fireEvent(window, new Event('focus'))
     expect(await screen.findByRole('button', { name: '登录' })).toBeVisible()
@@ -382,7 +388,8 @@ describe('local agent settings navigation', () => {
     })
     const toastSuccess = vi.spyOn(toast, 'success')
     render(<LocalAgentDirectory />)
-    await userEvent.click(await screen.findByRole('button', { name: '已登录' }, { timeout: 5000 }))
+    await screen.findByText('已登录')
+    await userEvent.click(screen.getByRole('button', { name: '已登录' }))
     await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }))
 
     expect(ipcApi.request).toHaveBeenCalledWith(
