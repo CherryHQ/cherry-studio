@@ -6,11 +6,18 @@ vi.mock('electron', () => ({
   }
 }))
 
+vi.mock('@main/services/analytics/attribution', () => ({
+  bindAccount: vi.fn(),
+  clearAccount: vi.fn()
+}))
+
 import { net } from 'electron'
 
+import { bindAccount } from '@main/services/analytics/attribution'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 
+import { CHERRYIN_CONFIG } from '../../CherryInOAuthConfig'
 import { oauthProviderDefinitions } from '../providerDefinitions'
 import { cherryInOAuthProvider } from '../providers/cherryin'
 
@@ -105,10 +112,10 @@ describe('CherryIN HTTP callback contract', () => {
   })
 
   it('uses the registered loopback URI for both authorization and token exchange', async () => {
-    const client = cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.dev' })
+    const client = cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.net' })
     const request = client.createAuthorizationRequest()
     const url = new URL(request.authUrl)
-    expect(url.origin).toBe('https://open.cherryin.dev')
+    expect(url.origin).toBe('https://open.cherryin.net')
     expect(url.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:29873/oauth/callback')
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     expect(request.state).not.toBe('')
@@ -131,5 +138,46 @@ describe('CherryIN HTTP callback contract', () => {
 
   it('rejects an untrusted authorization host before opening a browser', () => {
     expect(() => cherryInOAuthProvider.createClient({ oauthServer: 'https://evil.example' })).toThrow(/Unauthorized/)
+    // `.dev` was dropped from the allowlist in #26842: it is neither offered
+    // in the UI nor an authorized host anymore.
+    expect(() => cherryInOAuthProvider.createClient({ oauthServer: 'https://open.cherryin.dev' })).toThrow(
+      /Unauthorized/
+    )
+  })
+
+  it('sends token exchange/refresh to the non-default apiHost when only apiHost is given (#26842 host switch, #29888)', async () => {
+    // .ai is deliberately NOT the default host, so an implementation that
+    // ignores `apiHost` and always posts to the default would fail here;
+    // refresh is exercised as well as exchange.
+    const client = cherryInOAuthProvider.createClient({ apiHost: 'https://open.cherryin.ai' })
+    const request = client.createAuthorizationRequest()
+    // Only `apiHost` is given (no oauthServer): the token endpoint must
+    // still follow it instead of falling back to the .net default.
+
+    const tokenUrls: string[] = []
+    vi.mocked(net.fetch).mockImplementation(async (url) => {
+      tokenUrls.push(String(url))
+      return new Response(JSON.stringify({ access_token: 'test-token' }))
+    })
+    await expect(client.exchangeCode('test-code', request.codeVerifier)).resolves.toMatchObject({
+      access_token: 'test-token'
+    })
+    await expect(client.refresh('refresh-token')).resolves.toMatchObject({ access_token: 'test-token' })
+    expect(tokenUrls).toEqual(['https://open.cherryin.ai/oauth2/token', 'https://open.cherryin.ai/oauth2/token'])
+  })
+
+  it('registers the experiment binding only for the pinned .ai host, independent of allowlist order (#29888)', async () => {
+    // The binding gate used to be ALLOWED_HOSTS[0], which #26842 flipped to
+    // .net; the established .ai binding must be preserved explicitly.
+    expect(CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST).toBe('https://open.cherryin.ai')
+
+    vi.mocked(net.fetch).mockImplementation(async () => new Response(JSON.stringify([])))
+    vi.mocked(bindAccount).mockClear()
+    await cherryInOAuthProvider.afterPersistTokens({ access_token: 'tok' }, { apiHost: 'https://open.cherryin.ai' })
+    expect(bindAccount).toHaveBeenCalledWith('cherryin', expect.any(String), expect.any(Function))
+
+    vi.mocked(bindAccount).mockClear()
+    await cherryInOAuthProvider.afterPersistTokens({ access_token: 'tok' }, { apiHost: 'https://open.cherryin.net' })
+    expect(bindAccount).not.toHaveBeenCalled()
   })
 })

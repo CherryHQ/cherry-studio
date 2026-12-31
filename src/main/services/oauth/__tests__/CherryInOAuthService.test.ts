@@ -118,6 +118,35 @@ describe('CherryInOAuthService', () => {
     )
   })
 
+  it('routes balance/profile calls to the selected host instead of pinning .ai (#26842)', async () => {
+    netMocks.fetch
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ success: true, data: { quota: 64250000, used_quota: 3410000 } })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ data: { username: 'siin' } })
+      })
+
+    await expect(cherryInOAuthService.getBalance('https://open.cherryin.net')).resolves.toMatchObject({
+      balance: 128.5
+    })
+
+    expect(runtimeMocks.authenticatedFetch).toHaveBeenCalledWith(
+      'cherryin',
+      expect.any(Function),
+      expect.any(Function),
+      expect.objectContaining({ context: { apiHost: 'https://open.cherryin.net' } })
+    )
+    expect(netMocks.fetch).toHaveBeenCalledWith('https://open.cherryin.net/api/v1/oauth/balance', expect.anything())
+    expect(netMocks.fetch).toHaveBeenCalledWith('https://open.cherryin.net/api/user/self', expect.anything())
+  })
+
   it('logs 401 response details and surfaces balance HTTP failures', async () => {
     const errorSpy = vi.spyOn(mockMainLoggerService, 'error').mockImplementation(() => {})
     netMocks.fetch.mockResolvedValue({

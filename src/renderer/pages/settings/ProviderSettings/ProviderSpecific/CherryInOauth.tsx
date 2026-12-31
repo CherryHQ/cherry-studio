@@ -9,21 +9,20 @@ import { loggerService } from '@logger'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import { oauthCardClasses } from '@renderer/pages/settings/ProviderSettings/primitives/ProviderSettingsPrimitives'
-import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oauth'
+import { oauthWithCherryIn } from '@renderer/services/oauth'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getCherryInApiKeyUrl, getCherryInTopupUrl } from '@renderer/utils/cherryin'
 import { cn } from '@renderer/utils/style'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 import type { CherryInBalance } from '@shared/ipc/schemas/cherryin'
+import { getCherryInApiHost } from '@shared/utils/cherryin'
 import { hasApiKeys } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 const logger = loggerService.withContext('CherryInOauth')
-
-const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
-const CHERRYIN_TOPUP_URL = 'https://open.cherryin.ai/console/topup'
 
 interface CherryInOauthProps {
   providerId: string
@@ -40,18 +39,33 @@ function formatCurrency(value: number | null | undefined): string {
 const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const { provider, updateProvider, addApiKey, deleteApiKey } = useProvider(providerId)
   const { t } = useTranslation()
+  // The host stored in the provider's endpoint configs (chosen in the API
+  // address dropdown) drives OAuth, balance, logout and console links alike.
+  const apiHost = getCherryInApiHost(provider)
 
   const [isLoggingIn, setIsLoggingIn] = useState(false)
   const [isCancellingLogin, setIsCancellingLogin] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isLoadingData, setIsLoadingData] = useState(false)
   const [balanceInfo, setBalanceInfo] = useState<CherryInBalance | null>(null)
+  // Host the displayed balance was fetched from. A balance loaded on host A
+  // must not stay on screen after the user switches to host B (top-up and
+  // attribution already point at B); it shows again only when B's own fetch
+  // lands, while a same-host refresh keeps showing the current data.
+  const [balanceHost, setBalanceHost] = useState<string | null>(null)
+  const visibleBalanceInfo = balanceHost === apiHost ? balanceInfo : null
   const [oauthTokenOverride, setOauthTokenOverride] = useState<boolean | null>(null)
   // `oauth.has_token` returns only a boolean — the access/refresh tokens stay in
   // the main process and never reach the renderer (null = status not loaded yet).
   const [remoteHasOAuthToken, setRemoteHasOAuthToken] = useState<boolean | null>(null)
   const topupInProgressRef = useRef(false)
+  const fetchRequestIdRef = useRef(0)
   const signInRequestIdRef = useRef<string | null>(null)
+  // Latest selected host, readable from in-flight async work (e.g. a login
+  // started on host A completing after the user switched to host B) so those
+  // completions fetch/check against B instead of the captured A.
+  const apiHostRef = useRef(apiHost)
+  apiHostRef.current = apiHost
 
   const refreshHasToken = useCallback(async () => {
     try {
@@ -70,15 +84,28 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   const hasOAuthToken = oauthTokenOverride ?? remoteHasOAuthToken ?? false
 
   const fetchData = useCallback(async () => {
+    // Resolve the host at call time (via the ref), not from the closure that
+    // started an async operation: a reauthorization started on host A and
+    // completing after a switch to B must refresh B's balance, not overwrite
+    // it with A's. A host switch starts a new fetch while the previous one
+    // may still be in flight; drop responses whose host is no longer
+    // selected so they cannot overwrite the new host's balance (or clear
+    // it on failure).
+    const targetHost = apiHostRef.current
+    const requestId = ++fetchRequestIdRef.current
     setIsLoadingData(true)
     try {
-      const balance = await ipcApi.request('cherryin.get_balance', { apiHost: CHERRYIN_OAUTH_SERVER })
+      const balance = await ipcApi.request('cherryin.get_balance', { apiHost: targetHost })
+      if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       setBalanceInfo(balance)
+      setBalanceHost(targetHost)
     } catch (error) {
+      if (fetchRequestIdRef.current !== requestId || apiHostRef.current !== targetHost) return
       logger.warn('Failed to fetch balance:', error as Error)
       setBalanceInfo(null)
+      setBalanceHost(targetHost)
     } finally {
-      setIsLoadingData(false)
+      if (fetchRequestIdRef.current === requestId) setIsLoadingData(false)
     }
   }, [])
 
@@ -87,8 +114,11 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
       void fetchData()
     } else {
       setBalanceInfo(null)
+      setBalanceHost(null)
     }
-  }, [fetchData, hasOAuthToken])
+    // fetchData is stable (reads the current host from a ref); list apiHost
+    // so a host switch still refetches.
+  }, [fetchData, hasOAuthToken, apiHost])
 
   useEffect(() => {
     if (oauthTokenOverride !== null && remoteHasOAuthToken !== null && remoteHasOAuthToken === oauthTokenOverride) {
@@ -127,7 +157,8 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
           await updateProvider({ isEnabled: true })
         },
         {
-          oauthServer: CHERRYIN_OAUTH_SERVER,
+          oauthServer: apiHost,
+          apiHost,
           requestId
         }
       )
@@ -146,7 +177,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
         setIsLoggingIn(false)
       }
     }
-  }, [addApiKey, fetchData, hasOAuthToken, refreshHasToken, t, updateProvider])
+  }, [addApiKey, apiHost, fetchData, hasOAuthToken, refreshHasToken, t, updateProvider])
 
   const handleCancelLogin = useCallback(async () => {
     const requestId = signInRequestIdRef.current
@@ -174,9 +205,10 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     setIsLoggingOut(true)
 
     try {
-      await ipcApi.request('cherryin.logout', { apiHost: CHERRYIN_OAUTH_SERVER })
+      await ipcApi.request('cherryin.logout', { apiHost })
       setOauthTokenOverride(false)
       setBalanceInfo(null)
+      setBalanceHost(null)
 
       void refreshHasToken()
 
@@ -196,12 +228,12 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
     } finally {
       setIsLoggingOut(false)
     }
-  }, [deleteApiKey, provider?.apiKeys, refreshHasToken, t])
+  }, [apiHost, deleteApiKey, provider?.apiKeys, refreshHasToken, t])
 
   const handleTopup = useCallback(() => {
     topupInProgressRef.current = true
-    void openExternalWebsite(CHERRYIN_TOPUP_URL)
-  }, [])
+    void openExternalWebsite(getCherryInTopupUrl(apiHost))
+  }, [apiHost])
 
   if (!provider) {
     return null
@@ -260,10 +292,15 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
   }
 
   const profileName =
-    balanceInfo?.profile?.displayName || balanceInfo?.profile?.username || balanceInfo?.profile?.email || provider.name
-  const profileEmail = balanceInfo?.profile?.email || t('settings.provider.oauth.cherryIn.logged_in')
+    visibleBalanceInfo?.profile?.displayName ||
+    visibleBalanceInfo?.profile?.username ||
+    visibleBalanceInfo?.profile?.email ||
+    provider.name
+  const profileEmail = visibleBalanceInfo?.profile?.email || t('settings.provider.oauth.cherryIn.logged_in')
   const profileGroup =
-    balanceInfo?.profile?.group && balanceInfo.profile.group !== 'default' ? balanceInfo.profile.group : null
+    visibleBalanceInfo?.profile?.group && visibleBalanceInfo.profile.group !== 'default'
+      ? visibleBalanceInfo.profile.group
+      : null
 
   return (
     <div className={oauthCardClasses.container}>
@@ -285,10 +322,10 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
                 {t('settings.provider.oauth.balance')}
               </p>
               <div className={cn(oauthCardClasses.inlineBalanceValue, 'text-foreground')}>
-                {isLoadingData && !balanceInfo ? (
+                {isLoadingData && !visibleBalanceInfo ? (
                   <Skeleton className={`${oauthCardClasses.balanceValueSkeleton} h-5`} />
                 ) : (
-                  formatCurrency(balanceInfo?.balance)
+                  formatCurrency(visibleBalanceInfo?.balance)
                 )}
               </div>
             </div>
@@ -312,7 +349,7 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
           <div className="mt-3 flex flex-col items-start gap-2 border-t border-border pt-3">
             <p className="text-sm">{t('settings.provider.oauth.cherryIn.missing_keys')}</p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>
+              <Button onClick={() => void openExternalWebsite(getCherryInApiKeyUrl(apiHost))}>
                 {t('settings.provider.get_api_key')}
               </Button>
               {authorizeActions}
@@ -322,12 +359,13 @@ const CherryInOauth: FC<CherryInOauthProps> = ({ providerId }) => {
         <p className={cn(oauthCardClasses.serviceAttribution, 'text-muted-foreground')}>
           <Trans
             i18nKey="settings.provider.oauth.cherryIn.service_attribution"
+            values={{ host: new URL(apiHost).hostname }}
             components={{
               link: (
                 <a
                   key="cherryin-service-link"
                   className={cn(oauthCardClasses.serviceLink, 'text-muted-foreground')}
-                  href={CHERRYIN_OAUTH_SERVER}
+                  href={apiHost}
                   rel="noreferrer"
                   target="_blank"
                 />

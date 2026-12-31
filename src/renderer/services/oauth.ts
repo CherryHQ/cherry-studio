@@ -286,8 +286,6 @@ export interface NewApiOAuthConfig {
   requestId?: string
 }
 
-export const CHERRYIN_API_KEY_URL = 'https://open.cherryin.ai/console/token'
-
 /** CherryIN authorization and HTTP callback are handled in the main process. */
 export const oauthWithCherryIn = async (
   setKey: (key: string) => void | Promise<void>,

@@ -66,6 +66,20 @@ function isTerminalRefreshError(error: unknown): boolean {
   )
 }
 
+/**
+ * Identity of the token endpoint a refresh context targets, used to coalesce
+ * concurrent refreshes. `forceRefresh` and `signal` change whether/how a
+ * refresh runs, not where it goes, so they are excluded; every remaining
+ * context field (e.g. CherryIN's `apiHost`/`oauthServer`) is part of the
+ * destination.
+ */
+function refreshEndpointKey(context: OAuthRuntimeProviderContext): string {
+  const entries = Object.entries(context)
+    .filter(([key, value]) => key !== 'forceRefresh' && key !== 'signal' && value !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify(entries)
+}
+
 @Injectable('OAuthRuntimeService')
 @ServicePhase(Phase.WhenReady)
 export class OAuthRuntimeService extends BaseService {
@@ -73,7 +87,29 @@ export class OAuthRuntimeService extends BaseService {
   private readonly tokenStore: OAuthTokenStore = new ProviderAuthConfigOAuthTokenStore()
   private readonly definitions: Record<string, OAuthRuntimeProviderDefinition> = oauthProviderDefinitions
   private readonly transports = new Map<string, LoopbackCallbackTransport>()
-  private readonly refreshPromises = new Map<string, Promise<RefreshResult>>()
+  /**
+   * In-flight refresh chains keyed by provider + starting refresh token. The
+   * context host is deliberately NOT part of the key: there is only one
+   * persisted session per provider, so concurrent refreshes started from the
+   * same refresh token (e.g. against two different CherryIN hosts after a
+   * host switch) must be serialized against that session instead of spending
+   * the same (single-use, rotating) credential twice in parallel.
+   */
+  private readonly refreshChains = new Map<
+    string,
+    { endpointKey: string; tail: Promise<{ refreshToken: string; result: RefreshResult }> }
+  >()
+  /**
+   * Last refresh per provider that actually landed in the token store *and
+   * rotated the refresh token*, keyed by the refresh token it started from.
+   * Lets a caller whose snapshot predates a just-completed rotation reuse the
+   * persisted token instead of presenting the spent starting token again.
+   * Refreshes that return no replacement refresh token are never recorded:
+   * the starting token is still the stored credential and stays usable, so a
+   * later caller (e.g. a force-refresh after a 401) must refresh again rather
+   * than reuse the access token minted by that completed refresh.
+   */
+  private readonly lastSuccessfulRefreshes = new Map<string, { fromRefreshToken: string; accessToken: string }>()
   private readonly activeSignIns = new Map<string, ActiveSignIn>()
   private stopping = false
   private teardownPromise: Promise<void> | null = null
@@ -107,7 +143,8 @@ export class OAuthRuntimeService extends BaseService {
     this.transports.clear()
 
     this.teardownPromise = Promise.allSettled(activePromises).then(() => {
-      this.refreshPromises.clear()
+      this.refreshChains.clear()
+      this.lastSuccessfulRefreshes.clear()
     })
     return this.teardownPromise
   }
@@ -461,7 +498,10 @@ export class OAuthRuntimeService extends BaseService {
       disableProvider: definition.clearDisablesProvider,
       ...(expectedRefreshToken !== undefined ? { expectedRefreshToken } : {})
     })
-    if (cleared) definition.disposeSessionResources?.()
+    if (cleared) {
+      this.lastSuccessfulRefreshes.delete(definition.providerId)
+      definition.disposeSessionResources?.()
+    }
   }
 
   private refreshAccessToken(
@@ -469,19 +509,56 @@ export class OAuthRuntimeService extends BaseService {
     refreshToken: string,
     context: OAuthRuntimeProviderContext
   ): Promise<RefreshResult> {
-    // Key by refresh token, not just providerId: a re-login mid-refresh installs
-    // a new session with a different refresh token, and its requests must run
-    // their OWN refresh — never reuse (and act on the terminal result of) the
-    // superseded session's in-flight refresh, which would clear the new session.
-    const key = `${definition.providerId}:${refreshToken}`
-    let refreshPromise = this.refreshPromises.get(key)
-    if (!refreshPromise) {
-      refreshPromise = this.doRefresh(definition, refreshToken, context).finally(() => {
-        this.refreshPromises.delete(key)
-      })
-      this.refreshPromises.set(key, refreshPromise)
-    }
-    return refreshPromise
+    // Serialize refreshes per starting refresh token, NOT per context host:
+    // there is a single persisted session per provider, and CherryIN refresh
+    // tokens rotate on use. Two overlapping refreshes that both present the
+    // same starting token (e.g. one per host after a host switch) race: the
+    // winner rotates the store, the loser's persist is discarded by the
+    // expected-token guard, and its caller then reports "authentication
+    // required" against the healthy new host. Instead, a queued refresh
+    // waits for the in-flight one for the same starting token and reuses its
+    // result when it landed. A queued caller aimed at the SAME endpoint as
+    // its predecessor also shares a predecessor failure — preserving the
+    // concurrent-refresh deduplication of the shared-promise design, so a
+    // transient failure does not turn N concurrent callers into N
+    // token-endpoint attempts. Only a queued caller aimed at a DIFFERENT
+    // endpoint (a host switch mid-flight) runs its OWN refresh after a
+    // predecessor failure, against its own context/host, so a transient
+    // failure on the previous host is not inherited by the new host.
+    // Keying by starting token (not just providerId) keeps a re-login's
+    // refresh independent: it must never wait for — or reuse the terminal
+    // result of — the superseded session's in-flight refresh, which would
+    // clear the new session.
+    const chainKey = `${definition.providerId}:${refreshToken}`
+    const endpointKey = refreshEndpointKey(context)
+    const previous = this.refreshChains.get(chainKey)
+    const run = (async (): Promise<RefreshResult> => {
+      if (previous) {
+        const prev = await previous.tail.catch(() => undefined)
+        if (prev?.result.status === 'ok') return prev.result
+        if (prev && previous.endpointKey === endpointKey) return prev.result
+      }
+      // The predecessor may have just completed and rotated the persisted
+      // session (its chain entry is already gone). Reuse that landed token
+      // — verified against the store, which must show the rotation (a
+      // different refresh token than the one we started from) and still hold
+      // the cached access token — instead of spending the consumed starting
+      // token a second time.
+      const last = this.lastSuccessfulRefreshes.get(definition.providerId)
+      if (last?.fromRefreshToken === refreshToken) {
+        const stored = await this.tokenStore.get(definition.providerId)
+        if (stored?.accessToken === last.accessToken && stored.refreshToken && stored.refreshToken !== refreshToken) {
+          return { status: 'ok', accessToken: last.accessToken }
+        }
+      }
+      return this.doRefresh(definition, refreshToken, context)
+    })()
+    const tail = run.then((result) => ({ refreshToken, result }))
+    this.refreshChains.set(chainKey, { endpointKey, tail })
+    void tail.finally(() => {
+      if (this.refreshChains.get(chainKey)?.tail === tail) this.refreshChains.delete(chainKey)
+    })
+    return run
   }
 
   private async doRefresh(
@@ -493,6 +570,26 @@ export class OAuthRuntimeService extends BaseService {
       const client = await definition.createClient(context)
       const tokenData = await client.refresh(refreshToken)
       await this.persistTokens(definition, tokenData, { expectedRefreshToken: refreshToken })
+      // Record the rotation only when the refresh token actually rotated
+      // AND the rotation landed in the store (persistTokens silently
+      // discards the write if the session was replaced mid-flight), so
+      // queued/late callers for this starting token can reuse the persisted
+      // session token instead of re-presenting the spent token. When the
+      // response omits a replacement refresh token (which the schema
+      // permits), the starting token was not spent — it is still the stored
+      // credential — so nothing is cached: a later caller, e.g. a
+      // force-refresh after the just-minted access token 401s or expires,
+      // must present it again instead of being handed the cached token.
+      const rotatedRefreshToken = tokenData.refresh_token
+      if (rotatedRefreshToken && rotatedRefreshToken !== refreshToken) {
+        const stored = await this.tokenStore.get(definition.providerId)
+        if (stored?.accessToken === tokenData.access_token && stored?.refreshToken === rotatedRefreshToken) {
+          this.lastSuccessfulRefreshes.set(definition.providerId, {
+            fromRefreshToken: refreshToken,
+            accessToken: tokenData.access_token
+          })
+        }
+      }
       return { status: 'ok', accessToken: tokenData.access_token }
     } catch (error) {
       this.logger.error(`Failed to refresh ${definition.providerId} token`, describeOAuthError(error))

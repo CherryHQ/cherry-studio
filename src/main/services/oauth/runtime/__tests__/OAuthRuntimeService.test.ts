@@ -15,6 +15,11 @@ const h = vi.hoisted(() => {
   >(() => clientMock)
   return {
     providerStore,
+    // Token host each CherryIN refresh targeted, in call order. The CherryIN
+    // `createClient` mock below resolves it from the context it was given —
+    // mirroring production token-host resolution — so a queued refresh can be
+    // asserted to have run against its own (post-switch) host.
+    cherryInRefreshHosts: [] as string[],
     disposeSessionResources: vi.fn(),
     refreshMock,
     afterPersistMock,
@@ -71,7 +76,18 @@ vi.mock('../providerDefinitions', () => ({
       providerId: 'cherryin',
       clientId: 'cherryin-client',
       transport: { hosts: ['127.0.0.1'], port: 0, path: '/cb', redirectUri: 'http://127.0.0.1/cb' },
-      createClient: () => h.clientMock,
+      createClient: (context?: { apiHost?: string; oauthServer?: string }) => {
+        // Mirror providers/cherryin.ts token-host resolution so the refresh
+        // destination is observable instead of discarding the context.
+        const tokenHost = context?.oauthServer ?? context?.apiHost ?? 'https://open.cherryin.net'
+        return {
+          ...h.clientMock,
+          refresh: (token: string) => {
+            h.cherryInRefreshHosts.push(tokenHost)
+            return h.refreshMock(token)
+          }
+        }
+      },
       afterPersistTokens: (tokenData: unknown, context: unknown) => h.afterPersistMock(tokenData, context)
     }
   }
@@ -103,6 +119,7 @@ describe('OAuthRuntimeService', () => {
 
   beforeEach(() => {
     h.providerStore.clear()
+    h.cherryInRefreshHosts.length = 0
     vi.clearAllMocks()
     h.disposeSessionResources.mockReset()
     h.refreshMock.mockReset()
@@ -149,12 +166,12 @@ describe('OAuthRuntimeService', () => {
   it('returns provisioned API keys after loopback login without exposing OAuth tokens', async () => {
     h.clientMock.exchangeCode.mockResolvedValue({ access_token: 'private-token', refresh_token: 'private-refresh' })
     h.afterPersistMock.mockImplementation(async (_tokens, context) => {
-      expect(context.apiHost).toBe('https://open.cherryin.dev')
+      expect(context.apiHost).toBe('https://open.cherryin.net')
       expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({ accessToken: 'private-token' })
       return { apiKeys: 'provisioned-key' }
     })
     await expect(
-      service.signIn('win-1', 'cherryin', 'http-login', { apiHost: 'https://open.cherryin.dev' })
+      service.signIn('win-1', 'cherryin', 'http-login', { apiHost: 'https://open.cherryin.net' })
     ).resolves.toEqual({
       accountId: null,
       apiKeys: 'provisioned-key'
@@ -300,6 +317,142 @@ describe('OAuthRuntimeService', () => {
     expect(h.refreshMock).toHaveBeenCalledTimes(1)
     expect(a?.accessToken).toBe('new')
     expect(b?.accessToken).toBe('new')
+  })
+
+  // F1 (#29888): refreshes from the same starting token are serialized
+  // against the single persisted session. When host A's refresh fails
+  // transiently, the queued host-B caller runs its OWN refresh afterwards
+  // instead of inheriting A's failure — but never in parallel, so the
+  // starting refresh token is never spent twice concurrently.
+  it('runs a queued different-host refresh after the previous host fails transiently', async () => {
+    seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    let rejectFirst!: (error: unknown) => void
+    let refreshCalls = 0
+    h.refreshMock.mockImplementation(() => {
+      refreshCalls += 1
+      if (refreshCalls === 1) {
+        // Host A's refresh hangs, then fails transiently.
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      }
+      // Host B's own refresh succeeds.
+      return Promise.resolve({ access_token: 'b-token', refresh_token: 'r2', expires_in: 3600 })
+    })
+
+    const aOutcome = service
+      .getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.ai' })
+      .catch((error: unknown) => error)
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    const bOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
+    // B is queued behind A: it has not spent the starting token yet.
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    rejectFirst(new Error('host A unavailable'))
+    expect(await aOutcome).toBeInstanceOf(OAuthTransientError)
+
+    const bToken = await bOutcome
+    expect(bToken?.accessToken).toBe('b-token')
+    expect(h.refreshMock).toHaveBeenCalledTimes(2)
+    // The queued refresh ran against B's own host, not A's: the first attempt
+    // targeted .ai, the queued retry targeted .net.
+    expect(h.cherryInRefreshHosts).toEqual(['https://open.cherryin.ai', 'https://open.cherryin.net'])
+    // A's transient failure must not clear B's refreshed session.
+    expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({ type: 'oauth', accessToken: 'b-token' })
+  })
+
+  // Blocking (#29888): when host A succeeds first and rotates r -> r2, the
+  // queued host-B caller must reuse the single persisted session instead of
+  // presenting the spent r again (its persist would be discarded and the
+  // caller would incorrectly report "authentication required").
+  it('reuses the rotated persisted session for a queued different-host refresh', async () => {
+    seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    let resolveFirst!: (value: unknown) => void
+    h.refreshMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        })
+    )
+
+    const aOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.ai' })
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    const bOutcome = service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.net' })
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    resolveFirst({ access_token: 'a-token', refresh_token: 'r2', expires_in: 3600 })
+
+    await expect(aOutcome).resolves.toEqual({ accessToken: 'a-token', accountId: null })
+    await expect(bOutcome).resolves.toEqual({ accessToken: 'a-token', accountId: null })
+    // The starting token was spent exactly once; B reused A's persisted token.
+    expect(h.refreshMock).toHaveBeenCalledTimes(1)
+    expect(h.providerStore.get('cherryin')?.authConfig).toMatchObject({
+      type: 'oauth',
+      accessToken: 'a-token',
+      refreshToken: 'r2'
+    })
+    expect(h.cherryInRefreshHosts).toEqual(['https://open.cherryin.ai'])
+  })
+
+  // Same-endpoint coalescing (#29888): concurrent callers aimed at the SAME
+  // host share a single refresh attempt — including its transient failure —
+  // instead of each queued caller falling through to its own token-endpoint
+  // call once the predecessor fails.
+  it('shares a transient refresh failure with concurrent same-host callers', async () => {
+    seedOAuth('cherryin', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    let rejectFirst!: (error: unknown) => void
+    let refreshCalls = 0
+    h.refreshMock.mockImplementation(() => {
+      refreshCalls += 1
+      if (refreshCalls === 1) {
+        return new Promise((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      }
+      return Promise.reject(new Error('host unavailable'))
+    })
+
+    const outcomes = [1, 2, 3].map(() =>
+      service.getValidAccessToken('cherryin', { apiHost: 'https://open.cherryin.ai' }).catch((error: unknown) => error)
+    )
+    await vi.waitFor(() => expect(h.refreshMock).toHaveBeenCalledTimes(1))
+
+    rejectFirst(new Error('host unavailable'))
+    for (const outcome of outcomes) {
+      expect(await outcome).toBeInstanceOf(OAuthTransientError)
+    }
+    // One shared attempt only, against the single shared host.
+    expect(h.refreshMock).toHaveBeenCalledTimes(1)
+    expect(h.cherryInRefreshHosts).toEqual(['https://open.cherryin.ai'])
+  })
+
+  // A refresh response may omit a replacement refresh token (the schema
+  // permits it, and Codex uses that shape): the starting token is not spent,
+  // so the completed refresh must not be cached for reuse. A later
+  // force-refresh — e.g. the forced refresh after the just-minted token
+  // 401s — has to present the credential again instead of being handed back
+  // the same (possibly revoked/expired) access token without any call.
+  it('refreshes again when a completed refresh did not rotate the refresh token', async () => {
+    seedOAuth('codex', { accessToken: 'old', refreshToken: 'r', expiresAt: PAST() })
+    h.refreshMock
+      .mockResolvedValueOnce({ access_token: 'first', expires_in: 3600 })
+      .mockResolvedValueOnce({ access_token: 'second', expires_in: 3600 })
+
+    await expect(service.getValidAccessToken('codex')).resolves.toEqual({ accessToken: 'first', accountId: null })
+    // No rotation was returned, so the stored refresh token is unchanged.
+    expect(h.providerStore.get('codex')?.authConfig).toMatchObject({
+      type: 'oauth',
+      accessToken: 'first',
+      refreshToken: 'r'
+    })
+
+    await expect(service.getValidAccessToken('codex', { forceRefresh: true })).resolves.toEqual({
+      accessToken: 'second',
+      accountId: null
+    })
+    expect(h.refreshMock).toHaveBeenCalledTimes(2)
   })
 
   it.each([false, true])('blocks dispatch after shutdown during refresh (after 401: %s)', async (retry) => {

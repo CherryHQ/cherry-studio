@@ -33,9 +33,10 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import ModelSettings from '@renderer/pages/settings/ModelSettings/ModelSettings'
 import { ProviderSettingsPage, useProviderModelSync } from '@renderer/pages/settings/ProviderSettings'
-import { CHERRYIN_API_KEY_URL, oauthWithCherryIn } from '@renderer/services/oauth'
+import { oauthWithCherryIn } from '@renderer/services/oauth'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getCherryInApiKeyUrl } from '@renderer/utils/cherryin'
 import { isWin } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
@@ -43,6 +44,7 @@ import type { OnboardingProviderSetupStatus } from '@shared/data/preference/pref
 import { CHERRYAI_DEFAULT_UNIQUE_MODEL_ID, isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
+import { getCherryInApiHost } from '@shared/utils/cherryin'
 import { defaultLanguage } from '@shared/utils/languages'
 import { isNonChatModel } from '@shared/utils/model'
 
@@ -51,7 +53,6 @@ import { useOnboardingLogin } from './useOnboardingLogin'
 
 type OnboardingStep = 'welcome' | 'provider' | 'select-model'
 type OnboardingCompletionStatus = Exclude<OnboardingProviderSetupStatus, 'pending'>
-const CHERRYIN_OAUTH_SERVER = 'https://open.cherryin.ai'
 const CHERRYIN_LOGIN_LOADING_TIMEOUT_MS = 10_000
 const isOnboardingModel = (model: Model) => !isManagedCherryProviderId(model.providerId) && !isNonChatModel(model)
 function OnboardingProviderSettings() {
@@ -67,7 +68,23 @@ function OnboardingProviderSettings() {
 export default function OnboardingPage() {
   const { t } = useTranslation()
   const [language, setLanguage] = usePreference('app.language')
-  const { addApiKey, updateProvider } = useProvider('cherryin')
+  const {
+    provider: cherryInProvider,
+    addApiKey,
+    updateProvider,
+    isLoading: isCherryInProviderLoading,
+    error: cherryInProviderError,
+    refetch: refetchCherryInProvider
+  } = useProvider('cherryin')
+  // Until the saved provider loads, getCherryInApiHost can only return the
+  // default host; a login started in that window would capture it and ignore
+  // a previously saved selection (e.g. .ai). A failed initial read is just as
+  // unresolved as a pending one (SWR does not auto-retry), so it must block
+  // authorization too and offer a retry instead of silently using the
+  // default. A successful read with no stored endpoints still resolves to
+  // the default host legitimately.
+  const isCherryInProviderUnresolved = isCherryInProviderLoading || (!!cherryInProviderError && !cherryInProvider)
+  const cherryInApiHost = getCherryInApiHost(cherryInProvider)
   const { syncProviderModels } = useProviderModelSync('cherryin')
   const { providers: enabledProviders, isLoading: isProvidersLoading } = useProviders({ enabled: true })
   const { models: enabledModels, isLoading: isModelsLoading } = useModels({ enabled: true })
@@ -301,7 +318,7 @@ export default function OnboardingPage() {
           await Promise.all(keys.map((key) => addApiKey(key, 'OAuth')))
           await updateProvider({ isEnabled: true })
         },
-        { oauthServer: CHERRYIN_OAUTH_SERVER }
+        { oauthServer: cherryInApiHost, apiHost: cherryInApiHost }
       )
       if (loginAttemptRef.current !== attemptId) return
       setShowCherryInKeySetup(!apiKeys)
@@ -332,10 +349,11 @@ export default function OnboardingPage() {
         setIsLoggingIn(false)
       }
     }
-  }, [addApiKey, loginProgress, syncProviderModels, t, updateProvider])
+  }, [addApiKey, cherryInApiHost, loginProgress, syncProviderModels, t, updateProvider])
 
   const startLogin = async () => {
     if (busy || waitingForCandidate) return
+    if (!shouldUseCherryAccountLogin && isCherryInProviderUnresolved) return
     setStartingLogin(true)
     try {
       if (!(await prepareLogin())) return
@@ -417,18 +435,35 @@ export default function OnboardingPage() {
                         className="h-11 w-full rounded-xl"
                         aria-busy={isPrimaryLoginPending}
                         loading={isPrimaryLoginPending}
-                        disabled={busy || (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in')}
+                        disabled={
+                          busy ||
+                          (shouldUseCherryAccountLogin && cloudStatus?.phase === 'signed-in') ||
+                          (!shouldUseCherryAccountLogin && isCherryInProviderUnresolved)
+                        }
                         onClick={() => void startLogin()}>
                         {!advancing && !isPrimaryLoginPending && <LogIn size={16} />}
                         {primaryLoginLabel}
                       </Button>
                     )}
+                    {!shouldUseCherryAccountLogin && cherryInProviderError && !cherryInProvider ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="h-11 w-full rounded-xl"
+                        disabled={busy || isCherryInProviderLoading}
+                        onClick={() => void refetchCherryInProvider()}>
+                        {t('common.retry')}
+                      </Button>
+                    ) : null}
                     {!shouldUseCherryAccountLogin && showCherryInKeySetup ? (
                       <div className="flex flex-col items-center gap-2 text-center">
                         <p className="text-sm text-muted-foreground">
                           {t('settings.provider.oauth.cherryIn.missing_keys')}
                         </p>
-                        <Button variant="link" onClick={() => void openExternalWebsite(CHERRYIN_API_KEY_URL)}>
+                        <Button
+                          variant="link"
+                          onClick={() => void openExternalWebsite(getCherryInApiKeyUrl(cherryInApiHost))}>
                           {t('settings.provider.get_api_key')}
                         </Button>
                       </div>

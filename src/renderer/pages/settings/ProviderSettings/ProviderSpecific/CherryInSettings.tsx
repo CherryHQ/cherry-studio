@@ -15,24 +15,23 @@ import { fieldClasses } from '@renderer/pages/settings/ProviderSettings/primitiv
 import { replaceEndpointConfigDomain } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
+import { CHERRYIN_OFFERED_HOSTNAMES } from '@shared/utils/cherryin'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
 
 interface CherryInSettingsProps {
   providerId: string
 }
 
-const API_HOST_OPTIONS = [
-  {
-    value: 'open.cherryin.net',
-    labelKey: 'settings.provider.cherryin.api_host.acceleration',
-    description: 'open.cherryin.net'
-  },
-  {
-    value: 'open.cherryin.ai',
-    labelKey: 'settings.provider.cherryin.api_host.international',
-    description: 'open.cherryin.ai'
-  }
-]
+const HOST_LABEL_KEYS: Record<string, string> = {
+  'open.cherryin.net': 'settings.provider.cherryin.api_host.acceleration',
+  'open.cherryin.ai': 'settings.provider.cherryin.api_host.international'
+}
+
+const API_HOST_OPTIONS = CHERRYIN_OFFERED_HOSTNAMES.map((hostname) => ({
+  value: hostname,
+  labelKey: HOST_LABEL_KEYS[hostname] ?? hostname,
+  description: hostname
+}))
 
 const CherryInSettings: FC<CherryInSettingsProps> = ({ providerId }) => {
   const { provider, updateProvider } = useProvider(providerId)

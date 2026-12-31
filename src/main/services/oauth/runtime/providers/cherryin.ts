@@ -4,6 +4,7 @@ import { net } from 'electron'
 
 import { application } from '@application'
 import { bindAccount, clearAccount } from '@main/services/analytics/attribution'
+import { CHERRYIN_DEFAULT_HOST } from '@shared/utils/cherryin'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
 import { ApiKeysResponseSchema, CHERRYIN_CONFIG, validateCherryInApiHost } from '../../CherryInOAuthConfig'
@@ -23,7 +24,7 @@ export interface CherryInSignInResult extends OAuthAccount {
 const API_KEYS_HTTP_TIMEOUT_MS = 30_000
 
 function resolveCherryInContext(context?: CherryInOAuthContext): { oauthServer: string; apiHost: string } {
-  const oauthServer = context?.oauthServer ?? CHERRYIN_CONFIG.ALLOWED_HOSTS[0]
+  const oauthServer = context?.oauthServer ?? CHERRYIN_DEFAULT_HOST
   validateCherryInApiHost(oauthServer)
 
   const apiHost = context?.apiHost ?? oauthServer
@@ -86,7 +87,7 @@ export const cherryInOAuthProvider = {
 } satisfies OAuthRuntimeProviderDefinition<CherryInOAuthContext, Pick<CherryInSignInResult, 'apiKeys'>>
 
 function associate(apiHost: string, accessToken: string, identity: string, context?: CherryInOAuthContext) {
-  if (apiHost === CHERRYIN_CONFIG.ALLOWED_HOSTS[0]) {
+  if (apiHost === CHERRYIN_CONFIG.EXPERIMENT_BINDING_HOST) {
     const fingerprint = createHash('sha256').update(accessToken).digest('hex')
     bindAccount('cherryin', identity, async (request) => {
       const current = await application
