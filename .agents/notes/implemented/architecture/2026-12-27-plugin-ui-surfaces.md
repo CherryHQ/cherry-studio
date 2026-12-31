@@ -104,8 +104,11 @@ flowchart TD
   Snapshot --> Header[GenUI header]
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
+  Badge -->|page only| Gate
   Summary --> Gate
-  Gate -->|page| Page[WebView detail]
+  Gate -->|page| Model[Validated page model]
+  Model --> Page[WebView detail]
+  Model -->|optional label and icon| Tab[Host panel tab]
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
@@ -122,6 +125,10 @@ flowchart TD
 **Review and approval.** [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each proposal to the displayed model. The page counts the source attribution toward the preview limit supplied by the host. The host checks the full preview. Each confirmation authorizes a single creation command or a single versioned excerpt. Creation requires a synchronized upstream in the approved repository on the same branch. The command uses the exact approved base name and rejects an existing matching PR. Only complete source lines can be quoted, with the original path on the selected side. The host appends the excerpt only while online and only to the original composer. Suspending the page discards its pending preview. Only the latest decision can update the displayed result. Sending the draft is a separate user action.
 
 **Workspace.** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) keeps one opaque handle per repository choice in a window and login. A failed task can restore its selection when a later page loads. A different host or login invalidates the handle, even for an identical label. The provider uses the verified host for both preflight and clone. Progress and cancellation belong to a window and operation ID. Closing a page leaves accepted work with its owner.
+
+**Panel tabs.** A provider can derive a label and icon from the same model as the page. The host validates them and updates only the matching panel in the owning window. GitHub shows the PR number and state in the tab and reports checks separately. The tab retains its last status while inactive and clears it on close or a session change.
+
+**Badge navigation.** The [badge contract](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) lets a plugin bind one page to a session badge. GitHub opens the numbered PR even when more reviews are available. Activating a badge selects its session. If the user then changes sessions, a late result cannot open a panel in the new session.
 
 **Authoring.** Badges and fixed shortcuts use declared properties. Plugins compose dynamic headers and summaries in [GenUI TSX](2026-12-27-gen-ui-composition.md). The host maps the serialized nodes to themed Cherry components. GitHub chooses View or Create for the current branch and lists the session’s reviews independently. Pages bundle their own scripts and CSS separately. Page scripts cannot become slot callbacks.
 

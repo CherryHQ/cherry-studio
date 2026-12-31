@@ -23,11 +23,14 @@ import { getPathBasename } from '@renderer/components/chat/panes/artifactPanePat
 import { useArtifactPaneMenus } from '@renderer/components/chat/panes/useArtifactPaneMenus'
 import { type MenuAction, TooltipLabelWithShortcut } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
+import { PluginStatusIcon } from '@renderer/components/plugins/PluginIcon'
 import { type RightPaneTab, RightPaneTabs, buildTabCloseMenuItems } from '@renderer/components/RightPaneTabs'
 import { useTerminalResources } from '@renderer/components/terminal/TerminalResourcesProvider'
 import { useSessionBrowserTabMenu } from '@renderer/components/useSessionBrowserTabMenu'
+import { PluginPanelTabContext } from '@renderer/hooks/plugins/agentScope'
 import { agentBrowserRuntimeService as browserRuntime } from '@renderer/services/AgentBrowserRuntimeService'
 import { cn } from '@renderer/utils/style'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
 
 import { AgentResourceHeaderProvider, HeaderSlotContext, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import { TaskStatusIcon } from './AgentSessionDetailsSections'
@@ -57,6 +60,10 @@ function retainWhenHidden(tab: WorkbenchOpenTab): boolean {
   return tab.kind === 'file-browser' || (tab.kind === 'plugin' && tab.whenHidden === 'keep')
 }
 
+function pluginTabKey(tab: Extract<WorkbenchOpenTab, { kind: 'plugin' }>) {
+  return JSON.stringify([tab.id, tab.instanceKey])
+}
+
 function AgentControlStatus({ avatar, label }: { avatar?: string; label: string }) {
   return (
     <span role="status" className="flex shrink-0 items-center gap-1 text-xs text-primary">
@@ -71,6 +78,7 @@ function getTabIconAndStatus(
   t: ReturnType<typeof useTranslation>['t'],
   terminal: ReturnType<typeof useTerminalResources>,
   pluginIcons: ReadonlyMap<string, React.ComponentType<{ readonly className?: string }>>,
+  pluginTabs: ReadonlyMap<string, SurfacePageTab>,
   agentAvatar?: string
 ): Pick<RightPaneTab, 'title' | 'path' | 'icon' | 'status' | 'dirty'> {
   switch (tab.kind) {
@@ -194,10 +202,16 @@ function getTabIconAndStatus(
     }
     case 'plugin': {
       const PluginIcon = pluginIcons.get(tab.id) ?? Puzzle
+      const pluginTab = pluginTabs.get(pluginTabKey(tab))
+      const title = pluginTab?.label ?? tab.label
       return {
-        title: tab.label,
-        path: tab.label,
-        icon: <WorkbenchToolIcon icon={PluginIcon} pluginId={tab.pluginId} className="size-3.5 shrink-0" />
+        title,
+        path: title,
+        icon: pluginTab?.icon ? (
+          <PluginStatusIcon icon={pluginTab.icon} className="size-3.5" />
+        ) : (
+          <WorkbenchToolIcon icon={PluginIcon} pluginId={tab.pluginId} className="size-3.5 shrink-0" />
+        )
       }
     }
   }
@@ -244,6 +258,7 @@ function WorkbenchGroupPaneInner({
   const batchRunningRef = useRef(false)
   const pendingKeyboardFocusRef = useRef(false)
   const [closingBatch, setClosingBatch] = useState(false)
+  const [pluginTabs, setPluginTabs] = useState(() => new Map<string, SurfacePageTab>())
 
   const { dockState, tabMap, feasibility, dockDrag, agentAvatar } = workbench
   const isGroupOpen = dockState.openByGroup[group] && !covered
@@ -257,6 +272,33 @@ function WorkbenchGroupPaneInner({
   const activeKey = dockState.activeKeyByGroup[group]
   const activeTab = activeKey && !isNewTabKey(activeKey) ? (tabMap.get(activeKey) ?? null) : null
   const activeCanMaximize = workbench.canTabMaximize(activeKey)
+  const activePlugin = activeTab?.kind === 'plugin' ? pluginTabKey(activeTab) : null
+  const setPluginTab = useMemo(() => {
+    if (!activePlugin) return null
+    return (tab: SurfacePageTab | null) => {
+      setPluginTabs((previous) => {
+        if (previous.get(activePlugin) === (tab ?? undefined)) return previous
+        const next = new Map(previous)
+        if (tab) next.set(activePlugin, tab)
+        else next.delete(activePlugin)
+        return next
+      })
+    }
+  }, [activePlugin])
+
+  // Inactive panels release their guests. Retain the last label only while its tab remains open.
+  useEffect(() => {
+    if (!pluginTabs.size) return
+    const open = new Set<string>()
+    for (const key of groupKeys) {
+      const tab = tabMap.get(key)
+      if (tab?.kind === 'plugin') open.add(pluginTabKey(tab))
+    }
+    setPluginTabs((current) => {
+      const remaining = new Map([...current].filter(([key]) => open.has(key)))
+      return remaining.size === current.size ? current : remaining
+    })
+  }, [groupKeys, pluginTabs.size, tabMap])
 
   const pluginIcons = useMemo(() => {
     const map = new Map<string, React.ComponentType<{ readonly className?: string }>>()
@@ -282,11 +324,11 @@ function WorkbenchGroupPaneInner({
       if (!tab) continue
       items.push({
         key: tab.key,
-        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, agentAvatar)
+        ...getTabIconAndStatus(tab, t, terminal, pluginIcons, pluginTabs, agentAvatar)
       })
     }
     return items
-  }, [agentAvatar, groupKeys, pluginIcons, t, tabMap, terminal])
+  }, [agentAvatar, groupKeys, pluginIcons, pluginTabs, t, tabMap, terminal])
 
   const getBrowserMenuItems = useSessionBrowserTabMenu({
     runtime: browserRuntime,
@@ -598,11 +640,13 @@ function WorkbenchGroupPaneInner({
               replaceTabKey={isNewTabKey(activeKey) ? activeKey : null}
             />
           ) : activeTab && !retainWhenHidden(activeTab) ? (
-            renderTabBody(activeTab, {
-              active: groupActive,
-              group,
-              resizeSuspended: dockDrag.active
-            })
+            <PluginPanelTabContext value={setPluginTab}>
+              {renderTabBody(activeTab, {
+                active: groupActive,
+                group,
+                resizeSuspended: dockDrag.active
+              })}
+            </PluginPanelTabContext>
           ) : null}
         </div>
       </TooltipSurface>

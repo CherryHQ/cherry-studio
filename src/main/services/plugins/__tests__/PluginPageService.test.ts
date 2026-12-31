@@ -60,6 +60,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
   const reset = new Emitter<{ id: string }>()
   const send = vi.fn()
   const readPage = vi.fn<NonNullable<SurfaceProvider['readPage']>>(async () => ({ count: 42 }))
+  const pageTab = vi.fn<NonNullable<SurfaceProvider['pageTab']>>()
   const allows = vi.fn((_key: string) => true)
   const publication = new SurfacePublication(
     {
@@ -76,6 +77,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
       refreshPage,
       preparePageAction,
       queryPage,
+      pageTab,
       read: async () => ({ actions: [] }),
       readPage
     },
@@ -137,6 +139,7 @@ async function fixture(workspace?: SurfaceWorkspaceSource, route?: PageRoute, fo
     refreshPage,
     allows,
     readPage,
+    pageTab,
     release,
     destroyed,
     reset,
@@ -185,6 +188,20 @@ it('grants one sandboxed attachment to the issuing window and serves only the pa
   })
   await expect(pluginHandlers['plugin.page.open']({ ...input, generation: 3 }, caller)).rejects.toThrow()
 })
+it('updates only the owning panel tab from a validated page model and drops invalid labels', async () => {
+  const scope = { sessionId: 's', workspaceId: 'w', workspacePath: '/repo', environmentId: null, locale: 'en-us' }
+  const { attach, pageTab, page, serve, send } = await fixture(undefined, { kind: 'header', scope })
+  attach()
+  const tab = { label: '#42 · Open', icon: { symbol: 'pull-request', tone: 'success' } } as const
+  pageTab.mockReturnValueOnce(tab).mockReturnValueOnce({ label: 'x'.repeat(300) })
+  const read = () => serve(new Request(page.src + 'model'))
+  expect((await read()).status).toBe(200)
+  expect(pageTab).toHaveBeenCalledWith({ count: 42 })
+  expect(send).toHaveBeenCalledWith('one', 'plugin.page.tab', { id: page.id, tab })
+  expect((await read()).status).toBe(200)
+  expect(send).toHaveBeenLastCalledWith('one', 'plugin.page.tab', { id: page.id, tab: null })
+})
+
 it('allows a host retry once and ignores guest cache bypass headers', async () => {
   const { page, attach, serve, readPage, refreshPage } = await fixture(undefined, undefined, true)
   attach()

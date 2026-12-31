@@ -27,11 +27,9 @@ const surfaceSnapshot = surfaceReading.omit({ revision: true, bindings: true }).
     .max(1024)
 })
 
-export type Binding = { slot: WorkerSlot } & (
-  | { kind: 'page'; action: SurfaceAction }
-  | SurfaceHostAction
-  | (SurfaceCommand & { inputs: GenUiFieldNode[] })
-)
+export type Binding =
+  | { slot: SurfaceSlot; kind: 'page'; action: SurfaceAction }
+  | ({ slot: WorkerSlot } & (SurfaceHostAction | (SurfaceCommand & { inputs: GenUiFieldNode[] })))
 
 /** Validate the whole snapshot before publishing any controls. Executable bindings never enter the reading. */
 export function bindSurface(declaration: PublishedDeclaration, source: unknown, demand: readonly SurfaceSlot[]) {
@@ -46,7 +44,8 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
   )
     throw new Error('Undeclared contribution')
 
-  const buttons = new Map<string, WorkerSlot>()
+  const buttons = new Map<string, SurfaceSlot>()
+  if (badge?.actionRef) buttons.set(badge.actionRef, 'badge')
   const documents = new Map<WorkerSlot, NonNullable<ReturnType<typeof readGenUi>>>()
   for (const slot of workerSlots) {
     const document = snapshot[slot]
@@ -79,6 +78,8 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
         bound.set(ref, { kind: 'page', slot, action })
         bindings.push({ kind: 'page', slot, ref })
       }
+    } else if (slot === 'badge') {
+      throw new Error('A badge can only open a page')
     } else if (action.kind === 'host') {
       if (action.request.sourceId !== declaration.versionControl?.diff?.id) throw new Error('Unknown diff source')
       if (action.request.type === 'openCommitDialog' && slot !== 'summary') throw new Error('Expected summary')

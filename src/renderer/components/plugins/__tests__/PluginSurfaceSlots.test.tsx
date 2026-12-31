@@ -338,6 +338,50 @@ it('renders plugin-composed header and summary actions from the same reading, in
   host.releaseInstallations()
 })
 
+it('opens the badge page in its own session and ignores a late selection after leaving the row', async () => {
+  const host = new UiPluginRegistry()
+  const user = userEvent.setup()
+  const pending = Promise.withResolvers<string>()
+  const label = '#42 · 2 checks failed'
+  on.mockReturnValue(() => {})
+  request.mockImplementation(async (name) => {
+    if (name === 'plugin.ui_manifest') return publication
+    if (name === 'plugin.surface.read')
+      return {
+        revision: 7,
+        badge: { label, tone: 'error', actionRef: 'review' },
+        bindings: [{ kind: 'page', slot: 'badge', ref: 'review' }]
+      }
+    if (name === 'plugin.surface.invoke') return { kind: 'page', token: await pending.promise }
+    return undefined
+  })
+  await host.sync(active, false, loadSurfaces)
+  const Badge = host.getExtensions(agentSessionSidebarBadgeSlot)[0].contribution.component
+  const panel = host.getExtensions(agentRightPanelSlot)[0].contribution
+  const openRightPanel = vi.fn()
+  const sidebar = (sessionId: string) => (
+    <AgentSessionPluginProvider scope={{ ...scope, sessionId }} actions={{ openRightPanel }}>
+      <Badge scope={scope} />
+    </AgentSessionPluginProvider>
+  )
+  const view = render(sidebar(scope.sessionId))
+  const button = await view.findByRole('button', { name: label })
+  expect(button).toHaveAttribute('title', label)
+  await user.click(button)
+  expect(request).toHaveBeenCalledWith(
+    'plugin.surface.invoke',
+    expect.objectContaining({ slot: 'badge', revision: 7, ref: 'review' })
+  )
+  view.rerender(sidebar('other'))
+  await act(async () => pending.resolve('token'))
+  expect(openRightPanel).not.toHaveBeenCalled()
+  view.rerender(sidebar(scope.sessionId))
+  button.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(openRightPanel).toHaveBeenCalledExactlyOnceWith(panel.id))
+  host.releaseInstallations()
+})
+
 it('uses one worktree reading and cannot open the next session from the previous summary', async () => {
   const { host, selected, view, overview, openRightPanel } = await mountOverview()
   const reads = request.mock.calls.filter(([name]) => name === 'plugin.surface.read')

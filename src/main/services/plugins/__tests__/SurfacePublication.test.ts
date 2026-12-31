@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
-import type { SurfaceDeclaration, SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
-import { surfaceDeclaration, surfaceReading } from '@shared/utils/pluginSurfaces'
+import type { SurfaceDeclaration, SurfaceProvider, SurfaceSlot, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
+import { surfaceDeclaration, surfaceInvocation, surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
 
@@ -16,7 +16,7 @@ async function select(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: 'summary' | 'header' = 'summary'
+  slot: SurfaceSlot = 'summary'
 ) {
   const result = await publication.invoke(owner, { revision, ref, slot }, signal)
   if (result.kind !== 'page') throw new Error('Not a selection')
@@ -29,7 +29,7 @@ async function open(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: 'summary' | 'header' = 'summary'
+  slot: SurfaceSlot = 'summary'
 ) {
   const token = await select(publication, owner, revision, ref, signal, slot)
   return (await publication.openPage(owner.windowId, { kind: 'selection', token, scope }, signal)).request
@@ -501,6 +501,30 @@ it('publishes standalone contributions without HTML and refuses navigation outsi
   expect(summary.declaration.panel).toBeUndefined()
   expect(summary.declaration.launchpad).toEqual([])
   await expect(summary.read(windowA, scope, signal)).rejects.toThrow(/action/i)
+})
+
+it('allows a badge to select only its own page without mounting the summary', async () => {
+  const { publication, read } = fixture()
+  const badge = { label: '#42', tone: 'success', actionRef: 'pr-42' } as const
+  read.mockResolvedValueOnce({ ...snapshot(13), badge, actions: snapshot(13, 42).actions })
+  const reading = surfaceReading.parse(await publication.read(windowA, scope, signal, ['badge']))
+  expect(read.mock.calls[0][2]?.supportsBadgeAction).toBe(true)
+  expect(reading.summary).toBeUndefined()
+  expect(reading.bindings).toEqual([{ kind: 'page', slot: 'badge', ref: 'pr-42' }])
+  const gesture = surfaceInvocation.parse({ revision: reading.revision, slot: 'badge', ref: 'pr-42' })
+  await expect(publication.invoke(windowA, { ...gesture, ref: 'pr-13' }, signal)).rejects.toThrow()
+  await expect(open(publication, windowA, reading.revision, gesture.ref, signal, gesture.slot)).resolves.toMatchObject({
+    route: 'detail',
+    target: { number: 42 }
+  })
+  await publication.read(windowA, scope, signal, ['summary'])
+  expect(read.mock.calls[1][2]?.supportsBadgeAction).toBe(false)
+  await expect(publication.invoke(windowA, gesture, signal)).rejects.toThrow()
+  read.mockResolvedValueOnce({
+    badge,
+    actions: [{ kind: 'command', ref: 'pr-42', form: 'save', fields: [], prepare: vi.fn() }]
+  })
+  await expect(publication.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/page/i)
 })
 
 it('keeps read-only slot text and drops unsupported controls without issuing action references', async () => {

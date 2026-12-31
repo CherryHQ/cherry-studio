@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { Puzzle } from 'lucide-react'
-import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncExternalStore } from 'react'
+import { type PropsWithChildren, type ReactNode, StrictMode, use, useEffect, useSyncExternalStore } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,6 +19,7 @@ import type { RightPaneSizingPolicy } from '@renderer/components/chat/shell/Righ
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
 import { useCommandContextKey } from '@renderer/hooks/command'
+import { PluginPanelTabContext } from '@renderer/hooks/plugins/agentScope'
 import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import { TabIdContext, TabRouteActiveContext, TabsContext, type TabsContextValue } from '@renderer/hooks/tab'
 import enUs from '@renderer/i18n/locales/en-us.json'
@@ -1281,6 +1282,48 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     await user.click(toggle())
     act(() => uiPluginRegistry.disablePlugin('plugin.draft'))
     expect(draft).not.toBeInTheDocument()
+  })
+
+  it('retains a page label on an inactive tab without leaking it into another panel or a reopened tab', async () => {
+    const user = userEvent.setup()
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.review',
+        setup(ctx) {
+          for (const id of ['review', 'activity']) {
+            ctx.slots.register(agentRightPanelSlot, {
+              id,
+              icon: Puzzle,
+              whenHidden: 'close',
+              resolve: (scope) => ({ instanceKey: scope.sessionId, title: id, readiness: 'ready' }),
+              component: function Panel() {
+                const setTab = use(PluginPanelTabContext)
+                return (
+                  <button type="button" onClick={() => setTab?.({ label: '#42 · Queued' })}>
+                    Select {id}
+                  </button>
+                )
+              }
+            })
+          }
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    const openReview = () => user.click(screen.getByTestId('workbench-tool-tile-review'))
+    await openReview()
+    await user.click(screen.getByRole('button', { name: 'Select review' }))
+    expect(screen.getByRole('tab', { name: '#42 · Queued' })).toHaveAttribute('aria-selected', 'true')
+    await openLauncherViaPlus(user)
+    await user.click(screen.getByTestId('workbench-tool-tile-activity'))
+    expect(screen.getByRole('tab', { name: 'activity' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '#42 · Queued' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.queryByRole('button', { name: 'Select review' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Close #42 · Queued' }))
+    await openLauncherViaPlus(user)
+    await openReview()
+    expect(screen.getByRole('tab', { name: 'review' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it.each(['keep', 'close'] as const)(

@@ -1,12 +1,12 @@
 import { Puzzle } from 'lucide-react'
-import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { use, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { assertValidPluginId, type VcsCommitReview } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
-import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import { PluginPanelTabContext, useAgentSessionActions, useAgentSessionScope } from '@renderer/hooks/plugins/agentScope'
 import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
 import type { ExtensionPoint, PluginExtension } from '@renderer/types/plugin'
 import {
@@ -41,14 +41,21 @@ function useSurfaceAction(
   openCommit?: (review: VcsCommitReview) => void
 ) {
   const { openRightPanel, openDiffReview } = useAgentSessionActions()
+  const session = useAgentSessionScope()
   const source = useSurfaceScope(scope, views.pluginId)
+  const selected =
+    session?.sessionId === scope.sessionId &&
+    session.workspaceId === scope.workspaceId &&
+    session.workspacePath === scope.workspacePath &&
+    session.environment?.id === scope.environment?.id
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
+    if (!selected) return
     active.current = source
     return () => {
       active.current = undefined
     }
-  }, [source])
+  }, [source, selected])
   return async (gesture?: SurfaceGesture) => {
     if (
       gesture &&
@@ -177,7 +184,12 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       order: badge.order,
       defaultVisible: badge.defaultVisible,
       ...artwork(badge),
-      component: ({ scope }) => <SurfaceBadge scope={scope} views={views} />
+      component: panelId
+        ? function PanelBadge({ scope }) {
+            const open = useSurfaceAction(views, scope, panelId)
+            return <SurfaceBadge scope={scope} views={views} open={open} />
+          }
+        : ({ scope }) => <SurfaceBadge scope={scope} views={views} />
     })
   if (summary)
     add(agentSessionDetailsSlot, {
@@ -250,6 +262,10 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       component: function Panel({ scope, active }) {
         const source = useSurfaceScope(scope, views.pluginId)
         const token = useSyncExternalStore(views.onNavigation, () => views.target(source))
+        const setTab = use(PluginPanelTabContext)
+        useLayoutEffect(() => {
+          if (token === undefined) setTab?.(null)
+        }, [setTab, token])
         const { t } = useTranslation()
         if (!active) return null
         if (token === undefined && summary)

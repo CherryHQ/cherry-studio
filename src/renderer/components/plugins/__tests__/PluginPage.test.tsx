@@ -6,6 +6,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 
 import { useComposerQuoteInsertion } from '@renderer/components/composer/variants/shared/composerQuote'
 import { KeepAliveActivity } from '@renderer/components/layout/KeepAliveActivity'
+import * as agentScope from '@renderer/hooks/plugins/agentScope'
 import i18n from '@renderer/i18n/resolver'
 import type * as ipc from '@renderer/ipc'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -18,7 +19,8 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
   ipcApi: { request, on }
 }))
 
-vi.mock('@renderer/hooks/plugins/agentScope', () => ({
+vi.mock('@renderer/hooks/plugins/agentScope', async (importOriginal) => ({
+  ...(await importOriginal<typeof agentScope>()),
   AgentConversation: ({ toolbar, getContext }: { toolbar: React.ReactNode; getContext?: () => unknown[] }) => (
     <>
       {toolbar}
@@ -67,18 +69,27 @@ async function openPage() {
   })
   const save = vi.fn(() => true)
   const connected = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
+  const setTab = vi.fn()
   const page = (session = 's', editor = true, hidden = false) => (
     <KeepAliveActivity mode={hidden ? 'hidden' : 'visible'}>
-      <PluginPage
-        pluginId="cherry.sample"
-        generation={4}
-        label="Review"
-        route={{
-          kind: 'selection',
-          token: 'selection',
-          scope: { sessionId: session, workspaceId: 'w', workspacePath: '/repo', environmentId: null, locale: 'en-us' }
-        }}
-      />
+      <agentScope.PluginPanelTabContext value={setTab}>
+        <PluginPage
+          pluginId="cherry.sample"
+          generation={4}
+          label="Review"
+          route={{
+            kind: 'selection',
+            token: 'selection',
+            scope: {
+              sessionId: session,
+              workspaceId: 'w',
+              workspacePath: '/repo',
+              environmentId: null,
+              locale: 'en-us'
+            }
+          }}
+        />
+      </agentScope.PluginPanelTabContext>
       {editor && <Composer session={session} save={save} />}
     </KeepAliveActivity>
   )
@@ -87,8 +98,27 @@ async function openPage() {
   const propose = (kind: 'quote' | 'command', token = 'first', owner = String(id)) =>
     act(() => events.get('plugin.page.pending')!({ id: owner, action: { token, kind, preview: 'Excerpt ' + token } }))
   const click = (name: string) => user.click(view.getByRole('button', { name }))
-  return { view, page, save, first, second, propose, click, connected, events }
+  return { view, page, save, first, second, propose, click, connected, events, setTab }
 }
+
+it('clears the tab when switching sessions and ignores events from the previous guest', async () => {
+  const { view, page, events, setTab } = await openPage()
+  const update = (id: string, label: string) => act(() => events.get('plugin.page.tab')!({ id, tab: { label } }))
+  update('1', '#42 · Open')
+  expect(setTab).toHaveBeenLastCalledWith({ label: '#42 · Open' })
+  view.rerender(page('s', true, true))
+  update('1', '#42 · Queued')
+  view.rerender(page())
+  expect(setTab).toHaveBeenLastCalledWith({ label: '#42 · Queued' })
+  view.rerender(page('other'))
+  await view.findByLabelText('Review')
+  update('1', '#42 · Closed')
+  expect(setTab).toHaveBeenLastCalledWith(null)
+  update('2', '#43 · Draft')
+  expect(setTab).toHaveBeenLastCalledWith({ label: '#43 · Draft' })
+  act(() => events.get('plugin.page.closed')!({ id: '2' }))
+  expect(setTab).toHaveBeenLastCalledWith(null)
+})
 
 it('retires the failed guest and its pending approval before reopening on explicit retry', async () => {
   const { view, propose, events, click } = await openPage()

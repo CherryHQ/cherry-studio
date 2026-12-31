@@ -24,6 +24,7 @@ import {
   matchesWorkerSlots,
   surfaceStatus,
   surfaceDeclaration,
+  surfacePageTab,
   surfaceSelectionKey
 } from '@shared/utils/pluginSurfaces'
 import { validateSubmission } from '@shared/utils/surfaceForm'
@@ -168,6 +169,10 @@ export class SurfacePublication {
       const result = await this.provider.read(view.scope, signal, {
         signal: visible,
         demand: Object.freeze([...demand]),
+        supportsBadgeAction:
+          demand.includes('badge') &&
+          !!this.declaration.panel &&
+          (!this.declaration.panel.requiresWorkspace || !!scope.workspacePath),
         changed: () => {
           if (visible.aborted || queued) return
           queued = true
@@ -383,7 +388,15 @@ export class SurfacePublication {
       return action
     }
     const refresh = (model: unknown, focus?: string) => this.provider.refreshPage?.(request, model, focus)
-    return { request, lifetime, html: this.pageHtml!, read, query, prepare, revalidate, refresh }
+    const tab = (model: unknown) => {
+      if (source.kind === 'launchpad' || !this.provider.pageTab) return null
+      try {
+        return surfacePageTab.safeParse(this.provider.pageTab(model)).data ?? null
+      } catch {
+        return null
+      }
+    }
+    return { request, lifetime, html: this.pageHtml!, read, query, prepare, revalidate, refresh, tab }
   }
 
   release(owner: Owner) {

@@ -171,6 +171,14 @@ Use literal labels when you omit `i18n`. Keep the ID stable across releases.
 The host reads saved visibility before applying `defaultVisible`. Optional `badge.content`
 can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the visible label.
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
+
+When `reader?.supportsBadgeAction` is true, set `badge.actionRef` to a unique page action
+in the snapshot's `actions` to open your panel from the entire badge. Give the badge its own
+reference even when a summary button opens the same page. The content stays read-only.
+The optional leading `badge.icon` takes a semantic symbol and tone. Omit both new fields and
+their action on older hosts, which reject unknown badge fields. Keep any fallback icon in
+`badge.content` on those hosts.
+
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
 workspace source by itself. Set `labelKey` to a translation key or a literal if there is no language bundle.
 
@@ -180,6 +188,11 @@ entry separately. The entry's `id` identifies the shortcut. Its `route` tells th
 view to show in the same document. For example, [GitHub](../../plugins/github/src/server/surfaces.tsx)
 opens `inbox` and `issues` from two shortcuts and `detail` from a selected review.
 The host supplies the destination in `readPage` and the guest's `/model` response.
+
+To identify a selected item in the panel tab, return a localized plain-text `label` (1–128
+characters) and an optional `icon` from `pageTab(model)`. Derive them from the same model
+that the page displays. The host updates the tab on each successful read and uses the panel
+title when the result is absent or invalid. Launchpad entries keep their declared titles.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory

@@ -16,6 +16,15 @@ const field = pluginSettings.shape.schema.element.extend({
 })
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
+const surfaceIcon = z.strictObject({
+  symbol: genUiIconSymbol,
+  tone: z.enum(['muted', 'success', 'warning', 'error', 'done'])
+})
+export const surfacePageTab = z.strictObject({
+  label: z.string().trim().min(1).max(128),
+  icon: surfaceIcon.optional()
+})
+export type SurfacePageTab = z.infer<typeof surfacePageTab>
 const actionRef = z.string().min(1).max(256)
 const order = z.int().optional()
 const assetName = z
@@ -183,9 +192,10 @@ export const surfaceStatus = z.strictObject({
   content: statusContent(false).optional().catch(undefined)
 })
 
-const slot = z.enum(workerSlots)
+const workerSlot = z.enum(workerSlots)
+const surfaceSlot = z.enum(['badge', ...workerSlots])
 export const surfaceDemand = z
-  .array(z.enum(['badge', ...workerSlots]))
+  .array(surfaceSlot)
   .min(1)
   .max(3)
   .refine((items) => new Set(items).size === items.length)
@@ -234,13 +244,13 @@ const hostRequest = z.discriminatedUnion('type', [
   })
 ])
 const binding = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
-  host.extend({ slot }),
-  command.extend({ slot })
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceSlot }),
+  host.extend({ slot: workerSlot }),
+  command.extend({ slot: workerSlot })
 ])
 export type SurfaceBindingInfo = z.infer<typeof binding>
 export const surfaceInvocation = z.strictObject({
-  slot,
+  slot: surfaceSlot,
   revision: z.int().positive(),
   ref: actionRef,
   form: z.strictObject({ id: formId, values: surfaceValues }).optional()
@@ -265,7 +275,9 @@ export const surfaceReading = z.strictObject({
   badge: z
     .strictObject({
       label,
+      icon: surfaceIcon.optional(),
       content: statusContent(true).optional().catch(undefined),
+      actionRef: actionRef.optional(),
       tone: z.enum(['success', 'warning', 'error', 'neutral'])
     })
     .optional(),

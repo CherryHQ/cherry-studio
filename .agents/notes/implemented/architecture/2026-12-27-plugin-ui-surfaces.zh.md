@@ -104,8 +104,11 @@ flowchart TD
   Snapshot --> Header[GenUI header]
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
+  Badge -->|page only| Gate
   Summary --> Gate
-  Gate -->|page| Page[WebView detail]
+  Gate -->|page| Model[Validated page model]
+  Model --> Page[WebView detail]
+  Model -->|optional label and icon| Tab[Host panel tab]
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
@@ -122,6 +125,10 @@ flowchart TD
 **评审与确认。** [PageActions](../../../../src/main/services/plugins/PageActions.ts) 将操作请求绑定到当前显示的页面模型。页面按宿主提供的预览上限计算长度，计入来源信息。宿主校验完整预览。一次确认只授权创建一次 PR 或插入一段带版本的引用。创建时，本地分支必须与已确认仓库的同名上游分支同步。命令原样使用已确认的目标分支名，发现已有匹配的 PR 时拒绝创建。引用仅包含完整源码行，并保留所选差异侧的原始路径。只有仍在线且原输入框仍在时，宿主才会向该输入框追加引用。页面挂起时清除待确认的预览。只有最新一次决定能更新显示结果。发送草稿需要另行操作。
 
 **工作区。** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) 在同一窗口、同一次登录期间为每个仓库选项保留一个不透明令牌。编辑失败任务时，加载到后续页就能恢复原选择。更换主机或登录身份会让旧令牌失效，即使仓库名称相同也需要重新选择。提供方在预检和克隆时都使用已核实的主机。宿主按窗口和操作 ID 分发进度和取消请求。页面关闭后，已接收的任务仍由原所有者管理。
+
+**面板标签。** 插件可以从同一个页面模型生成标签文字和图标。宿主验证结果后，只更新所属窗口中的对应面板。GitHub 在标签中显示 PR 编号和状态，检查结果独立展示。切到其他标签时保留最近一次的状态，关闭标签或切换会话后清除。
+
+**徽标导航。** [徽标契约](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge)允许插件为会话徽标绑定一个页面。即使有多条评审，GitHub 也会打开徽标上所示编号的 PR。激活徽标会选中它所属的会话。如果用户随后切换会话，迟到的响应不能在新会话中打开面板。
 
 **作者入口。** 徽标和固定入口使用声明的属性。插件用 [GenUI TSX](2026-12-27-gen-ui-composition.md) 编排动态顶部操作和摘要，宿主将可序列化节点映射到当前主题的 Cherry 组件。GitHub 插件根据当前分支选择查看或创建入口，独立列出会话关联的 PR。页面单独打包自己的脚本和 CSS。页面脚本不能成为插槽回调。
 

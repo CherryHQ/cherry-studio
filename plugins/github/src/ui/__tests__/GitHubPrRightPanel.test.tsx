@@ -178,6 +178,17 @@ describe('GitHubPrRightPanel', () => {
     vi.clearAllMocks()
   })
 
+  it('updates the visible review state when the same pull request enters and leaves the merge queue', () => {
+    const view = render(panel({ mergeStateStatus: 'BLOCKED' }))
+    expect(screen.getByText('inbox.state_filter.OPEN')).not.toBeNull()
+    view.rerender(panel({ isInMergeQueue: true }))
+    expect(screen.getByText('pr.state.queued')).not.toBeNull()
+    view.rerender(panel({ mergeable: 'CONFLICTING' }))
+    expect(screen.getByText('pr.primary.conflicts')).not.toBeNull()
+    view.rerender(panel({ isDraft: true, state: 'CLOSED' }))
+    expect(screen.getByText('pr.state.closed')).not.toBeNull()
+  })
+
   describe('PR artifacts', () => {
     const target = {
       host: 'github.com',

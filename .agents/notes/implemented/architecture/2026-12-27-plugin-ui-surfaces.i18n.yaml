@@ -1,5 +1,10 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-27-plugin-ui-surfaces.md
+<<<<<<< HEAD
 2026-12-27-plugin-ui-surfaces.md: 6815b4b0bd604797aa1deb6aab5d357a3ec9e6b0
 2026-12-27-plugin-ui-surfaces.zh.md: 9bca1f850ec96319ec758ceaa11acb15de6fe0ec
+=======
+2026-12-27-plugin-ui-surfaces.md: 97218b63b80a564403fb9adc0dc545b40b88492f
+2026-12-27-plugin-ui-surfaces.zh.md: dd07e0925968520200fd5d8de1c422c8e78d1189
+>>>>>>> 571c95235d59 (feat(github): open pull requests from badges and show status in panel tabs)

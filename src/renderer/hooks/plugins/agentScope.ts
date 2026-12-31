@@ -3,6 +3,9 @@ import { type ComponentType, createContext, createElement, type ReactNode, Suspe
 import type { AgentPageContext, AgentSessionSummary } from '@cherrystudio/plugin-sdk/api'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
+import type { SurfacePageTab } from '@shared/utils/pluginSurfaces'
+
+export const PluginPanelTabContext = createContext<((tab: SurfacePageTab | null) => void) | null>(null)
 
 export interface AgentSessionActions {
   openRightPanel(panelId: string): void
