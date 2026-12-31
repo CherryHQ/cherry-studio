@@ -154,11 +154,15 @@ export function UserProfileEditor() {
                 align="center"
                 sideOffset={6}
                 className="w-40"
+                onEscapeKeyDown={() => {
+                  emojiPickerOpenRequested.current = false
+                }}
                 onCloseAutoFocus={(event) => {
-                  // Focus belongs to the emoji picker when that item opened it.
+                  // A cached picker can focus its search field before the closing menu releases focus.
                   if (emojiPickerOpenRequested.current) {
                     emojiPickerOpenRequested.current = false
                     event.preventDefault()
+                    setEmojiPickerOpen(true)
                   }
                 }}>
                 <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
@@ -168,7 +172,6 @@ export function UserProfileEditor() {
                 <DropdownMenuItem
                   onSelect={() => {
                     emojiPickerOpenRequested.current = true
-                    setEmojiPickerOpen(true)
                   }}>
                   <Smile aria-hidden />
                   {t('settings.general.emoji_picker')}

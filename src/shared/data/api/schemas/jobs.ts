@@ -70,7 +70,26 @@ export const OnceTriggerSchema = z.strictObject({
   at: z.number().int().min(0)
 })
 
-export const TriggerSchema = z.discriminatedUnion('kind', [CronTriggerSchema, IntervalTriggerSchema, OnceTriggerSchema])
+export const TimeTriggerSchema = z.discriminatedUnion('kind', [
+  CronTriggerSchema,
+  IntervalTriggerSchema,
+  OnceTriggerSchema
+])
+export type TimeTrigger = z.infer<typeof TimeTriggerSchema>
+
+export const ExternalTriggerSchema = z.strictObject({
+  kind: z.literal('external'),
+  driver: z.string().min(1),
+  config: z.record(z.string(), z.unknown()).default({})
+})
+export type ExternalTrigger = z.infer<typeof ExternalTriggerSchema>
+
+export const TriggerSchema = z.discriminatedUnion('kind', [
+  CronTriggerSchema,
+  IntervalTriggerSchema,
+  OnceTriggerSchema,
+  ExternalTriggerSchema
+])
 export type Trigger = z.infer<typeof TriggerSchema>
 
 /**
@@ -89,6 +108,9 @@ export const triggersEqual = (a: Trigger, b: Trigger): boolean => {
   }
   if (a.kind === 'once' && b.kind === 'once') {
     return a.at === b.at
+  }
+  if (a.kind === 'external' && b.kind === 'external') {
+    return a.driver === b.driver && JSON.stringify(a.config) === JSON.stringify(b.config)
   }
   return false
 }

@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmojiIcon } from '@cherrystudio/ui'
@@ -9,7 +10,7 @@ import type { AgentConfiguration, AgentEntity } from '@shared/data/api/schemas/a
 
 export type AgentLabelProps = {
   agent:
-    | (Partial<Pick<AgentEntity, 'avatarSrc' | 'name' | 'localRuntime'>> & {
+    | (Partial<Pick<AgentEntity, 'id' | 'avatarSrc' | 'name' | 'localRuntime'>> & {
         configuration?: AgentConfiguration | null
       })
     | undefined
@@ -20,31 +21,33 @@ export type AgentLabelProps = {
     avatar?: string
     name?: string
   }
-  hideIcon?: boolean
+  iconOnly?: boolean
+  nameRef?: Ref<HTMLSpanElement>
 }
 
-export const AgentLabel = ({ agent, avatarSize = 24, classNames, hideIcon }: AgentLabelProps) => {
+export const AgentLabel = ({ agent, avatarSize = 24, classNames, iconOnly, nameRef }: AgentLabelProps) => {
   const { t } = useTranslation()
-  const emoji = getAgentAvatarFromConfiguration(agent?.configuration)
+  const emoji = getAgentAvatarFromConfiguration(agent?.configuration, undefined, agent?.id)
 
   return (
     <div
       data-ui="agent.composer.label"
-      className={cn('flex w-full items-center gap-2 truncate', classNames?.container)}>
-      {!hideIcon &&
-        (agent?.localRuntime ? (
-          <LocalAgentIcon presetId={agent.localRuntime.presetId} size={avatarSize} className={classNames?.avatar} />
-        ) : (
-          <AssistantAvatarImage
-            src={agent?.avatarSrc}
-            alt=""
-            size={avatarSize}
-            className={cn('rounded-full object-cover', classNames?.avatar)}
-            fallback={<EmojiIcon emoji={emoji} className={classNames?.avatar} size={avatarSize} />}
-          />
-        ))}
-      <span className={cn('truncate', 'text-foreground', classNames?.name)}>{agent?.name ?? ''}</span>
-      {agent?.localRuntime && (
+      className={cn('flex items-center gap-2 truncate', iconOnly ? 'w-max shrink-0' : 'w-full', classNames?.container)}>
+      {agent?.localRuntime ? (
+        <LocalAgentIcon presetId={agent.localRuntime.presetId} size={avatarSize} className={classNames?.avatar} />
+      ) : (
+        <AssistantAvatarImage
+          src={agent?.avatarSrc}
+          alt=""
+          size={avatarSize}
+          className={cn('shrink-0 rounded-full object-cover', classNames?.avatar)}
+          fallback={<EmojiIcon emoji={emoji} className={classNames?.avatar} size={avatarSize} />}
+        />
+      )}
+      <span ref={nameRef} className={cn('truncate text-foreground', iconOnly && 'sr-only', classNames?.name)}>
+        {agent?.name ?? ''}
+      </span>
+      {agent?.localRuntime && !iconOnly && (
         <span className="rounded bg-muted px-1 text-xs text-muted-foreground">{t('local_agents.badge')}</span>
       )}
     </div>

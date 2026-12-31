@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { decryptStringMock, existsSyncMock, netFetchMock, readFileMock } = vi.hoisted(() => ({
+const { decryptStringMock, existsSyncMock, netFetchMock, readFileMock, unlinkMock } = vi.hoisted(() => ({
   decryptStringMock: vi.fn(),
   existsSyncMock: vi.fn(),
   netFetchMock: vi.fn(),
-  readFileMock: vi.fn()
+  readFileMock: vi.fn(),
+  unlinkMock: vi.fn()
 }))
+
+const writeMock = vi.hoisted(() => vi.fn())
+vi.mock('@main/utils/file', () => ({ atomicWriteFile: writeMock }))
 
 vi.mock('electron', () => ({
   net: { fetch: netFetchMock },
   safeStorage: {
     decryptString: decryptStringMock,
-    encryptString: vi.fn()
+    encryptString: (value: string) => Buffer.from(value)
   }
 }))
 
@@ -19,10 +23,14 @@ vi.mock('fs', () => ({
   default: {
     existsSync: existsSyncMock,
     promises: {
-      readFile: readFileMock
+      readFile: readFileMock,
+      unlink: unlinkMock
     }
   }
 }))
+
+import { application } from '@application'
+import { copilotHandlers } from '@main/ipc/handlers/copilot'
 
 import { copilotService } from '../CopilotService'
 
@@ -54,6 +62,7 @@ describe('CopilotService headers', () => {
     decryptStringMock.mockReset().mockReturnValue('github-access-token')
     existsSyncMock.mockReset().mockReturnValue(false)
     readFileMock.mockReset().mockResolvedValue(Buffer.from('encrypted-token'))
+    unlinkMock.mockReset().mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -158,5 +167,158 @@ describe('CopilotService headers', () => {
 
     expect(new Headers(getRequestHeaders(COPILOT_TOKEN_URL)).get('x-request')).toBe('copilot-token')
     expect(new Headers(getRequestHeaders(GITHUB_ACCESS_TOKEN_URL)).get('x-request')).toBe('polling')
+  })
+
+  it('backs off polling interval on slow_down responses with or without an explicit interval', async () => {
+    vi.useFakeTimers()
+    netFetchMock
+      .mockResolvedValueOnce(fetchResponse({ error: 'slow_down', interval: 10 }))
+      .mockResolvedValueOnce(fetchResponse({ error: 'slow_down' }))
+      .mockResolvedValueOnce(fetchResponse({ access_token: 'gho_after_slowdown' }))
+
+    const tokenPromise = copilotService.getCopilotToken('device-code')
+    const settled = tokenPromise.catch((err) => err)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(netFetchMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(netFetchMock).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(14999)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(netFetchMock).toHaveBeenCalledTimes(3)
+
+    await expect(settled).resolves.toEqual({ access_token: 'gho_after_slowdown' })
+  })
+
+  it('preserves a long slow_down interval after a transient HTTP failure', async () => {
+    vi.useFakeTimers()
+    netFetchMock
+      .mockResolvedValueOnce(fetchResponse({ error: 'slow_down', interval: 20 }))
+      .mockResolvedValueOnce({ ok: false, status: 503, statusText: 'Service Unavailable' })
+      .mockResolvedValueOnce(fetchResponse({ access_token: 'synthetic-token' }))
+
+    const result = copilotService.getCopilotToken('device-code')
+    await vi.advanceTimersByTimeAsync(21000)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(19999)
+    expect(netFetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(result).resolves.toEqual({ access_token: 'synthetic-token' })
+  })
+
+  it('aborts polling immediately on terminal GitHub OAuth device-flow errors', async () => {
+    vi.useFakeTimers()
+    netFetchMock.mockResolvedValueOnce(
+      fetchResponse({
+        error: 'access_denied',
+        error_description: 'The user has denied your application access.'
+      })
+    )
+
+    const deniedPromise = copilotService.getCopilotToken('device-code')
+    const deniedExpectation = expect(deniedPromise).rejects.toThrow(/denied|access_denied/i)
+    await vi.advanceTimersByTimeAsync(1000)
+    await deniedExpectation
+    expect(netFetchMock).toHaveBeenCalledTimes(1)
+
+    netFetchMock.mockReset()
+    netFetchMock.mockResolvedValueOnce(fetchResponse({ error: 'expired_token' }))
+
+    const expiredPromise = copilotService.getCopilotToken('device-code')
+    const expiredExpectation = expect(expiredPromise).rejects.toThrow(/expired_token/i)
+    await vi.advanceTimersByTimeAsync(1000)
+    await expiredExpectation
+    expect(netFetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects non-ENOENT errors during logout while ignoring ENOENT', async () => {
+    const eacces = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    unlinkMock.mockRejectedValueOnce(eacces)
+
+    await expect(copilotService.logout()).rejects.toThrow()
+
+    const enoent = Object.assign(new Error('no such file'), { code: 'ENOENT' })
+    unlinkMock.mockResolvedValueOnce(undefined)
+    unlinkMock.mockRejectedValueOnce(enoent)
+
+    await expect(copilotService.logout()).resolves.toBeUndefined()
+  })
+
+  it.each(['EPERM', 'EACCES'])('blocks fallback to a different account after %s until recovery', async (code) => {
+    const ctx = { senderId: 'w1' }
+    const refresh = () => copilotHandlers['copilot.get_token']({}, ctx)
+    const logout = () => copilotHandlers['copilot.logout'](undefined, ctx)
+    await logout()
+    const canonicalPath = application.getPath('feature.copilot.token_file')
+    let legacyExists = true
+    let canonical: Buffer = Buffer.from('other-account')
+    existsSyncMock.mockImplementation((file: string) => !file.endsWith('.copilot_token') || legacyExists)
+    readFileMock.mockImplementation(async (file: string) =>
+      file !== canonicalPath ? Buffer.from('active-account') : canonical
+    )
+    decryptStringMock.mockImplementation((value: Buffer) => value.toString())
+    netFetchMock.mockResolvedValue(fetchResponse({ token: 'synthetic-token' }))
+    await refresh()
+    expect(getRequestHeaders(COPILOT_TOKEN_URL).authorization).toBe('token active-account')
+    netFetchMock.mockClear()
+
+    const denied = Object.assign(new Error('permission denied'), { code })
+    unlinkMock.mockImplementation(async (file: string) => {
+      if (file === canonicalPath) throw denied
+      legacyExists = false
+    })
+    await expect(logout()).rejects.toMatchObject({ cause: denied })
+    await expect(refresh()).rejects.toThrow()
+    expect(netFetchMock).not.toHaveBeenCalled()
+
+    if (code === 'EPERM') {
+      unlinkMock.mockResolvedValue(undefined)
+      await logout()
+      readFileMock.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ENOENT' }))
+      await expect(refresh()).rejects.toThrow()
+      expect(readFileMock).toHaveBeenLastCalledWith(canonicalPath)
+    } else {
+      writeMock.mockRejectedValueOnce(denied)
+      await expect(copilotHandlers['copilot.save_copilot_token']({ accessToken: 'failed-save' }, ctx)).rejects.toThrow()
+      await expect(refresh()).rejects.toThrow()
+      expect(netFetchMock).not.toHaveBeenCalled()
+    }
+    writeMock.mockImplementation(async (_file: string, value: Buffer) => {
+      canonical = value
+    })
+    await copilotHandlers['copilot.save_copilot_token']({ accessToken: 'new-account' }, ctx)
+    await refresh()
+    expect(getRequestHeaders(COPILOT_TOKEN_URL).authorization).toBe('token new-account')
+  })
+
+  it('re-resolves tokenFilePath after logout removes a legacy token file', async () => {
+    // First clear any cached path from earlier tests via logout
+    await copilotService.logout()
+
+    // Simulate legacy token file present under app.userdata
+    existsSyncMock.mockReturnValue(true)
+    netFetchMock.mockResolvedValue(fetchResponse({ token: 'copilot-token' }))
+
+    await copilotService.getToken()
+    const legacyPath = readFileMock.mock.calls.at(-1)?.[0] as string
+    expect(legacyPath).toBeTruthy()
+
+    unlinkMock.mockClear()
+    await copilotService.logout()
+    existsSyncMock.mockReturnValue(false)
+
+    await copilotService.getToken()
+    const currentPath = readFileMock.mock.calls.at(-1)?.[0] as string
+    expect(currentPath).toBeTruthy()
+    expect(currentPath).not.toBe(legacyPath)
+    expect(unlinkMock).toHaveBeenCalledWith(legacyPath)
+    expect(unlinkMock).toHaveBeenCalledWith(currentPath)
   })
 })

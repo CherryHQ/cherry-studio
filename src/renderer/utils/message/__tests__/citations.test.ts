@@ -110,7 +110,7 @@ describe('resolveMessageCitations', () => {
     expect(mc.byId.get('kzz-1')).toMatchObject({ number: 3, title: 'One.md', url: '', type: 'knowledge' })
   })
 
-  it.each(['mcp__cherry-tools__kb_search', 'mcp__cherry_tools__kb_search'])(
+  it.each(['mcp__knowledge__kb_search', 'mcp__cherry-tools__kb_search', 'mcp__cherry_tools__kb_search'])(
     'resolves MCP-wrapped citations from %s',
     (toolName) => {
       const mc = resolveMessageCitations([dynamicMcpPart(toolName, kbResults('qqq'))])
@@ -136,9 +136,11 @@ describe('resolveMessageCitations', () => {
     expect(mc.byId.get('t9k-2')).toMatchObject({ number: 2, url: 'https://b.com/y' })
   })
 
-  it('resolves pi tool_call parts by the cherry-tools target in its input', () => {
-    const mc = resolveMessageCitations([piToolCallPart('mcp__cherry-tools__web_search', webResults('bcef647b'))])
-    expect(mc.byId.get('bcef647b-1')).toMatchObject({ number: 1, url: 'https://a.com/x', type: 'websearch' })
+  it('resolves pi tool_call parts by domain and legacy cherry-tools target in its input', () => {
+    for (const toolName of ['mcp__web-search__web_search', 'mcp__cherry-tools__web_search']) {
+      const mc = resolveMessageCitations([piToolCallPart(toolName, webResults('bcef647b'))])
+      expect(mc.byId.get('bcef647b-1')).toMatchObject({ number: 1, url: 'https://a.com/x', type: 'websearch' })
+    }
   })
 
   it('ignores pi tool_call parts targeting a third-party MCP server', () => {
@@ -234,8 +236,10 @@ describe('resolveMessageCitations', () => {
   })
 
   it('resolves an MCP-wrapped kb_read slice from the agent path', () => {
-    const mc = resolveMessageCitations([dynamicMcpPart('mcp__cherry-tools__kb_read', kbReadOutput('rrr-1'))])
-    expect(mc.byId.get('rrr-1')).toMatchObject({ title: 'Two.md', content: 'read slice', type: 'knowledge' })
+    for (const toolName of ['mcp__knowledge__kb_read', 'mcp__cherry-tools__kb_read']) {
+      const mc = resolveMessageCitations([dynamicMcpPart(toolName, kbReadOutput('rrr-1'))])
+      expect(mc.byId.get('rrr-1')).toMatchObject({ title: 'Two.md', content: 'read slice', type: 'knowledge' })
+    }
   })
 
   it('joins grep match snippets into the citation preview', () => {
@@ -435,6 +439,31 @@ describe('withToolCitationTags', () => {
     expect(cited.map((c) => c.title)).toEqual(['S1'])
   })
 
+  it('replaces provider markers that already link to their source with one badge each', () => {
+    const planet = 'https://en.wikipedia.org/wiki/Mercury_(planet)'
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://x.ai/news', '1'), sourceUrlPart(1, planet, '2')])
+    const { content } = withToolCitationTags(
+      `Shipped.[[1]](https://x.ai/news)[[2]](${planet}) Again [1](https://x.ai/news).`,
+      mc
+    )
+    expect(content).toBe(
+      `Shipped.[<sup data-citation='1'>1</sup>](https://x.ai/news)[<sup data-citation='2'>2</sup>](${planet}) ` +
+        "Again [<sup data-citation='1'>1</sup>](https://x.ai/news)."
+    )
+  })
+
+  it('resolves a linked marker by its URL and keeps a link to an unknown source', () => {
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://s.com/1'), sourceUrlPart(1, 'https://s.com/2')])
+    const { content, cited } = withToolCitationTags('A [[1]](https://s.com/2) B [[1]](https://other.com)', mc)
+    expect(cited.map((c) => c.url)).toEqual(['https://s.com/2'])
+    expect(content).toContain('B [[1]](https://other.com)')
+  })
+
+  it('does not rewrite a linked marker whose URL is still streaming', () => {
+    const mc = resolveMessageCitations([sourceUrlPart(0, 'https://s.com/1')])
+    expect(withToolCitationTags('Fact.[[1]](https://s.c', mc).content).toBe('Fact.[[1]](https://s.c')
+  })
+
   it('cleans markdown in tooltip snippets', () => {
     const mc = resolveMessageCitations([webToolPart(webResults('abc'))])
     const { content, cited } = withToolCitationTags('Fact. [cite:abc-1]', mc)
@@ -485,6 +514,13 @@ describe('toExportableCitations', () => {
 
     expect(content).toBe('Later first [1] then [2].')
     expect(cited.map((c) => c.url)).toEqual(['https://b.com/y', 'https://a.com/x'])
+  })
+
+  it('exports a marker that already links to its source as a plain [N]', () => {
+    const { content } = toExportableCitations('Shipped.[[1]](https://x.ai/news)', [
+      sourceUrlPart(0, 'https://x.ai/news')
+    ])
+    expect(content).toBe('Shipped.[1]')
   })
 
   it('drops a marker whose id resolves to nothing', () => {

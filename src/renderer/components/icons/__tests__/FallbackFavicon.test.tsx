@@ -147,4 +147,17 @@ describe('FallbackFavicon', () => {
 
     await waitFor(() => expect(container).toHaveTextContent('I'))
   })
+
+  it('fills the parent tile without dark-mode framing padding when fullBleed is enabled', async () => {
+    const hostname = 'full-bleed.example'
+    const { container } = render(<FallbackFavicon hostname={hostname} alt="" fullBleed />)
+
+    const image = await findFaviconImage(container, hostname)
+    const wrapper = image.parentElement as HTMLElement
+
+    expect(wrapper).toHaveClass('size-full', 'overflow-hidden')
+    expect(wrapper).not.toHaveClass('h-4', 'w-4', 'dark:p-0.5', 'rounded-[4px]')
+    expect(image).toHaveClass('size-full', 'object-contain')
+    expect(image).not.toHaveClass('rounded-[4px]')
+  })
 })

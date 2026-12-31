@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -146,6 +147,13 @@ const workRel = `restore-staging/${RID}/work.sqlite`
 const workPath = () => join(userData, workRel)
 const stagingDir = () => join(userData, 'restore-staging', RID)
 const journalPath = () => join(dataDir(), 'restore-journal.json')
+
+/** The single `restore-staging.corrupt-<epoch>` directory a corrupt journal quarantines to. */
+function quarantinedStagingRoot(): string {
+  const matches = readdirSync(userData).filter((name) => name.startsWith('restore-staging.corrupt-'))
+  if (matches.length !== 1) throw new Error(`expected exactly one quarantined staging root, got ${matches.length}`)
+  return join(userData, matches[0])
+}
 
 /** Create a migrated, sealed (cleanly closed ⇒ no -wal) DB with a marker row. */
 function makeDb(dbPath: string, which: 'old' | 'new'): void {
@@ -297,6 +305,7 @@ describe('runRestorePromotion', () => {
     renameFailure.source = ''
     renameFailure.code = 'EPERM'
     renameFailure.shouldFail = null
+    mockMainLoggerService.error.mockClear()
   })
 
   afterEach(() => {
@@ -793,7 +802,7 @@ describe('runRestorePromotion', () => {
     expect(existsSync(stagingDir())).toBe(false)
   })
 
-  it('quarantines a corrupt journal and clears the staging root', async () => {
+  it('quarantines a corrupt journal and its staging root', async () => {
     makeDb(livePath(), 'old')
     mkdirSync(stagingDir(), { recursive: true })
     writeFileSync(join(stagingDir(), 'leftover.bin'), 'x')
@@ -805,7 +814,75 @@ describe('runRestorePromotion', () => {
     const quarantined = readdirSync(dataDir()).filter((name) => name.startsWith('restore-journal.json.corrupt-'))
     expect(quarantined).toHaveLength(1)
     expect(existsSync(join(userData, 'restore-staging'))).toBe(false)
+    expect(readFileSync(join(quarantinedStagingRoot(), RID, 'leftover.bin'), 'utf8')).toBe('x')
     expect(readMarker(livePath())).toBe('old')
+  })
+
+  // Production parks the undo aside inside the staging tree (restoreDirect), so a
+  // corrupt journal must not take that only copy of the live DB with it.
+  it('keeps the in-staging undo aside recoverable when a corrupt journal meets a missing live DB', async () => {
+    makeDb(livePath(), 'old')
+    makeDb(workPath(), 'new')
+    const asideInStaging = join(stagingDir(), 'aside', 'cherrystudio.sqlite')
+    mkdirSync(dirname(asideInStaging), { recursive: true })
+    renameSync(livePath(), asideInStaging)
+    writeFileSync(journalPath(), '{ definitely not a journal')
+
+    await expect(runRestorePromotion()).resolves.toBeUndefined()
+
+    const quarantinedStaging = quarantinedStagingRoot()
+    expect(readMarker(join(quarantinedStaging, RID, 'aside', 'cherrystudio.sqlite'))).toBe('old')
+    expect(readMarker(join(quarantinedStaging, RID, 'work.sqlite'))).toBe('new')
+    expect(existsSync(livePath())).toBe(false)
+    expect(existsSync(join(userData, 'restore-staging'))).toBe(false)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Restore staging root quarantined',
+      expect.objectContaining({ stagingQuarantine: quarantinedStaging })
+    )
+
+    // A later boot's gate pass must not mistake the quarantine for live staging.
+    await runRestorePromotion()
+    cleanupTerminalRestoreArtifacts()
+
+    expect(readMarker(join(quarantinedStaging, RID, 'aside', 'cherrystudio.sqlite'))).toBe('old')
+  })
+
+  it('keeps the staging root and its aside in place when the quarantine rename fails', async () => {
+    makeDb(livePath(), 'old')
+    makeDb(workPath(), 'new')
+    const asideInStaging = join(stagingDir(), 'aside', 'cherrystudio.sqlite')
+    mkdirSync(dirname(asideInStaging), { recursive: true })
+    renameSync(livePath(), asideInStaging)
+    writeFileSync(journalPath(), '{ definitely not a journal')
+    renameFailure.source = join(userData, 'restore-staging')
+
+    // POSIX renames do not retry, so the injected EPERM fails at once instead of waiting
+    // out the Windows lock delays.
+    await withPlatform('linux', () => expect(runRestorePromotion()).resolves.toBeUndefined())
+
+    expect(readdirSync(userData).filter((name) => name.startsWith('restore-staging.corrupt-'))).toEqual([])
+    expect(readMarker(asideInStaging)).toBe('old')
+    expect(readMarker(workPath())).toBe('new')
+    expect(existsSync(journalPath())).toBe(false)
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Failed to quarantine restore staging root — leaving it in place',
+      expect.objectContaining({ code: 'EPERM' })
+    )
+  })
+
+  it('tolerates a corrupt journal with no staging root to quarantine', async () => {
+    makeDb(livePath(), 'old')
+    writeFileSync(journalPath(), '{ definitely not a journal')
+
+    await expect(runRestorePromotion()).resolves.toBeUndefined()
+
+    expect(readdirSync(userData).filter((name) => name.startsWith('restore-staging.corrupt-'))).toEqual([])
+    expect(existsSync(journalPath())).toBe(false)
+    expect(readMarker(livePath())).toBe('old')
+    expect(mockMainLoggerService.error).toHaveBeenCalledWith(
+      'Corrupt restore journal — quarantining journal',
+      expect.objectContaining({ journalQuarantine: expect.stringContaining(`${journalPath()}.corrupt-`) })
+    )
   })
 
   it('expires when work.sqlite is missing (nothing to promote)', async () => {

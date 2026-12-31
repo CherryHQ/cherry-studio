@@ -1,7 +1,7 @@
-import type { BundledLanguage, CodeHighlighterPlugin, ThemeInput } from 'streamdown'
 import { describe, expect, it } from 'vitest'
 
 import { createCodeHighlightPlugin } from '../../plugins'
+import type { BundledLanguage, CodeHighlighterPlugin, ThemeInput } from '../../types'
 
 type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>
 
@@ -20,7 +20,7 @@ function highlight(
 const source = (result: HighlightResult) =>
   result.tokens.map((line) => line.map((token) => token.content).join('')).join('\n')
 
-describe('Shared syntax Streamdown plugin', () => {
+describe('Shared syntax highlight plugin', () => {
   it('preserves Unicode and trailing lines while supplying light and dark token styles', async () => {
     const code = 'const message = "中文 🍒";  \n\n'
     const result = await highlight(createCodeHighlightPlugin(), code)

@@ -1,11 +1,12 @@
 import { Check, Copy, Image, NotebookPen, Volume2 } from 'lucide-react'
 import type { Ref } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AppMarkdown } from '@renderer/components/markdown'
+import { translation, writing, StreamFollow, StreamText } from '@renderer/components/StreamText'
 import IconButton from '@renderer/components/translate/IconButton'
 import { toast } from '@renderer/services/toast'
 import { readTextAloud } from '@renderer/services/voice'
@@ -16,6 +17,7 @@ type Props = {
   ref?: Ref<HTMLDivElement>
   translatedContent: string
   enableMarkdown: boolean
+  scrollGuard?: React.RefObject<boolean>
   translating: boolean
   copied: boolean
   onCopy: () => void
@@ -28,12 +30,15 @@ const TranslateOutputPane = ({
   translatedContent,
   enableMarkdown,
   translating,
+  scrollGuard,
   copied,
   onCopy,
   onExportToNotes,
   onScroll
 }: Props) => {
   const { t } = useTranslation()
+  const viewport = useRef<HTMLDivElement>(null)
+  useImperativeHandle(ref, () => viewport.current!, [])
   const captureRef = useRef<HTMLDivElement>(null)
   const imageCopyInFlight = useRef(false)
   const imageCopyRevision = useRef(0)
@@ -86,28 +91,36 @@ const TranslateOutputPane = ({
   return (
     <div data-ui="translate.output" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <ScrollArea
-        viewportProps={{ ref: ref, onScroll: onScroll, className: 'overflow-x-hidden' }}
+        viewportProps={{ ref: viewport, onScroll: onScroll, className: 'overflow-x-hidden' }}
         className="selectable min-h-0 flex-1 text-base leading-relaxed">
         <div
           ref={captureRef}
           data-ui="translate.output-content"
           className="flex min-h-full flex-col p-4 pr-12 text-foreground">
-          {translating && !translatedContent ? (
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" />
-              <span>{t('translate.processing')}</span>
-            </div>
-          ) : translatedContent ? (
-            enableMarkdown ? (
-              <AppMarkdown isStreaming={translating}>{translatedContent}</AppMarkdown>
-            ) : (
-              <div className="wrap-break-word whitespace-pre-wrap text-foreground">{translatedContent}</div>
-            )
-          ) : null}
+          <StreamText
+            wait
+            source={translatedContent}
+            live={translating}
+            settings={enableMarkdown ? writing : translation}
+            markdown={enableMarkdown}
+            paced>
+            {(shown, busy) =>
+              !shown ? null : enableMarkdown ? (
+                <AppMarkdown isStreaming={busy}>{shown}</AppMarkdown>
+              ) : (
+                <div className="wrap-break-word whitespace-pre-wrap text-foreground">{shown}</div>
+              )
+            }
+          </StreamText>
         </div>
       </ScrollArea>
+      <StreamFollow viewport={viewport} active={translating} scrollGuard={scrollGuard} />
       <div className="absolute top-4 right-3 flex">
-        <IconButton size="sm" onClick={onCopy} disabled={!translatedContent} aria-label={t('common.copy')}>
+        <IconButton
+          size="sm"
+          onClick={onCopy}
+          disabled={translating || !translatedContent}
+          aria-label={t('common.copy')}>
           {copied ? <Check size={14} className="text-foreground" /> : <Copy size={14} />}
         </IconButton>
       </div>
@@ -152,7 +165,7 @@ const TranslateOutputPane = ({
         <IconButton
           size="sm"
           onClick={onExportToNotes}
-          disabled={!translatedContent.trim()}
+          disabled={translating || !translatedContent.trim()}
           aria-label={t('notes.save')}
           className="ml-1">
           <NotebookPen size={14} />

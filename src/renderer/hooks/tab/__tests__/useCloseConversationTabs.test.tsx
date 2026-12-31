@@ -8,6 +8,8 @@ import type { Tab } from '@shared/data/cache/cacheValueTypes'
 import {
   CloseConversationTabsContext,
   findClosableConversationTabIds,
+  requestCloseConversationTabs,
+  subscribeCloseConversationTabs,
   useCloseConversationTabs
 } from '../useCloseConversationTabs'
 
@@ -89,5 +91,22 @@ describe('useCloseConversationTabs', () => {
 
     expect(result.current).toBe(first)
     expect(() => result.current('agents', ['session-a'])).not.toThrow()
+  })
+})
+
+describe('subscribeCloseConversationTabs / requestCloseConversationTabs', () => {
+  it('delivers requests to active subscribers until unsubscribed', () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeCloseConversationTabs(listener)
+
+    requestCloseConversationTabs('agents', [])
+    expect(listener).not.toHaveBeenCalled()
+
+    requestCloseConversationTabs('agents', ['session-a'])
+    expect(listener).toHaveBeenCalledWith('agents', ['session-a'])
+
+    unsubscribe()
+    requestCloseConversationTabs('agents', ['session-b'])
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 })

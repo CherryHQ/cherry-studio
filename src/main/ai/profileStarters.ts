@@ -6,6 +6,7 @@ import { application } from '@application'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { modelRouterRegistry } from '@main/ai/routing'
 import { parseProfileStarters } from '@shared/ai/profileStarters'
 import type { ProfileStarter } from '@shared/data/cache/cacheValueTypes'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -46,7 +47,8 @@ export async function generateProfileStarters(
     .get('AiService')
     .generateText({
       uniqueModelId: model.id,
-      resolvedModel: { provider, model },
+      // A routed model has to reach its router, which picks the real model; a resolved model would skip it.
+      resolvedModel: modelRouterRegistry.get(model.id) ? undefined : { provider, model },
       utilityTask: true,
       conversation: { id: `profile-starters:${randomUUID()}` },
       system: input.system,

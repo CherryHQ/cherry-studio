@@ -14,11 +14,9 @@ export function resolveApiHost(call: WebSearchCall): string {
   const metadata = Object.prototype.hasOwnProperty.call(WEB_SEARCH_PROVIDER_CATALOG, call.providerId)
     ? WEB_SEARCH_PROVIDER_CATALOG[call.providerId]
     : undefined
-  return (
-    call.config.apiHost ??
-    metadata?.capabilities.find((item) => item.capability === call.capability)?.defaultApiHost ??
-    ''
-  ).trim()
+  const capability = metadata?.capabilities.find((item) => item.capability === call.capability)
+  const override = capability?.requiresApiHost === false ? undefined : call.config.apiHost
+  return (override ?? capability?.defaultApiHost ?? '').trim()
 }
 
 export function validateWebSearchCall(call: WebSearchCall): readonly WebSearchValidationIssue[] {
@@ -48,6 +46,9 @@ export function validateWebSearchCall(call: WebSearchCall): readonly WebSearchVa
   if (call.capability === 'searchKeywords') {
     if (!Number.isInteger(call.config.maxResults) || call.config.maxResults <= 0) {
       add('input_invalid', ['config', 'maxResults'], 'maxResults must be a positive integer')
+    }
+    if (call.config.engine !== undefined && call.providerId !== 'serpapi') {
+      add('option_unsupported', ['config', 'engine'], 'Only SerpApi supports engine')
     }
     if (call.config.engines?.length && call.providerId !== 'searxng') {
       add('option_unsupported', ['config', 'engines'], 'Only SearXNG supports engines')

@@ -129,6 +129,11 @@ export function getBinaryIsolatedHomeEnv(): Record<string, string> {
     XDG_CACHE_HOME: path.join(dataDir, 'xdg', 'cache'),
     XDG_STATE_HOME: path.join(dataDir, 'xdg', 'state')
   }
+  /**
+   * @quirk macos-uv-cache-no-spaces: Inject space-free UV_CACHE_DIR on macOS when isolated XDG_CACHE_HOME contains whitespace (e.g. Application Support)
+   * @why PyMuPDF sdist Unix builds interpolate cache-local paths into an unquoted shell command that breaks on spaces in macOS Application Support
+   * @revisit Remove once PyMuPDF/BabelDOC sdist builds properly quote Unix cache paths or ship prebuilt wheels for all targets
+   */
   if (isMac && /\s/u.test(env.XDG_CACHE_HOME)) {
     const uvCacheDir = application.getPath('feature.binary.data.uv_cache')
     if (!/\s/u.test(uvCacheDir)) env.UV_CACHE_DIR = uvCacheDir

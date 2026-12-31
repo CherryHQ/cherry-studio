@@ -3,11 +3,7 @@ import React, { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CommandModule from '@renderer/components/command'
-import {
-  type CommandContextMenuExtraItem,
-  CommandContextKeyProvider,
-  CommandProvider
-} from '@renderer/components/command'
+import { type MenuAction, CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import type * as OpenTargetModule from '@renderer/components/OpenTarget'
 import i18n from '@renderer/i18n/resolver'
 
@@ -38,20 +34,20 @@ vi.mock('@renderer/components/command', async (importOriginal) => ({
   ...(await importOriginal<typeof CommandModule>()),
   CommandContextMenu: ({
     children,
-    extraItems,
-    pendingExtraItems = extraItems
+    contributions,
+    pendingContributions = contributions
   }: {
     children: ReactNode
-    extraItems?: readonly CommandContextMenuExtraItem[]
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
+    contributions?: readonly MenuAction[]
+    pendingContributions?: readonly MenuAction[]
   }) => (
     <>
       {children}
-      {(pendingExtraItems ?? [])
+      {(pendingContributions ?? [])
         .flatMap((item) => (item.type === 'submenu' ? item.children : [item]))
         .map((item) =>
-          item.type === 'item' ? (
-            <button key={item.id} type="button" role="menuitem" onClick={() => item.onSelect()}>
+          item.type === 'command' ? (
+            <button key={item.id} type="button" role="menuitem" onClick={() => item.run()}>
               {item.label}
             </button>
           ) : null

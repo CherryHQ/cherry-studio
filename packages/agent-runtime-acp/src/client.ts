@@ -19,6 +19,7 @@ import {
 import * as z from 'zod'
 
 import type { RuntimeLoginHost } from '@cherrystudio/agent-runtime'
+import { isPlainRecord } from '@cherrystudio/agent-runtime/tools'
 
 import type {
   AcpAccountReader,
@@ -161,27 +162,42 @@ export function connectAcpClient(stream: Stream, options: AcpClientOptions) {
       }
     )
   }
-  const readable = orderedSessionUpdateMethod
-    ? stream.readable.pipeThrough(
-        new TransformStream<WireMessage, WireMessage>({
-          transform(message, controller) {
-            if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
-              if (message.method === orderedSessionUpdateMethod) return
-              if (message.method === methods.client.session.update) {
-                const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
-                if (updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
-                  // Route non-standard session updates through SDK notification dispatch to preserve
-                  // wire order and isolate schema validation errors without a flush counter.
-                  controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
-                  return
+  const fields = harness?.toolFields
+  const readable =
+    orderedSessionUpdateMethod || fields
+      ? stream.readable.pipeThrough(
+          new TransformStream<WireMessage, WireMessage>({
+            transform(message, controller) {
+              if (message && typeof message === 'object' && 'method' in message && !('id' in message)) {
+                if (orderedSessionUpdateMethod && message.method === orderedSessionUpdateMethod) return
+                if (message.method === methods.client.session.update) {
+                  const updateKind = readSessionUpdateKind('params' in message ? message.params : undefined)
+                  if (
+                    fields &&
+                    (updateKind === 'tool_call' || updateKind === 'tool_call_update') &&
+                    'params' in message &&
+                    isPlainRecord(message.params) &&
+                    isPlainRecord(message.params.update)
+                  ) {
+                    const update = message.params.update
+                    if (fields.input && update.rawInput == null && fields.input in update)
+                      update.rawInput = update[fields.input]
+                    if (fields.output && update.rawOutput == null && fields.output in update)
+                      update.rawOutput = update[fields.output]
+                  }
+                  if (orderedSessionUpdateMethod && updateKind !== undefined && orderedSessionUpdates.has(updateKind)) {
+                    // Route non-standard session updates through SDK notification dispatch to preserve
+                    // wire order and isolate schema validation errors without a flush counter.
+                    controller.enqueue({ ...message, method: orderedSessionUpdateMethod })
+                    return
+                  }
                 }
               }
+              controller.enqueue(message)
             }
-            controller.enqueue(message)
-          }
-        })
-      )
-    : stream.readable
+          })
+        )
+      : stream.readable
   const connection = app.connect({ readable, writable: stream.writable })
   const { agent } = connection
   const requestOptions = (signal?: AbortSignal) => (signal ? { cancellationSignal: signal } : undefined)

@@ -320,6 +320,73 @@ describe('PpioTransport', () => {
     expect(body.image).toBeUndefined()
   })
 
+  it.each([
+    {
+      modelId: 'seedream-4-0',
+      endpoint: '/v3/seedream-4.0',
+      field: 'images',
+      expected: ['data:image/png;base64,abc']
+    },
+    { modelId: 'seedream-4-5', endpoint: '/v3/seedream-4.5', field: 'image', expected: ['abc'] },
+    { modelId: 'seedream-5-0-lite', endpoint: '/v3/seedream-5.0-lite', field: 'image', expected: ['abc'] }
+  ])(
+    'builds Seedream edit params for canonical registry id $modelId',
+    async ({ modelId, endpoint, field, expected }) => {
+      const transport = createPpioTransport({ apiKey: 'token' })
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify({ images: ['https://img/a.png'] }), { status: 200 }))
+
+      await transport.submit({
+        modelId,
+        prompt: 'edit it',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: [{ mediaType: 'image/png', data: 'abc' }] as ImageGenerationSubmitInput['files'],
+        mask: undefined,
+        modelDescriptor: { id: modelId, endpoint, isSync: true, mode: 'edit' },
+        providerParams: { model: modelId, size: '2048x2048', addWatermark: true }
+      })
+
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+      expect(body).toMatchObject({
+        prompt: 'edit it',
+        size: '2048x2048',
+        watermark: true,
+        sequential_image_generation: 'disabled',
+        [field]: expected
+      })
+    }
+  )
+
+  it('builds Seedream draw params for the canonical registry id', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(JSON.stringify({ images: ['https://img/a.png'] }), { status: 200 }))
+
+    await transport.submit({
+      modelId: 'seedream-4-5',
+      prompt: 'draw it',
+      n: 1,
+      size: undefined,
+      seed: undefined,
+      files: undefined,
+      mask: undefined,
+      modelDescriptor: { id: 'seedream-4-5', endpoint: '/v3/seedream-4.5', isSync: true, mode: 'generate' },
+      providerParams: { model: 'seedream-4-5', size: '2048x2048', addWatermark: false }
+    })
+
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)
+    expect(body).toEqual({
+      prompt: 'draw it',
+      size: '2048x2048',
+      watermark: false,
+      sequential_image_generation: 'disabled'
+    })
+  })
+
   it('builds GLM Image async params with watermark_enabled', async () => {
     const transport = createPpioTransport({ apiKey: 'token' })
     const fetchMock = vi
@@ -411,5 +478,53 @@ describe('PpioTransport', () => {
 
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toBe('network glitch')
+  })
+
+  it('keeps a surrogate pair intact when truncating a non-2xx error body', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + '😀' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}`)
+    const last = (error as Error).message.charCodeAt((error as Error).message.length - 1)
+    expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+  })
+
+  it('still truncates a non-2xx error body to 500 code units when no surrogate pair is split', async () => {
+    const transport = createPpioTransport({ apiKey: 'token' })
+    const body = 'a'.repeat(499) + 'b' + 'tail'
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status: 400 }))
+
+    const error = await transport
+      .submit({
+        modelId: 'jimeng-txt2img-v3.1',
+        prompt: 'a fox',
+        n: 1,
+        size: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        modelDescriptor: { id: 'jimeng-txt2img-v3.1', endpoint: '/v3/async/jimeng-txt2img-v3.1' },
+        providerParams: { model: 'jimeng-txt2img-v3.1' }
+      })
+      .catch((cause) => cause)
+
+    expect(error).toBeInstanceOf(PpioApiError)
+    expect((error as Error).message).toBe(`PPIO API error: 400 - ${'a'.repeat(499)}b`)
   })
 })

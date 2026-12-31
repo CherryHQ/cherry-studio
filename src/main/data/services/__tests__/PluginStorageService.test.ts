@@ -1,14 +1,17 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { application } from '@application'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { pluginTable } from '@data/db/schemas/plugin'
+import { pluginEntityStateTable, pluginKvTable, pluginSecretTable } from '@data/db/schemas/pluginStorage'
 import { topicTable } from '@data/db/schemas/topic'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { vaultSecretTable } from '@data/db/schemas/vault'
 import {
   MAX_PLUGIN_STORAGE_BATCH_OPS,
   MAX_PLUGIN_STORAGE_KEY_LENGTH,
@@ -67,7 +70,14 @@ function seedModel(providerId: string, modelId: string): string {
 }
 
 describe('PluginStorageService', () => {
-  setupTestDatabase()
+  const database = setupTestDatabase({ vault: true })
+
+  beforeEach(() => {
+    const db = application.get('DbService').getDb()
+    for (const id of [PLUGIN_A, PLUGIN_B]) {
+      db.insert(pluginTable).values({ id, source: 'local', enabled: true }).onConflictDoNothing().run()
+    }
+  })
 
   describe('KV storage', () => {
     it('supports get/set/list/delete with monotonic revision and per-plugin isolation', () => {
@@ -278,6 +288,9 @@ describe('PluginStorageService', () => {
       pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
       pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
 
+      const row = application.get('DbService').getDb().select().from(pluginSecretTable).get()
+      expect(row?.secretValue).toMatch(/^__cherry_vault_v1__:/)
+
       // Default purgeForPlugin keeps secrets and does not touch other plugins
       pluginStorageService.purgeForPlugin(PLUGIN_A)
       expect(pluginStorageService.getKv(PLUGIN_A, 'k1')).toBeUndefined()
@@ -290,6 +303,31 @@ describe('PluginStorageService', () => {
       expect(pluginStorageService.getSecret(PLUGIN_A, 'token')).toBeUndefined()
       expect(pluginStorageService.hasSecret(PLUGIN_A, 'token')).toBe(false)
       expect(pluginStorageService.listSecretKeys(PLUGIN_A)).toEqual([])
+      expect(
+        database.db
+          .select()
+          .from(vaultSecretTable)
+          .orderBy(vaultSecretTable.partition, vaultSecretTable.secretKey)
+          .all()
+      ).toEqual([])
+    })
+
+    it('cascades plugin deletion to kv, entity state, and secrets via foreign keys', () => {
+      seedTopic('t-cascade')
+      pluginStorageService.setKv(PLUGIN_A, 'k1', 1)
+      pluginStorageService.setEntity(PLUGIN_A, 'topic', 't-cascade', 'ns', 'k1', 1)
+      pluginStorageService.setSecret(PLUGIN_A, 'token', 'secret-value')
+      pluginStorageService.setKv(PLUGIN_B, 'k1', 2)
+
+      const db = application.get('DbService').getDb()
+      db.delete(pluginTable).where(eq(pluginTable.id, PLUGIN_A)).run()
+
+      expect(db.select().from(pluginKvTable).where(eq(pluginKvTable.pluginId, PLUGIN_A)).all()).toEqual([])
+      expect(
+        db.select().from(pluginEntityStateTable).where(eq(pluginEntityStateTable.pluginId, PLUGIN_A)).all()
+      ).toEqual([])
+      expect(db.select().from(pluginSecretTable).where(eq(pluginSecretTable.pluginId, PLUGIN_A)).all()).toEqual([])
+      expect(pluginStorageService.getKv(PLUGIN_B, 'k1')?.value).toBe(2)
     })
   })
 
@@ -425,6 +463,92 @@ describe('PluginStorageService', () => {
         expect((err as PluginError).code).toBe(PluginErrorCode.NOT_FOUND)
       }
       expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-trash', 'ns', 'late')).toBeUndefined()
+    })
+  })
+
+  describe('corrupted JSON resilience', () => {
+    it('skips corrupted plugin_kv rows in getKv and listKv without failing healthy rows', () => {
+      pluginStorageService.setKv(PLUGIN_A, 'good-1', { ok: 1 })
+      pluginStorageService.setKv(PLUGIN_A, 'good-2', { ok: 2 })
+
+      const db = application.get('DbService').getDb()
+      const now = Date.now()
+      db.insert(pluginKvTable)
+        .values({
+          pluginId: PLUGIN_A,
+          key: 'corrupt',
+          valueJson: '{not-valid-json',
+          revision: 99,
+          createdAt: now,
+          updatedAt: now
+        })
+        .run()
+
+      expect(pluginStorageService.getKv(PLUGIN_A, 'corrupt')).toBeUndefined()
+      expect(pluginStorageService.getKv(PLUGIN_A, 'good-1')?.value).toEqual({ ok: 1 })
+
+      const listed = pluginStorageService.listKv(PLUGIN_A)
+      expect(listed.map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'good-1', value: { ok: 1 } },
+        { key: 'good-2', value: { ok: 2 } }
+      ])
+    })
+
+    it('skips corrupted plugin_entity_state rows in getEntity, listByEntity, and listByEntities', () => {
+      seedSession('sess-good')
+      seedSession('sess-only-corrupt')
+
+      pluginStorageService.setEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'ok', { healthy: true })
+
+      const db = application.get('DbService').getDb()
+      const now = Date.now()
+      db.insert(pluginEntityStateTable)
+        .values([
+          {
+            pluginId: PLUGIN_A,
+            entityType: 'session',
+            entityId: 'sess-good',
+            namespace: 'ns',
+            key: 'broken',
+            valueJson: '{"unterminated":',
+            revision: 10,
+            createdAt: now,
+            updatedAt: now
+          },
+          {
+            pluginId: PLUGIN_A,
+            entityType: 'session',
+            entityId: 'sess-only-corrupt',
+            namespace: 'ns',
+            key: 'broken',
+            valueJson: 'not-json',
+            revision: 11,
+            createdAt: now,
+            updatedAt: now
+          }
+        ])
+        .run()
+
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'broken')).toBeUndefined()
+      expect(pluginStorageService.getEntity(PLUGIN_A, 'session', 'sess-good', 'ns', 'ok')?.value).toEqual({
+        healthy: true
+      })
+
+      const byEntity = pluginStorageService.listByEntity(PLUGIN_A, 'session', 'sess-good', 'ns')
+      expect(byEntity.map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'ok', value: { healthy: true } }
+      ])
+
+      const byEntities = pluginStorageService.listByEntities(
+        PLUGIN_A,
+        'session',
+        ['sess-good', 'sess-only-corrupt'],
+        'ns'
+      )
+      expect(Object.keys(byEntities)).toEqual(['sess-good'])
+      expect(byEntities['sess-good'].map((entry) => ({ key: entry.key, value: entry.record.value }))).toEqual([
+        { key: 'ok', value: { healthy: true } }
+      ])
     })
   })
 })

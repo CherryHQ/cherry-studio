@@ -1,8 +1,10 @@
 import fs from 'fs/promises'
+import { utimesSync, writeFileSync } from 'node:fs'
 import os from 'os'
 import path from 'path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import iconv from 'iconv-lite'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
 import { tryTestRipgrepPath } from '@main/services/file/tree/__tests__/ripgrepTestUtils'
@@ -30,6 +32,15 @@ const writeTool = (args: Record<string, unknown>, root: string) => callFsTool('w
 const deleteTool = (args: Record<string, unknown>, root: string) => callFsTool('delete', args, root)
 
 const tempDirs: string[] = []
+
+function loneSurrogateCount(text: string): number {
+  let count = 0
+  for (const char of text) {
+    const code = char.charCodeAt(0)
+    if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) count++
+  }
+  return count
+}
 
 async function createTempDir(prefix: string) {
   const tempRoot = path.join(process.cwd(), '.context', 'vitest-temp')
@@ -85,7 +96,50 @@ describe('filesystem MCP preset root', () => {
   })
 })
 
-describe('filesystem MCP read size limit', () => {
+describe('filesystem MCP glob results', () => {
+  const rgPath = tryTestRipgrepPath()
+
+  it.skipIf(!rgPath)('returns the newest matching files before applying the result limit', async () => {
+    vi.spyOn(binaryResolver, 'getBinaryPath').mockResolvedValue(rgPath!)
+    const root = await createTempDir('glob-order-')
+    // Make the default traversal order deterministic across filesystems.
+    const config = path.join(root, 'ripgrep.conf')
+    await fs.writeFile(config, '--sort=path\n')
+    vi.stubEnv('RIPGREP_CONFIG_PATH', config)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+    })
+    const reports = path.join(root, 'reports')
+    await fs.mkdir(reports)
+    const paths: string[] = []
+    for (let i = 0; i < 105; i++) {
+      const file = path.join(reports, `report-${String(i).padStart(3, '0')}.${i < 100 ? 'md' : 'txt'}`)
+      await fs.writeFile(file, '')
+      const time = new Date(Date.UTC(2025, 0, 1, 0, i))
+      await fs.utimes(file, time, time)
+      paths.push(file)
+    }
+
+    const exactLimit = await globTool({ pattern: '*.md', path: reports }, root)
+    expect(toolText(exactLimit).split('\n')).toEqual(paths.slice(0, 100).reverse())
+
+    const [matches, notice] = toolText(await globTool({ pattern: 'report-*' }, root)).split('\n\n')
+    expect(matches.split('\n')).toEqual(paths.slice(-100).reverse())
+    expect(notice).toContain('truncated to 100')
+  })
+})
+
+describe('filesystem MCP read', () => {
+  it.each(['utf16-le', 'utf16-be', 'gbk'])('decodes %s before selecting lines', async (encoding) => {
+    const root = await createTempDir('read-encoding-')
+    const error = 'ERROR: 备份失败，请检查目标目录是否存在。'
+    const bytes = iconv.encode(`start\r\n${error}\r\nretry=1`, encoding, { addBOM: encoding !== 'gbk' })
+    await fs.writeFile(path.join(root, 'report.log'), bytes)
+
+    const result = await readTool({ file_path: 'report.log', offset: 2, limit: 1 }, root)
+    expect(toolText(result)).toContain(`2\t${error}`)
+  })
+
   it('rejects a file above the read limit even when only the first lines are requested', async () => {
     const workspace = await createTempDir('read-size-limit-')
     const hugeFile = path.join(workspace, 'huge.log')
@@ -93,6 +147,19 @@ describe('filesystem MCP read size limit', () => {
     await fs.truncate(hugeFile, types.MAX_READ_FILE_BYTES + 1)
 
     await expect(readTool({ file_path: 'huge.log', limit: 1 }, workspace)).rejects.toThrow(/read limit/)
+  })
+})
+
+describe('filesystem MCP long line truncation', () => {
+  it('does not split a surrogate pair when truncating a long read line', async () => {
+    const workspace = await createTempDir('read-surrogate-')
+    const prefix = 'a'.repeat(types.MAX_LINE_LENGTH - 1)
+    await fs.writeFile(path.join(workspace, 'long.txt'), `${prefix}😀tail`, 'utf-8')
+
+    const content = toolText(await readTool({ file_path: 'long.txt' }, workspace))
+
+    expect(content).toContain(`${prefix}...`)
+    expect(loneSurrogateCount(content)).toBe(0)
   })
 })
 
@@ -408,6 +475,105 @@ describe('filesystem MCP security', () => {
   })
 
   describe('edit replacement fidelity', () => {
+    it.each([false, true])('rejects stale whitespace inside the edit range (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-spacing-')
+      const target = path.join(root, 'release.py')
+      const old = 'report_dir = "Release  Reports"\ndry_run = True'
+      const current = old.replace('  ', ' ')
+      await fs.writeFile(target, old)
+      expect(toolText(await readTool({ file_path: 'release.py' }, root))).toContain('Release  Reports')
+      await fs.writeFile(target, current)
+
+      await expect(
+        editTool(
+          {
+            file_path: 'release.py',
+            old_string: old,
+            new_string: old.replace('True', 'False'),
+            replace_all: replaceAll
+          },
+          root
+        )
+      ).rejects.toThrow('old_string not found')
+      expect(await fs.readFile(target, 'utf8')).toBe(current)
+    })
+
+    it('preserves CRLF and changes outside a matching block', async () => {
+      const root = await createTempDir('edit-crlf-')
+      const target = path.join(root, 'config.ini')
+      await fs.writeFile(target, 'owner=Sam\r\n[deploy]\r\nport=3000\r\n')
+      await editTool(
+        { file_path: 'config.ini', old_string: '[deploy]\nport=3000', new_string: '[deploy]\nport=4000' },
+        root
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\r\n[deploy]\r\nport=4000\r\n')
+    })
+
+    it('keeps a same-size save made after edit reads the file', async () => {
+      const root = await createTempDir('edit-race-')
+      const target = path.join(root, 'config.txt')
+      await fs.writeFile(target, 'owner=Ann\nport=3000')
+      const timestamp = new Date('2026-01-01T00:00:00Z')
+      await fs.utimes(target, timestamp, timestamp)
+      const replace = types.replaceWithFuzzyMatch
+      vi.spyOn(types, 'replaceWithFuzzyMatch').mockImplementationOnce((...args) => {
+        writeFileSync(target, 'owner=Sam\nport=3000')
+        utimesSync(target, timestamp, timestamp)
+        return replace(...args)
+      })
+
+      await expect(editTool({ file_path: 'config.txt', old_string: '3000', new_string: '4000' }, root)).rejects.toThrow(
+        'changed'
+      )
+      expect(await fs.readFile(target, 'utf8')).toBe('owner=Sam\nport=3000')
+      expect(await fs.readdir(root)).toEqual(['config.txt'])
+    })
+
+    it.each([false, true])('keeps newer content between matching lines (replace_all=%s)', async (replaceAll) => {
+      const root = await createTempDir('edit-stale-')
+      const target = path.join(root, 'release.md')
+      const current = '## Plan\n- Build\n- Review\n## Owners\n'
+      await fs.writeFile(target, current)
+
+      for (const oldString of ['## Plan\n- Build\n## Owners', '## Plan\n- Build\n- Publish\n## Owners']) {
+        await expect(
+          editTool(
+            {
+              file_path: 'release.md',
+              old_string: oldString,
+              new_string: '## Plan\n- Done\n## Owners',
+              replace_all: replaceAll
+            },
+            root
+          )
+        ).rejects.toThrow('old_string not found')
+        expect(await fs.readFile(target, 'utf8')).toBe(current)
+      }
+    })
+
+    it.each([
+      ['repeated text at different depths', 'api:\n  retries: 3\nworker:\n  sync:\n    retries: 3\n', 'retries: 3'],
+      ['different spacing on one line', 'Team  meeting and Team   meeting', 'Team meeting'],
+      ['equally similar blocks', 'if (ok) {\n  send(1)\n}\nif (ok) {\n  send(2)\n}', 'if (ok) {\n  send(0)\n}']
+    ])('leaves the file intact for ambiguous single edits with %s', async (_case, content, oldString) => {
+      const root = await createTempDir('edit-ambiguous-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, content)
+
+      await expect(
+        editTool({ file_path: 'f.txt', old_string: oldString, new_string: 'updated' }, root)
+      ).rejects.toThrow('multiple matches')
+      expect(await fs.readFile(target, 'utf8')).toBe(content)
+    })
+
+    it('prefers a unique exact match over a similar line', async () => {
+      const root = await createTempDir('edit-exact-')
+      const target = path.join(root, 'f.txt')
+      await fs.writeFile(target, 'Team  meeting\nTeam meeting')
+      await editTool({ file_path: 'f.txt', old_string: 'Team meeting', new_string: 'Team sync' }, root)
+      expect(await fs.readFile(target, 'utf8')).toBe('Team  meeting\nTeam sync')
+    })
+
     it.each([
       { name: 'notes.md', bytes: Buffer.from('status=A\ncafé\n', 'latin1'), replaceAll: false },
       { name: 'settings.txt', bytes: Buffer.from('A=A\n', 'utf16le'), replaceAll: true }
@@ -443,8 +609,7 @@ describe('filesystem MCP security', () => {
     // String.prototype.replaceAll interprets `$`-patterns in its replacement
     // argument, so a literal `$&`, `$'`, `$`` or `$$` in new_string is rewritten
     // to the matched text / surrounding text instead of being written verbatim.
-    // The single-match path builds the result by hand and keeps them literal,
-    // so replace_all must agree with it.
+    // Single and replace_all edits must both write the replacement literally.
     const DOLLAR_CASES = [
       ['$& (matched text)', 'job $& done'],
       ["$' (text after the match)", "job $' done"],

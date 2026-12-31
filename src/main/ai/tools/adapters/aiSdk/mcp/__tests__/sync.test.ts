@@ -45,14 +45,34 @@ function mcpTool(serverId: string, name: string, description = '') {
   }
 }
 
-function activeServer(id: string, disabledAutoApproveTools: string[] = []) {
-  return { id, name: id, isActive: true, disabledAutoApproveTools }
+function activeServer(id: string, prompt: string[] = []) {
+  return {
+    id,
+    name: id,
+    isActive: true,
+    toolSettings: Object.fromEntries(prompt.map((name) => [name, { autoApprove: false }]))
+  }
 }
 
 describe('syncMcpToolsToRegistry', () => {
   beforeEach(() => {
     listTools.mockReset()
     list.mockReset()
+  })
+
+  it('rejects a direct Chat tool selection that belongs to a hosted Agent server', async () => {
+    const reg = new ToolRegistry()
+    const hosted = {
+      ...activeServer('review'),
+      type: 'inMemory',
+      installSource: 'plugin',
+      sourcePluginId: 'cherry.github'
+    }
+    const tool = mcpTool(hosted.id, 'get_pull_request')
+    list.mockReturnValue({ items: [hosted] })
+    listTools.mockReturnValue([tool])
+    await syncMcpToolsToRegistry(reg, { selectedToolIds: new Set([tool.id]) })
+    expect(reg.getAll()).toEqual([])
   })
 
   it('registers tools from every active server', async () => {
@@ -319,7 +339,7 @@ describe('syncMcpToolsToRegistry', () => {
     it('registers an exact selected id containing readable camelCase slugs', async () => {
       const reg = new ToolRegistry()
       list.mockReturnValue({
-        items: [{ id: 'srv', name: 'my-server', isActive: true, disabledAutoApproveTools: [] }]
+        items: [{ id: 'srv', name: 'my-server', isActive: true, toolSettings: {} }]
       })
       listTools.mockReturnValue([
         {

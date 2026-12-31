@@ -233,8 +233,12 @@ export class ProxyService extends BaseService {
         .split(';')
         .map((candidate) => candidate.trim().toUpperCase())
         .filter(Boolean)
+      /**
+       * @quirk electron-resolve-proxy-pac-fallback: Classify mixed DIRECT + proxy resolveProxy() candidate lists as 'fallback' regardless of candidate order
+       * @why Electron resolveProxy() returns PAC candidate lists rather than the actual transport used, and Chromium may reorder DIRECT first after failures
+       * @revisit Refine if Electron exposes the actual resolved transport socket/proxy used by a completed net request
+       */
       if (candidates.includes('DIRECT') && candidates.some((candidate) => candidate !== 'DIRECT')) {
-        // PAC candidates do not identify the transport that fetch ultimately uses.
         route = 'fallback'
       } else if (candidates[0] === 'DIRECT') {
         route = mode === 'custom' ? 'bypassed' : 'direct'

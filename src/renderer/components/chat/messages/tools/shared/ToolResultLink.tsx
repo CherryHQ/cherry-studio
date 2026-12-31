@@ -11,7 +11,7 @@ import type { ToolResultLinkData } from './toolResultLinks'
 
 export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [failedSource, setFailedSource] = useState<string | null>(null)
   const { data: imageSource } = useSWRImmutable(
     ['tool-result-image', url, isImage],
@@ -43,9 +43,13 @@ export function ToolResultLink({ url, isImage, name }: ToolResultLinkData) {
         onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
-          void (actions?.openExternalUrl
-            ? actions.openExternalUrl(url)
-            : ipcApi.request('system.shell.open_external_website', url))
+          if (!actions?.openExternalUrl) {
+            void ipcApi.request('system.shell.open_external_website', url)
+          } else if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+            void actions.openExternalUrl(url)
+          } else {
+            void actions.openExternalUrl(url, { preserveDefaultRouting: true })
+          }
         }}>
         {name ?? url}
       </a>

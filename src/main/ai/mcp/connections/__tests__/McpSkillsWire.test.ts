@@ -55,7 +55,13 @@ describe('MCP Skills wire contract', () => {
       expect(metadata).toEqual([
         expect.objectContaining({
           [LOG_LEVEL_META_KEY]: 'info',
-          [CLIENT_CAPABILITIES_META_KEY]: { roots: {} }
+          [CLIENT_CAPABILITIES_META_KEY]: {
+            roots: {},
+            extensions: {
+              'io.modelcontextprotocol/events': {},
+              'io.modelcontextprotocol/tasks': {}
+            }
+          }
         })
       ])
     } finally {

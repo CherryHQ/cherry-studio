@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { DynamicToolUIPart, FinishReason } from 'ai'
 
+import { application } from '@application'
 import { runtimeId, type ItemRef, type RuntimePartEdit } from '@cherrystudio/agent-runtime'
 import type { CanonicalToolCall, ToolApprovalPrompt } from '@cherrystudio/agent-runtime/tools'
 import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
@@ -15,10 +16,11 @@ import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashComma
 import {
   ElicitationFormSchema,
   elicitationChoices,
+  elicitationQuestionSlots,
   elicitationValidator,
   type ElicitationContent
 } from '@shared/ai/elicitation'
-import type { LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
+import type { LocalAgentModelSelection, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 import { AsyncEventQueue } from '@shared/utils/async'
 
@@ -38,6 +40,16 @@ import type {
 } from './types'
 
 export type LocalSource = { ref: ItemRef; contextId: string; nextPart: number }
+
+function isLocalAgentAuthenticationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  if ('code' in error && error.code === -32000) return true
+  if (error instanceof Error && error.name === 'AuthenticationError') return true
+  const message = error instanceof Error ? error.message : String(error)
+  return /^(?:(?:IpcError|Error):\s*)*(?:401\b[^\r\n]*)?(?:auth(?:entication)?[\s_-]+required|no authentication method selected|not authenticated|not logged in|login[\s_-]+required)\b/i.test(
+    message.trim()
+  )
+}
 
 export abstract class LocalConnection implements AgentRuntimeConnection {
   readonly sessionCostScope = 'native-session' as const
@@ -63,6 +75,8 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
   }
   protected active = false
   protected closed = false
+  private authFailed = false
+  private readonly accountGeneration: number
   private closing?: Promise<void>
   private completeTurn?: () => void
   private turnDone: Promise<void> = Promise.resolve()
@@ -85,6 +99,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     protected readonly headless = false
   ) {
     if (target.kind === 'resume') this.context = target.context
+    this.accountGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(config) ?? 0
   }
 
   abstract send(input: AgentRuntimeUserInput): Promise<void>
@@ -121,11 +136,21 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     }
   }
 
+  syncLocalModelTarget(selection: LocalAgentModelSelection): void {
+    this.target = {
+      ...this.target,
+      sessionModelOverride: selection.kind !== 'native-default',
+      model: selection
+    }
+  }
+
   async reconcile({ headless = false }: { headless?: boolean } = {}): Promise<AgentRuntimeReconcileResult> {
     if (headless !== this.headless) return 'rebuild'
     const current = agentProviderService.getBinding(this.agentId)
     if (!current?.enabled) return this.active ? 'rebuild' : 'invalid'
-    if (this.closed) return 'rebuild'
+    if (this.closed || this.authFailed) return 'rebuild'
+    const currentGeneration = application.getExisting?.('LocalAgentAuthService')?.getAccountGeneration(this.config) ?? 0
+    if (currentGeneration !== this.accountGeneration) return 'rebuild'
     return localBindingMatches(
       this.target,
       current,
@@ -299,9 +324,15 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     this.endContent()
     this.tools.clear()
     this.activeSource = undefined
+    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
+    if (error && isLocalAgentAuthenticationError(error)) {
+      this.authFailed = true
+      application.getExisting?.('LocalAgentAuthService')?.recordAuthenticationFailure(this.config)
+    } else if (!error && finishReason !== 'cancelled') {
+      application.getExisting?.('LocalAgentAuthService')?.clearAuthenticationFailure(this.config)
+    }
     if (!publish) return
     if (!error) this.confirmPendingAdmission(admittedProductInput)
-    if (!error && finishReason !== 'cancelled' && this.unattendedDenial) error = new Error(this.unattendedDenial)
     if (error) this.events.push({ type: 'error', error })
     else {
       this.events.push({
@@ -406,13 +437,17 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
     } catch {
       throw new RangeError('Invalid elicitation schema')
     }
-    const questions = Object.entries(parsed.data.properties).map(([id, field]) => ({
-      id,
-      question: field.title ?? id,
-      header: field.title ?? id,
-      options: elicitationChoices(field),
-      multiSelect: field.type === 'array'
-    }))
+    const questions = elicitationQuestionSlots(parsed.data).map(({ id, field, otherField }) => {
+      const options = elicitationChoices(field)
+      return {
+        id,
+        question: field.title ?? id,
+        header: field.title ?? id,
+        options,
+        multiSelect: field.type === 'array',
+        ...(options.length > 0 && !otherField && { allowCustomAnswer: false })
+      }
+    })
     const id = toolCallId ?? randomUUID()
     const input = {
       questions: questions.length
@@ -494,6 +529,7 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           toolName: name,
           originalInput: input,
           contextId,
+          ...(providerMetadata !== undefined && { providerMetadata }),
           signal: AbortSignal.any([this.abort.signal, turn, ...(signal ? [signal] : [])]),
           resolve: (decision) => {
             if (signal?.aborted && !turn.aborted && !this.abort.signal.aborted)

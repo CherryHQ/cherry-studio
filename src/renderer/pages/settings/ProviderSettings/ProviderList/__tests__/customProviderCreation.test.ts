@@ -90,10 +90,68 @@ describe('custom provider creation', () => {
     expect(buildCustomProviderEndpointPreview('https://api.example.com/v1/', endpointType)).toBe(expectedPreview)
   })
 
+  it('collapses repeated trailing slashes in the request path preview', () => {
+    expect(
+      buildCustomProviderEndpointPreview('https://api.example.com/v1//', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    ).toBe('https://api.example.com/v1/chat/completions')
+    expect(
+      buildCustomProviderEndpointPreview(
+        'https://generativelanguage.googleapis.com/v1beta//',
+        ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+      )
+    ).toBe('https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent')
+  })
+
   it('preserves an explicit API version in the request path preview', () => {
     expect(
       buildCustomProviderEndpointPreview(' https://api.example.com/custom/v2/ ', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     ).toBe('https://api.example.com/custom/v2/chat/completions')
+  })
+
+  it.each([
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/v1/chat/completions#',
+      'https://api.deepseek.com/v1/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.deepseek.com/chat/completions#',
+      'https://api.deepseek.com/chat/completions'
+    ],
+    [ENDPOINT_TYPE.OPENAI_RESPONSES, 'https://api.openai.com/v1/responses#', 'https://api.openai.com/v1/responses'],
+    [
+      ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      'https://api.anthropic.com/v1/messages#',
+      'https://api.anthropic.com/v1/messages'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+      'https://open.cherryin.net/v1/images/generations#',
+      'https://open.cherryin.net/v1/images/generations'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+      'https://open.cherryin.net/v1/images/edits#',
+      'https://open.cherryin.net/v1/images/edits'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://api.example.com/custom#',
+      'https://api.example.com/custom/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      'https://relay.example/tenant/messages#',
+      'https://relay.example/tenant/messages/chat/completions'
+    ],
+    [
+      ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT,
+      'https://relay.example/v1beta/models/gemini-2.5-flash:generateContent#',
+      'https://relay.example/v1beta/models/{model}:generateContent'
+    ]
+  ] as const)('does not duplicate %s when custom URL ends with # (%s) (#30331)', (endpointType, url, expected) => {
+    expect(buildCustomProviderEndpointPreview(url, endpointType)).toBe(expected)
   })
 
   it('requires at least one text endpoint even when an image endpoint is configured', () => {
@@ -104,6 +162,16 @@ describe('custom provider creation', () => {
         }
       })
     ).toEqual({ field: 'textEndpointRequired' })
+  })
+
+  it('blocks creation and hides the request preview for a space in the hostname', () => {
+    const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    const url = 'https://example .com/v1'
+    expect(findInvalidCustomProviderCreationUrl({ endpointUrls: { [endpointType]: url } })).toEqual({
+      field: 'endpointUrl',
+      endpointType
+    })
+    expect(buildCustomProviderEndpointPreview(url, endpointType)).toBe('')
   })
 
   it('identifies the invalid endpoint URL and suppresses its preview', () => {

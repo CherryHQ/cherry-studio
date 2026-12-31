@@ -11,7 +11,7 @@ import type * as CherryStudioUi from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
-import type { CommandContextMenuExtraItem, MaybePromise } from '@renderer/components/command'
+import type { MenuAction, MaybePromise } from '@renderer/components/command'
 import type * as FileEditorModule from '@renderer/components/FileEditor'
 import { hasRenderedFilePreview } from '@renderer/components/FilePreview'
 import type * as OpenTargetModule from '@renderer/components/OpenTarget'
@@ -348,41 +348,7 @@ vi.mock('@cherrystudio/ui', async (importActual) => {
       delete domProps.attached
       return <div {...domProps}>{children}</div>
     },
-    ConfirmDialog: ({
-      cancelText,
-      confirmText,
-      description,
-      onConfirm,
-      onOpenChange,
-      open,
-      title
-    }: {
-      cancelText?: string
-      confirmText?: string
-      description?: React.ReactNode
-      onConfirm?: () => void | Promise<void>
-      onOpenChange?: (open: boolean) => void
-      open?: boolean
-      title: React.ReactNode
-    }) =>
-      open ? (
-        <div role="dialog">
-          <div>{title}</div>
-          <div>{description}</div>
-          <button type="button" onClick={() => onOpenChange?.(false)}>
-            {cancelText}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void Promise.resolve(onConfirm?.()).then(() => {
-                onOpenChange?.(false)
-              })
-            }>
-            {confirmText}
-          </button>
-        </div>
-      ) : null,
+    ConfirmDialog: actual.ConfirmDialog,
     MenuItem: ({
       label,
       icon,
@@ -452,7 +418,7 @@ vi.mock('@cherrystudio/ui/lib/utils', () => ({
 }))
 
 // ArtifactPane renders markdown files through the shared StaticMarkdown renderer;
-// stub it so this unit test doesn't pull in the full Streamdown component graph.
+// stub it so this unit test doesn't pull in the full markdown component graph.
 vi.mock('@renderer/components/markdown', () => ({
   StaticMarkdown: ({ id, children }: { id: string; children: string }) => (
     <div data-testid="markdown" data-md-id={id}>
@@ -549,14 +515,14 @@ vi.mock('@renderer/components/FileTree', () => ({
     onExpandedChange?: (ids: ReadonlySet<string>) => void
     selectedId?: string | null
     onSelectedChange?: (id: string | null) => void
-    getMenuItems?: (node: MockFileTreeNode) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    getMenuItems?: (node: MockFileTreeNode) => MaybePromise<readonly MenuAction[]>
     searchClearLabel?: string
     searchKeyword?: string
     onSearchKeywordChange?: (keyword: string) => void
     truncateLabels?: boolean
   }) => {
     const [menuNode, setMenuNode] = useState<MockFileTreeNode | null>(null)
-    const [menuItems, setMenuItems] = useState<readonly CommandContextMenuExtraItem[]>([])
+    const [menuItems, setMenuItems] = useState<readonly MenuAction[]>([])
     const renderNode = (node: MockFileTreeNode) => (
       <div key={node.id}>
         <button
@@ -604,8 +570,8 @@ vi.mock('@renderer/components/FileTree', () => ({
         {menuNode ? (
           <div role="menu" data-testid="file-tree-context-menu">
             {menuItems.map((item, index) =>
-              item.type === 'item' ? (
-                <button key={item.id} type="button" role="menuitem" onClick={item.onSelect}>
+              item.type === 'command' ? (
+                <button key={item.id} type="button" role="menuitem" onClick={item.run}>
                   {item.icon ? <span data-testid={`menuitem-icon-${item.id}`}>{item.icon}</span> : null}
                   {item.label}
                 </button>
@@ -680,25 +646,25 @@ vi.mock('@renderer/components/OpenTarget', async (importOriginal) => ({
       ...(pathKind === 'file'
         ? [
             {
-              type: 'item' as const,
+              type: 'command' as const,
               id: 'system-default',
               label: 'agent.preview_pane.default_app',
-              onSelect: () => mocks.openPath(targetPath)
+              run: () => mocks.openPath(targetPath)
             }
           ]
         : []),
       {
-        type: 'item' as const,
+        type: 'command' as const,
         id: 'file-manager',
         label: 'Finder',
         icon: <svg aria-hidden="true" data-testid="finder-icon" />,
-        onSelect: () => (pathKind === 'file' ? mocks.showInFolder(targetPath) : mocks.openPath(targetPath))
+        run: () => (pathKind === 'file' ? mocks.showInFolder(targetPath) : mocks.openPath(targetPath))
       },
       ...mocks.externalApps.map((app) => ({
-        type: 'item' as const,
+        type: 'command' as const,
         id: `app-${app.id}`,
         label: app.name,
-        onSelect: () => mocks.windowOpen(`editor://${app.id}${targetPath}`)
+        run: () => mocks.windowOpen(`editor://${app.id}${targetPath}`)
       }))
     ]
   }
@@ -708,8 +674,8 @@ const commandMenuMocks = vi.hoisted(() => ({
   calls: [] as Array<{
     disabled?: boolean
     location?: string
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
-    getExtraItems?: (event: unknown) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    pendingContributions?: readonly MenuAction[]
+    resolveContributions?: (event: unknown) => MaybePromise<readonly MenuAction[]>
   }>
 }))
 
@@ -718,18 +684,18 @@ vi.mock('@renderer/components/command', () => ({
     children,
     disabled,
     location,
-    extraItems,
-    pendingExtraItems = extraItems,
-    getExtraItems
+    contributions,
+    pendingContributions = contributions,
+    resolveContributions
   }: {
     children?: React.ReactNode
     disabled?: boolean
     location?: string
-    extraItems?: readonly CommandContextMenuExtraItem[]
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
-    getExtraItems?: (event: unknown) => MaybePromise<readonly CommandContextMenuExtraItem[]>
+    contributions?: readonly MenuAction[]
+    pendingContributions?: readonly MenuAction[]
+    resolveContributions?: (event: unknown) => MaybePromise<readonly MenuAction[]>
   }) => {
-    commandMenuMocks.calls.push({ disabled, location, pendingExtraItems, getExtraItems })
+    commandMenuMocks.calls.push({ disabled, location, pendingContributions, resolveContributions })
     return <>{children}</>
   }
 }))
@@ -1214,10 +1180,11 @@ describe('ArtifactPane', () => {
     )
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     const attach = items[0]
-    if (attach?.type !== 'item' || attach.id !== 'artifact-pane.file.attach') throw new Error('Attach must come first')
-    attach.onSelect()
+    if (attach?.type !== 'command' || attach.id !== 'artifact-pane.file.attach')
+      throw new Error('Attach must come first')
+    attach.run()
     expect(onAttach).toHaveBeenCalledWith('/managed/message-files/entry-1.md', 'file', 'report.md')
   })
 
@@ -1250,7 +1217,9 @@ describe('ArtifactPane', () => {
     await screen.findByTestId('artifact-file-preview-overlay')
 
     // The tab strip renders its menus in order, so the last resolver belongs to the attachment tab.
-    const getItems = commandMenuMocks.calls.findLast((c) => c.getExtraItems && !c.pendingExtraItems)?.getExtraItems
+    const getItems = commandMenuMocks.calls.findLast(
+      (c) => c.resolveContributions && !c.pendingContributions
+    )?.resolveContributions
     await getItems?.(undefined)
     expect(mocks.openTargetListCalls.at(-1)).toEqual({
       pathKind: 'file',
@@ -1399,6 +1368,17 @@ describe('ArtifactPane', () => {
     await waitFor(() => expect(mocks.showInFolder).toHaveBeenCalledWith('/Users/suyao/Desktop/记忆商人.md'))
   })
 
+  it('lets the preview header actions wrap and shrink so a narrow pane cannot clip them', async () => {
+    render(<ArtifactPaneHarness previewFileSelection={{ workspacePath: '/tmp/workspace', filePath: 'report.docx' }} />)
+    await screen.findByTestId('artifact-file-preview-overlay')
+
+    // Regression: a no-wrap `shrink-0` group ran past the overlay's clipped edge below ~440px,
+    // leaving refresh, open-in-app and the format toolbar's trailing buttons unclickable.
+    const actions = screen.getByTestId('artifact-file-preview-actions')
+    expect(actions).toHaveClass('flex-wrap', 'min-w-0', 'max-w-full')
+    expect(actions).not.toHaveClass('shrink-0')
+  })
+
   it('focuses the preview overlay after file-tree selection and closes it with Escape', async () => {
     const user = userEvent.setup()
     mockWorkspaceTree('/tmp/workspace', ['README.md'])
@@ -1454,7 +1434,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-README.md'))
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     expect(items.map((item) => (item.type === 'separator' ? '-' : item.id))).toEqual([
       'artifact-pane.file.copy',
       '-',
@@ -1476,14 +1456,14 @@ describe('ArtifactPane', () => {
       ])
     )
 
-    const relative = copy.children.find((item) => item.type === 'item' && item.id.endsWith('copy-relative-path'))
-    if (relative?.type !== 'item') throw new Error('Missing relative path item')
-    await act(async () => relative.onSelect())
+    const relative = copy.children.find((item) => item.type === 'command' && item.id.endsWith('copy-relative-path'))
+    if (relative?.type !== 'command') throw new Error('Missing relative path item')
+    await act(async () => relative.run())
     expect(await navigator.clipboard.readText()).toBe('README.md')
 
     const defaultApp = items[2]
-    if (defaultApp?.type !== 'item') throw new Error('Missing default app item')
-    defaultApp.onSelect()
+    if (defaultApp?.type !== 'command') throw new Error('Missing default app item')
+    defaultApp.run()
     expect(mocks.openedTargets).toEqual(['system-default'])
   })
 
@@ -1499,10 +1479,11 @@ describe('ArtifactPane', () => {
     )
     await waitFor(() => expect(screen.getAllByTestId('tree-node-src').length).toBeGreaterThan(0))
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     const attach = items[0]
-    if (attach?.type !== 'item' || attach.id !== 'artifact-pane.file.attach') throw new Error('Attach must come first')
-    attach.onSelect()
+    if (attach?.type !== 'command' || attach.id !== 'artifact-pane.file.attach')
+      throw new Error('Attach must come first')
+    attach.run()
     expect(onAttach).toHaveBeenCalledWith('/tmp/workspace/src/a.ts', 'file', 'a.ts')
   })
 
@@ -1514,7 +1495,7 @@ describe('ArtifactPane', () => {
     fireEvent.click(screen.getByTestId('tree-node-README.md'))
     await screen.findByTestId('artifact-file-preview-overlay')
 
-    const items = commandMenuMocks.calls.findLast((c) => c.pendingExtraItems?.length)?.pendingExtraItems ?? []
+    const items = commandMenuMocks.calls.findLast((c) => c.pendingContributions?.length)?.pendingContributions ?? []
     expect(items.map((item) => item.type !== 'separator' && item.id)).toEqual(['artifact-pane.file.copy'])
   })
 
@@ -1989,7 +1970,7 @@ describe('ArtifactPane', () => {
     expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
   })
 
-  it('keeps the draft on the new baseline when the conflict dialog is dismissed', async () => {
+  it('writes the draft over an external change only after an explicit choice', async () => {
     mockWorkspaceTree('/tmp/workspace', ['notes.txt'])
     mocks.fsReadText.mockResolvedValue('first\n')
     mocks.ipcRequest
@@ -2011,6 +1992,9 @@ describe('ArtifactPane', () => {
     // Autosave hits the stale-version guard and opens the reload dialog.
     const conflictDialog = await screen.findByRole('dialog', {}, { timeout: 3000 })
     expect(conflictDialog).toHaveTextContent('agent.preview_pane.edit.conflict.title')
+    await userEvent.keyboard('{Escape}')
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'file.edit.write')).toHaveLength(1)
+    expect(conflictDialog).toBeVisible()
     fireEvent.click(within(conflictDialog).getByRole('button', { name: 'agent.preview_pane.edit.conflict.keep_draft' }))
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

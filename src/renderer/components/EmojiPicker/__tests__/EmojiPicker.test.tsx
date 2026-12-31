@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EmojiPicker } from '..'
 import { resetEmojiSupportLevelCacheForTesting } from '../emojiSupport'
 
-const emojiPickerPropsMock = vi.hoisted((): { value: any } => ({ value: undefined }))
+const emojiPickerPropsMock = vi.hoisted((): { value: any; pending?: Promise<void> } => ({ value: undefined }))
 const i18nLanguageMock = vi.hoisted(() => ({ value: 'en-US' }))
 const require = createRequire(import.meta.url)
 const loadSourceEmojiRecords = (locale: 'en' | 'zh' | 'it') =>
@@ -78,6 +78,7 @@ const stubZwjEmojiWidthSupport = () => {
 
 vi.mock('emoji-picker-react', () => {
   const EmojiPickerReact = (props) => {
+    if (emojiPickerPropsMock.pending) throw emojiPickerPropsMock.pending
     emojiPickerPropsMock.value = props
 
     return (
@@ -150,6 +151,7 @@ describe('EmojiPicker', () => {
   beforeEach(() => {
     i18nLanguageMock.value = 'en-US'
     emojiPickerPropsMock.value = undefined
+    emojiPickerPropsMock.pending = undefined
     emojiSupportMock.supportedEmoji = '🫪'
     emojiWidthMock.baselineWidth = 16
     emojiWidthMock.zwjWidth = 36
@@ -181,6 +183,22 @@ describe('EmojiPicker', () => {
     await screen.findByTestId('emoji-picker-react', undefined, { timeout: 10_000 })
     return view
   }
+
+  it('fits the available popover width while loading and after the picker resolves', async () => {
+    // Preserve the profile picker's intrinsic width while leaving room for the avatar popover scrollbar.
+    const widths = ['w-80', 'max-w-[min(100%,calc(100vw-2rem))]']
+    // React.lazy may already have resolved in another test.
+    const { promise, resolve } = Promise.withResolvers<void>()
+    emojiPickerPropsMock.pending = promise
+    render(<EmojiPicker onEmojiClick={vi.fn()} />)
+    expect(screen.getByRole('status')).toHaveClass(...widths)
+
+    emojiPickerPropsMock.pending = undefined
+    resolve()
+    const picker = await screen.findByTestId('emoji-picker-react', undefined, { timeout: 10_000 })
+    expect(picker.parentElement).toHaveClass(...widths)
+    expect(emojiPickerPropsMock.value).toMatchObject({ width: '100%', height: '100%' })
+  })
 
   it('uses the bundled country flag font for native emojis on Windows', () => {
     const windowsNativeEmojiRule = emojiPickerCss.match(

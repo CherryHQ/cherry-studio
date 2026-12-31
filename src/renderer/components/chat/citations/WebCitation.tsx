@@ -51,7 +51,7 @@ export const WebCitationCard: React.FC<{
 
   return (
     <SelectionContextMenu openBrowserUrl={actions?.openBrowserUrl ?? providerActions?.openBrowserUrl}>
-      <div className="group relative flex w-full flex-col py-3 transition-all duration-300">
+      <div className="group relative flex w-full flex-col py-3 transition-colors duration-300">
         <div className="relative mb-1.5 flex w-full flex-row items-center gap-2">
           {citation.showFavicon && getCitationHostname(citation) && (
             <Favicon hostname={getCitationHostname(citation)!} alt={citation.title || citation.hostname || ''} />
@@ -139,7 +139,11 @@ export const WebCitationHoverContent: React.FC<{ citation: WebCitationHoverData;
     (event: React.MouseEvent<HTMLAnchorElement>) => {
       if (!openExternalUrl) return
       event.preventDefault()
-      void openExternalUrl(citation.url)
+      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        void openExternalUrl(citation.url)
+      } else {
+        void openExternalUrl(citation.url, { preserveDefaultRouting: true })
+      }
     },
     [citation.url, openExternalUrl]
   )

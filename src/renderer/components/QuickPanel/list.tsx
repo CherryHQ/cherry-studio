@@ -157,30 +157,40 @@ export function QuickPanelFooter({
         <div
           className="flex shrink-0 flex-nowrap items-center justify-start gap-1"
           data-testid="quick-panel-footer-actions">
-          {actions.map((action) => (
-            <NormalTooltip key={action.id} content={action.tooltip ?? action.ariaLabel} side="top" sideOffset={6}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label={action.ariaLabel}
-                aria-current={activeActionId === action.id ? 'true' : undefined}
-                disabled={action.disabled}
-                className={cn(
-                  'h-6 max-w-full shrink-0 gap-1 text-[12px] text-muted-foreground',
-                  compact ? 'px-1' : 'px-1.5',
-                  activeActionId === action.id && 'bg-accent text-accent-foreground'
-                )}
-                onFocus={() => onActionFocus?.(action)}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onAction?.(action)
-                }}>
-                {action.icon ? <span className="shrink-0 [&>svg]:size-3.5">{action.icon}</span> : null}
-                <span className={cn('truncate', compact && 'sr-only')}>{action.label}</span>
-              </Button>
-            </NormalTooltip>
-          ))}
+          {actions.map((action) => {
+            const tooltipContent = action.tooltip ?? (compact ? action.ariaLabel : undefined)
+            const showTooltip = tooltipContent && (compact || tooltipContent !== action.label)
+
+            return (
+              <NormalTooltip
+                key={action.id}
+                content={tooltipContent}
+                open={showTooltip ? undefined : false}
+                side="top"
+                sideOffset={6}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={action.ariaLabel}
+                  aria-current={activeActionId === action.id ? 'true' : undefined}
+                  disabled={action.disabled}
+                  className={cn(
+                    'h-6 max-w-full shrink-0 gap-1 text-[12px] text-muted-foreground',
+                    compact ? 'px-1' : 'px-1.5',
+                    activeActionId === action.id && 'bg-accent text-accent-foreground'
+                  )}
+                  onFocus={() => onActionFocus?.(action)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onAction?.(action)
+                  }}>
+                  {action.icon ? <span className="shrink-0 [&>svg]:size-3.5">{action.icon}</span> : null}
+                  <span className={cn('truncate', compact && 'sr-only')}>{action.label}</span>
+                </Button>
+              </NormalTooltip>
+            )
+          })}
         </div>
       </div>
       <div

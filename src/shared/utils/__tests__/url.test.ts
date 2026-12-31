@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest'
 
-import { isHttpUrl } from '../url'
+import { isHttpUrl, sanitizeUrl } from '../url'
+
+describe('sanitizeUrl', () => {
+  it('preserves the target of Unicode and escaped paths and fragments', () => {
+    const url = 'https://docs.example/指南/Release%20Notes/C%23#第一章'
+    expect(sanitizeUrl(url)).toBe(new URL(url).href)
+  })
+
+  it('keeps encoded separators and literal percent escapes distinct from query parameters', () => {
+    const url = 'https://docs.example/a%2Fb/%2520?name=%2520#part%20one'
+    expect(sanitizeUrl(url)).toBe(url)
+  })
+
+  it('still rejects non-HTTP links', () => {
+    expect(() => sanitizeUrl('file:///tmp/report')).toThrow()
+  })
+})
 
 describe('isHttpUrl', () => {
   it('returns true for valid http and https URLs', () => {
