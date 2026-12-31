@@ -294,6 +294,25 @@ describe('dictationTool', () => {
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
   })
 
+  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+    const rendered = renderRuntime()
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.dictation.phase.preparing'])
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('.lucide-loader-circle')).toBeNull()
+  })
+
   it.each([
     { phase: 'failed', retryAvailable: true, recoveryAvailable: false, error: 'transcription_failed' },
     { phase: 'recorded', recoveryAvailable: false },

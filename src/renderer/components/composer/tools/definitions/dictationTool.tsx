@@ -108,15 +108,16 @@ export function useDictationLauncher(t: TFunction) {
               : retryAvailable
                 ? t('settings.voice.action.retry')
                 : t('chat.input.dictation.action.start')
-    const icon = processing ? (
-      <LoaderCircle className="motion-safe:animate-spin" />
-    ) : phase === 'failed' && retryAvailable ? (
-      <RotateCcw />
-    ) : phase === 'recovery' ? (
-      <Undo2 />
-    ) : (
-      <VoiceInputIcon listening={phase === 'starting' || phase === 'recording'} />
-    )
+    const icon =
+      processing || preparing ? (
+        <LoaderCircle className="motion-safe:animate-spin" />
+      ) : phase === 'failed' && retryAvailable ? (
+        <RotateCcw />
+      ) : phase === 'recovery' ? (
+        <Undo2 />
+      ) : (
+        <VoiceInputIcon listening={phase === 'starting' || phase === 'recording'} />
+      )
     const submenu: ComposerToolLauncher[] = []
 
     if (phase === 'recording') {

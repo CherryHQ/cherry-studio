@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     phase: string
     elapsedMs: number
     recoveryAvailable: boolean
+    preparing?: true
     retryAvailable?: true
     error?: string
   },
@@ -111,5 +112,19 @@ describe('DictationControls', () => {
     const returnedIcon = document.querySelector('[data-slot="voice-input-icon"]')
     expect(returnedIcon).toHaveAttribute('data-state', 'idle')
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+  })
+
+  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+    render(<DictationControls targetId="notes:test" disabled={false} focusInput={vi.fn()} />)
+
+    emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false })
+    expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' })).toBeEnabled()
+
+    emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })
 })

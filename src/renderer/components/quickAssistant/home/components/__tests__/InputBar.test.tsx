@@ -24,6 +24,7 @@ const voice = vi.hoisted(() => ({
     phase: string
     elapsedMs: number
     recoveryAvailable: boolean
+    preparing?: true
     retryAvailable?: true
     error?: string
   },
@@ -350,6 +351,29 @@ describe('InputBar', () => {
     act(() => emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
     expect(idleIcon).toHaveAttribute('data-state', 'idle')
+  })
+
+  it('shows a spinner instead of the listening wave while speech files are being prepared', () => {
+    render(
+      <InputBar
+        text=""
+        placeholder="Ask a model"
+        loading={false}
+        dictationTargetId="quick-assistant-input:temp-topic"
+        handleKeyDown={vi.fn()}
+        handleChange={vi.fn()}
+      />
+    )
+
+    act(() => emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }))
+    expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
+    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
+
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
+    expect(document.querySelector('.lucide-loader-circle')).toBeNull()
   })
 
   it('shows stable configuration recovery without choosing a fallback', async () => {

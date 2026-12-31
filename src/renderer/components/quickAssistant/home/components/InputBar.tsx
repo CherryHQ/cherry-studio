@@ -113,7 +113,7 @@ const InputBar = ({
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
-  const isListening = dictation.phase === 'starting' || dictation.phase === 'recording'
+  const isListening = (dictation.phase === 'starting' && !dictation.preparing) || dictation.phase === 'recording'
   const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || isListening)
 
   return (
@@ -156,7 +156,7 @@ const InputBar = ({
           <VoiceInputIcon listening={isListening} className="size-4" />
         </Button>
       )}
-      {enabled && ['stopping', 'transcribing'].includes(dictation.phase) && (
+      {enabled && (dictation.preparing || ['stopping', 'transcribing'].includes(dictation.phase)) && (
         <LoaderCircle aria-hidden className="size-4 text-muted-foreground motion-safe:animate-spin" />
       )}
       {enabled && ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase) && (

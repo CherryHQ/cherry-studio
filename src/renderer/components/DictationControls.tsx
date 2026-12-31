@@ -52,8 +52,8 @@ export function DictationControls({
   const snapshot = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
-  const isListening = snapshot.phase === 'starting' || snapshot.phase === 'recording'
-  const isProcessing = snapshot.phase === 'stopping' || snapshot.phase === 'transcribing'
+  const isListening = (snapshot.phase === 'starting' && !snapshot.preparing) || snapshot.phase === 'recording'
+  const isProcessing = snapshot.preparing || snapshot.phase === 'stopping' || snapshot.phase === 'transcribing'
   const showVoiceButton = snapshot.phase === 'idle' || isListening
   const run = (action: () => Promise<unknown>) => {
     void action()
