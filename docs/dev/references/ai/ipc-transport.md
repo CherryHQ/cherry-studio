@@ -57,7 +57,9 @@ A deferred result is addressed by `{ topicId, messageId, toolCallId }`. The refe
 
 `status: 'ready'` carries the requested purpose. The current handler returns `unavailable` when neither the live owner nor persisted output can resolve the identity. The protocol also permits `pending`; consumers retry it on relevant invalidation or reattachment. Neither availability status changes the tool execution state, and `unavailable` is not an execution failure.
 
-Knowledge saves request `full` with `allowExcerpt: false`. A missing persisted blob fails the save. Other readers retain the excerpt fallback.
+Knowledge saves request `full` with `allowExcerpt: false`. A missing or unreadable persisted tool-output text blob fails the save. By default, full reads can return a text excerpt. The renderer caches these two policies separately.
+
+The excerpt policy applies only to text. If a media file is unavailable, the reader keeps its reference (for example, `image_ref`) and the save can continue with the remaining content.
 
 Ordinary deferred cards fetch details when opened. Generic readers page serialized text and load bounded media previews; specialized cards use bounded previews. Legacy entity ranges retain the skeleton and inline values, followed by blob bodies labeled with their field paths. Copy and export request `full` explicitly, including meta-tool cards that display bounded previews. A replacement invalidates the current reader and restarts pagination from byte zero; cursors do not pin historical values.
 
