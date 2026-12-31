@@ -44,7 +44,7 @@ This module does not modify `VoiceSessionService`, `PcmCapture`, `src/main/ai/lo
 - Output events and `reading` are identical regardless of input chunk size once the same stream of frames is pushed.
 - `atMs` reports voice onset or offset on the `startFrame / 16` clock, never the later confirmation timestamp.
 - Open speech continues while the probability stays at or above `endThreshold`. By default that is `0.15` below `threshold` and at least `0.01`, but never above `threshold`.
-- The detector keeps no audio. A caller that needs the sound before `speech-started` buffers its own look-back, `minSpeechMs` rounded up to 32 ms, and one chunk, and reads from `atMs - lookBackMs`.
+- The detector keeps no audio. A caller that needs the sound before `speech-started` buffers its own look-back, `minSpeechMs` rounded up to a multiple of 32 ms (at least 32), and one chunk, and reads from `atMs - lookBackMs`.
 - Non-finite samples or invalid `startFrame` values (negative, non-integer, unsafe integer, or `NaN`) throw `VoiceRuntimeError('invalid_audio')` without mutating internal model or window state.
 - Invalid configuration (`threshold` outside `(0, 1]`, `endThreshold` outside `(0, threshold]`, or negative / non-finite `minSpeechMs` or `minSilenceMs`) rejects with `RangeError`.
 - `pause()` emits `speech-ended` at the last voiced frame if speech is open, resets RNN and window buffers, resets `reading` to idle, and ignores incoming audio until `resume()`.

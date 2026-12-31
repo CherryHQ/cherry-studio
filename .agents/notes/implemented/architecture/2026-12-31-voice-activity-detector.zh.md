@@ -44,7 +44,7 @@ Status: implemented
 - 输入同一帧序列时，无论分块大小如何，输出事件与 `reading` 完全一致。
 - `atMs` 始终按 `startFrame / 16` 时钟报告语音开始或结束时刻，而不是更晚的确认时刻。
 - 只要概率不低于 `endThreshold`，正在进行的语音段就会延续。默认值比 `threshold` 低 `0.15`，不低于 `0.01`，但绝不高于 `threshold`。
-- 检测器不保存音频。调用方如需 `speech-started` 之前的声音，应自行缓冲所需的回看时长、按 32 毫秒向上取整的 `minSpeechMs` 以及一个分块，并从 `atMs - lookBackMs` 处开始读取。
+- 检测器不保存音频。调用方如需 `speech-started` 之前的声音，应自行缓冲所需的回看时长、按 32 毫秒的倍数向上取整（至少 32 毫秒）的 `minSpeechMs`，以及一个分块，并从 `atMs - lookBackMs` 处开始读取。
 - 非有限采样值或无效 `startFrame`（负数、非整数、非安全整数或 `NaN`）会抛出 `VoiceRuntimeError('invalid_audio')`，且不破坏模型或窗口内部状态。
 - 无效配置（`threshold` 不在 `(0, 1]` 内，`endThreshold` 不在 `(0, threshold]` 内，或 `minSpeechMs` / `minSilenceMs` 为负数或非有限值）会在创建时抛出 `RangeError`。
 - `pause()` 在正在说话时于最后有声帧发出 `speech-ended`，重置 RNN 与窗口缓冲，将 `reading` 重置为空闲状态，并在 `resume()` 前忽略所有音频。
