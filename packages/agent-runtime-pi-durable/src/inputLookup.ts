@@ -121,8 +121,9 @@ export function submissionState(
     if (message?.role === 'assistant') {
       const reason = message.stopReason
       const completed = reason === 'stop' && !message.content.some((part) => part.type === 'toolCall')
-      // The run budget's refusal reaches the model as a meter refusal (#23227).
-      const runLimited = isRunLimitRefusal(message.errorMessage)
+      // The run budget's refusal reaches the model as a meter refusal (#23227). An abort is the user's
+      // stop, not the cap, so it keeps its own reason even when a sibling was refused.
+      const runLimited = reason !== 'aborted' && isRunLimitRefusal(message.errorMessage)
       terminal = {
         outcome: completed
           ? 'completed'
@@ -152,7 +153,8 @@ export function submissionState(
     const detail = typeof record.detail === 'string' ? record.detail : undefined
     // A capped run settles as model_error; the detail carries the refusal, or the persisted refusal
     // for exactly this submission's run does when the failure detail keeps the original overflow (#23227).
-    const runLimited = isRunLimitRefusal(detail) || runRefusal !== undefined
+    // A stop is never a cap refusal: preserve the native aborted reason for the observer.
+    const runLimited = record.reason !== 'aborted' && (isRunLimitRefusal(detail) || runRefusal !== undefined)
     terminal = {
       outcome:
         record.reason === 'aborted'
