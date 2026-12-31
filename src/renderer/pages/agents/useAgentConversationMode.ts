@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
@@ -29,9 +29,11 @@ export function matchesConversationMode(session: AgentSessionEntity, mode: Agent
 
 interface UseAgentConversationModeOptions {
   routeMode: AgentConversationMode | undefined
+  routeSessionId: string | undefined
   visibleSession: AgentSessionEntity | null | undefined
   agentSessionsSource: AgentSessionsSource
   openTab: (url: string, options?: { forceNew?: boolean }) => unknown
+  syncRouteMode?: (mode: AgentConversationMode) => void
   closeHistoryRecords: () => void
   activateSession: (session: AgentSessionEntity) => void
   createAndActivateEmptySession: (defaults?: CreateAgentSessionDefaults) => Promise<AgentSessionEntity | null>
@@ -39,9 +41,11 @@ interface UseAgentConversationModeOptions {
 
 export function useAgentConversationMode({
   routeMode,
+  routeSessionId,
   visibleSession,
   agentSessionsSource,
   openTab,
+  syncRouteMode,
   closeHistoryRecords,
   activateSession,
   createAndActivateEmptySession
@@ -76,6 +80,17 @@ export function useAgentConversationMode({
         ? 'work'
         : 'chat'
     : (explicitMode ?? routeMode ?? 'chat')
+
+  const onSyncRouteMode = useEffectEvent((mode: AgentConversationMode) => {
+    syncRouteMode?.(mode)
+  })
+
+  useEffect(() => {
+    if (visibleSession && routeSessionId && routeSessionId !== visibleSession.id) return
+    if (!visibleSession && !explicitMode) return
+    if (routeMode === conversationMode) return
+    onSyncRouteMode(conversationMode)
+  }, [conversationMode, explicitMode, routeMode, routeSessionId, visibleSession])
 
   const clearExplicitMode = useCallback(() => {
     setExplicitModeOverride({ sessionId: visibleSessionId, routeMode, mode: null })

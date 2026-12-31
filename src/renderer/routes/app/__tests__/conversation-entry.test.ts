@@ -35,9 +35,9 @@ describe('conversation entry route guards', () => {
     })
   })
 
-  it('redirects a /app/chat entry carrying topicId to /app/agents sessionId', async () => {
+  it('redirects a /app/chat entry carrying topicId to /app/agents sessionId in chat mode', async () => {
     await expect(chatBeforeLoad({ search: { topicId: 'topic-a' } })).rejects.toMatchObject({
-      options: { to: '/app/agents', search: { sessionId: 'topic-a' }, replace: true }
+      options: { to: '/app/agents', search: { sessionId: 'topic-a', mode: 'chat' }, replace: true }
     })
   })
 
@@ -53,7 +53,7 @@ describe('conversation entry route guards', () => {
     mocks.resolveAgentEntrySessionIdForMode.mockResolvedValue('session-chat')
 
     await expect(agentBeforeLoad({ search: { mode: 'chat' } })).rejects.toMatchObject({
-      options: { to: '/app/agents', search: { sessionId: 'session-chat' }, replace: true }
+      options: { to: '/app/agents', search: { sessionId: 'session-chat', mode: 'chat' }, replace: true }
     })
     expect(mocks.resolveAgentEntrySessionIdForMode).toHaveBeenCalledWith('chat')
   })
@@ -88,11 +88,11 @@ describe('conversation entry route guards', () => {
     await expect(agentBeforeLoad({ search: { intent: 'feedback' } })).resolves.toBeUndefined()
   })
 
-  it('redirects a /app/chat assistantId entry to the resolved agent session when present', async () => {
+  it('redirects a /app/chat assistantId entry to the resolved agent session in chat mode when present', async () => {
     mocks.resolveAgentEntrySessionIdForAgent.mockResolvedValue('session-assistant')
 
     await expect(chatBeforeLoad({ search: { assistantId: 'assistant-1' } })).rejects.toMatchObject({
-      options: { to: '/app/agents', search: { sessionId: 'session-assistant' }, replace: true }
+      options: { to: '/app/agents', search: { sessionId: 'session-assistant', mode: 'chat' }, replace: true }
     })
   })
 

@@ -301,7 +301,7 @@ describe('sidebar conversation navigation', () => {
     await activateShortcut(context, 'core.app', 'agents')
 
     expect(state.activeTabId).toBe('current')
-    expect(state.tabs.find((tab) => tab.id === 'current')?.url).toBe('/app/agents')
+    expect(state.tabs.find((tab) => tab.id === 'current')?.url).toBe('/app/agents?mode=work')
     expect(state.tabs.find((tab) => tab.id === 'other-agent')?.url).toBe('/app/agents?sessionId=session-1')
   })
 

@@ -874,9 +874,17 @@ const AgentPage = () => {
     handleOpenConversationModeInNewTab
   } = useAgentConversationMode({
     routeMode: routeSearch.mode,
+    routeSessionId,
     visibleSession,
     agentSessionsSource,
     openTab,
+    syncRouteMode: (mode) => {
+      void navigate({
+        to: '/app/agents',
+        search: (prev) => ({ ...prev, mode }),
+        replace: true
+      })
+    },
     closeHistoryRecords,
     activateSession,
     createAndActivateEmptySession

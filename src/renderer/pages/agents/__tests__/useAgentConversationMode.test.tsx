@@ -35,13 +35,17 @@ describe('useAgentConversationMode', () => {
     const workSession = makeSession('work-1', 'user')
     const source = makeSource([chatSession, workSession])
 
+    const syncRouteMode = vi.fn()
+
     const { result, rerender } = renderHook(
       ({ visibleSession }: { visibleSession: AgentSessionEntity }) =>
         useAgentConversationMode({
           routeMode: undefined,
+          routeSessionId: visibleSession.id,
           visibleSession,
           agentSessionsSource: source,
           openTab: vi.fn(),
+          syncRouteMode,
           closeHistoryRecords: vi.fn(),
           activateSession: vi.fn(),
           createAndActivateEmptySession: vi.fn().mockResolvedValue(null)
@@ -50,6 +54,7 @@ describe('useAgentConversationMode', () => {
     )
 
     expect(result.current.conversationMode).toBe('chat')
+    expect(syncRouteMode).toHaveBeenCalledWith('chat')
     expect(result.current.modeScopedSessions.map((s) => s.id)).toEqual(['chat-1'])
     expect(result.current.modeScopedSessionsSource.sessions.map((s) => s.id)).toEqual(['chat-1'])
     expect(result.current.modeScopedSessionsSource.readSessionListItems().map((s) => s.id)).toEqual(['chat-1'])
@@ -57,6 +62,7 @@ describe('useAgentConversationMode', () => {
     rerender({ visibleSession: workSession })
 
     expect(result.current.conversationMode).toBe('work')
+    expect(syncRouteMode).toHaveBeenCalledWith('work')
     expect(result.current.modeScopedSessions.map((s) => s.id)).toEqual(['work-1'])
     expect(result.current.modeScopedSessionsSource.sessions.map((s) => s.id)).toEqual(['work-1'])
     expect(result.current.modeScopedSessionsSource.readSessionListItems().map((s) => s.id)).toEqual(['work-1'])
@@ -72,7 +78,8 @@ describe('useAgentConversationMode', () => {
 
     const { result } = renderHook(() =>
       useAgentConversationMode({
-        routeMode: undefined,
+        routeMode: 'chat',
+        routeSessionId: chatSession.id,
         visibleSession: chatSession,
         agentSessionsSource: source,
         openTab,

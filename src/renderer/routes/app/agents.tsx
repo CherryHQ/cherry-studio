@@ -36,7 +36,7 @@ export const Route = createFileRoute('/app/agents')({
     if (search.mode) {
       const sessionId = await resolveAgentEntrySessionIdForMode(search.mode)
       if (sessionId) {
-        throw redirect({ to: '/app/agents', search: { sessionId }, replace: true })
+        throw redirect({ to: '/app/agents', search: { sessionId, mode: search.mode }, replace: true })
       }
       return
     }

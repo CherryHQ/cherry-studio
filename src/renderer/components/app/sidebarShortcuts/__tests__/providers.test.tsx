@@ -39,6 +39,8 @@ describe('core sidebar shortcut providers', () => {
   })
 
   it.each([
+    ['core.app', 'agents', 'workspace', '/app/agents?mode=work'],
+    ['core.app', 'assistants', 'workspace', '/app/chat'],
     ['core.app', 'files', 'workspace', '/app/files'],
     ['core.app', 'api_gateway', 'workspace', '/app/api-gateway'],
     ['core.app', 'phone_remote', 'workspace', '/app/phone-remote'],

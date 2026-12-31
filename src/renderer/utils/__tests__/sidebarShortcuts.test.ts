@@ -11,7 +11,8 @@ import {
   getVisibleSidebarShortcutItems,
   normalizeSidebarShortcutItems,
   removeSidebarShortcut,
-  reorderSidebarShortcuts
+  reorderSidebarShortcuts,
+  resolveSidebarActiveItem
 } from '../sidebar'
 
 const shortcut = (providerId: string, resourceId: string, activationId?: string): SidebarShortcutItem => {
@@ -51,19 +52,27 @@ describe('sidebar shortcut storage transforms', () => {
     expect(addSidebarShortcut([agent, notes], tasks.target)).toEqual([agent, notes, tasks])
   })
 
-  it('canonicalizes and deduplicates legacy assistant/topic shortcuts into unified agent/session targets', () => {
-    const legacyApp = shortcut('core.app', 'assistants')
-    const unifiedApp = shortcut('core.app', 'agents')
+  it('keeps Chat (assistants) and Work (agents) sidebar apps distinct while canonicalizing entity shortcuts', () => {
+    const chatApp = shortcut('core.app', 'assistants')
+    const workApp = shortcut('core.app', 'agents')
     const legacyAssistant = shortcut('core.assistant', 'a-1')
     const unifiedAgent = shortcut('core.agent', 'a-1')
     const legacyTopic = shortcut('core.topic', 't-1')
     const unifiedSession = shortcut('core.agent-session', 't-1')
 
-    expect(normalizeSidebarShortcutItems([legacyApp, unifiedApp, legacyAssistant, legacyTopic])).toEqual([
-      unifiedApp,
+    expect(normalizeSidebarShortcutItems([chatApp, workApp, legacyAssistant, legacyTopic])).toEqual([
+      chatApp,
+      workApp,
       unifiedAgent,
       unifiedSession
     ])
+
+    expect(resolveSidebarActiveItem('/app/chat')).toBe('assistants')
+    expect(resolveSidebarActiveItem('/app/agents?mode=chat')).toBe('assistants')
+    expect(resolveSidebarActiveItem('/app/agents?sessionId=s-1&mode=chat')).toBe('assistants')
+    expect(resolveSidebarActiveItem('/app/agents?mode=work')).toBe('agents')
+    expect(resolveSidebarActiveItem('/app/agents?sessionId=s-2&mode=work')).toBe('agents')
+    expect(resolveSidebarActiveItem('/app/agents?sessionId=s-2')).toBe('agents')
   })
 
   it('preserves prototype-named future items without treating them as legacy resource types', () => {

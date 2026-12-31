@@ -51,6 +51,7 @@ const SIDEBAR_APP_DEFINITIONS = [
   {
     id: 'agents',
     routePrefix: '/app/agents',
+    resolveUrl: () => '/app/agents?mode=work',
     conversationRoute: {
       keyFromUrl: (url) => getConversationSearchParamFromUrl(url, CONVERSATION_ROUTES.agent.keyParam),
       urlForKey: (key) => conversationRouteUrl({ conversationType: 'agent', conversationId: key })
@@ -126,13 +127,24 @@ export function getSidebarApp(id: SidebarAppId): SidebarApp | undefined {
   return SIDEBAR_APP_BY_ID[id]
 }
 
+function isUrlMatchingPrefix(prefix: string, url: string): boolean {
+  return url === prefix || url.startsWith(`${prefix}/`) || url.startsWith(`${prefix}?`)
+}
+
 /**
  * A tab belongs to an app when its url is the route itself, a path sub-route,
  * or a query-param instance of it. Shared by the sidebar dispatcher and the
  * conversation-navigation boundary so the matcher lives in exactly one place.
  */
 export function tabBelongsToApp(app: SidebarApp, url: string): boolean {
-  return url === app.routePrefix || url.startsWith(`${app.routePrefix}/`) || url.startsWith(`${app.routePrefix}?`)
+  if (app.id === 'assistants') {
+    if (isUrlMatchingPrefix(app.routePrefix, url)) return true
+    return isUrlMatchingPrefix('/app/agents', url) && parseAppRouteUrl(url)?.searchParams.get('mode') === 'chat'
+  }
+  if (app.id === 'agents') {
+    return isUrlMatchingPrefix(app.routePrefix, url) && parseAppRouteUrl(url)?.searchParams.get('mode') !== 'chat'
+  }
+  return isUrlMatchingPrefix(app.routePrefix, url)
 }
 
 /**
@@ -229,9 +241,6 @@ function canonicalizeProviderId(providerId: string): string {
 
 function canonicalizeShortcutTarget(target: SidebarShortcutTarget): SidebarShortcutTarget {
   const { providerId, resourceId } = target.locator
-  if (providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.APP && resourceId === 'assistants') {
-    return createSidebarShortcutTarget(SIDEBAR_SHORTCUT_PROVIDER_IDS.APP, 'agents', target.activationId)
-  }
   const canonicalProviderId = canonicalizeProviderId(providerId)
   if (canonicalProviderId !== providerId) {
     return createSidebarShortcutTarget(canonicalProviderId, resourceId, target.activationId)
