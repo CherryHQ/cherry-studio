@@ -59,6 +59,7 @@ function fixture() {
     },
     undefined,
     undefined,
+    undefined,
     () => allowed
   )
   const load = () => publication.read(owner, scope, signal, ['summary'])

@@ -15,11 +15,12 @@ import type {
 } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
-import { deniedAccess } from './access'
+import { deniedAccess, officialHostAccess } from './access'
 import type { Release } from './contracts'
 import { readOfficialDisplay, readPayload, writePayload } from './installed'
+import { retiredBuiltinForOfficial } from './legacyBuiltins'
 import { type OfficialActivation, readPending, writePending } from './OfficialActivation'
-import type { DownloadOptions, OfficialPluginClient } from './OfficialPluginClient'
+import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './OfficialPluginClient'
 
 export async function officialOffers(
   releases: Release[],
@@ -124,7 +125,7 @@ export class OfficialInstaller {
     if (this.previews.size >= 4) throw new Error('Too many outstanding official previews')
     const previewId = randomUUID()
     const { archive, release, bytes } = pkg
-    const hostAccess = [...archive.manifest.extension.hostAccess]
+    const hostAccess = officialHostAccess(archive.manifest.extension.hostAccess)
     const update: OfficialPluginPreview['update'] = base && {
       base,
       added: hostAccess.filter((key) => !previous.includes(key)),
@@ -203,6 +204,8 @@ export class OfficialInstaller {
         }
         return application.get('DbService').withWriteTx((tx) => {
           if (pluginService.existsTx(tx, pluginId)) throw new Error('Plugin identity already occupied')
+          const retiredBuiltin = retiredBuiltinForOfficial(pluginId)
+          if (retiredBuiltin) pluginService.disableExistingBuiltinTx(tx, retiredBuiltin)
           return pluginInstallationService.upsertTx(tx, {
             id: pluginId,
             version,
@@ -214,6 +217,54 @@ export class OfficialInstaller {
           })
         })
       })
+      this.discard((p) => p.release.pluginId === pluginId)
+      return row
+    } catch (error) {
+      if (createdFile) await rm(createdFile, { force: true })
+      throw error
+    }
+  }
+
+  async installMigrated(pkg: VerifiedPackage, builtinId: string, signal?: AbortSignal) {
+    const { release, archive, bytes } = pkg
+    const { pluginId, version, sourceSha, assetUrl, capabilityDigest } = release
+    const { digest } = archive
+    const check = () => {
+      signal?.throwIfAborted()
+      this.client.signal.throwIfAborted()
+    }
+    check()
+    const createdFile = await writePayload(pluginId, digest, bytes, 'install')
+    try {
+      const payload = await readPayload(pluginId, digest)
+      const row = await this.client.withVerified(pluginId, version, payload, (verified) => {
+        check()
+        if (verified.archive.digest !== digest || verified.release.capabilityDigest !== capabilityDigest)
+          throw new Error('Stale official migration package')
+        return application.get('DbService').withWriteTx((tx) => {
+          if (!pluginService.isBuiltinEnabledTx(tx, builtinId)) return null
+          const existing = pluginInstallationService.getByIdTx(tx, pluginId)
+          if (existing) {
+            if (existing.source === 'official') pluginService.disableExistingBuiltinTx(tx, builtinId)
+            return null
+          }
+          if (pluginService.existsTx(tx, pluginId)) return null
+          pluginService.disableExistingBuiltinTx(tx, builtinId)
+          return pluginInstallationService.upsertTx(tx, {
+            id: pluginId,
+            version,
+            source: 'official',
+            sourceUrl: assetUrl,
+            commitSha: sourceSha,
+            digest,
+            installState: 'installed-disabled'
+          })
+        })
+      })
+      if (!row) {
+        if (createdFile) await rm(createdFile, { force: true })
+        return null
+      }
       this.discard((p) => p.release.pluginId === pluginId)
       return row
     } catch (error) {

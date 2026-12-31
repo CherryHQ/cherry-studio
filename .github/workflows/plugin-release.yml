@@ -19,7 +19,7 @@ on:
         description: npm integrity for revoke, published version for floor or full merge SHA for recover
       approvals:
         type: string
-        description: On renew only, replace all reviewed archive approvals with this JSON array (blank preserves, [] clears)
+        description: On renew only, replace all live update approvals with this JSON array (blank preserves, [] clears)
 
 permissions:
   contents: read

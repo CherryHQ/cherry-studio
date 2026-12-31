@@ -33,7 +33,7 @@ pnpm dev
 
 [模板](../../../../packages/plugin-cli/src/init.ts)始终包含服务端入口。省略 `--worker` 可跳过交互式摘要，省略 `--page` 可跳过隔离的 WebView。编辑器使用的 `community.schema.json` 与 CLI 共用同一套定义。`pnpm dev` 监听本地改动并重新构建，不会将插件载入桌面会话。打包前请先停止监听。
 
-在 `extensions.com.cherryai.studio` 中声明宿主要求。`engines.sdk` 指定宿主契约版本范围，SDK 和 CLI 依赖指定开发工具版本。服务端导入和 Worker 权限见[插件依赖](README.md)。在 `setup(ctx)` 中注册插件功能，包括 MCP 服务。
+在 `extensions.com.cherryai.studio` 中声明宿主要求。`engines.sdk` 指定宿主契约版本范围，SDK 和 CLI 依赖指定开发工具版本。服务端导入和 Worker 声明见[插件依赖](README.md)。在 `setup(ctx)` 中注册插件功能，包括 MCP 服务。
 
 ## 校验插件包
 

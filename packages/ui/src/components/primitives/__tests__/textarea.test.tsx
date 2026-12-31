@@ -27,4 +27,16 @@ describe('TextareaInput', () => {
     expect(field).toHaveClass('field-sizing-content')
     expect(field).toHaveClass('resize-none')
   })
+
+  it('uses viewport-independent desktop typography and supports sm size', () => {
+    const { rerender } = render(<Input aria-label="Comment" />)
+
+    const field = screen.getByRole('textbox', { name: 'Comment' })
+    expect(field).toHaveClass('text-sm')
+    expect(field).not.toHaveClass('text-lg', 'md:text-sm')
+
+    rerender(<Input aria-label="Comment" size="sm" />)
+    expect(field).toHaveClass('text-xs')
+    expect(field).not.toHaveClass('text-sm', 'text-lg', 'md:text-sm')
+  })
 })

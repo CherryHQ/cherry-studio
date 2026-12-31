@@ -75,6 +75,7 @@ import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { findExecutableInEnv } from '@main/utils/commandResolver'
+import { prepareAtomicWrite } from '@main/utils/file'
 import { crossPlatformSpawn } from '@main/utils/processRunner'
 import type { AgentSessionBackgroundTask } from '@shared/ai/agentSessionBackgroundTasks'
 import { AgentSessionCostSnapshotSchema } from '@shared/ai/agentSessionCost'
@@ -104,6 +105,7 @@ import {
   type CherrySubagentMessageMeta
 } from '@shared/data/types/uiParts'
 import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 
 import { CHERRY_GATEWAY_SERVER_NAME } from '../../mcp/gateway/types'
@@ -1747,7 +1749,16 @@ export class AcpConnection extends LocalConnection {
           }
           if (signal.aborted) throw acpHostError.cancelled()
           await fs.mkdir(path.dirname(targetPath), { recursive: true })
-          await fs.writeFile(targetPath, params.content, { signal })
+          // Renaming a staged file only requires directory permissions on POSIX. Respect read-only targets too.
+          await fs.access(targetPath, fs.constants.W_OK).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          })
+          const write = await prepareAtomicWrite(AbsoluteFilePathSchema.parse(targetPath), params.content)
+          if (signal.aborted) {
+            await write.abort()
+            throw acpHostError.cancelled()
+          }
+          await write.commit()
           if (needsPrompt) this.result(id, { path: targetPath })
           return {}
         } catch (error) {
