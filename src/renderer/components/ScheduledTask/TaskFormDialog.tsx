@@ -781,6 +781,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     guardInvalid,
     guardType,
     guardValue,
+    initialDraft,
     name,
     onOpenChange,
     prompt,
