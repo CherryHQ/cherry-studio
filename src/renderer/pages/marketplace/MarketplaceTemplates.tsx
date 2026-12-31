@@ -85,7 +85,7 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
     <MarketplaceCard
       name={item.name}
       description={description}
-      selectableDescription
+      separateDescription
       icon={
         <div className="size-10 shrink-0">
           <EmojiIcon emoji={item.avatar} fluid className="rounded-xl" />
