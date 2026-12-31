@@ -1,5 +1,8 @@
-import fs from 'node:fs/promises'
 import path from 'node:path'
+
+import { readTailLines } from '@main/utils/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { listEntries } from '../orphanSessionReclaim'
 
@@ -7,7 +10,9 @@ const TAIL_BYTES = 512 * 1024
 const TEXT_LIMIT = 1000
 
 function truncate(text: string): string {
-  return text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}… [${text.length - TEXT_LIMIT} more chars]` : text
+  if (text.length <= TEXT_LIMIT) return text
+  const end = clampSurrogateBoundary(text, TEXT_LIMIT)
+  return `${text.slice(0, end)}… [${text.length - end} more chars]`
 }
 
 function textOf(content: unknown): string {
@@ -24,20 +29,6 @@ async function findTranscript(projectsRoot: string, sessionId: string): Promise<
     if (match) return path.join(directory, match.name)
   }
   return undefined
-}
-
-async function readTailLines(file: string): Promise<string[]> {
-  const handle = await fs.open(file, 'r')
-  try {
-    const { size } = await handle.stat()
-    const start = Math.max(0, size - TAIL_BYTES)
-    const buffer = Buffer.alloc(size - start)
-    await handle.read(buffer, 0, buffer.length, start)
-    const lines = buffer.toString('utf-8').split('\n')
-    return start > 0 ? lines.slice(1) : lines
-  } finally {
-    await handle.close()
-  }
 }
 
 /** One transcript line → the diagnostic event it carries; conversation text never leaves except error text. */
@@ -102,5 +93,5 @@ export async function readClaudeTranscriptEvidence(
   if (!/^[a-f0-9-]{36}$/i.test(sessionId)) return undefined
   const file = await findTranscript(projectsRoot, sessionId)
   if (!file) return undefined
-  return (await readTailLines(file)).flatMap(projectEntry).slice(-maxEntries)
+  return (await readTailLines(AbsoluteFilePathSchema.parse(file), TAIL_BYTES)).flatMap(projectEntry).slice(-maxEntries)
 }

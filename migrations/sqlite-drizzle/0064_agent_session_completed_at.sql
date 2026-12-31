@@ -1,0 +1,1 @@
+ALTER TABLE `agent_session` ADD `completed_at` integer;

@@ -8,6 +8,7 @@ export type AgentSessionBackgroundTask = {
   id: string
   type: string
   description: string
+  requiresAction?: boolean
   /** Driver-provided root tool call when its native protocol explicitly correlates a launch receipt. */
   toolCallId?: string
 }
@@ -21,6 +22,29 @@ export type AgentSessionBackgroundTask = {
  * or torn down.
  */
 export type AgentSessionBackgroundTasks = AgentSessionBackgroundTask[]
+
+export type AgentBackgroundActivity = 'attention' | 'working' | 'monitoring'
+
+export type AgentTaskFlowKind = 'subagent' | 'shell' | 'workflow'
+
+/** Authoritative mapping from runtime task type strings to the inspector's closed kind union. */
+export function resolveAgentTaskFlowKind(taskType: string | undefined): AgentTaskFlowKind | undefined {
+  if (!taskType) return undefined
+  if (taskType === 'local_workflow') return 'workflow'
+  if (taskType.includes('bash') || taskType.includes('shell')) return 'shell'
+  if (taskType === 'subagent' || taskType === 'local_agent') return 'subagent'
+  return undefined
+}
+
+export function getAgentBackgroundActivity(
+  tasks?: readonly AgentSessionBackgroundTask[]
+): AgentBackgroundActivity | undefined {
+  if (!tasks?.length) return undefined
+  if (tasks.some((task) => task.requiresAction)) return 'attention'
+  if (tasks.some(({ type }) => type === 'subagent' || type === 'local_agent' || type === 'local_workflow'))
+    return 'working'
+  return 'monitoring'
+}
 
 export const AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY = (sessionId: string) =>
   `agent.session.background_tasks.${sessionId}` as const

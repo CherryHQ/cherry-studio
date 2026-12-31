@@ -4,7 +4,7 @@ import type { InstalledSkill } from '@shared/data/types/agent'
 
 export const SKILL_INTENT_GUARD_TTL_MS = 5 * 60 * 1000
 
-export type SkillComposerLaunch = Omit<AgentComposerLaunchOptions, 'onSent'> & { sessionId: string }
+export type SkillComposerLaunch = Omit<AgentComposerLaunchOptions, 'onQueued' | 'onSent'> & { sessionId: string }
 
 export function getSkillIntentGuardCacheKey(tabId: string): string {
   return `agent-skill-intent-${tabId}`

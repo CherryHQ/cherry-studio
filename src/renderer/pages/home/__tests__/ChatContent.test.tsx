@@ -1,18 +1,33 @@
+import { createRenderTracker } from '@test-helpers/renderer/renderTracker'
+import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { act, type ReactNode } from 'react'
 import { getI18n } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
+import {
+  ConversationTopBarPortalHost,
+  ConversationTopBarPortalProvider
+} from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
+import {
+  useChatComposerStateSelector,
+  useChatComposerStateStore,
+  useChatContextUsage
+} from '@renderer/components/composer/variants/chat/ChatComposerStateContext'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
 import type * as EventServiceModule from '@renderer/services/EventService'
+import { toast } from '@renderer/services/toast'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { ComposerChatTarget } from '@shared/ai/transport'
-import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { AssistantTurnOptions, CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import ChatContent from '../ChatContent'
 
@@ -56,6 +71,15 @@ let capturedOnSend:
       text: string,
       options?: { userMessageParts?: CherryMessagePart[]; chatTarget?: ComposerChatTarget }
     ) => Promise<void> | void)
+  | undefined
+let capturedControlsChange:
+  | ((
+      snapshot: {
+        scopeKey?: string
+        submittedMentionedModels: Array<{ id: string }>
+        turnOptions?: AssistantTurnOptions
+      } | null
+    ) => void)
   | undefined
 
 vi.mock('@renderer/hooks/useChatWithHistory', () => ({
@@ -122,6 +146,50 @@ vi.mock('@renderer/hooks/useAssistant', () => ({
   useAssistantApiById: () => ({ assistant: { id: 'assistant-1', emoji: '😀' } })
 }))
 
+const composerRenderTracker = createRenderTracker()
+
+function TestChatContextUsageLeaf() {
+  const contextUsage = useChatContextUsage()
+  if (contextUsage?.contextTokens === 'pending') return <span role="status">pending usage</span>
+  if (contextUsage) return <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
+  return null
+}
+
+function TestChatNoticesLeaf() {
+  const suggestSubscriptionModel = useChatComposerStateSelector((state) => state?.suggestSubscriptionModel ?? false)
+  return suggestSubscriptionModel ? <span role="status" aria-label="subscription suggestion" /> : null
+}
+
+function TestChatSendButton({
+  onSend,
+  sendDisabled
+}: {
+  onSend: (
+    text: string,
+    options?: { userMessageParts?: CherryMessagePart[]; chatTarget?: ComposerChatTarget }
+  ) => Promise<void> | void
+  sendDisabled?: boolean
+}) {
+  const store = useChatComposerStateStore()
+  const lastUsedModelId = useChatComposerStateSelector((state) => state?.lastUsedModelId ?? null)
+  return (
+    <button
+      type="button"
+      data-last-used-model={lastUsedModelId ?? ''}
+      data-testid="seed-composer"
+      data-use-mentioned-model-selector="true"
+      disabled={sendDisabled}
+      onClick={() =>
+        onSend('hello', {
+          userMessageParts: [{ type: 'text', text: 'hello' }],
+          chatTarget: store?.getSnapshot().chatTarget
+        })
+      }>
+      send
+    </button>
+  )
+}
+
 vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
   default: ({
     onSend,
@@ -162,8 +230,7 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     onSend,
     sendDisabled,
     onDraftAssistantChange,
-    contextUsage,
-    chatTarget
+    onConversationControlsChange
   }: {
     placement: 'home' | 'docked'
     onSend: (
@@ -172,10 +239,11 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
     ) => Promise<void> | void
     sendDisabled?: boolean
     onDraftAssistantChange?: (assistantId: string | null) => void | Promise<void>
-    contextUsage?: { contextTokens: number; modelId: string } | null
-    chatTarget?: ComposerChatTarget
+    onConversationControlsChange?: typeof capturedControlsChange
   }) => {
+    composerRenderTracker.recordRender('chat-placement-composer')
     capturedOnSend = onSend
+    capturedControlsChange = onConversationControlsChange
     if (placement === 'home') {
       return (
         <>
@@ -185,30 +253,17 @@ vi.mock('@renderer/components/composer/variants/ChatComposer', () => ({
             onClick={() => onDraftAssistantChange?.('assistant-2')}>
             home composer
           </button>
-          {contextUsage ? (
-            <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
-          ) : null}
+          <TestChatContextUsageLeaf />
+          <TestChatNoticesLeaf />
         </>
       )
     }
 
     return (
       <>
-        <button
-          type="button"
-          data-use-mentioned-model-selector="true"
-          disabled={sendDisabled}
-          onClick={() =>
-            onSend('hello', {
-              userMessageParts: [{ type: 'text', text: 'hello' }],
-              chatTarget
-            })
-          }>
-          send
-        </button>
-        {contextUsage ? (
-          <span role="meter" aria-label="context usage" aria-valuenow={contextUsage.contextTokens} />
-        ) : null}
+        <TestChatSendButton onSend={onSend} sendDisabled={sendDisabled} />
+        <TestChatContextUsageLeaf />
+        <TestChatNoticesLeaf />
       </>
     )
   }
@@ -246,6 +301,7 @@ vi.mock('../messages/homeMessageListAdapter', () => ({
       liveMessageIds: readonly string[]
     }
     onBindRuntime?: (runtime: unknown) => void | (() => void)
+    sendMessage?: (text: string) => Promise<boolean>
     isInitialLoading?: boolean
     messageHead?: { content: ReactNode }
     afterMessages?: ReactNode
@@ -258,7 +314,7 @@ vi.mock('../messages/homeMessageListAdapter', () => ({
       messageHead: params.messageHead,
       afterMessages: params.afterMessages
     },
-    actions: { bindRuntime: params.onBindRuntime },
+    actions: { bindRuntime: params.onBindRuntime, sendMessage: params.sendMessage },
     meta: {}
   })
 }))
@@ -351,6 +407,7 @@ describe('ChatContent', () => {
     ;(window as any).api = originalApi
     vi.clearAllMocks()
     capturedOnSend = undefined
+    capturedControlsChange = undefined
     mockMessageListValue.current = null
     mockChatWriteValue.current = null
     mockEventEmit.mockReset()
@@ -387,6 +444,280 @@ describe('ChatContent', () => {
     expect(screen.queryByText(dividerLabel)).toBeNull()
   })
 
+  it.each(['pending', 'paused'] as const)('does not seed from an empty %s assistant reservation', (status) => {
+    const reply = createUiMessage('actual-reply', 'assistant')
+    reply.metadata = {
+      ...reply.metadata,
+      modelId: 'provider::actual',
+      status: 'success'
+    }
+    const reservation = createUiMessage('reservation', 'assistant')
+    reservation.parts = []
+    reservation.metadata = {
+      ...reservation.metadata,
+      modelId: 'provider::reserved',
+      status
+    }
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [reply, reservation],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn(),
+      activeNodeId: reservation.id,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    render(<ChatContent topic={topic} />)
+    expect(screen.getByTestId('seed-composer')).toHaveAttribute('data-last-used-model', 'provider::actual')
+  })
+
+  // Catches a Button answered by the assistant's default model while the top bar shows another.
+  it('sends an inline UI Button message with the models the top bar selected', async () => {
+    render(<ChatContent topic={topic} />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() => capturedControlsChange?.({ submittedMentionedModels: [{ id: 'provider-b::model-b' }] }))
+
+    await act(async () => {
+      await mockMessageListValue.current?.actions.sendMessage('Book the 9:00 train')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'submit-message',
+        mentionedModelIds: ['provider-b::model-b'],
+        userMessageParts: [{ type: 'text', text: 'Book the 9:00 train' }]
+      })
+    )
+  })
+
+  it('uses composer turnOptions matching the current topic scope when regenerating a reply', async () => {
+    const historyUser = createUiMessage('history-user', 'user')
+    const historyAssistant = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'text', text: 'old answer' }],
+      metadata: {
+        parentId: 'history-user',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        status: 'success',
+        modelId: 'provider::model-a',
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false }
+      }
+    } as CherryUIMessage
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [historyUser, historyAssistant],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'history-assistant',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+
+    render(<ChatContent topic={topic} composerModelId="provider::model-a" />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: topic.id,
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'fast', fastMode: true }
+      })
+    )
+
+    await act(async () => {
+      await mockChatWriteValue.current?.regenerate('history-assistant')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        appendToLiveGroupMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'high',
+        serviceTier: 'fast',
+        fastMode: true
+      })
+    )
+  })
+
+  it('preserves the regenerated turnOptions when retrying a failed in-place regeneration from the error toast', async () => {
+    const historyUser = createUiMessage('history-user', 'user')
+    const historyAssistant = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [],
+      metadata: {
+        parentId: 'history-user',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        status: 'error',
+        modelId: 'provider::model-a',
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+      }
+    } as CherryUIMessage
+    streamOpen
+      .mockResolvedValueOnce({
+        mode: 'started',
+        activeExecutions: [{ executionId: 'provider::model-a', attemptId: 1, anchorMessageId: 'history-assistant' }],
+        reservedMessages: [
+          {
+            id: 'history-assistant',
+            role: 'assistant',
+            parts: [],
+            metadata: {
+              parentId: 'history-user',
+              modelId: 'provider::model-a',
+              status: 'pending',
+              turnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false },
+              createdAt: '2026-01-01T00:00:01.000Z'
+            }
+          }
+        ],
+        preserveActiveNode: true
+      })
+      .mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [historyUser, historyAssistant],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'history-assistant',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+
+    render(<ChatContent topic={topic} composerModelId="provider::model-a" />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: topic.id,
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+      })
+    )
+
+    await act(async () => {
+      await mockChatWriteValue.current?.regenerate('history-assistant')
+    })
+
+    expect(streamOpen).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        retryMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    )
+
+    const finish = mockCompletion.mock.lastCall?.[2]
+    expect(finish).toBeDefined()
+    act(() => {
+      finish!('provider::model-a', {
+        attemptId: 1,
+        message: {
+          id: 'history-assistant',
+          role: 'assistant',
+          parts: [{ type: 'data-error', data: { name: 'Error', message: 'transient server error', stack: '' } }],
+          metadata: { parentId: 'history-user', status: 'error' }
+        },
+        isAbort: false,
+        isError: true
+      })
+    })
+
+    await waitFor(() => expect(toast.errorFromException).toHaveBeenCalledTimes(1))
+    const retryAction = vi.mocked(toast.errorFromException).mock.calls[0]?.[1]?.actions?.retry
+    expect(retryAction).toBeTypeOf('function')
+
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: topic.id,
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+      })
+    )
+
+    await act(async () => {
+      await retryAction!()
+    })
+
+    expect(streamOpen).toHaveBeenCalledTimes(2)
+    expect(streamOpen).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        retryMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    )
+  })
+
+  it('ignores composer turnOptions from another topic scope when regenerating a reply', async () => {
+    const historyUser = createUiMessage('history-user', 'user')
+    const historyAssistant = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'text', text: 'old answer' }],
+      metadata: {
+        parentId: 'history-user',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        status: 'success',
+        modelId: 'provider::model-a',
+        turnOptions: { reasoningEffort: 'low', serviceTier: 'standard', fastMode: false }
+      }
+    } as CherryUIMessage
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [historyUser, historyAssistant],
+      siblingsMap: {},
+      isLoading: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'history-assistant',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+
+    render(<ChatContent topic={topic} composerModelId="provider::model-a" />)
+    await screen.findByRole('button', { name: 'send' })
+    act(() =>
+      capturedControlsChange?.({
+        scopeKey: 'other-topic',
+        submittedMentionedModels: [{ id: 'provider::model-a' }],
+        turnOptions: { reasoningEffort: 'high', serviceTier: 'fast', fastMode: true }
+      })
+    )
+
+    await act(async () => {
+      await mockChatWriteValue.current?.regenerate('history-assistant')
+    })
+
+    expect(streamOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'regenerate-message',
+        topicId: topic.id,
+        parentAnchorId: 'history-user',
+        appendToLiveGroupMessageId: 'history-assistant',
+        mentionedModelIds: ['provider::model-a'],
+        reasoningEffort: 'low',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    )
+  })
+
   it('opens a stream against the active branch node', async () => {
     const sendMessage = vi.fn()
     mockUseChatWithHistory.mockReturnValue({
@@ -418,7 +749,57 @@ describe('ChatContent', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
-  it('refreshes the estimate for the selected model and hides it while history is stale', async () => {
+  it('shows reported context only for the active live reply before history catches up', async () => {
+    const pending = {
+      ...createUiMessage('active', 'assistant'),
+      metadata: { createdAt: '2026-01-01T00:00:01.000Z', modelId: 'provider::model', status: 'pending' }
+    } as CherryUIMessage
+    const live = {
+      ...pending,
+      metadata: { stats: { contextTokens: 42 } }
+    } as CherryUIMessage
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [pending],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: pending.id,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    })
+    mockLiveReplies.current = [{ ...live, id: 'sibling' }]
+    composerRenderTracker.reset()
+    const view = render(<ChatContent topic={topic} />)
+    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+
+    await composerRenderTracker.expectStableDuring('chat-placement-composer', () => {
+      mockLiveReplies.current = [live]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '42')
+
+      mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 57 } } }]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.getByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '57')
+
+      mockLiveReplies.current = [{ ...live, metadata: { ...pending.metadata, stats: { contextTokens: 0 } } }]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+      expect(screen.getByText('pending usage')).toBeInTheDocument()
+
+      mockLiveReplies.current = [pending]
+      view.rerender(<ChatContent topic={topic} />)
+      expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+      expect(screen.getByText('pending usage')).toBeInTheDocument()
+
+      mockLiveReplies.current = []
+      view.rerender(<ChatContent topic={{ ...topic, name: 'Renamed Topic' }} />)
+      expect(screen.queryByText('pending usage')).not.toBeInTheDocument()
+    })
+  })
+
+  it('hides context usage while topic history is stale', () => {
     const activeAssistant = {
       ...createUiMessage('history-assistant', 'assistant'),
       metadata: {
@@ -441,36 +822,50 @@ describe('ChatContent', () => {
     }
     mockUseTopicMessages.mockReturnValue(topicMessagesResult)
 
-    let editedHistoryTokens = 35
-    ipcMock.request = (route, input) =>
-      Promise.resolve(
-        route === 'ai.topic.estimate_context'
-          ? (input as { modelId: string }).modelId === 'provider::model-a'
-            ? 15
-            : editedHistoryTokens
-          : undefined
-      )
-    const unlinkedTopic = { ...topic, assistantId: null }
-    const view = render(<ChatContent topic={unlinkedTopic} composerModelId="provider::model-a" />)
+    const view = render(<ChatContent topic={topic} />)
 
-    expect(await screen.findByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '15')
-
-    view.rerender(<ChatContent topic={unlinkedTopic} composerModelId="provider::model-b" />)
-    expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
-    expect(await screen.findByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '35')
-
-    const listener = mockUseDataChange.mock.calls.at(-1)?.[1]
-    expect(listener).toBeDefined()
-    editedHistoryTokens = 80
-    act(() => {
-      listener?.([{ endpoint: '/topics/:topicId/messages', kind: 'projection', entityIds: ['unloaded-ancestor'] }])
-    })
-    expect(await screen.findByRole('meter', { name: 'context usage' })).toHaveAttribute('aria-valuenow', '80')
+    expect(screen.getByRole('meter', { name: 'context usage' })).toBeInTheDocument()
 
     mockUseTopicMessages.mockReturnValue({ ...topicMessagesResult, isLoading: true, isStale: true })
-    view.rerender(<ChatContent topic={unlinkedTopic} composerModelId="provider::model-b" />)
+    view.rerender(<ChatContent topic={topic} />)
 
     expect(screen.queryByRole('meter', { name: 'context usage' })).not.toBeInTheDocument()
+  })
+
+  it('suggests a subscription model to the composer while the latest reply failed at its provider', () => {
+    const failedReply = {
+      ...createUiMessage('history-assistant', 'assistant'),
+      parts: [{ type: 'data-error', data: { message: 'Invalid API key', statusCode: 401 } }],
+      metadata: { createdAt: '2026-01-01T00:00:01.000Z', modelId: 'openai::gpt-4o', status: 'error' }
+    } as CherryUIMessage
+    const topicMessagesResult = {
+      uiMessages: [createUiMessage('history-user', 'user'), failedReply],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: failedReply.id,
+      rootId: 'root-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn().mockResolvedValue(undefined)
+    }
+    mockUseTopicMessages.mockReturnValue(topicMessagesResult)
+
+    const view = render(<ChatContent topic={topic} />)
+
+    expect(screen.getByRole('status', { name: 'subscription suggestion' })).toBeInTheDocument()
+
+    // Pages that still belong to the topic keep their messages while the topic is not ready yet.
+    mockUseTopicMessages.mockReturnValue({
+      ...topicMessagesResult,
+      isLoading: true,
+      isStale: true,
+      pagesBelongToTopic: true
+    })
+    view.rerender(<ChatContent topic={topic} />)
+
+    expect(screen.queryByRole('status', { name: 'subscription suggestion' })).not.toBeInTheDocument()
   })
 
   it('submits against the captured empty branch without patching it first and hides its empty bubble', async () => {
@@ -635,6 +1030,41 @@ describe('ChatContent', () => {
     fireEvent.error(greeting.querySelector('img')!)
     expect(within(greeting).getAllByText('🦊').length).toBeGreaterThan(0)
     expect(within(greeting).queryAllByText('🤖')).toHaveLength(0)
+  })
+
+  it('keeps the assistant profile accessible after the only reply is deleted', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const assistantContext = {
+      assistant: { id: topic.assistantId, name: 'Fox', emoji: '🦊', settings: {} }
+    } as NonNullable<Parameters<typeof ChatContent>[0]['assistantContext']>
+    const view = () => (
+      <RightPanelProvider
+        scope={{}}
+        capabilities={[
+          {
+            component: () => null,
+            resolve: () => ({ id: 'profile', instanceKey: 'profile', title: 'Profile', readiness: 'ready' })
+          }
+        ]}
+        onOpenChange={onOpenChange}>
+        <ConversationTopBarPortalProvider>
+          <ConversationTopBarPortalHost />
+          <ChatContent topic={topic} assistantContext={assistantContext} />
+        </ConversationTopBarPortalProvider>
+      </RightPanelProvider>
+    )
+    const { rerender } = render(view())
+    mockUseTopicMessages.mockReturnValue({
+      ...mockUseTopicMessages(),
+      uiMessages: [createUiMessage('history-user', 'user')],
+      activeNodeId: 'history-user'
+    })
+    rerender(view())
+
+    expect(screen.queryByText(getI18n().t('chat.home.welcome_title'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: getI18n().t('chat.profile_pane.open', { name: 'Fox' }) }))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
   })
 
   it('keeps the composer visible while topic history is loading', () => {
@@ -1581,5 +2011,168 @@ describe('ChatContent', () => {
     // Waiting another frame here lets the initial scroll restoration overwrite the requested target.
     expect(mockEventEmit).toHaveBeenCalledWith('LOCATE_MESSAGE:target-message', true)
     expect(onLocateMessageHandled).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps up to 3 recent topics mounted in Activity slots and evicts the least-recently-used topic on the 4th', () => {
+    const makeTopic = (id: string) => ({
+      ...topic,
+      id
+    })
+
+    mockUseTopicMessages.mockImplementation((topicId?: string) => ({
+      uiMessages: [createUiMessage(`msg-${topicId ?? 'unknown'}`, 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: `msg-${topicId ?? 'unknown'}`,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    }))
+
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+    const getRenderedMessageIds = () =>
+      Array.from(view.container.querySelectorAll('[data-testid="messages"]')).map((node) => ({
+        text: node.textContent,
+        hidden: (node as HTMLElement).style.display === 'none'
+      }))
+
+    expect(getRenderedMessageIds()).toEqual([{ text: 'msg-topic-a', hidden: false }])
+
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-b', hidden: false }
+    ])
+
+    // Switch back to topic-a to promote it as MRU; sibling DOM order must remain stable
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: false },
+      { text: 'msg-topic-b', hidden: true }
+    ])
+
+    view.rerender(<ChatContent topic={makeTopic('topic-c')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-b', hidden: true },
+      { text: 'msg-topic-c', hidden: false }
+    ])
+
+    // 4th distinct topic evicts LRU (topic-b) while preserving topic-a and topic-c
+    view.rerender(<ChatContent topic={makeTopic('topic-d')} />)
+    expect(getRenderedMessageIds()).toEqual([
+      { text: 'msg-topic-a', hidden: true },
+      { text: 'msg-topic-c', hidden: true },
+      { text: 'msg-topic-d', hidden: false }
+    ])
+  })
+
+  it('preserves warm slot messages while pagesBelongToTopic is false and updates live during background revalidation', () => {
+    const makeTopic = (id: string) => ({ ...topic, id })
+
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-a-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-a-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-b-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-b-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+
+    // Pass 1 on revisit: SWR still exposes topic-b's pages (`pagesBelongToTopic: false`).
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-b-1', 'assistant')],
+      siblingsMap: {},
+      isLoading: true,
+      isStale: true,
+      pagesBelongToTopic: false,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-b-1',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+
+    const getVisibleMessagesText = () =>
+      Array.from(view.container.querySelectorAll<HTMLElement>('[data-testid="messages"]'))
+        .filter((node) => node.style.display !== 'none')
+        .map((node) => node.textContent)
+    expect(getVisibleMessagesText()).toEqual(['msg-a-1'])
+
+    // Background SQLite revalidation (`isStale: true`, `pagesBelongToTopic: true`) must render live updates.
+    mockUseTopicMessages.mockReturnValue({
+      uiMessages: [createUiMessage('msg-a-1', 'assistant'), createUiMessage('msg-a-2', 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: true,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: 'msg-a-2',
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    })
+    view.rerender(<ChatContent topic={makeTopic('topic-a')} />)
+    expect(getVisibleMessagesText()).toEqual(['msg-a-1,msg-a-2'])
+  })
+
+  it('evicts a warm inactive topic slot when /topics emits a membership deletion', async () => {
+    const makeTopic = (id: string) => ({ ...topic, id })
+    mockUseTopicMessages.mockImplementation((topicId?: string) => ({
+      uiMessages: [createUiMessage(`msg-${topicId ?? 'unknown'}`, 'assistant')],
+      siblingsMap: {},
+      isLoading: false,
+      isStale: false,
+      pagesBelongToTopic: true,
+      refresh: vi.fn().mockResolvedValue([]),
+      activeNodeId: `msg-${topicId ?? 'unknown'}`,
+      loadOlder: vi.fn(),
+      hasOlder: false,
+      mutate: vi.fn()
+    }))
+
+    const view = render(<ChatContent topic={makeTopic('topic-a')} />)
+    view.rerender(<ChatContent topic={makeTopic('topic-b')} />)
+    expect(view.container.querySelectorAll('[data-testid="messages"]')).toHaveLength(2)
+
+    mockDataApiService.get.mockImplementation(async (path: string) => {
+      if (path === '/topics/topic-a') {
+        throw DataApiErrorFactory.notFound('Topic', 'topic-a')
+      }
+      return { id: 'topic-b' } as never
+    })
+
+    const topicsListener = mockUseDataChange.mock.calls.findLast(([endpoint]) => endpoint === '/topics')?.[1]
+    expect(topicsListener).toBeDefined()
+    await act(async () => {
+      topicsListener?.([{ endpoint: '/topics', kind: 'membership' }])
+    })
+
+    await waitFor(() => {
+      const slots = Array.from(view.container.querySelectorAll<HTMLElement>('[data-testid="messages"]'))
+      expect(slots.map((node) => node.textContent)).toEqual(['msg-topic-b'])
+    })
   })
 })

@@ -1,12 +1,19 @@
 import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import { JSONRPC_VERSION, ProtocolErrorCode } from '@modelcontextprotocol/server'
-import { APICallError } from 'ai'
+import { APICallError, TypeValidationError } from 'ai'
 import { ElysiaCustomStatusResponse, type ErrorHandler, ValidationError } from 'elysia'
 
 import { loggerService } from '@logger'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { isDev } from '@main/core/platform'
-import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import {
+  extractProviderErrorFromValidationValue,
+  getProxy403ErrorMessage,
+  getSafeProviderErrorMessage,
+  isNonJsonProxyRejection,
+  PROXY_403_ERROR_MESSAGE,
+  PROXY_413_ERROR_MESSAGE
+} from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 import { GROK_SESSION_SUMMARY_PATH } from '@shared/utils/apiGateway'
@@ -17,10 +24,12 @@ import type { OutputFormat } from './adapters'
 const logger = loggerService.withContext('ApiGatewayErrors')
 
 const providerDetails = Symbol('internal provider details')
+const gatewayRejected = Symbol('non-JSON upstream 403')
 type ProviderDetails = {
   body: Record<string, unknown>
   error: Record<string, unknown>
   headers: Record<string, string>
+  nonJsonProxy413?: boolean
 }
 type InternalError = SerializedError & { [providerDetails]: ProviderDetails }
 
@@ -28,16 +37,46 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
+/** Keep who refused a request, but no upstream content, for clients that never receive provider details. */
+export function publicGatewayError(error: unknown, fallback: SerializedError): SerializedError {
+  return isNonJsonProxyRejection(getTerminalModelError(error), 403)
+    ? { ...fallback, [gatewayRejected]: true }
+    : fallback
+}
+
 /** Retain provider response details only for authenticated in-process runtime requests. */
 export function internalGatewayError(error: unknown, fallback: SerializedError): SerializedError {
   error = getTerminalModelError(error)
+  if (TypeValidationError.isInstance(error)) {
+    const providerError = extractProviderErrorFromValidationValue(error.value)
+    if (providerError) {
+      const errorBody: Record<string, unknown> = {
+        ...(providerError.type && { type: providerError.type }),
+        ...(providerError.code !== undefined && { code: providerError.code }),
+        message: providerError.message
+      }
+      return {
+        ...fallback,
+        ...(providerError.status !== undefined && { statusCode: providerError.status }),
+        message: providerError.message,
+        ...(providerError.category !== 'unknown' && { providerErrorCategory: providerError.category }),
+        [providerDetails]: { body: { error: errorBody }, error: errorBody, headers: {} }
+      }
+    }
+  }
   if (!(error instanceof Error) && !APICallError.isInstance(error)) return fallback
   const api = APICallError.isInstance(error) ? error : undefined
-  let body: Record<string, unknown> = {}
-  try {
-    body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
-  } catch {
-    body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+  const nonJsonProxy413 = isNonJsonProxyRejection(api, 413)
+  const proxyMessage = nonJsonProxy413 ? PROXY_413_ERROR_MESSAGE : getProxy403ErrorMessage(api)
+  let body: Record<string, unknown>
+  if (proxyMessage) {
+    body = { message: proxyMessage }
+  } else {
+    try {
+      body = record(JSON.parse(api?.responseBody ?? '')) ?? {}
+    } catch {
+      body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
+    }
   }
   const cause = error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code
@@ -54,10 +93,15 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
     })
   }
   return {
-    ...fallback,
+    ...publicGatewayError(api, fallback),
     ...(api?.statusCode !== undefined && { statusCode: api.statusCode }),
-    message: error.message,
-    [providerDetails]: { body, error: detail, headers }
+    message: proxyMessage ?? error.message,
+    [providerDetails]: {
+      body,
+      error: detail,
+      headers,
+      ...(nonJsonProxy413 && { nonJsonProxy413 })
+    }
   }
 }
 
@@ -233,7 +277,12 @@ function normalizeProviderError(error: unknown): {
       type,
       category
     }
-  if (name === 'AI_InvalidArgumentError') {
+  /**
+   * @quirk sdk-invalid-argument-statusless: AI_InvalidArgumentError arrives without HTTP status
+   * @why Google/AI SDK throws before fetch and serialized stream errors lose class instances
+   * @revisit AI SDK attaches statusCode 400 to AI_InvalidArgumentError natively
+   */
+  if (name === 'AI_InvalidArgumentError' || UnsupportedFunctionalityError.isInstance(error)) {
     return { statusCode: 400, message: getSafeProviderErrorMessage({ message }) || 'Invalid request parameters', type }
   }
   if (
@@ -246,6 +295,14 @@ function normalizeProviderError(error: unknown): {
   }
   if (name === 'AbortError' || name === 'ResponseAborted' || code === 'ABORT_ERR') {
     return { statusCode: 504, message: 'Upstream stream aborted', type }
+  }
+  // Surface upstream malformed response payloads as 502 Bad Gateway instead of local 500.
+  if (errorSource !== 'local' && name === 'AI_InvalidResponseDataError') {
+    return {
+      statusCode: 502,
+      message: details && message ? message : 'Upstream provider returned malformed response data',
+      type
+    }
   }
   if (errorSource !== 'local' && category === 'context_length') {
     return {
@@ -272,9 +329,10 @@ const anthropicTypeForStatus = (status: number): string => {
 
 // vLLM: https://github.com/vllm-project/vllm/blob/b5b9f7982cc82a2925e6f83cbe2e9b39aaf7fb47/vllm/renderers/params.py#L544-L548
 // llama.cpp: https://github.com/ggml-org/llama.cpp/blob/65758d01f5eee145e71e3e903d930574cb5d523e/tools/server/server-context.cpp#L4041-L4043
-const overflowLimit = /(?:maximum context length is|available context size \()\s*([\d,]+) tokens/i
+// CherryAI default model: "The input (N tokens) is longer than the model's context length (M tokens)".
+const overflowLimit = /(?:maximum context length is|available context size \(|context length \()\s*([\d,]+) tokens/i
 const overflowRequest =
-  /(?:resulted in|you requested|request has|contains(?: at least)?|request \()\s*([\d,]+) (?:input )?tokens/i
+  /(?:resulted in|you requested|request has|contains(?: at least)?|request \(|input \()\s*([\d,]+) (?:input )?tokens/i
 
 // Claude Code sizes an overflow (and its reactive compaction) only from Anthropic's `N tokens > M` wording.
 function anthropicOverflowMessage(message: string): string {
@@ -291,13 +349,21 @@ function anthropicOverflowMessage(message: string): string {
  * `SerializedError` plain objects `processMessage` now throws (which carry
  * `statusCode`, not `status`) instead of flattening every provider error to 500.
  */
-function transformAnthropicError(error: unknown): {
+function transformAnthropicError(
+  error: unknown,
+  options?: { adaptNonJsonProxy413?: boolean }
+): {
   statusCode: number
   errorResponse: { type: 'error'; error: { type: string; message: string; requestId?: string } }
 } {
   const { statusCode, message, type, category } = normalizeProviderError(error)
   const details = detailsOf(error)
-  const errorType = type ?? anthropicTypeForStatus(statusCode)
+  // Claude Code prefixes `authentication_error` with "Failed to authenticate", which a gateway block is not.
+  const isProxy403 =
+    statusCode === 403 &&
+    ((error as { [gatewayRejected]?: boolean } | null)?.[gatewayRejected] ||
+      message.startsWith(PROXY_403_ERROR_MESSAGE))
+  const errorType = type ?? (isProxy403 ? 'permission_error' : anthropicTypeForStatus(statusCode))
   const clientMessage =
     details &&
     statusCode === 400 &&
@@ -309,6 +375,15 @@ function transformAnthropicError(error: unknown): {
     error !== null && typeof error === 'object' && typeof (error as { request_id?: unknown }).request_id === 'string'
       ? (error as { request_id: string }).request_id
       : undefined
+  if (options?.adaptNonJsonProxy413 === true && details?.nonJsonProxy413 === true && statusCode === 413) {
+    return {
+      statusCode: 400,
+      errorResponse: {
+        type: 'error',
+        error: { type: 'invalid_request_error', message: PROXY_413_ERROR_MESSAGE, ...(requestId && { requestId }) }
+      }
+    }
+  }
   return {
     statusCode,
     errorResponse: {
@@ -395,7 +470,7 @@ function transformGoogleError(error: unknown): {
  */
 export function buildStreamErrorFrame(outputFormat: OutputFormat, error: unknown): string {
   if (outputFormat === 'anthropic') {
-    const { errorResponse } = transformAnthropicError(error)
+    const { errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
     return `event: error\ndata: ${JSON.stringify(errorResponse)}\n\n`
   }
   if (outputFormat === 'gemini') {
@@ -437,7 +512,7 @@ export function anthropicErrorHandler({ code, error, status }: GatewayErrorConte
   }
 
   logger.error('API gateway request error', { code, error })
-  const { statusCode, errorResponse } = transformAnthropicError(error)
+  const { statusCode, errorResponse } = transformAnthropicError(error, { adaptNonJsonProxy413: true })
   return status(statusCode, errorResponse)
 }
 

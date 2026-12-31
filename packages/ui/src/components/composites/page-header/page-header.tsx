@@ -15,13 +15,14 @@ function PageHeader({ title, titleClassName, action, bordered, className, ...pro
       data-slot="page-header"
       className={cn(
         'mt-2 mb-2 flex h-8 shrink-0 items-center justify-between gap-2 pr-3 pl-5',
-        bordered && 'border-b border-border',
+        bordered && 'border-b-[0.5px] border-border',
         className
       )}
       {...props}>
       <h2
+        // Truncates like `truncate`; the clip margin keeps the halo of a control in the title visible.
         className={cn(
-          'min-w-0 flex-1 truncate text-sm/(--line-height-body-sm) font-medium text-foreground',
+          'min-w-0 flex-1 overflow-clip text-sm/(--line-height-body-sm) font-medium text-ellipsis whitespace-nowrap text-foreground [overflow-clip-margin:3px]',
           titleClassName
         )}>
         {title}

@@ -1,7 +1,8 @@
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { createComposerFileTokenSourceId } from '@renderer/utils/message/composerFileTokenSource'
@@ -42,7 +43,7 @@ const withDot = (ext: string | null | undefined): string => {
  */
 async function entryStillExists(id: FileEntryId): Promise<boolean> {
   try {
-    await window.api.file.getPhysicalPath({ id })
+    await ipcApi.request('file.get_physical_path', { id })
     return true
   } catch {
     return false
@@ -95,7 +96,8 @@ export function usePaintingComposerInputFiles({
   // composer chip, but must survive materialization so a transient read error never
   // shrinks the input list handed to generation (see materializeInputs).
   const unseededEntriesRef = useRef<FileEntry[]>([])
-  const seededPaintingIdRef = useRef<string | null>(null)
+  // A hidden tab cancels the effect. Only a finished restore or an explicit clear survives reactivation.
+  const [seededPaintingId, setSeededPaintingId] = useState<string>()
   // Draft generation counter. Every event that discards the current draft bumps it,
   // so an in-flight SEED can tell its results are stale before writing them back.
   // An effect-local `cancelled` flag is not enough: it is only flipped by SEED's own
@@ -115,25 +117,26 @@ export function usePaintingComposerInputFiles({
 
   // SEED — once per painting.
   useEffect(() => {
-    if (seededPaintingIdRef.current === paintingId) return
-    seededPaintingIdRef.current = paintingId
+    if (seededPaintingId === paintingId) return
     unseededEntriesRef.current = []
 
     const entries = inputFilesRef.current
     if (entries.length === 0) {
       entryCacheRef.current = new Map()
       setFiles([])
+      setSeededPaintingId(paintingId)
       return
     }
 
     const epoch = draftEpochRef.current
+    let cancelled = false
     void (async () => {
       const cache = new Map<string, FileEntry>()
       const attachments: ComposerAttachment[] = []
       const unseeded: FileEntry[] = []
       for (const entry of entries) {
         try {
-          const path = await window.api.file.getPhysicalPath({ id: entry.id })
+          const path = await ipcApi.request('file.get_physical_path', { id: entry.id })
           const sourceId = createComposerFileTokenSourceId()
           cache.set(sourceId, entry)
           attachments.push({
@@ -150,16 +153,17 @@ export function usePaintingComposerInputFiles({
           unseeded.push(entry)
         }
       }
-      if (draftEpochRef.current !== epoch) return
+      if (cancelled || draftEpochRef.current !== epoch) return
       entryCacheRef.current = cache
       unseededEntriesRef.current = unseeded
-      setFiles(attachments)
+      setFiles((current) => [...attachments, ...current])
+      setSeededPaintingId(paintingId)
     })()
 
     return () => {
-      draftEpochRef.current++
+      cancelled = true
     }
-  }, [paintingId, setFiles])
+  }, [paintingId, seededPaintingId, setFiles])
 
   // CLEAR — reconcile a same-painting model switch (which does NOT remount, so SEED
   // never re-runs). See the hook docs. A different painting id remounts this hook
@@ -181,7 +185,8 @@ export function usePaintingComposerInputFiles({
     entryCacheRef.current = new Map()
     unseededEntriesRef.current = []
     setFiles([])
-  }, [inputCapability, providerId, setFiles])
+    setSeededPaintingId(paintingId)
+  }, [inputCapability, paintingId, providerId, setFiles])
 
   // MATERIALIZE — at generate time. Promote the current composer attachments to
   // FileEntry[]; a cache hit (seeded, or promoted earlier this session) is reused,
@@ -211,7 +216,7 @@ export function usePaintingComposerInputFiles({
         })
       }
       try {
-        const entry = await window.api.file.createInternalEntry({
+        const entry = await ipcApi.request('file.create_internal_entry', {
           source: 'path',
           path: AbsoluteFilePathSchema.parse(file.path),
           cleanupPolicy: 'delete_when_unreferenced'
@@ -247,5 +252,5 @@ export function usePaintingComposerInputFiles({
     }
   }, [setFiles, t])
 
-  return { materializeInputs }
+  return { materializeInputs, restoringInputs: inputFiles.length > 0 && seededPaintingId !== paintingId }
 }

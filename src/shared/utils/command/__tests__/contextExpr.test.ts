@@ -103,6 +103,12 @@ describe('evaluateContextExpr', () => {
     expect(evaluateContextExpr(parseContextExpr('chat.active'), {})).toBe(false)
   })
 
+  it('uses only explicitly set keys in context records', () => {
+    const expr = parseContextExpr('toString')
+    expect(evaluateContextExpr(expr, {})).toBe(false)
+    expect(evaluateContextExpr(expr, { toString: true })).toBe(true)
+  })
+
   it('reads context values from Map and function readers', () => {
     expect(evaluateContextExpr(parseContextExpr('chat.active'), new Map([['chat.active', true]]))).toBe(true)
     expect(

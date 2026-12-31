@@ -7,10 +7,12 @@ import {
   resolveToolResultMediaCapabilities
 } from '@main/ai/messages/messageCapabilities'
 import { toModelMessages } from '@main/ai/messages/messageRules'
+import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveModelTokenDialect, type TokenDialect } from '@main/ai/tokens/dialect'
 import { countToolDefs, estimateModelMessagesFootprint } from '@main/ai/tokens/footprint'
 import { getTextTokenizer } from '@main/ai/tokens/profiles'
 import { tokenxTokenizer } from '@main/ai/tokens/textTokenizer'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { MessageConverterFactory } from '../adapters'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from '../utils/models'
@@ -24,8 +26,8 @@ const logger = loggerService.withContext('GatewayTokenEstimate')
  * Estimate `input_tokens` for `POST /v1/messages/count_tokens` against the representation
  * the downstream provider actually receives.
  *
- * - **anthropic dialect** → the provider's own `count_tokens` (authoritative), with the
- *   local estimate as fallback when the endpoint/credentials are unavailable.
+ * - **anthropic dialect** → local estimation when privacy redaction applies. Otherwise
+ *   prefer the provider's authoritative `count_tokens`, falling back to local on failure.
  * - **everything else** → local: run the same Anthropic→`ModelMessage[]` conversion the
  *   real `/messages` request uses, then tokenize it (openai via `gpt-tokenizer`, others via
  *   `tokenx`; images via the per-dialect pixel formula). This is why capability-stripped
@@ -65,16 +67,26 @@ async function estimateConvertedRequest(
   let resolved: ResolvedGatewayModelAddress | undefined
   try {
     resolved = await resolveGatewayModelAddress(body.model, internal)
+    const endpoint = resolveEffectiveEndpoint(
+      resolved.provider,
+      resolved.model,
+      internal ? ENDPOINT_TYPE.ANTHROPIC_MESSAGES : undefined
+    )
+    // Carry the selected dialect into config construction too, including when
+    // it was already first in a mixed model row.
+    if (endpoint.endpointType)
+      resolved = {
+        ...resolved,
+        model: { ...resolved.model, endpointTypes: [endpoint.endpointType] }
+      }
     dialect = resolveModelTokenDialect(resolved.provider, resolved.model)
     caps = resolveMediaCapabilities(resolved.model)
   } catch (error) {
     logger.warn('model resolve failed, using anthropic/all-media fallback', error as Error)
   }
 
-  // Anthropic: prefer the provider's authoritative count; fall through to local on failure.
-  // The remote request is the wire-converted one: historical `tool_use.name`s are rewritten
-  // with the converter's mapping so they match the normalized definitions — else the endpoint
-  // could reject the mismatch, or count an oversize raw name generation never transmits.
+  // When remote counting is allowed, use the converter's tool names to match generation
+  // and avoid submitting historical names that disagree with the normalized definitions.
   if (dialect === 'anthropic' && resolved) {
     const rename = converter.toProviderToolName?.bind(converter)
     const remote = await tryRemoteAnthropicCount(

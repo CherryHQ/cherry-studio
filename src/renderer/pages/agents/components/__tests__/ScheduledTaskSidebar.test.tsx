@@ -82,8 +82,8 @@ it('selects by keyboard and pauses without invoking a run or cancel command', as
   expect(request.mock.calls.map(([name]) => name)).toEqual(['ai.agent.task.pause'])
 })
 
-it('keeps the other group usable when one fails and exposes group-specific retry', async () => {
-  const failed = source({ error: new Error('offline') })
+it('hides an empty group while keeping retry available for a failed group', async () => {
+  const failed = source({ tasks: [], total: 0, error: new Error('offline') })
   const ready = source({ tasks: [], total: 0, hasNext: false })
   render(
     <>
@@ -91,8 +91,7 @@ it('keeps the other group usable when one fails and exposes group-specific retry
       <ScheduledTaskGroup status="paused" source={ready} agents={new Map()} onSelect={vi.fn()} />
     </>
   )
-  const paused = screen.getByRole('region', { name: 'Paused' })
-  expect(within(paused).getByText('No tasks in this group.')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Paused' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(failed.refetch).toHaveBeenCalledTimes(1)
   expect(ready.refetch).not.toHaveBeenCalled()
@@ -112,7 +111,7 @@ it('collapses each group independently and restores the selected task with the k
       />
       <ScheduledTaskGroup
         status="paused"
-        source={source({ tasks: [], total: 0, hasNext: false })}
+        source={source({ tasks: [{ ...task, status: 'paused' }], total: 1, hasNext: false })}
         agents={new Map()}
         onSelect={select}
       />
@@ -125,7 +124,7 @@ it('collapses each group independently and restores the selected task with the k
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(within(active).queryByRole('button', { name: /Daily report/ })).not.toBeInTheDocument()
   expect(within(active).queryByRole('navigation')).not.toBeInTheDocument()
-  expect(within(paused).getByText('No tasks in this group.')).toBeVisible()
+  expect(within(paused).getByRole('button', { name: /^Daily report/ })).toBeVisible()
   await user.keyboard('{Enter}')
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   expect(within(active).getByRole('button', { name: /Daily report agent/ })).toHaveAttribute('aria-pressed', 'true')
@@ -165,7 +164,7 @@ it('requires delete confirmation and keeps a failed deletion available for retry
   await user.click(screen.getByRole('button', { name: 'More Daily report' }))
   await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
   const dialog = screen.getByRole('dialog', { name: 'Delete this task?' })
-  expect(dialog).toHaveAccessibleDescription('All associated conversations will also be moved to the Recycle Bin.')
+  expect(dialog).toHaveAccessibleDescription('Its run history will be deleted.')
   expect(request).not.toHaveBeenCalled()
   await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
@@ -174,7 +173,11 @@ it('requires delete confirmation and keeps a failed deletion available for retry
   await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Delete' })).toBeEnabled())
   await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(deleted).toHaveBeenCalledWith('task'))
-  expect(request).toHaveBeenLastCalledWith('ai.agent.task.delete', { agentId: 'agent', taskId: 'task' })
+  expect(request).toHaveBeenLastCalledWith('ai.agent.task.delete', {
+    agentId: 'agent',
+    taskId: 'task',
+    deleteConversations: false
+  })
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 })
 

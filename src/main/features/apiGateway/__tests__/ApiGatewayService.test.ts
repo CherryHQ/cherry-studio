@@ -1,5 +1,9 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+import { VaultLockedError } from '@data/vault/VaultService'
+import { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
@@ -66,7 +70,8 @@ vi.mock('@data/services/ApiGatewayPairedDeviceService', () => ({
 
 vi.mock('systeminformation', () => ({ networkInterfaces: async () => [] }))
 
-vi.mock('node:os', () => ({
+vi.mock('node:os', async (original) => ({
+  ...(await original<object>()),
   hostname: () => 'desktop',
   networkInterfaces: () => ({
     en0: [
@@ -102,6 +107,7 @@ vi.mock('@application', async () => {
     ApiGatewayService: { isInternalRequest: (headers: Headers) => captured.gatewayService?.isInternalRequest(headers) },
     AgentSessionRuntimeService: { getActiveUsageContext: mockGetActiveUsageContext },
     RemoteAccessService: {
+      getRelayEndpoint: vi.fn(() => null),
       updateDirectEndpoint: vi.fn(),
       closeIngress: vi.fn(),
       createInvitation: vi.fn(async () => ({
@@ -169,6 +175,26 @@ async function startInternalGateway(service: ApiGatewayService, sessionId?: stri
   startResolvers.at(-1)!()
   return pending
 }
+
+it('leaves the key slot untouched while locked', async () => {
+  MockApplicationUtils.setService('VaultService', {
+    canAccessSecrets: false,
+    assertWritable: () => {
+      throw new VaultLockedError()
+    }
+  })
+  const service = new ApiGatewayService()
+  captured.enabledPreference = true
+  try {
+    await service._doInit()
+    expect(mockStart).not.toHaveBeenCalled()
+    await expect(service.ensureValidApiKey()).rejects.toThrow(VaultLockedError)
+    expect(mockPreferenceSet).not.toHaveBeenCalled()
+  } finally {
+    await service._doStop()
+    MockApplicationUtils.clearService('VaultService')
+  }
+})
 
 const CHAT_SCOPE = { paths: ['/v1/chat/completions'], model: 'openai:gpt-4o' }
 
@@ -255,7 +281,11 @@ describe('ApiGatewayService internal gateway', () => {
 
     expect(mockStart).toHaveBeenCalledTimes(3)
     expect(vi.mocked(ApiGateway).mock.calls).toEqual(
-      Array.from({ length: 3 }, () => [{ host: '127.0.0.1', port: 0 }, 'internal'])
+      Array.from({ length: 3 }, () => [
+        { host: '127.0.0.1', port: 0 },
+        'internal',
+        expect.any(InternalMcpGatewayRegistry)
+      ])
     )
     expect(scoped.baseUrl).toBe(internal.baseUrl)
     expect(service.getInternalGatewayOrigin()).toBe(internal.baseUrl)
@@ -319,7 +349,11 @@ describe('ApiGatewayService internal gateway', () => {
     const scoped = await service.createScopedCredential(CHAT_SCOPE)
 
     expect(vi.mocked(ApiGateway)).toHaveBeenCalledOnce()
-    expect(vi.mocked(ApiGateway)).toHaveBeenCalledWith({ host: '127.0.0.1', port: 0 }, 'internal')
+    expect(vi.mocked(ApiGateway)).toHaveBeenCalledWith(
+      { host: '127.0.0.1', port: 0 },
+      'internal',
+      expect.any(InternalMcpGatewayRegistry)
+    )
     expect(scoped.baseUrl).toBe(internal.baseUrl)
     expect(service.getInternalGatewayOrigin()).toBe(internal.baseUrl)
     expect(service.isActivated).toBe(false)
@@ -357,13 +391,33 @@ describe('ApiGatewayService internal gateway', () => {
 
     expect(first.apiKey).not.toBe(second.apiKey)
     expect(service.getCredentialScope(headers(first.apiKey))).toEqual(CHAT_SCOPE)
-    expect(service.getCredentialScope(headers(second.apiKey))?.model).toBe('cherryai-subscription:qwen3.8-flash')
+    const secondScope = service.getCredentialScope(headers(second.apiKey))
+    expect(secondScope && secondScope.kind !== 'mcp-session' ? secondScope.model : undefined).toBe(
+      'cherryai-subscription:qwen3.8-flash'
+    )
     expect(service.getCredentialScope(headers(internal.apiKey))).toBeUndefined()
 
     first.dispose()
     expect(service.isInternalRequest(headers(first.apiKey))).toBe(false)
     expect(service.getCredentialScope(headers(first.apiKey))).toBeUndefined()
     expect(service.isInternalRequest(headers(second.apiKey))).toBe(true)
+  })
+
+  it('changes only the model of a live credential and cannot update a revoked credential', async () => {
+    const service = new ApiGatewayService()
+    await startInternalGateway(service)
+    const scope = { ...CHAT_SCOPE, agentSessionId: 'session-1' }
+    const first = await service.createScopedCredential(scope)
+    const second = await service.createScopedCredential({ ...scope, agentSessionId: 'session-2' })
+    const headers = new Headers({ authorization: `Bearer ${first.apiKey}` })
+    const model = 'cherryai-subscription:qwen3.8-flash'
+    expect(first.setModel(model)).toBe(true)
+    expect(service.getCredentialScope(headers)).toEqual({ ...scope, model })
+    const secondScope = service.getCredentialScope(new Headers({ 'x-api-key': second.apiKey }))
+    expect(secondScope && secondScope.kind !== 'mcp-session' ? secondScope.model : undefined).toBe(scope.model)
+    first.dispose()
+    expect(first.setModel(scope.model)).toBe(false)
+    expect(service.getCredentialScope(headers)).toBeUndefined()
   })
 
   // A delayed summary request must retain its initiator when the active turn changes.
@@ -938,4 +992,13 @@ describe('ApiGatewayService running-state publication', () => {
     expect(service.isActivated).toBe(false)
     expect(mockStop).toHaveBeenCalledTimes(1)
   })
+})
+
+it('creates a Relay-only invitation without starting the local gateway or LAN listener', async () => {
+  const service = new ApiGatewayService()
+  const remote = application.get('RemoteAccessService')
+  const relay = { origin: 'https://relay.example.com', targetId: 'a'.repeat(64) }
+  vi.mocked(remote.getRelayEndpoint).mockReturnValueOnce(relay)
+  await expect(service.createRemoteInvitation()).resolves.toMatchObject({ relay, endpoints: [], addresses: [] })
+  expect(mockStart).not.toHaveBeenCalled()
 })

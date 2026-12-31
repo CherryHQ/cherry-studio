@@ -138,6 +138,25 @@ describe('paintingHandlers', () => {
     ])
   })
 
+  it('forwards an explicit requestedSize reset on PATCH', async () => {
+    await paintingHandlers['/paintings/:id'].PATCH({
+      params: { id: 'painting-1' },
+      body: { requestedSize: null }
+    })
+
+    expect(updatePaintingMock).toHaveBeenCalledWith('painting-1', { requestedSize: null })
+  })
+
+  it.each(['  ', 123])('rejects invalid requestedSize %j on PATCH', async (requestedSize) => {
+    await expect(
+      paintingHandlers['/paintings/:id'].PATCH({
+        params: { id: 'painting-1' },
+        body: { requestedSize } as never
+      })
+    ).rejects.toHaveProperty('name', 'ZodError')
+    expect(updatePaintingMock).not.toHaveBeenCalled()
+  })
+
   it('delegates get, patch, and delete by id', async () => {
     getPaintingByIdMock.mockResolvedValueOnce({ id: 'painting-1' })
     updatePaintingMock.mockResolvedValueOnce({ id: 'painting-1', prompt: 'updated' })
@@ -149,7 +168,7 @@ describe('paintingHandlers', () => {
     await expect(
       paintingHandlers['/paintings/:id'].PATCH({
         params: { id: 'painting-1' },
-        body: { prompt: 'updated' }
+        body: { prompt: 'updated', requestedSize: ' 1792x1024 ' }
       })
     ).resolves.toEqual({
       id: 'painting-1',
@@ -162,7 +181,7 @@ describe('paintingHandlers', () => {
     ).resolves.toBeUndefined()
 
     expect(getPaintingByIdMock).toHaveBeenCalledWith('painting-1')
-    expect(updatePaintingMock).toHaveBeenCalledWith('painting-1', { prompt: 'updated' })
+    expect(updatePaintingMock).toHaveBeenCalledWith('painting-1', { prompt: 'updated', requestedSize: '1792x1024' })
     expect(deletePaintingMock).toHaveBeenCalledWith('painting-1', {})
   })
 

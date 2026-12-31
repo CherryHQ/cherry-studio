@@ -141,6 +141,7 @@ const DESKTOP_REMOTE_CAPABILITIES: Record<RemoteProviderId, readonly WebSearchCa
   deepseek: ['searchKeywords', 'fetchUrls'],
   desearch: ['searchKeywords'],
   searchapi: ['searchKeywords'],
+  serpapi: ['searchKeywords'],
   serpkite: ['searchKeywords']
 }
 
@@ -158,7 +159,9 @@ const remotePresets = Object.fromEntries(
             feature: item.capability,
             requiresApiHost: item.requiresApiHost,
             requiresApiKey: item.apiKey === 'required',
-            apiHost: id === 'searxng' ? 'http://localhost:8080' : (item.defaultApiHost ?? '')
+            ...(item.requiresApiHost
+              ? { apiHost: id === 'searxng' ? 'http://localhost:8080' : (item.defaultApiHost ?? '') }
+              : {})
           }))
       }
     ]

@@ -1,5 +1,5 @@
-import { ExternalLink, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { ArrowUpRight, RefreshCw } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Skeleton } from '@cherrystudio/ui'
@@ -8,7 +8,6 @@ import { SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { useCherryCloudPlans } from '@renderer/hooks/useCherryCloudPlans'
 import { openCherryCloudAccountPortal, openCherryCloudFaq } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
-import { trackSubscriptionEntryView, trackSubscriptionEvent } from '@renderer/services/cherryCloudSubscriptionAnalytics'
 
 export function SubscriptionSettings() {
   const { t } = useTranslation()
@@ -23,32 +22,17 @@ export function SubscriptionSettings() {
   const failed = Boolean(error) || (!loading && !isPlansReady)
 
   const availablePlan = useMemo(() => plans?.available_plans.find((item) => !item.is_free), [plans])
-  const plansLoaded = status?.phase === 'signed-in' && isPlansReady
-  const subscribed = Boolean(paidPlan)
-  const usageViewReported = useRef(false)
-  useEffect(() => {
-    if (!plansLoaded) return
-    if (!usageViewReported.current) {
-      usageViewReported.current = true
-      trackSubscriptionEvent({ event: 'subscription_usage_view', subscribed })
-    }
-    if (!subscribed) trackSubscriptionEntryView('settings')
-  }, [plansLoaded, subscribed])
-
   const header = (
     <div className="flex items-center justify-between gap-4">
       <h3 className="text-[15px] font-semibold">{t('settings.subscription.title')}</h3>
-      <button
+      <Button
         type="button"
-        className="cursor-pointer border-0 bg-transparent p-0 text-[13px] text-link hover:underline"
-        onClick={() => {
-          if (isPlansReady || status?.phase === 'signed-out') {
-            trackSubscriptionEvent({ event: 'subscription_faq_click', subscribed })
-          }
-          void openCherryCloudFaq()
-        }}>
+        variant="link"
+        size="sm"
+        className="px-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground"
+        onClick={() => void openCherryCloudFaq()}>
         {t('settings.subscription.faq')}
-      </button>
+      </Button>
     </div>
   )
 
@@ -128,14 +112,13 @@ export function SubscriptionSettings() {
               size="sm"
               onClick={() => {
                 if (!paidPlan) {
-                  if (isPlansReady) void startCherryCloudSubscription('settings')
+                  if (isPlansReady) void startCherryCloudSubscription()
                   return
                 }
-                trackSubscriptionEvent({ event: 'subscription_manage_click' })
-                void openCherryCloudAccountPortal({ entrySource: 'manage' })
+                void openCherryCloudAccountPortal()
               }}>
               {paidPlan ? t('settings.subscription.manage') : t('settings.subscription.subscribe')}
-              <ExternalLink />
+              <ArrowUpRight />
             </Button>
           </div>
         </SettingGroup>

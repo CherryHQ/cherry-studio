@@ -25,12 +25,22 @@ export const aiErrorCodes = {
   /** A Session restore lost a race with another lifecycle command or referenced a missing row. */
   AI_AGENT_SESSION_NOT_FOUND: 'AI_AGENT_SESSION_NOT_FOUND',
   AI_AGENT_NOT_FOUND: 'AI_AGENT_NOT_FOUND',
+  /** A session entry needs Cherry Assistant and none is active; `ai.agent.assistant.add_back` brings it back. */
+  AI_AGENT_ASSISTANT_MISSING: 'AI_AGENT_ASSISTANT_MISSING',
+  /** Restoring a built-in Agent was refused because another one with its role is already active. */
+  AI_AGENT_BUILTIN_ALREADY_ACTIVE: 'AI_AGENT_BUILTIN_ALREADY_ACTIVE',
   /** A session was requested in a user workspace that no longer exists. */
   AI_AGENT_WORKSPACE_NOT_FOUND: 'AI_AGENT_WORKSPACE_NOT_FOUND',
+  /** Creating an empty project targeted a folder path that already exists on disk. */
+  AI_AGENT_WORKSPACE_ALREADY_EXISTS: 'AI_AGENT_WORKSPACE_ALREADY_EXISTS',
+  /** Git initialization was requested when no usable Git executable was detected. */
+  AI_AGENT_WORKSPACE_GIT_UNAVAILABLE: 'AI_AGENT_WORKSPACE_GIT_UNAVAILABLE',
   /** Moving Agent Sessions to the Recycle Bin was rejected while generation is unsettled. */
   AI_AGENT_SESSION_ARCHIVE_BUSY: 'AI_AGENT_SESSION_ARCHIVE_BUSY',
   /** Direct permanent deletion of an active Agent Session was rejected because it is pinned. */
   AI_AGENT_SESSION_PINNED: 'AI_AGENT_SESSION_PINNED',
+  /** Reassigning a Session's Agent was rejected: the Session has unsettled work or the target Agent cannot take it. */
+  AI_AGENT_SESSION_REASSIGN_REJECTED: 'AI_AGENT_SESSION_REASSIGN_REJECTED',
   /**
    * An `ai.agent.task.*` command referenced a task that does not exist, is not
    * an `agent.task` schedule, or belongs to another agent (the three cases are
@@ -84,6 +94,14 @@ export function isAgentNotFoundError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_NOT_FOUND
 }
 
+export function isAgentAssistantMissingError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_ASSISTANT_MISSING
+}
+
+export function isAgentBuiltinAlreadyActiveError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_BUILTIN_ALREADY_ACTIVE
+}
+
 export function isAgentWorkspaceNotFoundError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_WORKSPACE_NOT_FOUND
 }
@@ -94,4 +112,12 @@ export function isAgentSessionArchiveBusyError(e: unknown): e is IpcError {
 
 export function isAgentSessionPinnedError(e: unknown): e is IpcError {
   return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_SESSION_PINNED
+}
+
+export function isAgentWorkspaceAlreadyExistsError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_WORKSPACE_ALREADY_EXISTS
+}
+
+export function isAgentWorkspaceGitUnavailableError(e: unknown): e is IpcError {
+  return e instanceof IpcError && e.code === aiErrorCodes.AI_AGENT_WORKSPACE_GIT_UNAVAILABLE
 }

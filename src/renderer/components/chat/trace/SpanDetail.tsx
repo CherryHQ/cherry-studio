@@ -1,3 +1,4 @@
+import { createScanner, format } from 'jsonc-parser'
 import { Check, ChevronsLeft, Copy } from 'lucide-react'
 import type { FC } from 'react'
 import { useMemo, useState } from 'react'
@@ -13,8 +14,7 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger,
-  Tooltip
+  TabsTrigger
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import CodeViewer from '@renderer/components/CodeViewer'
@@ -38,6 +38,9 @@ const logger = loggerService.withContext('SpanDetail')
 export const SPAN_DETAIL_LARGE_CONTENT_CHARS = 100_000
 /** Preview length, deliberately tied to the large threshold so the preview itself is never large. */
 export const SPAN_DETAIL_PREVIEW_CHARS = SPAN_DETAIL_LARGE_CONTENT_CHARS
+
+// At depth 100 with tabSize: 2, jsonc-parser@3.3.1 reads cachedBreakLinesWithSpaces[200] as undefined.
+const MAX_FORMATTABLE_JSON_DEPTH = 100
 
 interface SpanDetailProps {
   node: TraceNode
@@ -135,7 +138,7 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden p-3 text-xs">
       <div className="mb-3 flex min-w-0 shrink-0 items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-medium text-foreground text-sm">{t('trace.spanDetail')}</div>
+          <div className="text-sm font-medium text-foreground">{t('trace.spanDetail')}</div>
           <div className="mt-1 truncate text-muted-foreground">{node.name}</div>
         </div>
         <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2" onClick={() => onShowList(true)}>
@@ -175,9 +178,14 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
         </div>
       )}
 
-      <Tabs value={safeTab} onValueChange={setActiveTab} className="min-h-0 flex-1 gap-2 overflow-hidden">
+      {/* Clip with a margin so the panel's and copy button's focus halos stay visible at the edges. */}
+      <Tabs
+        value={safeTab}
+        onValueChange={setActiveTab}
+        className="min-h-0 flex-1 gap-2 overflow-clip [overflow-clip-margin:3px]">
         <div className="flex min-w-0 shrink-0 items-center gap-2">
-          <div className="min-w-0 flex-1 overflow-x-auto">
+          {/* The list leaves 2px around its triggers; the cancelled 1px padding fits the 3px halo inside the scroller. */}
+          <div className="-m-px min-w-0 flex-1 overflow-x-auto p-px">
             <TabsList className="h-8">
               {tabs.map((tab) => (
                 <TabsTrigger key={tab.value} value={tab.value}>
@@ -186,18 +194,16 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
               ))}
             </TabsList>
           </div>
-          <Tooltip content={t('common.copy')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={copied ? 'text-success hover:text-success' : 'text-muted-foreground hover:text-foreground'}
-              aria-label={t('common.copy')}
-              disabled={!fullContent}
-              onClick={() => void handleCopy()}>
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-            </Button>
-          </Tooltip>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className={copied ? 'text-success hover:text-success' : 'text-muted-foreground hover:text-foreground'}
+            aria-label={t('common.copy')}
+            disabled={!fullContent}
+            onClick={() => void handleCopy()}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </Button>
         </div>
         <TabsContent
           value={safeTab}
@@ -222,12 +228,12 @@ const SpanDetail: FC<SpanDetailProps> = ({ node, onShowList }) => {
 
 function DetailField({ row }: { row: SpanDetailRow }) {
   return (
-    <Field orientation="horizontal" className="border-border-subtle border-t px-3 py-2 first:border-t-0">
-      <FieldContent className="min-w-24 max-w-32 shrink-0 gap-0">
-        <FieldTitle className="font-normal text-muted-foreground text-xs">{row.label}</FieldTitle>
+    <Field orientation="horizontal" className="border-t border-border-subtle px-3 py-2 first:border-t-0">
+      <FieldContent className="max-w-32 min-w-24 shrink-0 gap-0">
+        <FieldTitle className="text-xs font-normal text-muted-foreground">{row.label}</FieldTitle>
       </FieldContent>
       {row.content ?? (
-        <FieldDescription className="min-w-0 flex-1 break-words text-foreground text-xs">{row.value}</FieldDescription>
+        <FieldDescription className="min-w-0 flex-1 text-xs break-words text-foreground">{row.value}</FieldDescription>
       )}
     </Field>
   )
@@ -272,7 +278,9 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
   }
   if (typeof data === 'string' && (data.startsWith('{') || data.startsWith('['))) {
     try {
-      formatted = JSON.stringify(JSON.parse(data), null, 2)
+      // Validate strictly, then format the source so provider IDs retain every digit.
+      JSON.parse(data)
+      formatted = formatJsonSource(data)
       contentLanguage = 'json'
     } catch {
       // Not JSON; render the raw string as text.
@@ -296,6 +304,28 @@ export function formatTabData(node: TraceNode, tabs: SpanTab[], activeTab: strin
     fullLength: formatted.length,
     isLarge: formatted.length > SPAN_DETAIL_LARGE_CONTENT_CHARS
   }
+}
+
+function formatJsonSource(source: string): string {
+  const scanner = createScanner(source, true)
+  let depth = 0
+  for (scanner.scan(); scanner.getTokenOffset() < source.length; scanner.scan()) {
+    const ch = source[scanner.getTokenOffset()]
+    if (ch === '}' || ch === ']') depth--
+    if (depth >= MAX_FORMATTABLE_JSON_DEPTH) return source
+    if (ch === '{' || ch === '[') depth++
+  }
+  const edits = format(source, undefined, { insertSpaces: true, tabSize: 2, eol: '\n' })
+  if (edits.length === 0) return source
+  const parts: string[] = []
+  let cursor = 0
+  for (const edit of edits) {
+    if (typeof edit.content !== 'string' || edit.offset < cursor) return source
+    parts.push(source.slice(cursor, edit.offset), edit.content)
+    cursor = edit.offset + edit.length
+  }
+  parts.push(source.slice(cursor))
+  return parts.join('')
 }
 
 export default SpanDetail

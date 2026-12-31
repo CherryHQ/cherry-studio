@@ -1,10 +1,10 @@
-import type { RunEditResolution, RunHistoryBoundary } from '@data/services/agentSessionRunHistory'
 import { RuntimeForkAnchorSchema, type RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import type { AgentSessionRuntimeDriver } from '@main/ai/runtime/types'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 
+import type { HistoryBoundary } from '../historyModel'
+
 type CheckpointReader = Pick<AgentSessionRuntimeDriver, 'type' | 'isForkCheckpoint'>
-type HistoryBoundary = Omit<RunHistoryBoundary, 'id'> & { id?: string }
 
 export function resolveForkBoundary(
   driver: AgentSessionRuntimeDriver | undefined,
@@ -37,17 +37,4 @@ export function inspectForkBoundary(
   )
     return { reason: 'unsupported_checkpoint' }
   return { reason: null, anchor: anchor.data }
-}
-
-export function getEditFailure(
-  driver: CheckpointReader | undefined,
-  edit: RunEditResolution
-): AgentSessionHistoryActions['edit'] {
-  if (edit.kind === 'invalid') return 'invalid_target'
-  if (driver && !driver.isForkCheckpoint) return 'runtime_unsupported'
-  if (edit.kind !== 'ready' || !driver || !edit.boundary) return 'checkpoint_unsupported'
-  const boundary = edit.boundary
-  return boundary.role === 'root' || inspectForkBoundary(driver, boundary).reason === null
-    ? null
-    : 'checkpoint_unsupported'
 }

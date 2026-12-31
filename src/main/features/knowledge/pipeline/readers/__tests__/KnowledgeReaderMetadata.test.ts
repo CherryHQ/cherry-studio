@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import { resolve as resolvePath } from 'node:path'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -5,10 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as FsUtils from '@main/utils/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
-const { loadDataMock, readFileMock } = vi.hoisted(() => ({
-  loadDataMock: vi.fn(),
-  readFileMock: vi.fn()
-}))
+const readFileMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -18,21 +16,6 @@ vi.mock('@application', async () => {
 vi.mock('@main/utils/legacyFile', () => ({
   getFileExt: (path: string) => path.slice(path.lastIndexOf('.'))
 }))
-
-vi.mock('@vectorstores/readers/text', async () => {
-  const { Document } = await import('@vectorstores/core')
-
-  return {
-    TextFileReader: class MockTextFileReader {
-      loadData = loadDataMock.mockResolvedValue([
-        new Document({
-          text: 'file content',
-          metadata: { page: 1 }
-        })
-      ])
-    }
-  }
-})
 
 vi.mock('@vectorstores/readers/csv', () => ({ CSVReader: class MockCSVReader {} }))
 vi.mock('@vectorstores/readers/docx', () => ({ DocxReader: class MockDocxReader {} }))
@@ -56,11 +39,12 @@ const { loadSnapshotDocuments } = await import('../KnowledgeSnapshotReader')
 
 describe('knowledge reader metadata', () => {
   beforeEach(() => {
-    loadDataMock.mockClear()
     readFileMock.mockClear()
   })
 
-  it('normalizes file source metadata', async () => {
+  it('normalizes file source metadata', async ({ onTestFinished }) => {
+    const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(Buffer.from('file content'))
+    onTestFinished(() => read.mockRestore())
     const documents = await loadFileDocuments({
       id: 'file-item-1',
       baseId: 'kb-1',
@@ -76,7 +60,7 @@ describe('knowledge reader metadata', () => {
       updatedAt: '2026-04-08T00:00:00.000Z'
     })
 
-    expect(loadDataMock).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/kb-1/raw/original.txt'))
+    expect(read).toHaveBeenCalledWith(resolvePath('/mock/feature.knowledgebase.data/kb-1/raw/original.txt'))
     expect(documents[0]?.metadata).toEqual({
       source: resolvePath('/tmp/original.txt')
     })

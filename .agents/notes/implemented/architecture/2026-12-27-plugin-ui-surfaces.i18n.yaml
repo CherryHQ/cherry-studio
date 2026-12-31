@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-27-plugin-ui-surfaces.md
+2026-12-27-plugin-ui-surfaces.md: 66557a13c3d002e2d83b4669f6ff8757bc9ad6d2
+2026-12-27-plugin-ui-surfaces.zh.md: eb04011d1ee9ed4c87f9602ff85ae6226baa9e56

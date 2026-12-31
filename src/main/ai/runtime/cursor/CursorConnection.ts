@@ -1,3 +1,4 @@
+import type { ResourceLease } from '@cherrystudio/agent-runtime'
 import {
   bindCursorSteer,
   completeCursorCompaction,
@@ -7,20 +8,50 @@ import {
   type SDKAgent
 } from '@cherrystudio/agent-runtime-cursor'
 import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
+import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
+import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
+import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
+import type { LocalAgentRuntime } from '@shared/ai/localAgent'
+import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
-import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import type { LocalAgentProfileSignatures, LocalLaunchTarget } from '../../agentSession/localContext'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
 import { localContent } from '../localContent'
+import { isHostBrowserControlAllowed, isHostBrowserControlReadOnly } from '../LocalSessionCapabilityHost'
+import { withRuntimeSkillPrompt } from '../skillCommands'
 import type { AgentRuntimeInput, AgentRuntimeUserInput } from '../types'
 import { cursorCredentialSelection } from './cursorDriver'
 
+export interface CursorConnectionOptions {
+  systemPrompt?: string | { mode: 'append' | 'override'; text: string }
+  knowledgeBaseIds?: readonly string[]
+  attachedSkills?: readonly AttachedLocalSkillDescriptor[]
+  useSkillBridge?: boolean
+  profileSignatures?: LocalAgentProfileSignatures
+}
+
 export class CursorConnection extends LocalConnection {
-  private agent?: SDKAgent
+  private agent?: ResourceLease<SDKAgent>
+  private defaultModel?: Awaited<ReturnType<typeof openCursorSession>>['defaultModel']
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
-  private browser?: LocalAgentBrowserLease
+  private readonly options: CursorConnectionOptions
+
+  constructor(
+    sessionId: string,
+    agentId: string,
+    config: LocalAgentRuntime,
+    target: LocalLaunchTarget,
+    headless = false,
+    options: CursorConnectionOptions = {}
+  ) {
+    super(sessionId, agentId, config, target, headless, options.profileSignatures)
+    this.options = options
+    this.configureSkillsWithPersistence(options.attachedSkills, Boolean(options.useSkillBridge))
+  }
   private get mode() {
     const currentValue = this.localSessionInfo.mode?.currentValue
     return (
@@ -36,7 +67,7 @@ export class CursorConnection extends LocalConnection {
   }
 
   get compact() {
-    const agent = this.agent
+    const agent = this.agent?.resource
     if (!agent?.summarize || this.headless || this.closed) return
     return async () => {
       if (this.pendingRun) throw new Error('Cursor already has an active run')
@@ -58,16 +89,22 @@ export class CursorConnection extends LocalConnection {
     if (!this.headless)
       this.localSessionInfo.mode = { ...CURSOR_PERMISSION_MODES, options: [...CURSOR_PERMISSION_MODES.options] }
     this.supportedCommands = []
-    this.browser = await acquireLocalAgentBrowserLease({
+    const gatewayLease = await this.capabilityHost.acquireGateway({
       sessionId: this.sessionId,
       agentId: this.agentId,
-      config: this.config,
       headless: this.headless,
       signal: this.abort.signal,
-      isReadOnly: () => this.mode.permissionMode === 'plan'
+      turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
+      permissionMode: () => this.mode.permissionMode,
+      selectedKnowledgeBaseIds: this.options.knowledgeBaseIds,
+      isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
+      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.mode.permissionMode),
+      attachedSkills: this.options.attachedSkills,
+      includeSkillBridge: Boolean(this.options.useSkillBridge),
+      capabilityTier: 'on-demand'
     })
     this.abort.signal.throwIfAborted()
-    const { agent, effort } = await openCursorSession({
+    const { agent, effort, lease, defaultModel } = await openCursorSession({
       cwd,
       env: this.config.env,
       readShellEnv: getShellEnv,
@@ -76,22 +113,36 @@ export class CursorConnection extends LocalConnection {
       agentId: resume,
       headless: this.headless,
       signal: this.abort.signal,
-      browser: this.browser && { type: 'http', url: this.browser.url, headers: this.browser.headers }
+      mcpServers: gatewayLease
+        ? {
+            [CHERRY_GATEWAY_SERVER_NAME]: {
+              type: 'http',
+              url: gatewayLease.url,
+              headers: { ...gatewayLease.headers }
+            }
+          }
+        : undefined
     }).catch((error: unknown) => {
       if (resume && error instanceof Error && 'code' in error && error.code === 'agent_not_found')
         throw new LocalAgentSessionRestoreError(error.message, { cause: error })
       throw error
     })
     if (this.closed || (resume && agent.agentId !== resume)) {
-      agent.close()
+      await lease.release()
       this.abort.signal.throwIfAborted()
       throw new LocalAgentSessionRestoreError('Cursor returned a different session')
     }
-    this.agent = agent
+    this.agent = lease
     if (agent.model) this.localSessionInfo.activeModel = { id: agent.model.id }
     this.modelForEffort = effort?.modelFor
+    this.defaultModel = defaultModel
     this.localSessionInfo.thoughtLevel = effort?.control
     this.publishResumeToken(agent.agentId)
+    this.capabilityHost.fallbackPrompt.plan({
+      systemPrompt: this.options.systemPrompt,
+      isResume: Boolean(resume),
+      previousHash: this.injectedPromptHash
+    })
     return this
   }
 
@@ -121,13 +172,24 @@ export class CursorConnection extends LocalConnection {
   }
 
   async send(input: AgentRuntimeUserInput) {
-    const agent = this.agent
-    if (!agent) throw new Error('Cursor SDK session is unavailable')
-    const parts = await localContent(input, true)
+    const [expanded, identityUpdate] = await Promise.all([
+      this.capabilityHost.expandPrompt(input.message),
+      this.capabilityHost.prepareTurnIdentityUpdate()
+    ])
+    const skillsUpdate = this.capabilityHost.prepareTurnSkillsUpdate()
+    const message = await withRuntimeSkillPrompt(this.sessionId, expanded)
+    const parts = await localContent({ ...input, message }, true)
+    const fallbackBlock = this.capabilityHost.fallbackPrompt.peekBlock()
+    const prefix = [fallbackBlock, identityUpdate?.block, skillsUpdate?.block]
+      .filter((text): text is string => Boolean(text))
+      .join('\n\n')
+    const bodyText = parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
     const prompt = {
-      text: parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n'),
-      images: parts.flatMap((p) => (p.type === 'image' ? [{ data: p.data, mimeType: p.mimeType }] : []))
+      text: prefix ? (bodyText ? `${prefix}\n\n${bodyText}` : prefix) : bodyText,
+      images: parts.flatMap((part) => (part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : []))
     }
+    const agent = this.agent?.resource
+    if (!agent) throw new Error('Cursor SDK session is unavailable')
     this.begin(input)
     const signal = AbortSignal.any([this.abort.signal, this.turnAbort.signal])
     let lastModelCall: { id: string; inputTokens: number } | undefined
@@ -144,17 +206,53 @@ export class CursorConnection extends LocalConnection {
           append: (kind, text) => {
             if (!signal.aborted) this.content(text, kind)
           },
-          toolStarted: (id, name, args) => {
+          toolStarted: (id, name, args, toolCall) => {
             if (!signal.aborted && !this.tools.has(id)) {
               this.endContent()
-              this.tool(id, name, args)
+              const canonicalTool =
+                projectBuiltinToolCall(name, args, undefined, {
+                  resolveGatewayToolDisplayInfo: (wireName) =>
+                    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+                }) ?? projectCursorToolCall(toolCall)
+              this.tool(id, name, args, false, buildCherryProviderMetadata({ canonicalTool }))
             }
           },
-          toolCompleted: (id, output, failed) => {
-            if (!signal.aborted) this.result(id, output, failed)
+          toolCompleted: (id, output, failed, toolCall) => {
+            if (signal.aborted) return
+            const slot = this.tools.get(id)
+            if (slot) {
+              const rawCanonical =
+                projectBuiltinToolCall(slot.name, slot.input, output, {
+                  resolveGatewayToolDisplayInfo: (wireName) =>
+                    this.capabilityHost.lease?.resolveToolDisplayInfo(wireName)
+                }) ?? projectCursorToolCall(toolCall)
+              const canonicalTool = stripCanonicalToolOutput(rawCanonical)
+              this.tool(id, slot.name, slot.input, true, buildCherryProviderMetadata({ canonicalTool }))
+            }
+            this.result(id, output, failed)
+          },
+          compactionStarted: () => {
+            if (!signal.aborted) this.events.push({ type: 'compaction-start', trigger: 'auto' })
+          },
+          compactionFinished: ({ failed, fallback, summary }) => {
+            if (signal.aborted) return
+            if (failed) {
+              this.events.push({ type: 'compaction-error', error: 'Cursor compaction failed' })
+              return
+            }
+            this.events.push({
+              type: 'compaction-complete',
+              anchor: {
+                status: 'done',
+                phase: 'agent-session',
+                trigger: 'auto',
+                completedAt: new Date().toISOString(),
+                ...(!fallback && summary && { summary })
+              }
+            })
           }
         },
-        effort && this.modelForEffort?.(effort.currentValue)
+        effort ? this.modelForEffort?.(effort.currentValue) : this.defaultModel
       )
       const run = await this.pendingRun
       const steer = bindCursorSteer(run, (inputId) => {
@@ -170,7 +268,9 @@ export class CursorConnection extends LocalConnection {
         this.steerInput = {
           whenIdle: 'reject',
           submit: async ({ inputId, message }) => {
-            const parts = (message.data.parts ?? []).filter(({ type }) => type !== 'data-knowledge-scope')
+            const expandedSteer = await this.capabilityHost.expandPrompt(message)
+            const prompt = await withRuntimeSkillPrompt(this.sessionId, expandedSteer)
+            const parts = (prompt.data.parts ?? []).filter(({ type }) => type !== 'data-knowledge-scope')
             if (signal.aborted || !parts.length || parts.some(({ type }) => type !== 'text'))
               return {
                 status: 'rejected',
@@ -186,6 +286,13 @@ export class CursorConnection extends LocalConnection {
           }
         }
       const completed = await run.wait()
+      if (completed.status !== 'error' && completed.status !== 'cancelled') {
+        if (fallbackBlock) {
+          this.commitFallbackSystemPromptHash(this.capabilityHost.fallbackPrompt.consumeCommitHash())
+        }
+        identityUpdate?.commit()
+        skillsUpdate?.commit()
+      }
       const model = completed.model?.id ?? agent.model?.id ?? this.localSessionInfo.activeModel?.id ?? null
       if (completed.usage) {
         this.events.push({
@@ -246,8 +353,8 @@ export class CursorConnection extends LocalConnection {
         await run.wait()
       }
     } finally {
-      this.agent?.close()
-      await this.browser?.dispose()
+      await this.agent?.release()
+      await this.capabilityHost.dispose()
     }
   }
 }

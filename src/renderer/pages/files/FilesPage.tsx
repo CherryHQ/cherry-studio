@@ -16,6 +16,8 @@ import { dataApiService } from '@data/DataApiService'
 import { useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { FilePreview } from '@renderer/components/FilePreview'
+import { workspaceContentHeaderClassName } from '@renderer/components/workspaceLayoutStyles'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { ipcApi } from '@renderer/ipc'
 import { requestBatchedFileMutation } from '@renderer/services/fileBatchMutation'
@@ -162,7 +164,7 @@ function toFileItem(
   const updatedAt = metadata?.modifiedAt ?? entry.updatedAt
   const physicalPath = physicalPathById[entry.id]
   const sourcePath = (entry.origin === 'external' ? entry.externalPath : physicalPath) ?? undefined
-  const danglingState = entry.origin === 'external' ? danglingStateById[entry.id] : undefined
+  const danglingState = danglingStateById[entry.id]
   const isMissing = danglingState === 'missing'
 
   const base = {
@@ -271,6 +273,7 @@ interface FilesPageProps {
 function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
   const { t } = useTranslation()
   const previewErrorMessage = t('files.preview.error')
+  const sidebarAvailable = useSidebarAvailable()
   const { isPinned: isSidebarShortcutPinned, setPinned: setSidebarShortcutPinned } = useSidebarShortcuts()
   const [embeddedPreview, setEmbeddedPreview] = useState<EmbeddedFilePreview | null>(null)
   const openRequestTokenRef = useRef(0)
@@ -963,7 +966,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
           }}>
           <PageHeader
             title={activeFilterLabel}
-            className="relative mb-0 h-9 pb-1 after:pointer-events-none after:absolute after:right-3 after:bottom-0 after:left-3 after:border-b after:border-border after:content-['']"
+            className={workspaceContentHeaderClassName}
             action={
               <div className="flex shrink-0 items-center gap-2">
                 {!isImageGrid && selectedIds.size > 0 && (
@@ -976,10 +979,9 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                 )}
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={() => void handleUploadClick()}
-                  className="h-7 -translate-y-px gap-1.5 rounded-md px-2.5 text-xs text-muted-foreground hover:text-foreground">
-                  <Upload className="size-3.5 translate-y-px" />
+                  className="rounded-lg text-muted-foreground hover:text-foreground focus-visible:text-foreground">
+                  <Upload className="size-3.5" />
                   <span>{t('files.upload')}</span>
                 </Button>
               </div>
@@ -1089,6 +1091,7 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
               className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden">
               <FilePreview
                 filePath={embeddedPreview.filePath}
+                origin={embeddedPreview.origin}
                 refreshKey={embeddedPreview.refreshKey}
                 header={
                   <>
@@ -1131,15 +1134,16 @@ function FilesPage({ entryId, onEntryIdChange }: FilesPageProps) {
                             {t('agent.preview_pane.copy_path')}
                           </DropdownMenuItem>
                         )}
-                        {(!previewMenuFile.isMissing || previewMenuActions.isSidebarPinned(previewMenuFile.id)) && (
-                          <DropdownMenuItem onSelect={() => previewMenuActions.onToggleSidebar(previewMenuFile)}>
-                            {t(
-                              previewMenuActions.isSidebarPinned(previewMenuFile.id)
-                                ? 'launchpad.unpin_from_sidebar'
-                                : 'launchpad.pin_to_sidebar'
-                            )}
-                          </DropdownMenuItem>
-                        )}
+                        {sidebarAvailable &&
+                          (!previewMenuFile.isMissing || previewMenuActions.isSidebarPinned(previewMenuFile.id)) && (
+                            <DropdownMenuItem onSelect={() => previewMenuActions.onToggleSidebar(previewMenuFile)}>
+                              {t(
+                                previewMenuActions.isSidebarPinned(previewMenuFile.id)
+                                  ? 'launchpad.unpin_from_sidebar'
+                                  : 'launchpad.pin_to_sidebar'
+                              )}
+                            </DropdownMenuItem>
+                          )}
                         {isPreviewActionable && (
                           <DropdownMenuItem
                             disabled={deleteRequestPending}

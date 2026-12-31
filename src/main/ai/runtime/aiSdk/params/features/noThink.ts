@@ -2,6 +2,7 @@ import type { LanguageModelMiddleware } from 'ai'
 
 import { definePlugin } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { matchesPreset } from '@shared/utils/provider'
 
 import type { RequestFeature } from '../feature'
 
@@ -69,6 +70,6 @@ const createNoThinkPlugin = () =>
 /** OVMS backend needs `/no_think` suffix when MCP tools are present. */
 export const noThinkFeature: RequestFeature = {
   name: 'no-think',
-  applies: (scope) => scope.provider.id === 'ovms' && scope.mcpToolIds.size > 0,
+  applies: (scope) => matchesPreset(scope.provider, 'ovms') && scope.mcpToolIds.size > 0,
   contributeModelAdapters: () => [createNoThinkPlugin()]
 }

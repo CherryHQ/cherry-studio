@@ -32,7 +32,10 @@ inside the stream, multiple tracks, video, encryption, attachments and non-Opus
 codecs are rejected. ts-ebml 3.0.2 cannot read signed integers wider than six bytes;
 those encodings fail with `VOICE_AUDIO_INVALID`, including an eight-byte padding
 field. This is a bounded MediaRecorder input contract, not a general media importer.
-Canonical WAV is separate: `inspectCanonicalWav` rejects more than 32 MiB with `invalid_audio` and does not apply the five-minute cap.
+Canonical WAV is separate. `inspectCanonicalWav` rejects more than 32 MiB with
+`invalid_audio` and does not apply the five-minute cap. For WAV with odd-sized
+metadata before the PCM data, FunASR writes only the validated format and audio
+chunks to its scratch file so the native reader can reach the samples.
 
 Limits: 32 MiB encoded input, five minutes decoded audio, 200,000 metadata elements,
 and libopus's packet buffer limit. The adapter supplies a 30-second decoding timeout;
@@ -53,3 +56,12 @@ owns the system helper handle through `systemSpeech`; the package owns native
 callback framing, backpressure and process cleanup. It reuses VoiceSessionService
 and VoiceStream playback credits without another utility process or temporary WAV.
 The source AudioContext converts the declared native sample rate for the device.
+
+Apple ASR declares a finished-recording operation on every supported system and, from
+macOS 26, a second operation that turns a mono 16 kHz PCM stream into full-text
+revisions. Operation tables take the environment, so the catalog offers the streaming
+capability only where `SpeechAnalyzer` exists; macOS 13–25 keeps the recording path.
+The streaming execution owns one helper process per dictation, sends audio only after
+the helper reports ready, and reads a missing language asset from the helper's own
+`asset_required` instead of a separate status request. A streamed dictation keeps no
+recording, so a failed one cannot be transcribed again.

@@ -3,6 +3,9 @@ description: How the SQLite DB is built at boot - drizzle migrations, CUSTOM_SQL
 sources:
   - src/main/data/db/DbService.ts
   - src/main/data/db/applyMigrations.ts
+  - src/main/data/db/databaseUpgrade.ts
+  - src/main/data/db/databaseUpgradeWorker.ts
+  - src/main/data/db/runMigrations.ts
   - src/main/data/db/customSqls.ts
   - migrations/sqlite-drizzle
 ---
@@ -21,11 +24,15 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 |---|---|---|
 | 1 | `ensureDatabaseIntegrity()` (constructor) | Deletes a 0-byte `.db` and orphaned `-wal`/`-shm` sidecars to avoid `SQLITE_IOERR_SHORT_READ`. Opening the DB can delete files. |
 | 2 | `configurePragmas()` | `journal_mode=WAL` via `db.run()` (persisted in the file, once); `synchronous=NORMAL` + `foreign_keys=ON` set once on the single persistent connection (see below). |
-| 3 | `applyMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
-| 4 | `applyMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
+| 3 | `runMigrations()`: legacy tree repair and `migrate()` | Repairs legacy Agent Session parent edges before `0039`, then applies pending Drizzle migrations from `migrations/sqlite-drizzle/`. Migration `0043` restores invalid active nodes from their session trees. |
+| 4 | `runMigrations()`: custom SQL replay | Replays `CUSTOM_SQL_STATEMENTS` (FTS vtables + triggers) — **every boot**, unconditionally. |
 | 5 | `SeedRunner.runAll(seeders)` | Runs on the just-migrated schema; a schema change a seeder relies on must land in the migration first. See [database-seeding-guide.md](./database-seeding-guide.md). |
 
-**Single persistent connection — PRAGMAs set once.** better-sqlite3 keeps **one connection** open for the whole process, so the per-connection PRAGMAs (`synchronous=NORMAL`, `foreign_keys=ON`) are applied a single time in `configurePragmas()` and stay in effect — there is no transaction-boundary reconnect that could reset them, and no per-statement replay machinery is needed. `WAL` is also set once and persisted in the file.
+After configuring PRAGMAs, `DbService` compares the bundled journal with the last applied timestamp on its open connection. A pending upgrade starts immediately in a worker. The upgrade event exposes worker completion and a snapshot reader on the existing connection. If the worker is still running after one second, the panel requests its display preferences and the occupied byte count. Preference keys missing from an older schema use their defaults. The calculation `(page_count − freelist_count) × page_size` paces the visual estimate. [Application bootstrap](../lifecycle/application-overview.md#bootstrap-flow)
+
+`DbService` checks the journal on its own connection. For an existing database with pending migrations, a worker opens the same WAL database, enables foreign keys, registers the SQLite functions and runs steps 3–4. The worker closes its connection before seeding. Tray launches also use the worker. Fresh and current databases run steps 3–4 on the main connection.
+
+The main process keeps one persistent business connection. Its per-connection settings remain in effect for its lifetime.
 
 ## 2. Drizzle migrations
 
@@ -33,8 +40,8 @@ How the SQLite database is **built at boot and evolved over time**. Scope: drizz
 
 | Command | Runs | Purpose |
 |---|---|---|
-| `pnpm db:migrations:generate` | `drizzle-kit generate` | Diff schemas → new `.sql` + snapshot |
-| `pnpm db:migrations:check` | `drizzle-kit check` | Migration-chain integrity |
+| `pnpm db:migrations:generate` | `drizzle-kit generate` + `scripts/db/check-migration-journal.ts` (order check only) | Diff schemas → new `.sql` + snapshot |
+| `pnpm db:migrations:check` | `drizzle-kit check` + `scripts/db/check-migration-journal.ts` | Migration-chain integrity; journal `when` order |
 
 Config — `migrations/sqlite-drizzle.config.ts`: `out=./migrations/sqlite-drizzle`; schema glob `./src/main/data/db/schemas/**/!(*.test).ts` (recursive; excludes `*.test.ts` so drizzle-kit never loads vitest files); `dialect:'sqlite'`; `casing:'snake_case'` (TS `ftsRowid` → DB `fts_rowid`).
 
@@ -123,6 +130,7 @@ A table rebuild (drizzle's `INSERT…SELECT` drops the implicit rowid) **and `VA
 |---|---|
 | Custom SQL is NOT in any `.sql` | FTS vtables/triggers live in TS (`customSqls.ts`) and re-run every boot; a rebuild's `DROP TABLE` drops triggers. |
 | `generate` exits 0 on a forked chain | Only `db:migrations:check` catches it. CI runs both; local lint/test run neither. |
+| Journal `when` out of order | Drizzle applies an entry only when its `when` exceeds every recorded `created_at`, so an entry stamped before its predecessor is skipped forever on upgraded databases. `drizzle-kit check` reads `_journal.json` but validates only the snapshot chain, never the timestamp order; the journal check in `db:migrations:check` fails on it (CI also fails on an entry stamped more than 24h in the future), and `db:migrations:generate` runs the order check before and after generating. Regenerating a mis-stamped migration means deleting its `.sql`, its snapshot and its `_journal.json` entry — drizzle-kit appends after the last journal entry, so deleted files alone leave the entry behind. |
 | regenerate, never rename | Delete `.sql` + snapshot, re-run generate. Renaming forks the chain. |
 | Commit the generated artifacts | CI fails on `git status --porcelain migrations/`; regenerating without committing is a CI failure. |
 | Additive ≠ rebuild | CHECK/FK/PK/DEFAULT/NOT-NULL changes force a full rebuild that does not backfill existing rows. |

@@ -1,5 +1,12 @@
-export type MarketplaceResourceType = 'skill' | 'agent' | 'mcp'
+export type MarketplaceResourceType = 'skill' | 'agent' | 'mcp' | 'plugin'
 export type MarketplaceView = 'all' | MarketplaceResourceType
+
+export type MarketplaceSearchParams = {
+  mcpView?: 'curated' | 'sources'
+  mcpProvider?: 'bailian' | 'modelscope'
+  source?: string
+  type?: MarketplaceView
+}
 
 export interface AgentCatalogPreset {
   id: string

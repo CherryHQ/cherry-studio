@@ -24,6 +24,7 @@ import {
   SelectValue
 } from '@cherrystudio/ui'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
@@ -212,7 +213,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
     setSelections((current) => current.map((item) => (item.ref === ref ? { ...item, ...patch } : item)))
   }
   async function chooseFolder() {
-    return window.api.file.selectFolder({ title: t('history_import.folder'), properties: ['openDirectory'] })
+    return ipcApi.request('file.select_folder', { title: t('history_import.folder') })
   }
   const targets = agents?.items.filter((agent) => supportsHistoryImport(agent.type))
   const targetValid = targets?.some((agent) => agent.id === target)
@@ -285,7 +286,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
         open={open}
         onOpenChange={(value) => {
           if (!value) {
-            void ipcApi.request('conversation_import.cancel')
+            void ipcApi.request('conversation_import.cancel').catch(() => {})
             resolve()
           }
         }}>
@@ -485,9 +486,9 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
               ?.filter((result) => result.status !== 'filtered')
               .map((result) => (
                 <section key={result.ref} className="space-y-2 rounded-md border p-3">
-                  <p className="truncate font-medium" title={result.title}>
-                    {result.title}
-                  </p>
+                  <OverflowTitle title={result.title}>
+                    <p className="truncate font-medium">{result.title}</p>
+                  </OverflowTitle>
                   <p>{t(resultLabels[result.status])}</p>
                   {result.preview && (
                     <details
@@ -531,7 +532,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                                             : problem(diagnostic.code)
                                         )}
                                       </p>
-                                      <p className="break-all text-xs text-muted-foreground">
+                                      <p className="text-xs break-all text-muted-foreground">
                                         {diagnostic.path}
                                         {diagnostic.line !== undefined &&
                                           ' · ' + t('history_import.line', { line: diagnostic.line })}
@@ -586,7 +587,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
             <Button
               variant="outline"
               onClick={() => {
-                if (busy) void ipcApi.request('conversation_import.cancel')
+                if (busy) void ipcApi.request('conversation_import.cancel').catch(() => {})
                 else resolve()
               }}>
               {busy ? t('common.cancel') : t('common.close')}
@@ -633,12 +634,12 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
               blockedItems.map((item) => (
                 <section key={item.ref} aria-label={item.title} className="space-y-4 rounded-lg border p-4">
                   <div className="space-y-2">
-                    <p className="truncate font-medium" title={item.title}>
-                      {item.title}
-                    </p>
-                    <p className="truncate text-xs text-muted-foreground" title={item.sourcePath}>
-                      {item.sourcePath}
-                    </p>
+                    <OverflowTitle title={item.title}>
+                      <p className="truncate font-medium">{item.title}</p>
+                    </OverflowTitle>
+                    <OverflowTitle title={item.sourcePath}>
+                      <p className="truncate text-xs text-muted-foreground">{item.sourcePath}</p>
+                    </OverflowTitle>
                   </div>
                   <ul className="list-disc space-y-3 pl-5 text-sm leading-6 text-error">
                     {[...new Set(blockingProblemCodes(item).map((code) => problem(code)))].map((key) => (
@@ -669,7 +670,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                   {!cannotImport(item) &&
                     item.diagnostics.some((d) => d.code === 'directory_required' && d.severity === 'error') && (
                       <div className="flex items-center gap-3">
-                        <span className="min-w-0 flex-1 break-all text-sm text-muted-foreground">
+                        <span className="min-w-0 flex-1 text-sm break-all text-muted-foreground">
                           {selections.find((s) => s.ref === item.ref)?.directory ??
                             item.directory ??
                             item.originalDirectory}
@@ -700,10 +701,10 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                 )
                 .map((result) => (
                   <section key={result.ref} className="space-y-4 rounded-lg border p-4">
-                    <p className="truncate font-medium" title={result.title}>
-                      {result.title}
-                    </p>
-                    <p className="whitespace-pre-line text-sm leading-6 text-error">
+                    <OverflowTitle title={result.title}>
+                      <p className="truncate font-medium">{result.title}</p>
+                    </OverflowTitle>
+                    <p className="text-sm leading-6 whitespace-pre-line text-error">
                       {result.initialization === 'failed'
                         ? t('history_import.retry_history')
                         : result.problemCodes.length

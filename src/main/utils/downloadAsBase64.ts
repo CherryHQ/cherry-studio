@@ -33,10 +33,18 @@ export type ImageAttachment = {
   media_type: string // e.g. 'image/png', 'image/jpeg', 'image/gif', 'image/webp'
 }
 
+/**
+ * Bounded backoff delays for retrying HTTP 404 on freshly generated provider image URLs.
+ * Some CDNs (for example Z.ai / UCloud UFile) need several seconds after generation
+ * completes before the returned URL serves HTTP 200.
+ */
+export const GENERATED_IMAGE_NOT_FOUND_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 3000, 4000, 5000]
+
 type ImageDownloadOptions = {
   baseURL?: string
   apiKey?: string
   signal?: AbortSignal
+  retryOnNotFoundDelaysMs?: readonly number[]
   onHttpError?: (host: string, status: number) => void
 }
 
@@ -51,6 +59,36 @@ export type FileAttachment = {
 /** Maximum file size we'll download (100 MB). */
 export const MAX_FILE_SIZE_BYTES = 100 * MB
 
+/**
+ * Read a response body without buffering more than `maxBytes`.
+ * Returns null, and cancels the transfer, once the declared or received size exceeds the limit.
+ */
+export async function readResponseBytes(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel()
+    return null
+  }
+  if (!response.body) return Buffer.alloc(0)
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return Buffer.concat(chunks, size)
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 function normalizeImageContentType(contentType: string | null): string | null {
   const mediaType = contentType?.split(';')[0]?.trim().toLowerCase()
   if (!mediaType || !/^image\/[a-z0-9.+-]+$/.test(mediaType)) return null
@@ -61,7 +99,10 @@ function normalizeImageContentType(contentType: string | null): string | null {
 
 function trustedImageMimeFromExt(ext: string | null | undefined): string | null {
   if (!ext) return null
-  return TRUSTED_REMOTE_IMAGE_EXT_TO_MIME[ext.replace(/^\./, '').toLowerCase()] ?? null
+  const normalized = ext.replace(/^\./, '').toLowerCase()
+  return Object.hasOwn(TRUSTED_REMOTE_IMAGE_EXT_TO_MIME, normalized)
+    ? TRUSTED_REMOTE_IMAGE_EXT_TO_MIME[normalized]
+    : null
 }
 
 function extFromFilename(filename: string | null | undefined): string | null {
@@ -79,7 +120,7 @@ export function filenameFromContentDisposition(contentDisposition: string | null
   const encodedMatch = /(?:^|;)\s*filename\*=([^;]+)/i.exec(contentDisposition)
   if (encodedMatch?.[1]) {
     const value = encodedMatch[1].trim().replace(/^"|"$/g, '')
-    const encodedFilename = value.includes("''") ? value.slice(value.indexOf("''") + 2) : value
+    const encodedFilename = value.replace(/^[^']*'[^']*'/, '')
     try {
       return decodeURIComponent(encodedFilename)
     } catch {
@@ -205,6 +246,24 @@ async function fetchProviderImage(url: URL, options: ImageDownloadOptions): Prom
   }
 }
 
+async function sleepWithAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  const ms = Number.isFinite(delayMs) ? Math.max(0, delayMs) : 0
+  if (ms === 0) return
+
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /**
  * Download an image URL via Electron's network stack (respects system proxy) and
  * return base64-encoded data. Returns null on failure.
@@ -217,10 +276,27 @@ export async function downloadImageAsBase64(
   try {
     // Reject non-http(s) schemes and local/private hosts before fetching (SSRF guard).
     const safeUrl = new URL(sanitizeRemoteUrl(url))
-    const { response, url: finalUrl } = options
-      ? await fetchProviderImage(safeUrl, options)
-      : { response: await net.fetch(safeUrl.href), url: safeUrl }
-    host = finalUrl.host
+    const retryDelays = options?.retryOnNotFoundDelaysMs ?? []
+    let response: Response
+    let finalUrl: URL
+    for (let attempt = 0; ; attempt++) {
+      const fetched = options
+        ? await fetchProviderImage(safeUrl, options)
+        : { response: await net.fetch(safeUrl.href), url: safeUrl }
+      response = fetched.response
+      finalUrl = fetched.url
+      host = finalUrl.host
+      if (response.status !== 404 || attempt >= retryDelays.length) break
+      const delayMs = retryDelays[attempt]
+      await response.body?.cancel()
+      logger.debug('Image download returned 404, retrying after delay', {
+        host,
+        attempt: attempt + 1,
+        maxRetries: retryDelays.length,
+        delayMs
+      })
+      await sleepWithAbort(delayMs, options?.signal)
+    }
     if (!response.ok) {
       options?.onHttpError?.(host, response.status)
       logger.warn('Failed to download image', { host, status: response.status })
@@ -228,16 +304,9 @@ export async function downloadImageAsBase64(
       return null
     }
 
-    const contentLength = response.headers.get('content-length')
-    if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large, skipping download', { host, size: contentLength })
-      await response.body?.cancel()
-      return null
-    }
-
-    const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length > MAX_FILE_SIZE_BYTES) {
-      logger.warn('Image too large after download', { host, size: buffer.length })
+    const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+    if (!buffer) {
+      logger.warn('Image too large, skipping download', { host })
       return null
     }
 
@@ -254,7 +323,9 @@ export async function downloadImageAsBase64(
 
     return { data: buffer.toString('base64'), media_type: mediaType }
   } catch {
-    logger.warn('Failed to fetch image', { host })
+    if (!options?.signal?.aborted) {
+      logger.warn('Failed to fetch image', { host })
+    }
     return null
   }
 }
@@ -272,15 +343,9 @@ export async function downloadFileAsBase64(url: string, filename: string): Promi
       return null
     }
 
-    const contentLength = response.headers.get('content-length')
-    if (contentLength && parseInt(contentLength, 10) > MAX_FILE_SIZE_BYTES) {
-      logger.warn('File too large, skipping download', { filename, size: contentLength })
-      return null
-    }
-
-    const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length > MAX_FILE_SIZE_BYTES) {
-      logger.warn('File too large after download', { filename, size: buffer.length })
+    const buffer = await readResponseBytes(response, MAX_FILE_SIZE_BYTES)
+    if (!buffer) {
+      logger.warn('File too large, skipping download', { filename })
       return null
     }
 

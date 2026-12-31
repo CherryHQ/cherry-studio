@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-27-ui-responsiveness-stack.md
+2026-11-27-ui-responsiveness-stack.md: 88fb86fd126ad6047e11eeaa5b7ca2db57499ae4
+2026-11-27-ui-responsiveness-stack.zh.md: 74ee8923da4aba09d8c5ca283b9a902b103343b4

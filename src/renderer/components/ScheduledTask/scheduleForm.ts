@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 
 import type { TaskGuard } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { Trigger } from '@shared/data/api/schemas/jobs'
+import { IntervalTriggerSchema, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 export type ScheduleKind = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'interval' | 'once' | 'cron'
@@ -22,6 +22,7 @@ export type TaskDraftSnapshot = {
   workspaceId: string | null
   reuseSession: boolean
   guard: TaskGuard
+  reuseSessionId: string | null
 }
 
 export const DEFAULT_SCHEDULE: ScheduleFormState = {
@@ -73,11 +74,12 @@ function isValidCronExpression(value: string): boolean {
   }
 }
 
-export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
+export function triggerToFormState(trigger: TimeTrigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
   if (trigger.kind === 'interval') {
     return {
       kind: 'interval',
-      value: String(Math.max(1, Math.round(trigger.ms / 60_000))),
+      // Five decimal places in minutes keep sub-millisecond precision without displaying repeating decimals.
+      value: String(Number((trigger.ms / 60_000).toFixed(5))),
       weekday: '1'
     }
   }
@@ -124,13 +126,14 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
   return { kind: 'cron', value: trigger.expr, weekday: '1' }
 }
 
-export function formStateToTrigger(schedule: ScheduleFormState): Trigger | null {
+export function formStateToTrigger(schedule: ScheduleFormState): TimeTrigger | null {
   if (schedule.kind === 'hourly') return { kind: 'cron', expr: '0 * * * *' }
 
   if (schedule.kind === 'interval') {
     const minutes = Number(schedule.value.trim())
     if (!Number.isInteger(minutes) || minutes <= 0) return null
-    return { kind: 'interval', ms: minutes * 60_000 }
+    const interval = IntervalTriggerSchema.safeParse({ kind: 'interval', ms: minutes * 60_000 })
+    return interval.success ? interval.data : null
   }
 
   if (schedule.kind === 'once') {
@@ -179,7 +182,8 @@ export function taskToDraftSnapshot(task: ScheduledTaskEntity): TaskDraftSnapsho
     channelIds: task.channelIds ?? [],
     workspaceId: task.workspace.type === AGENT_WORKSPACE_TYPE.USER ? task.workspace.workspaceId : null,
     reuseSession: task.reuseSession,
-    guard: task.guard
+    guard: task.guard,
+    reuseSessionId: task.reuseSessionId
   }
 }
 
@@ -191,7 +195,7 @@ export function stringArraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
-export function triggersEqual(a: Trigger, b: Trigger): boolean {
+export function triggersEqual(a: TimeTrigger, b: TimeTrigger): boolean {
   if (a.kind === 'cron' && b.kind === 'cron') {
     return a.expr === b.expr && a.timezone === b.timezone && a.limit === b.limit
   }
@@ -200,7 +204,7 @@ export function triggersEqual(a: Trigger, b: Trigger): boolean {
   return false
 }
 
-export function preserveCompatibleTriggerMetadata(previous: Trigger, next: Trigger): Trigger {
+export function preserveCompatibleTriggerMetadata(previous: TimeTrigger, next: TimeTrigger): TimeTrigger {
   if (previous.kind === 'cron' && next.kind === 'cron') {
     return { ...previous, expr: next.expr }
   }
@@ -223,7 +227,7 @@ export function getWeekdayLabel(weekday: string, t: TFunction) {
   return labels[weekday] ?? weekday
 }
 
-export function getTriggerSummary(trigger: Trigger, t: TFunction) {
+export function getTriggerSummary(trigger: TimeTrigger, t: TFunction, language: string | undefined) {
   const schedule = triggerToFormState(trigger)
   // Time presets may hold a comma-joined list; space it out for display.
   const time = schedule.value.split(',').join(', ')
@@ -242,7 +246,7 @@ export function getTriggerSummary(trigger: Trigger, t: TFunction) {
     case 'interval':
       return t('agent.tasks.schedule.summary.interval', { count: Number(schedule.value) })
     case 'once':
-      return new Date(schedule.value).toLocaleString()
+      return new Date(schedule.value).toLocaleString(language)
     case 'cron':
       return schedule.value
   }

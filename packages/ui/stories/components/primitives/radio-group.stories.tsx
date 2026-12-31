@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react'
 import { Bell, Check, Moon, Palette, Sun } from 'lucide-react'
 import { useState } from 'react'
 
-import { RadioGroup, RadioGroupItem } from '@cherrystudio/ui'
+import { ControlRow, RadioGroup, RadioGroupItem } from '@cherrystudio/ui'
 
 const meta: Meta<typeof RadioGroup> = {
   title: 'Components/Primitives/RadioGroup',
@@ -45,24 +45,15 @@ type Story = StoryObj<typeof meta>
 export const Default: Story = {
   render: () => (
     <RadioGroup defaultValue="option1">
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option1" id="option1" />
-        <label htmlFor="option1" className="cursor-pointer text-sm">
-          Option 1
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option2" id="option2" />
-        <label htmlFor="option2" className="cursor-pointer text-sm">
-          Option 2
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option3" id="option3" />
-        <label htmlFor="option3" className="cursor-pointer text-sm">
-          Option 3
-        </label>
-      </div>
+      <ControlRow control={<RadioGroupItem value="option1" id="option1" />}>
+        <span>Option 1</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option2" id="option2" />}>
+        <span>Option 2</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option3" id="option3" />}>
+        <span>Option 3</span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -71,24 +62,15 @@ export const Default: Story = {
 export const WithDefaultValue: Story = {
   render: () => (
     <RadioGroup defaultValue="option2">
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option1" id="default-option1" />
-        <label htmlFor="default-option1" className="cursor-pointer text-sm">
-          Option 1
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option2" id="default-option2" />
-        <label htmlFor="default-option2" className="cursor-pointer text-sm">
-          Option 2 (Default)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option3" id="default-option3" />
-        <label htmlFor="default-option3" className="cursor-pointer text-sm">
-          Option 3
-        </label>
-      </div>
+      <ControlRow control={<RadioGroupItem value="option1" id="default-option1" />}>
+        <span>Option 1</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option2" id="default-option2" />}>
+        <span>Option 2 (Default)</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option3" id="default-option3" />}>
+        <span>Option 3</span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -97,24 +79,15 @@ export const WithDefaultValue: Story = {
 export const HorizontalLayout: Story = {
   render: () => (
     <RadioGroup defaultValue="option1" className="flex-row">
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option1" id="h-option1" />
-        <label htmlFor="h-option1" className="cursor-pointer text-sm">
-          Option 1
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option2" id="h-option2" />
-        <label htmlFor="h-option2" className="cursor-pointer text-sm">
-          Option 2
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option3" id="h-option3" />
-        <label htmlFor="h-option3" className="cursor-pointer text-sm">
-          Option 3
-        </label>
-      </div>
+      <ControlRow control={<RadioGroupItem value="option1" id="h-option1" />}>
+        <span>Option 1</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option2" id="h-option2" />}>
+        <span>Option 2</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option3" id="h-option3" />}>
+        <span>Option 3</span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -123,24 +96,15 @@ export const HorizontalLayout: Story = {
 export const Disabled: Story = {
   render: () => (
     <RadioGroup disabled defaultValue="option1">
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option1" id="disabled-option1" />
-        <label htmlFor="disabled-option1" className="cursor-not-allowed text-sm opacity-50">
-          Option 1 (Selected & Disabled)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option2" id="disabled-option2" />
-        <label htmlFor="disabled-option2" className="cursor-not-allowed text-sm opacity-50">
-          Option 2 (Disabled)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option3" id="disabled-option3" />
-        <label htmlFor="disabled-option3" className="cursor-not-allowed text-sm opacity-50">
-          Option 3 (Disabled)
-        </label>
-      </div>
+      <ControlRow control={<RadioGroupItem value="option1" id="disabled-option1" />}>
+        <span className="opacity-50">Option 1 (Selected & Disabled)</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option2" id="disabled-option2" />}>
+        <span className="opacity-50">Option 2 (Disabled)</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option3" id="disabled-option3" />}>
+        <span className="opacity-50">Option 3 (Disabled)</span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -149,30 +113,18 @@ export const Disabled: Story = {
 export const DisabledItems: Story = {
   render: () => (
     <RadioGroup defaultValue="option1">
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option1" id="partial-option1" />
-        <label htmlFor="partial-option1" className="cursor-pointer text-sm">
-          Option 1
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option2" id="partial-option2" disabled />
-        <label htmlFor="partial-option2" className="cursor-not-allowed text-sm opacity-50">
-          Option 2 (Disabled)
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option3" id="partial-option3" />
-        <label htmlFor="partial-option3" className="cursor-pointer text-sm">
-          Option 3
-        </label>
-      </div>
-      <div className="flex items-center gap-2">
-        <RadioGroupItem value="option4" id="partial-option4" disabled />
-        <label htmlFor="partial-option4" className="cursor-not-allowed text-sm opacity-50">
-          Option 4 (Disabled)
-        </label>
-      </div>
+      <ControlRow control={<RadioGroupItem value="option1" id="partial-option1" />}>
+        <span>Option 1</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option2" id="partial-option2" disabled />}>
+        <span className="opacity-50">Option 2 (Disabled)</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option3" id="partial-option3" />}>
+        <span>Option 3</span>
+      </ControlRow>
+      <ControlRow control={<RadioGroupItem value="option4" id="partial-option4" disabled />}>
+        <span className="opacity-50">Option 4 (Disabled)</span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -181,27 +133,24 @@ export const DisabledItems: Story = {
 export const WithDescriptions: Story = {
   render: () => (
     <RadioGroup defaultValue="plan1" className="gap-4">
-      <div className="flex items-start gap-3">
-        <RadioGroupItem value="plan1" id="plan1" className="mt-1" />
-        <label htmlFor="plan1" className="cursor-pointer">
-          <div className="text-sm font-medium">Free Plan</div>
-          <div className="text-xs text-muted-foreground">Perfect for getting started</div>
-        </label>
-      </div>
-      <div className="flex items-start gap-3">
-        <RadioGroupItem value="plan2" id="plan2" className="mt-1" />
-        <label htmlFor="plan2" className="cursor-pointer">
-          <div className="text-sm font-medium">Pro Plan</div>
-          <div className="text-xs text-muted-foreground">For professional developers</div>
-        </label>
-      </div>
-      <div className="flex items-start gap-3">
-        <RadioGroupItem value="plan3" id="plan3" className="mt-1" />
-        <label htmlFor="plan3" className="cursor-pointer">
-          <div className="text-sm font-medium">Enterprise Plan</div>
-          <div className="text-xs text-muted-foreground">Advanced features for teams</div>
-        </label>
-      </div>
+      <ControlRow className="gap-3" control={<RadioGroupItem value="plan1" id="plan1" />}>
+        <span>
+          <span className="block font-medium">Free Plan</span>
+          <span className="block text-xs text-muted-foreground">Perfect for getting started</span>
+        </span>
+      </ControlRow>
+      <ControlRow className="gap-3" control={<RadioGroupItem value="plan2" id="plan2" />}>
+        <span>
+          <span className="block font-medium">Pro Plan</span>
+          <span className="block text-xs text-muted-foreground">For professional developers</span>
+        </span>
+      </ControlRow>
+      <ControlRow className="gap-3" control={<RadioGroupItem value="plan3" id="plan3" />}>
+        <span>
+          <span className="block font-medium">Enterprise Plan</span>
+          <span className="block text-xs text-muted-foreground">Advanced features for teams</span>
+        </span>
+      </ControlRow>
     </RadioGroup>
   )
 }
@@ -214,24 +163,15 @@ export const Controlled: Story = {
     return (
       <div className="flex flex-col gap-4">
         <RadioGroup value={value} onValueChange={setValue}>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="option1" id="controlled-option1" />
-            <label htmlFor="controlled-option1" className="cursor-pointer text-sm">
-              Option 1
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="option2" id="controlled-option2" />
-            <label htmlFor="controlled-option2" className="cursor-pointer text-sm">
-              Option 2
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="option3" id="controlled-option3" />
-            <label htmlFor="controlled-option3" className="cursor-pointer text-sm">
-              Option 3
-            </label>
-          </div>
+          <ControlRow control={<RadioGroupItem value="option1" id="controlled-option1" />}>
+            <span>Option 1</span>
+          </ControlRow>
+          <ControlRow control={<RadioGroupItem value="option2" id="controlled-option2" />}>
+            <span>Option 2</span>
+          </ControlRow>
+          <ControlRow control={<RadioGroupItem value="option3" id="controlled-option3" />}>
+            <span>Option 3</span>
+          </ControlRow>
         </RadioGroup>
         <div className="text-sm text-muted-foreground">Current value: {value}</div>
       </div>
@@ -246,54 +186,36 @@ export const Sizes: Story = {
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Small (sm)</p>
         <RadioGroup defaultValue="sm1" className="gap-2">
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="sm1" id="size-sm-1" size="sm" />
-            <label htmlFor="size-sm-1" className="cursor-pointer text-sm">
-              Small Radio
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="sm2" id="size-sm-2" size="sm" />
-            <label htmlFor="size-sm-2" className="cursor-pointer text-sm">
-              Small Radio
-            </label>
-          </div>
+          <ControlRow control={<RadioGroupItem value="sm1" id="size-sm-1" size="sm" />}>
+            <span>Small Radio</span>
+          </ControlRow>
+          <ControlRow control={<RadioGroupItem value="sm2" id="size-sm-2" size="sm" />}>
+            <span>Small Radio</span>
+          </ControlRow>
         </RadioGroup>
       </div>
 
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Medium (md) - Default</p>
         <RadioGroup defaultValue="md1">
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="md1" id="size-md-1" size="md" />
-            <label htmlFor="size-md-1" className="cursor-pointer text-sm">
-              Medium Radio
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="md2" id="size-md-2" size="md" />
-            <label htmlFor="size-md-2" className="cursor-pointer text-sm">
-              Medium Radio
-            </label>
-          </div>
+          <ControlRow control={<RadioGroupItem value="md1" id="size-md-1" size="md" />}>
+            <span>Medium Radio</span>
+          </ControlRow>
+          <ControlRow control={<RadioGroupItem value="md2" id="size-md-2" size="md" />}>
+            <span>Medium Radio</span>
+          </ControlRow>
         </RadioGroup>
       </div>
 
       <div>
         <p className="mb-3 text-sm text-muted-foreground">Large (lg)</p>
         <RadioGroup defaultValue="lg1">
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="lg1" id="size-lg-1" size="lg" />
-            <label htmlFor="size-lg-1" className="cursor-pointer text-sm">
-              Large Radio
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            <RadioGroupItem value="lg2" id="size-lg-2" size="lg" />
-            <label htmlFor="size-lg-2" className="cursor-pointer text-sm">
-              Large Radio
-            </label>
-          </div>
+          <ControlRow control={<RadioGroupItem value="lg1" id="size-lg-1" size="lg" />}>
+            <span>Large Radio</span>
+          </ControlRow>
+          <ControlRow control={<RadioGroupItem value="lg2" id="size-lg-2" size="lg" />}>
+            <span>Large Radio</span>
+          </ControlRow>
         </RadioGroup>
       </div>
     </div>
@@ -312,12 +234,9 @@ export const AllStates: Story = {
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Normal State</p>
           <RadioGroup value={normalValue} onValueChange={setNormalValue}>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="option1" id="state-normal-1" />
-              <label htmlFor="state-normal-1" className="cursor-pointer text-sm">
-                Unselected Option
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="option1" id="state-normal-1" />}>
+              <span>Unselected Option</span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -325,12 +244,9 @@ export const AllStates: Story = {
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Selected State</p>
           <RadioGroup value={selectedValue} onValueChange={setSelectedValue}>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="option2" id="state-selected-2" />
-              <label htmlFor="state-selected-2" className="cursor-pointer text-sm">
-                Selected Option
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="option2" id="state-selected-2" />}>
+              <span>Selected Option</span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -338,12 +254,9 @@ export const AllStates: Story = {
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Disabled State</p>
           <RadioGroup disabled value={selectedValue}>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="option2" id="state-disabled-2" />
-              <label htmlFor="state-disabled-2" className="cursor-not-allowed text-sm opacity-50">
-                Disabled (Selected)
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="option2" id="state-disabled-2" />}>
+              <span className="opacity-50">Disabled (Selected)</span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -351,12 +264,9 @@ export const AllStates: Story = {
         <div>
           <p className="mb-2 text-sm text-muted-foreground">Error State</p>
           <RadioGroup value="">
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="option1" id="state-error-1" aria-invalid />
-              <label htmlFor="state-error-1" className="cursor-pointer text-sm">
-                Option (Required)
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="option1" id="state-error-1" aria-invalid />}>
+              <span>Option (Required)</span>
+            </ControlRow>
           </RadioGroup>
           <p className="mt-1 text-xs text-destructive">Please select an option</p>
         </div>
@@ -378,27 +288,24 @@ export const RealWorldExamples: Story = {
         <div>
           <h3 className="mb-3 text-sm font-semibold">Theme Preference</h3>
           <RadioGroup value={theme} onValueChange={setTheme} className="gap-4">
-            <div className="flex items-center gap-3">
-              <RadioGroupItem value="light" id="theme-light" />
-              <label htmlFor="theme-light" className="flex cursor-pointer items-center gap-2 text-sm">
+            <ControlRow className="gap-3" control={<RadioGroupItem value="light" id="theme-light" />}>
+              <span className="flex items-center gap-2">
                 <Sun className="size-4" />
                 Light Mode
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <RadioGroupItem value="dark" id="theme-dark" />
-              <label htmlFor="theme-dark" className="flex cursor-pointer items-center gap-2 text-sm">
+              </span>
+            </ControlRow>
+            <ControlRow className="gap-3" control={<RadioGroupItem value="dark" id="theme-dark" />}>
+              <span className="flex items-center gap-2">
                 <Moon className="size-4" />
                 Dark Mode
-              </label>
-            </div>
-            <div className="flex items-center gap-3">
-              <RadioGroupItem value="system" id="theme-system" />
-              <label htmlFor="theme-system" className="flex cursor-pointer items-center gap-2 text-sm">
+              </span>
+            </ControlRow>
+            <ControlRow className="gap-3" control={<RadioGroupItem value="system" id="theme-system" />}>
+              <span className="flex items-center gap-2">
                 <Palette className="size-4" />
                 System Default
-              </label>
-            </div>
+              </span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -406,33 +313,30 @@ export const RealWorldExamples: Story = {
         <div>
           <h3 className="mb-3 text-sm font-semibold">Notification Settings</h3>
           <RadioGroup value={notifications} onValueChange={setNotifications} className="gap-4">
-            <div className="flex items-start gap-3">
-              <RadioGroupItem value="all" id="notif-all" className="mt-1" />
-              <label htmlFor="notif-all" className="cursor-pointer">
-                <div className="flex items-center gap-2 text-sm font-medium">
+            <ControlRow className="gap-3" control={<RadioGroupItem value="all" id="notif-all" />}>
+              <span>
+                <span className="flex items-center gap-2 font-medium">
                   <Bell className="size-4" />
                   All Notifications
-                </div>
-                <div className="text-xs text-muted-foreground">Receive all notifications and updates</div>
-              </label>
-            </div>
-            <div className="flex items-start gap-3">
-              <RadioGroupItem value="important" id="notif-important" className="mt-1" />
-              <label htmlFor="notif-important" className="cursor-pointer">
-                <div className="flex items-center gap-2 text-sm font-medium">
+                </span>
+                <span className="block text-xs text-muted-foreground">Receive all notifications and updates</span>
+              </span>
+            </ControlRow>
+            <ControlRow className="gap-3" control={<RadioGroupItem value="important" id="notif-important" />}>
+              <span>
+                <span className="flex items-center gap-2 font-medium">
                   <Check className="size-4" />
                   Important Only
-                </div>
-                <div className="text-xs text-muted-foreground">Only receive critical notifications</div>
-              </label>
-            </div>
-            <div className="flex items-start gap-3">
-              <RadioGroupItem value="none" id="notif-none" className="mt-1" />
-              <label htmlFor="notif-none" className="cursor-pointer">
-                <div className="text-sm font-medium">None</div>
-                <div className="text-xs text-muted-foreground">Turn off all notifications</div>
-              </label>
-            </div>
+                </span>
+                <span className="block text-xs text-muted-foreground">Only receive critical notifications</span>
+              </span>
+            </ControlRow>
+            <ControlRow className="gap-3" control={<RadioGroupItem value="none" id="notif-none" />}>
+              <span>
+                <span className="block font-medium">None</span>
+                <span className="block text-xs text-muted-foreground">Turn off all notifications</span>
+              </span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -440,24 +344,15 @@ export const RealWorldExamples: Story = {
         <div>
           <h3 className="mb-3 text-sm font-semibold">Profile Visibility</h3>
           <RadioGroup value={visibility} onValueChange={setVisibility}>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="public" id="vis-public" />
-              <label htmlFor="vis-public" className="cursor-pointer text-sm">
-                Public - Anyone can see your profile
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="friends" id="vis-friends" />
-              <label htmlFor="vis-friends" className="cursor-pointer text-sm">
-                Friends Only - Only your friends can see
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="private" id="vis-private" />
-              <label htmlFor="vis-private" className="cursor-pointer text-sm">
-                Private - Only you can see
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="public" id="vis-public" />}>
+              <span>Public - Anyone can see your profile</span>
+            </ControlRow>
+            <ControlRow control={<RadioGroupItem value="friends" id="vis-friends" />}>
+              <span>Friends Only - Only your friends can see</span>
+            </ControlRow>
+            <ControlRow control={<RadioGroupItem value="private" id="vis-private" />}>
+              <span>Private - Only you can see</span>
+            </ControlRow>
           </RadioGroup>
         </div>
 
@@ -467,24 +362,15 @@ export const RealWorldExamples: Story = {
             Payment Method <span className="text-destructive">*</span>
           </h3>
           <RadioGroup value="">
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="credit" id="pay-credit" aria-invalid />
-              <label htmlFor="pay-credit" className="cursor-pointer text-sm">
-                Credit Card
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="paypal" id="pay-paypal" aria-invalid />
-              <label htmlFor="pay-paypal" className="cursor-pointer text-sm">
-                PayPal
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <RadioGroupItem value="bank" id="pay-bank" aria-invalid />
-              <label htmlFor="pay-bank" className="cursor-pointer text-sm">
-                Bank Transfer
-              </label>
-            </div>
+            <ControlRow control={<RadioGroupItem value="credit" id="pay-credit" aria-invalid />}>
+              <span>Credit Card</span>
+            </ControlRow>
+            <ControlRow control={<RadioGroupItem value="paypal" id="pay-paypal" aria-invalid />}>
+              <span>PayPal</span>
+            </ControlRow>
+            <ControlRow control={<RadioGroupItem value="bank" id="pay-bank" aria-invalid />}>
+              <span>Bank Transfer</span>
+            </ControlRow>
           </RadioGroup>
           <p className="mt-1 text-xs text-destructive">Please select a payment method</p>
         </div>
@@ -497,38 +383,38 @@ export const RealWorldExamples: Story = {
 export const CardStyle: Story = {
   render: () => (
     <RadioGroup defaultValue="starter" className="gap-4">
-      <label
+      <ControlRow
         htmlFor="card-starter"
-        className="flex cursor-pointer items-start gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent">
-        <RadioGroupItem value="starter" id="card-starter" className="mt-1" />
+        className="gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent"
+        control={<RadioGroupItem value="starter" id="card-starter" />}>
         <div className="flex-1">
-          <div className="text-sm font-semibold">Starter</div>
+          <div className="font-semibold">Starter</div>
           <div className="text-xs text-muted-foreground">Best for individual use</div>
           <div className="mt-2 text-lg font-bold">$9/month</div>
         </div>
-      </label>
+      </ControlRow>
 
-      <label
+      <ControlRow
         htmlFor="card-pro"
-        className="flex cursor-pointer items-start gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent">
-        <RadioGroupItem value="pro" id="card-pro" className="mt-1" />
+        className="gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent"
+        control={<RadioGroupItem value="pro" id="card-pro" />}>
         <div className="flex-1">
-          <div className="text-sm font-semibold">Pro</div>
+          <div className="font-semibold">Pro</div>
           <div className="text-xs text-muted-foreground">For professional developers</div>
           <div className="mt-2 text-lg font-bold">$29/month</div>
         </div>
-      </label>
+      </ControlRow>
 
-      <label
+      <ControlRow
         htmlFor="card-enterprise"
-        className="flex cursor-pointer items-start gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent">
-        <RadioGroupItem value="enterprise" id="card-enterprise" className="mt-1" />
+        className="gap-3 rounded-lg border border-input p-4 transition-colors hover:bg-accent/50 has-[:checked]:border-primary has-[:checked]:bg-accent"
+        control={<RadioGroupItem value="enterprise" id="card-enterprise" />}>
         <div className="flex-1">
-          <div className="text-sm font-semibold">Enterprise</div>
+          <div className="font-semibold">Enterprise</div>
           <div className="text-xs text-muted-foreground">For large teams</div>
           <div className="mt-2 text-lg font-bold">Custom pricing</div>
         </div>
-      </label>
+      </ControlRow>
     </RadioGroup>
   )
 }

@@ -3,7 +3,17 @@ import type { FC } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Checkbox, Dialog, DialogContent, DialogFooter, DialogTitle, ScrollArea } from '@cherrystudio/ui'
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ControlRow,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+  ScrollArea
+} from '@cherrystudio/ui'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
@@ -11,6 +21,8 @@ import { formatFileSize } from '@renderer/utils/file'
 import { diagnosticsErrorCodes } from '@shared/ipc/errors/diagnostics'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { OutputFor } from '@shared/ipc/types'
+import type { AppErrorContext } from '@shared/types/appError'
+import type { DiagnosticAiDiagnosis } from '@shared/types/diagnosticAi'
 import { createFilePathHandle } from '@shared/utils/file'
 
 import {
@@ -28,7 +40,9 @@ type ExportState =
   | { readonly result: SavedResult; readonly status: 'saved' }
 
 interface DiagnosticBundlePanelProps {
+  readonly aiDiagnosis?: DiagnosticAiDiagnosis
   readonly appVersion: string
+  readonly errorContext?: AppErrorContext
   readonly onBusyChange?: (busy: boolean) => void
   readonly onClose: () => void
 }
@@ -41,11 +55,19 @@ function isDestinationConflictError(error: unknown): boolean {
   )
 }
 
-const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onBusyChange, onClose }) => {
+const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
+  aiDiagnosis,
+  appVersion,
+  errorContext,
+  onBusyChange,
+  onClose
+}) => {
   const { t } = useTranslation()
+  const [attachedDiagnosis] = useState(aiDiagnosis)
   const [consent, setConsent] = useState(false)
   const sourceSelection = useDiagnosticSourceSelection(() => setConsent(false))
   const [isConfirmationOpen, setIsConfirmationOpen] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [copyEmailFallback, setCopyEmailFallback] = useState(false)
   const [exportState, setExportState] = useState<ExportState>({ status: 'idle' })
   const revealButtonRef = useRef<HTMLButtonElement>(null)
@@ -91,13 +113,16 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
   const performExport = async () => {
     if (!canExport) return
     if (includesSensitiveData) setConsent(false)
+    setActionError(null)
     setExportState({ status: 'saving' })
     try {
       const result = await ipcApi.request('diagnostics.bundle.export', {
         includeChatRecords: effectiveIncludeChatRecords,
         includeLogs: effectiveIncludeLogs,
         includeTraces: effectiveIncludeTraces,
-        range
+        range,
+        ...(errorContext ? { errorContext } : {}),
+        ...(attachedDiagnosis ? { aiDiagnosis: attachedDiagnosis } : {})
       })
       if (result.status === 'canceled') {
         setExportState({ status: 'idle' })
@@ -105,14 +130,14 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
       }
       if (result.status === 'busy') {
         setExportState({ status: 'idle' })
-        toast.error(t('settings.about.diagnostics.errors.busy'))
+        setActionError(t('settings.about.diagnostics.errors.busy'))
         return
       }
       setExportState({ result, status: 'saved' })
     } catch (error) {
       logger.error('Failed to export diagnostic bundle', error as Error)
       setExportState({ status: 'idle' })
-      toast.error(
+      setActionError(
         t(
           isDestinationConflictError(error)
             ? 'settings.about.diagnostics.errors.destination_conflict'
@@ -145,20 +170,22 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
 
   const handleReveal = async () => {
     if (!savedResult) return
+    setActionError(null)
     try {
       await ipcApi.request('file.show_in_folder', createFilePathHandle(savedResult.filePath))
     } catch (error) {
       logger.error('Failed to reveal diagnostic bundle', error as Error)
-      toast.error(t('settings.about.diagnostics.errors.reveal_failed'))
+      setActionError(t('settings.about.diagnostics.errors.reveal_failed'))
     }
   }
 
   const copySupportEmail = async () => {
+    setActionError(null)
     try {
       await navigator.clipboard.writeText(SUPPORT_EMAIL)
       toast.success(t('settings.about.diagnostics.success.email_copied'))
     } catch {
-      toast.error(t('settings.about.diagnostics.errors.copy_failed'))
+      setActionError(t('settings.about.diagnostics.errors.copy_failed'))
     }
   }
 
@@ -174,29 +201,35 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
         version: appVersion || t('settings.about.diagnostics.unknown')
       })
     })
+    setActionError(null)
     try {
       const query = params.toString().replaceAll('+', '%20')
       await ipcApi.request('system.shell.open_website', `mailto:${SUPPORT_EMAIL}?${query}`)
     } catch (error) {
       logger.error('Failed to open support email client', error as Error)
       setCopyEmailFallback(true)
-      toast.error(t('settings.about.diagnostics.errors.email_client_failed'))
+      setActionError(t('settings.about.diagnostics.errors.email_client_failed'))
     }
   }
 
   return (
     <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-0 overflow-hidden">
       <ScrollArea contentProps={{ className: 'px-6 py-2' }} className="min-h-0">
+        {attachedDiagnosis ? (
+          <p className="mb-4 text-sm text-muted-foreground">
+            {t('settings.about.diagnostics.report.ai_diagnosis_included')}
+          </p>
+        ) : null}
         {status === 'saved' && savedResult ? (
           <div className="space-y-4">
-            <div className="border-success-border bg-success-subtle flex gap-3 rounded-xl border p-4">
+            <div className="flex gap-3 rounded-xl border border-success-border bg-success-subtle p-4">
               <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" />
               <div className="min-w-0 space-y-1">
-                <p className="text-success-subtle-foreground font-medium">
+                <p className="font-medium text-success-subtle-foreground">
                   {t('settings.about.diagnostics.success.title')}
                 </p>
                 <p className="text-sm break-all">{savedResult.fileName}</p>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-xs text-muted-foreground">
                   {t('settings.about.diagnostics.success.summary', {
                     included: savedResult.includedFileCount,
                     omitted: savedResult.omittedFileCount,
@@ -208,7 +241,7 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
             {hasSavedWarnings && (
               <Alert type="warning" showIcon description={t('settings.about.diagnostics.warning')} />
             )}
-            <p className="text-muted-foreground text-sm">{t('settings.about.diagnostics.success.local_only')}</p>
+            <p className="text-sm text-muted-foreground">{t('settings.about.diagnostics.success.local_only')}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -217,6 +250,11 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
         )}
       </ScrollArea>
 
+      {actionError ? (
+        <p role="alert" className="px-6 pt-3 text-xs text-error">
+          {actionError}
+        </p>
+      ) : null}
       <DialogFooter className="mt-4 border-t border-border px-6 py-4">
         {status === 'saved' ? (
           <>
@@ -264,19 +302,20 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({ appVersion, onB
               <DialogTitle ref={confirmationHeadingRef} tabIndex={-1} className="text-base">
                 {t('settings.about.diagnostics.privacy.title')}
               </DialogTitle>
-              <p className="text-muted-foreground text-sm leading-6">
+              <p className="text-sm leading-6 text-muted-foreground">
                 {t('settings.about.diagnostics.privacy.description')}
               </p>
             </div>
-            <p className="text-muted-foreground text-sm leading-6">
+            <p className="text-sm leading-6 text-muted-foreground">
               {t('settings.about.diagnostics.limit', {
                 size: formatFileSize(sourceSelection.inspectResult?.sourceLimitBytes ?? 50 * 1024 * 1024)
               })}
             </p>
-            <label className="flex cursor-pointer items-center gap-3 text-sm">
-              <Checkbox checked={consent} onCheckedChange={(checked) => setConsent(checked === true)} />
+            <ControlRow
+              className="gap-3"
+              control={<Checkbox checked={consent} onCheckedChange={(checked) => setConsent(checked === true)} />}>
               <span>{t('settings.about.diagnostics.privacy.consent')}</span>
-            </label>
+            </ControlRow>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => handleConfirmationOpenChange(false)}>

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Alert, Button } from '@cherrystudio/ui'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import { ResourceDeleteConfirmDialog } from '@renderer/components/resourceCatalog/dialogs/delete'
+import { SettingsContentBody } from '@renderer/components/SettingsPrimitives'
 import { useResourceCatalogController } from '@renderer/hooks/resourceCatalog'
 import type { ResourceItem, ResourceType } from '@renderer/types/resourceCatalog'
 import { cn } from '@renderer/utils/style'
@@ -28,10 +29,15 @@ export type ResourceCatalogViewProps = {
   /** `settings` swaps the full-bleed toolbar for a settings page header (title + add button + search row). */
   variant?: 'library' | 'settings'
   title?: ReactNode
-  description?: ReactNode
   headerActions?: ReactNode
-  toolbarFooter?: ReactNode
+  addActions?: ReactNode
+  toolbarTabs?: ReactNode
   filterResource?: (resource: ResourceItem) => boolean
+  splitSecondarySection?: {
+    title: string
+    predicate: (resource: ResourceItem) => boolean
+  }
+  onManagePlugin?: (pluginId?: string) => void
 }
 
 export function ResourceCatalogView({
@@ -44,10 +50,12 @@ export function ResourceCatalogView({
   toolbarLeading,
   variant = 'library',
   title,
-  description,
   headerActions,
-  toolbarFooter,
-  filterResource
+  addActions,
+  toolbarTabs,
+  filterResource,
+  splitSecondarySection,
+  onManagePlugin
 }: ResourceCatalogViewProps) {
   const { t } = useTranslation()
   const { resourceError, refetch, gridProps, dialogs } = useResourceCatalogController(resourceType, {
@@ -113,12 +121,14 @@ export function ResourceCatalogView({
             resources={visibleResources}
             hasHiddenResources={hasHiddenResources}
             headerActions={headerActions}
-            toolbarFooter={toolbarFooter}
+            addActions={addActions}
+            toolbarTabs={toolbarTabs}
+            splitSecondarySection={splitSecondarySection}
             onOpenSystemSkills={resourceType === 'skill' ? gridProps.onOpenSystemSkills : undefined}
+            onManagePlugin={onManagePlugin}
             toolbarLeading={toolbarLeading}
             variant={variant}
             title={title}
-            description={description}
           />
         )}
       </div>
@@ -132,9 +142,21 @@ export function ResourceCatalogView({
             onOpenAgentChat={onOpenAgentChat}
             onRefetch={refetch}
             resourceType={resourceType}
+            settingsLayout={variant === 'settings'}
           />
         </Suspense>
       ) : null}
     </div>
+  )
+}
+
+export function ResourceCatalogSettingsView(props: Omit<ResourceCatalogViewProps, 'variant'>) {
+  return (
+    <SettingsContentBody
+      width="wide"
+      className="min-h-0 flex-1 overflow-hidden"
+      innerClassName="flex min-h-0 flex-1 flex-col">
+      <ResourceCatalogView {...props} variant="settings" />
+    </SettingsContentBody>
   )
 }
