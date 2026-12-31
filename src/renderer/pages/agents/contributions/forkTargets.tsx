@@ -77,7 +77,7 @@ export function forkTargets(
             disabledReason,
             iconKey: command,
             order: messageId ? 22 : 25,
-            group: messageId ? 'write' : undefined
+            group: messageId ? 'write' : 'edit'
           }
           if (!enabled || data.loading) return [{ ...state, type: 'command', command, args: 'choose' }]
           return [

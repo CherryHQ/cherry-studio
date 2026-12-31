@@ -89,6 +89,8 @@ A widget per use case grows the tool schema and repeats behavior. Free HTML sacr
 
 The common contract is the document and its allowed transitions. Cherry retains its protocol and desktop renderer. OpenUI remains a reference for authoring and evaluation.
 
+The diagram below covers chat and server TSX. [Live views](2026-12-27-gen-ui-live-views.md) let an approved plugin keep React state and local callbacks in a Web Worker. The portable document, chat history and host controls keep their current roles.
+
 ### Input syntax, execution and deployment
 
 Chat keeps structured `render_ui` input by default. Plugin authors can write the same tree in TSX. Both paths share the protocol document and component mapping. No new compiler service, HTTP listener or resident process is required. Model requests use the existing provider. Local interactions in an existing answer work without a model connection.
@@ -122,6 +124,8 @@ Hiding successful rows needs only local state. Evaluate programmable execution w
 
 ### Choosing an extension
 
+The [layout rules](2026-12-30-gen-ui-layout-composition.md) permit passive `Stack` and `Grid` groups inside a button. The document structure, single-effect rule and replay contract here still apply.
+
 1. Compose first. Retain flat elements and `children` references. Declare permitted child types and cardinality per parent. Rich tables contain rows. Each direct child of a row occupies one cell in column order. Wrap several controls in one `Stack` to share a cell. Each rich list item is also one subtree. Structural checks, tolerant reading and text export share these role definitions.
 2. Add a primitive when reusable data semantics or native behavior are missing. A new chart kind needs coordinates, units, missing-value rules and a text alternative. Keep business nouns in the data instead of adding a PR node.
 3. Use a plugin WebView for author CSS, continuous selection, virtualization and editor lifetimes. Fixed-size slots accept only the property subset declared by the host.
@@ -132,11 +136,13 @@ For example, row `pr-42` can reference `title-42`, `status-42` and `open-42` in 
 
 **Local interaction.** A filter compares a field selection with a declared data key. Text and numeric sorts preserve the source order of ties and put missing values last. Neither operation rewrites the snapshot. The plugin SDK produces the same data from TSX without serializing callbacks.
 
-**Execution boundary.** Programmable computation remains a research question. The reader has no expression language, network access or script evaluator.
+**Execution boundary.** Running model-supplied programs remains a research question. The reader has no expression language, network access or script evaluator.
 
 ## Compatibility and migration
 
 Chat tools reject plugin-only action references and filters that can hide their own controls. History retains the original input. If a saved document exceeds the structural limits, the reader keeps up to 65,536 characters of display text with no actions. Unreadable cell references leave their column empty. Copy and Markdown export preserve rich-cell order. Nested tables flatten to text before the outer table escapes the cell once.
+
+The [content boundary](2026-12-28-gen-ui-content-protocol.md) decouples plugin entry artwork from the document icon catalog and specifies how compact slots consume existing nodes. This decision continues to govern composition, local edits, chat replay and text export.
 
 ## Consequences
 

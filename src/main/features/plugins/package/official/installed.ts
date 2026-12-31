@@ -2,12 +2,13 @@ import { lstat, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
 import { application } from '@application'
+import { maxTarballBytes, readOfficialArchive } from '@cherrystudio/agent-plugin-format/archive'
+import { namespace } from '@cherrystudio/agent-plugin-format/extension'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 
 import { validatePluginName } from '../containment'
-import { maxTarballBytes } from './archive'
 import type { OfficialPayload } from './OfficialPluginClient'
 
 // A killed atomicWriteFile can leave a sibling temporary file. It never counts as an installed package.
@@ -30,6 +31,43 @@ export async function readPayload(id: string, digest: string): Promise<OfficialP
   const stat = await lstat(file)
   if (!stat.isFile() || stat.size > maxTarballBytes) throw new Error('Invalid official archive')
   return { bytes: await readFile(file) }
+}
+
+// A disabled package has no live server. Use the digest accepted at installation, even offline.
+export async function readOfficialDisplay({
+  id,
+  digest,
+  version
+}: {
+  id: string
+  digest: string
+  version: string | null
+}) {
+  const { bytes } = await readPayload(id, digest)
+  const { manifest, files } = readOfficialArchive(bytes, {
+    integrity: 'sha512-' + Buffer.from(digest, 'hex').toString('base64')
+  })
+  if (manifest.pluginId !== id || manifest.version !== version) throw new Error('Unexpected package identity')
+  const prefix = namespace + '/assets/'
+  const artwork: Record<string, string> = {}
+  // Bound the entire set sent with the declaration and give the default icon first priority.
+  let remaining = 256 * 1024
+  for (const path of new Set([prefix + 'icon.svg', ...Object.keys(files)])) {
+    if (!path.startsWith(prefix)) continue
+    const bytes = files[path]
+    if (!bytes || bytes.byteLength > remaining) continue
+    remaining -= bytes.byteLength
+    artwork[path.slice(prefix.length)] = 'data:image/svg+xml;base64,' + Buffer.from(bytes).toString('base64')
+  }
+  return {
+    display: {
+      displayName: manifest.displayName || id,
+      shortDescription: manifest.description || undefined,
+      logoDataUrl: artwork['icon.svg']
+    },
+    hostAccess: [...manifest.extension.hostAccess],
+    artwork
+  }
 }
 
 export async function writePayload(id: string, digest: string, bytes: Uint8Array, mode: 'install' | 'update') {

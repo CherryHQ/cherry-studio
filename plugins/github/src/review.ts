@@ -1,25 +1,67 @@
-import type { AccountPullRequestDetail, GhAuthStatus, PullRequestCheck } from './server/rpcContract'
+import type { ReviewComparison, ReviewRange } from './server/reviewDraft'
+import type { ExpectedGitHubRepo, AccountPullRequestDetail, GhAuthStatus, PullRequestCheck } from './server/rpcContract'
 
-export function countPullRequestChecksByState(
+export interface ChecksSummary {
+  readonly failed: number
+  readonly pending: number
+  readonly passed: number
+  readonly skipped: number
+  readonly total: number
+  readonly overallState: 'NONE' | 'FAILURE' | 'PENDING' | 'SUCCESS'
+}
+
+/** Counts checks by actionable outcome, keeping SKIPPED/NEUTRAL separate from passed runs. */
+export function summarizeChecks(
   checks: readonly PullRequestCheck[],
   summary?: AccountPullRequestDetail['checksSummary']
-): {
-  readonly checksFailed: number
-  readonly checksPending: number
-  readonly checksPassed: number
-} {
+): ChecksSummary {
   if (summary && (summary.truncated || summary.total > checks.length)) {
-    return { checksFailed: summary.failed, checksPending: summary.pending, checksPassed: summary.passed }
+    const { failed, pending, passed, total, state } = summary
+    return {
+      failed,
+      pending,
+      passed,
+      total,
+      skipped: Math.max(0, total - failed - pending - passed),
+      overallState: state
+    }
   }
-  let checksFailed = 0
-  let checksPending = 0
-  let checksPassed = 0
+  let failed = 0
+  let pending = 0
+  let passed = 0
+  let skipped = 0
   for (const check of checks) {
-    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') checksFailed += 1
-    else if (check.normalizedState === 'PENDING') checksPending += 1
-    else if (check.normalizedState === 'SUCCESS') checksPassed += 1
+    if (check.normalizedState === 'FAILURE' || check.normalizedState === 'CANCELLED') failed += 1
+    else if (check.normalizedState === 'PENDING') pending += 1
+    else if (check.normalizedState === 'SUCCESS') passed += 1
+    else skipped += 1
   }
-  return { checksFailed, checksPending, checksPassed }
+  const total = checks.length
+  const overallState: ChecksSummary['overallState'] =
+    total === 0 ? 'NONE' : failed > 0 ? 'FAILURE' : pending > 0 ? 'PENDING' : 'SUCCESS'
+  return { failed, pending, passed, skipped, total, overallState }
+}
+
+export function summarizePrChecks(
+  checks: readonly PullRequestCheck[],
+  summary?: AccountPullRequestDetail['checksSummary']
+) {
+  const { total, passed, failed, pending, overallState } = summarizeChecks(checks, summary)
+  return {
+    checksTotal: total,
+    checksPassed: passed,
+    checksFailed: failed,
+    checksPending: pending,
+    checksState: overallState
+  }
+}
+
+export function repositoryName(owner: string, repo: string) {
+  return (owner + '/' + repo).toLowerCase()
+}
+
+export function reviewKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return identityKey + '\0' + repositoryName(owner, repo) + '#' + number
 }
 
 export function sessionOverviewPrKey(entry: {
@@ -98,3 +140,24 @@ export const reviewSettings = [
     defaultValue: ''
   }
 ] as const
+
+// Count exactly the text the host will present, including filenames and side-specific line numbers.
+export function quotePreview(
+  target: ExpectedGitHubRepo & { number: number },
+  model: ReviewComparison,
+  intent: ReviewRange
+) {
+  const { file: index, start, end, side } = intent
+  const { headRefOid, baseRefOid, files } = model
+  const selected = files[index]
+  if (!selected || end < start || end - start >= 100) return undefined
+  const lines = selected.lines.filter((row) => {
+    const n = row[side]
+    return n !== undefined && n >= start && n <= end
+  })
+  if (lines.length !== end - start + 1 || lines.some((row, i) => row[side] !== start + i)) return undefined
+  const path = side === 'left' ? selected.previous : selected.path
+  const ref = `${target.host}/${target.owner}/${target.repo}#${target.number}`
+  const source = `${ref} ${baseRefOid}...${headRefOid} ${JSON.stringify(path)} ${side.toUpperCase()} L${start}–${end}`
+  return source + '\n' + lines.map((l) => l.text.slice(1)).join('\n')
+}

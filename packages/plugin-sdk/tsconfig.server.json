@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/shared/**/*.ts", "src/server/**/*.ts", "tests/genUi.test.tsx"]
+  "include": ["src/shared/**/*.ts", "src/server/**/*.ts", "tests/genUi.test.tsx", "tests/boundary/query.consumer.ts"]
 }

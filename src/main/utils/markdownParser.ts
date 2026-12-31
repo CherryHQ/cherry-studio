@@ -410,7 +410,8 @@ export async function parseSkillMetadata(
 
   // Validate and sanitize name
   const rawName = toString(data.name)
-  const name = rawName && rawName.trim() ? rawName.trim() : options.fallbackName || folderName
+  const fallbackName = options.fallbackName?.trim()
+  const name = rawName && rawName.trim() ? rawName.trim() : fallbackName || folderName
   const slug = toString(data.slug)
 
   // Validate and sanitize description

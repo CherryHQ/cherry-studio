@@ -122,7 +122,7 @@ describe('mcpPackageManifest', () => {
   describe('applyPlatformOverrides', () => {
     it('merges current platform overrides and expands ${__dirname} without mutating input env', () => {
       const extractDir = path.join('/', 'tmp', 'pkg-root')
-      const baseEnv = { BASE: '1' }
+      const baseEnv = { BASE: '1', PLATFORM: 'default' }
       const config = {
         command: 'node',
         args: ['${__dirname}/default.js'],
@@ -131,7 +131,7 @@ describe('mcpPackageManifest', () => {
           [process.platform]: {
             command: '${__dirname}/bin/server',
             args: ['--root=${__dirname}'],
-            env: { PLATFORM: process.platform }
+            env: { platform: process.platform }
           }
         }
       }
@@ -141,9 +141,12 @@ describe('mcpPackageManifest', () => {
       expect(resolved).toEqual({
         command: `${extractDir}/bin/server`,
         args: [`--root=${extractDir}`],
-        env: { BASE: '1', PLATFORM: process.platform }
+        env:
+          process.platform === 'win32'
+            ? { BASE: '1', PLATFORM: process.platform }
+            : { ...baseEnv, platform: process.platform }
       })
-      expect(baseEnv).toEqual({ BASE: '1' })
+      expect(baseEnv).toEqual({ BASE: '1', PLATFORM: 'default' })
     })
   })
 

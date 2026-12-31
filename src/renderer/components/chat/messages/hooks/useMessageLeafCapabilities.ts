@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next'
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpTool } from '@cherrystudio/protocol/domain/mcp'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import type {
@@ -20,7 +21,6 @@ import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { FileHandle } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
-import type { McpTool } from '@shared/types/mcp'
 import { resolveSafeExternalUrl } from '@shared/utils/externalUrlSafety'
 import { getFileTypeByExt, isFilePathHandle } from '@shared/utils/file'
 

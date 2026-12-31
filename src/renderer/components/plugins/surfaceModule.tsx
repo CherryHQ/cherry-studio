@@ -2,31 +2,46 @@ import { Puzzle } from 'lucide-react'
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
-import { appLaunchpadPageSlot, type ExtensionPoint, getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
+import { assertValidPluginId, type VcsCommitReview } from '@cherrystudio/plugin-sdk'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import { Button, ScrollArea } from '@cherrystudio/ui'
+import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
+import { useAgentSessionActions } from '@renderer/hooks/plugins/agentScope'
+import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
+import type { ExtensionPoint, PluginExtension } from '@renderer/types/plugin'
 import {
-  type AgentSessionScope,
   agentSessionSidebarBadgeSlot,
   agentWorkspaceSourceSlot,
   agentSessionHeaderSlot,
   agentSessionDetailsSlot,
-  agentRightPanelSlot,
-  useAgentSessionActions
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { Button, ScrollArea } from '@cherrystudio/ui'
-import { genUiIcons } from '@cherrystudio/ui/gen-ui'
-import { type SurfaceGesture, SurfaceViews } from '@renderer/services/SurfaceViews'
-import type { PluginExtension } from '@renderer/types/plugin'
+  agentRightPanelSlot
+} from '@renderer/utils/agentPluginSlots'
+import {
+  appLaunchpadPageSlot,
+  type PluginIconProps,
+  type PluginSettingsComponentProps,
+  getPluginI18nNamespace
+} from '@renderer/utils/pluginUi'
 import { defaultLanguage } from '@shared/utils/languages'
 import { publishedSurfaces } from '@shared/utils/pluginSurfaces'
 
+import { createPluginIconComponent } from './PluginIcon'
 import { PluginPage } from './PluginPage'
-import { SurfaceBadge, SurfaceContent, useSurfaceScope } from './PluginSurface'
+import { SurfaceBadge, SurfaceContent, useSurfaceSetup, useSurfaceScope } from './PluginSurface'
+import { addVersionControls } from './versionControl/addVersionControls'
+import { useCommitDialog } from './versionControl/useCommitDialog'
+import { VcsSettingsCard } from './versionControl/VcsSettingsCard'
 import { WorkspaceSource } from './WorkspaceSource'
 
-function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: string) {
-  const { openRightPanel } = useAgentSessionActions()
-  const source = useSurfaceScope(scope)
+function useSurfaceAction(
+  views: SurfaceViews,
+  scope: AgentSessionScope,
+  panelId?: string,
+  diffSource?: string,
+  openCommit?: (review: VcsCommitReview) => void
+) {
+  const { openRightPanel, openDiffReview } = useAgentSessionActions()
+  const source = useSurfaceScope(scope, views.pluginId)
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
     active.current = source
@@ -35,8 +50,34 @@ function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: st
     }
   }, [source])
   return async (gesture?: SurfaceGesture) => {
+    if (
+      gesture &&
+      views
+        .current(source)
+        ?.bindings.some(
+          (binding) => binding.kind === 'host' && binding.slot === gesture.slot && binding.ref === gesture.ref
+        )
+    ) {
+      const result = await views.invoke(source, gesture)
+      if (
+        result.kind === 'host' &&
+        active.current === source &&
+        result.request.sourceId === diffSource &&
+        !views.current(source)?.failed &&
+        views.current(source)?.owner.instance === gesture.instance &&
+        views.current(source)?.revision === gesture.revision
+      ) {
+        if (result.request.type === 'openCommitDialog') {
+          openCommit?.(result.request)
+          return
+        }
+        const { scopeId, filePath } = result.request
+        openDiffReview({ kind: 'scope', scopeId, filePath })
+      }
+      return
+    }
     // A sidebar badge can retain a source after its overview has switched sessions.
-    if ((await views.navigate(source, gesture)) && active.current === source) openRightPanel(panelId)
+    if (panelId && (await views.navigate(source, gesture)) && active.current === source) openRightPanel(panelId)
   }
 }
 
@@ -45,7 +86,17 @@ export function createSurfaceModule(pluginId: string, generation: number, source
   const publication = publishedSurfaces.parse(source)
   assertValidPluginId(pluginId)
   if (publication.pluginId !== pluginId || publication.generation !== generation) throw new Error('Stale publication')
-  const { badge, summary, header, routes, workspace } = publication.declaration
+  const {
+    badge,
+    summary,
+    header,
+    launchpad,
+    panel,
+    workspace,
+    setup,
+    settings,
+    versionControl: vcs
+  } = publication.declaration
   // Feed literal labels to the plugin namespace as values so punctuation cannot be interpreted as a key.
   if (!publication.declaration.i18n) {
     const labels: Record<string, string> = {}
@@ -55,37 +106,56 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labels[key] = text
       return key
     }
-    for (const entry of [badge, summary, header, workspace, ...routes]) {
-      if (entry) entry.label = literal(entry.label)
+    for (const entry of [badge, summary, header, workspace, vcs?.clone]) {
+      if (entry) entry.labelKey = literal(entry.labelKey)
     }
+    for (const entry of [panel, settings, setup, ...launchpad]) {
+      if (entry) entry.titleKey = literal(entry.titleKey)
+    }
+    if (vcs?.clone?.descriptionKey) vcs.clone.descriptionKey = literal(vcs.clone.descriptionKey)
+    if (vcs?.statusTitleKey) vcs.statusTitleKey = literal(vcs.statusTitleKey)
+    if (setup) setup.recheckKey = literal(setup.recheckKey)
+    if (settings?.descriptionKey) settings.descriptionKey = literal(settings.descriptionKey)
     if (workspace) {
+      if (workspace.descriptionKey) workspace.descriptionKey = literal(workspace.descriptionKey)
       workspace.search = literal(workspace.search)
       workspace.empty = literal(workspace.empty)
       workspace.more = literal(workspace.more)
     }
     publication.declaration.i18n = { [defaultLanguage]: labels }
   }
-  const views = new SurfaceViews(pluginId, generation)
+  const views = new SurfaceViews(pluginId, generation, publication.workers)
   const extensions: PluginExtension[] = []
   function add<T>(point: ExtensionPoint<T>, contribution: T) {
     extensions.push({ point, contribution })
   }
   const id = (key: string) => 'plugin.' + pluginId + '.' + key
-  const panelId = id('page')
+  const panelId = panel && id(panel.id)
   const identity = { pluginId, generation }
-  for (const route of routes) {
-    if (!route.launchpad) continue
+  const svgIcon = publication.artwork?.['icon.svg']
+  function artwork(entry: { artwork?: string; icon?: string }) {
+    const svg = (entry.artwork && publication.artwork?.[entry.artwork]) || svgIcon
+    const fallback = svg ? createPluginIconComponent({ svgIcon: svg }) : Puzzle
+    const icon =
+      entry.icon && !entry.artwork
+        ? (props: PluginIconProps) => <GenUiIcon symbol={entry.icon} fallback={fallback} {...props} />
+        : fallback
+    return { svgIcon: svg, icon }
+  }
+  if (vcs) addVersionControls(pluginId, vcs, artwork, id, add)
+  for (const route of launchpad) {
     add(appLaunchpadPageSlot, {
       id: id(route.id),
-      titleKey: route.label,
-      icon: route.icon ? genUiIcons[route.icon] : Puzzle,
+      titleKey: route.titleKey,
+      order: route.order,
+      ...artwork(route),
       component: function LaunchpadPage() {
         const { i18n } = useTranslation()
         return (
           <PluginPage
             {...identity}
-            label={route.label}
-            route={{ kind: 'launchpad', route: route.id, locale: i18n.language || 'en-us' }}
+            label={route.titleKey}
+            route={{ kind: 'launchpad', route: route.route, locale: i18n.language || 'en-us' }}
           />
         )
       }
@@ -94,69 +164,91 @@ export function createSurfaceModule(pluginId: string, generation: number, source
   if (workspace)
     add(agentWorkspaceSourceSlot, {
       id: id(workspace.id),
-      labelKey: workspace.label,
-      icon: workspace.icon ? genUiIcons[workspace.icon] : Puzzle,
-      component: (props) => <WorkspaceSource {...props} {...identity} labels={workspace} />
+      labelKey: workspace.labelKey,
+      order: workspace.order,
+      descriptionKey: workspace.descriptionKey,
+      ...artwork(workspace),
+      component: (props) => <WorkspaceSource {...props} {...identity} labels={workspace} setup={setup} />
     })
   if (badge)
     add(agentSessionSidebarBadgeSlot, {
       id: id(badge.id),
-      labelKey: badge.label,
-      icon: badge.icon ? genUiIcons[badge.icon] : Puzzle,
-      defaultVisible: true,
+      labelKey: badge.labelKey,
+      order: badge.order,
+      defaultVisible: badge.defaultVisible,
+      ...artwork(badge),
       component: ({ scope }) => <SurfaceBadge scope={scope} views={views} />
     })
   if (summary)
     add(agentSessionDetailsSlot, {
       id: id(summary.id),
-      labelKey: summary.label,
-      icon: summary.icon ? genUiIcons[summary.icon] : Puzzle,
-      component: function Summary({ scope, renderSection }) {
-        const open = useOpenPanel(views, scope, panelId)
-        return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
-      }
+      labelKey: summary.labelKey,
+      order: summary.order,
+      defaultVisible: summary.defaultVisible,
+      ...artwork(summary),
+      component: vcs?.diff
+        ? function VersionControlSummary({ scope, renderSection }) {
+            const { openDialog, dialog } = useCommitDialog(scope)
+            const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
+            return (
+              <>
+                <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+                {dialog}
+              </>
+            )
+          }
+        : function Summary({ scope, renderSection }) {
+            const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
+            return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+          }
     })
   if (header) {
-    const Icon = header.icon ? genUiIcons[header.icon] : Puzzle
+    const { icon: Icon } = artwork(header)
     add(agentSessionHeaderSlot, {
       id: id(header.id),
-      labelKey: header.label,
+      labelKey: header.labelKey,
+      order: header.order,
+      defaultVisible: header.defaultVisible,
       icon: Icon,
       component: function Header({ scope }) {
-        const open = useOpenPanel(views, scope, panelId)
+        const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
         const { t } = useTranslation(getPluginI18nNamespace(pluginId))
         if (!header.route) return <SurfaceContent scope={scope} views={views} slot="header" open={open} />
         if (!scope.workspacePath) return null
         return (
           <Button size="sm" variant="ghost" onClick={() => void open()}>
             <Icon />
-            {t(header.label)}
+            {t(header.labelKey)}
           </Button>
         )
       }
     })
   }
-  const panel = summary ?? header
-  if (panel)
+  if (panel && panelId)
     add(agentRightPanelSlot, {
       id: panelId,
-      titleKey: panel.label,
-      icon: panel.icon ? genUiIcons[panel.icon] : Puzzle,
+      titleKey: panel.titleKey,
+      order: panel.order,
+      overview: panel.overview,
+      ...artwork(panel),
       widthPreset: 'inspector',
       whenHidden: 'close',
-      resolve: (scope) => ({
-        instanceKey: JSON.stringify([
-          panelId,
-          scope.sessionId,
-          scope.workspaceId,
-          scope.environment?.id,
-          scope.workspacePath
-        ]),
-        readiness: 'ready',
-        canMaximize: true
-      }),
+      resolve: (scope) =>
+        panel.requiresWorkspace && !scope.workspacePath
+          ? null
+          : {
+              instanceKey: JSON.stringify([
+                panelId,
+                scope.sessionId,
+                scope.workspaceId,
+                scope.environment?.id,
+                scope.workspacePath
+              ]),
+              readiness: 'ready',
+              canMaximize: true
+            },
       component: function Panel({ scope, active }) {
-        const source = useSurfaceScope(scope)
+        const source = useSurfaceScope(scope, views.pluginId)
         const token = useSyncExternalStore(views.onNavigation, () => views.target(source))
         const { t } = useTranslation()
         if (!active) return null
@@ -177,16 +269,32 @@ export function createSurfaceModule(pluginId: string, generation: number, source
         const route = token
           ? { kind: 'selection' as const, scope: source, token }
           : { kind: 'header' as const, scope: source }
-        return <PluginPage {...identity} route={route} label={token ? panel.label : header!.label} />
+        return <PluginPage {...identity} route={route} label={token ? panel.titleKey : header!.labelKey} />
       }
     })
   return {
     id: pluginId,
     execution: 'declarative' as const,
-    settings: publication.declaration.settings,
+    svgIcon,
+    settings: settings && {
+      ...settings,
+      svgIcon,
+      ...(vcs?.statusTitleKey && {
+        componentTitleKey: vcs.statusTitleKey,
+        componentPlacement: 'top' as const,
+        component: VcsSettingsCard
+      }),
+      ...(setup && {
+        componentTitleKey: setup.titleKey,
+        componentPlacement: 'top' as const,
+        component: function Setup({ enabled, settingsRevision }: PluginSettingsComponentProps) {
+          return useSurfaceSetup(pluginId, generation, enabled === false ? undefined : setup, settingsRevision).content
+        }
+      })
+    },
     i18n: { resources: publication.declaration.i18n },
-    actions: undefined,
     extensions,
+    usesWindowApi: Boolean(vcs?.branch || vcs?.diff || vcs?.statusTitleKey),
     views
   }
 }

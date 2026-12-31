@@ -11,6 +11,7 @@ import { MessagePartsScopeProvider } from '../../../blocks/MessagePartsContext'
 import { ToolPartRenderer } from '../../frame/ToolPartRenderer'
 import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
+import { projectGenUiPartForCopy } from '../genUiToolParts'
 
 const list = vi.hoisted(() => ({
   sendMessage: undefined as ((text: string) => Promise<boolean>) | undefined,
@@ -79,6 +80,45 @@ beforeEach(async () => {
 })
 
 describe('render_ui in a message', () => {
+  it('replays and copies saved content offline without reviving a pasted Worker binding', async ({
+    onTestFinished
+  }) => {
+    const worker = vi.fn()
+    const previous = globalThis.Worker
+    vi.stubGlobal('Worker', worker)
+    onTestFinished(() => {
+      vi.stubGlobal('Worker', previous)
+    })
+    const part = {
+      type: 'tool-render_ui',
+      toolCallId: 'saved',
+      state: 'output-available',
+      output: {},
+      input: {
+        mountId: 'old-mount',
+        revision: 1,
+        frame: 2,
+        events: [{ id: 'open', eventId: 1 }],
+        elements: [
+          { type: 'Text', id: 'result', props: { text: 'Saved review' } },
+          { type: 'Button', id: 'open', props: { label: 'Open review', actionRef: 'old-mount/1/2/1' } }
+        ]
+      }
+    } as const
+    const original = JSON.stringify(part)
+    render(inMessage(projectToolCall(part)!))
+    expect(screen.getByText('Saved review')).toBeVisible()
+    const button = screen.getByRole('button', { name: 'Open review' })
+    expect(button).toBeDisabled()
+    await userEvent.setup().click(button)
+    const copy = projectGenUiPartForCopy(part)
+    expect(copy).toMatchObject({ type: 'text', text: expect.stringContaining('Saved review') })
+    expect(JSON.stringify(copy)).not.toContain('old-mount')
+    expect(JSON.stringify(part)).toBe(original)
+    expect(list.sendMessage).not.toHaveBeenCalled()
+    expect(worker).not.toHaveBeenCalled()
+  })
+
   it('sorts and filters corrected chat rows locally and sends only the clicked message', async () => {
     const user = userEvent.setup()
     const input = {

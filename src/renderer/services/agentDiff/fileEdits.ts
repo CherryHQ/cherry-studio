@@ -1,5 +1,5 @@
 import { type CanonicalToolCall, type ToolContentBlock, ToolEditEntrySchema } from '@cherrystudio/agent-runtime/tools'
-import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { DiffFileChangeKind, DiffFileHunk } from '@cherrystudio/protocol/ui/diff'
 import { getEditLineStats } from '@renderer/utils/diffStats'
 import { isDeferredToolOutput } from '@shared/ai/transport'
 import { isPlainRecord } from '@shared/utils/type'

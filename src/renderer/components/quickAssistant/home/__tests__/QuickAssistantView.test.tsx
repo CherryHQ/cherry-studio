@@ -9,6 +9,7 @@ import { AutoReadService } from '@renderer/services/voice/AutoReadService'
 import type { ExecutionFinishEvent, ExecutionContentUpdate } from '@renderer/types/message'
 import HomeWindow from '@renderer/windows/quickAssistant/home/HomeWindow'
 import type { ActiveExecution } from '@shared/ai/transport'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
@@ -24,6 +25,7 @@ const state = vi.hoisted(() => ({
   readClipboard: false,
   translate: vi.fn(),
   quickAssistantId: '',
+  assistantLookup: {} as { assistant?: { id: string; name: string }; error?: Error },
   defaultModel: {
     id: 'cherryai::qwen',
     modelId: 'qwen',
@@ -59,6 +61,7 @@ const state = vi.hoisted(() => ({
   windowStyle: 'default'
 }))
 
+import FeatureMenus from '../components/FeatureMenus'
 import QuickAssistantView, { finalizeReply } from '../QuickAssistantView'
 
 vi.mock('@renderer/ipc', () => ({
@@ -67,8 +70,12 @@ vi.mock('@renderer/ipc', () => ({
 }))
 
 vi.mock('@renderer/hooks/useStreamCommands', () => ({
-  useProjectedStream: () => ({
-    sendMessage: state.sendMessage,
+  useProjectedStream: (_topic: string, onError: (error: Error) => void) => ({
+    sendMessage: async (...args: unknown[]) => {
+      const accepted = await state.sendMessage(...args)
+      if (!accepted) onError(new Error('Missing model'))
+      return accepted
+    },
     stop: state.stopChat
   })
 }))
@@ -98,7 +105,7 @@ vi.mock('@renderer/utils/platform', () => ({
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
-  useAssistant: () => ({ assistant: undefined, model: undefined })
+  useAssistant: () => state.assistantLookup
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
@@ -317,6 +324,7 @@ describe('finalizeReply', () => {
 describe('QuickAssistantView', () => {
   beforeEach(() => {
     state.quickAssistantId = ''
+    state.assistantLookup = {}
     state.quickModel = {
       id: 'anthropic::claude-sonnet',
       modelId: 'claude-sonnet',
@@ -325,7 +333,7 @@ describe('QuickAssistantView', () => {
       group: 'Anthropic'
     }
     state.translate.mockClear()
-    state.sendMessage.mockClear()
+    state.sendMessage.mockClear().mockResolvedValue(true)
     state.stopChat.mockClear()
     state.resetTemporaryTopic.mockClear()
     state.temporaryTopicId = 'temp-topic'
@@ -390,6 +398,31 @@ describe('QuickAssistantView', () => {
     expect(container.querySelector('.drag') !== null).toBe(draggable)
   })
 
+  it.each([false, true])('uses the quick model after assistant deletion (cached: %s)', (cached) => {
+    state.quickAssistantId = 'assistant-1'
+    state.assistantLookup = {
+      assistant: cached ? { id: state.quickAssistantId, name: 'Writing' } : undefined,
+      error: DataApiErrorFactory.notFound('Assistant', state.quickAssistantId)
+    }
+    render(<HomeWindow />)
+
+    const input = screen.getByTestId('quick-input')
+    expect(input).toHaveAttribute('placeholder', 'Ask Claude Sonnet')
+    fireEvent.change(input, { target: { value: 'hello' } })
+    fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      { text: 'hello' },
+      { body: { mentionedModels: [state.quickModel!.id] } }
+    )
+  })
+
+  it('does not switch models on a transient assistant lookup error', () => {
+    state.quickAssistantId = 'assistant-1'
+    state.assistantLookup = { error: new Error('Connection lost') }
+    render(<HomeWindow />)
+    expect(screen.queryByTestId('quick-input')).not.toBeInTheDocument()
+  })
+
   it('uses the configured quick model in model-only mode', () => {
     const quickModelId = state.quickModel!.id
     render(<QuickAssistantView draggable={false} />)
@@ -416,6 +449,177 @@ describe('QuickAssistantView', () => {
       { body: { mentionedModels: [state.quickModel!.id] } }
     )
     expect(screen.getByText('Book the 9:00 train')).toBeVisible()
+  })
+
+  it('keeps a rejected question in the input and out of the conversation', async () => {
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    fireEvent.change(input, { target: { value: 'First question' } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+
+    expect(input).toHaveValue('First question')
+    expect(chat).not.toHaveTextContent('First question')
+  })
+
+  it('does not prepend a pasted question when editing a rejected turn', async () => {
+    const { default: RealFeatureMenus } = await vi.importActual<{ default: typeof FeatureMenus }>(
+      '../components/FeatureMenus'
+    )
+    vi.mocked(FeatureMenus).mockImplementation(RealFeatureMenus)
+    const original = 'What is the capital of Spain?'
+    const edited = 'What is the capital of Japan?'
+    state.readClipboard = true
+    vi.stubGlobal('navigator', { clipboard: { readText: vi.fn().mockResolvedValue(original) } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      vi.mocked(FeatureMenus).mockReset()
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent(original)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: original } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'quickAssistant.feature.chat' }))
+    })
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    expect(state.sendMessage).toHaveBeenNthCalledWith(1, { text: original }, expect.anything())
+    expect(input).toHaveValue(original)
+
+    fireEvent.change(input, { target: { value: edited } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(state.sendMessage).toHaveBeenNthCalledWith(2, { text: edited }, expect.anything())
+    expect(chat).not.toHaveTextContent(original)
+  })
+
+  it.each(['retry', 'replace'])('can %s a rejected clipboard-only question without stale context', async (action) => {
+    const { default: RealFeatureMenus } = await vi.importActual<{ default: typeof FeatureMenus }>(
+      '../components/FeatureMenus'
+    )
+    vi.mocked(FeatureMenus).mockImplementation(RealFeatureMenus)
+    const original = 'What is the capital of Spain?'
+    const replacement = 'What is the capital of Japan?'
+    state.readClipboard = true
+    vi.stubGlobal('navigator', { clipboard: { readText: vi.fn().mockResolvedValue(original) } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      vi.mocked(FeatureMenus).mockReset()
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent(original)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'quickAssistant.feature.chat' }))
+    })
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId<HTMLInputElement>('quick-input')
+    expect(state.sendMessage).toHaveBeenNthCalledWith(1, { text: original }, expect.anything())
+    expect(chat).not.toHaveTextContent(original)
+    const retainedDraft = input.value
+
+    if (action === 'replace') fireEvent.change(input, { target: { value: replacement } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    const expected = action === 'replace' ? replacement : original
+    expect(state.sendMessage).toHaveBeenNthCalledWith(2, { text: expected }, expect.anything())
+    expect(retainedDraft).toBe(original)
+    expect(input).toHaveValue('')
+    expect(chat).toHaveTextContent(expected)
+    if (action === 'replace') expect(chat).not.toHaveTextContent(original)
+  })
+
+  it('retains independent clipboard context when editing a rejected typed question', async () => {
+    const { default: RealFeatureMenus } = await vi.importActual<{ default: typeof FeatureMenus }>(
+      '../components/FeatureMenus'
+    )
+    vi.mocked(FeatureMenus).mockImplementation(RealFeatureMenus)
+    const context = 'Trip notes about Japan'
+    state.readClipboard = true
+    vi.stubGlobal('navigator', { clipboard: { readText: vi.fn().mockResolvedValue(context) } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      vi.mocked(FeatureMenus).mockReset()
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView />)
+    expect(await screen.findByTestId('clipboard-preview')).toHaveTextContent(context)
+    fireEvent.change(screen.getByTestId('quick-input'), { target: { value: 'Where should I go?' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'quickAssistant.feature.chat' }))
+    })
+    const input = screen.getByTestId('quick-input')
+    expect(state.sendMessage).toHaveBeenNthCalledWith(
+      1,
+      { text: 'Trip notes about Japan\n\nWhere should I go?' },
+      expect.anything()
+    )
+    fireEvent.change(input, { target: { value: 'When should I go?' } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(state.sendMessage).toHaveBeenNthCalledWith(
+      2,
+      { text: 'Trip notes about Japan\n\nWhen should I go?' },
+      expect.anything()
+    )
+  })
+  it('retries the retained question without unrelated clipboard text after reopening', async () => {
+    state.readClipboard = true
+    const readText = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('unrelated text')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    onTestFinished(() => {
+      state.readClipboard = false
+      focus.mockRestore()
+      vi.unstubAllGlobals()
+    })
+    const subscribeShown = vi.fn((_onShown: () => void) => () => {})
+    const controls = { subscribeShown, hide: vi.fn(), setPinned: vi.fn() }
+    state.sendMessage.mockResolvedValueOnce(false)
+    render(<QuickAssistantView windowControls={controls} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Chat route' }))
+    const chat = await screen.findByTestId('chat-window')
+    const input = screen.getByTestId('quick-input')
+    fireEvent.change(input, { target: { value: 'First question' } })
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(input).toHaveValue('First question')
+    expect(chat).not.toHaveTextContent('First question')
+
+    await act(async () => subscribeShown.mock.calls[0][0]())
+    expect(readText).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      fireEvent.keyDown(input, { code: 'Enter', key: 'Enter' })
+    })
+    expect(state.sendMessage).toHaveBeenNthCalledWith(2, { text: 'First question' }, expect.anything())
+    expect(input).toHaveValue('')
+    act(() => {
+      state.overlayOnFinish?.('provider::model', {
+        attemptId: 2,
+        message: { id: 'answer', role: 'assistant', parts: [{ type: 'text', text: 'Matching answer' }] },
+        isAbort: false,
+        isError: false
+      })
+    })
+    expect(chat).toHaveTextContent(/^First questionMatching answer$/)
   })
 
   it('shows sent inputs only in their own temporary conversation', async () => {

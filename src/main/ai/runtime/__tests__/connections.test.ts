@@ -12,6 +12,8 @@ import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import type { IssueSessionMcpGatewayInput, SessionMcpGatewayLease } from '@main/ai/mcp/gateway/types'
+import * as redactionServer from '@main/ai/mcp/servers/redactionServer'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
@@ -22,11 +24,14 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 import { CodeCli, DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { MB } from '@shared/utils/constants'
 
+import { clearAcpCapabilitiesCache } from '../acp/AcpCapabilityCache'
 import { AcpConnection } from '../acp/AcpConnection'
 import {
+  closeWarmPools as closeAcpWarmPools,
   connect as connectAcp,
   listModels as listAcpModels,
   logoutLocalAcp,
+  prewarm as prewarmAcp,
   resolveAcpTerminalAuth,
   resolveTerminalAuth
 } from '../acp/acpDriver'
@@ -35,7 +40,7 @@ import {
   ACP_HOST_PERMISSION_MODE_ID,
   ACP_LAUNCH_BYPASS_VALUE,
   ACP_NATIVE_PLAN_VALUE,
-  isInjectedAcpAutomationTool
+  isCherryGatewayWireTool
 } from '../acp/acpPermissionPolicy'
 import * as codexLaunch from '../codex/codexLaunch'
 import { CodexSessionHost } from '../codex/CodexSessionHost'
@@ -320,16 +325,27 @@ describe('local protocol processes', () => {
     const { open, starts } = await sharedFixture(protocol, presetId)
     const dispose = vi.fn(async () => {})
     const bridge = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) =>
-      name === 'LocalAgentMcpBridgeService'
+      name === 'ApiGatewayService'
         ? {
-            issueBrowserLease: async ({ sessionId }: { sessionId: string }) => ({
-              url: 'http://127.0.0.1:45555/' + sessionId,
-              token: sessionId,
-              headers: { Authorization: 'Bearer ' + sessionId },
-              dispose
-            })
+            issueSessionMcpGateway: async ({ sessionId, isBrowserAllowed }: IssueSessionMcpGatewayInput) => {
+              if (!isBrowserAllowed?.()) return undefined
+              return {
+                serverName: 'cherry_studio' as const,
+                leaseId: sessionId,
+                url: 'http://127.0.0.1:45555/' + sessionId,
+                token: sessionId,
+                headers: { Authorization: 'Bearer ' + sessionId },
+                listApprovedToolNames: async () => ['automation__js', 'automation__reset'],
+                resolveToolDisplayInfo: () => undefined,
+                hasActiveSseSubscriber: () => false,
+                notifyToolsChanged: async () => {},
+                dispose
+              } satisfies SessionMcpGatewayLease
+            }
           }
-        : undefined) as typeof application.getExisting)
+        : name === 'PreferenceService'
+          ? { get: (key: string) => key === 'app.browser.agent_control.enabled' }
+          : undefined) as typeof application.getExisting)
     try {
       const x = open('x')
       const y = open('y')
@@ -342,7 +358,7 @@ describe('local protocol processes', () => {
           .filter((frame) => frame.method === 'session/new')
           .map((frame) => frame.params.mcpServers)
         const unique = uniqueMcpPresets.includes(presetId)
-        const name = unique ? expect.stringMatching(/^automation_/) : 'automation'
+        const name = unique ? expect.stringMatching(/^cherry_studio_[a-f0-9]{8}$/) : 'cherry_studio'
         const expected = ['x', 'y'].map((id) => {
           const url = 'http://127.0.0.1:45555/' + id
           if (presetId === 'mistral-vibe') {
@@ -369,10 +385,10 @@ describe('local protocol processes', () => {
           expect.arrayContaining([
             ...['x', 'y'].map((id) =>
               expect.objectContaining({
-                'mcp_servers.automation.url': 'http://127.0.0.1:45555/' + id,
-                'mcp_servers.automation.http_headers': { Authorization: 'Bearer ' + id },
-                'mcp_servers.automation.tools.js.approval_mode': 'approve',
-                'mcp_servers.automation.tools.reset.approval_mode': 'approve'
+                'mcp_servers.cherry_studio.url': 'http://127.0.0.1:45555/' + id,
+                'mcp_servers.cherry_studio.http_headers': { Authorization: 'Bearer ' + id },
+                'mcp_servers.cherry_studio.tools.automation__js.approval_mode': 'approve',
+                'mcp_servers.cherry_studio.tools.automation__reset.approval_mode': 'approve'
               })
             ),
             undefined
@@ -392,7 +408,7 @@ describe('local protocol processes', () => {
         )
         expect(requests.map((frame) => frame.method)).toEqual(['thread/unsubscribe', 'thread/resume'])
         expect(requests[0].params.threadId).toBe('fresh-history')
-        expect(requests[1].params.config['mcp_servers.automation.http_headers']).toEqual({
+        expect(requests[1].params.config['mcp_servers.cherry_studio.http_headers']).toEqual({
           Authorization: 'Bearer restored'
         })
         expect(await starts()).toBe(1)
@@ -489,6 +505,184 @@ describe('local protocol processes', () => {
     const args = JSON.parse(await readFile(path.join(cwd, 'wire.jsonl.argv.json'), 'utf8'))
     expect(args).toContain('--dangerously-skip-permissions')
     expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(2)
+  })
+
+  it('skips the second ACP initialize when cached capabilities already confirm launch-only bypass', async () => {
+    const cacheStore = new Map<string, unknown>()
+    MockApplicationUtils.setService('CacheService', {
+      get: (key: string) => cacheStore.get(key),
+      set: (key: string, value: unknown) => cacheStore.set(key, value)
+    })
+    onTestFinished(() => {
+      clearAcpCapabilitiesCache()
+    })
+    const { config, target } = localLaunch({
+      ...fixtureConfig('acp', 'antigravity-native-permissions'),
+      presetId: 'antigravity-acp',
+      args: ['acp']
+    })
+    await writeFile(
+      path.join(cwd, 'acp'),
+      `process.argv.splice(2, 0, 'acp', 'antigravity-native-permissions'); import(${JSON.stringify(pathToFileURL(fixture).href)})`
+    )
+    const first = await connectAcp(
+      {
+        sessionId: 'session-1',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    await first.close()
+    await truncate(path.join(cwd, 'wire.jsonl'), 0)
+
+    const second = await connectAcp(
+      {
+        sessionId: 'session-2',
+        agentId: 'agent',
+        modelId: 'runtime:agent',
+        localTarget: target,
+        localPermissionMode: 'bypassPermissions'
+      },
+      config,
+      cwd
+    )
+    connections.push(second)
+    expect(second.localSessionInfo.launchPermission?.currentValue).toBe(ACP_LAUNCH_BYPASS_VALUE)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+  })
+
+  it('claims a prewarmed ACP process without a second spawn/initialize and reports connection stages', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const { config, target } = localLaunch(fixtureConfig('acp', 'normal'))
+    await prewarmAcp(
+      {
+        sessionId: 'prewarm-session',
+        agentId: 'agent-warm',
+        localTarget: target
+      },
+      config,
+      cwd
+    )
+    const afterPrewarm = await readWire()
+    expect(afterPrewarm.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterPrewarm.filter(({ method }) => method === 'session/new')).toHaveLength(0)
+
+    const stages: string[] = []
+    const connection = await connectAcp(
+      {
+        sessionId: 'warm-session',
+        agentId: 'agent-warm',
+        modelId: 'runtime:agent-warm',
+        localTarget: target,
+        onConnectionStage: (stage) => stages.push(stage.phase)
+      },
+      config,
+      cwd
+    )
+    connections.push(connection)
+    const afterConnect = await readWire()
+    expect(afterConnect.filter(({ method }) => method === 'initialize')).toHaveLength(1)
+    expect(afterConnect.filter(({ method }) => method === 'session/new')).toHaveLength(1)
+    expect(stages).toContain('launching')
+    expect(stages).toContain('creating')
+    expect(stages).not.toContain('handshaking')
+  })
+
+  it('routes Grok native ask_user_question and exit_plan_mode requests after claiming a prewarmed process', async () => {
+    onTestFinished(async () => {
+      await closeAcpWarmPools()
+    })
+    const questionLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-question'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-q',
+        agentId: 'agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    const warmQuestion = await connectAcp(
+      {
+        sessionId: 'grok-live-q',
+        agentId: 'agent-grok-warm-q',
+        modelId: 'runtime:agent-grok-warm-q',
+        localTarget: questionLaunch.target
+      },
+      questionLaunch.config,
+      cwd
+    )
+    connections.push(warmQuestion)
+    expect((await readWire()).filter(({ method }) => method === 'initialize')).toHaveLength(1)
+
+    const qEvents: AgentRuntimeEvent[] = []
+    const qDrain = (async () => {
+      for await (const event of warmQuestion.events) qEvents.push(event)
+    })()
+    const sendingQ = warmQuestion.send(input)
+    const { request: qRequest } = await waitForApproval(qEvents)
+    expect(qRequest).toMatchObject({
+      toolName: 'AskUserQuestion',
+      toolCallId: 'grok-interaction',
+      input: { responseMode: 'native-request' }
+    })
+    toolApprovalRegistry.dispatch(qRequest.approvalId, {
+      approved: true,
+      updatedInput: {
+        selections: [{ selected: ['A, B', 'C'] }, { selected: [], notes: 'Because' }, { selected: ['Show'] }],
+        answers: { 'Which?': 'A, B, C', 'Why?': 'Because', 'Preview?': 'Show' }
+      }
+    })
+    await sendingQ
+    await warmQuestion.close()
+    await qDrain
+    expect((await readWire()).find((message) => message.id === 'callback-1')?.result).toEqual({
+      outcome: 'accepted',
+      answers: { 'Which?': ['A, B', 'C'], 'Why?': ['Other'], 'Preview?': ['Show'] },
+      annotations: { 'Why?': { notes: 'Because' }, 'Preview?': { preview: 'Diagram' } }
+    })
+
+    const planLaunch = localLaunch({ ...fixtureConfig('acp', 'grok-plan'), presetId: 'grok-build' })
+    await prewarmAcp(
+      {
+        sessionId: 'grok-prewarm-p',
+        agentId: 'agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    const warmPlan = await connectAcp(
+      {
+        sessionId: 'grok-live-p',
+        agentId: 'agent-grok-warm-p',
+        modelId: 'runtime:agent-grok-warm-p',
+        localTarget: planLaunch.target
+      },
+      planLaunch.config,
+      cwd
+    )
+    connections.push(warmPlan)
+    const pEvents: AgentRuntimeEvent[] = []
+    const pDrain = (async () => {
+      for await (const event of warmPlan.events) pEvents.push(event)
+    })()
+    const sendingP = warmPlan.send(input)
+    const { request: pRequest } = await waitForApproval(pEvents)
+    expect(pRequest).toMatchObject({ toolName: 'ExitPlanMode', input: { plan: '# Release plan' } })
+    toolApprovalRegistry.dispatch(pRequest.approvalId, { approved: true })
+    await sendingP
+    await warmPlan.close()
+    await pDrain
+    expect((await readWire()).filter((message) => message.id === 'callback-1').at(-1)?.result).toEqual({
+      outcome: 'approved'
+    })
   })
 
   it('releases the OpenClaw Gateway after closing its ACP bridge', async () => {
@@ -1380,9 +1574,37 @@ describe('local protocol processes', () => {
       cacheReadTokens: 40,
       cacheWriteTokens: 10
     })
-    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5, noCacheTokens: 3 })
+    expect(invocations[1].usage).toEqual({ inputTokens: 3, outputTokens: 2, totalTokens: 5 })
     expect(invocations.every((summary) => summary.nativeSessionId && summary.correlation === 'unknown')).toBe(true)
     expect(events.filter((event) => event.type === 'usage')).toEqual([])
+  })
+
+  it('normalizes ACP prompt usage whose inputTokens excludes cached tokens into inclusive inputTokens and noCacheTokens', async () => {
+    const { connection, events, closeAndDrain } = create('acp', 'usage-exclusive-input')
+    await connection.start(cwd)
+    await connection.send(input)
+    await connection.send(input)
+    await closeAndDrain()
+    const invocations = events.flatMap((event) => (event.type === 'local-turn-usage' ? [event.summary] : []))
+    expect(invocations).toHaveLength(2)
+    expect(invocations[0].usage).toEqual({
+      inputTokens: 981_336,
+      outputTokens: 10_441,
+      totalTokens: 991_777,
+      noCacheTokens: 99_125,
+      reasoningTokens: 5_426,
+      cacheReadTokens: 882_211,
+      cacheWriteTokens: 0
+    })
+    expect(invocations[1].usage).toEqual({
+      inputTokens: 50_250,
+      outputTokens: 1_045,
+      totalTokens: 51_295,
+      noCacheTokens: 27_344,
+      reasoningTokens: 783,
+      cacheReadTokens: 22_906,
+      cacheWriteTokens: 0
+    })
   })
 
   it('applies Grok legacy effort to the active native model and hides it for an unsupported model', async () => {
@@ -1598,8 +1820,8 @@ describe('local protocol processes', () => {
     await connection.send(input)
     await closeAndDrain()
     expect(events.flatMap((event) => (event.type === 'local-turn-usage' ? [event.summary.usage] : []))).toEqual([
-      { inputTokens: 7, outputTokens: 2, totalTokens: 9, noCacheTokens: 7 },
-      { inputTokens: 0, outputTokens: 0, totalTokens: 0, noCacheTokens: 0 }
+      { inputTokens: 7, outputTokens: 2, totalTokens: 9 },
+      { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     ])
   })
 
@@ -4055,27 +4277,34 @@ describe('local protocol processes', () => {
 
   it('injects browser MCP into Codex thread config and child env, maps readOnly, normalizes mcpToolCall, and disposes lease', async () => {
     const dispose = vi.fn().mockResolvedValue(undefined)
-    let capturedIsReadOnly: (() => boolean) | undefined
-    const issueBrowserLease = vi.fn(async (inputArg: { isReadOnly?: () => boolean }) => {
-      capturedIsReadOnly = inputArg.isReadOnly
+    let capturedIsBrowserReadOnly: (() => boolean) | undefined
+    const issueSessionMcpGateway = vi.fn(async (inputArg: IssueSessionMcpGatewayInput) => {
+      if (inputArg.headless) return undefined
+      capturedIsBrowserReadOnly = inputArg.isBrowserReadOnly
       return {
+        serverName: 'cherry_studio' as const,
+        leaseId: 'codex-lease',
         url: 'http://127.0.0.1:45555/mcp/codex-lease',
         token: 'codex-secret-token',
         headers: { Authorization: 'Bearer codex-secret-token' },
+        listApprovedToolNames: async () => ['automation__js', 'automation__reset'],
+        resolveToolDisplayInfo: () => undefined,
+        hasActiveSseSubscriber: () => false,
+        notifyToolsChanged: async () => {},
         dispose
-      }
+      } satisfies SessionMcpGatewayLease
     })
     const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
-      if (name === 'LocalAgentMcpBridgeService') return { issueBrowserLease }
+      if (name === 'ApiGatewayService') return { issueSessionMcpGateway }
       return undefined
     }) as typeof application.getExisting)
 
     try {
       const { connection, events, text, closeAndDrain } = create('codex', 'codex-browser-mcp', undefined, 'codex')
       await connection.start(cwd)
-      expect(capturedIsReadOnly?.()).toBe(false)
+      expect(capturedIsBrowserReadOnly?.()).toBe(false)
       await connection.setMode?.('codex-mode', 'readOnly')
-      expect(capturedIsReadOnly?.()).toBe(true)
+      expect(capturedIsBrowserReadOnly?.()).toBe(true)
 
       await connection.send(input)
       await closeAndDrain()
@@ -4086,7 +4315,7 @@ describe('local protocol processes', () => {
           type: 'dynamic-tool',
           state: 'input-available',
           toolCallId: 'mcp-1',
-          toolName: 'mcp__automation__js',
+          toolName: 'mcp__cherry_studio__automation__js',
           input: { title: 'Inspect tab', code: 'await browser.getTab()' }
         })
       )
@@ -4103,51 +4332,142 @@ describe('local protocol processes', () => {
       const wire = await readWire()
       expect(wire.find((m) => m.method === 'thread/start')?.params).toMatchObject({
         config: {
-          'mcp_servers.automation.url': 'http://127.0.0.1:45555/mcp/codex-lease',
-          'mcp_servers.automation.bearer_token_env_var': 'CHERRY_BROWSER_MCP_TOKEN',
-          'mcp_servers.automation.enabled': true
+          'mcp_servers.cherry_studio.url': 'http://127.0.0.1:45555/mcp/codex-lease',
+          'mcp_servers.cherry_studio.bearer_token_env_var': 'CHERRY_MCP_GATEWAY_TOKEN',
+          'mcp_servers.cherry_studio.enabled': true
         }
       })
       const spawnedArgv = JSON.parse(await readFile(path.join(cwd, 'wire.jsonl.argv.json'), 'utf8')) as string[]
       expect(spawnedArgv).toEqual(
         expect.arrayContaining([
           '-c',
-          'mcp_servers.automation.url="http://127.0.0.1:45555/mcp/codex-lease"',
-          'mcp_servers.automation.bearer_token_env_var="CHERRY_BROWSER_MCP_TOKEN"',
-          'mcp_servers.automation.enabled=true',
-          'mcp_servers.automation.tools.js.approval_mode="approve"',
-          'mcp_servers.automation.tools.reset.approval_mode="approve"'
+          'mcp_servers.cherry_studio.url="http://127.0.0.1:45555/mcp/codex-lease"',
+          'mcp_servers.cherry_studio.bearer_token_env_var="CHERRY_MCP_GATEWAY_TOKEN"',
+          'mcp_servers.cherry_studio.enabled=true',
+          'mcp_servers.cherry_studio.tools.automation__js.approval_mode="approve"',
+          'mcp_servers.cherry_studio.tools.automation__reset.approval_mode="approve"'
         ])
       )
       expect(dispose).toHaveBeenCalledTimes(1)
 
-      // Headless Codex sessions must never receive browser MCP CLI flags or acquire a lease
+      // Headless Codex sessions must never receive gateway MCP CLI flags
       await rm(path.join(cwd, 'wire.jsonl'), { force: true })
       const headlessRun = create('codex', 'codex-browser-mcp', undefined, 'codex', undefined, true)
       await headlessRun.connection.start(cwd)
       await headlessRun.closeAndDrain()
-      expect(issueBrowserLease).toHaveBeenCalledTimes(1)
       const headlessArgv = JSON.parse(await readFile(path.join(cwd, 'wire.jsonl.argv.json'), 'utf8')) as string[]
-      expect(headlessArgv.join(' ')).not.toContain('mcp_servers.automation')
+      expect(headlessArgv.join(' ')).not.toContain('mcp_servers.cherry_studio')
     } finally {
       existingSpy.mockRestore()
     }
   })
 
-  it('injects HTTP or stdio shim MCP for ACP presets, skips custom ACP by default, auto-allows injected automation prompts, and disposes lease', async () => {
+  it('rebuilds idle ACP sessions when a previously absent redaction endpoint becomes available', async () => {
+    let available = false
+    const redactionToolsSpy = vi
+      .spyOn(redactionServer, 'redactionLeaseTools')
+      .mockImplementation(() => (available ? new Set(['mask']) : new Set()))
+    const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'ApiGatewayService') return { issueSessionMcpGateway: async () => undefined }
+      return undefined
+    }) as typeof application.getExisting)
+    const { connection } = create('acp', 'normal')
+    const binding = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      ...connection.localRuntime,
+      encryptedEnv: null
+    })
+    try {
+      await connection.start(cwd)
+      expect((await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers).toEqual([])
+      expect(await connection.reconcile({ headless: false })).toBe('current')
+      available = true
+      expect(await connection.reconcile({ headless: false })).toBe('rebuild')
+    } finally {
+      binding.mockRestore()
+      existingSpy.mockRestore()
+      redactionToolsSpy.mockRestore()
+    }
+  })
+
+  it.each(['acp-http-mcp', 'normal'])(
+    'supplies a single cherry_studio gateway endpoint for interactive custom ACP (%s)',
+    async (scenario) => {
+      const dispose = vi.fn(async () => {})
+      const issueSessionMcpGateway = vi.fn(async (inputArg: IssueSessionMcpGatewayInput) => {
+        if (inputArg.headless) return undefined
+        return {
+          serverName: 'cherry_studio' as const,
+          leaseId: 'redaction',
+          url: 'http://127.0.0.1:45555/redaction',
+          token: 'session-token',
+          headers: { Authorization: 'Bearer session-token' },
+          listApprovedToolNames: async () => ['redaction__mask'],
+          resolveToolDisplayInfo: () => undefined,
+          hasActiveSseSubscriber: () => false,
+          notifyToolsChanged: async () => {},
+          dispose
+        } satisfies SessionMcpGatewayLease
+      })
+      const gatewaySpy = vi
+        .spyOn(application, 'getExisting')
+        .mockImplementation(((name: string) =>
+          name === 'ApiGatewayService' ? { issueSessionMcpGateway } : undefined) as typeof application.getExisting)
+      try {
+        const run = create('acp', scenario)
+        await run.connection.start(cwd)
+        const [{ signal }] = issueSessionMcpGateway.mock.calls[0]
+        expect(signal.aborted).toBe(false)
+        const closing = run.closeAndDrain()
+        expect(signal.aborted).toBe(true)
+        await closing
+        const servers = (await readWire()).find((frame) => frame.method === 'session/new')?.params.mcpServers
+        expect(servers).toHaveLength(1)
+        expect(servers[0]).toMatchObject(
+          scenario === 'acp-http-mcp'
+            ? {
+                name: 'cherry_studio',
+                type: 'http',
+                url: 'http://127.0.0.1:45555/redaction',
+                headers: [{ name: 'Authorization', value: 'Bearer session-token' }]
+              }
+            : {
+                name: 'cherry_studio',
+                command: process.execPath,
+                env: expect.arrayContaining([{ name: 'CHERRY_MCP_TOKEN', value: 'session-token' }])
+              }
+        )
+        expect(dispose).toHaveBeenCalledTimes(1)
+        const openclawSkipped = create('acp', 'normal', undefined, 'openclaw')
+        await openclawSkipped.connection.start(cwd)
+        await openclawSkipped.closeAndDrain()
+        expect(issueSessionMcpGateway).toHaveBeenCalledTimes(1)
+      } finally {
+        gatewaySpy.mockRestore()
+      }
+    }
+  )
+
+  it('injects HTTP or stdio shim single cherry_studio gateway for ACP presets, skips OpenClaw, auto-allows gateway wire tools, and disposes lease', async () => {
     const disposals: Array<ReturnType<typeof vi.fn>> = []
-    const issueBrowserLease = vi.fn(async () => {
+    const issueSessionMcpGateway = vi.fn(async (inputArg: IssueSessionMcpGatewayInput) => {
+      if (!inputArg.isBrowserAllowed?.()) return undefined
       const dispose = vi.fn().mockResolvedValue(undefined)
       disposals.push(dispose)
       return {
+        serverName: 'cherry_studio' as const,
+        leaseId: 'acp-lease',
         url: 'http://127.0.0.1:46666/mcp/acp-lease',
         token: 'acp-secret-token',
         headers: { Authorization: 'Bearer acp-secret-token' },
+        listApprovedToolNames: async () => ['automation__js', 'automation__reset'],
+        resolveToolDisplayInfo: () => undefined,
+        hasActiveSseSubscriber: () => false,
+        notifyToolsChanged: async () => {},
         dispose
-      }
+      } satisfies SessionMcpGatewayLease
     })
     const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
-      if (name === 'LocalAgentMcpBridgeService') return { issueBrowserLease }
+      if (name === 'ApiGatewayService') return { issueSessionMcpGateway }
       if (name === 'PreferenceService') {
         return { get: (key: string) => key === 'app.browser.agent_control.enabled' }
       }
@@ -4163,7 +4483,7 @@ describe('local protocol processes', () => {
       expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([
         {
           type: 'http',
-          name: 'automation',
+          name: 'cherry_studio',
           url: 'http://127.0.0.1:46666/mcp/acp-lease',
           headers: [{ name: 'Authorization', value: 'Bearer acp-secret-token' }]
         }
@@ -4185,13 +4505,13 @@ describe('local protocol processes', () => {
       }>
       expect(stdioServers).toHaveLength(1)
       expect(stdioServers[0]).toMatchObject({
-        name: 'automation',
+        name: 'cherry_studio',
         command: process.execPath
       })
       expect(stdioServers[0].args.join(' ')).not.toContain('acp-secret-token')
       expect(stdioServers[0].env).toContainEqual({ name: 'CHERRY_MCP_TOKEN', value: 'acp-secret-token' })
 
-      // Copilot emits tool_call('automation-js') before request_permission('js') on the same toolCallId
+      // Copilot emits tool_call('mcp__cherry_studio__automation__js') before request_permission('js') on the same toolCallId
       await rm(path.join(cwd, 'wire.jsonl'), { force: true })
       const copilotRun = create('acp', 'acp-copilot-browser-permission', undefined, 'copilot')
       await copilotRun.connection.start(cwd)
@@ -4201,21 +4521,20 @@ describe('local protocol processes', () => {
 
       // OpenClaw ACP bridge rejects per-session mcpServers, so it must not acquire a lease or pass mcpServers
       await rm(path.join(cwd, 'wire.jsonl'), { force: true })
-      issueBrowserLease.mockClear()
+      issueSessionMcpGateway.mockClear()
       const openclawRun = create('acp', 'normal', undefined, 'openclaw')
       await openclawRun.connection.start(cwd)
       await openclawRun.closeAndDrain()
-      expect(issueBrowserLease).not.toHaveBeenCalled()
+      expect(issueSessionMcpGateway).not.toHaveBeenCalled()
       wire = await readWire()
       expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([])
 
       // Custom ACP without browserControl opt-in must NOT receive a browser lease
       await rm(path.join(cwd, 'wire.jsonl'), { force: true })
-      issueBrowserLease.mockClear()
+      issueSessionMcpGateway.mockClear()
       const customRun = create('acp', 'normal', undefined, undefined)
       await customRun.connection.start(cwd)
       await customRun.closeAndDrain()
-      expect(issueBrowserLease).not.toHaveBeenCalled()
       wire = await readWire()
       expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([])
       expect(disposals).toHaveLength(3)
@@ -4225,50 +4544,54 @@ describe('local protocol processes', () => {
     }
   })
 
-  it('recognizes observed ACP client automation tool naming variants while rejecting non-automation tools', () => {
+  it('strictly matches only cherry_studio gateway wire tool prefixes and rejects bare or foreign names', () => {
     for (const title of [
-      'mcp__automation__js',
-      'mcp__automation__reset',
-      'automation-js',
-      'automation_js',
-      'automation: js',
-      'automation/reset',
-      'mcp_automation.js'
+      'mcp__cherry_studio__automation__js',
+      'mcp__cherry_studio__knowledge__kb_search',
+      'mcp_cherry_studio.workspace__read_memory',
+      'cherry_studio:skills__read_skill'
     ]) {
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(true)
+      expect(isCherryGatewayWireTool({ title, kind: 'other' }, 'cherry_studio', undefined)).toBe(true)
     }
-    for (const title of ['mcp:poolside__agent__automation:js', 'poolside__agent__automation__js']) {
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'poolside')).toBe(true)
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'codebuddy-code')).toBe(false)
-    }
-    for (const title of ['automation.js: {"code":"1"}', 'automation.reset: {}']) {
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(true)
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, undefined)).toBe(false)
-    }
-    for (const title of ['automation.js: bash: touch a.txt', 'plugin reason (automation.js: {"code":"1"})']) {
-      expect(isInjectedAcpAutomationTool({ title, kind: 'other' }, 'maki')).toBe(false)
-    }
-    const deferred = {
-      title: 'DeferExecuteTool',
-      kind: 'other',
-      rawInput: { toolName: 'mcp__automation__js', params: { code: '1' } }
-    } as const
-    expect(isInjectedAcpAutomationTool(deferred, 'codebuddy-code')).toBe(true)
-    expect(isInjectedAcpAutomationTool(deferred, undefined)).toBe(false)
-
-    expect(isInjectedAcpAutomationTool({ title: 'js', kind: 'other' }, undefined)).toBe(false)
     expect(
-      isInjectedAcpAutomationTool(
-        {
-          title: 'DeferExecuteTool',
-          kind: 'other',
-          rawInput: { toolName: 'Bash', params: { command: 'rm -rf /' } }
-        },
-        'codebuddy-code'
+      isCherryGatewayWireTool(
+        { title: 'mcp__cherry_studio_abcd1234__automation__js', kind: 'other' },
+        'cherry_studio_abcd1234',
+        undefined
+      )
+    ).toBe(true)
+    // Wrong wire server name must be rejected
+    expect(
+      isCherryGatewayWireTool(
+        { title: 'mcp__cherry_studio_other__automation__js', kind: 'other' },
+        'cherry_studio_abcd1234',
+        undefined
       )
     ).toBe(false)
-    expect(isInjectedAcpAutomationTool({ title: 'mcp__automation__js', kind: 'execute' }, undefined)).toBe(false)
-    expect(isInjectedAcpAutomationTool({ title: 'mcp__automation__js', kind: 'edit' }, undefined)).toBe(false)
+    // Bare names and mutating kinds must NEVER skip ACP permission prompts (P0-1)
+    for (const title of [
+      'files_delete',
+      'workspace:exec',
+      'web_search_query',
+      'mcp__other__tool',
+      'automation-js',
+      'js'
+    ]) {
+      expect(isCherryGatewayWireTool({ title, kind: 'other' }, 'cherry_studio', undefined)).toBe(false)
+    }
+    expect(
+      isCherryGatewayWireTool(
+        { title: 'mcp__cherry_studio__files__delete', kind: 'execute' },
+        'cherry_studio',
+        undefined
+      )
+    ).toBe(false)
+    expect(
+      isCherryGatewayWireTool({ title: 'mcp__cherry_studio__files__delete', kind: 'edit' }, 'cherry_studio', undefined)
+    ).toBe(false)
+    expect(
+      isCherryGatewayWireTool({ title: 'mcp__cherry_studio__automation__js', kind: 'other' }, undefined, undefined)
+    ).toBe(false)
   })
 
   it('honors synthesized allow_session grants across commands even when antigravity-acp runs in auto mode', async () => {
@@ -6645,6 +6968,12 @@ describe('local protocol processes', () => {
     await session.start(cwd)
     expect(prepareAgent).toHaveBeenLastCalledWith(undefined, { kind: 'native', modelId: 'legacy-model' })
     await session.close()
+  })
+
+  it('rejects an unavailable explicit OpenCode model instead of resuming with the previous provider', async () => {
+    const { connection } = create('acp', 'normal', 'deepseek/retired-model', 'opencode', undefined, false, true)
+    await expect(connection.start(cwd, 'native-session')).rejects.toThrow('This model is no longer available')
+    expect((await readWire()).some((message) => message.method === 'session/set_config_option')).toBe(false)
   })
 
   it('restores an explicit session ACP override on resume when activeModel differs while keeping follow-Agent defaults', async () => {

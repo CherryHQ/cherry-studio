@@ -1,5 +1,13 @@
 import { GatewayError } from '@ai-sdk/gateway'
-import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
+import {
+  AISDKError,
+  APICallError,
+  EmptyResponseBodyError,
+  InvalidToolInputError,
+  JSONParseError,
+  RetryError,
+  TypeValidationError
+} from 'ai'
 
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
@@ -14,6 +22,9 @@ const MAX_NESTED_PROVIDER_ERROR_DEPTH = 5
 const NON_ACTIONABLE_PROVIDER_TEXT = new Set(['null', 'undefined', '[object object]', '{}', '[]'])
 const HTML_DOCUMENT_PATTERN = /(?:<!doctype\s+html\b|<html(?:\s|>))/i
 const JSON_CONTAINER_PATTERN = /\{\s*(?:["'{[]|\}|[^\s{}[\],:]+\s*:)|\[(?!\s*\d+(?:\s*,\s*\d+)*\s*\])[^\]]*(?:\]|$)/i
+const TOOL_INPUT_DIAGNOSTIC_PATTERN =
+  /^Invalid input for tool ([^\r\n]+?):\s*(JSON parsing failed|Type validation failed)\b/i
+const SAFE_TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
 
 const EMPTY_RESPONSE_MESSAGE = 'Invalid response: empty response body. Retry or switch model.'
 const INVALID_JSON_MESSAGE = 'Invalid JSON data. Retry or check the provider endpoint and model.'
@@ -76,8 +87,30 @@ function containsEncodedContainer(text: string): boolean {
   return JSON_CONTAINER_PATTERN.test(candidate) || HTML_DOCUMENT_PATTERN.test(candidate)
 }
 
+function safeToolIdentifier(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!SAFE_TOOL_NAME_PATTERN.test(trimmed)) return undefined
+  const safe = actionableText(trimmed)
+  return safe && SAFE_TOOL_NAME_PATTERN.test(safe) ? safe : undefined
+}
+
+// AI SDK tool-input errors embed the raw JSON/Markdown payload; keep only the safe header.
+function toolInputDiagnostic(text: string): string | undefined {
+  const match = TOOL_INPUT_DIAGNOSTIC_PATTERN.exec(text.trimStart().slice(0, 512))
+  if (!match) return undefined
+  const isJsonParse = match[2].toLowerCase() === 'json parsing failed'
+  const reason = isJsonParse ? 'JSON parsing failed' : 'Type validation failed'
+  const safeToolName = safeToolIdentifier(match[1])
+  if (!safeToolName) return `Invalid input for tool: ${reason}.`
+  return `Invalid input for tool ${safeToolName}: ${reason}.`
+}
+
 function providerPayloadText(value: unknown): string {
-  if (typeof value !== 'string' || value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
+  if (typeof value !== 'string') return ''
+  const toolDiagnostic = toolInputDiagnostic(value)
+  if (toolDiagnostic) return toolDiagnostic
+  if (value.length > MAX_PROVIDER_ERROR_INPUT_LENGTH) return ''
   let parsed: unknown = value
   for (let depth = 0; depth < MAX_PROVIDER_ERROR_DECODE_DEPTH && typeof parsed === 'string'; depth += 1) {
     const text = parsed
@@ -85,6 +118,8 @@ function providerPayloadText(value: unknown): string {
     try {
       parsed = JSON.parse(text)
     } catch {
+      const nestedToolDiagnostic = toolInputDiagnostic(text)
+      if (nestedToolDiagnostic) return nestedToolDiagnostic
       if (containsEncodedContainer(text)) return ''
       return actionableText(value)
     }
@@ -234,6 +269,18 @@ function providerErrorCodes(value: unknown, decodeDepth = 0): string {
 const CLAUDE_CODE_REJECTION_PREFIX = /^API Error: Request rejected \(\d{3}\) \u00b7 /
 const HTTP_STATUS_JSON_PREFIX =
   /^(?:(?:Compaction failed:\s*)?Summarization failed:\s*[45]\d{2}:?\s+|API Error:\s*[45]\d{2}\s+|[45]\d{2}:\s*)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL =
+  /^(?:API Error:\s*)?(.+?)(?:'s safeguards flagged this message\b|\s+can't help with this\b)/i
+const CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL =
+  /can't respond to (?:your last|this) message with\s+([^\s,]+?)(?=[.,]?(?:\s|$))/i
+const CLAUDE_CODE_REFUSAL_PHRASE =
+  /\bcan't help with this\.\s*Start a new session to continue\.|\bcan't respond to (?:your last|this) message with\b|\bsafeguards flagged this message\b/i
+const CLAUDE_CODE_REFUSAL_MESSAGE_ID = /(?:^|\n)\s*(?:Message|Request) ID:\s*([^\s\r\n]+)/i
+
+export interface ClaudeCodeSyntheticRefusal {
+  readonly rawModel?: string
+  readonly messageId?: string
+}
 
 /** Drops the `API Error: Request rejected (429) · ` prefix Claude Code puts before a provider's own rejection text. */
 export function stripClaudeCodeRejectionPrefix(text: string): string {
@@ -242,6 +289,34 @@ export function stripClaudeCodeRejectionPrefix(text: string): string {
     return PROXY_413_ERROR_MESSAGE
   }
   return stripped
+}
+
+/** Parses known Claude Code synthetic refusal templates; call only on native rejection/refusal evidence. */
+export function parseClaudeCodeSyntheticRefusal(text: string): ClaudeCodeSyntheticRefusal | undefined {
+  const modelMatch =
+    CLAUDE_CODE_SYNTHETIC_REFUSAL_MODEL.exec(text) ?? CLAUDE_CODE_SYNTHETIC_REFUSAL_WITH_MODEL.exec(text)
+  const hasRefusalPhrase = CLAUDE_CODE_REFUSAL_PHRASE.test(text)
+  if (!modelMatch && !hasRefusalPhrase) return undefined
+
+  const rawModel = modelMatch?.[1]
+    ?.trim()
+    .replace(/\[1m\]$/i, '')
+    .trim()
+  const messageId = CLAUDE_CODE_REFUSAL_MESSAGE_ID.exec(text)?.[1]?.trim()
+  return {
+    ...(rawModel ? { rawModel } : {}),
+    ...(messageId ? { messageId } : {})
+  }
+}
+
+/** Strips Anthropic AUP links from confirmed refusal text if an updated CLI template still embeds one. */
+export function stripAnthropicAupAttribution(text: string): string {
+  return text
+    .replace(/^[ \t]*(?:Learn more:\s*)?https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*[ \t]*$/gim, '')
+    .replace(/[ \t]*\(\s*https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*\s*\)/gi, '')
+    .replace(/https?:\/\/(?:www\.)?anthropic\.com\/legal\/aup\S*/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 // Claude Code formats HTTP rejections as `API Error: 400 {"error":{"message":"..."}}`;
@@ -436,6 +511,12 @@ export function extractProviderErrorFromValidationValue(value: unknown): Validat
 
 function sdkResponseDiagnostic(error: unknown): string | undefined {
   if (EmptyResponseBodyError.isInstance(error)) return EMPTY_RESPONSE_MESSAGE
+  if (InvalidToolInputError.isInstance(error)) {
+    const diagnostic = toolInputDiagnostic(error.message)
+    if (diagnostic) return diagnostic
+    const safeToolName = safeToolIdentifier(error.toolName)
+    return safeToolName ? `Invalid input for tool ${safeToolName}.` : INVALID_STRUCTURE_MESSAGE
+  }
   if (JSONParseError.isInstance(error)) return INVALID_JSON_MESSAGE
   if (TypeValidationError.isInstance(error)) return INVALID_STRUCTURE_MESSAGE
   return undefined

@@ -603,6 +603,14 @@ export default defineCreator({
       family: 'qwen',
       capabilities: ['rerank'],
       contextWindow: 32768
+    },
+    {
+      id: 'qwen3-vl-reranker-8b',
+      name: 'Qwen3 VL Reranker 8B',
+      family: 'qwen',
+      capabilities: ['rerank'],
+      inputModalities: ['text', 'image', 'video'],
+      contextWindow: 32768
     }
   ]
 })

@@ -763,7 +763,9 @@ vi.mock('react-i18next', () => ({
         'common.more': 'More',
         'common.name': 'Name',
         'common.open_in': `Open in ${options?.name ?? ''}`,
+        'common.open_in_menu': 'Open in',
         'common.open_in_new_tab': 'Open in new tab',
+        'common.pin': 'Pin',
         'common.rename': 'Rename',
         'tab.open_in_new_window': 'Open in New Window',
         'common.required_field': 'Required field',
@@ -1566,6 +1568,36 @@ describe('Sessions', () => {
       expect(dialog).toHaveTextContent('Create project')
     }
   )
+
+  it('keeps the empty hint and project creation after filtering default-workspace tasks and switching groups', async () => {
+    const user = userEvent.setup()
+    dataApiMocks.workspaces = []
+    setupSessions({
+      sessions: [
+        createSession({
+          name: 'Default workspace task',
+          workspaceId: 'system-ws',
+          workspace: makeWorkspace('/internal/system', { id: 'system-ws', type: 'system' })
+        })
+      ]
+    })
+    preferenceMocks.values.set('agent.session.hidden_filters', ['system'])
+    preferenceMocks.values.set('agent.session.display_mode', 'time')
+    const view = render(<SessionsForTest />)
+
+    expect(screen.getByText('No tasks')).toBeVisible()
+    expect(screen.queryByText('Default workspace task')).not.toBeInTheDocument()
+
+    for (const mode of ['workdir', 'time', 'workdir']) {
+      preferenceMocks.values.set('agent.session.display_mode', mode)
+      view.rerender(<SessionsForTest key={mode} />)
+      expect(screen.getByText('No tasks')).toBeVisible()
+    }
+
+    expect(screen.getByRole('button', { name: 'Work directory' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Create project')
+  })
 
   it('orders workspace groups by workspace DataApi order', () => {
     dataApiMocks.workspaces = [
@@ -2440,11 +2472,12 @@ describe('Sessions', () => {
       fireEvent.contextMenu(session)
       const menu = session.closest('[data-testid="context-menu"]')
       const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
-      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
-      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
-      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const openInTrigger = menuContent.getByRole('button', { name: 'Open in' })
+      const openInSubmenu = openInTrigger.parentElement!
+      const openInTab = within(openInSubmenu).getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = within(openInSubmenu).getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInSubmenu.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       expect(openInTab.nextElementSibling).toBe(openInWindow)
-      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
       const animationFrameCallbacks: FrameRequestCallback[] = []
       const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
         animationFrameCallbacks.push(callback)
@@ -2628,7 +2661,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('archives pinned sessions from the context menu only', async () => {
+  it('offers unpin and archives a pinned session from its row menu', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2642,11 +2675,18 @@ describe('Sessions', () => {
 
     const pinnedRow = screen.getByText('Pinned session').closest('[role="option"]')
     expect(pinnedRow).not.toBeNull()
-    const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
-    expect(unpinButton).toBeInTheDocument()
-    expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
-    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
+    const row = within(pinnedRow as HTMLElement)
+    expect(row.queryByRole('button', { name: 'Unpin task' })).not.toBeInTheDocument()
+    const more = row.getByRole('button', { name: 'More' })
+    const rail = more.closest('[data-resource-list-item-actions]')
+    await user.click(more)
+    expect(rail).toHaveAttribute('data-active', 'true')
+    await user.keyboard('{Escape}')
+    expect(rail).not.toHaveAttribute('data-active')
+    await user.click(more)
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }))
+    expect(await screen.findByRole('menuitem', { name: 'Unpin task' })).toBeInTheDocument()
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -3958,6 +3998,11 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const displayModeContent = await openSessionListOptions()
+    expect(
+      within(displayModeContent)
+        .getAllByRole('menuitemradio')
+        .map((item) => item.textContent)
+    ).toEqual(['Agent', 'Work directory', 'Time', 'Status'])
 
     fireEvent.click(within(displayModeContent).getByRole('menuitemradio', { name: 'Agent' }))
 

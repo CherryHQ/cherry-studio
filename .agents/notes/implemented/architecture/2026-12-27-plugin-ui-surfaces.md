@@ -10,9 +10,9 @@ A user sees a failed check for PR 42, opens its diff and asks the Agent about se
 
 ## Current behavior and evidence
 
-Built-in [GitHub registration](../../../../plugins/github/src/ui/index.ts) combines launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](../../../../plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embeds a host conversation. The [workspace picker](../../../../plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplies preflight and preparation callbacks. Neither dependency travels as JSON.
+The former built-in [GitHub registration](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/index.ts) combined launchpad pages, header actions, session details, badges, a panel and workspace selection. The [drawer](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrAgentDrawer.tsx) embedded a host conversation. The [workspace picker](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubRepoWorkspaceSource.tsx) supplied preflight and preparation callbacks. Neither dependency travels as JSON.
 
-The [badge](../../../../plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](../../../../plugins/github/src/ui/GitHubPrSummarySection.tsx) use the same session and workspace cache key but both manage refreshes. An external page cannot be the only owner of these results because both must update before that page exists.
+The [badge](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSidebarBadge.tsx) and [summary](https://github.com/CherryHQ/cherry-studio/blob/b9a59bfe439dc5f2a6030b82c815de9700546e87/plugins/github/src/ui/GitHubPrSummarySection.tsx) used the same session and workspace cache key but managed refreshes independently. An external page cannot be the only owner of these results because both must update before that page exists.
 
 ## Bounded context and domain model
 
@@ -24,9 +24,9 @@ The plugin domain decides which active extension may contribute to a location. T
 | --- | --- |
 | Active publication | One plugin ID and activation generation own a set of registered contributions. Retiring that generation invalidates the entire set. |
 | Slot and contribution | The host defines placement, capacity and allowed shapes. A contribution ID within a publication names one offering at that slot. |
-| Surface | One mount in a window and applicable session or workspace owns its accepted snapshot and bindings. Remounting creates a new instance. |
+| Surface | Subscribers in the same window and scope share a source instance, its accepted snapshot and bindings. Each mount owns its local view state. The last unsubscribe releases the source. |
 | Binding | The host associates one action reference in that instance and revision with a validated business target. The binding expires with either owner or revision. |
-| Page | A declared route identifies a destination. Its open page owns temporary selection and subscriptions. Reopening a route creates a fresh caller. |
+| Page | A plugin-defined route selects a view in the [shared entry](../simplification/2026-12-30-official-plugin-page-entry.md). Its open page owns temporary selection and subscriptions. Reopening a route creates a fresh caller. |
 | Accepted work | An Agent turn or clone operation has its own ID. Its owner decides completion and cancellation independently of the initiating page. |
 
 Publication and surface are separate aggregates. The host validates the whole contribution set before exposing it. Each surface replaces its document and bindings together. Revocation takes effect at dispatch even if a window has not repainted.
@@ -50,7 +50,7 @@ Follow the [module boundaries](2026-12-02-plugin-module-boundaries.md). Each han
 2. The host derives caller, window, account and applicable scope. Resolve against the active generation, surface, revision and action. Never accept a row index or a copied reference as proof of identity.
 3. A PR target includes the Git host, repository and number. An excerpt additionally fixes commit, file, diff side and line range. Never silently move an excerpt to a newer commit.
 4. Closing a page releases its subscriptions. It cannot submit a draft, cancel an accepted turn or replay a write.
-5. Only built-ins may register in-process React views. A view declaration cannot grant server execution rights. External views cannot supply host callbacks.
+5. Only built-ins may register React views directly in the window's React tree. A view declaration cannot grant server execution rights. External views cannot supply host callbacks.
 
 ## Lifecycle, failure, and recovery
 
@@ -95,6 +95,8 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
+An approved plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
+
 ```mermaid
 flowchart TD
   Service[Plugin data] --> Snapshot[Scoped snapshot]
@@ -103,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -111,7 +115,7 @@ flowchart TD
   Draft -->|user sends| Agent[Agent session]
 ```
 
-**Publication.** The [GitHub provider](../../../../plugins/github/src/server/surfaces.tsx) registers routes and contributions during server setup. [SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) validates the complete declaration and binds actions to a window, activation, instance and revision. In a window, [SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) shares a single read across the badge, GenUI header and summary for the same session, workspace, environment and locale. It refreshes every minute while subscribed. Changing language refreshes the reading and preserves the latest selection for that session and workspace. An earlier click cannot overwrite a later selection or its saved review. The plugin restores a saved target only for its original account. An observed change to the account or CLI credential revokes old selections, pages and bindings. A logout between checks is invisible if the same account returns with the same credential.
+**Publication.** The [GitHub provider](../../../../plugins/github/src/server/surfaces.tsx) registers placements during server setup and binds action destinations when it produces a reading. [SurfacePublication](../../../../src/main/services/plugins/SurfacePublication.ts) validates the complete declaration and binds actions to a window, activation, instance and revision. In a window, [SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) shares a single read across the badge, GenUI header and summary for the same session, workspace, environment and locale. It refreshes every minute while subscribed. Changing language refreshes the reading and preserves the latest selection for that session and workspace. An earlier click cannot overwrite a later selection or its saved review. The plugin restores a saved target only for its original account. An observed change to the account or CLI credential revokes old selections, pages and bindings. A logout between checks is invisible if the same account returns with the same credential.
 
 **Pages.** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) gives each open page exclusive use of an in-memory partition and a fresh origin. Electron retains each partition for the life of the process. To bound allocation by peak demand, the host waits for the previous guest to close and clears the partition before reuse. Guests have no preload or direct external network access. Each guest reads its model from its own origin and controls styling and selection. Inbox, Issues, diff and creation use WebViews. The host renders settings, header commands and the conversation. Launchpad pages send search text to the provider before it limits results. Refresh and retry read the model again without navigating.
 
@@ -123,7 +127,11 @@ flowchart TD
 
 ## Compatibility and migration
 
-GitHub still ships built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omits that registration, installs the verified package and exercises one owner per contribution. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution. Changing the default requires parity beyond this trial.
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) binds actions to the current reading and the slot that displays them. The Server reads the union of mounted slots. Only a page action requires a panel and selection token. A command or native diff works without any guest.
+
+At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
+
+The [host extension contract](2026-12-28-plugin-host-extensions.md) replaces static GitHub registration with manual installation and revises the mapping of declarations to slots. This decision continues to govern activation, scoped reads, action checks, isolated pages and accepted work.
 
 ## Consequences
 
@@ -137,6 +145,6 @@ The packaged run uses macOS arm64, a local GitHub CLI fixture and a loopback mod
 - AC2 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts`, `PluginPageService.test.ts` and `src/renderer/components/plugins/__tests__/PluginSurface.test.tsx` cover wrong callers, copied references, retired generations and teardown. Disabling the package in Electron removed the page and action.
 - AC3 — `scripts/official-plugins/trialCheck.mjs` verifies guest CSS isolation, existing draft text and the selected commit, file, side and line in the request. An oversized selection disables quoting. Losing connectivity during approval leaves the draft untouched. The turn starts only after Enter. After the panel closes, the replay checks that the saved assistant reply containing the final text has status `success`. `plugins/github/tests/reviewPage.test.ts` checks the preview limit on both sides of a rename and distinguishes byte and row limits. `surfaces.test.ts` covers incomplete lines, trailing spaces in paths and files with metadata changes only. `PluginPage.test.tsx` covers composer replacement, suspension and out-of-order results.
 - AC4 — `PluginPageService.test.ts` covers concurrent progress and completion after cancelling a peer. The [packaged trial](../../../../scripts/official-plugins/trialCheck.mjs) uses a local CLI fixture. After a 7,000-character Git diagnostic, the host delivered the next progress update. Cancelling a second authentication probe left the first clone running until the login changed. `PluginSurfaceSlots.test.tsx` and an Electron wizard replay verified that editing a failed task restored the second-page repository and left a same-named repository on another host unselected.
-- AC5 — `bash scripts/official-plugins/trial.sh --verify` exercises settings, both launchpad pages, header creation, one confirmed command and session recovery. The replay shows an incomplete inbox, finds an issue beyond the initial results, reports a failed check outside the loaded subset and identifies an existing PR. `githubAdapter.test.ts` verifies upstream identity, the approved base and a conflicting PR at execution time. Two simultaneous pages use separate partitions. Reopening one reuses its partition with a fresh origin and no cookie from the previous page. `plugins/github/tests/build.test.ts` checks the server and four HTML routes without external React linking.
+- AC5 — `bash scripts/official-plugins/trial.sh --verify` exercises settings, both launchpad pages, header creation, one confirmed command and session recovery. The replay shows an incomplete inbox, finds an issue beyond the initial results, reports a failed check outside the loaded subset and identifies an existing PR. `githubAdapter.test.ts` verifies upstream identity, the approved base and a conflicting PR at execution time. Two simultaneous pages use separate partitions. Reopening one reuses its partition with a fresh origin and no cookie from the previous page. `plugins/github/tests/build.test.ts` checks the server and one HTML entry without external React linking.
 - AC6 — `src/main/services/plugins/__tests__/SurfacePublication.test.ts` and `src/renderer/components/plugins/__tests__/PluginSurfaceSlots.test.tsx` check account changes, subscriber-visible groups during replacement and delayed selections after a session switch. `PluginSurface.test.tsx` ignores a late higher revision from a retired scope. Delaying the first of two clicks verifies that only the second is saved and opened. `plugins/github/tests/build.test.ts` reads the stored record as two different users.
 - AC7 — `scripts/official-plugins/trialCheck.mjs` crashes and reopens the guest. The page reads the new head and the draft quotes the old head. The trial host records command starts before repository checks and completions after execution. Across recovery and restart, the replay observed one start, one completion and one `gh pr create` call.

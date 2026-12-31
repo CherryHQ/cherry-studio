@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { type ButtonHTMLAttributes, createContext, type ReactNode, use, useEffect, useState } from 'react'
+import {
+  type ButtonHTMLAttributes,
+  type ComponentProps,
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useState
+} from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
-import { gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
 
-import {
-  buildPrWorktreeBranchName,
-  extractHostFromPrKey,
-  GitHubPrAgentDrawer,
-  MATCH_WORKSPACE_BATCH_SIZE
-} from '../GitHubPrAgentDrawer'
+import { buildPrWorktreeBranchName } from '../../worktree'
+import { extractHostFromPrKey, GitHubPrAgentDrawer, MATCH_WORKSPACE_BATCH_SIZE } from '../GitHubPrAgentDrawer'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -42,98 +44,59 @@ const mockNotify = vi.fn()
 const mockAgentList = vi.fn<() => Promise<readonly AgentSummary[]>>()
 const mockSessionGet = vi.fn<(id: string) => Promise<AgentSessionSummary | null>>()
 const mockSessionCreate =
-  vi.fn<(input: Record<string, unknown>, opts?: Record<string, unknown>) => Promise<AgentSessionSummary>>()
-const mockSessionOpen = vi.fn<(id: string) => void>()
+  vi.fn<(input: Record<string, unknown>) => Promise<AgentSessionSummary | { headMoved: true }>>()
 const mockSessionRequestDeletion = vi.fn<(id: string) => Promise<boolean>>()
 const mockWorkspaceList = vi.fn<() => Promise<readonly WorkspaceSummary[]>>()
-const mockWorkspaceRegister = vi.fn<(path: string, name?: string) => Promise<WorkspaceSummary>>()
-const mockPickDirectory = vi.fn<() => Promise<string | null>>()
 const mockMatchLocalWorkspaces = vi.fn<
   (input: { owner: string; repo: string; workspacePaths: string[] }) => Promise<{
     matches: Array<{ path: string; remoteName: string }>
   }>
 >()
-const mockCloneRepo = vi.fn<(input: { owner: string; repo: string }) => Promise<{ path: string; reused: boolean }>>()
-
-const capturedConversations: Array<{
-  sessionId: string
-  getContext?: () => Array<{ id: string; content: string }>
-}> = []
-
-const mockApi = {
-  agent: {
-    list: () => mockAgentList(),
-    sessions: {
-      get: (id: string) => mockSessionGet(id),
-      create: (input: Record<string, unknown>, opts?: Record<string, unknown>) => mockSessionCreate(input, opts),
-      open: (id: string) => mockSessionOpen(id),
-      requestDeletion: (id: string) => mockSessionRequestDeletion(id)
+const agentApi = {
+  list: mockAgentList,
+  workspaces: mockWorkspaceList,
+  session: ({ id }: { id: string }) => mockSessionGet(id),
+  create: mockSessionCreate,
+  delete: ({ id }: { id: string }) => mockSessionRequestDeletion(id)
+}
+function useTestState<T>(key: string, initialValue: T) {
+  const [, bump] = useState(0)
+  useEffect(() => {
+    const listener = () => bump((n) => n + 1)
+    let set = persistListeners.get(key)
+    if (!set) {
+      set = new Set()
+      persistListeners.set(key, set)
     }
-  },
-  workspace: {
-    list: () => mockWorkspaceList(),
-    register: (p: string, name?: string) => mockWorkspaceRegister(p, name)
-  },
-  files: {
-    pickDirectory: () => mockPickDirectory()
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+    }
+  }, [key])
+  const value = persistStore.has(key) ? (persistStore.get(key) as T) : initialValue
+  return [value, setState] as [T, typeof setState]
+  function setState(next: T | ((previous: T) => T)) {
+    updatePersistValue(key, initialValue, next)
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  usePluginApi: () => mockApi,
-  useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
-  usePersistCache: <T,>(key: string, initialValue: T) => {
-    const [, bump] = useState(0)
-    useEffect(() => {
-      const listener = () => bump((n) => n + 1)
-      let set = persistListeners.get(key)
-      if (!set) {
-        set = new Set()
-        persistListeners.set(key, set)
-      }
-      set.add(listener)
-      return () => {
-        set.delete(listener)
-      }
-    }, [key])
-    const value = persistStore.has(key) ? (persistStore.get(key) as T) : initialValue
-    return [value, (next: T | ((prev: T) => T)) => updatePersistValue(key, initialValue, next)] as const
-  },
-  usePluginRpcClient: () => ({
+function Drawer(props: Omit<ComponentProps<typeof GitHubPrAgentDrawer>, 'sessions' | 'workspaceSelections'>) {
+  const sessions = useTestState<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const workspaceSelections = useState<Record<string, string>>({})
+  return <GitHubPrAgentDrawer {...props} sessions={sessions} workspaceSelections={workspaceSelections} />
+}
+vi.mock('../pageApi', () => ({
+  useWindow: () => ({ notify: mockNotify }),
+  useGitHubClient: () => ({
+    agent: agentApi,
     inbox: {
       matchLocalWorkspaces: (input: { owner: string; repo: string; workspacePaths: string[] }) =>
-        mockMatchLocalWorkspaces(input),
-      cloneRepo: (input: { owner: string; repo: string }) => mockCloneRepo(input)
+        mockMatchLocalWorkspaces(input)
     }
   }),
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
-}))
-
-vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
-  AgentConversation: ({
-    sessionId,
-    toolbar,
-    getContext
-  }: {
-    sessionId: string
-    toolbar?: ReactNode
-    getContext?: () => Array<{ id: string; content: string }>
-  }) => {
-    capturedConversations.push({ sessionId, getContext })
-    const ctx = getContext?.() ?? []
-    return (
-      <div
-        data-testid="mock-agent-conversation"
-        data-session-id={sessionId}
-        data-context-id={ctx[0]?.id ?? ''}
-        data-context-content={ctx[0]?.content ?? ''}>
-        {toolbar}
-      </div>
-    )
-  }
 }))
 
 const SelectContext = createContext<{ value?: string; onValueChange?: (v: string) => void }>({})
@@ -213,7 +176,6 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
   beforeEach(() => {
     persistStore.clear()
     persistListeners.clear()
-    capturedConversations.length = 0
     vi.clearAllMocks()
 
     mockAgentList.mockResolvedValue([{ id: 'agent-1', name: 'Claude Code', type: 'claude-code' } as AgentSummary])
@@ -248,7 +210,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     mockSessionCreate.mockImplementationOnce(() => createADeferred.promise)
 
     const { rerender } = render(
-      <GitHubPrAgentDrawer
+      <Drawer
         key={prKeyA}
         prKey={prKeyA}
         owner="org"
@@ -265,7 +227,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
 
     // Switch to PR B while PR A's session creation is still in flight.
     rerender(
-      <GitHubPrAgentDrawer
+      <Drawer
         key={prKeyB}
         prKey={prKeyB}
         owner="org"
@@ -275,9 +237,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
       />
     )
 
-    const convB = await screen.findByTestId('mock-agent-conversation')
-    expect(convB.getAttribute('data-session-id')).toBe('sess-b')
-    expect(convB.getAttribute('data-context-id')).toBe(prKeyB)
+    await screen.findAllByText('PR #20: B')
 
     // Now PR A's creation completes LATE (reversed completion order).
     await act(async () => {
@@ -288,15 +248,8 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     // Late session A is recorded under PR A's persisted list, but PR B's active conversation and cleanup target remain B!
     expect((persistStore.get('pr_agent_sessions') as Record<string, string[]>)[prKeyA]).toEqual(['sess-a'])
     expect((persistStore.get('pr_agent_sessions') as Record<string, string[]>)[prKeyB]).toEqual(['sess-b'])
-    const convAfter = screen.getByTestId('mock-agent-conversation')
-    expect(convAfter.getAttribute('data-session-id')).toBe('sess-b')
-    expect(convAfter.getAttribute('data-context-id')).toBe(prKeyB)
-    expect(JSON.parse(convAfter.getAttribute('data-context-content')!)).toMatchObject({
-      host: 'github.com',
-      owner: 'org',
-      repo: 'repo-b',
-      number: 20
-    })
+    expect(screen.getAllByText('PR #20: B').length).toBeGreaterThan(0)
+    expect(screen.queryByText('PR #10: A')).toBeNull()
 
     // Cleanup on B must target sess-b, never sess-a.
     fireEvent.click(screen.getByTestId('github-pr-agent-cleanup-btn'))
@@ -322,7 +275,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
 
     const prKey = 'ghe.corp.internal::alice\0org/app#42'
     const { unmount } = render(
-      <GitHubPrAgentDrawer
+      <Drawer
         key={prKey}
         prKey={prKey}
         owner="org"
@@ -351,7 +304,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     mockMatchLocalWorkspaces.mockRejectedValueOnce(new Error('RPC timeout'))
 
     render(
-      <GitHubPrAgentDrawer
+      <Drawer
         key={`${prKey}-err`}
         prKey={`${prKey}-err`}
         owner="org"
@@ -386,28 +339,28 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
       workspaceId: 'ws-other',
-      provisioner: undefined
+      worktree: false
     })
   })
 
-  it('B3: passes expectedCommitOid and verified remote, and prompts PR refresh when head moved', async () => {
+  it('keeps the rejected worktree head blocked until the refreshed PR supplies a different commit', async () => {
     const prKey = 'github.com::alice\0org/app#55'
-    const onRefreshDetail = vi.fn()
-    mockSessionCreate.mockRejectedValueOnce(
-      PluginError.fromJSON({ code: gitWorktreeHeadMoved, message: 'Revision mismatch' })
-    )
+    const onRefreshDetail = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+    mockSessionCreate.mockResolvedValueOnce({ headMoved: true })
 
-    render(
-      <GitHubPrAgentDrawer
+    const drawer = (headRefOid: string, refreshing = false) => (
+      <Drawer
         key={prKey}
         prKey={prKey}
         owner="org"
         repo="app"
-        detail={{ number: 55, title: 'Head move', headRefName: 'fix.LOCK', headRefOid: OID_A }}
+        detail={{ number: 55, title: 'Head move', headRefName: 'fix.LOCK', headRefOid }}
+        refreshing={refreshing}
         onRefreshDetail={onRefreshDetail}
         onClose={vi.fn()}
       />
     )
+    const { rerender } = render(drawer(OID_A))
 
     const createBtn = await screen.findByTestId<HTMLButtonElement>('github-pr-agent-create')
     await waitFor(() => expect(createBtn.disabled).toBe(false))
@@ -415,23 +368,49 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
 
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
-      provisioner: {
-        pluginId: 'builtin.vcs',
-        provisionerId: 'worktree',
-        options: {
-          branch: 'pr/55-fix-lock',
-          fetchRemote: 'upstream',
-          fetchRef: 'refs/pull/55/head',
-          expectedCommitOid: OID_A,
-          allowBranchFallback: true
-        }
-      }
+      worktree: true,
+      headRefOid: OID_A,
+      owner: 'org',
+      repo: 'app',
+      number: 55,
+      workspaceId: 'ws-a'
     })
 
-    const refreshBtn = await screen.findByTestId('github-pr-agent-refresh-pr')
+    const refresh = await screen.findByRole<HTMLButtonElement>('button', { name: 'pr.agent.refresh_pr' })
+    await act(async () => {
+      fireEvent.click(refresh)
+    })
+    expect(onRefreshDetail).toHaveBeenCalledOnce()
     expect(screen.getByText('pr.agent.head_moved')).toBeTruthy()
-    fireEvent.click(refreshBtn)
-    await waitFor(() => expect(onRefreshDetail).toHaveBeenCalledTimes(1))
+    expect(createBtn.disabled).toBe(true)
+
+    const worktree = screen.getByRole('checkbox')
+    fireEvent.click(worktree)
+    expect(createBtn.disabled).toBe(false)
+    fireEvent.click(worktree)
+    expect(createBtn.disabled).toBe(true)
+
+    rerender(drawer(OID_A, true))
+    const retry = screen.getByRole<HTMLButtonElement>('button', { name: 'pr.agent.refresh_pr' })
+    expect(retry.disabled).toBe(true)
+    rerender(drawer(OID_A.toUpperCase()))
+    expect(retry.disabled).toBe(false)
+    expect(createBtn.disabled).toBe(true)
+    await act(async () => {
+      fireEvent.click(retry)
+    })
+    expect(onRefreshDetail).toHaveBeenCalledTimes(2)
+    rerender(drawer(''))
+    expect(screen.getByText('pr.agent.head_moved')).toBeTruthy()
+
+    rerender(drawer(OID_B))
+    expect(screen.queryByText('pr.agent.head_moved')).toBeNull()
+    expect(createBtn.disabled).toBe(false)
+    mockSessionCreate.mockResolvedValueOnce({ id: 'new-session', name: 'PR #55' } as AgentSessionSummary)
+    fireEvent.click(createBtn)
+    await waitFor(() =>
+      expect(mockSessionCreate).toHaveBeenLastCalledWith(expect.objectContaining({ headRefOid: OID_B }))
+    )
   })
 
   it('B4: prunes only confirmed-missing sessions, preserves transient failures with retry, and keeps concurrently added IDs', async () => {
@@ -464,7 +443,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     })
 
     render(
-      <GitHubPrAgentDrawer
+      <Drawer
         key={prKey}
         prKey={prKey}
         owner="org"

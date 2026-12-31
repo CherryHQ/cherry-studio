@@ -196,7 +196,10 @@ it('opens ACP only when the conversation becomes interactive and shares the conn
     name: 'New conversation',
     workspace: { type: 'user', workspaceId: 'B' }
   })
-  expect(service.getLocalSessionView(session.id)).toMatchObject({ info: null, permissionUnavailable: true })
+  expect(service.getLocalSessionView(session.id)).toMatchObject({
+    info: null,
+    idleHostPermission: expect.objectContaining({ hostManaged: true })
+  })
   await expect(stat(path.join(directory, 'wire.jsonl'))).rejects.toHaveProperty('code', 'ENOENT')
 
   const activated = service.setLocalSessionInteractive('window', session.id, true)
@@ -216,8 +219,8 @@ it('opens ACP only when the conversation becomes interactive and shares the conn
   )
   expect(service.getLocalSessionView(session.id)).toMatchObject({
     info: null,
-    permissionUnavailable: true,
-    connecting: true
+    connecting: true,
+    idleHostPermission: expect.objectContaining({ hostManaged: true })
   })
 
   const userMessage = agentSessionMessageService.saveMessage({
@@ -302,13 +305,16 @@ it('applies the Agent permission change to open ACP sessions and uses it again a
   expect(service.getLocalSessionView(second.id).info?.hostPermission?.currentValue).toBe('acceptEdits')
 })
 
-it('keeps ordinary ACP permission choices unavailable after a failed connection', async () => {
+it('keeps ordinary ACP idle permission choices available after a failed connection', async () => {
   setup('acp')
   const driver = runtimeDriverRegistry.getAgentSessionDriver('local')!
   vi.mocked(driver.connect).mockRejectedValueOnce(new Error('ACP startup failed'))
 
   await expect(service.setLocalSessionInteractive('window', 'session', true)).rejects.toThrow('ACP startup failed')
-  expect(service.getLocalSessionView('session')).toMatchObject({ info: null, permissionUnavailable: true })
+  expect(service.getLocalSessionView('session')).toMatchObject({
+    info: null,
+    idleHostPermission: expect.objectContaining({ hostManaged: true })
+  })
 })
 
 it('reclaims an idle ACP connection after the last interactive view leaves and restores it on return', async () => {

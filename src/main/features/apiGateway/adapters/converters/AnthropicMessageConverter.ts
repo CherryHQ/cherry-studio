@@ -11,7 +11,6 @@ import { UnsupportedFunctionalityError } from '@ai-sdk/provider'
 import type { JSONSchema7 as JsonSchemaLike } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type {
-  ContentBlockParam,
   DocumentBlockParam,
   ImageBlockParam,
   MessageCreateParams,
@@ -31,6 +30,7 @@ import type { ReasoningCacheReaders } from '../../reasoningCache'
 import { hasToolId } from '../../utils/anthropicToolHistory'
 import type { IMessageConverter, StreamTextOptions } from '../interfaces'
 import { mapAnthropicThinkingToProviderOptions } from './providerOptionsMapper'
+import { ReplayToolIds } from './replayToolIds'
 import { isBlankToolName } from './toolName'
 
 export interface AnthropicConverterOptions extends ReasoningCacheReaders {
@@ -259,7 +259,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
 
     // tool_use id → result conversion.
     const toolResults = new Map<string, ToolResultConversion>()
-    const repairedIds = new Map<ContentBlockParam, string>()
+    const ids = new ReplayToolIds()
     const pendingIds: string[] = []
     let previousRole: MessageParam['role'] | undefined
     for (const msg of inputMessages) {
@@ -269,16 +269,16 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
       previousRole = msg.role
       if (!Array.isArray(msg.content)) continue
       for (const block of msg.content) {
-        if (block.type === 'tool_use' && !hasToolId(block.id)) {
-          const id = `toolu_${randomUUID()}`
-          pendingIds.push(id)
-          repairedIds.set(block, id)
+        if (block.type === 'tool_use') {
+          const id = hasToolId(block.id) ? block.id : `toolu_${randomUUID()}`
+          ids.call(block, id)
+          if (!hasToolId(block.id)) pendingIds.push(id)
         } else if (block.type === 'tool_result') {
-          const id = hasToolId(block.tool_use_id) ? block.tool_use_id : pendingIds.shift()
-          if (!id) {
+          const sourceId = hasToolId(block.tool_use_id) ? block.tool_use_id : pendingIds.shift()
+          if (!sourceId) {
             throw new UnsupportedFunctionalityError({ functionality: 'tool_result without a matching tool_use ID' })
           }
-          if (id !== block.tool_use_id) repairedIds.set(block, id)
+          const id = ids.result(block, sourceId)
           toolResults.set(id, {
             ...toolResultToOutput(
               id,
@@ -353,13 +353,14 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'document') {
           parts.push(documentBlockToFilePart(block, this.options.cacheControlTtl))
         } else if (block.type === 'tool_use') {
-          const toolCallId = repairedIds.get(block) ?? block.id
+          const toolCallId = ids.get(block)
           const toolName = isBlankToolName(block.name) ? 'unknown_tool' : this.toProviderToolName(block.name)
           const callProviderMetadata = {
             ...cacheProviderOptions(block, this.options.cacheControlTtl),
             ...(replay === null
               ? { cherry: { omitGeminiThoughtSignature: true } }
-              : (replay ?? this.buildToolCallProviderOptions(params.model, toolCallId)))
+              : (replay ??
+                this.buildToolCallProviderOptions(params.model, hasToolId(block.id) ? block.id : toolCallId)))
           }
           const result = toolResults.get(toolCallId)
           const base = {
@@ -389,7 +390,7 @@ export class AnthropicMessageConverter implements IMessageConverter<MessageCreat
         } else if (block.type === 'tool_result') {
           // The string output is absorbed into the matching tool_use part above;
           // relocated images surface here with call-id anchors for parallel results.
-          const relocatedParts = toolResults.get(repairedIds.get(block) ?? block.tool_use_id)?.relocatedParts
+          const relocatedParts = toolResults.get(ids.get(block))?.relocatedParts
           if (relocatedParts?.length) {
             parts.push(...relocatedParts)
           }

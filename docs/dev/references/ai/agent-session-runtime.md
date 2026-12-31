@@ -815,9 +815,11 @@ a reference-only result: Agent Session messages are editable and deletable, Sess
 cascades their messages, and FTS/UI/export read row-local data. A source reference would therefore
 make historical results mutable or missing and require a second cross-Session hydration path.
 
-These product storage operations do not grant UI permissions: in Agent/Work, assistant replies
-offer no Delete action. User-message deletion retains its existing guards, including the native
-input binding lock. Deleting a product record does not rewind native history.
+In writable Agent/Work conversations, deleting an individual assistant reply always requires
+confirmation that the reply will be removed from the conversation but may remain in the agent’s
+context. Batch deletion does not include assistant replies. User-message deletion retains its
+existing guards, including the native input binding lock. Deleting a product record does not rewind
+native history.
 
 Only safe deliverables are copied: terminal text and managed file references. Reasoning, tool
 calls/results, approval state, hidden prompts, and unmanaged local paths are not result content.
@@ -1491,8 +1493,11 @@ foreground child is rejected because native tool ownership is immutable. Success
 ### Pi code mode
 
 Pi 1.0 supplies the native `codemode`, `tool_search`, and MCP extensions. Cherry
-injects its managed Bash definition, adds PowerShell on Windows, and mounts the session's complete MCP
-server set through an in-memory transport. Pi owns discovery, tool definitions,
+injects its managed Bash definition, adds PowerShell on Windows, and uses an in-memory
+transport for the session's MCP servers. Both isolated and context-inheriting subagents
+inherit their Agent's [MCP tools](tool-approval.md#mcp-approval-contract), including
+official plugin tools discovered after startup. Each call follows the same approval policy.
+Pi owns discovery, tool definitions,
 structured results, cancellation, and MCP connection teardown. Disk-discovered
 Pi MCP configuration stays disabled; Cherry remains the configuration owner.
 
@@ -1563,13 +1568,25 @@ input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
 `inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
-input and unfinished deliveries, and retains role labels, reasoning, tool names,
-inputs, completion states and managed file parts. Short tool results are preserved unchanged up to 1,500
-characters (JSON length for structured values). Longer results use line-aligned head/tail
-excerpts with 500/1,000 character budgets and an explicit omission marker. Failed calls
-retain at most 256 characters of error text. Persisted results reuse stored excerpts and
-structured identities without loading full blobs. Complete outputs remain in product
-history for display. Drivers use their ordinary input and attachment conversion.
+input and unfinished deliveries, folds only turns strictly before a verified
+`firstKeptMessageId` when the latest completed non-`in-loop` `data-compaction-anchor`
+carries both a `summary` and a verified cut boundary (falling back to ordinary bounded
+history otherwise so unsummarized retained turns are never lost), and whitelists role
+labels, head/tail-truncated reasoning and tool inputs/outputs, completion states, and
+path-only attachment metadata in text plus bounded recent small/managed `FileUIPart`
+attachments (skipping oversized inline base64 data URLs >64 KB). Short tool inputs and
+results are preserved unchanged up to 1,500 characters (JSON length for structured
+values). Longer payloads use line-aligned head/tail excerpts with 500/1,000 character
+budgets and an explicit omission marker. Failed calls retain at most 256 characters of
+error text (safely handling missing `errorText`). Persisted results reuse stored
+excerpts and structured identities without loading full blobs, and deferred tool
+outputs are hydrated lazily from the tail. History is budgeted dynamically in tokens
+against `min(16_000, 25% contextWindow)` (and native context headroom with a 512-token
+floor in delta mode) using authoritative remote token counting on the runtime's
+serving endpoint when allowed (`allowRemoteCount !== false`; disabled for local slash
+commands) with local `o200k_base` BPE fallback, keeping head and tail while omitting
+the middle at part, single-turn (preserving oversized final answers), and turn levels.
+Complete outputs remain in product history for display.
 Pi Durable initializes reference text through `seedReference(seedId, text)` — a passive native
 write keyed by the context ID — before dispatching the original input, so local commands and
 autonomous goal rounds retain the same model context. The runtime accepts a seed only while
@@ -1577,7 +1594,11 @@ committed native user input, assistant output, compaction, or prior reference co
 returning `written`, `already-present`, or `history-exists`; any outcome settles `handoffStatus`
 to `delivered`, and a declined seed suppresses the `data-handoff` divider. Cross-agent delta
 updates use `syncDelta(deltaId, text)` with message-scoped request IDs and remain allowed after
-native history. The reference entry starts no model run and is excluded from product projections
+native history. Legacy oversized `cherry.reference-context` entries (>50% of the active
+model window) self-heal via an append-only head/tail `ContextEdit`
+(`cherry.reference-context-repair`) on `compact()` and root turn submission, caching
+clean scans per conversation so healthy high-occupancy sessions avoid repeated storage
+scans without perturbing healthy prefixes. The reference entry starts no model run and is excluded from product projections
 and behavior-authorizing user history. Native admission still checks the original product message
 parts; reference context does not rewrite user messages or dispatch historical tools.
 

@@ -84,6 +84,34 @@ describe('useComposerFileCapabilities', () => {
   })
 })
 
+it.each(['openai', 'azure', 'dmxapi'])(
+  'limits %s Chat Completions audio for single and mixed selections',
+  (adapterFamily) => {
+    const endpoint = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    providers.push({
+      id: 'audio',
+      defaultChatEndpoint: endpoint,
+      endpointConfigs: { [endpoint]: { adapterFamily } }
+    } as Provider)
+    const chat = {
+      ...model('chat', [MODEL_CAPABILITY.AUDIO_RECOGNITION]),
+      providerId: 'audio',
+      apiModelId: 'gpt-audio'
+    }
+    const other = model('other', [MODEL_CAPABILITY.AUDIO_RECOGNITION])
+    try {
+      for (const models of [[], [other, chat]]) {
+        const { result } = renderHook(() => useComposerFileCapabilities({ models, fallbackModel: chat }))
+        expect(result.current.supportedExts.filter((ext) => audioExts.includes(ext))).toEqual(['.mp3', '.wav'])
+        expect(result.current.acceptsFile({ ext: '.OGG', size: 1024 })).toBe(false)
+        expect(result.current.acceptsFile({ ext: '.WAV', size: 1024 })).toBe(true)
+      }
+    } finally {
+      providers.length = 0
+    }
+  }
+)
+
 describe('Astra audio attachments', () => {
   const maxBytes = 39_321_576
   const astra = {

@@ -13,6 +13,8 @@ sources:
   - src/renderer/routes/settings/device-connections.tsx
   - src/renderer/pages/phoneRemote
   - src/renderer/routes/app/phone-remote.tsx
+  - packages/remote-protocol
+  - src/main/services/remoteAccess
 ---
 
 # Unified Gateway Reference
@@ -63,6 +65,7 @@ type GatewayInputFormat = 'anthropic' | 'openai' | 'openai-responses' | 'gemini'
 - **No status/config pull IPC**: Never add IPC handlers to query gateway running state or config; read Shared Cache (`useSharedCacheValue`) and Preferences (`useApiGateway`).
 - **No flat v1 usage fields**: Never read `promptTokens` / `completionTokens` / `thoughtsTokens` on `GatewayUsageMetadata`; see [Gateway Dialect Guidelines](../../guidelines/api-gateway-dialects.md).
 - **No client-tool execution or empty-arg substitution**: Never execute client tools or replace malformed tool arguments with `{}` inside the gateway.
+- **No per-feature `connection.hello.*Version` flags**: Never add flat `connection.hello.*Version` or boolean capability keys for additive remote RPC methods, optional DTO fields, or opt-in subscriptions; rely on response-field presence and JSON-RPC `METHOD_NOT_FOUND`, reserving hello negotiation strictly for wire-framing or existing-channel semantic changes.
 
 ## Documentation map
 

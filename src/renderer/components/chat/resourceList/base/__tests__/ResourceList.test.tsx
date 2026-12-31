@@ -375,6 +375,63 @@ describe('ResourceList', () => {
     expect(ITEMS.map((item) => item.id).join(',')).toBe(originalOrder)
   })
 
+  it('shows the empty label below an expanded section without duplicating seeded group hints', async () => {
+    const Provider = ResourceList.Provider<TestItem>
+    const user = userEvent.setup()
+    const section = { id: 'projects', label: 'Projects' }
+    const body = (
+      <ResourceList.Frame>
+        <ResourceList.Body<TestItem>
+          emptyFallback={<div>No conversations</div>}
+          renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>}
+        />
+      </ResourceList.Frame>
+    )
+    const view = render(
+      <Provider
+        items={[]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+
+    view.rerender(
+      <Provider
+        items={[]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupSeeds={[{ id: 'backlog', label: 'Backlog', section }]}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+    expect(screen.getByRole('button', { name: 'Backlog' })).toBeInTheDocument()
+    expect(screen.getAllByText('No conversations')).toHaveLength(1)
+
+    view.rerender(
+      <Provider
+        items={[ITEMS[0]]}
+        sectionSeeds={[section]}
+        groupBy={(item) => ({ id: item.kind, label: item.kind })}
+        sectionBy={() => section}
+        groupEmptyLabel="No conversations">
+        {body}
+      </Provider>
+    )
+    expect(screen.getByRole('option', { name: 'Alpha' })).toBeInTheDocument()
+    expect(screen.queryByText('No conversations')).not.toBeInTheDocument()
+  })
+
   it('renders an empty-group label only while a seeded empty group is expanded', async () => {
     const Provider = ResourceList.Provider<TestItem>
     const user = userEvent.setup()
@@ -774,6 +831,80 @@ describe('ResourceList', () => {
       expect(virtualMocks.scrollToIndex).toHaveBeenCalledWith(2, { align: 'auto' })
     }
   )
+
+  it.each(['VirtualItems', 'VirtualDraggableItems'] as const)(
+    'continues list navigation after clicking an option in %s',
+    async (kind) => {
+      const user = userEvent.setup()
+      const Provider = ResourceList.Provider<TestItem>
+      const List = ResourceList[kind]
+      const onSelectItem = vi.fn()
+      render(
+        <Provider items={ITEMS} onSelectItem={onSelectItem}>
+          <ResourceList.Frame>
+            <List<TestItem> renderItem={(item) => <ResourceList.Item item={item}>{item.name}</ResourceList.Item>} />
+          </ResourceList.Frame>
+        </Provider>
+      )
+
+      const listbox = screen.getByRole('listbox')
+      await user.click(screen.getByRole('option', { name: 'Beta' }))
+      expect(screen.getByRole('option', { name: 'Beta' })).toHaveFocus()
+      onSelectItem.mockClear()
+      await user.keyboard('{Enter}[Space]')
+      expect(onSelectItem.mock.calls).toEqual([['beta'], ['beta']])
+      expect(screen.getByRole('option', { name: 'Beta' })).toHaveFocus()
+      await user.keyboard('{ArrowDown}')
+      expect(listbox).toHaveFocus()
+      expect(listbox).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: 'Gamma' }).id)
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Beta')
+      await user.keyboard('{Enter}')
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Gamma')
+    }
+  )
+
+  it('keeps row controls and nested listboxes out of parent list navigation', async () => {
+    const user = userEvent.setup()
+    const Provider = ResourceList.Provider<TestItem>
+    render(
+      <Provider items={ITEMS} selectedId="alpha">
+        <ResourceList.Frame>
+          <ResourceList.VirtualItems<TestItem>
+            ariaLabel="Resources"
+            renderItem={(item) => (
+              <ResourceList.Item item={item}>
+                {item.name}
+                <button type="button" onClick={(event) => event.stopPropagation()}>
+                  Action {item.name}
+                </button>
+                <input aria-label={`Edit ${item.name}`} onClick={(event) => event.stopPropagation()} />
+                {item.id === 'alpha' && (
+                  <div role="listbox" aria-label="Nested choices">
+                    <div role="option" aria-selected="true" tabIndex={0}>
+                      Nested choice
+                    </div>
+                  </div>
+                )}
+              </ResourceList.Item>
+            )}
+          />
+        </ResourceList.Frame>
+      </Provider>
+    )
+
+    const listbox = screen.getByRole('listbox', { name: 'Resources' })
+    const originalActive = listbox.getAttribute('aria-activedescendant')
+    for (const control of [
+      screen.getByRole('button', { name: 'Action Beta' }),
+      screen.getByRole('textbox', { name: 'Edit Beta' }),
+      screen.getByRole('option', { name: 'Nested choice' })
+    ]) {
+      control.focus()
+      await user.keyboard('{ArrowDown}{Home}{End}{Enter}[Space]')
+      expect(control).toHaveFocus()
+      expect(listbox).toHaveAttribute('aria-activedescendant', originalActive)
+    }
+  })
 
   it('moves listbox active descendant with keyboard before selecting on Enter', () => {
     const onSelectItem = vi.fn()

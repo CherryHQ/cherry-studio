@@ -9,6 +9,7 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { ipcApi } from '@renderer/ipc'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { cn } from '@renderer/utils/style'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { ContextHandoffFromAgent, ContextHandoffMode } from '@shared/data/types/uiParts'
 import { toFileUrl } from '@shared/utils/file'
 
@@ -63,7 +64,7 @@ function HandoffAgentBadge({
     : agent.emoji?.trim() || undefined
 
   let icon: React.ReactNode
-  if (effectiveType === 'local') {
+  if (effectiveType === 'local' && (liveAgent ? isBaseLocalAgent(liveAgent) : !agent.emoji && !agent.avatarFileId)) {
     icon = <LocalAgentIcon presetId={liveAgent?.localRuntime?.presetId} size={14} className="shrink-0" />
   } else if (resolvedAvatarSrc) {
     icon = (
@@ -137,11 +138,11 @@ export const ContextHandoffDivider = memo(function ContextHandoffDivider({
       data-handoff-mode={mode}
       aria-label={label}
       className={className}>
-      <Tooltip content={tooltip} delay={300}>
+      <Tooltip asChild content={tooltip} delay={300}>
         <span
           tabIndex={0}
           className={cn(
-            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+            'group/handoff inline-flex max-w-full min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1 text-xs font-normal transition-colors duration-150 ease-out focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
             state === 'committed'
               ? 'text-foreground-tertiary hover:text-muted-foreground focus-visible:text-muted-foreground'
               : 'text-muted-foreground hover:text-foreground focus-visible:text-foreground'

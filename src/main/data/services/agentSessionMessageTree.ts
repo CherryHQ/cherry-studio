@@ -482,7 +482,7 @@ export function hydrateAgentSessionMessagePartRefsTx(
   return hydratedParts ?? parts
 }
 
-export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string {
+export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string, timestampMs?: number): string {
   const root = db
     .select({ id: messages.id })
     .from(messages)
@@ -495,12 +495,39 @@ export function ensureAgentSessionRootTx(db: DbOrTx, sessionId: string): string 
       sessionId,
       role: 'root',
       data: {},
-      status: 'success'
+      status: 'success',
+      ...(timestampMs !== undefined ? { createdAt: timestampMs, updatedAt: timestampMs } : {})
     })
     .returning({ id: messages.id })
     .get()
-  db.update(sessions).set({ activeNodeId: created.id }).where(eq(sessions.id, sessionId)).run()
+  db.update(sessions)
+    .set({ activeNodeId: created.id, updatedAt: sessions.updatedAt })
+    .where(eq(sessions.id, sessionId))
+    .run()
   return created.id
+}
+
+export function readAgentSessionHistoryRevisionMsTx(db: DbOrTx, sessionId: string): number | undefined {
+  const row = db
+    .select({ maxUpdatedAt: sql<number | null>`max(${messages.updatedAt})` })
+    .from(messages)
+    .where(eq(messages.sessionId, sessionId))
+    .get()
+  return row?.maxUpdatedAt ?? undefined
+}
+
+/** Monotonically advance the session's root message timestamp to record a structural transcript change. */
+export function touchAgentSessionHistoryRevisionTx(
+  db: DbOrTx,
+  sessionId: string,
+  options?: { timestampMs?: number; minPreviousMs?: number; minOnly?: boolean }
+): number {
+  const currentMax = Math.max(readAgentSessionHistoryRevisionMsTx(db, sessionId) ?? 0, options?.minPreviousMs ?? 0)
+  const rootId = ensureAgentSessionRootTx(db, sessionId)
+  const candidate = options?.timestampMs ?? Date.now()
+  const next = options?.minOnly ? Math.max(currentMax, candidate) : Math.max(candidate, currentMax + 1)
+  db.update(messages).set({ updatedAt: next }).where(eq(messages.id, rootId)).run()
+  return next
 }
 
 export function getAgentSessionHead(db: DbOrTx, sessionId: string): string | null {

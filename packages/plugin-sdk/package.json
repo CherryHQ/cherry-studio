@@ -1,8 +1,15 @@
 {
   "name": "@cherrystudio/plugin-sdk",
-  "version": "0.0.1",
-  "private": true,
-  "description": "Plugin contracts, typed hook tokens, oRPC helpers, and internal UI slot bridge for Cherry Studio",
+  "version": "0.1.0",
+  "description": "Plugin server contracts, domain clients, and GenUI for Cherry Studio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/plugin-sdk"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -29,11 +36,9 @@
       "types": "./src/server/genUi.ts",
       "default": "./src/server/genUi.ts"
     },
-    "./host": {
-      "cherry-host": {
-        "types": "./src/host/index.ts",
-        "default": "./src/host/index.ts"
-      }
+    "./gen-ui/worker": {
+      "types": "./src/worker/index.ts",
+      "default": "./src/worker/index.ts"
     },
     "./server": {
       "types": "./src/server/index.ts",
@@ -43,39 +48,106 @@
       "types": "./src/server/agent/index.ts",
       "default": "./src/server/agent/index.ts"
     },
-    "./ui": {
-      "types": "./src/ui/index.ts",
-      "default": "./src/ui/index.ts"
+    "./page/react": {
+      "types": "./src/page/react.ts",
+      "default": "./src/page/react.ts"
     },
-    "./ui/agent": {
-      "types": "./src/ui/agent/index.ts",
-      "default": "./src/ui/agent/index.ts"
+    "./page": {
+      "types": "./src/page/index.ts",
+      "default": "./src/page/index.ts"
     }
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/shared/index.d.ts",
+        "default": "./dist/shared/index.js"
+      },
+      "./api": {
+        "types": "./dist/api/index.d.ts",
+        "default": "./dist/api/index.js"
+      },
+      "./build": {
+        "types": "./dist/shared/hostImports.d.ts",
+        "default": "./dist/shared/hostImports.js"
+      },
+      "./gen-ui": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/jsx-runtime": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/jsx-dev-runtime": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/worker": {
+        "types": "./dist/worker/index.d.ts",
+        "default": "./dist/worker/index.js"
+      },
+      "./server": {
+        "types": "./dist/server/index.d.ts",
+        "default": "./dist/server/index.js"
+      },
+      "./server/agent": {
+        "types": "./dist/server/agent/index.d.ts",
+        "default": "./dist/server/agent/index.js"
+      },
+      "./page/react": {
+        "types": "./dist/page/react.d.ts",
+        "default": "./dist/page/react.js"
+      },
+      "./page": {
+        "types": "./dist/page/index.d.ts",
+        "default": "./dist/page/index.js"
+      }
+    },
+    "access": "public"
+  },
   "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
     "test": "pnpm --workspace-root test:plugin-sdk",
-    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.ui.json"
+    "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.page.json"
   },
   "dependencies": {
     "@cherrystudio/gen-ui-protocol": "workspace:*",
-    "@cherrystudio/protocol": "workspace:*",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
     "@orpc/server": "1.17.3",
-    "@standard-schema/spec": "1.1.0"
+    "@standard-schema/spec": "1.1.0",
+    "@tanstack/query-core": "5.109.0"
   },
   "devDependencies": {
+    "@cherrystudio/protocol": "workspace:*",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@types/react-reconciler": "0.34.1",
     "@typescript/native": "npm:typescript@7.1.2",
-    "react": "^19.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-reconciler": "0.34.0",
+    "tsdown": "0.23.8",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-reconciler": "0.34.0"
   },
   "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
+    "react-reconciler": {
+      "optional": true
+    },
     "react": {
       "optional": true
     }

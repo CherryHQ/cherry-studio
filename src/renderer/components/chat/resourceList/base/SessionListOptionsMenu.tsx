@@ -2,7 +2,6 @@ import { FolderPlus, History, Funnel, RotateCcw } from 'lucide-react'
 import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
@@ -22,6 +21,7 @@ import {
   isSessionShowSlotEnabled,
   normalizeAgentSessionShowConfig
 } from '@renderer/utils/chat/sessionShowHelpers'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type {
   AgentSessionDisplayMode,
   AgentSessionFilter,
@@ -32,7 +32,7 @@ import type { AgentSessionShowConfig } from '@shared/data/types/conversationList
 
 import { ConversationListOptionsMenu, type ConversationListShowMenu } from './ConversationListOptionsMenu'
 
-const SESSION_DISPLAY_OPTIONS: AgentSessionDisplayMode[] = ['time', 'workdir', 'agent', 'status']
+const SESSION_DISPLAY_OPTIONS: AgentSessionDisplayMode[] = ['agent', 'workdir', 'time', 'status']
 export const SESSION_DISPLAY_LABEL_KEYS: Record<AgentSessionDisplayMode, string> = {
   agent: 'agent.session.display.agent',
   status: 'agent.session.display.status',
@@ -77,7 +77,7 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
       <DropdownMenuSubTrigger>
         <Funnel size={16} />
         <span className="flex-1">{t('agent.session.filter.title')}</span>
-        {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
+        {customized && <span className="text-xs text-muted-foreground">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
         <DropdownMenuSubContent
@@ -90,7 +90,7 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
-              <div className="px-2 py-1 text-muted-foreground text-xs">{t(label)}</div>
+              <div className="px-2 py-1 text-xs text-muted-foreground">{t(label)}</div>
               {ids.map((id) => (
                 <DropdownMenuCheckboxItem
                   key={id}

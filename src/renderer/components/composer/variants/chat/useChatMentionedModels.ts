@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import type { Model } from '@shared/data/types/model'
 
@@ -22,8 +22,10 @@ interface UseMentionedModelSelectorParams {
 
 interface UseMentionedModelSelectorResult {
   draftModels: Model[]
+  resolveDraftModels: (nextHasDraftInput: boolean) => Model[]
   mentionedModelSelectorValue: Model[]
   mentionedModelMultiSelectMode: boolean
+  mentionedModelMultiSelectModeRef: RefObject<boolean>
   handleMentionedModelsSelect: (models: Model[]) => void
   handleMentionedModelMultiSelectModeChange: (enabled: boolean) => void
   handleMentionedModelSelectorRestore: () => void
@@ -162,12 +164,13 @@ export function useChatMentionedModels({
       }
 
       const collapsedModels = mentionedModelSelectorValueRef.current.slice(0, 1)
-      mentionedModelSelectorValueRef.current = collapsedModels
+      const nextSelectorModels = collapsedModels.length > 0 ? collapsedModels : runtimeModel ? [runtimeModel] : []
+      mentionedModelSelectorValueRef.current = nextSelectorModels
       mentionedModelsRef.current = collapsedModels
-      setMentionedModelSelectorValue(collapsedModels)
+      setMentionedModelSelectorValue(nextSelectorModels)
       setMentionedModels(collapsedModels)
     },
-    [setMentionedModels, topicId, selectedAssistantId]
+    [runtimeModel, setMentionedModels, topicId, selectedAssistantId]
   )
 
   const handleMentionedModelSelectorRestore = useCallback(() => {
@@ -202,6 +205,19 @@ export function useChatMentionedModels({
   // Syncing the assistant clears temporary mentions. A non-empty draft still
   // needs the selected provider when reopening would restore a different reply model.
   const reopenSeedModel = topicLastModelPending ? undefined : (topicLastModel ?? runtimeModel)
+  const resolveDraftModels = useCallback(
+    (nextHasDraftInput: boolean) => {
+      const keepDraftSelection =
+        nextHasDraftInput &&
+        !mentionedModelMultiSelectModeRef.current &&
+        mentionedModelsRef.current.length === 0 &&
+        mentionedModelSelectorValueRef.current.length === 1 &&
+        (topicLastModelPending ||
+          (reopenSeedModel !== undefined && mentionedModelSelectorValueRef.current[0].id !== reopenSeedModel.id))
+      return keepDraftSelection ? mentionedModelSelectorValueRef.current : mentionedModelsRef.current
+    },
+    [reopenSeedModel, topicLastModelPending]
+  )
   const keepDraftSelection =
     hasDraftInput &&
     !mentionedModelMultiSelectMode &&
@@ -212,8 +228,10 @@ export function useChatMentionedModels({
 
   return {
     draftModels: keepDraftSelection ? mentionedModelSelectorValue : mentionedModels,
+    resolveDraftModels,
     mentionedModelSelectorValue,
     mentionedModelMultiSelectMode,
+    mentionedModelMultiSelectModeRef,
     handleMentionedModelsSelect,
     handleMentionedModelMultiSelectModeChange,
     handleMentionedModelSelectorRestore,

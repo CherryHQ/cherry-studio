@@ -627,8 +627,10 @@ const ShortcutSettings: FC = () => {
         <div className="flex min-h-9 items-center justify-end">{renderShortcutCell(record)}</div>
         <div className="flex justify-end">
           {!record.preference.binding.length ? (
-            <Tooltip content={t('settings.shortcuts.bind_first_to_enable')}>
-              <span>{switchNode}</span>
+            <Tooltip
+              content={t('settings.shortcuts.bind_first_to_enable')}
+              classNames={{ placeholder: 'inline-flex items-center' }}>
+              {switchNode}
             </Tooltip>
           ) : (
             switchNode
