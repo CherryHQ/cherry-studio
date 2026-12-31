@@ -12,6 +12,7 @@ let messages: ChunkMessage[]
 
 beforeEach(async () => {
   vi.resetModules()
+  vi.useFakeTimers({ toFake: ['Date'] })
   messages = []
   vi.stubGlobal(
     'AudioWorkletProcessor',
@@ -25,7 +26,10 @@ beforeEach(async () => {
   await import('../interpretationCaptureProcessor')
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('interpretationCaptureProcessor', () => {
   it('continues past 300 seconds without stopping when chunks are acknowledged', () => {
@@ -58,5 +62,36 @@ describe('interpretationCaptureProcessor', () => {
     const processor = new ProcessorClass()
     processor.port.onmessage({ data: { type: 'stop' } })
     expect(processor.process([[new Float32Array(128)]])).toBe(false)
+  })
+
+  /** 128 frames, 8 ms of audio, as the browser hands them over. */
+  const run = (processor: Processor, blocks: number, stepMs = 8) => {
+    for (let i = 0; i < blocks; i++) {
+      processor.process([[new Float32Array(128)]])
+      vi.setSystemTime(Date.now() + stepMs)
+    }
+  }
+
+  it('counts the time in which the audio engine stood still, so the main process sees a gap', () => {
+    const processor = new ProcessorClass()
+    run(processor, 25)
+    expect(messages.map(({ startFrame }) => startFrame)).toEqual([0, 1_600])
+
+    vi.setSystemTime(Date.now() + 2_000)
+    run(processor, 25)
+    // 3,200 frames before, then 2 s without audio.
+    expect(messages.slice(2).map(({ startFrame }) => startFrame)).toEqual([35_200, 36_800])
+  })
+
+  it('does not take uneven calls or a changed computer clock for lost audio', () => {
+    const processor = new ProcessorClass()
+    run(processor, 25)
+    vi.setSystemTime(Date.now() + 300)
+    run(processor, 25, 0)
+    vi.setSystemTime(Date.now() + 3_600_000)
+    run(processor, 25)
+    vi.setSystemTime(Date.now() - 3_600_000)
+    run(processor, 25)
+    expect(messages.map(({ startFrame }) => startFrame)).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((i) => i * 1_600))
   })
 })
