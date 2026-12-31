@@ -16,6 +16,7 @@ import { AgentImportService } from '@main/ai/agentSession/import/AgentImportServ
 import { AiService } from '@main/ai/AiService'
 import { ChannelManager } from '@main/ai/channels'
 import { ComposerFollowupQueueService } from '@main/ai/ComposerFollowupQueueService'
+import { InterpretationCaptionWindowService } from '@main/ai/interpretation/InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import { TtsInferenceService } from '@main/ai/localModel'
 import { AsrInferenceService } from '@main/ai/localModel'
@@ -250,6 +251,7 @@ export const services = {
   AiService,
   VoiceSessionService,
   InterpretationSessionService,
+  InterpretationCaptionWindowService,
   ClaudeCodeWarmQueryManager,
   ClaudeCodeSessionStateService,
   AiStreamManager,

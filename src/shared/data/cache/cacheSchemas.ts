@@ -770,6 +770,8 @@ export type MainPersistCacheSchema = {
   // a @main enum (no reverse import), so the key type is `string`; the
   // windowBoundsTracker is the sole writer and controls which keys appear.
   'window.bounds': Record<string, CacheValueTypes.WindowBoundsState>
+  // Where the user last put the interpretation captions, without the strip beside them; null for the default place.
+  'interpretation.caption_box': CacheValueTypes.CaptionBoxBounds | null
   'local_agent.session_overrides': Record<string, LocalAgentSessionOverrides>
   // Persistent ACP capability snapshots keyed by non-secret launch fingerprint digest.
   'local_agent.acp_capabilities': Record<string, CacheValueTypes.CachedAcpCapabilities>
@@ -791,6 +793,7 @@ export const DefaultMainPersistCache: MainPersistCacheSchema = {
   'codex.client_version': { version: null, checkedAt: null },
   'internal.persist_probe': 0,
   'window.bounds': {},
+  'interpretation.caption_box': null,
   'local_agent.session_overrides': {},
   'local_agent.acp_capabilities': {},
   'local_agent.subscription_usage.prewarm_agents': {},

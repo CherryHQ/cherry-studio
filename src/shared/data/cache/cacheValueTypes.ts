@@ -263,6 +263,8 @@ export type WindowBoundsState = {
   displayBounds: { x: number; y: number; width: number; height: number }
 }
 
+export type CaptionBoxBounds = { x: number; y: number; width: number; height: number }
+
 /**
  * Why a mini app's tile carries a dot. Derived by main, identical in every window; an
  * entry exists only while at least one reason does.
