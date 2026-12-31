@@ -2139,4 +2139,93 @@ describe('createWorktreeProvisioner with settings', () => {
     expect(existsSync(created.path)).toBe(false)
     expect(sh(repo, 'branch', '--list', 'feat/keep-branch-on-force')).toContain('feat/keep-branch-on-force')
   })
+
+  it('retains unmerged branches under default when-safe when forced release omits explicit options, and deletes them only under always', async () => {
+    const whenSafeProvisioner = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const unmerged = (await whenSafeProvisioner.provision(
+      { parentPath: repo, options: { branch: 'feat/unmerged-when-safe' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(unmerged.path, 'work.txt'), 'unmerged commit')
+    sh(unmerged.path, 'add', '.')
+    sh(unmerged.path, 'commit', '-m', 'keep my branch')
+
+    await whenSafeProvisioner.release({ path: unmerged.path, state: unmerged.state, force: true, options: {} }, call())
+    expect(existsSync(unmerged.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', 'feat/unmerged-when-safe')).toContain('feat/unmerged-when-safe')
+
+    // Under `always`, omitted options force-delete even unmerged Cherry branches.
+    const alwaysProvisioner = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      getSettings: async () => ({
+        ...DEFAULT_VCS_SETTINGS,
+        worktreeDeleteBranchDefault: 'always'
+      })
+    })
+    const unmergedAlways = (await alwaysProvisioner.provision(
+      { parentPath: repo, options: { branch: 'feat/unmerged-always' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    await writeFile(path.join(unmergedAlways.path, 'work.txt'), 'unmerged commit')
+    sh(unmergedAlways.path, 'add', '.')
+    sh(unmergedAlways.path, 'commit', '-m', 'delete under always')
+
+    await alwaysProvisioner.release(
+      { path: unmergedAlways.path, state: unmergedAlways.state, force: true, options: {} },
+      call()
+    )
+    expect(existsSync(unmergedAlways.path)).toBe(false)
+    expect(sh(repo, 'branch', '--list', 'feat/unmerged-always')).toBe('')
+  })
+
+  it('preserves a replacement repository cloned into a former worktree path instead of deleting it in forced fallback', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/replaced-path' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    // Externally remove the original worktree and replace the directory with a separate Git repo.
+    sh(repo, 'worktree', 'remove', '--force', created.path)
+    await mkdir(created.path, { recursive: true })
+    sh(created.path, 'init', '-b', 'main')
+    await writeFile(path.join(created.path, 'precious.txt'), 'unrelated repo')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unrelated commit')
+
+    await expect(
+      p.release({ path: created.path, state: created.state, force: true, options: {} }, call())
+    ).rejects.toThrow()
+    expect(existsSync(path.join(created.path, 'precious.txt'))).toBe(true)
+  })
+
+  it('counts individual files inside untracked directories during inspectRelease', async () => {
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: repo, options: { branch: 'feat/untracked-count' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+    const nestedDir = path.join(created.path, 'new-dir')
+    await mkdir(nestedDir, { recursive: true })
+    await writeFile(path.join(nestedDir, 'a.txt'), 'a')
+    await writeFile(path.join(nestedDir, 'b.txt'), 'b')
+    await writeFile(path.join(nestedDir, 'c.txt'), 'c')
+
+    const inspected = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(inspected.risks).toContainEqual({ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } })
+  })
 })

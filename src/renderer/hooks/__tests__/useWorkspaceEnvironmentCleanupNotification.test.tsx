@@ -52,7 +52,7 @@ afterEach(() => {
 })
 
 describe('useWorkspaceEnvironmentCleanupNotification', () => {
-  it('shows translated plugin risks and force-deletes when the user clicks Delete anyway', async () => {
+  it('forwards confirmedRisks and refreshes the notification when new risks appear before Delete anyway', async () => {
     const user = userEvent.setup()
     const ns = getPluginI18nNamespace('cherry.git')
     i18n.addResourceBundle(
@@ -62,7 +62,16 @@ describe('useWorkspaceEnvironmentCleanupNotification', () => {
       true,
       true
     )
-    ipcRequest.mockResolvedValue(undefined)
+
+    // First click rejects because a second file was saved; second click confirms the refreshed risk count.
+    ipcRequest
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Releasing would lose work'), {
+          code: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS',
+          data: { risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }] }
+        })
+      )
+      .mockResolvedValueOnce(undefined)
 
     try {
       render(<Harness />)
@@ -72,21 +81,36 @@ describe('useWorkspaceEnvironmentCleanupNotification', () => {
         path: '/tmp/worktrees/feat-1',
         pluginId: 'cherry.git',
         reason: 'risks',
-        risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 3 } }]
+        risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }]
       })
 
       expect(await screen.findByText('Could not remove workspace "cherry/feat-1"')).toBeInTheDocument()
-      expect(screen.getByText('3 uncommitted or untracked files')).toBeInTheDocument()
+      expect(screen.getByText('1 uncommitted or untracked files')).toBeInTheDocument()
       expect(screen.getByText('/tmp/worktrees/feat-1')).toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'Delete anyway' }))
 
       await waitFor(() =>
-        expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        expect(ipcRequest).toHaveBeenNthCalledWith(1, 'agent.workspace.environment.release', {
           environmentId: 'env-risky',
           keepFiles: false,
           force: true,
-          options: {}
+          options: {},
+          confirmedRisks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }]
+        })
+      )
+
+      // Toast refreshes with the updated risk count instead of deleting unconfirmed changes.
+      expect(await screen.findByText('2 uncommitted or untracked files')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Delete anyway' }))
+
+      await waitFor(() =>
+        expect(ipcRequest).toHaveBeenNthCalledWith(2, 'agent.workspace.environment.release', {
+          environmentId: 'env-risky',
+          keepFiles: false,
+          force: true,
+          options: {},
+          confirmedRisks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }]
         })
       )
       expect(await screen.findByText('Removed workspace "cherry/feat-1"')).toBeInTheDocument()
@@ -95,7 +119,48 @@ describe('useWorkspaceEnvironmentCleanupNotification', () => {
     }
   })
 
-  it('shows timeout and git error messages and surfaces force-delete failures', async () => {
+  it('refreshes to an inspection-failure notice instead of deleting when risk revalidation fails', async () => {
+    const user = userEvent.setup()
+    ipcRequest
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Timed out'), {
+          code: 'WORKSPACE_ENVIRONMENT_INSPECT_FAILED',
+          data: { timedOut: true }
+        })
+      )
+      .mockResolvedValueOnce(undefined)
+
+    render(<Harness />)
+    emitFailure({
+      environmentId: 'env-recheck-timeout',
+      name: 'cherry/feat-2',
+      path: '/tmp/worktrees/feat-2',
+      pluginId: 'cherry.git',
+      reason: 'risks',
+      risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }]
+    })
+
+    await user.click(await screen.findByRole('button', { name: 'Delete anyway' }))
+    expect(
+      await screen.findByText('Timed out while checking or removing the workspace environment.')
+    ).toBeInTheDocument()
+
+    // Now the user explicitly confirms from the timeout notice, enabling allowUninspectedForce.
+    await user.click(screen.getByRole('button', { name: 'Delete anyway' }))
+    await waitFor(() =>
+      expect(ipcRequest).toHaveBeenNthCalledWith(2, 'agent.workspace.environment.release', {
+        environmentId: 'env-recheck-timeout',
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: [],
+        allowUninspectedForce: true
+      })
+    )
+    expect(await screen.findByText('Removed workspace "cherry/feat-2"')).toBeInTheDocument()
+  })
+
+  it('shows timeout and git error messages, sends allowUninspectedForce, and surfaces force-delete failures', async () => {
     const user = userEvent.setup()
     render(<Harness />)
 
@@ -125,6 +190,16 @@ describe('useWorkspaceEnvironmentCleanupNotification', () => {
     const brokenToast = brokenTitle.closest('[role="alert"]')!
     await user.click(brokenToast.querySelector('button')!)
 
+    await waitFor(() =>
+      expect(ipcRequest).toHaveBeenCalledWith('agent.workspace.environment.release', {
+        environmentId: 'env-error',
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: [],
+        allowUninspectedForce: true
+      })
+    )
     expect(await screen.findByText('Failed to remove workspace "cherry/broken"')).toBeInTheDocument()
     expect(screen.getByText('disk locked')).toBeInTheDocument()
   })

@@ -31,7 +31,8 @@ export const WorkspaceEnvironmentErrorCode = {
   CANCELLED: 'WORKSPACE_ENVIRONMENT_CANCELLED',
   ROLLBACK_FAILED: 'WORKSPACE_ENVIRONMENT_ROLLBACK_FAILED',
   IN_USE: 'WORKSPACE_ENVIRONMENT_IN_USE',
-  RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS'
+  RELEASE_RISKS: 'WORKSPACE_ENVIRONMENT_RELEASE_RISKS',
+  INSPECT_FAILED: 'WORKSPACE_ENVIRONMENT_INSPECT_FAILED'
 } as const
 
 export interface WorkspaceEnvironmentProvisionerInfo {
@@ -390,6 +391,7 @@ export class WorkspaceEnvironmentService {
       readonly force: boolean
       readonly options: Readonly<Record<string, boolean>>
       readonly confirmedRisks?: readonly WorkspaceEnvironmentReleaseRisk[]
+      readonly allowUninspectedForce?: boolean
     }
   ): Promise<void> {
     const releaseReservation = agentWorkspaceEnvironmentService.acquireReleaseReservation(environmentId)
@@ -427,12 +429,58 @@ export class WorkspaceEnvironmentService {
         try {
           await registry.runPluginOperation(pluginId, async (ctx) => {
             if (!input.force || input.confirmedRisks !== undefined) {
-              const { risks } = await resolved.provider.inspectRelease({ path: environment.path, state }, ctx)
-              const confirmed =
-                input.force &&
-                (input.confirmedRisks === undefined || areReleaseRisksConfirmed(risks, input.confirmedRisks))
-              if (risks.length > 0 && !confirmed) {
-                throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', { risks })
+              const inspectController = new AbortController()
+              const onParentAbort = () => inspectController.abort()
+              ctx.signal.addEventListener('abort', onParentAbort, { once: true })
+              let inspectTimedOut = false
+              const inspectTimer = input.force
+                ? setTimeout(() => {
+                    inspectTimedOut = true
+                    inspectController.abort()
+                  }, this.autoReleaseTimeoutMs)
+                : undefined
+              let inspection: Awaited<ReturnType<AgentWorkspaceProvisioner['inspectRelease']>> | null = null
+              try {
+                inspection = await resolved.provider.inspectRelease(
+                  { path: environment.path, state },
+                  { ...ctx, signal: inspectController.signal }
+                )
+              } catch (inspectError) {
+                if (inspectError instanceof PluginError && inspectError.code === PluginErrorCode.UNAVAILABLE) {
+                  throw inspectError
+                }
+                if (ctx.signal.aborted) throw inspectError
+                if (input.force && input.allowUninspectedForce) {
+                  logger.warn(
+                    `Re-inspection failed during forced release of workspace environment ${environment.id}; proceeding with explicit uninspected force`,
+                    inspectError as Error
+                  )
+                } else if (input.force) {
+                  const timedOut = inspectTimedOut || isTimeoutError(inspectError)
+                  throw new IpcError(
+                    WorkspaceEnvironmentErrorCode.INSPECT_FAILED,
+                    timedOut
+                      ? 'Timed out while re-checking workspace environment before forced removal'
+                      : formatCleanupErrorMessage(inspectError),
+                    { timedOut }
+                  )
+                } else {
+                  throw inspectError
+                }
+              } finally {
+                if (inspectTimer !== undefined) clearTimeout(inspectTimer)
+                ctx.signal.removeEventListener('abort', onParentAbort)
+              }
+              if (inspection) {
+                const { risks } = inspection
+                const confirmed =
+                  input.force &&
+                  (input.confirmedRisks === undefined || areReleaseRisksConfirmed(risks, input.confirmedRisks))
+                if (risks.length > 0 && !confirmed) {
+                  throw new IpcError(WorkspaceEnvironmentErrorCode.RELEASE_RISKS, 'Releasing would lose work', {
+                    risks
+                  })
+                }
               }
             }
             await resolved.provider.release(
@@ -530,10 +578,13 @@ export class WorkspaceEnvironmentService {
         timeoutController.abort()
       }, this.autoReleaseTimeoutMs)
       try {
+        // Reservations remain held until the provider settles so a legacy provider that ignores
+        // `ctx.signal` during destructive `release()` cannot race with a competing release or re-registration.
         const outcome = await application.get('PluginRegistryService').runPluginOperation(
           current.pluginId,
           async (ctx) => {
             const inspection = await resolved.provider.inspectRelease({ path: current.path, state }, ctx)
+            ctx.signal.throwIfAborted()
             if (inspection.risks.length > 0) {
               return { kind: 'risks' as const, risks: [...inspection.risks] }
             }

@@ -242,7 +242,8 @@ export const agentRequestSchemas = {
   /**
    * `keepFiles` stops tracking the environment and leaves its directory. Otherwise the
    * provisioner removes it; `force` confirms the risks shown by `inspect_release` or
-   * overrides a failed background cleanup.
+   * overrides a failed background cleanup (revalidating `confirmedRisks` when provided,
+   * and permitting uninspected forced removal only when `allowUninspectedForce` is set).
    */
   'agent.workspace.environment.release': defineRoute({
     input: z.strictObject({
@@ -250,7 +251,8 @@ export const agentRequestSchemas = {
       keepFiles: z.boolean(),
       force: z.boolean(),
       options: z.record(z.string(), z.boolean()),
-      confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional()
+      confirmedRisks: z.array(WorkspaceEnvironmentReleaseRiskSchema).optional(),
+      allowUninspectedForce: z.boolean().optional()
     }),
     output: z.void()
   })

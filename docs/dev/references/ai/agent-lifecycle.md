@@ -383,14 +383,19 @@ or pooling its window also cancels the request.
 - **Async cleanup & bulk purge** paths (`release_async` after permanent Session
   deletion, `purgeSessions`, retention purge, permanent Agent deletion with its
   Sessions, and parent `agent_workspace` deletion) sweep only the environment
-  IDs owned by the deleted Sessions or workspace under a bounded timeout,
-  running a single `inspectRelease` + `release` pass for unreferenced
-  environments whose directory contains no ordinary workspace. When cleanup is
-  blocked by risks, times out, or throws an error, the environment stays
-  unreleased on disk and main emits
+  IDs owned by the deleted Sessions or workspace under a bounded 15 s
+  cancellation budget, running a single `inspectRelease` + `release` pass for
+  unreferenced environments whose directory contains no ordinary workspace.
+  Release and path reservations remain held until the provider settles so an
+  older provider that ignores `ctx.signal` during destructive `release()` cannot
+  race with a competing release. When cleanup is blocked by risks, times out, or
+  throws an error, the environment stays unreleased on disk and main emits
   `agent.workspace.environment.cleanup_failed` to the originating window (or
-  Main) so the user can force-remove it ("Delete anyway"). Permanently deleting
-  an active Session uses fast non-VCS eligibility (`get_release_state`) in its
+  Main) so the user can force-remove it ("Delete anyway"). Clicking "Delete
+  anyway" revalidates `confirmedRisks` before removal (refreshing the notice if
+  new risks appear, and allowing uninspected forced removal only when
+  explicitly confirmed after an inspection failure). Permanently deleting an
+  active Session uses fast non-VCS eligibility (`get_release_state`) in its
   confirmation dialog and schedules `release_async` (or `keepFiles: true`)
   without blocking confirmation on VCS checks.
 

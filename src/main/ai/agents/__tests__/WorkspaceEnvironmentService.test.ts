@@ -1236,4 +1236,93 @@ describe('WorkspaceEnvironmentService', () => {
       errorMessage: 'fatal: index.lock exists'
     })
   })
+
+  it('revalidates confirmedRisks on forced release and requires allowUninspectedForce only when re-inspection fails', async () => {
+    const session = await create({ operationId: 'op-reval', options: { label: 'reval' } })
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+
+    // A second file was added after the initial warning -> reject with updated risks instead of deleting.
+    risks = [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }]
+    await expect(
+      service.release(envId, {
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 1 } }]
+      })
+    ).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.RELEASE_RISKS,
+      data: { risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }] }
+    })
+    expect(provisioner.release).not.toHaveBeenCalled()
+
+    // If re-inspection fails without allowUninspectedForce, surface INSPECT_FAILED and do not delete.
+    vi.mocked(provisioner.inspectRelease).mockRejectedValueOnce(new Error('fatal: locked'))
+    await expect(
+      service.release(envId, {
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }]
+      })
+    ).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.INSPECT_FAILED })
+    expect(provisioner.release).not.toHaveBeenCalled()
+
+    // With allowUninspectedForce (from a timeout/error toast), if re-inspection succeeds with risks, reject with RELEASE_RISKS.
+    await expect(
+      service.release(envId, {
+        keepFiles: false,
+        force: true,
+        options: {},
+        confirmedRisks: [],
+        allowUninspectedForce: true
+      })
+    ).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.RELEASE_RISKS,
+      data: { risks: [{ messageKey: 'worktree.risk.uncommitted', params: { count: 2 } }] }
+    })
+    expect(provisioner.release).not.toHaveBeenCalled()
+
+    // With allowUninspectedForce, if re-inspection still fails, proceed with forced deletion.
+    vi.mocked(provisioner.inspectRelease).mockRejectedValueOnce(new Error('fatal: repo unreadable'))
+    await service.release(envId, {
+      keepFiles: false,
+      force: true,
+      options: {},
+      confirmedRisks: [],
+      allowUninspectedForce: true
+    })
+    expect(provisioner.release).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/tmp/env-parent-reval', force: true }),
+      expect.anything()
+    )
+    expect(envRows().find((row) => row.id === envId)?.releasedAt).not.toBeNull()
+  })
+
+  it('aborts before calling provider.release when a slow inspectRelease ignores abort and resolves after timeout', async () => {
+    const ipc = application.get('IpcApiService')
+    vi.mocked(ipc.broadcastToType).mockClear()
+    const timedService = new WorkspaceEnvironmentService({ autoReleaseTimeoutMs: 20 })
+    const session = await create({ operationId: 'op-late-inspect', options: { label: 'late-inspect' } })
+    const envId = session.environmentId!
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
+    vi.mocked(provisioner.release).mockClear()
+
+    // Simulate a provider that ignores ctx.signal and resolves clean after the timeout deadline.
+    vi.mocked(provisioner.inspectRelease).mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve({ risks: [], options: [] }), 60))
+    )
+
+    await timedService.releaseUnreferenced([envId])
+    expect(provisioner.release).not.toHaveBeenCalled()
+    expect(envRows().find((row) => row.id === envId)?.releasedAt).toBeNull()
+    expect(ipc.broadcastToType).toHaveBeenCalledWith(WindowType.Main, 'agent.workspace.environment.cleanup_failed', {
+      environmentId: envId,
+      name: 'late-inspect',
+      path: '/tmp/env-parent-late-inspect',
+      pluginId: 'fixture.copy',
+      reason: 'timeout'
+    })
+  })
 })
