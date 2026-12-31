@@ -3,6 +3,7 @@ import * as z from 'zod'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
 import { oc, rpcType, type PageCall } from '@cherrystudio/plugin-sdk/server'
 
+import { avatarBatchSize, avatarUrlLimit } from '../pageCalls'
 import { listViewSchema, type ListView } from './listView'
 import type { ReviewComparison } from './reviewDraft'
 import {
@@ -55,6 +56,11 @@ const {
 
 // The WebView has no workspace RPC, raw clone, or local-path commands.
 export const pageContract = {
+  avatar: {
+    read: oc
+      .input(z.strictObject({ urls: z.array(z.string().min(1).max(avatarUrlLimit)).min(1).max(avatarBatchSize) }))
+      .output(z.array(z.string().nullable()))
+  },
   auth,
   issues,
   inbox: {

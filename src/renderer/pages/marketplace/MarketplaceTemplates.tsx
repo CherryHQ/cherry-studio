@@ -22,7 +22,9 @@ import {
   MarketplaceDetailProperties,
   MarketplaceDetailContent,
   MarketplaceGrid,
-  MarketplaceLoadState
+  MarketplaceEmpty,
+  MarketplaceError,
+  MarketplaceSkeleton
 } from './MarketplaceComponents'
 import { GROUP_LABEL_KEYS } from './marketplaceGroupTranslations'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
@@ -223,7 +225,13 @@ export function MarketplaceTemplates({
           )}
         </div>
       ) : null}
-      <MarketplaceLoadState loading={loading} error={error} empty={!filtered.length} retry={retry} />
+      {error ? (
+        <MarketplaceError retry={retry} />
+      ) : !filtered.length && loading ? (
+        <MarketplaceSkeleton count={preview ? 6 : 12} />
+      ) : !filtered.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       <MarketplaceGrid
         resetScrollKey={preview ? undefined : `${query}:${category ?? ''}`}
         items={filtered}

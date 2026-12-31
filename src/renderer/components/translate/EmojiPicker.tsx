@@ -121,7 +121,7 @@ export const EmojiPicker: FC<Props> = ({ value, onChange }) => {
                 }}
                 className={cn(
                   'flex h-7 items-center justify-center rounded-md text-sm transition-colors hover:bg-accent',
-                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:forced-colors:outline-2',
+                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:forced-colors:[outline-style:solid] focus-visible:forced-colors:outline-2',
                   isSelected && 'bg-accent'
                 )}>
                 {emoji}

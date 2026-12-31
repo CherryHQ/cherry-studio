@@ -1,8 +1,15 @@
 {
   "name": "@cherrystudio/plugin-sdk",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
   "description": "Plugin server contracts, domain clients, and GenUI for Cherry Studio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CherryHQ/cherry-studio.git",
+    "directory": "packages/plugin-sdk"
+  },
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "exports": {
     ".": {
@@ -50,13 +57,65 @@
       "default": "./src/page/index.ts"
     }
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/shared/index.d.ts",
+        "default": "./dist/shared/index.js"
+      },
+      "./api": {
+        "types": "./dist/api/index.d.ts",
+        "default": "./dist/api/index.js"
+      },
+      "./build": {
+        "types": "./dist/shared/hostImports.d.ts",
+        "default": "./dist/shared/hostImports.js"
+      },
+      "./gen-ui": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/jsx-runtime": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/jsx-dev-runtime": {
+        "types": "./dist/server/genUi.d.ts",
+        "default": "./dist/server/genUi.js"
+      },
+      "./gen-ui/worker": {
+        "types": "./dist/worker/index.d.ts",
+        "default": "./dist/worker/index.js"
+      },
+      "./server": {
+        "types": "./dist/server/index.d.ts",
+        "default": "./dist/server/index.js"
+      },
+      "./server/agent": {
+        "types": "./dist/server/agent/index.d.ts",
+        "default": "./dist/server/agent/index.js"
+      },
+      "./page/react": {
+        "types": "./dist/page/react.d.ts",
+        "default": "./dist/page/react.js"
+      },
+      "./page": {
+        "types": "./dist/page/index.d.ts",
+        "default": "./dist/page/index.js"
+      }
+    },
+    "access": "public"
+  },
   "scripts": {
+    "build": "tsdown",
+    "prepack": "pnpm build",
     "test": "pnpm --workspace-root test:plugin-sdk",
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.shared.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.worker.json && pnpm --workspace-root exec tsrs --noEmit --fast -p packages/plugin-sdk/tsconfig.page.json"
   },
   "dependencies": {
     "@cherrystudio/gen-ui-protocol": "workspace:*",
-    "@cherrystudio/protocol": "workspace:*",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "@orpc/client": "1.17.3",
     "@orpc/contract": "1.17.3",
     "@orpc/server": "1.17.3",
@@ -64,7 +123,7 @@
     "@tanstack/query-core": "5.109.0"
   },
   "devDependencies": {
-    "@modelcontextprotocol/server": "2.6.0",
+    "@cherrystudio/protocol": "workspace:*",
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
@@ -73,6 +132,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-reconciler": "0.34.0",
+    "tsdown": "0.23.8",
     "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },

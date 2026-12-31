@@ -10,9 +10,9 @@ The [first Git plugin release](https://github.com/CherryHQ/cherry-studio/actions
 
 ## Decision
 
-The [Changesets proposal](../../proposed/process/2026-12-30-official-plugin-changesets.md) revisits release triggers, approval and npm readback timing.
+The [Changesets release decision](../process/2026-12-30-official-plugin-changesets.md) governs release triggers, approvals and npm retries.
 
-Use `NPM_TOKEN` for npm registry authentication, as in regular package releases. Expose it as `NODE_AUTH_TOKEN` only in the publish step of the approved `official-plugin-npm` job on protected `main`. This supersedes only the npm registry authentication choice in the [official distribution decision](../architecture/2026-12-18-official-plugin-distribution-and-server.md). Keep provenance, archive readback, and separate catalog approval and signing. See the [publishing reference](../../../../docs/dev/references/plugin/publishing.md) for token scope and access.
+Use `NPM_TOKEN` for npm registry authentication, as in regular package releases. Expose it as `NODE_AUTH_TOKEN` only in the npm publish step on protected `main`. This supersedes only the npm registry authentication choice in the [official distribution decision](../architecture/2026-12-18-official-plugin-distribution-and-server.md). Keep provenance and sign the catalog in a separate job. See the [publishing reference](../../../../docs/dev/references/plugin/publishing.md) for token scope and access.
 
 ## Alternatives considered
 
@@ -24,4 +24,4 @@ Maintainers must scope and rotate the token. An expired token or one without pac
 
 ## Verification
 
-- Regression — A local registry fixture rejects the npm request without `NODE_AUTH_TOKEN` and accepts it with the step-scoped test token. The Git and GitHub archives both pass the simulated publication and catalog readback in `publish.test.sh`. Live publication still requires an approved run with the configured secret.
+- Regression — A local registry fixture rejects the npm request without `NODE_AUTH_TOKEN` and accepts it with the step-scoped test token. The Git and GitHub archives both pass the simulated publication and catalog readback in `publish.test.sh`. Live publication requires the configured secret.

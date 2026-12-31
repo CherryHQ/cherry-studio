@@ -6,17 +6,17 @@ import { flattenedVerify } from 'jose'
 import semver from 'semver'
 import * as z from 'zod'
 
-import { mapWorkerSlots } from '../../../../../shared/utils/pluginWorkerSlots'
-import { readOfficialArchive, maxTarballBytes, npmPackage } from './archive'
+import { readOfficialArchive, maxTarballBytes, npmPackage } from '@cherrystudio/agent-plugin-format/archive'
+import { distributionRepo } from '@cherrystudio/agent-plugin-format/extension'
 import {
-  approvals,
-  type Catalog,
-  catalogSchema,
-  distributionRepo,
-  type ExecutionApprovals,
-  type Release
-} from './contracts'
-import { isEngineRange, isReleaseVersion, type PluginTarget, readOfficialJson } from './manifest'
+  isEngineRange,
+  isReleaseVersion,
+  type PluginTarget,
+  readOfficialJson
+} from '@cherrystudio/agent-plugin-format/manifest'
+import { mapWorkerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+
+import { approvals, type Catalog, catalogSchema, type ExecutionApprovals, type Release } from './contracts'
 
 // Changing this pin requires a reviewed host release.
 export function pinnedCatalogKey() {
@@ -89,8 +89,17 @@ export function eligibleApprovals(catalog: Catalog, entries: ExecutionApprovals[
   })
 }
 
+// Older signed checkpoints can carry a Worker flag. Never propagate it into the next signature.
+const signedApprovals = approvals.extend({
+  entries: z.array(
+    approvals.shape.entries.element
+      .extend({ worker: z.boolean().optional() })
+      .transform(({ pluginId, version, integrity, live }) => ({ pluginId, version, integrity, live }))
+  )
+})
+
 export async function verifyApprovals(raw: Uint8Array, key: KeyObject, catalog: Catalog) {
-  const { sequence, entries } = approvals.parse(await authenticate(raw, key, approvalsHeader))
+  const { sequence, entries } = signedApprovals.parse(await authenticate(raw, key, approvalsHeader))
   if (sequence !== catalog.sequence) throw new Error('Stale execution approvals')
   return { sequence, entries: eligibleApprovals(catalog, entries) }
 }
