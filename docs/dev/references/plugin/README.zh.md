@@ -42,6 +42,7 @@ sources:
   - src/main/services/plugins/SurfacePublication.ts
   - src/renderer/services/SurfaceWorker.ts
   - src/renderer/components/plugins/versionControl/addVersionControls.tsx
+  - src/main/features/plugins/package/official/legacyBuiltins.ts
   - plugins/vcs/plugin.json
   - plugins/vcs/src/server/surfaces.ts
   - plugins/vcs/vite.config.ts
@@ -83,7 +84,7 @@ GitHub [Worker](../../../../plugins/github/src/worker/ReviewSummary.tsx) 使用 
 
 ## 宿主如何加载插件
 
-Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要官方安装器和宿主 SDK `^1.0.0`。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)按同样的规则重试待执行的回滚。安装后需重新配置 Git。
+Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SDK `^1.0.0`。从 `v2.2.12` 升级且曾启用内置 Git 或 GitHub 的配置，启动时会自动安装并启用对应官方包（离线重试，卸载不重装）。远程 PR 页面可独立使用。分支、变更、工作树和差异需要启用 Git。[升级迁移](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql)保留路径和会话，将归属明确的工作树交给 `cherry.git`。Git 激活时，[分叉恢复](../ai/agent-session-fork.md#publication-and-failure-cleanup)会重试待执行的回滚。安装后需重新配置 Git。
 
 **发现 → 插件**列出[兼容版本](../../../../src/main/features/plugins/PluginManagerService.ts)。插件详情包含作者、许可证、权限摘要、**使用说明**和**版本历史**。未识别的权限会直接显示。**技术详情**列出版本要求和权限标识。安装前请核对插件名称（缺少名称时显示 ID）、版本和权限。新安装的插件默认停用。在插件设置中可**检查更新**。参见[更新与恢复](publishing.md#verify-an-update)。
 

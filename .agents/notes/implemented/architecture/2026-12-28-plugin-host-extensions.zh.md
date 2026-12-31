@@ -14,6 +14,8 @@ Status: implemented
 
 [Git 官方包决策](2026-12-28-git-official-package.md)取消 Git 的内置例外。Git 与 GitHub 独立安装，现有仓库操作和工作树安全规则继续适用。
 
+[退役内置插件迁移决策](2026-12-31-retired-builtin-official-migration.md)会为从 `v2.2.12` 升级且曾启用 `builtin.vcs` 或 `builtin.github` 的配置在启动时自动下载、验签、安装并启用对应官方包。全新配置以及此前未启用的配置仍须在「发现」页手动安装。
+
 ## 问题
 
 在最初的独立包中，用户安装并启用 GitHub 后打开“创建项目”，看到 GitHub 排在 Git 前面，图标变成了拼图。用户尚未选择显示 PR 徽标，侧栏就已经显示了它。独立包应能还原预期布局，无需桌面端再随附一套 GitHub 实现。
