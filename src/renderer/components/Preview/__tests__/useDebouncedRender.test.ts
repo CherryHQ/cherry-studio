@@ -1,6 +1,9 @@
+import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { act, renderHook } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import i18n from '@renderer/i18n/resolver'
 
 import { useDebouncedRender } from '../hooks/useDebouncedRender'
 
@@ -36,6 +39,28 @@ describe('useDebouncedRender', () => {
     expect(result.current.isLoading).toBe(false)
   })
 
+  it('logs the source-free summary while the original failure stays available', async () => {
+    const logError = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => undefined)
+    const failure = new Error('unexpected statement: "PRIVATE_MARKER"')
+    const renderFunction = vi.fn().mockRejectedValueOnce(failure)
+    const describeForReport = () => 'Diagram parse error'
+    const { result } = renderHook(() =>
+      useDebouncedRender('', renderFunction, { debounceDelay: 100, describeForReport })
+    )
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => {
+      result.current.triggerRender('broken')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+
+    expect(result.current.cause).toBe(failure)
+    expect(result.current.reportMessage).toBe('Diagram parse error')
+    expect(logError).toHaveBeenCalledExactlyOnceWith('Diagram parse error')
+  })
+
   it('reports rendering errors and clears them after a successful retry', async () => {
     const renderFunction = vi.fn().mockRejectedValueOnce(new Error('Invalid diagram')).mockResolvedValueOnce(undefined)
     const { result } = renderHook(() => useDebouncedRender('', renderFunction, { debounceDelay: 100 }))
@@ -49,6 +74,7 @@ describe('useDebouncedRender', () => {
     })
 
     expect(result.current.error).toBe('Invalid diagram')
+    expect(result.current.cause).toEqual(expect.objectContaining({ message: 'Invalid diagram' }))
     expect(result.current.isLoading).toBe(false)
 
     act(() => {
@@ -60,6 +86,46 @@ describe('useDebouncedRender', () => {
 
     expect(result.current.error).toBeNull()
     expect(result.current.isLoading).toBe(false)
+  })
+
+  it('shows a translated fallback for a non-error failure and keeps the raw value', async () => {
+    const renderFunction = vi.fn().mockRejectedValueOnce('renderer crashed')
+    const { result } = renderHook(() => useDebouncedRender('', renderFunction, { debounceDelay: 100 }))
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => {
+      result.current.triggerRender('broken')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+
+    expect(result.current.error).toBe(i18n.t('preview.render.unknown'))
+    expect(result.current.cause).toBe('renderer crashed')
+  })
+
+  // The failure overlay would cover the newer diagram that already rendered.
+  it('ignores a failure from an older render that settles after a newer one succeeded', async () => {
+    let rejectOlder: (error: Error) => void = () => {}
+    const renderFunction = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (rejectOlder = reject)))
+      .mockResolvedValueOnce(undefined)
+    const { result } = renderHook(() => useDebouncedRender('', renderFunction, { debounceDelay: 100 }))
+    result.current.containerRef.current = document.createElement('div')
+
+    act(() => {
+      result.current.triggerImmediateRender('older')
+    })
+    await act(async () => {
+      result.current.triggerImmediateRender('newer')
+    })
+    await act(async () => {
+      rejectOlder(new Error('PlantUML server unavailable'))
+    })
+
+    expect(result.current.error).toBeNull()
+    expect(result.current.cause).toBeNull()
   })
 
   it('retires queued work when new source commits before passive effects', async () => {

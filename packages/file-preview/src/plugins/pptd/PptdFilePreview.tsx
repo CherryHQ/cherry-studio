@@ -6,15 +6,16 @@ import { EmptyState } from '@cherrystudio/ui'
 
 import { FilePreviewLayout } from '../../FilePreviewLayout'
 import { usePreviewHost, usePreviewLogger } from '../../previewContext'
+import { PreviewError } from '../../source'
 import type { FilePreviewPluginProps } from '../../types'
 import { loadPptdProject, requireProjectFileReader, type PptdProject } from './pptdProject'
 import { PptdSlideCanvas } from './PptdSlideCanvas'
 
-type LoadState = { kind: 'loading' } | { kind: 'error'; reason: string } | { kind: 'ready'; project: PptdProject }
+type LoadState = { kind: 'loading' } | { kind: 'error'; reason?: string } | { kind: 'ready'; project: PptdProject }
 
 function PptdFilePreview({ document }: FilePreviewPluginProps) {
   const { t } = useTranslation()
-  const { resources, onRequestReload } = usePreviewHost()
+  const { resources, onRequestReload, failDocument, errorDetail, isCurrentDocument } = usePreviewHost()
   const logger = usePreviewLogger('pptd')
   const [state, setState] = useState<LoadState>({ kind: 'loading' })
   const [pageIndex, setPageIndex] = useState(0)
@@ -76,6 +77,7 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
 
   useEffect(() => {
     if (!readProjectFile) {
+      failDocument?.(new PreviewError('load_error', 'This host cannot read PPTD project files'))
       setState({ kind: 'error', reason: t('file_preview.pptd.no_project_access') })
       return
     }
@@ -90,12 +92,13 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
         setPageIndex(0)
       })
       .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        logger.error('Failed to load PPTD project', error)
-        setState({ kind: 'error', reason: error instanceof Error ? error.message : String(error) })
+        if (controller.signal.aborted || isCurrentDocument?.() === false) return
+        // failDocument emits the terminal diagnostic; logging here would duplicate it.
+        failDocument?.(error)
+        setState({ kind: 'error' })
       })
     return () => controller.abort()
-  }, [document, readProjectFile, reloadNonce, logger, t])
+  }, [document, readProjectFile, reloadNonce, failDocument, isCurrentDocument, t])
 
   if (state.kind === 'loading') {
     return (
@@ -117,7 +120,8 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
           <EmptyState
             icon={FileWarning}
             title={t('file_preview.load_error.title')}
-            description={state.reason}
+            description={state.reason ?? t('file_preview.load_error.description')}
+            detail={errorDetail}
             className="h-full"
           />
         </FilePreviewLayout.Content>

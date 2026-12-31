@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { plantUmlRenderService } from '@renderer/services/PlantUmlRenderService'
 
+import { plantUmlReportMessage } from './diagramReportMessage'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowWhiteContainer } from './styles'
 import type { BasicPreviewHandles, BasicPreviewProps } from './types'
@@ -16,12 +17,14 @@ const PlantUmlPreview = ({
   children,
   enableToolbar = false,
   isStreaming = false,
+  onErrorChange,
   onImageReadyChange,
   ref
 }: BasicPreviewProps & { ref?: React.RefObject<BasicPreviewHandles | null> }) => {
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [svgs, setSvgs] = useState<string[]>([])
   const [page, setPage] = useState(0)
@@ -31,6 +34,7 @@ const PlantUmlPreview = ({
     const container = containerRef.current
     container?.shadowRoot?.replaceChildren()
     setError(null)
+    setCause(null)
     setSvgs([])
     setPage(0)
     setIsLoading(Boolean(source))
@@ -44,7 +48,9 @@ const PlantUmlPreview = ({
         const result = await plantUmlRenderService.render(source, signal)
         if (signal.aborted) return
         if ('error' in result) {
-          setError(result.line ? `${result.line}: ${result.error}` : result.error)
+          const message = result.line ? `${result.line}: ${result.error}` : result.error
+          setError(message)
+          setCause(new Error(message))
           setSvgs([])
         } else {
           const firstSvg = result.svgs[0]
@@ -70,6 +76,7 @@ const PlantUmlPreview = ({
         logger.warn('Local PlantUML rendering failed', {
           message: error instanceof Error ? error.message : String(error)
         })
+        setCause(error)
         setError(
           error instanceof DOMException && error.name === 'TimeoutError'
             ? t('error.request_timeout')
@@ -103,7 +110,10 @@ const PlantUmlPreview = ({
     <ImagePreviewLayout
       loading={isLoading}
       error={error}
+      cause={cause}
+      reportMessage={cause == null ? undefined : plantUmlReportMessage(cause)}
       enableToolbar={enableToolbar}
+      onErrorChange={onErrorChange}
       ref={ref}
       imageRef={containerRef}
       source="plantuml">

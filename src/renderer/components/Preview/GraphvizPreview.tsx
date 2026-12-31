@@ -5,6 +5,7 @@ import { resolveMermaidTheme } from '@cherrystudio/ui/mermaid'
 import { useTheme } from '@renderer/hooks/useTheme'
 import { AsyncInitializer } from '@shared/utils/async'
 
+import { graphvizReportMessage } from './diagramReportMessage'
 import { useDebouncedRender } from './hooks/useDebouncedRender'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowTransparentContainer } from './styles'
@@ -27,6 +28,7 @@ const vizInitializer = new AsyncInitializer(async () => {
 const GraphvizPreview = ({
   children,
   enableToolbar = false,
+  onErrorChange,
   ref
 }: BasicPreviewProps & { ref?: React.RefObject<BasicPreviewHandles | null> }) => {
   const { theme } = useTheme()
@@ -54,15 +56,19 @@ const GraphvizPreview = ({
   )
 
   // 使用预览渲染器 hook
-  const { containerRef, error, isLoading } = useDebouncedRender(children, renderGraphviz, {
-    debounceDelay: 300
+  const { containerRef, error, cause, reportMessage, isLoading } = useDebouncedRender(children, renderGraphviz, {
+    debounceDelay: 300,
+    describeForReport: graphvizReportMessage
   })
 
   return (
     <ImagePreviewLayout
       loading={isLoading}
       error={error}
+      cause={cause}
+      reportMessage={reportMessage}
       enableToolbar={enableToolbar}
+      onErrorChange={onErrorChange}
       ref={ref}
       imageRef={containerRef}
       source="graphviz">

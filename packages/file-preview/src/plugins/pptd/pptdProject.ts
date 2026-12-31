@@ -3,9 +3,10 @@
  * referenced .page file. Missing or invalid pieces surface as typed results
  * so the preview can render visible placeholders instead of failing the deck.
  */
-import { parse as parseYaml } from 'yaml'
+import { parse as parseYaml, YAMLParseError } from 'yaml'
+import * as z from 'zod'
 
-import type { PreviewDocument } from '../../source'
+import { type PreviewDocument, PreviewError } from '../../source'
 import type { PreviewResources } from '../../types'
 import type { PptdPage, PptdPageElement, PptdPresentation } from './pptdFormat'
 import { pptdElementSchema, pptdPageSchema, pptdPresentationSchema } from './pptdFormat'
@@ -40,6 +41,27 @@ function decode(bytes: Uint8Array): string {
 
 function yamlErrorReason(error: unknown): string {
   return error instanceof Error ? error.message.split('\n', 1)[0] : String(error)
+}
+
+const MAX_REPORTED_ISSUES = 5
+
+/** Theme styles are named by the author, so those names stay out; every other segment is a format field or index. */
+function manifestFieldPath(path: readonly PropertyKey[]): string {
+  const segments = path.map((segment, index) => (path[0] === 'theme' && index === 2 ? '*' : String(segment)))
+  return segments.join('.') || 'manifest'
+}
+
+/** Says what is wrong and where, without the manifest text that YAML and schema messages quote. */
+function manifestErrorReason(error: unknown): string {
+  if (error instanceof YAMLParseError) {
+    const start = error.linePos?.[0]
+    return `${error.name}: ${error.code}${start ? ` at line ${start.line}, column ${start.col}` : ''}`
+  }
+  if (error instanceof z.ZodError) {
+    const issues = error.issues.slice(0, MAX_REPORTED_ISSUES)
+    return `${error.name}: ${issues.map((issue) => `${issue.code} at ${manifestFieldPath(issue.path)}`).join(', ')}`
+  }
+  return error instanceof Error ? error.name : typeof error
 }
 
 /** Validates one raw element; invalid elements become placeholders, never dropped. */
@@ -102,7 +124,12 @@ export async function loadPptdProject(
   signal?: AbortSignal
 ): Promise<PptdProject> {
   const manifestBytes = await document.readRange(0, document.size, signal)
-  const presentation = parsePptdPresentation(manifestBytes)
+  let presentation: PptdPresentation
+  try {
+    presentation = parsePptdPresentation(manifestBytes)
+  } catch (error) {
+    throw new PreviewError('load_error', `Invalid PPTD manifest (${manifestErrorReason(error)})`)
+  }
 
   const pages: PptdProjectPage[] = []
   for (const path of presentation.pages) {

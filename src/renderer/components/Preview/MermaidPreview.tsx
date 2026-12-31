@@ -5,6 +5,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { mermaidRenderService } from '@renderer/services/MermaidRenderService'
 import { cn } from '@renderer/utils/style'
 
+import { mermaidReportMessage } from './diagramReportMessage'
 import { useDebouncedRender } from './hooks/useDebouncedRender'
 import ImagePreviewLayout from './ImagePreviewLayout'
 import { ShadowTransparentContainer } from './styles'
@@ -18,6 +19,7 @@ import { renderSvgInShadowHost } from './utils'
 const MermaidPreview = ({
   children,
   enableToolbar = false,
+  onErrorChange,
   className,
   fit = 'width',
   ref
@@ -50,13 +52,19 @@ const MermaidPreview = ({
     [children, renderMermaid]
   )
 
-  const { containerRef, error, isLoading } = useDebouncedRender(children, renderMermaid, { debounceDelay: 300 })
+  const { containerRef, error, cause, reportMessage, isLoading } = useDebouncedRender(children, renderMermaid, {
+    debounceDelay: 300,
+    describeForReport: mermaidReportMessage
+  })
 
   return (
     <ImagePreviewLayout
       loading={isLoading}
       error={error}
+      cause={cause}
+      reportMessage={reportMessage}
       enableToolbar={enableToolbar}
+      onErrorChange={onErrorChange}
       ref={ref}
       imageRef={containerRef}
       source="mermaid"

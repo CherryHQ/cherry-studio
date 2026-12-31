@@ -2,6 +2,7 @@ import { debounce } from 'es-toolkit/compat'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
+import i18n from '@renderer/i18n/resolver'
 
 const logger = loggerService.withContext('useDebouncedRender')
 
@@ -11,6 +12,8 @@ const logger = loggerService.withContext('useDebouncedRender')
 export interface DebouncedRenderOptions {
   /** 防抖延迟时间，默认 300ms */
   debounceDelay?: number
+  /** Summarizes a failure that quotes the source, for logs and diagnostics. Pass a stable function. */
+  describeForReport?: (cause: unknown) => string
 }
 
 /**
@@ -21,6 +24,10 @@ export interface DebouncedRenderResult {
   containerRef: React.RefObject<HTMLDivElement | null>
   /** 错误状态 */
   error: string | null
+  /** Original failure behind `error`. Absent when the render succeeded. */
+  cause: unknown | null
+  /** `describeForReport` applied to `cause`. */
+  reportMessage: string | undefined
   /** 加载状态 */
   isLoading: boolean
   /** 手动触发渲染 */
@@ -54,12 +61,13 @@ export const useDebouncedRender = (
   renderFunction: (content: string, container: HTMLDivElement) => Promise<void>,
   options: DebouncedRenderOptions = {}
 ): DebouncedRenderResult => {
-  const { debounceDelay = 300 } = options
+  const { debounceDelay = 300, describeForReport } = options
 
   const containerRef = useRef<HTMLDivElement>(null)
   const renderVersionRef = useRef(0)
   const debouncedFunctionRef = useRef<ReturnType<typeof debounce> | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [cause, setCause] = useState<unknown>(null)
   const [isLoading, setIsLoading] = useState(false)
 
   // 包装渲染函数，添加容器检查和错误处理
@@ -81,17 +89,21 @@ export const useDebouncedRender = (
         await renderFunction(content, containerRef.current)
 
         // 渲染成功，确保清除错误状态
-        if (version === renderVersionRef.current) setError(null)
-      } catch (error) {
+        if (version === renderVersionRef.current) {
+          setError(null)
+          setCause(null)
+        }
+      } catch (caught) {
         if (version !== renderVersionRef.current) return
-        const errorMessage = error instanceof Error ? error.message : 'Unknown rendering error'
-        logger.error(errorMessage)
+        const errorMessage = caught instanceof Error ? caught.message : i18n.t('preview.render.unknown')
+        logger.error(describeForReport?.(caught) ?? errorMessage)
+        setCause(caught)
         setError(errorMessage)
       } finally {
         if (version === renderVersionRef.current) setIsLoading(false)
       }
     },
-    [renderFunction]
+    [renderFunction, describeForReport]
   )
 
   // 创建防抖版本的渲染函数
@@ -119,6 +131,7 @@ export const useDebouncedRender = (
         debouncedRender.cancel()
         setIsLoading(false)
         setError(null)
+        setCause(null)
       }
     },
     [debouncedRender]
@@ -136,6 +149,7 @@ export const useDebouncedRender = (
         debouncedRender.cancel()
         setIsLoading(false)
         setError(null)
+        setCause(null)
       }
     },
     [debouncedRender, wrappedRenderFunction]
@@ -149,6 +163,7 @@ export const useDebouncedRender = (
 
   const clearError = useCallback(() => {
     setError(null)
+    setCause(null)
   }, [])
 
   // 手动设置加载状态
@@ -180,6 +195,8 @@ export const useDebouncedRender = (
   return {
     containerRef,
     error,
+    cause,
+    reportMessage: cause == null ? undefined : describeForReport?.(cause),
     isLoading,
     triggerRender,
     triggerImmediateRender,

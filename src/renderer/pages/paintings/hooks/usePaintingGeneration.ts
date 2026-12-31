@@ -1,11 +1,12 @@
 import { type Dispatch, type SetStateAction, useCallback } from 'react'
 
 import { cacheService } from '@data/CacheService'
+import { useModels } from '@renderer/hooks/useModel'
 import { usePaintings } from '@renderer/hooks/usePaintings'
 import { uuid } from '@renderer/utils/uuid'
 import type { FileEntry } from '@shared/data/types/file'
 
-import { presentPaintingGenerateError } from '../errors/paintingGenerateError'
+import { paintingDoctorModel, presentPaintingGenerateError } from '../errors/paintingGenerateError'
 import { paintingDataToCreateDto } from '../model/mappers/paintingDataToCreateDto'
 import { paintingDataToUpdateDto } from '../model/mappers/paintingDataToUpdateDto'
 import {
@@ -34,6 +35,7 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
   const { createPainting, updatePainting, refresh } = usePaintings()
   const currentProviderId = painting.providerId
   const { provider } = usePaintingProviderRuntime(currentProviderId)
+  const { models } = useModels({ providerId: currentProviderId })
 
   // No unmount-abort: the page-level cache mirror in
   // `painting.generation.${id}` lets a navigated-away generation finish,
@@ -83,7 +85,11 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
           : await updatePainting(targetPainting.id, { ...paintingDataToUpdateDto(targetPainting), requestedSize: null })
         targetPainting.persistedAt = persisted.createdAt
       } catch (error) {
-        presentPaintingGenerateError(error)
+        presentPaintingGenerateError(error, {
+          operation: 'painting.persist',
+          providerId: targetPainting.providerId,
+          recordId: targetPainting.id
+        })
         return
       }
 
@@ -105,6 +111,7 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
       cacheService.set(cacheKey, paintingGenerationStateToCache(generationState))
       onPrepared()
 
+      let generated = false
       try {
         const { files, requestedSize } = await paintingGenerate({
           painting: targetPainting,
@@ -113,6 +120,7 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
           tab: 'default',
           abortController: controller
         })
+        generated = true
         await updatePainting(targetPainting.id, {
           requestedSize: requestedSize ?? null,
           files: {
@@ -139,14 +147,29 @@ export function usePaintingGeneration({ painting, model, onPaintingChange }: Use
         }
         cacheService.set(cacheKey, paintingGenerationStateToCache(failedState))
         applyIfVisible(targetPainting.id, failedState)
-        if (!isCanceled) {
-          presentPaintingGenerateError(error)
+        // Delete aborts the run before trashing the row, so a canceled run's late output-save failure stays silent.
+        if (isCanceled) return
+        if (generated) {
+          presentPaintingGenerateError(error, {
+            operation: 'painting.persist',
+            providerId: targetPainting.providerId,
+            recordId: targetPainting.id
+          })
+        } else {
+          const doctorModel = paintingDoctorModel(models, targetPainting.model)
+          presentPaintingGenerateError(error, {
+            operation: 'painting.generate',
+            providerId: targetPainting.providerId,
+            ...doctorModel,
+            recordId: targetPainting.id,
+            params: targetPainting.params
+          })
         }
       } finally {
         clearPaintingAbortController(targetPainting.id, controller)
       }
     },
-    [applyIfVisible, createPainting, model, painting, provider, refresh, onPaintingChange, updatePainting]
+    [applyIfVisible, createPainting, model, models, painting, provider, refresh, onPaintingChange, updatePainting]
   )
 
   const cancel = useCallback((paintingId: string) => {

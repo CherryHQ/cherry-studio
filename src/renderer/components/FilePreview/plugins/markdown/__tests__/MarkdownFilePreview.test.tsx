@@ -32,10 +32,11 @@ vi.mock('@renderer/components/markdown', async (importOriginal) => {
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof CherryStudioUi>()),
-  EmptyState: ({ title, description }: { title: string; description?: string }) => (
+  EmptyState: ({ title, description, detail }: { title: string; description?: string; detail?: ReactNode }) => (
     <div>
       <span>{title}</span>
       <span>{description}</span>
+      {detail}
     </div>
   ),
   ScrollArea: MockCherrystudioUI.ScrollArea,

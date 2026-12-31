@@ -11,6 +11,7 @@ interface DetailLoad {
 function sameDetailInput(left: InlineErrorDetailInput, right: InlineErrorDetailInput): boolean {
   return (
     left.error === right.error &&
+    left.reportMessage === right.reportMessage &&
     left.source === right.source &&
     left.operation === right.operation &&
     left.message === right.message &&
@@ -76,7 +77,16 @@ export function useErrorDetailOpener(props: InlineErrorDetailInput): () => void 
     return () => {
       cancelled = true
     }
-  }, [props.error, props.message, props.modelId, props.operation, props.providerId, props.recordId, props.source])
+  }, [
+    props.error,
+    props.message,
+    props.modelId,
+    props.operation,
+    props.providerId,
+    props.recordId,
+    props.reportMessage,
+    props.source
+  ])
 
   const openCurrent = () => {
     const ready = requestRef.current

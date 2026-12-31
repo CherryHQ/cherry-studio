@@ -28,7 +28,7 @@ const IMAGE_MEDIA_TYPE_BY_EXTENSION: Record<string, string> = {
 
 export default function ImageFilePreview({ sourceId, fileName, document, mediaType }: FilePreviewPluginProps) {
   const { t } = useTranslation()
-  const { dialogPortalContainer, failDocument, isCurrentDocument, root } = usePreviewHost()
+  const { dialogPortalContainer, errorDetail, failDocument, isCurrentDocument, root } = usePreviewHost()
   const [previewSource, setPreviewSource] = useState<{ mediaType: string; url: string } | null>(null)
   const objectUrlRef = useRef<string | null>(null)
   const [status, setStatus] = useState<'error' | 'loading' | 'ready' | 'too_large'>('loading')
@@ -123,6 +123,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
               icon={ImageOff}
               title={t('file_preview.load_error.title')}
               description={t('file_preview.load_error.description')}
+              detail={errorDetail}
               className="h-full"
             />
           </div>
