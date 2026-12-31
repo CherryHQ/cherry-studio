@@ -1,4 +1,4 @@
-import { Download, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { Download, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -7,7 +7,7 @@ import { formatFileSize } from '@renderer/utils/file'
 import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 
 import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
-import { problemKey } from './problemText'
+import { useProblemText } from './problemText'
 import type { InterpreterSession, InterpreterSetup } from './useInterpreterSetup'
 import { useModelInstallation } from './useModelInstallation'
 
@@ -27,6 +27,7 @@ export function hasProblem({ setup: { problem }, session: { active, refusal, fai
 export function ProblemNotice(props: Props) {
   const { t } = useTranslation()
   const { setup, session } = props
+  const problemText = useProblemText(setup.models)
   if (!hasProblem(props)) return null
 
   const problem = session.active ? undefined : setup.problem
@@ -45,7 +46,7 @@ export function ProblemNotice(props: Props) {
               : 'size-4 shrink-0 text-warning'
           }
         />
-        {t(reason ? ERROR_KEYS[reason] : problemKey(problem!))}
+        {reason ? t(ERROR_KEYS[reason]) : problemText(problem!)}
       </p>
       {(problem === 'model_required' || problem === 'model_installing') && <ModelInstall models={setup.models} />}
       {reason === 'microphone_permission' && <MicrophoneSettingsButton />}
@@ -55,15 +56,17 @@ export function ProblemNotice(props: Props) {
 
 function ModelInstall({ models }: { readonly models: readonly InterpretationModelChoice[] }) {
   const { t } = useTranslation()
-  const { missing, downloading, bytes, freeBytes, install, cancel } = useModelInstallation(models)
+  const { missing, failed, downloading, bytes, freeBytes, install, cancel } = useModelInstallation(models)
   return (
     <>
       {missing && (
         <Button variant="outline" size="sm" onClick={() => void install()}>
-          <Download aria-hidden className="size-3.5" />
-          {bytes
-            ? t('interpretation.settings.install_size', { size: formatFileSize(bytes) })
-            : t('interpretation.settings.install')}
+          {failed ? <RotateCw aria-hidden className="size-3.5" /> : <Download aria-hidden className="size-3.5" />}
+          {failed
+            ? t('common.retry')
+            : bytes
+              ? t('interpretation.settings.install_size', { size: formatFileSize(bytes) })
+              : t('interpretation.settings.install')}
         </Button>
       )}
       {downloading && (

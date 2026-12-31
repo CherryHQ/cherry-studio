@@ -428,6 +428,7 @@ describe('the local models', () => {
     expect(row('Recognition').getByText('42%')).toBeVisible()
     expect(row('Translation').getByText('5%')).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+    expect(document.querySelector('.lucide-triangle-alert')).toBeNull()
 
     await userEvent.click(await button('Cancel installation'))
     expect(requestsTo('local_model.cancel')).toEqual([{ id: 'hears-files' }, { id: 'translates-files' }])
@@ -444,10 +445,16 @@ describe('the local models', () => {
   })
 
   it('names what went wrong with a model and offers to try again', async () => {
-    await modelStatus(READY, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    await modelStatus(
+      { status: 'downloading', percent: 5 },
+      { status: 'error', percent: 0, errorCode: 'insufficient_disk' }
+    )
     openAt(RECOGNITION)
-    expect(await screen.findByText('Not enough disk space')).toBeVisible()
-    await userEvent.click(await button(/^Install/))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Example Translates could not be downloaded.')
+    expect(screen.queryByText('The local model has not been downloaded yet.')).toBeNull()
+    expect(screen.getByText('Not enough disk space')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+    await userEvent.click(await button('Retry'))
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
   })
 

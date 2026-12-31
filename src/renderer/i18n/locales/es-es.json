@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "No escucha, reproduce una conversación preparada",
   "interpretation.settings.direction": "Sentido",
   "interpretation.settings.disk_full": "Se necesitan {{needed}}, pero solo quedan {{free}} libres en el disco.",
+  "interpretation.settings.download_failed": "No se pudo descargar: {{name}}",
   "interpretation.settings.edge": "Borde",
   "interpretation.settings.edge_hint": "Sobre un fondo tenue, el texto sin borde recibe un contorno.",
   "interpretation.settings.edge_none": "Ninguno",

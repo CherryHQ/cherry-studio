@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "ไม่ฟังเสียง เล่นบทสนทนาที่เตรียมไว้",
   "interpretation.settings.direction": "ทิศทาง",
   "interpretation.settings.disk_full": "ต้องใช้ {{needed}} แต่ดิสก์เหลือที่ว่างเพียง {{free}}",
+  "interpretation.settings.download_failed": "ดาวน์โหลด {{name}} ไม่สำเร็จ",
   "interpretation.settings.edge": "ขอบ",
   "interpretation.settings.edge_hint": "เมื่อพื้นหลังจาง ข้อความที่ไม่มีขอบจะมีเส้นขอบให้เอง",
   "interpretation.settings.edge_none": "ไม่มี",

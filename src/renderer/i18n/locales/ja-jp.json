@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "音声を聞かず、用意された会話を再生",
   "interpretation.settings.direction": "方向",
   "interpretation.settings.disk_full": "{{needed}} 必要ですが、ディスクの空きは {{free}} です。",
+  "interpretation.settings.download_failed": "{{name}} をダウンロードできませんでした。",
   "interpretation.settings.edge": "縁取り",
   "interpretation.settings.edge_hint": "背景が薄いときは、縁取りのない文字に自動で輪郭が付きます。",
   "interpretation.settings.edge_none": "なし",

@@ -2741,6 +2741,7 @@
   "interpretation.settings.demo_privacy": "Neposlouchá, přehrává připravený rozhovor",
   "interpretation.settings.direction": "Směr",
   "interpretation.settings.disk_full": "Je potřeba {{needed}}, ale na disku je volných jen {{free}}.",
+  "interpretation.settings.download_failed": "Nepodařilo se stáhnout: {{name}}",
   "interpretation.settings.edge": "Okraj",
   "interpretation.settings.edge_hint": "Na slabém pozadí dostane text bez okraje obrys.",
   "interpretation.settings.edge_none": "Žádný",

@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Δεν ακούει, αναπαράγει μια έτοιμη συνομιλία",
   "interpretation.settings.direction": "Κατεύθυνση",
   "interpretation.settings.disk_full": "Χρειάζονται {{needed}}, αλλά στον δίσκο είναι ελεύθερα μόνο {{free}}.",
+  "interpretation.settings.download_failed": "Η λήψη απέτυχε: {{name}}",
   "interpretation.settings.edge": "Άκρη",
   "interpretation.settings.edge_hint": "Σε αχνό φόντο, το κείμενο χωρίς άκρη αποκτά περίγραμμα.",
   "interpretation.settings.edge_none": "Καμία",

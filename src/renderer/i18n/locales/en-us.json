@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Does not listen, plays a prepared conversation",
   "interpretation.settings.direction": "Direction",
   "interpretation.settings.disk_full": "This needs {{needed}}, but only {{free}} is free on the disk.",
+  "interpretation.settings.download_failed": "{{name}} could not be downloaded.",
   "interpretation.settings.edge": "Edge",
   "interpretation.settings.edge_hint": "On a faint background, text without an edge gets an outline.",
   "interpretation.settings.edge_none": "None",

@@ -1,16 +1,16 @@
-import { ArrowUpRight, Cloud, Languages, Laptop, Lock, TriangleAlert, Wifi } from 'lucide-react'
+import { ArrowUpRight, Cloud, Languages, Laptop, LoaderCircle, Lock, TriangleAlert, Wifi } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type { InterpretationEngineInfo, InterpretationModelChoice } from '@shared/ai/interpretation'
 
 import { EngineModels } from './EngineModels'
 import { engineLanguages, engineProblem } from './interpreterSetup'
 import { useLanguageList } from './LanguagePairPicker'
-import { problemKey } from './problemText'
+import { useProblemText } from './problemText'
 import { RadioDot } from './RadioDot'
 import { SettingPanel } from './Setting'
 import type { InterpreterSetup } from './useInterpreterSetup'
@@ -46,6 +46,7 @@ export function EngineCards({
             <EngineCard
               key={info.id}
               engine={info}
+              models={info.id === engine?.id ? models : []}
               checked={info.id === engine?.id}
               onChoose={() => chooseEngine(info.id)}
             />
@@ -63,13 +64,15 @@ export function EngineCards({
 
 interface CardProps {
   readonly engine: InterpretationEngineInfo
+  readonly models: readonly InterpretationModelChoice[]
   readonly checked: boolean
   readonly onChoose: () => void
 }
 
-function EngineCard({ engine, checked, onChoose }: CardProps) {
+function EngineCard({ engine, models, checked, onChoose }: CardProps) {
   const { t } = useTranslation()
   const listLanguages = useLanguageList()
+  const problemText = useProblemText(models)
   const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   const problem = engineProblem(engine)
   return (
@@ -100,8 +103,12 @@ function EngineCard({ engine, checked, onChoose }: CardProps) {
         </Fact>
         {problem && (
           <span className="mt-1 flex items-center gap-2 text-xs leading-6">
-            <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
-            {t(problemKey(problem))}
+            {problem === 'model_installing' ? (
+              <LoaderCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
+            ) : (
+              <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-warning" />
+            )}
+            {problemText(problem)}
           </span>
         )}
       </span>

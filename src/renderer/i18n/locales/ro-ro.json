@@ -2741,6 +2741,7 @@
   "interpretation.settings.demo_privacy": "Nu ascultă, redă o conversație pregătită",
   "interpretation.settings.direction": "Sens",
   "interpretation.settings.disk_full": "Este nevoie de {{needed}}, dar pe disc sunt liberi doar {{free}}.",
+  "interpretation.settings.download_failed": "Descărcarea nu a reușit: {{name}}",
   "interpretation.settings.edge": "Margine",
   "interpretation.settings.edge_hint": "Pe un fundal slab, textul fără margine primește un contur.",
   "interpretation.settings.edge_none": "Fără",

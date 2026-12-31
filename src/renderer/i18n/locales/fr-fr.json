@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "N’écoute pas, joue une conversation écrite d’avance",
   "interpretation.settings.direction": "Sens",
   "interpretation.settings.disk_full": "Il faut {{needed}}, mais il ne reste que {{free}} sur le disque.",
+  "interpretation.settings.download_failed": "Échec du téléchargement : {{name}}",
   "interpretation.settings.edge": "Bord",
   "interpretation.settings.edge_hint": "Sur un arrière-plan pâle, le texte sans bord reçoit un contour.",
   "interpretation.settings.edge_none": "Aucun",

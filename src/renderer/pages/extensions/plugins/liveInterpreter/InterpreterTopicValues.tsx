@@ -12,7 +12,7 @@ import type { InterpretationLanguagePair } from '@shared/data/preference/prefere
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { useLanguageName } from './LanguagePairPicker'
-import { problemKey } from './problemText'
+import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { isActive, useInterpreterSetup } from './useInterpreterSetup'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
@@ -21,7 +21,8 @@ import { useMicrophones, useMicrophoneState } from './useMicrophone'
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { t } = useTranslation()
   const nameOf = useLanguageName()
-  const { engine, pair, problem } = useInterpreterSetup()
+  const { engine, models, pair, problem } = useInterpreterSetup()
+  const problemText = useProblemText(models)
   const { look } = useCaptionLook()
   const session = useCaptionSession()
   const [toggle] = usePreference('shortcut.interpretation.toggle')
@@ -40,11 +41,9 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
 
   return children({
     recognition: {
-      label: [engine && place(engine), languages(pair), installing && t(problemKey(problem))]
-        .filter(Boolean)
-        .join(' · '),
+      label: [engine && place(engine), languages(pair), installing && problemText(problem)].filter(Boolean).join(' · '),
       // An installation needs nobody.
-      ...(problem && !installing && { attention: t(problemKey(problem)) })
+      ...(problem && !installing && { attention: problemText(problem) })
     },
     sound: {
       label: [

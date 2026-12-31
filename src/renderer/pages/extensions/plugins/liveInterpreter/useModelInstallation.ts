@@ -32,6 +32,8 @@ export function useModelInstallation(models: readonly InterpretationModelChoice[
 
   return {
     missing: missing.length > 0,
+    /** One of the missing models was tried and did not arrive. */
+    failed: missing.some(({ snapshot }) => snapshot?.status === 'error'),
     downloading: downloading.length > 0,
     /** Still to load. Zero while the sizes are unknown. */
     bytes: bytesIn(catalog),

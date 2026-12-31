@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Không nghe, phát một cuộc trò chuyện viết sẵn",
   "interpretation.settings.direction": "Chiều dịch",
   "interpretation.settings.disk_full": "Cần {{needed}}, nhưng ổ đĩa chỉ còn trống {{free}}.",
+  "interpretation.settings.download_failed": "Không tải xuống được {{name}}.",
   "interpretation.settings.edge": "Viền",
   "interpretation.settings.edge_hint": "Trên nền mờ, chữ không có viền sẽ tự có đường viền.",
   "interpretation.settings.edge_none": "Không",

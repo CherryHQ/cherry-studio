@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "不聽聲音，只播放寫好的對話",
   "interpretation.settings.direction": "方向",
   "interpretation.settings.disk_full": "需要 {{needed}}，但磁碟只剩 {{free}}。",
+  "interpretation.settings.download_failed": "{{name}} 下載失敗。",
   "interpretation.settings.edge": "邊緣",
   "interpretation.settings.edge_hint": "背景很淡時，沒有邊緣的文字會自動加上外框。",
   "interpretation.settings.edge_none": "無",

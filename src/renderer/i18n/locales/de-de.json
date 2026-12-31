@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Hört nicht zu, spielt ein vorbereitetes Gespräch ab",
   "interpretation.settings.direction": "Richtung",
   "interpretation.settings.disk_full": "Dafür werden {{needed}} benötigt, auf dem Datenträger sind aber nur {{free}} frei.",
+  "interpretation.settings.download_failed": "Download fehlgeschlagen: {{name}}",
   "interpretation.settings.edge": "Rand",
   "interpretation.settings.edge_hint": "Auf blassem Hintergrund erhält Text ohne Rand eine Kontur.",
   "interpretation.settings.edge_none": "Ohne",

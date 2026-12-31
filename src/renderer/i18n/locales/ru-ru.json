@@ -2778,6 +2778,7 @@
   "interpretation.settings.demo_privacy": "Не слушает, воспроизводит готовый разговор",
   "interpretation.settings.direction": "Направление",
   "interpretation.settings.disk_full": "Нужно {{needed}}, а на диске свободно только {{free}}.",
+  "interpretation.settings.download_failed": "Не удалось скачать: {{name}}",
   "interpretation.settings.edge": "Край",
   "interpretation.settings.edge_hint": "На бледном фоне текст без края получает контур.",
   "interpretation.settings.edge_none": "Нет",

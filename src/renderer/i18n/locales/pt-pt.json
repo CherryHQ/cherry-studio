@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Não ouve, reproduz uma conversa preparada",
   "interpretation.settings.direction": "Sentido",
   "interpretation.settings.disk_full": "São necessários {{needed}}, mas só há {{free}} livres no disco.",
+  "interpretation.settings.download_failed": "Não foi possível transferir: {{name}}",
   "interpretation.settings.edge": "Contorno do texto",
   "interpretation.settings.edge_hint": "Num fundo ténue, o texto sem contorno recebe uma linha à volta.",
   "interpretation.settings.edge_none": "Nenhum",

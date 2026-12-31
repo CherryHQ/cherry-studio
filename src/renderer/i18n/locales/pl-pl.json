@@ -2778,6 +2778,7 @@
   "interpretation.settings.demo_privacy": "Nie słucha, odtwarza przygotowaną rozmowę",
   "interpretation.settings.direction": "Kierunek",
   "interpretation.settings.disk_full": "Potrzeba {{needed}}, a na dysku jest tylko {{free}} wolnego miejsca.",
+  "interpretation.settings.download_failed": "Nie udało się pobrać: {{name}}",
   "interpretation.settings.edge": "Krawędź",
   "interpretation.settings.edge_hint": "Na bladym tle tekst bez krawędzi otrzymuje kontur.",
   "interpretation.settings.edge_none": "Brak",

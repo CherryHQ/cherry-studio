@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "Dinlemez, hazır bir konuşmayı oynatır",
   "interpretation.settings.direction": "Yön",
   "interpretation.settings.disk_full": "{{needed}} gerekiyor, ancak diskte yalnızca {{free}} boş.",
+  "interpretation.settings.download_failed": "{{name}} indirilemedi.",
   "interpretation.settings.edge": "Kenar",
   "interpretation.settings.edge_hint": "Soluk bir arka planda, kenarı olmayan metne dış çizgi eklenir.",
   "interpretation.settings.edge_none": "Yok",

@@ -2738,6 +2738,7 @@
   "interpretation.settings.demo_privacy": "소리를 듣지 않고 준비된 대화를 재생",
   "interpretation.settings.direction": "방향",
   "interpretation.settings.disk_full": "{{needed}}가 필요하지만 디스크에 {{free}}만 남아 있습니다.",
+  "interpretation.settings.download_failed": "{{name}} 다운로드에 실패했습니다.",
   "interpretation.settings.edge": "가장자리",
   "interpretation.settings.edge_hint": "배경이 옅으면 가장자리가 없는 글자에 윤곽선이 자동으로 추가됩니다.",
   "interpretation.settings.edge_none": "없음",
