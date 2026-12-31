@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Bu sürüm daha yeni bir Cherry Studio sürümü gerektirir. Yüklemek veya güncellemek için Cherry Studio uygulamasını yükseltin.",
   "marketplace.plugin.manage": "Yönet",
-  "marketplace.plugin.requiresClientUpgrade": "Daha yeni uygulama gerekir",
+  "marketplace.plugin.requiresClientUpgrade": "Daha yeni Cherry Studio gerekir",
   "marketplace.plugin.sdk": "Eklenti SDK’sı",
   "marketplace.plugin.technical": "Teknik ayrıntılar",
   "marketplace.plugin.upgradeClient": "Uygulamayı yükselt",

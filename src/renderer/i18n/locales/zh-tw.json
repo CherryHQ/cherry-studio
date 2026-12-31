@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "此版本需要較新的 Cherry Studio 用戶端，請先升級用戶端版本後再安裝或更新。",
   "marketplace.plugin.manage": "管理",
-  "marketplace.plugin.requiresClientUpgrade": "需升級用戶端",
+  "marketplace.plugin.requiresClientUpgrade": "需升級 Cherry Studio",
   "marketplace.plugin.sdk": "外掛程式 SDK",
   "marketplace.plugin.technical": "技術詳情",
   "marketplace.plugin.upgradeClient": "升級用戶端",

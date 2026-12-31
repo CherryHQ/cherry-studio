@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "이 버전은 더 최신 버전의 Cherry Studio가 필요합니다. 설치하거나 업데이트하려면 Cherry Studio를 업그레이드하세요.",
   "marketplace.plugin.manage": "관리",
-  "marketplace.plugin.requiresClientUpgrade": "앱 업그레이드 필요",
+  "marketplace.plugin.requiresClientUpgrade": "최신 Cherry Studio 필요",
   "marketplace.plugin.sdk": "플러그인 SDK",
   "marketplace.plugin.technical": "기술 세부 정보",
   "marketplace.plugin.upgradeClient": "앱 업그레이드",

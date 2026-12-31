@@ -3602,7 +3602,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Tato verze vyžaduje novější verzi Cherry Studio. Pro instalaci nebo aktualizaci nejprve aktualizujte Cherry Studio.",
   "marketplace.plugin.manage": "Spravovat",
-  "marketplace.plugin.requiresClientUpgrade": "Vyžaduje novější aplikaci",
+  "marketplace.plugin.requiresClientUpgrade": "Vyžaduje novější Cherry Studio",
   "marketplace.plugin.sdk": "SDK pro pluginy",
   "marketplace.plugin.technical": "Technické podrobnosti",
   "marketplace.plugin.upgradeClient": "Aktualizovat aplikaci",

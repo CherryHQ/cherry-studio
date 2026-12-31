@@ -3642,7 +3642,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Для этой версии требуется более новая версия Cherry Studio. Обновите Cherry Studio для установки или обновления.",
   "marketplace.plugin.manage": "Управление",
-  "marketplace.plugin.requiresClientUpgrade": "Требуется обновить приложение",
+  "marketplace.plugin.requiresClientUpgrade": "Требуется более новая версия Cherry Studio",
   "marketplace.plugin.sdk": "SDK плагинов",
   "marketplace.plugin.technical": "Технические сведения",
   "marketplace.plugin.upgradeClient": "Обновить приложение",

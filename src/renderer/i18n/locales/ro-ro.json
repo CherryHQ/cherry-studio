@@ -3602,7 +3602,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Această versiune necesită o versiune mai nouă de Cherry Studio. Actualizați Cherry Studio pentru a instala sau actualiza.",
   "marketplace.plugin.manage": "Gestionează",
-  "marketplace.plugin.requiresClientUpgrade": "Necesită actualizarea aplicației",
+  "marketplace.plugin.requiresClientUpgrade": "Necesită un Cherry Studio mai nou",
   "marketplace.plugin.sdk": "SDK pentru pluginuri",
   "marketplace.plugin.technical": "Detalii tehnice",
   "marketplace.plugin.upgradeClient": "Actualizați aplicația",

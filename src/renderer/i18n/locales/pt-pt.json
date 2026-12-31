@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Esta versão requer uma versão mais recente do Cherry Studio. Atualize o Cherry Studio para instalar ou atualizar.",
   "marketplace.plugin.manage": "Gerir",
-  "marketplace.plugin.requiresClientUpgrade": "Requer atualização da app",
+  "marketplace.plugin.requiresClientUpgrade": "Requer um Cherry Studio mais recente",
   "marketplace.plugin.sdk": "SDK de plugins",
   "marketplace.plugin.technical": "Detalhes técnicos",
   "marketplace.plugin.upgradeClient": "Atualizar app",

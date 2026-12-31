@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Αυτή η έκδοση απαιτεί νεότερη έκδοση του Cherry Studio. Αναβαθμίστε το Cherry Studio για εγκατάσταση ή ενημέρωση.",
   "marketplace.plugin.manage": "Διαχείριση",
-  "marketplace.plugin.requiresClientUpgrade": "Απαιτεί νεότερη έκδοση εφαρμογής",
+  "marketplace.plugin.requiresClientUpgrade": "Απαιτεί νεότερο Cherry Studio",
   "marketplace.plugin.sdk": "SDK προσθέτων",
   "marketplace.plugin.technical": "Τεχνικές λεπτομέρειες",
   "marketplace.plugin.upgradeClient": "Αναβάθμιση εφαρμογής",

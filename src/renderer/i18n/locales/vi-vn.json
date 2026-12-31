@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "Phiên bản này yêu cầu phiên bản Cherry Studio mới hơn. Hãy nâng cấp Cherry Studio để cài đặt hoặc cập nhật.",
   "marketplace.plugin.manage": "Quản lý",
-  "marketplace.plugin.requiresClientUpgrade": "Cần nâng cấp ứng dụng",
+  "marketplace.plugin.requiresClientUpgrade": "Cần Cherry Studio mới hơn",
   "marketplace.plugin.sdk": "SDK tiện ích",
   "marketplace.plugin.technical": "Chi tiết kỹ thuật",
   "marketplace.plugin.upgradeClient": "Nâng cấp ứng dụng",

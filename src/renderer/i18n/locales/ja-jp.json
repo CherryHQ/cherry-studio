@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "このバージョンには新しいバージョンの Cherry Studio が必要です。インストールまたは更新するには Cherry Studio をアップグレードしてください。",
   "marketplace.plugin.manage": "管理",
-  "marketplace.plugin.requiresClientUpgrade": "アプリの更新が必要",
+  "marketplace.plugin.requiresClientUpgrade": "新しい Cherry Studio が必要",
   "marketplace.plugin.sdk": "プラグイン SDK",
   "marketplace.plugin.technical": "技術情報",
   "marketplace.plugin.upgradeClient": "アプリをアップグレード",

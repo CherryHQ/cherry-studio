@@ -3598,7 +3598,7 @@
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.incompatibleNotice": "เวอร์ชันนี้ต้องใช้ Cherry Studio เวอร์ชันที่ใหม่กว่า โปรดอัปเกรด Cherry Studio ก่อนติดตั้งหรืออัปเดต",
   "marketplace.plugin.manage": "จัดการ",
-  "marketplace.plugin.requiresClientUpgrade": "ต้องอัปเกรดแอป",
+  "marketplace.plugin.requiresClientUpgrade": "ต้องใช้ Cherry Studio เวอร์ชันใหม่กว่า",
   "marketplace.plugin.sdk": "SDK ปลั๊กอิน",
   "marketplace.plugin.technical": "รายละเอียดทางเทคนิค",
   "marketplace.plugin.upgradeClient": "อัปเกรดแอป",
