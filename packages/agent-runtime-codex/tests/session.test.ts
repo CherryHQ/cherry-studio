@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 
 import { runtimeId, type SubmitResult } from '@cherrystudio/agent-runtime'
 
-import { CodexSession, listCodexBuiltinCommands, type CodexSessionEvent } from '../src/session'
+import { CodexRestoreError, CodexSession, listCodexBuiltinCommands, type CodexSessionEvent } from '../src/session'
 import { createPeer } from './peer'
 
 async function openSession(
@@ -388,6 +388,42 @@ it.each([
     }
   }
 )
+
+it.each([
+  { threadId: 'original', code: -32600, recoverable: true },
+  { threadId: 'other', code: -32600, recoverable: false },
+  { threadId: 'original', code: -32603, recoverable: false }
+])('classifies archive errors on headless resume for $threadId ($code)', async ({ threadId, code, recoverable }) => {
+  const peer = createPeer()
+  try {
+    const opened = CodexSession.open(
+      {
+        cwd: '/workspace',
+        restore: { kind: 'required', threadId: 'original' },
+        headless: true,
+        signal: new AbortController().signal
+      },
+      {
+        connect: (_args, handlers) => peer.connect(handlers),
+        approve: async () => ({ approved: false }),
+        emit: () => undefined
+      }
+    )
+    await peer.handshake()
+    const models = await peer.read()
+    peer.send({ id: models.id, result: { data: [] } })
+    const config = await peer.read()
+    peer.send({ id: config.id, result: { config: {} } })
+    const resume = await peer.read()
+    expect(resume).toMatchObject({ method: 'thread/resume', params: { threadId: 'original' } })
+    const message = `session ${threadId} is archived. Run \`codex unarchive ${threadId}\` to unarchive it first.`
+    peer.send({ id: resume.id, error: { code, message } })
+    if (recoverable) await expect(opened).rejects.toBeInstanceOf(CodexRestoreError)
+    else await expect(opened).rejects.toThrow(message)
+  } finally {
+    peer.close()
+  }
+})
 
 it('owns a resumed turn when the response and its notifications share one stdout write', async () => {
   const peer = createPeer()
