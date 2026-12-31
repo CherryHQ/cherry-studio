@@ -22,7 +22,6 @@ import { officialHostAccess } from './access'
 import type { Release } from './contracts'
 import {
   catalogUrl,
-  isCatalogExpired,
   readCatalogCheckpoint,
   maxCatalogBytes,
   type ReleaseRequest,
@@ -156,7 +155,9 @@ export class OfficialPluginClient {
 
   async needsCatalogRefresh() {
     const cached = await readCheckpoint()
-    return !cached || isCatalogExpired(await readCatalogCheckpoint(cached.raw, this.key))
+    if (!cached) return true
+    await readCatalogCheckpoint(cached.raw, this.key)
+    return false
   }
 
   refresh() {
@@ -179,7 +180,6 @@ export class OfficialPluginClient {
     signal.throwIfAborted()
     return this.policy.runExclusive(async () => {
       lifetime.throwIfAborted()
-      if (isCatalogExpired(catalog)) throw new Error('Expired catalog')
       if (result) {
         const data = snapshot.parse({ etag: result.etag, signed: raw.toString('utf8') })
         await mkdir(application.getPath('feature.plugins.packages'), { recursive: true })

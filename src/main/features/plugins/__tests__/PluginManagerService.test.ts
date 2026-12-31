@@ -540,20 +540,17 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(await manager.pendingOfficialVersion(id)).toBeNull()
   })
 
-  it('refreshes an expired catalog on delayed enable without downloading the package again', async () => {
+  it('enforces revocations on delayed enable after catalog refresh without downloading the package again', async () => {
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish() {}, async dispose() {} }))
     const { id, confirm, fetch, releases, publish } = await officialInstall(prepare)
     await confirm()
-    const later = Date.now() + 2 * 3600_000
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
     fetch.mockClear()
-    await publish(2)
     await expect(manager.setEnabled(id, true)).resolves.toMatchObject({ runtimeState: 'active' })
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl])
+    expect(fetch).not.toHaveBeenCalled()
     await manager.setEnabled(id, false)
 
-    clock.mockReturnValue(later + 2 * 3600_000)
-    await publish(3, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await publish(2, { revocations: [{ pluginId: id, integrity: releases[0].integrity }] })
+    await manager.refreshOfficialCatalog()
     await expect(manager.setEnabled(id, true)).rejects.toThrow('unavailable')
     expect(prepare).toHaveBeenCalledOnce()
     expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
@@ -2794,9 +2791,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
-  it('resumes only the enabled base on an expired checkpoint and postpones the approved trial', async () => {
-    const { id, restart, fetch, publish, preview, update } = await approvedUpdate()
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('promotes an approved update on restart offline without a catalog expiry cliff', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const versions: string[] = []
     const prepare: PrepareOfficialPlugin = async (pkg) => {
@@ -2805,25 +2802,10 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
     await restart(prepare)
     try {
-      expect(versions).toEqual(['1.0.0'])
-      await expect(manager.refreshOfficialCatalog()).rejects.toThrow('Expired catalog')
+      expect(versions).toEqual(['1.1.0'])
       expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
-      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await expect(
-        manager.previewOfficialInstall(id, '1.2.0', 'first', {
-          base: { version: preview.version, digest: preview.digest }
-        })
-      ).rejects.toThrow('already pending')
-      await publish(2)
-      await manager.refreshOfficialCatalog()
-      await manager.setEnabled(id, false)
-      await manager.setEnabled(id, true)
-      expect(versions).toEqual(['1.0.0', '1.0.0'])
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
-      await restart(prepare)
-      expect(versions).toEqual(['1.0.0', '1.0.0', '1.1.0'])
       expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
@@ -2871,29 +2853,30 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(early).toBeUndefined()
   })
 
-  it('requires fresh admission to enable a disabled installation on an expired checkpoint', async () => {
-    const { id, restart, fetch } = await approvedUpdate(false)
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+  it('allows enabling a disabled installation offline from a verified checkpoint without expiry', async () => {
+    const { id, restart, fetch, update } = await approvedUpdate(false)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 40 * 86400_000)
     fetch.mockRejectedValueOnce(new Error('offline'))
     const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
     await restart(prepare)
     try {
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('offline')
-      await expect(manager.setEnabled(id, true)).rejects.toThrow('Expired catalog')
-      expect(prepare).not.toHaveBeenCalled()
-      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
-      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.setEnabled(id, true)).resolves.toMatchObject({
+        version: update.version,
+        runtimeState: 'active'
+      })
+      expect(prepare).toHaveBeenCalledOnce()
+      expect(await manager.pendingOfficialVersion(id)).toBeNull()
     } finally {
       await manager._doStop()
     }
   })
 
   it.each(['revoked', 'below floor', 'tampered archive', 'tampered signature'])(
-    'blocks unsafe recovery on an expired checkpoint (%s)',
+    'blocks unsafe recovery offline (%s)',
     async (reason) => {
-      const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
+      const { id, root, restart, fetch, publish, update, releases } = await approvedUpdate()
       if (reason === 'tampered archive') {
-        fs.appendFileSync(path.join(root, `${preview.digest}.tgz`), 'changed')
+        fs.appendFileSync(path.join(root, `${update.digest}.tgz`), 'changed')
       } else if (reason === 'tampered signature') {
         const file = application.getPath('feature.plugins.packages', '.official-catalog.json')
         const checkpoint = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -2904,19 +2887,17 @@ describe('PluginManagerService (SQLite integration)', () => {
         await publish(
           2,
           reason === 'revoked'
-            ? { revocations: [{ pluginId: id, integrity: releases[0].integrity }] }
-            : { minimumSafeVersions: { [id]: '1.1.0' } }
+            ? { revocations: [{ pluginId: id, integrity: releases[1].integrity }] }
+            : { minimumSafeVersions: { [id]: '1.2.0' } }
         )
         await manager.refreshOfficialCatalog()
       }
-      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
       fetch.mockRejectedValueOnce(new Error('offline'))
       const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
       await restart(prepare)
       try {
         expect(prepare).not.toHaveBeenCalled()
         expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
-        expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
       } finally {
         await manager._doStop()
       }

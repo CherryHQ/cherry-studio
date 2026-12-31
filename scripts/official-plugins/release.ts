@@ -90,18 +90,23 @@ async function updateCatalog(action: string, previous: string, out: string, args
   }
 
   const [first, second] = args
-  if (action === 'append' && args.length === 2) {
-    const release = packageRelease(first, second)
-    if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
-      if (
-        current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
-        semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
-      )
-        throw new Error('Release unavailable')
-      return replay(checkpoint)
+  if (action === 'append' && args.length >= 2 && args.length % 2 === 0) {
+    let added = false
+    for (let i = 0; i < args.length; i += 2) {
+      const release = packageRelease(args[i], args[i + 1])
+      if (checkpoint && current.releases.some((entry) => isDeepStrictEqual(entry, release))) {
+        if (
+          current.revocations.some((r) => r.pluginId === release.pluginId && r.integrity === release.integrity) ||
+          semver.lt(release.version, current.minimumSafeVersions[release.pluginId])
+        )
+          throw new Error('Release unavailable')
+        continue
+      }
+      current.releases.push(release)
+      current.minimumSafeVersions[release.pluginId] ??= release.version
+      added = true
     }
-    current.releases.push(release)
-    current.minimumSafeVersions[release.pluginId] ??= release.version
+    if (!added && checkpoint) return replay(checkpoint)
   } else if (action === 'revoke' && args.length === 2) {
     const target = current.releases.find((r) => r.pluginId === first && r.integrity === second)
     if (!target) throw new Error('Unknown revocation target')
@@ -116,7 +121,8 @@ async function updateCatalog(action: string, previous: string, out: string, args
     throw new Error('Expected append <archive> <source-sha>, revoke <id> <digest>, floor <id> <version> or renew')
   }
   current.sequence++
-  current.expiresAt = Math.floor(Date.now() / 1000) + 30 * 86400
+  // Keep a valid far-future expiresAt for older clients without creating a 30-day renewal cliff.
+  current.expiresAt = Math.floor(Date.now() / 1000) + 10 * 365 * 86400
   const envelope = await sign(Buffer.from(JSON.stringify(current)))
   if (action === 'append' || action === 'floor') {
     // Leave room to revoke every remaining digest, even across sequence digit boundaries.
