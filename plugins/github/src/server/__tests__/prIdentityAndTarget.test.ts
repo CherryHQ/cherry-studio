@@ -684,9 +684,101 @@ describe('GitHub adapter C1/C2/C3 contracts', () => {
         sessionId: 'sess-review',
         hint: {
           branch: 'pr/42-upstream',
-          candidates: ['refs/remotes/upstream/release/2.0', 'refs/remotes/origin/release/2.0', 'refs/heads/release/2.0']
+          candidates: ['refs/remotes/upstream/release/2.0']
         }
       }
     ])
+  })
+
+  it('never falls back to a fork origin remote or local branch when an upstream PR base ref has not been fetched yet', async () => {
+    const existingRefs = new Set(['refs/remotes/origin/release', 'refs/heads/release'])
+    let persistedHintRef: string | null = null
+    const hints: Array<{
+      readonly sessionId: string
+      readonly hint: { readonly branch: string; readonly candidates: readonly string[] } | null
+    }> = []
+
+    const vcs = createFakeVcs({
+      branch: 'pr/77-upstream-release',
+      isLinkedWorktree: true,
+      fetchSource: { remote: 'upstream', ref: 'refs/pull/77/head' },
+      remotes: [
+        { name: 'origin', url: 'git@github.com:alice-fork/cherry-studio.git' },
+        { name: 'upstream', url: 'git@github.com:CherryHQ/cherry-studio.git' },
+        { name: 'upstream-mirror', url: 'https://github.com/CherryHQ/cherry-studio.git' }
+      ],
+      defaultTarget: {
+        ref: 'refs/remotes/origin/main',
+        branchName: 'main',
+        kind: 'remote',
+        remoteName: 'origin',
+        source: 'default'
+      },
+      onHint: (_cwd, sessionId, hint) => {
+        hints.push({ sessionId, hint })
+        persistedHintRef = hint?.candidates.find((ref) => existingRefs.has(ref)) ?? null
+        if (!persistedHintRef) {
+          return {
+            ref: 'refs/remotes/origin/main',
+            branchName: 'main',
+            kind: 'remote',
+            remoteName: 'origin',
+            source: 'default'
+          }
+        }
+        return {
+          ref: persistedHintRef,
+          branchName: 'release',
+          kind: 'remote',
+          remoteName: persistedHintRef.startsWith('refs/remotes/upstream-mirror/') ? 'upstream-mirror' : 'upstream',
+          source: 'inferred'
+        }
+      }
+    })
+
+    const { runner } = createMockGh((args) => {
+      if (args[0] === '--version') return { stdout: 'gh version 2.65.0\n', stderr: '' }
+      if (args[0] === 'auth') return { stdout: 'Logged in to github.com account alice\n', stderr: '' }
+      if (args[0] === 'pr' && args[1] === 'view' && args[2] === '77') {
+        return {
+          stdout: JSON.stringify({
+            number: 77,
+            title: 'Upstream release change',
+            state: 'OPEN',
+            isDraft: false,
+            url: 'https://github.com/CherryHQ/cherry-studio/pull/77',
+            headRefName: 'feat/export',
+            headRefOid: 'b'.repeat(40),
+            baseRefName: 'release',
+            reviewDecision: null,
+            statusCheckRollup: []
+          }),
+          stderr: ''
+        }
+      }
+      return { stdout: '', stderr: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { ...pluginServerFixture(), getVcsProvider: () => vcs })
+
+    // Before upstream/release is fetched, only remotes pointing to the PR target repo are proposed — never origin/release or refs/heads/release.
+    const beforeFetch = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-fork', force: true })
+    expect(beforeFetch.pr?.number).toBe(77)
+    expect(persistedHintRef).toBeNull()
+    expect(hints).toEqual([
+      {
+        sessionId: 'sess-fork',
+        hint: {
+          branch: 'pr/77-upstream-release',
+          candidates: ['refs/remotes/upstream/release', 'refs/remotes/upstream-mirror/release']
+        }
+      }
+    ])
+
+    // Once upstream/release is fetched and refreshed, the hint resolves to refs/remotes/upstream/release.
+    existingRefs.add('refs/remotes/upstream/release')
+    const afterFetch = await adapter.getWorkspaceStatus('/repo', { sessionId: 'sess-fork', force: true })
+    expect(afterFetch.targetBranch).toBe('release')
+    expect(persistedHintRef).toBe('refs/remotes/upstream/release')
   })
 })
