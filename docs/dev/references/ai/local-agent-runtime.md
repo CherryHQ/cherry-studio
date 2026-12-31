@@ -65,10 +65,26 @@ system browser. The conversation sidebar shows
 enabled Agents. Local refers to the CLI process, which may call a remote model.
 A Cherry model provider is optional.
 
-Each preset has a stable Agent ID. Custom ACP Agents have independent IDs.
+Each preset has one auto-created Base Local Singleton (`configuration?.local_profile !== true`)
+with a stable Agent ID. Users can also create Custom Local Profiles (`configuration.local_profile: true`)
+through the Agent creation wizard; each profile owns an independent UUIDv4 ID, data directory
+(`Data/Agents/<agentId>/memory`), avatar, and N:1 `agent_provider_binding` referencing its Base
+runtime's `agent_provider` without duplicating credentials or launch configuration. `local_profile`
+is immutable after creation, and custom-profile writes cannot mutate shared provider fields.
+Blank Base Local Singletons receive zero default builtin domains (only `knowledge` when bound or
+selected) and zero default global skills (`AgentGlobalSkillService` defaults all local agents to
+disabled unless explicitly enabled). Custom Local Profiles receive a restrained Cherry-only default
+subset (`workspace` memory/Cherry helpers, `schedules`, and non-headless `gen-ui`), omitting
+`files`, `extensions`, `web-search`, and `image-generation`.
+Custom ACP Agents have independent IDs.
 For a standalone item in the services list, Delete archives the Agent and its
 active conversations and removes the item from the list. This includes custom ACP
-Agents and saved records without a recognized preset. Restore archived items
+Agents and saved records without a recognized preset. Soft-deleting a Base Local Agent pauses
+active sibling Custom Local Profile turns (`target-agent-deleted`) and emits `_onAgentUpdated` so
+live CLI connections close; restoring re-emits `_onAgentUpdated`. Manual permanent deletion of a
+Base Local Agent is rejected with `invalidOperation` while active Custom Local Profiles exist;
+retention `purgeExpiredTx` cascades orphan cleanup for non-recreatable custom ACP Bases while
+preserving preset Base reconnect-on-recreate behavior. Restore archived items
 from Settings → Archive.
 Disabling requires confirmation and archives the Agent and its active conversations
 after running tasks stop. It also stops the managed WebUI. Re-enabling restores
@@ -149,7 +165,7 @@ while retaining CLI installations and per-Agent skill choices.
   the thread is unloaded. Otherwise the desktop starts a separate server to prevent
   reuse of a previous browser credential.
   OpenCode 2.4.5 shares a same-name MCP registration across chats in a directory,
-  so OpenCode chats with browser or redaction leases require isolation. Copilot, Goose, Kimi,
+  so OpenCode chats with an active `cherry_studio` Session MCP Gateway require isolation. Copilot, Goose, Kimi,
   MiniMax and Qwen accept separate HTTP MCP servers per session. Each session MCP
   lease gets a unique server name in Antigravity and Mistral Vibe. This prevents
   automatic aliases in Antigravity and failed calls in Vibe. The ACP CLI
@@ -208,28 +224,74 @@ while retaining CLI installations and per-Agent skill choices.
 - Native CLI login uses the shared stdio process capability. The desktop forwards
   device codes and login URLs. Each harness declares its account status command
   and output format.
-- When host browser control is enabled, interactive sessions expose Cherry Studio's
-  session-scoped built-in browser `automation` MCP (`LocalAgentMcpBridgeService`) over
-  loopback Streamable HTTP with a per-session bearer token (or `stdioHttpMcpShim` when
-  an ACP agent lacks HTTP MCP capability). The stdio bridge copies each modern request's
-  protocol version and method into HTTP headers and includes the tool name for `tools/call`.
-  Legacy clients continue to use the version from `initialize`. Per-agent `browserControl` (`inherit`,
-  `readonly`, or `disabled`, defaulting to `disabled` for custom ACP) and session mode
-  (`plan` / `readOnly`) enforce read-only or disabled isolation; headless scheduled tasks
-  and OpenClaw's ACP bridge (which rejects per-session `mcpServers`) omit browser
-  injection. A native protocol may allow the request to reach the browser bridge.
-  The bridge applies the [MCP approval contract](./tool-approval.md#mcp-approval-contract)
-  before running code or resetting the REPL. A manual call waits for a separate
-  Cherry response. Ending the turn cancels the wait. The bundled Pi ACP bridge receives the MCP descriptor.
-  Registering that descriptor with Pi on session creation and resume remains pending for `pi-acp@0.0.34`.
-- An interactive ACP session can receive a separate `cherry_redaction` lease even
-  when browser control is disabled. It exposes the enabled subset of `redaction_status`,
-  `redaction_overview` and `redaction_update` from the built-in App component.
-  [Cherry approval](./tool-approval.md#mcp-approval-contract) is required for each update.
-  The lease uses HTTP or the existing stdio adapter. Headless, channel-linked and
-  sealed sessions and presets that reject session MCP servers omit it. An ACP
-  adapter must register the supplied server to use these tools. The native Codex,
-  Cursor and Local Claude connections still receive only the browser lease.
+- Each local protocol connection (`LocalClaudeConnection`, `CodexSessionHost`, `AcpConnection`, and
+  `CursorConnection`) owns a `LocalSessionCapabilityHost` that acquires at most one stateful
+  Streamable HTTP Session MCP Gateway lease (`cherry_studio`, or `cherry_studio_<shortHex>` under
+  ACP `unique-session-mcp`) from `ApiGatewayService (surface: 'internal')` at
+  `/v1/internal/mcp/:leaseId`. That endpoint is unreachable on `surface === 'public'` and OpenAPI
+  docs, accepts only matching `mcp-session` scoped tokens, and operates independently of
+  `feature.api_gateway.enabled`. When a session has no active Cherry capabilities, no listener or
+  lease is created.
+- `SessionMcpGateway` composes up to five providers (`BuiltinDomainProvider`, `AutomationProvider`,
+  `RedactionProvider` on non-headless ACP sessions, `ExternalMcpProvider`, `SkillsProvider`), enforces a dynamic
+  wire tool name budget (`<= 44` chars on `cherry_studio`, tightened automatically under longer ACP
+  `unique-session-mcp` suffixes so `mcp__<wireServerName>__<wireName>` stays `<= 64` chars) with
+  SHA-256 truncation and O(1) reverse display lookup, and runs a single unified `tools/call`
+  approval gate (Plan, headless, live `disabledTools`, manual approval).
+  `unwrapCherryGatewayToolName` restores canonical `mcp__<domain>__<tool>` identities (mapping
+  `redaction` to `app` and supporting `mcp__`, dot, and colon variants) for stored `disabledTools`
+  rules and built-in UI cards. Codex receives `approvedTools` from the active lease; ACP
+  auto-delegation (`isCherryGatewayWireTool` delegating to `@cherrystudio/agent-runtime`) allows
+  only `kind === 'other'` tools carrying an explicit prefix for that session's
+  `gatewayWireServerName`.
+- When an ACP harness lacks HTTP MCP support, `stdioHttpMcpShim.ts` bridges stdio to HTTP, opens a
+  `GET` SSE stream after `initialize` to forward `notifications/tools/list_changed`, reconnects with
+  backoff while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
+- Per-agent `browserControl` (`inherit`, `readonly`, or `disabled`, defaulting to `disabled` for
+  custom ACP) and session mode (`plan` / `readOnly`) enforce read-only or disabled isolation via
+  `isHostBrowserControlAllowed` and `isHostBrowserControlReadOnly`. Headless scheduled tasks omit
+  browser injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting the
+  session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter must
+  register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP bridge
+  receives the MCP descriptor, but registering that descriptor with Pi on session creation and
+  resume remains pending in `pi-acp@0.0.34`.
+- For custom local profiles, `AgentEditDialog` exposes a read-only runtime badge with a direct
+  **Runtime settings** button (`/settings/local-agents?id=<agentId>`) plus independent per-binding
+  `browserControl` and `model` controls.
+- Harness-owned capabilities live in `packages/agent-runtime*`: browser-safe preset declarations
+  (`skillMount`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
+  `RuntimeMcpEndpoint` / strict wire-name matching & normalization, attached Skill prompt appendix
+  and `/skill:*` expansion (`commands.ts`), `FallbackSystemPromptTracker` and
+  `SkillMountHost` / `CliSkillMountAdapter` (`./stdio`), Claude's `claudeSkillMountAdapter`, and
+  `localClaudeOptions({ isolateProjectConfig, plugins })`. `localAgentSkillMount.ts` stays strictly
+  preset-blind and reuses `unlinkNestedSymlinks` from `agentDataDirectory.ts`.
+- Claude Code mounts attached Cherry skills via a side-effect-free `--plugin-dir` snapshot under
+  `skill-mounts/<sessionHash>` (removed on permanent session deletion including trashed sessions,
+  and swept by `agentOrphanSweep.ts`). Codex, ACP, and Cursor never use `home-overlay` for skills.
+  Shared `/skill:*` prompt expansion runs across `send` and `steer` independently of gateway tool
+  registration, while actual gateway `SkillsProvider` tool access requires `supportsSessionMcp`
+  and adapter registration of the supplied `cherry_studio` server (so OpenClaw omits the gateway
+  entirely via `supportsSessionMcp: false`, and bundled `pi-acp@0.0.34` cannot invoke gateway
+  skill tools until upstream MCP registration lands).
+- `reconcile()` splits `launchProfileSignature` (`instructions`, `memoryOverride`, `env_vars`,
+  `language`, `SOUL.md`/`USER.md` async stat), `gatewayCapabilitySignature` (persistent
+  `agent.knowledgeBaseIds`, active `mcps`), and `skillSignature` (enabled Skill IDs).
+  `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections are excluded from all
+  three restart signatures (`memory/FACT.md` and `disabledTools` trigger zero restarts). Ephemeral
+  turn-level KB selections update the live gateway in place via
+  `LocalSessionCapabilityHost.syncSelectedKnowledgeBaseIds` when a gateway is already mounted and
+  `kb_*` tools are already advertised or hot-reloadable over SSE, but still return `'rebuild'`
+  when KB access requires acquiring a missing gateway (on a `supportsSessionMcp` runtime) or
+  exposing previously unadvertised `kb_*` tools without an active SSE subscriber.
+  `gatewayCapabilitySignature` changes push `notifications/tools/list_changed` when an active
+  gateway has an open `GET` SSE subscriber, and fall back conservatively to `'rebuild'` otherwise.
+  `skillSignature` changes refresh dynamically on `mcp-gateway` runtimes only when a skill bridge
+  is already mounted (`hasSkillBridge`, i.e., skills were attached at connect time) and an active
+  gateway SSE subscriber exists; first skill attach (`0 -> >=1` without an existing skill bridge),
+  missing SSE subscribers, and `native-plugin` runtimes (Claude Code `--plugin-dir`) return
+  `'rebuild'`.
+- `LocalAgentMcpBridgeService` is retired and removed; all session-scoped MCP capabilities flow
+  through `ApiGatewayService` and `SessionMcpGateway`.
 
 When the active connection binds a native steer, the session scheduler saves the input
 against that connection's context before submitting it. Explicit refusal permits the
