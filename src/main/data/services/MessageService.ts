@@ -20,7 +20,6 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { chatMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { type MessageRow, messageTable } from '@data/db/schemas/message'
 import { topicTable } from '@data/db/schemas/topic'
-import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
@@ -73,6 +72,8 @@ import {
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
+import { modelService } from './ModelService'
+import { isProviderIdentityAvailable, providerAvailabilityColumns } from './ProviderService'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -1120,17 +1121,17 @@ export class MessageService {
         continue
       }
       // Deleting a model clears the message FK, but the snapshot still identifies the resend target.
-      const target = tx
-        .select({ isEnabled: userProviderTable.isEnabled, modelId: userModelTable.id })
+      const provider = tx
+        .select({ ...providerAvailabilityColumns, isEnabled: userProviderTable.isEnabled })
         .from(userProviderTable)
-        .leftJoin(userModelTable, eq(userModelTable.id, uniqueModelId))
         .where(eq(userProviderTable.providerId, providerId))
         .get()
-      if (!target) throw DataApiErrorFactory.notFound('Provider', providerId)
-      if (!target.isEnabled) {
+      if (!provider || !isProviderIdentityAvailable(provider))
+        throw DataApiErrorFactory.notFound('Provider', providerId)
+      if (!provider.isEnabled) {
         throw DataApiErrorFactory.invalidOperation('create sibling message', aiStreamAdmissionReasons.PROVIDER_DISABLED)
       }
-      if (!target.modelId) throw DataApiErrorFactory.notFound('Model', uniqueModelId)
+      if (!modelService.findByIdTx(tx, uniqueModelId)) throw DataApiErrorFactory.notFound('Model', uniqueModelId)
     }
   }
 

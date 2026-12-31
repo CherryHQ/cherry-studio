@@ -2748,6 +2748,35 @@ describe('MessageService', () => {
       expect(topicService.getById('topic-1').activeNodeId).toBe(sibling.id)
     })
 
+    it.each(['yi', 'local-llm'])(
+      'rejects a persisted but unavailable %s resend target before forking',
+      async (providerId) => {
+        await seedMultiModelTree()
+        dbh.db.insert(userProviderTable).values({ providerId, name: providerId, orderKey: 'z1' }).run()
+        dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
+        const id = createUniqueModelId(providerId, 'missing-bundle')
+        dbh.db
+          .insert(userModelTable)
+          .values({
+            id,
+            providerId,
+            modelId: 'missing-bundle',
+            presetModelId: 'missing-bundle',
+            name: 'Model',
+            orderKey: 'z1',
+            isEnabled: true
+          })
+          .run()
+        dbh.db.update(messageTable).set({ modelId: id }).where(eq(messageTable.id, 'm-a2')).run()
+
+        expect(() => messageService.createSibling('m-root', mainText('edited'))).toThrow(
+          expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+        )
+        expect(topicService.getById('topic-1').activeNodeId).toBe('m-follow')
+        expect(messageService.getById('m-root').siblingsGroupId).toBe(0)
+      }
+    )
+
     it.each(['model', 'provider'])('keeps the active branch when a resend %s was deleted', async (removed) => {
       await seedMultiModelTree()
       dbh.db.update(userProviderTable).set({ isEnabled: true }).run()
