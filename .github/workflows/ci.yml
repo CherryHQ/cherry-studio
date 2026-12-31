@@ -327,7 +327,18 @@ jobs:
       # Leave one of the runner's four cores free for timer and subprocess tests.
       - name: Run affected tests
         run: |
-          trap 'cat /sys/fs/cgroup/memory.{peak,events} 2>/dev/null || true' EXIT
+          report_memory() {
+            local group
+            group=$(sed -n 's/^0:://p' /proc/self/cgroup) || group=
+            echo "Test step cgroup: ${group:-unavailable}"
+            if [[ -n "$group" && -r "/sys/fs/cgroup$group/memory.peak" ]]; then
+              echo "Cgroup peak bytes and memory events"
+              cat "/sys/fs/cgroup$group"/memory.{peak,events} 2>/dev/null || true
+            fi
+            echo "Runner memory at step exit and system OOM kills since boot"
+            grep -hE '^(MemAvailable:|MemTotal:|oom_kill )' /proc/meminfo /proc/vmstat || true
+          }
+          trap report_memory EXIT
           pnpm exec vitest run --changed "$TEST_BASE" --maxWorkers=3 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   main-test-shard:
