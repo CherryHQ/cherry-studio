@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import type { RecognitionSegment } from '../../capabilities/asr/protocol'
+import type { RecognitionSegment, SpeechDetection } from '../../capabilities/asr/protocol'
 import { CPU_LOCAL_INFERENCE_PROFILE } from '../inferenceAcceleration'
 import type { AsrInferenceContract } from '../inferenceProcess'
 import { loadInferenceEntries } from './inferenceEntryHarness'
@@ -17,7 +17,7 @@ import { loadInferenceEntries } from './inferenceEntryHarness'
  */
 const SHERPA_FAKE = String.raw`
 const CHUNK = 15360, LOOK_AHEAD = 8000
-const stats = { streams: 0 }
+const stats = { streams: 0, thresholds: [] }
 class OnlineStream {
   constructor() { stats.streams++; this.accepted = 0; this.decoded = 0; this.chunkStart = 0; this.runs = []; this.last = 0 }
   acceptWaveform({ samples }) {
@@ -49,7 +49,7 @@ class OnlineRecognizer {
   }
 }
 class Vad {
-  constructor() { this.reset() }
+  constructor(config) { stats.thresholds.push(config.sileroVad.threshold); this.reset() }
   reset() { this.loud = 0; this.quiet = 0; this.detected = false }
   clear() {}
   acceptWaveform(samples) {
@@ -66,6 +66,7 @@ module.exports = { OnlineRecognizer, Vad, stats }
 
 const SAMPLE_RATE = 16_000
 const CHUNK = 1600
+type Metadata = AsrInferenceContract['streams']['recognize']['output']['metadata']
 type Input = { settle: true } | { samples: Float32Array; startFrame?: number }
 
 let appPath: string
@@ -82,7 +83,18 @@ function speak(...words: [word: number, seconds: number][]): Float32Array {
   return joined
 }
 
-async function recognize(inputs: Input[], { directory = '/models', signal = new AbortController().signal } = {}) {
+interface Options {
+  directory?: string
+  signal?: AbortSignal
+  detection?: SpeechDetection
+  /** Receives everything in the order it was reported. */
+  updates?: Metadata[]
+}
+
+async function recognize(
+  inputs: Input[],
+  { directory = '/models', signal = new AbortController().signal, detection, updates }: Options = {}
+) {
   const { recognizeStream } = await import('../utilityEntries/inferenceStreamingAsr')
   const segments: (Omit<RecognitionSegment, 'text'> & { text: string; heardSeconds: number })[] = []
   const decoder = new TextDecoder()
@@ -95,12 +107,14 @@ async function recognize(inputs: Input[], { directory = '/models', signal = new 
         joiner: `${directory}/joiner.onnx`,
         tokens: `${directory}/tokens.txt`,
         voiceActivityDetector: `${directory}/vad.onnx`
-      }
+      },
+      detection
     },
     {
       signal,
       logger: { debug() {}, info() {}, warn() {}, error() {} },
       write: async ({ metadata, payload }: AsrInferenceContract['streams']['recognize']['output']) => {
+        updates?.push(metadata)
         if (metadata.type !== 'segment') return
         const { type: _, ...segment } = metadata
         const words = JSON.parse(decoder.decode(payload))
@@ -227,8 +241,50 @@ describe('streaming recognition', () => {
     expect(segments.at(-1)).toMatchObject({ final: true, text: 'w1 w2' })
   })
 
-  it('reports nothing for silence', async () => {
-    await expect(recognize([{ samples: speak([0, 5]) }])).resolves.toEqual([])
+  it('writes nothing for silence, but says how far it has listened', async () => {
+    const updates: Metadata[] = []
+    await expect(recognize([{ samples: speak([0, 5]) }], { updates })).resolves.toEqual([])
+
+    const progress = updates.filter((update) => update.type === 'progress')
+    expect(progress).toHaveLength(50)
+    expect(progress.some(({ speaking }) => speaking)).toBe(false)
+    const heard = progress.map(({ at }) => at)
+    for (const [index, at] of heard.entries()) expect(Math.abs(at - (index + 1) / 10)).toBeLessThan(0.033)
+  })
+
+  it('says that someone is speaking while it has no words yet', async () => {
+    const updates: Metadata[] = []
+    await recognize([{ samples: speak([0, 1], [1, 0.8]) }], { updates })
+    expect(updates.filter((update) => update.type === 'progress' && update.speaking).length).toBeGreaterThan(3)
+  })
+
+  it('answers a request to settle after the last segment before it', async () => {
+    const updates: Metadata[] = []
+    await recognize([{ samples: speak([1, 1]) }, { settle: true }, { settle: true }], { updates })
+    expect(updates.slice(-3)).toMatchObject([
+      { type: 'segment', final: true },
+      { type: 'settled' },
+      { type: 'settled' }
+    ])
+  })
+
+  it.each([
+    [0.5, [2, 3]],
+    [1, [1, 2, 3]]
+  ])('hears %s seconds from before speech was noticed, and nothing twice', async (lookbackSeconds, heard) => {
+    // The first word is too short to be noticed by itself. The detector notices the second one 0.26 s late.
+    const samples = speak([0, 3], [1, 0.1], [0, 0.4], [2, 1], [0, 3], [3, 1], [0, 1])
+    const settled = (await recognize([{ samples }], { detection: { lookbackSeconds } })).filter(({ final }) => final)
+    expect(wordNumbers(settled)).toEqual(heard)
+  })
+
+  it('uses the threshold of the caller and the usual one for everybody else', async () => {
+    const inputs = [{ samples: speak([1, 1], [0, 1]) }]
+    await recognize(inputs, { detection: { threshold: 0.35 } })
+    await recognize(inputs)
+    await recognize(inputs, { detection: { threshold: 0.35 } })
+    const { stats } = createRequire(path.join(appPath, 'index.js'))('sherpa-onnx-node')
+    expect(stats.thresholds).toEqual([0.35, 0.2])
   })
 
   it('does not hand words of a failed stream to the next one', async () => {

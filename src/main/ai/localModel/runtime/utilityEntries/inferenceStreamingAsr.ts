@@ -10,8 +10,7 @@ const VAD_WINDOW_SIZE = 512
 const MAX_CHUNK_BYTES = 6400
 /** Lower than usual, because voices far from the microphone are missed otherwise. */
 const VAD_THRESHOLD = 0.2
-/** Audio kept from before speech was noticed, so that the first syllable is not cut off. */
-const LOOKBACK_WINDOWS = Math.ceil((0.5 * SAMPLE_RATE) / VAD_WINDOW_SIZE)
+const LOOKBACK_SECONDS = 0.5
 /** After this, voice detection ends the stretch at the next short pause. After twice as long it is cut anywhere. */
 const MAX_STRETCH_SECONDS = 15
 /** The model looks ahead and needs silence after speech to give out its last words. */
@@ -19,7 +18,6 @@ const TRAILING_SILENCE = new Float32Array(2.2 * SAMPLE_RATE)
 
 interface Engine {
   recognizer: any
-  detector: any
   /** Reused for every stretch: only the garbage collector frees native streams, and it cannot see their memory. */
   stream: any
   /** Seconds of audio the native stream has taken since it was created. */
@@ -28,10 +26,13 @@ interface Engine {
   dispose?: undefined
 }
 
+const loadError = (cause: unknown) =>
+  Object.assign(new Error('ASR model initialization failed', { cause }), { code: 'ASR_MODEL_LOAD_FAILED' })
+
 function loadEngine(paths: StreamingAsrModelPaths): Promise<Engine> {
   return cacheResource<Engine>(`streaming-asr|${JSON.stringify(paths)}`, async () => {
     try {
-      const { OnlineRecognizer, Vad } = getSherpa()
+      const { OnlineRecognizer } = getSherpa()
       const recognizer = new OnlineRecognizer({
         featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
         modelConfig: {
@@ -44,11 +45,23 @@ function loadEngine(paths: StreamingAsrModelPaths): Promise<Engine> {
         decodingMethod: 'greedy_search',
         enableEndpoint: 0
       })
-      const detector = new Vad(
+      return { recognizer, stream: recognizer.createStream(), accepted: 0 }
+    } catch (cause) {
+      throw loadError(cause)
+    }
+  })
+}
+
+/** One detector for each threshold, because it cannot be changed later. */
+function loadDetector(model: string, threshold: number): Promise<any> {
+  return cacheResource(`streaming-asr-detector|${threshold}|${model}`, async () => {
+    try {
+      const { Vad } = getSherpa()
+      return new Vad(
         {
           sileroVad: {
-            model: paths.voiceActivityDetector,
-            threshold: VAD_THRESHOLD,
+            model,
+            threshold,
             minSilenceDuration: 0.4,
             minSpeechDuration: 0.25,
             maxSpeechDuration: MAX_STRETCH_SECONDS,
@@ -61,9 +74,8 @@ function loadEngine(paths: StreamingAsrModelPaths): Promise<Engine> {
         },
         60
       )
-      return { recognizer, detector, stream: recognizer.createStream(), accepted: 0 }
     } catch (cause) {
-      throw Object.assign(new Error('ASR model initialization failed', { cause }), { code: 'ASR_MODEL_LOAD_FAILED' })
+      throw loadError(cause)
     }
   })
 }
@@ -75,14 +87,28 @@ class LiveRecognition {
   private rest = new Float32Array(0)
   /** Samples given to voice detection. */
   private consumed = 0
+  private readonly lookbackWindows: number
   private lookback: Float32Array[] = []
   private stretch?: { start: number; acceptedBefore: number }
   private index = 0
   private latest?: RecognitionSegment
 
-  constructor(private readonly engine: Engine) {
-    engine.detector.reset()
-    engine.detector.clear()
+  constructor(
+    private readonly engine: Engine,
+    private readonly detector: any,
+    lookbackSeconds: number
+  ) {
+    this.lookbackWindows = Math.ceil((lookbackSeconds * SAMPLE_RATE) / VAD_WINDOW_SIZE)
+    this.forgetSound()
+  }
+
+  /** Seconds of the stream that were listened to. */
+  get now(): number {
+    return this.consumed / SAMPLE_RATE
+  }
+
+  get speaking(): boolean {
+    return this.stretch !== undefined
   }
 
   push(samples: Float32Array): RecognitionSegment[] {
@@ -110,9 +136,7 @@ class LiveRecognition {
     }
     // The padding above is not part of the caller's audio and must not shift later times.
     this.taken = this.consumed = taken
-    this.engine.detector.reset()
-    this.engine.detector.clear()
-    this.lookback = []
+    this.forgetSound()
     return segments
   }
 
@@ -121,8 +145,15 @@ class LiveRecognition {
     if (this.stretch) this.engine.recognizer.reset(this.engine.stream)
   }
 
+  private forgetSound(): void {
+    this.detector.reset()
+    this.detector.clear()
+    this.lookback = []
+  }
+
   private pushWindow(window: Float32Array): RecognitionSegment | undefined {
-    const { detector, recognizer, stream } = this.engine
+    const { detector } = this
+    const { recognizer, stream } = this.engine
     this.consumed += window.length
     detector.acceptWaveform(window)
     while (!detector.isEmpty()) detector.pop()
@@ -130,7 +161,7 @@ class LiveRecognition {
     if (!this.stretch) {
       if (!speaking) {
         this.lookback.push(window)
-        if (this.lookback.length > LOOKBACK_WINDOWS) this.lookback.shift()
+        if (this.lookback.length > this.lookbackWindows) this.lookback.shift()
         return undefined
       }
       const held = (this.lookback.length + 1) * VAD_WINDOW_SIZE
@@ -142,10 +173,6 @@ class LiveRecognition {
     if (!speaking || this.now - this.stretch.start > 2 * MAX_STRETCH_SECONDS) return this.close()
     if (!recognizer.isReady(stream)) return undefined
     return this.read(false)
-  }
-
-  private get now(): number {
-    return this.consumed / SAMPLE_RATE
   }
 
   private accept(samples: Float32Array): void {
@@ -191,12 +218,15 @@ function readSamples(payload?: Uint8Array): Float32Array {
 }
 
 export const recognizeStream: UtilityProcessStreamHandlers<AsrInferenceContract>['recognize'] = async (
-  { modelPaths },
+  { modelPaths, detection: { threshold = VAD_THRESHOLD, lookbackSeconds = LOOKBACK_SECONDS } = {} },
   { input, signal, write }
 ) => {
-  const engine = await loadEngine(modelPaths)
+  const [engine, detector] = await Promise.all([
+    loadEngine(modelPaths),
+    loadDetector(modelPaths.voiceActivityDetector, threshold)
+  ])
   signal.throwIfAborted()
-  const recognition = new LiveRecognition(engine)
+  const recognition = new LiveRecognition(engine, detector, lookbackSeconds)
   const encoder = new TextEncoder()
   const publish = async (segments: RecognitionSegment[]) => {
     for (const { index, revision, start, end, final, words } of segments) {
@@ -214,12 +244,16 @@ export const recognizeStream: UtilityProcessStreamHandlers<AsrInferenceContract>
       signal.throwIfAborted()
       if (metadata.type === 'settle') {
         await publish(recognition.settle())
+        await write({ metadata: { type: 'settled' } })
         continue
       }
       if (metadata.startFrame !== frames) throw new Error('Invalid ASR PCM sequence')
       const samples = readSamples(payload)
       frames += samples.length
-      await publish(recognition.push(samples))
+      const segments = recognition.push(samples)
+      await publish(segments)
+      if (!segments.length)
+        await write({ metadata: { type: 'progress', at: recognition.now, speaking: recognition.speaking } })
     }
     await publish(recognition.settle())
     return null
