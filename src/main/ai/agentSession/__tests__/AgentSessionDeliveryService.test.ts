@@ -117,6 +117,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByWorkspace: () => [],
+    listAgentIdsBySessionIds: () => new Map(),
     listSystemWorkspaceSessions: mocks.listSystemWorkspaceSessions,
     restore: mocks.restore,
     notifyPurged: vi.fn(),

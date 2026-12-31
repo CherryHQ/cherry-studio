@@ -199,7 +199,7 @@ export async function assertAgentDataDirectory(agentsDataRoot: string, agentId: 
   return agentDataPath
 }
 
-async function unlinkNestedSymlinks(dirPath: string): Promise<void> {
+export async function unlinkNestedSymlinks(dirPath: string): Promise<void> {
   const entries = await readdir(dirPath).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error

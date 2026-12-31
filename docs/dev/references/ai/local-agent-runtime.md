@@ -39,7 +39,14 @@ sources:
   - src/main/services/cliHost
   - src/main/services/localRuntime
   - src/main/services/localAgentCredentials.ts
-  - src/main/ai/mcp/LocalAgentMcpBridgeService.ts
+  - src/main/ai/mcp/gateway
+  - src/main/ai/runtime/LocalSessionCapabilityHost.ts
+  - src/main/ai/runtime/localAgentSkillMount.ts
+  - packages/agent-runtime/src/fallbackSystemPrompt.ts
+  - packages/agent-runtime/src/mcpEndpoint.ts
+  - packages/agent-runtime/src/skillMount.ts
+  - packages/agent-runtime-claude-code/src/skillMount.ts
+  - src/main/features/apiGateway/routes/internalMcp.ts
   - src/main/services/deepSeekHarness
   - src/main/services/OpenClawService.ts
   - src/main/features/apiGateway/proxyStream.ts

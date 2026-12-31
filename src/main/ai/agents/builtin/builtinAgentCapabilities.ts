@@ -33,10 +33,12 @@ import {
   webPlugin,
   workspacePlugin
 } from '@main/services/plugins/builtinAgentPlugins'
+import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import { AGENT_CREATE_TOOL_NAME, ASSISTANT_CREATE_TOOL_NAME, CONFIG_UPDATE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
+import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 import { AGENT_TYPES, type AgentEntity, type AgentType } from '@shared/data/api/schemas/agents'
 
@@ -228,19 +230,32 @@ export function hostToolsEnabled(
 
 /** Shared surface policy for automation tools and their bundled skills. */
 export function resolveAutomationAccess(
-  agent: Pick<AgentEntity, 'configuration' | 'disabledTools'>,
+  agent: Pick<AgentEntity, 'configuration' | 'disabledTools'> & Partial<Pick<AgentEntity, 'type' | 'localRuntime'>>,
   options: { channelLinked: boolean; browserEnabled?: boolean; computerUseEnabled?: boolean }
 ): { browser: boolean; computer: boolean } {
   const local = !options.channelLinked && resolveAgentCapabilities(agent).environment === 'open'
+  const isLocalRuntime = agent.type === 'local'
+  const localBrowserAllowed =
+    !isLocalRuntime ||
+    (resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsBrowserMcp &&
+      resolveLocalAgentBrowserControl(agent.localRuntime ?? {}) !== 'disabled')
   return {
-    browser: local && options.browserEnabled === true && !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
-    computer: local && options.computerUseEnabled === true && !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
+    browser:
+      local &&
+      localBrowserAllowed &&
+      options.browserEnabled === true &&
+      !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
+    computer:
+      local &&
+      !isLocalRuntime &&
+      options.computerUseEnabled === true &&
+      !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
   }
 }
 
 /** Resolve Cherry-owned domain MCP servers for tool mounting and approval policy. */
 export function resolveMountedMcpServers(
-  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools'>,
+  agent: Pick<AgentEntity, 'type' | 'configuration' | 'disabledTools' | 'localRuntime'>,
   {
     channelLinked,
     browserEnabled = false,
