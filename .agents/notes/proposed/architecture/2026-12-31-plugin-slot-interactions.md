@@ -38,7 +38,7 @@ The Server publishes the fallback, display props and permitted actions. Main own
 - Only a page selection needs a panel. A command or native host action works without `panel`, `readPage` or `apps/index.html`. A commit must neither depend on nor trigger page navigation.
 - The Server fallback binds the exact button ID, accessible label, visible facts and opaque reference within a slot. A Worker may narrow availability. It cannot substitute a target, add a field to a submission, change an approved choice or enable a forbidden operation.
 - Edits never query the Server. A refresh can replace available actions without changing the target of an existing draft. A click uses the effective values the user reviewed, including untouched defaults and explicit empty values.
-- A model can suggest text only. The user can inspect, replace or cancel the draft. The comparison, prompt, output and Worker grant confer no authority to run Git. No Agent turn or tool is involved.
+- For a Git commit, the model can only suggest text. The user can inspect, replace or cancel the draft. The comparison, prompt, output and Worker grant confer no authority to run Git. No Agent turn or tool is involved.
 
 ## Lifecycle, failure, and recovery
 
@@ -53,7 +53,7 @@ flowchart TD
   C -->|invalidate affected queries| R
   M -->|inspect| D[Focus matching native diff]
   M -->|commit action| A[Open editable confirmation]
-  A -->|explicit generation request| Q[Git Server calls ctx.model]
+  A -->|explicit generation request| Q[Git Server uses the quick text model]
   Q -->|suggestion or manual fallback| A
   A -->|user confirms| T{Check live checkout and changes}
   T -->|match| C
@@ -70,7 +70,7 @@ Release pending reads, subscriptions and handlers on scope loss. Abort cancellab
 
 ## Falsifiable assumptions and revisit conditions
 
-One shared read should suffice when a badge and summary overlap. Measure query calls, including for invisible summaries, and reject a design where mounting a duplicate consumer adds work. If bounded frames fail to keep up with typing, measure frame cost and edit latency before considering a different transport. If the full change set cannot fit, keep the current native interaction until a bounded presentation preserves selection across the entire set.
+One shared read should suffice when a badge and summary overlap. Measure query calls, including for invisible summaries, and reject a design where mounting a duplicate consumer adds work. If bounded frames fail to keep up with typing, measure frame cost and edit latency before considering a different transport. For a large checkout, verify that the summary sends only aggregate counts and its size stays independent of the number of files.
 
 ## Alternatives considered
 
@@ -130,12 +130,21 @@ Keep the full file list in the Server. Send only bounded display data and action
 
 Choosing a commit action starts one suggestion. The Git package provides a default prompt in its settings and a bounded description of the working changes. The Server calls `ctx.model.generateText` with the quick slot. Require the signed `model.generate` capability and an active grant. Main resolves the host quick model with the standard default fallback, performs a cancellable text-only utility request and returns text without exposing provider identity or secrets. No background calls, Agent turns, tool calls or automatic retries. A denied grant, absent model or failed request leaves manual editing available. Ignore late output after an edit, dismissal, checkout change or revocation. Generation never commits or pushes. Confirming runs the reviewed operation once.
 
+### Host models
+
+Official Servers use `ctx.model`. The host resolves preferences, makes requests and holds credentials. Slots, Workers and pages receive only the output the plugin chooses to display. Consent is separate for text and images.
+
+- `model.generate` grants `generateText({ model, prompt, system?, signal? })`. The `default` slot uses the default chat model. The `quick` slot uses the quick model and falls back to default chat when unset. Git requests only this grant and selects `quick`.
+- `model.image.generate` grants `generateImage({ prompt, signal? })` using only the default painting model. There is no fallback to a chat model. Return a bounded list of images with `mimeType` and `base64`. The host can reclaim temporary files and exposes no paths, file read operation or credentials.
+
+Allow one in-flight generation per activation. Accept only the designated slots and bounded text input. Report an unavailable model or provider failure with a stable code. Cancellation, deactivation and revocation abort the request. Restoring a grant cannot revive an old reply. Generation creates no Agent turn or tool call.
+
 ## Compatibility and migration
 
 1. Separate dispatch from page selection. Keep existing page bindings and GitHub behavior with one dispatch path (AC1–AC3).
 2. Add local field events, validated submission and asynchronous feedback to both live and fallback forms where applicable (AC4–AC6).
 3. Deliver mounted demand through the shared reader and verify query counts before moving file reads (AC7–AC8).
-4. Add the permissioned quick model API and migrate the [native Git summary](../../implemented/architecture/2026-12-28-git-official-package.md) with its quick actions (AC9–AC13). Retire the separate blocks and file selection contracts once the packaged interaction is verified.
+4. Add the permissioned host model API and migrate the [native Git summary](../../implemented/architecture/2026-12-28-git-official-package.md) with its quick actions (AC9–AC14). Retire the separate blocks and file selection contracts once the packaged interaction is verified.
 
 Ship matching host and SDK contracts under the [existing compatibility policy](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md). Check support before loading a new package. Do not infer capabilities from an unreleased working-tree version or add a second compatibility dispatcher. Keep existing click-only views, route bindings, chat documents and saved selections valid.
 
@@ -156,6 +165,7 @@ Branch selection, project settings, worktree provisioning, cloning and the nativ
 - AC11 — A rejected commit preserves the message. A failed push after commit reports the revision and offers only push for retry. No ambiguous write is automatically replayed. (verification: Electron)
 - AC12 — Compare native and packaged Overview at the same narrow width in English and Chinese. Large lists and long paths do not expand the document or require selection paging. (verification: packaged artifact)
 - AC13 — A scoped quick request uses the configured prompt and quick model or its default fallback. Denial, deactivation, cancellation and provider failure expose no credentials and cannot overwrite manual edits. A badge, hover, standalone push and normal refresh issue zero model calls. (verification: unit)
+- AC14 — Default text uses only default chat. Images require a separate grant, use only the painting model and return usable image data. Missing grants or models, revocation followed by a new grant, malformed output and excessive output cannot disclose data or trigger a different model. (verification: unit)
 
 ## Risks
 

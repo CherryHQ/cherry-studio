@@ -38,7 +38,7 @@ Status: proposed
 - 只有选择插件页面需要面板。服务端命令和原生宿主操作在没有 `panel`、`readPage` 和 `apps/index.html` 时仍可执行。提交既不得依赖页面跳转，也不得触发页面跳转。
 - 当前插槽的回退文档绑定按钮 ID、无障碍标签、可见信息和精确的动作引用。Worker 可以进一步禁用操作，不能替换目标、追加提交字段、篡改已核准的选项或解禁操作。
 - 本地编辑不会查询服务端。刷新可以替换可用操作，不能改变已有草稿的业务目标。用户点击时按界面上核对过的有效值提交，包括未编辑的默认值和主动清空的值。
-- 模型只能建议文本。用户可核对、改写或取消草稿。比较结果、提示词、模型输出和 Worker 授权都不能授予 Git 写权限。流程不创建智能体轮次或工具。
+- 对 Git 提交而言，模型只能建议文本。用户可核对、改写或取消草稿。比较结果、提示词、模型输出和 Worker 授权都不授权执行任何 Git 操作。流程不发起智能体轮次，也不调用工具。
 
 ## 生命周期、故障与恢复
 
@@ -53,7 +53,7 @@ flowchart TD
   C -->|invalidate affected queries| R
   M -->|inspect| D[Focus matching native diff]
   M -->|commit action| A[Open editable confirmation]
-  A -->|explicit generation request| Q[Git Server calls ctx.model]
+  A -->|explicit generation request| Q[Git Server uses the quick text model]
   Q -->|suggestion or manual fallback| A
   A -->|user confirms| T{Check live checkout and changes}
   T -->|match| C
@@ -70,7 +70,7 @@ flowchart TD
 
 ## 可证伪假设与重审条件
 
-徽标与摘要同时出现时，一次共享读取应足够。统计查询次数，覆盖摘要不可见的情形，重复挂载相同消费者不应增加查询。若受限大小的整帧更新跟不上输入，先测量帧开销和编辑延迟，再评估是否调整传输方式。若改动文件过多，必须先在现有限额内保留跨全部文件的选择能力，才能替换原生交互。
+徽标与摘要同时出现时，一次共享读取应足够。统计查询次数，覆盖摘要不可见的情形，重复挂载相同消费者不应增加查询。若受限大小的整帧更新跟不上输入，先测量帧开销和编辑延迟，再评估是否调整传输方式。用大仓库验证摘要只传汇总计数，大小不随文件数量增长。
 
 ## 考虑过的替代方案
 
@@ -130,12 +130,21 @@ function RenameForm({ renameRef, label, fieldLabel, initialValue, pending }: Pro
 
 选择提交操作后生成一次建议。Git 插件在自己的偏好设置中提供默认提示词，并整理长度受限的工作树变更说明。服务端通过 `ctx.model.generateText` 调用快速模型。须在签名清单中声明 `model.generate` 并持有有效授权。主进程按宿主的快速模型偏好和默认模型回退规则，发起可取消的纯文本辅助请求，只返回文本，不暴露提供商身份或凭据。禁止后台调用、智能体轮次、工具调用和自动重试。权限被拒、未配置模型或请求失败时仍可手写。用户已编辑、关闭窗口、切换工作树或撤权后，忽略迟到结果。生成信息不会提交或推送。确认后只执行一次核对过的操作。
 
+### 宿主模型
+
+官方插件的 Server 使用 `ctx.model`，由宿主解析偏好、调用模型并管理凭据。界面、Worker 和网页只接收插件选择展示的结果。用户授权按生成内容区分。
+
+- `model.generate` 允许调用 `generateText({ model, prompt, system?, signal? })`。`default` 使用默认聊天模型，`quick` 优先使用快速模型，未设置时回退到默认聊天模型。Git 仅申请此权限，并选择 `quick`。
+- `model.image.generate` 单独允许调用 `generateImage({ prompt, signal? })`。只使用默认绘图模型，不回退到聊天模型。返回大小受限的图片列表，每项包含 `mimeType` 与 `base64`。宿主可回收临时文件，不向插件开放文件路径、文件读取接口或凭据。
+
+每次激活最多同时生成一次。只接受指定用途和有长度上限的文本。模型未配置或服务失败时返回稳定的错误码。取消、停用或撤权会中止请求，此后重新授权也不接收旧结果。生成不会启动智能体会话或工具。
+
 ## 兼容性与迁移
 
 1. 将操作分发与页面选择分开。沿用现有页面绑定和 GitHub 行为，统一走一条分发路径（AC1–AC3）。
 2. 补齐本地字段事件、提交校验和异步反馈，实时视图与回退表单共用适用的能力（AC4–AC6）。
 3. 通过共享读取传递挂载需求，先验证查询次数，再迁移文件读取（AC7–AC8）。
-4. 增加受权限约束的快速模型接口，迁移[原生 Git 摘要](../../implemented/architecture/2026-12-28-git-official-package.md)及快捷操作（AC9–AC13）。验证打包交互后退役原有独立区块和逐文件选择契约。
+4. 增加受权限约束的宿主模型接口，迁移[原生 Git 摘要](../../implemented/architecture/2026-12-28-git-official-package.md)及快捷操作（AC9–AC14）。验证打包交互后退役原有独立区块和逐文件选择契约。
 
 按照[现有兼容性策略](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md)配套交付宿主与 SDK 契约，加载新包前核验支持范围。不依据未发布的工作区版本号推断能力，也不另建兼容分发路径。已有只处理点击的视图、路由绑定、聊天文档和保存的选择继续有效。
 
@@ -156,6 +165,7 @@ function RenameForm({ renameRef, label, fieldLabel, initialValue, pending }: Pro
 - AC11 — 提交被拒时保留信息。提交后推送失败显示修订号，重试只推送。结果未知时不自动重放写操作。 (verification: Electron)
 - AC12 — 在相同窄宽度下对比英文、中文的原生概览与打包概览。大量文件与长路径不会扩大文档或要求分页选择。 (verification: packaged artifact)
 - AC13 — 有作用域的快速请求使用配置的提示词与快速模型或其默认回退。拒绝、停用、取消和提供商失败均不暴露凭据，也不会覆盖手写内容。徽标、悬浮、单独推送和普通刷新不调用模型。 (verification: unit)
+- AC14 — 默认文本请求只使用默认聊天模型。生图须单独授权，只使用绘图模型，返回可用图片数据。无授权、无模型、撤权后重新授权、无效输出或响应超限均不泄露数据或触发其他模型。 (verification: unit)
 
 ## 风险
 
