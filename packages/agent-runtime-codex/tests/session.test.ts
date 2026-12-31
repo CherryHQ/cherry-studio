@@ -1632,13 +1632,13 @@ it('serializes process-level stdio MCP servers in openThread for both headless a
     )
     try {
       await peer.handshake()
+      const models = await peer.read()
+      expect(models.method).toBe('model/list')
+      peer.send({ id: models.id, result: { data: [] } })
       if (headless) {
         const configRead = await peer.read()
         expect(configRead.method).toBe('config/read')
         peer.send({ id: configRead.id, result: { config: { mcp_servers: { legacy: {} } } } })
-      } else {
-        const models = await peer.read()
-        peer.send({ id: models.id, result: { data: [] } })
       }
       const start = await peer.read()
       expect(start).toMatchObject({
@@ -1657,11 +1657,9 @@ it('serializes process-level stdio MCP servers in openThread for both headless a
       peer.send({
         id: start.id,
         result: {
-          thread: {
-            id: headless ? 'headless-stdio' : 'interactive-stdio',
-            approvalPolicy: headless ? 'never' : 'on-request',
-            sandbox: { type: headless ? 'readOnly' : 'workspaceWrite' }
-          }
+          thread: { id: headless ? 'headless-stdio' : 'interactive-stdio' },
+          approvalPolicy: headless ? 'never' : 'on-request',
+          sandbox: { type: headless ? 'readOnly' : 'workspaceWrite' }
         }
       })
       await opened
