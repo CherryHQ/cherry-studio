@@ -7,13 +7,13 @@ import { Button, WarnTooltip } from '@cherrystudio/ui'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import { SettingDivider, SettingGroup } from '@renderer/components/SettingsPrimitives'
 import { usePluginNamespaceTranslation } from '@renderer/services/plugins/uiPluginRegistry'
-import type { PluginIconComponent, PluginSettingsTopic } from '@renderer/utils/pluginUi'
+import type { PluginIconComponent, PluginSettingsContribution } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { permissionsTopic } from '@shared/utils/pluginSurfaces'
 
 import { ClickableIconTooltip } from './ClickableIconTooltip'
-import { usePluginTopicValues } from './usePluginTopicValues'
+import { PluginTopicValues } from './PluginTopicValues'
 
 const dividerClassName = cn(settingsFlatDividerClassName, 'my-0')
 
@@ -68,15 +68,14 @@ function TopicRow({ icon: Icon, name, value, attention, onOpen }: TopicRowProps)
 interface PluginTopicRowsProps {
   readonly pluginId: string
   readonly generation: number
-  readonly topics: readonly PluginSettingsTopic[]
+  readonly settings: PluginSettingsContribution
   readonly official: PluginCatalogItem['official']
 }
 
-export function PluginTopicRows({ pluginId, generation, topics, official }: PluginTopicRowsProps) {
+export function PluginTopicRows({ pluginId, generation, settings, official }: PluginTopicRowsProps) {
   const { t } = useTranslation()
   const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
-  const values = usePluginTopicValues(pluginId, generation)
   const open = (topicId: string) =>
     void navigate({ to: '/app/marketplace/plugins/$pluginId/$topicId', params: { pluginId, topicId } })
 
@@ -84,29 +83,35 @@ export function PluginTopicRows({ pluginId, generation, topics, official }: Plug
     <>
       <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
         <SettingDivider className={dividerClassName} />
-        {topics.map(({ id, titleKey, icon }) => (
-          <div key={id}>
-            <TopicRow
-              icon={icon}
-              name={tPlugin(titleKey)}
-              value={values[id]?.label}
-              attention={values[id]?.attention}
-              onOpen={() => open(id)}
-            />
-            <SettingDivider className={dividerClassName} />
-          </div>
-        ))}
+        <PluginTopicValues pluginId={pluginId} generation={generation} source={settings.topicValues}>
+          {(values) =>
+            settings.topics?.map(({ id, titleKey, icon }) => (
+              <div key={id}>
+                <TopicRow
+                  icon={icon}
+                  name={tPlugin(titleKey)}
+                  value={values[id]?.label}
+                  attention={values[id]?.attention}
+                  onOpen={() => open(id)}
+                />
+                <SettingDivider className={dividerClassName} />
+              </div>
+            ))
+          }
+        </PluginTopicValues>
       </SettingGroup>
-      <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
-        <SettingDivider className={dividerClassName} />
-        <TopicRow
-          icon={ShieldCheck}
-          name={t('settings.plugins.permissions')}
-          value={permissionsSummary()}
-          onOpen={() => open(permissionsTopic)}
-        />
-        <SettingDivider className={dividerClassName} />
-      </SettingGroup>
+      {settings.permissionsPage !== false && (
+        <SettingGroup variant="plain" className={settingsFlatGroupClassName}>
+          <SettingDivider className={dividerClassName} />
+          <TopicRow
+            icon={ShieldCheck}
+            name={t('settings.plugins.permissions')}
+            value={permissionsSummary()}
+            onOpen={() => open(permissionsTopic)}
+          />
+          <SettingDivider className={dividerClassName} />
+        </SettingGroup>
+      )}
     </>
   )
 
