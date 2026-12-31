@@ -78,6 +78,42 @@ it('records only statically verified entries and access in a community review', 
   ).toThrow('Invalid package path')
   files.delete(worker)
   expect(() => readCommunityArchive(npmFixture(files, metadata))).toThrow('Missing or oversized Worker')
+
+  // protocol = 2 requires engines.sdk >= 1.2.0 and records sorted named worker views in the community review pin.
+  const v2Manifest = JSON.parse(example('alice.notes'))
+  const v2Ext = v2Manifest.extensions['com.cherryai.studio']
+  const betaPath = 'com.cherryai.studio/workers/beta-view.mjs'
+  const alphaPath = 'com.cherryai.studio/workers/alpha-view.mjs'
+  v2Ext.hostAccess = ['ui.worker']
+  v2Ext.workers = {
+    protocol: 2,
+    views: [
+      { id: 'beta-view', entry: './' + betaPath },
+      { id: 'alpha-view', entry: './' + alphaPath }
+    ]
+  }
+  const makeV2Bytes = () =>
+    npmFixture(
+      new Map([
+        ['plugin.json', Buffer.from(JSON.stringify(v2Manifest))],
+        ['com.cherryai.studio/server/index.mjs', Buffer.from('export default {}')],
+        [betaPath, source],
+        [alphaPath, source]
+      ]),
+      metadata
+    )
+  const oldSdkBytes = makeV2Bytes()
+  const oldSdkIntegrity = 'sha512-' + createHash('sha512').update(oldSdkBytes).digest('base64')
+  expect(() => inspectCommunityPackage(oldSdkBytes, oldSdkIntegrity)).toThrow(/1\.2\.0.*workers\.protocol = 2/)
+
+  v2Ext.engines.sdk = '^1.2.0'
+  const v2Bytes = makeV2Bytes()
+  const v2Integrity = 'sha512-' + createHash('sha512').update(v2Bytes).digest('base64')
+  expect(inspectCommunityPackage(v2Bytes, v2Integrity).entries).toEqual([
+    'server',
+    'worker:alpha-view',
+    'worker:beta-view'
+  ])
 })
 
 it('uses the Server and Worker contract in both the community editor and the reader', () => {

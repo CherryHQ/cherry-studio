@@ -1,10 +1,11 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { namespace, workerEntries } from '@cherrystudio/agent-plugin-format/extension'
+import { namespace, workerProtocolV2MinSdk } from '@cherrystudio/agent-plugin-format/extension'
 import { parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
 import { authoringSchema } from '@cherrystudio/agent-plugin-format/schema'
-import { workerProtocol } from '@cherrystudio/agent-plugin-format/workerSlots'
+import { workerProtocolV2 } from '@cherrystudio/agent-plugin-format/workerSlots'
+import { workerEntry } from '@cherrystudio/plugin-sdk/build'
 
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 
@@ -27,8 +28,12 @@ export function initProject(root: string, { name = 'alice.notes', worker, page, 
       [namespace]: {
         ...extension,
         ...(worker && {
+          engines: { ...extension.engines, sdk: '^' + workerProtocolV2MinSdk },
           hostAccess: ['ui.worker'],
-          workers: { protocol: workerProtocol, summary: { id: 'notes', entry: workerEntries.summary } }
+          workers: {
+            protocol: workerProtocolV2,
+            views: [{ id: 'notes', entry: workerEntry('notes') }]
+          }
         })
       }
     }
@@ -71,7 +76,7 @@ export function initProject(root: string, { name = 'alice.notes', worker, page, 
   }
   const entries = {
     server: 'src/server.tsx',
-    ...(worker && { workers: { summary: 'src/summary.tsx' } }),
+    ...(worker && { workers: { notes: 'src/summary.tsx' } }),
     ...(page && { page: { react: 'src/page.tsx' } })
   }
   const files: Record<string, string> = {

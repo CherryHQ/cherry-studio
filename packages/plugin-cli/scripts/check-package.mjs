@@ -51,7 +51,7 @@ function versionProject(cwd) {
 
 async function watch(cwd) {
   const source = join(cwd, 'src/summary.tsx')
-  const bundle = join(cwd, 'dist/com.cherryai.studio/workers/summary.mjs')
+  const bundle = join(cwd, 'dist/com.cherryai.studio/workers/notes.mjs')
   rmSync(join(cwd, 'dist'), { recursive: true })
   const child = spawn(process.execPath, ['node_modules/@cherrystudio/plugin-cli/dist/cli.mjs', 'build', '--watch'], {
     cwd,

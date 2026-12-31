@@ -1,6 +1,13 @@
 import * as z from 'zod'
 
-import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+import {
+  mapWorkerSlots,
+  maxWorkerViews,
+  workerProtocol,
+  workerProtocolV2,
+  workerSlots,
+  type WorkerSlot
+} from '@cherrystudio/agent-plugin-format/workerSlots'
 import { collectGenUiIssues, type GenUiInput, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 
@@ -334,14 +341,46 @@ const workerEntry = z.strictObject({
     .min(1)
     .max(512 * 1024)
 })
-const surfaceWorkers = z.strictObject({
+const surfaceWorkersV1 = z.strictObject({
   protocol: z.literal(workerProtocol),
   digest: officialPackageDigestSchema,
   ...mapWorkerSlots(() => workerEntry.optional())
 })
+const surfaceWorkersV2 = z.strictObject({
+  protocol: z.literal(workerProtocolV2),
+  digest: officialPackageDigestSchema,
+  views: z
+    .array(workerEntry)
+    .min(1)
+    .max(maxWorkerViews)
+    .refine(
+      (views) => new Set(views.map((view) => view.id.toLowerCase())).size === views.length,
+      'Duplicate Worker view'
+    )
+})
+const surfaceWorkers = z.discriminatedUnion('protocol', [surfaceWorkersV1, surfaceWorkersV2])
 export type SurfaceWorkers = z.infer<typeof surfaceWorkers>
+export type SurfaceWorkerView = z.infer<typeof workerEntry>
+
+export function resolveSlotWorker(
+  workers: SurfaceWorkers | undefined,
+  slot: WorkerSlot,
+  contributionId?: string
+): SurfaceWorkerView | undefined {
+  if (!workers) return undefined
+  if (workers.protocol === workerProtocolV2) {
+    return contributionId ? workers.views.find((view) => view.id === contributionId) : undefined
+  }
+  return workers[slot]
+}
 
 export function matchesWorkerSlots(declaration: PublishedDeclaration, workers: SurfaceWorkers) {
+  if (workers.protocol === workerProtocolV2) {
+    const allowedIds = new Set<string>()
+    if (declaration.summary) allowedIds.add(declaration.summary.id)
+    if (declaration.header && !declaration.header.route) allowedIds.add(declaration.header.id)
+    return workers.views.every((view) => allowedIds.has(view.id))
+  }
   if (workers.header && declaration.header?.route) return false
   return workerSlots.every((slot) => !workers[slot] || workers[slot].id === declaration[slot]?.id)
 }

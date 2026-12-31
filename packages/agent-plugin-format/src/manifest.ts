@@ -2,6 +2,8 @@ import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
 import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
+import { workerEntry } from '@cherrystudio/plugin-sdk/build'
+
 import {
   communityFieldsSchema,
   extensionSchema,
@@ -11,8 +13,10 @@ import {
   type ManifestFields,
   officialFieldsSchema,
   type RequestedAccess,
-  rootSchema
+  rootSchema,
+  workerProtocolV2MinSdk
 } from './extension'
+import { workerProtocolV2 } from './workerSlots'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile<{ displayName?: string; description?: string }>(rootSchema)
@@ -43,34 +47,49 @@ export function minSatisfiableVersion(range: string): semver.SemVer | null {
   return lowest
 }
 
-export function requiredSdkVersion(extension: Pick<PluginExtension, 'hostAccess'>): {
+export function requiredSdkVersion(extension: Pick<PluginExtension, 'hostAccess' | 'workers'>): {
   version: string
   capabilities: RequestedAccess[]
+  features: string[]
 } {
   let highest = '1.0.0'
   let capabilities: RequestedAccess[] = []
+  let features: string[] = []
   for (const access of extension.hostAccess) {
     const required = hostAccessMinSdk[access]
     if (semver.gt(required, highest)) {
       highest = required
       capabilities = [access]
+      features = [access]
     } else if (required === highest && required !== '1.0.0') {
       capabilities.push(access)
+      features.push(access)
     }
   }
-  return { version: highest, capabilities }
+  if (extension.workers?.protocol === workerProtocolV2) {
+    if (semver.gt(workerProtocolV2MinSdk, highest)) {
+      highest = workerProtocolV2MinSdk
+      capabilities = []
+      features = ['workers.protocol = 2']
+    } else if (workerProtocolV2MinSdk === highest) {
+      features.push('workers.protocol = 2')
+    }
+  }
+  return { version: highest, capabilities, features }
 }
 
-/** Reject manifests whose engines.sdk allows hosts older than their requested capabilities. */
-export function assertCapabilityEngines(extension: Pick<PluginExtension, 'engines' | 'hostAccess'>) {
-  const { version, capabilities } = requiredSdkVersion(extension)
+/** Reject manifests whose engines.sdk allows hosts older than their requested capabilities or features. */
+export function assertCapabilityEngines(extension: Pick<PluginExtension, 'engines' | 'hostAccess' | 'workers'>) {
+  const { version, capabilities, features } = requiredSdkVersion(extension)
   if (version === '1.0.0') return
   const floor = minSatisfiableVersion(extension.engines.sdk)
   if (!floor || semver.lt(floor, version)) {
+    const subject =
+      capabilities.length === features.length ? `hostAccess: ${capabilities.join(', ')}` : features.join(', ')
     throw new ManifestError(
       'compatibility',
       extensionPath + '/engines/sdk',
-      `engines.sdk must require at least ${version} for hostAccess: ${capabilities.join(', ')}`
+      `engines.sdk must require at least ${version} for ${subject}`
     )
   }
 }
@@ -156,6 +175,20 @@ function parseManifest(text: string | Uint8Array, validateIdentity: typeof valid
     throw new ManifestError('root', '/version', 'Expected a canonical version with safe numeric identifiers')
   const extension = extensions[namespace]
   if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])
+  if (extension.workers?.protocol === workerProtocolV2) {
+    const seen = new Set<string>()
+    for (const [index, view] of extension.workers.views.entries()) {
+      const expected = workerEntry(view.id)
+      if (view.entry !== expected) {
+        throw new ManifestError('extension', `${extensionPath}/workers/views/${index}/entry`, `Expected ${expected}`)
+      }
+      const folded = view.id.toLowerCase()
+      if (seen.has(folded)) {
+        throw new ManifestError('extension', `${extensionPath}/workers/views/${index}/id`, 'Duplicate Worker view id')
+      }
+      seen.add(folded)
+    }
+  }
 
   for (const engine of ['sdk', 'cherry'] as const) {
     const range = extension.engines[engine]

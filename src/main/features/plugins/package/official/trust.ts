@@ -14,7 +14,7 @@ import {
   type PluginTarget,
   readOfficialJson
 } from '@cherrystudio/agent-plugin-format/manifest'
-import { mapWorkerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+import { mapWorkerSlots, workerProtocolV2 } from '@cherrystudio/agent-plugin-format/workerSlots'
 
 import { type Catalog, catalogSchema, type Release } from './contracts'
 
@@ -44,13 +44,21 @@ export function assetUrl(target: Target) {
 }
 
 export function capabilityDigest({ manifest: { extension } }: Archive) {
+  const workers = extension.workers
+    ? extension.workers.protocol === workerProtocolV2
+      ? {
+          protocol: workerProtocolV2,
+          views: [...extension.workers.views].map((view) => view.id).sort()
+        }
+      : {
+          protocol: extension.workers.protocol,
+          ...mapWorkerSlots((slot) => extension.workers?.[slot]?.id)
+        }
+    : undefined
   const access = {
     hostAccess: [...extension.hostAccess].sort(),
     native: Object.keys(extension.native).sort(),
-    workers: extension.workers && {
-      protocol: extension.workers.protocol,
-      ...mapWorkerSlots((slot) => extension.workers?.[slot]?.id)
-    }
+    workers
   }
   return createHash('sha256').update(JSON.stringify(access)).digest('hex')
 }

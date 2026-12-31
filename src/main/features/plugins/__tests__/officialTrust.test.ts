@@ -141,3 +141,60 @@ it('rejects numeric preview identifiers that can compare equal across different 
   const safe = { [pluginId]: '1.0.0-rc.9007199254740991' }
   expect((await verifyCatalog(await signed({ minimumSafeVersions: safe }), key)).minimumSafeVersions).toEqual(safe)
 })
+
+it('verifies workers.protocol = 2 releases with sorted viewId digests and rejects tampered or community packages', async () => {
+  const baseManifest = JSON.parse(readFileSync('scripts/official-plugins/github.example.json', 'utf8'))
+  const workerSource = Buffer.from('self.onmessage = () => {}')
+  const buildV2 = (views: Array<{ id: string; entry: string }>) => {
+    const m = {
+      ...baseManifest,
+      extensions: {
+        ...baseManifest.extensions,
+        'com.cherryai.studio': {
+          ...baseManifest.extensions['com.cherryai.studio'],
+          hostAccess: ['agent.context.provide', 'ui.worker'],
+          workers: { protocol: 2, views }
+        }
+      }
+    }
+    return packFixture(
+      new Map<string, Buffer>([
+        ['plugin.json', Buffer.from(JSON.stringify(m))],
+        ['com.cherryai.studio/server/index.mjs', Buffer.from('throw new Error("never import")')],
+        ...views.map((view) => [view.entry.slice(2), workerSource] as const)
+      ])
+    )
+  }
+  const v2a = buildV2([
+    { id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' },
+    { id: 'settings-panel', entry: './com.cherryai.studio/workers/settings-panel.mjs' }
+  ])
+  const v2b = buildV2([
+    { id: 'settings-panel', entry: './com.cherryai.studio/workers/settings-panel.mjs' },
+    { id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' }
+  ])
+  expect(capabilityDigest(v2a)).toBe(capabilityDigest(v2b))
+  const v2Release: Release = {
+    ...release,
+    capabilityDigest: capabilityDigest(v2a),
+    integrity: v2a.integrity,
+    tarballLength: v2a.bytes.length
+  }
+  const v2Catalog = await signed({ releases: [v2Release] })
+  const verified = await verifyOfficialRelease({ key, request, bytes: v2a.bytes, catalog: v2Catalog })
+  expect(verified.manifest.extension.workers).toEqual({
+    protocol: 2,
+    views: [
+      { id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' },
+      { id: 'settings-panel', entry: './com.cherryai.studio/workers/settings-panel.mjs' }
+    ]
+  })
+  // Tampered capabilityDigest (e.g. missing view) fails closed.
+  const singleView = buildV2([{ id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' }])
+  const wrongDigestCatalog = await signed({
+    releases: [{ ...v2Release, capabilityDigest: capabilityDigest(singleView) }]
+  })
+  await expect(verifyOfficialRelease({ key, request, bytes: v2a.bytes, catalog: wrongDigestCatalog })).rejects.toThrow(
+    'Release metadata mismatch'
+  )
+})

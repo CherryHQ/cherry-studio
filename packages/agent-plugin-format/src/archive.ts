@@ -5,18 +5,16 @@ import { parse as parseScript, tokTypes } from 'acorn'
 import { list } from 'tar'
 import * as z from 'zod'
 
-import { maxWorkerBytes, namespace, nativeEntries, officialPagePath, workerEntries } from './extension'
+import { declaredWorkerViews, maxWorkerBytes, namespace, nativeEntries, officialPagePath } from './extension'
 import { parseCommunityManifest, parseOfficialManifest, type PluginTarget, readOfficialJson } from './manifest'
 import { parsePluginEntry } from './server'
-import { workerSlots } from './workerSlots'
 
 export const maxArchiveBytes = 32 * 1024 * 1024
 export const maxArchiveEntries = 4096
 
 const manifestPath = 'plugin.json'
-const modulePaths = new Set(
-  [...Object.values(nativeEntries), ...Object.values(workerEntries)].map((entry) => entry.slice(2))
-)
+const serverEntryPath = nativeEntries.server.slice(2)
+const workerModulePattern = new RegExp(`^${namespace.replaceAll('.', '\\.')}/workers/[a-zA-Z][\\w-]{0,95}\\.mjs$`)
 const resource = /^(?:assets\/[\w-]+\.svg|locales\/[\w-]+\.json)$/
 const devices = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\./i
 
@@ -31,7 +29,8 @@ export function entryGuard() {
     const relative = path.slice(namespace.length + 1)
     const allowed =
       path === manifestPath ||
-      modulePaths.has(path) ||
+      path === serverEntryPath ||
+      workerModulePattern.test(path) ||
       (path.startsWith(namespace + '/') && (path === officialPagePath || resource.test(relative)))
     if (!allowed || path.length > 240 || devices.test(path.split('/').at(-1)!)) throw new Error('Invalid package path')
     const folded = path.toLowerCase()
@@ -55,9 +54,7 @@ export function validateFiles<M extends Manifest>(
   const manifest = parse(raw, target)
   const { native, workers } = manifest.extension
   const entries = new Set([native.server.slice(2)])
-  for (const slot of workerSlots) {
-    const worker = workers?.[slot]
-    if (!worker) continue
+  for (const worker of declaredWorkerViews(workers)) {
     const path = worker.entry.slice(2)
     const bytes = files.get(path)
     if (!bytes || !bytes.length || bytes.length > maxWorkerBytes)

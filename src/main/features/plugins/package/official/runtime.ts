@@ -4,7 +4,7 @@ import { app } from 'electron'
 
 import { application } from '@application'
 import { hostSdkVersion, officialPagePath } from '@cherrystudio/agent-plugin-format/extension'
-import { workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
+import { workerProtocolV2, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
 import * as server from '@cherrystudio/plugin-sdk/server'
 import { instantiatePluginModule } from '@shared/utils/officialPluginModule'
 import type { SurfaceWorkers } from '@shared/utils/pluginSurfaces'
@@ -49,14 +49,36 @@ export async function prepareOfficialServer(pkg: VerifiedPackage, signal: AbortS
   const access = { ...officialAccess(pluginId, extension.hostAccess), displayName: pkg.archive.manifest.displayName }
   let workers: SurfaceWorkers | undefined
   if (extension.workers) {
-    workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
-    for (const slot of workerSlots) {
-      const worker = extension.workers[slot]
-      if (worker)
-        workers[slot] = {
-          id: worker.id,
-          source: new TextDecoder('utf-8', { fatal: true }).decode(files[worker.entry.slice(2)])
+    if (extension.workers.protocol === workerProtocolV2) {
+      const seen = new Set<string>()
+      workers = {
+        protocol: workerProtocolV2,
+        digest: pkg.archive.digest,
+        views: extension.workers.views.map((view) => {
+          const folded = view.id.toLowerCase()
+          if (seen.has(folded)) throw new Error('Duplicate Worker view: ' + view.id)
+          seen.add(folded)
+          const bytes = files[view.entry.slice(2)]
+          if (!bytes) throw new Error('Missing Worker view: ' + view.id)
+          return {
+            id: view.id,
+            source: new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          }
+        })
+      }
+    } else {
+      workers = { protocol: extension.workers.protocol, digest: pkg.archive.digest }
+      for (const slot of workerSlots) {
+        const worker = extension.workers[slot]
+        if (worker) {
+          const bytes = files[worker.entry.slice(2)]
+          if (!bytes) throw new Error('Missing Worker slot: ' + slot)
+          workers[slot] = {
+            id: worker.id,
+            source: new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          }
         }
+      }
     }
   }
   return application.get('PluginRegistryService').preparePlugin(mod, generation, signal, pageHtml, workers, access)
