@@ -36,7 +36,7 @@ export const nativeScrollBaseline = {
   'src/renderer/components/FileEditor.tsx': ["'h-full min-h-0 overflow-auto'"],
   'src/renderer/components/McpInteractionHost.tsx': [
     '"max-h-96 space-y-4 overflow-auto"',
-    '"max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-3 text-xs"'
+    '"max-h-64 overflow-auto rounded-lg border border-border-subtle bg-muted p-3 text-xs break-all whitespace-pre-wrap"'
   ],
   'src/renderer/components/MiniApp/InstallConsentDialog.tsx': [
     '"flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto py-2"',
@@ -53,7 +53,7 @@ export const nativeScrollBaseline = {
     '"max-h-[min(420px,70vh,var(--radix-hover-card-content-available-height,70vh))] overflow-auto p-3"'
   ],
   'src/renderer/components/NutstorePathSelector.tsx': [
-    '"flex h-full flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"'
+    '"flex h-full [scrollbar-width:none] flex-col overflow-y-auto [&::-webkit-scrollbar]:hidden"'
   ],
   'src/renderer/components/ObsidianExportDialog.tsx': ['"min-h-0 space-y-4 overflow-y-auto"'],
   'src/renderer/components/PromptEditorField.tsx': [
@@ -110,21 +110,21 @@ export const nativeScrollBaseline = {
     '"max-h-72 overflow-auto rounded-md bg-background-subtle p-2 font-mono text-xs text-foreground"'
   ],
   'src/renderer/components/chat/messages/tools/automation/MessageAutomationRepl.tsx': [
-    '"max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md bg-background-subtle p-3 font-mono text-xs text-foreground"',
-    '"max-h-60 overflow-auto whitespace-pre-wrap break-words text-xs"'
+    '"max-h-60 overflow-auto rounded-md bg-background-subtle p-3 font-mono text-xs break-words whitespace-pre-wrap text-foreground"',
+    '"max-h-60 overflow-auto text-xs break-words whitespace-pre-wrap"'
   ],
   'src/renderer/components/chat/messages/tools/shared/DeferredToolDetails.tsx': [
-    '"m-0 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs"'
+    '"m-0 max-h-80 overflow-auto font-mono text-xs break-words whitespace-pre-wrap"'
   ],
   'src/renderer/components/composer/tools/definitions/mcpPromptArgumentDialog.tsx': [
     '"flex max-h-80 flex-col gap-3 overflow-y-auto"'
   ],
   'src/renderer/components/composer/variants/AgentConfigChangePreview.tsx': [
-    '"max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-2 py-1.5 text-muted-foreground line-through"',
-    '"max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted px-2 py-1.5 text-foreground"'
+    '"max-h-40 overflow-auto rounded-md bg-muted px-2 py-1.5 break-words whitespace-pre-wrap text-muted-foreground line-through"',
+    '"max-h-40 overflow-auto rounded-md bg-muted px-2 py-1.5 break-words whitespace-pre-wrap text-foreground"'
   ],
   'src/renderer/components/composer/variants/AskUserQuestionComposer.tsx': [
-    '"max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5"'
+    '"max-h-36 min-w-0 flex-1 overflow-y-auto text-sm leading-5 font-medium [overflow-wrap:anywhere] break-words whitespace-pre-wrap text-foreground"'
   ],
   'src/renderer/components/dependencies/EnvironmentDependencies.tsx': [
     '"absolute top-full right-0 left-0 z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-border bg-popover shadow-md"'
@@ -178,10 +178,10 @@ export const nativeScrollBaseline = {
     '"h-full min-h-0 overflow-y-auto"'
   ],
   'src/renderer/pages/agents/components/WorkspaceProvisioningCard.tsx': [
-    '"mt-1 max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere select-text"'
+    '"mt-1 max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap select-text"'
   ],
   'src/renderer/pages/extensions/mcp/McpResourcePreview.tsx': [
-    '"max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm"'
+    '"max-h-96 overflow-auto rounded-md border border-border bg-card p-3 text-sm break-words whitespace-pre-wrap"'
   ],
   'src/renderer/pages/knowledge/components/addKnowledgeItemDialog/AddKnowledgeItemDialogFooter.tsx': [
     '"max-h-16 w-full min-w-0 overflow-y-auto rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs leading-4 wrap-break-word whitespace-pre-wrap text-error-subtle-foreground"'
@@ -198,12 +198,12 @@ export const nativeScrollBaseline = {
     '"mt-2 max-h-32 overflow-y-auto text-xs leading-4 text-error-subtle-foreground"'
   ],
   'src/renderer/pages/knowledge/panels/recallTest/RecallTestBody.tsx': [
-    '"mx-auto h-full w-full max-w-3xl min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-border-subtle bg-card [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"',
+    '"mx-auto h-full w-full max-w-3xl min-w-0 [scrollbar-width:none] overflow-x-hidden overflow-y-auto rounded-lg border border-border-subtle bg-card [&::-webkit-scrollbar]:hidden"',
     '"h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [&::-webkit-scrollbar]:hidden"',
     '"h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto [&::-webkit-scrollbar]:hidden"'
   ],
   'src/renderer/pages/notes/NoteEncodingDialog.tsx': [
-    '"max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background-subtle p-3 font-mono text-sm text-foreground"'
+    '"max-h-60 overflow-y-auto rounded-md border border-border bg-background-subtle p-3 font-mono text-sm break-words whitespace-pre-wrap text-foreground"'
   ],
   'src/renderer/pages/paintings/components/Artboard.tsx': [
     '"max-h-80 w-fit max-w-md overflow-y-auto rounded-md bg-neutral-900 p-2 text-xs leading-relaxed text-neutral-50 shadow-md"'
@@ -237,16 +237,16 @@ export const nativeScrollBaseline = {
   ],
   'src/renderer/pages/translate/components/TranslateHistory.tsx': [
     '"-mx-[3px] flex min-h-0 flex-1 flex-col overflow-y-auto p-[3px]"',
-    '"wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed"',
-    '"wrap-break-word max-h-50 overflow-y-auto whitespace-pre-wrap rounded-sm text-foreground text-sm leading-relaxed"'
+    '"max-h-50 overflow-y-auto rounded-sm text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground"',
+    '"max-h-50 overflow-y-auto rounded-sm text-sm leading-relaxed wrap-break-word whitespace-pre-wrap text-foreground"'
   ],
   'src/renderer/windows/legacyUpgrade/LegacyUpgradeApp.tsx': ['"min-h-0 flex-1 overflow-y-auto px-8 pb-4"'],
   'src/renderer/windows/selection/action/ActionWindow.tsx': [
     '"relative flex h-full w-full min-w-0 justify-center overflow-auto"',
-    '"flex min-w-0 max-w-[1280px] flex-1 flex-col overflow-auto p-4 text-sm select-text"'
+    '"flex max-w-[1280px] min-w-0 flex-1 flex-col overflow-auto p-4 text-sm select-text"'
   ],
   'src/renderer/windows/selection/capsule/SelectionCapsuleStack.tsx': [
-    '"flex max-h-screen flex-col-reverse overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"'
+    '"flex max-h-screen [scrollbar-width:none] flex-col-reverse overflow-y-auto [&::-webkit-scrollbar]:hidden"'
   ],
   'src/renderer/windows/userDataRelocation/RelocationApp.tsx': [
     '"max-h-24 w-full overflow-auto rounded border border-border bg-background-subtle px-3 py-2 text-left text-xs break-words whitespace-pre-wrap text-foreground-tertiary"'
