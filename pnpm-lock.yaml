@@ -2908,9 +2908,12 @@ importers:
       '@cherrystudio/gen-ui-protocol':
         specifier: workspace:*
         version: link:../gen-ui-protocol
-      '@cherrystudio/protocol':
-        specifier: workspace:*
-        version: link:../protocol
+      '@modelcontextprotocol/core':
+        specifier: 2.6.0
+        version: 2.6.0
+      '@modelcontextprotocol/server':
+        specifier: 2.6.0
+        version: 2.6.0
       '@orpc/client':
         specifier: 1.17.3
         version: 1.17.3(@opentelemetry/api@1.9.1)
@@ -2927,9 +2930,9 @@ importers:
         specifier: 5.109.0
         version: 5.109.0
     devDependencies:
-      '@modelcontextprotocol/server':
-        specifier: 2.6.0
-        version: 2.6.0
+      '@cherrystudio/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@types/node':
         specifier: 24.10.4
         version: 24.10.4
@@ -2954,6 +2957,9 @@ importers:
       react-reconciler:
         specifier: 0.34.0
         version: 0.34.0(react@19.3.1)
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(oxc-resolver@11.21.2)(tsrs@7.1.0)(tsx@4.21.0)(typescript@7.1.2)(unrun@0.2.27(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
       typescript:
         specifier: 7.1.2
         version: 7.1.2

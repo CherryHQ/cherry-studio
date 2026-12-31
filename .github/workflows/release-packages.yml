@@ -16,6 +16,7 @@ on:
       - "packages/remote-protocol/**"
       - "packages/remote-transport/**"
       - "packages/gen-ui-protocol/**"
+      - "packages/plugin-sdk/**"
       - "packages/ui/package.json"
       - "packages/cherry-avatar/**"
   workflow_dispatch:
