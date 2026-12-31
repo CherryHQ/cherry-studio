@@ -218,6 +218,8 @@ async function inspectCall(
     ? undefined
     : await ctx.findContentQuestion?.({ tool: name, input, mcp, isFileTasksCall })
   const ownReason = guard?.reason ?? (globalInstall ? t('command_approval.dependency_install') : undefined)
+  // Without a rule on the card, only the reason says that the command could not be checked.
+  const unruledReason = commandPolicy?.evidence.rules.length === 0 ? commandPolicy.reason : undefined
   const facts: NativeToolFacts = {
     category: effectiveCategory,
     hardBlock: block,
@@ -236,7 +238,7 @@ async function inspectCall(
     commandContext: commandPolicy?.context,
     details:
       contentQuestion !== undefined
-        ? contentQuestionDetails(contentQuestion, commandPolicy?.evidence, ownReason)
+        ? contentQuestionDetails(contentQuestion, commandPolicy?.evidence, ownReason ?? unruledReason)
         : commandPolicy && {
             ...commandPolicy.evidence,
             reason: ownReason ?? commandPolicy.reason ?? t('command_approval.permission_required')

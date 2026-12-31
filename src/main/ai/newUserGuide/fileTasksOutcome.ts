@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { isToolUIPart } from 'ai'
 import * as z from 'zod'
 
@@ -19,16 +21,22 @@ const finishedCallSchema = z.object({
   output: z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
 })
 
-const resultSchema = z.discriminatedUnion('command', [
-  z.object({ ok: z.literal(true), command: z.literal('plan'), plan: z.string(), task: z.enum(['tidy', 'rename']) }),
-  z.object({
-    ok: z.boolean(),
-    command: z.literal('apply'),
-    remaining: z.number().optional(),
-    list: z.string().optional()
-  }),
-  z.object({ ok: z.literal(true), command: z.literal('sheet'), file: z.string() }),
-  z.object({ ok: z.literal(true), command: z.literal('undo') })
+const resultSchema = z.union([
+  z.discriminatedUnion('command', [
+    z.object({ ok: z.literal(true), command: z.literal('plan'), plan: z.string(), task: z.enum(['tidy', 'rename']) }),
+    z.object({
+      ok: z.boolean(),
+      command: z.literal('apply'),
+      remaining: z.number().optional(),
+      list: z.string().optional()
+    }),
+    z.object({ ok: z.literal(true), command: z.literal('sheet'), file: z.string() }),
+    z.object({ ok: z.literal(true), command: z.literal('undo') })
+  ]),
+  // The script adds `remaining` when another round follows, and then this one settles nothing.
+  z
+    .object({ ok: z.literal(false), error: z.literal('nothing_to_do'), remaining: z.undefined().optional() })
+    .transform(() => ({ command: 'nothing_to_do' as const }))
 ])
 type FileTasksResult = z.infer<typeof resultSchema>
 
@@ -79,24 +87,26 @@ function* assistantMessages(sessionId: string) {
   } while (cursor)
 }
 
-/** The lists of old and new places that `apply` wrote in this conversation. */
-export const readFileTasksLists = (guide: Guide): string[] =>
-  [...assistantMessages(guide.sessionId)].flatMap(({ data }) =>
-    (data.parts ?? []).flatMap((part) => {
-      const result = resultOf(part, guide)
-      return result?.command === 'apply' && result.list ? [result.list] : []
+/** The plans and records in `store` that belong to this conversation, and the lists that `apply` wrote in it. */
+export const readFileTasksFiles = (guide: Guide, store: string): string[] =>
+  [...assistantMessages(guide.sessionId)].flatMap((message) =>
+    resultsOf(message, guide).flatMap((result) => {
+      if (result.command === 'plan')
+        return [path.join(store, 'plans', `${result.plan}.json`), path.join(store, 'records', `${result.plan}.jsonl`)]
+      return result.command === 'apply' && result.list ? [result.list] : []
     })
   )
 
 /** Undefined when the reply holds no result of the script. A run that failed or was stopped settles nothing. */
 export function outcomeOf(message: AgentSessionMessageEntity, guide: Guide): FileTasksOutcome | undefined {
+  if (message.status === 'success' && endsLastRound(message, guide)) return { kind: 'finished' }
   const parts = message.data.parts ?? []
   const index = parts.findLastIndex((part) => {
     const command = resultOf(part, guide)?.command
-    return command && command !== 'undo'
+    return command && command !== 'undo' && command !== 'nothing_to_do'
   })
   const result = index < 0 ? undefined : resultOf(parts[index], guide)
-  if (!result) return undefined
+  if (!result || result.command === 'undo' || result.command === 'nothing_to_do') return undefined
   if (message.status !== 'success') return { kind: 'other' }
   if (result.command !== 'plan')
     return result.ok && !(result.command === 'apply' && result.remaining) ? { kind: 'finished' } : { kind: 'other' }
@@ -123,6 +133,22 @@ export function fileTasksStepsOf(message: AgentSessionMessageEntity, guide: Guid
     ...(parts.some((part) => resultOf(part, guide)?.command === 'undo') ? (['undone'] as const) : [])
   ]
 }
+
+/** An earlier round was applied and left files, and none of those needs a change. */
+function endsLastRound(message: AgentSessionMessageEntity, guide: Guide): boolean {
+  if (resultsOf(message, guide).at(-1)?.command !== 'nothing_to_do') return false
+  let isNewer = true
+  for (const earlier of assistantMessages(guide.sessionId)) {
+    isNewer &&= earlier.id !== message.id
+    if (isNewer) continue
+    const round = resultsOf(earlier, guide).findLast(({ command }) => command !== 'plan' && command !== 'nothing_to_do')
+    if (round) return round.command === 'apply' && round.ok && Boolean(round.remaining)
+  }
+  return false
+}
+
+const resultsOf = ({ data }: AgentSessionMessageEntity, guide: Guide): FileTasksResult[] =>
+  (data.parts ?? []).flatMap((part) => resultOf(part, guide) ?? [])
 
 function resultOf(part: CherryMessagePart, guide: Guide): FileTasksResult | undefined {
   if (!isToolUIPart(part)) return undefined
