@@ -13,6 +13,8 @@ import {
 } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type * as CherryUI from '@cherrystudio/ui'
+
 import type {
   AccountIssueDetail,
   AccountIssueList,
@@ -185,7 +187,8 @@ vi.mock('../IssueMarkdownBody', () => ({
   }
 }))
 
-vi.mock('@cherrystudio/ui', () => {
+vi.mock('@cherrystudio/ui', async (importOriginal) => {
+  const { Avatar, AvatarFallback, AvatarImage } = await importOriginal<typeof CherryUI>()
   const TabsContext = createContext<{ value?: string; onValueChange?: (val: string) => void }>({})
   const PopoverContext = createContext<{ open: boolean; setOpen: (next: boolean) => void }>({
     open: false,
@@ -376,6 +379,9 @@ vi.mock('@cherrystudio/ui', () => {
   }
 
   return {
+    Avatar,
+    AvatarFallback,
+    AvatarImage,
     Badge,
     Button,
     Checkbox,
