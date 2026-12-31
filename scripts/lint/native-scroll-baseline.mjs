@@ -232,9 +232,6 @@ export const nativeScrollBaseline = {
   'src/renderer/pages/settings/ProviderSettings/ModelList/ModelDrawer/AddModelDrawer.tsx': [
     '"-m-1 min-h-0 overflow-y-auto p-1"'
   ],
-  'src/renderer/pages/settings/SelectionAssistantSettings/components/SelectionActionIconGrid.tsx': [
-    '"mt-2 h-64 overflow-y-auto"'
-  ],
   'src/renderer/pages/settings/SelectionAssistantSettings/components/SelectionActionUserModal.tsx': [
     '"flex min-h-0 w-full min-w-0 flex-col gap-4 overflow-y-auto pr-1"'
   ],
