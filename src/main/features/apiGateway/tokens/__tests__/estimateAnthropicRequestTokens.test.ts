@@ -72,6 +72,27 @@ describe('estimateAnthropicRequestTokens', () => {
     expect(mocks.resolveGatewayModelAddress).toHaveBeenCalledWith('p:m', true)
   })
 
+  it('counts an internal request remotely even when Messages was already first', async () => {
+    const model = makeModel({
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const provider = makeProvider({
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://messages.test/v1', adapterFamily: 'anthropic' },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chat.test/v1', adapterFamily: 'openai-compatible' }
+      }
+    })
+    resolveTo(model, provider)
+    const fetch = enableRemoteCount()
+
+    expect(await estimateAnthropicRequestTokens(body([{ role: 'user', content: 'hello' }]), undefined, true)).toBe(999)
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.invalid/v1/messages/count_tokens',
+      expect.objectContaining({ method: 'POST' })
+    )
+  })
+
   it.each(['fail-open', 'fail-closed'] as const)(
     'counts protected messages and system text locally in %s mode',
     async (failureMode) => {

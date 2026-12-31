@@ -1,5 +1,21 @@
 # @cherrystudio/agent-runtime-claude-code
 
+## 0.3.5
+
+### Patch Changes
+
+- [#31228](https://github.com/CherryHQ/cherry-studio/pull/31228) [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034) Thanks [@1lck](https://github.com/1lck)! - Add browser-safe MCP endpoint and skill mount contracts, Claude plugin mount adapter, and single-entry Cherry gateway wiring for Codex and Cursor.
+
+- [#31228](https://github.com/CherryHQ/cherry-studio/pull/31228) [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034) Thanks [@1lck](https://github.com/1lck)! - Declare CLI skill mount, session MCP, turn environment, and project-config isolation capabilities for custom local-runtime Agent profiles.
+- Updated dependencies [[`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034), [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034)]:
+  - @cherrystudio/agent-runtime@0.3.3
+
+## 0.3.4
+
+### Patch Changes
+
+- [#23602](https://github.com/CherryHQ/cherry-studio/pull/23602) [`4412809`](https://github.com/CherryHQ/cherry-studio/commit/44128094c21e23f52854a00c6dfe15d4a0b21952) Thanks [@copilot-swe-agent](https://github.com/apps/copilot-swe-agent)! - Read the AskUserQuestion option recommendation flags through a plain-record view so the SDK option type no longer fails typecheck.
+
 ## 0.3.3
 
 ### Patch Changes

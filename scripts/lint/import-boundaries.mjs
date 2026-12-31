@@ -340,7 +340,13 @@ const baseRendererImportPatterns = [
   },
   BAN_PLUGIN_SERVER_IN_RENDERER
 ]
-const rendererImports = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const rendererBase = [...baseRendererImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_RENDERER]
+const genUiRenderer = {
+  regex:
+    '(?:^@cherrystudio/ui/gen-ui|/ui/src/gen-ui|/components/composites/gen-ui(?:/index|/gen-ui-renderer)?)(?:[.][jt]sx?)?$',
+  importNames: ['GenUiRenderer'],
+  message: 'Render plugin documents through SurfaceGenUi in components/plugins/SurfaceDocument.tsx.'
+}
 const pluginBridgeIsolation = {
   regex: '^(?:@cherrystudio/plugin-sdk(?:/|$)|.*/plugins(?:/|$)|.*/(?:pluginUi|agentPluginSlots)(?:[.]ts)?$)',
   message: 'Keep the host command kernel and workspace catalog independent of plugin implementations and the SDK.'
@@ -350,6 +356,7 @@ const commandWriter = {
   importNames: ['pluginCommandHost'],
   message: 'Only the window plugin registry publishes command entries.'
 }
+const rendererImports = [...rendererBase, genUiRenderer]
 const rendererImportPatterns = [...rendererImports, commandWriter]
 const baseMainImportPatterns = [
   ...workspaceImportPatterns,
@@ -998,6 +1005,16 @@ export const overrides = [
           ]
         }
       ]
+    }
+  },
+  {
+    files: [
+      'src/renderer/components/plugins/SurfaceDocument.tsx',
+      'src/renderer/components/chat/messages/tools/genUi/MessageGenUi.tsx',
+      'src/renderer/pages/settings/GenUiSettings.tsx'
+    ],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [...rendererBase, commandWriter, BAN_RENDERER_CHECKPOINT] }]
     }
   },
   {

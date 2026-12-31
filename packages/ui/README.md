@@ -430,6 +430,19 @@ The Shadcn-compatible native input primitive.
 - use `aria-invalid` for invalid-state styling
 - use `className` for supported layout composition
 
+### Composer
+
+Branded lightweight composer shell for comment boxes, reply drafts, and plugin inputs. Composes `Composer`,
+`ComposerHeader`, `ComposerInput`, `ComposerFooter`, `ComposerTools`, and `ComposerSubmit`.
+
+- Owns `--composer-surface`, border radius, focus-visible ring/halo, borderless auto-sizing input padding, and
+  `Cmd/Ctrl+Enter` submission.
+- Supports `size` (`default` | `sm`) and `layout` (`stacked` | `inline`).
+- `ComposerSubmit` renders a circular icon send button when given no children (supply `aria-label`) or a labeled
+  primary button when given children.
+- Keep consumer `className` on `Composer` limited to outer layout positioning (e.g. width/margin); do not restyle
+  its surface, border, radius, or padding.
+
 ### ControlRow and ControlSlot
 
 Use `ControlRow` whenever an inline `Checkbox` or `RadioGroupItem` sits beside label text, instead of `items-center` (which slides the control to the middle when the label wraps) or `items-start` with manual `mt-*` / `translate-y-*` offsets.

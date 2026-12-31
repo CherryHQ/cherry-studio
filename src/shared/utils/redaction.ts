@@ -147,6 +147,20 @@ export function redactUrlParams(rawUrl: string, extraKeys: readonly string[] = [
   }
 }
 
+const EMBEDDED_HTTP_URL_PATTERN = /\bhttps?:\/\/[^\s"'<>]+/gi
+
+/**
+ * Redact userinfo and sensitive query values of every http(s) URL embedded in free text, so an
+ * opaque `?key=…` credential in a process error does not survive the key=value text pass.
+ */
+export function redactEmbeddedUrls(text: string, extraKeys: readonly string[] = []): string {
+  return text.replace(EMBEDDED_HTTP_URL_PATTERN, (match) => {
+    const trailing = /[.,;:!?)\]}]+$/.exec(match)?.[0] ?? ''
+    const url = trailing ? match.slice(0, -trailing.length) : match
+    return redactUrlParams(url, extraKeys) + trailing
+  })
+}
+
 // Curated alternation (not the bare stems — those over-match English words); ordering
 // and value-alternative rationale lives with the edge-case tests in redaction.test.ts.
 const SECRET_KEY_VALUE_PATTERN =
@@ -214,7 +228,9 @@ const URL_BASIC_AUTH_PATTERN = /(\b[a-z][a-z\d+.-]*:\/\/)[^\s/\\?#@]+:[^\s/\\?#@
 export const SECRET_TOKEN_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }> = [
   {
     name: 'pem-private-key',
-    re: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/g
+    // The footer is optional: a truncated or footerless key still leaks its
+    // whole body — detection anchors on the header alone, so redaction must too.
+    re: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----[\s\S]*?(?:-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|$)/g
   },
   { name: 'aws-access-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
   { name: 'aws-secret-key', re: /(?<=aws_secret_access_key\s*[=:]\s*)[A-Za-z0-9/+=]{40}/gi },

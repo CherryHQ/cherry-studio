@@ -127,7 +127,7 @@ function OutputsList({
   if (failed) {
     return (
       <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
-        <span className="text-muted-foreground text-xs">{t('chat.profile_pane.outputs.load_failed')}</span>
+        <span className="text-xs text-muted-foreground">{t('chat.profile_pane.outputs.load_failed')}</span>
         <Button size="sm" variant="outline" onClick={onRetry}>
           {t('common.retry')}
         </Button>
@@ -174,7 +174,7 @@ function OutputsList({
             {t(option.label)}
           </button>
         ))}
-        <span className="ml-auto pr-1 text-foreground-tertiary text-xs">
+        <span className="ml-auto pr-1 text-xs text-foreground-tertiary">
           {t('chat.profile_pane.outputs.count', { count: list.counts[filter] })}
           {list.counts[filter] > ARTIFACT_LIST_LIMIT
             ? ` · ${t('chat.profile_pane.outputs.latest_shown', { count: ARTIFACT_LIST_LIMIT })}`
@@ -238,10 +238,10 @@ function OutputRow({
       <OutputThumb kind={item.kind} extension={extension} />
       <span className={cn('flex min-w-0 flex-1 flex-col', unavailable && 'opacity-50')}>
         <span className="flex items-baseline justify-between gap-2">
-          <span className="truncate text-[13px] text-foreground leading-[18px]">{name}</span>
+          <span className="truncate text-[13px] leading-[18px] text-foreground">{name}</span>
           <span className="shrink-0 text-[11px] text-foreground-tertiary">{time}</span>
         </span>
-        <span className="truncate text-[11px] text-muted-foreground leading-4">{meta}</span>
+        <span className="truncate text-[11px] leading-4 text-muted-foreground">{meta}</span>
       </span>
     </button>
   )
@@ -251,7 +251,7 @@ function OutputThumb({ kind, extension }: { kind: ArtifactKind; extension: strin
   const box = 'flex size-7 shrink-0 items-center justify-center rounded-md bg-muted'
   if (kind === 'file') {
     return (
-      <span className={cn(box, 'font-semibold text-[8px] text-muted-foreground')}>
+      <span className={cn(box, 'text-[8px] font-semibold text-muted-foreground')}>
         {extension.slice(0, 4).toUpperCase()}
       </span>
     )
@@ -525,8 +525,8 @@ function OutputsEmpty({ hint }: { hint: string }) {
   return (
     <div className="flex flex-col items-center px-6 pt-8 pb-12 text-center">
       <OutputsIllustration />
-      <span className="mt-4 text-foreground text-sm">{t('chat.profile_pane.outputs.empty.title')}</span>
-      <span className="mt-1.5 max-w-60 text-muted-foreground text-xs leading-relaxed">{hint}</span>
+      <span className="mt-4 text-sm text-foreground">{t('chat.profile_pane.outputs.empty.title')}</span>
+      <span className="mt-1.5 max-w-60 text-xs leading-relaxed text-muted-foreground">{hint}</span>
     </div>
   )
 }

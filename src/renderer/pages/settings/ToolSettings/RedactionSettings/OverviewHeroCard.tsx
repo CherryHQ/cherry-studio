@@ -5,17 +5,14 @@ import { Button, SegmentedControl, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 import type { RedactionOverviewStats, RedactionRetentionDays } from '@shared/data/types/redaction'
 
-import { RedactionFlowDiagram } from './RedactionFlowDiagram'
-
 export interface OverviewHeroCardProps {
   overview: RedactionOverviewStats | undefined
   days: RedactionRetentionDays
   onDaysChange: (days: RedactionRetentionDays) => void
-  enabled: boolean
   retryOnError?: () => void
 }
 
-export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryOnError }: OverviewHeroCardProps) {
+export function OverviewHeroCard({ overview, days, onDaysChange, retryOnError }: OverviewHeroCardProps) {
   const { t } = useTranslation()
   const range = (
     <SegmentedControl
@@ -62,19 +59,19 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
 
   return (
     <section aria-label={t('settings.redaction.tabs.overview')} className="rounded-xl border border-border bg-card">
-      <div className="grid items-center gap-4 p-4 @[520px]/redaction:grid-cols-[minmax(10rem,32%)_minmax(0,1fr)] @[640px]/redaction:gap-6 @[640px]/redaction:p-5">
+      <div className="p-4 @[640px]/redaction:p-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-1">
             <h2 className="text-[13px] font-medium">{t('settings.redaction.overview.stat_redacted')}</h2>
             {range}
           </div>
-          <div className="mt-1 text-4xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
+          <div className="mt-1 text-4xl font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums">
             {overview?.redactedCount.toLocaleString() ?? '—'}
           </div>
           <div
             role="img"
             aria-label={t('settings.redaction.hero.sparkline_label')}
-            className="mt-3 flex h-9 items-end gap-0.5">
+            className="mt-3 flex h-12 items-end gap-1">
             {timeline.map(({ date, redactedCount }) => (
               <Tooltip key={date} asChild content={`${date} UTC · ${redactedCount.toLocaleString()}`}>
                 <span className="flex h-full min-w-0 flex-1 items-end rounded-sm hover:bg-background-subtle">
@@ -91,20 +88,19 @@ export function OverviewHeroCard({ overview, days, onDaysChange, enabled, retryO
             <span>{t('settings.redaction.hero.today')} (UTC)</span>
           </div>
         </div>
-        <RedactionFlowDiagram overview={overview} enabled={enabled} />
       </div>
       <dl className="grid grid-cols-2 gap-y-3 border-t border-border-subtle py-4 @[540px]/redaction:grid-cols-4">
         {metrics.map(({ icon: Icon, label, count, warning }) => (
           <div
             key={label}
-            className="flex min-w-0 flex-col justify-between gap-1 px-4 even:border-l border-border-subtle @[540px]/redaction:not-first:border-l @[640px]/redaction:px-5">
+            className="flex min-w-0 flex-col justify-between gap-1 border-border-subtle px-4 even:border-l @[540px]/redaction:not-first:border-l @[640px]/redaction:px-5">
             <dt className="flex items-start gap-1.5 text-xs wrap-anywhere hyphens-auto text-muted-foreground">
               <Icon className="mt-px size-3.5 shrink-0" aria-hidden />
               {label}
             </dt>
             <dd
               className={cn(
-                'text-lg font-semibold tabular-nums [overflow-wrap:anywhere]',
+                'text-lg font-semibold [overflow-wrap:anywhere] tabular-nums',
                 warning && 'text-warning-subtle-foreground'
               )}>
               {count?.toLocaleString() ?? '—'}

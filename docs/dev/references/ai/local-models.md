@@ -631,6 +631,10 @@ and driver information. A compatible NVIDIA driver lets the installer select the
 runtime and plugin. A Vulkan loader makes Vulkan a candidate. The server verifies the selected
 device and layer placement when loading the model. CPU mode disables GPU offload.
 
+If automatic selection cannot verify the CUDA or Vulkan memory budget, the planner
+checks the same context on CPU against available system RAM. A measured zero for
+free VRAM still blocks the load. This fallback leaves the saved memory mode unchanged.
+
 Hardware discovery works before any engine is installed. The llama.cpp adapter uses automatic
 layer placement and requires at least one layer on the requested GPU. When a single context
 exceeds the dedicated GPU budget, the planner can admit one slot using the remaining host RAM

@@ -192,7 +192,7 @@ const Selector = <V extends string | number>({
       if (isGroup) {
         return (
           <div key={String(option.value)} className="py-1">
-            <div className="px-2 py-1 font-medium text-muted-foreground text-xs">{option.label}</div>
+            <div className="px-2 py-1 text-xs font-medium text-muted-foreground">{option.label}</div>
             <div className={cn(level > 0 && 'pl-2')}>{renderOptions(option.options || [], level + 1)}</div>
           </div>
         )
