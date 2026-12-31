@@ -44,7 +44,8 @@ export interface InterpretationEngineRun {
   stop(): Promise<void>
   /**
    * Settle the open segment, use the new directions from there on, then resolve. Audio keeps arriving meanwhile.
-   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again.
+   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again. It also
+   * starts again if this takes longer than five seconds.
    */
   setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
 }
