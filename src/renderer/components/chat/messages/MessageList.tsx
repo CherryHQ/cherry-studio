@@ -31,6 +31,7 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 
 import NarrowLayout from '../layout/NarrowLayout'
 import { PartsProvider, usePartsMap } from './blocks/MessagePartsContext'
+import { useMessagePartsResolver } from './hooks/useMessagePartsResolver'
 import { useMessageTurnFocus } from './hooks/useMessageTurnFocus'
 import { MessageListInitialLoading } from './layout/MessageListLoading'
 import { MessagesContainer } from './layout/shared'
@@ -83,7 +84,6 @@ const RAIL_GUTTER_FADE_PX = 120
 const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
-const EMPTY_MESSAGE_PARTS: CherryMessagePart[] = []
 
 /** Accepted deliveries are queued in main until the target Session is idle. */
 function isQueuedSessionDeliveryMessage(message: MessageListItem): boolean {
@@ -901,14 +901,11 @@ const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPos
     return [...keys]
   }, [leasedGroupKeys, latestAssistantGroupKey, isLatestAssistantGroupProcessing])
 
-  const getMessageParts = useCallback(
-    (messageId: string) =>
-      messagePartsAt(partsByMessageId, messageId) ??
-      messagePartsAt(streamingLayers?.historyPartsByMessageId, messageId) ??
-      EMPTY_MESSAGE_PARTS,
-    [partsByMessageId, streamingLayers]
+  const getMessageParts = useMessagePartsResolver(partsByMessageId, streamingLayers?.historyPartsByMessageId)
+  const scrollToTurn = useMemo(
+    () => (key: string) => messageListRef.current?.scrollToKey(key, 'start'),
+    [messageListRef]
   )
-  const scrollToTurn = useCallback((key: string) => messageListRef.current?.scrollToKey(key, 'start'), [])
   // Context-boundary dividers stay rendered but are not navigable turns.
   const navigableTurns = useMemo(
     () => groupedMessages.filter(([, groupMessages]) => groupMessages.some((message) => !message.isContextBoundary)),
