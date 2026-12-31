@@ -78,7 +78,7 @@ export function MarketplaceCategoryFilter({
 export const MarketplaceCard = memo(function MarketplaceCard({
   name,
   description,
-  selectableDescription = false,
+  separateDescription = false,
   icon,
   onOpen,
   action,
@@ -86,7 +86,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
 }: {
   name: string
   description: ReactNode
-  selectableDescription?: boolean
+  separateDescription?: boolean
   icon: ReactNode
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void
   action: ReactNode
@@ -95,11 +95,11 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   const nameId = useId()
   const descId = useId()
 
-  if (selectableDescription) {
+  if (separateDescription) {
     return (
       <div
         data-testid="marketplace-card"
-        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 select-none has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
         {icon}
         <div className="min-w-0 flex-1">
           <Button
@@ -116,7 +116,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
           </Button>
           <p
             id={descId}
-            className="relative z-10 mt-0.5 line-clamp-2 cursor-text text-xs font-normal break-words whitespace-normal text-muted-foreground select-text">
+            className="relative z-10 mt-0.5 line-clamp-2 text-xs font-normal break-words whitespace-normal text-muted-foreground">
             {description}
           </p>
           {children}
@@ -129,7 +129,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   return (
     <div
       data-testid="marketplace-card"
-      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors focus-within:bg-accent/50 hover:bg-accent/50">
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 select-none">
       <Button
         variant="ghost"
         className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
