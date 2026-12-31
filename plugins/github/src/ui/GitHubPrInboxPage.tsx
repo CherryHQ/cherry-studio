@@ -57,7 +57,7 @@ import type {
   PrReactionContent,
   PullRequestReviewThread
 } from '../server/rpcContract'
-import { PrDetailGhost } from './GitHubDetailGhosts'
+import { GitHubListGhost, PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
 import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
 import { GitHubPrArtifactsTab } from './GitHubPrArtifactsTab'
@@ -1661,10 +1661,7 @@ export function GitHubPrInboxPage() {
                 )}
 
                 {loadingList && !inbox ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>{t('common.loading')}</span>
-                  </div>
+                  <GitHubListGhost t={t} />
                 ) : listError && (inbox?.items.length ?? 0) === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-3 px-6 py-14 text-center">
                     <AlertTriangle className="size-8 text-warning" />

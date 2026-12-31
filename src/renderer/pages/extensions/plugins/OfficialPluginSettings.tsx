@@ -17,13 +17,14 @@ import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 
 interface Props {
   pluginId: string
+  displayName: string
   version: string
   official: NonNullable<PluginCatalogItem['official']>
   faulted: boolean
   reload: () => Promise<unknown>
 }
 
-export function OfficialPluginSettings({ pluginId, version, official, faulted, reload }: Props) {
+export function OfficialPluginSettings({ pluginId, displayName, version, official, faulted, reload }: Props) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -128,10 +129,11 @@ export function OfficialPluginSettings({ pluginId, version, official, faulted, r
           <DialogContent className="max-h-[80vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{t('extensions.install.official.update.check')}</DialogTitle>
-              <DialogDescription>{pluginId}</DialogDescription>
+              <DialogDescription className="sr-only">{displayName}</DialogDescription>
             </DialogHeader>
             <OfficialPluginInstaller
               onlyPlugin={pluginId}
+              displayName={displayName}
               installing={busy}
               setInstalling={setBusy}
               onCancel={() => setOpen(false)}

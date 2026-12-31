@@ -204,7 +204,7 @@ export function ResourceEntityRail<T extends ResourceEntityRailItem, TActionCont
   const empty = useMemo(
     () =>
       emptyFallback ?? (
-        <div className="text-muted-foreground mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words">
+        <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
           {t(variant === 'agent' ? 'selector.agent.empty_text' : 'selector.assistant.empty_text')}
         </div>
       ),

@@ -76,7 +76,7 @@ export function IncomingAgentMessage({
   const previewClassName = timeline ? 'max-w-[18rem] flex-none shrink' : undefined
 
   const header = (
-    <MessageDisclosure.Header className={timeline ? 'min-w-0 max-w-[min(42rem,85%)] shrink-0' : 'w-full'}>
+    <MessageDisclosure.Header className={timeline ? 'max-w-[min(42rem,85%)] min-w-0 shrink-0' : 'w-full'}>
       {titleAction ? (
         <>
           <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
@@ -86,7 +86,7 @@ export function IncomingAgentMessage({
             aria-description={titleAction.ariaDescription}
             title={titleAction.title}
             onClick={titleAction.onClick}
-            className="min-w-0 max-w-[16rem] shrink-0 truncate rounded-md py-0.5 text-left text-[13px] font-normal text-foreground transition-colors hover:text-link hover:underline focus-visible:bg-accent/50 focus-visible:outline-hidden">
+            className="max-w-[16rem] min-w-0 shrink-0 truncate rounded-md py-0.5 text-left text-[13px] font-normal text-foreground transition-colors hover:text-link hover:underline focus-visible:bg-accent/50 focus-visible:outline-hidden">
             {title}
           </button>
           {badge}

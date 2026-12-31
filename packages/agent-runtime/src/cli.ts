@@ -97,6 +97,15 @@ export type CliLaunchBinding =
   | { kind: 'environment' }
   | { kind: 'overlay-home'; variable: string }
 
+export type CliSkillMountMode = 'mcp-gateway' | 'native-plugin' | 'config-content' | 'overlay-home' | 'none'
+
+export interface CliSkillMountCapability {
+  /** Prefer mcp-gateway by default; declare a native mode only when it provides clear incremental value. */
+  readonly mode: CliSkillMountMode
+  /** Whether this skill mount strategy isolates sessions from shared/warm process pools. */
+  readonly isolatesProcessPool?: boolean
+}
+
 export interface CliPresetInfo {
   id: string
   name: string
@@ -107,6 +116,12 @@ export interface CliPresetInfo {
   subscriptionUsage?: true
   defaultMode?: PermissionModeCatalog
   modeForLaunch?: (env: Readonly<Record<string, string>>) => PermissionModeCatalog
+  /** Skill mounting strategy declared by the harness package (defaults to `mcp-gateway` or `none`). */
+  skillMount?: CliSkillMountCapability
+  /** False when the harness explicitly rejects per-session MCP injection (e.g. OpenClaw). */
+  supportsSessionMcp?: boolean
+  /** False when the runtime does not accept per-turn environment variable overrides (e.g. Cursor). */
+  supportsTurnEnvVars?: boolean
 }
 
 export interface CliModelConfig<Target extends string = string> {
@@ -137,6 +152,8 @@ export interface CliPresetOptions<Target extends string = string> extends CliCom
   modelDependencies?: readonly string[]
   windowsShell?: { variable: string; allowSh: boolean }
   requiredRuntime?: { executable: 'bun'; minimumVersion: string }
+  /** Extra environment variables applied when isolating a headless/unattended run from project config. */
+  isolateProjectConfigEnv?: Readonly<Record<string, string>>
 }
 
 export type RuntimePreset<Protocol extends string> = CliPresetInfo & { protocol: Protocol }

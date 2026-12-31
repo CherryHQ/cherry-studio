@@ -474,7 +474,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               <SelectGroup>
                 <SelectItem value="auto">{t('deviceConnections.pairing.automatic')}</SelectItem>
                 {advertisedEndpoint && (
-                  <SelectItem value="configured" className="whitespace-normal break-all">
+                  <SelectItem value="configured" className="break-all whitespace-normal">
                     {advertisedEndpoint.inputUrl ?? directEndpointUrl(advertisedEndpoint)}
                   </SelectItem>
                 )}
@@ -484,7 +484,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
                   </SelectItem>
                 )}
                 {addresses.map(({ address, interfaceName }) => (
-                  <SelectItem key={address} value={address} className="whitespace-normal break-all">
+                  <SelectItem key={address} value={address} className="break-all whitespace-normal">
                     {address} ({interfaceName})
                   </SelectItem>
                 ))}
@@ -627,7 +627,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
               <div className="text-xs text-muted-foreground">{claim.platform}</div>
             </div>
             <div className="font-mono text-2xl tracking-[0.3em]">{claim.verificationCode}</div>
-            <div className="text-foreground-tertiary text-xs leading-5">{t('deviceConnections.claims.codeHint')}</div>
+            <div className="text-xs leading-5 text-foreground-tertiary">{t('deviceConnections.claims.codeHint')}</div>
             <div className="flex flex-col gap-2">
               {claim.capabilities.map((capability) => (
                 <div key={capability}>
@@ -797,7 +797,7 @@ export const DeviceConnectionsPanel: FC<{ resetScrollOnPairing?: boolean }> = ({
       }
     />
   ) : isLoadingDevices ? (
-    <div role="status" className="text-foreground-tertiary text-xs">
+    <div role="status" className="text-xs text-foreground-tertiary">
       {t('common.loading')}
     </div>
   ) : (

@@ -82,7 +82,7 @@ describe('host preview options', () => {
   it('scales the page up to fill a pane wider than the paper', async () => {
     render(<Preview source={createSource()} options={{ docx: { initialZoom: 'fit-width' } }} />)
     await screen.findByText('Landscape page')
-    // The fit is measured after paint, so the page is in the document before its zoom settles.
+    // The fit runs in an effect after the pages land, so wait for it instead of assuming it flushed.
     await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(1200)
@@ -118,7 +118,7 @@ describe('host preview options', () => {
     const options: PreviewOptions = { bottomInset: 'content', docx: { initialZoom: 'fit-width' } }
     const view = render(<Preview source={source} options={options} />)
     await screen.findByText('Landscape page')
-    // The fit is measured after paint, so the page is in the document before its zoom settles.
+    // The fit runs in an effect after the pages land, so wait for it instead of assuming it flushed.
     await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(780)

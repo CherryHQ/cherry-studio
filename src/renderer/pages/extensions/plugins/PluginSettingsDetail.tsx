@@ -64,6 +64,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getPluginDisplayName, getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
@@ -73,7 +74,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import McpPermissionTable from '../mcp/McpPermissionTable'
 import { OfficialPluginSettings } from './OfficialPluginSettings'
-import { getPluginDisplayName, usePluginCatalogCacheActions } from './usePluginCatalog'
+import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const detailGroupClassName = cn(settingsFlatGroupClassName, 'first:mt-6')
 
@@ -793,6 +794,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             <OfficialPluginSettings
               key={pluginId}
               pluginId={pluginId}
+              displayName={title}
               version={catalogItem.version}
               official={catalogItem.official}
               faulted={catalogItem.runtimeState === 'faulted'}
@@ -888,12 +890,12 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {mcpServers.length > 0 && (
+          {catalogItem && mcpServers.length > 0 && (
             <SettingGroup variant="plain" className={detailGroupClassName}>
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
-                if (catalogItem?.builtin && server.tools) {
+                if (catalogItem.builtin && server.tools) {
                   const settings = access?.servers[server.name]
                   if (!settings) {
                     return (
@@ -969,7 +971,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       }
                       className={cn('flex-nowrap py-1.5', targetServerId && 'cursor-pointer')}>
                       <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="font-medium wrap-anywhere">{server.name}</SettingRowTitle>
+                        <SettingRowTitle className="font-medium wrap-anywhere">
+                          {getPluginMcpDisplayName(catalogItem, server, t)}
+                        </SettingRowTitle>
                         <p className="mt-0.5 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground">
                           {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>

@@ -2,6 +2,10 @@
 
 English | [中文](CHANGELOG.zh.md)
 
+## 1.2.0
+
+- Open the native diff from the Changes row in Overview. Hover or focus to see counts by file type. Review a suggested commit message before committing all local changes, and retry a failed push without committing again. Long worktree names now fit on one line in the sidebar.
+
 ## 1.1.0
 
 - Keep the current branch in sync across views after a checkout, including when working offline.

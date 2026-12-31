@@ -2,7 +2,7 @@ import { Puzzle } from 'lucide-react'
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import { assertValidPluginId, type VcsCommitReview } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
@@ -29,11 +29,18 @@ import { createPluginIconComponent } from './PluginIcon'
 import { PluginPage } from './PluginPage'
 import { SurfaceBadge, SurfaceContent, useSurfaceSetup, useSurfaceScope } from './PluginSurface'
 import { addVersionControls } from './versionControl/addVersionControls'
+import { useCommitDialog } from './versionControl/useCommitDialog'
 import { VcsSettingsCard } from './versionControl/VcsSettingsCard'
 import { WorkspaceSource } from './WorkspaceSource'
 
-function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: string | undefined) {
-  const { openRightPanel } = useAgentSessionActions()
+function useSurfaceAction(
+  views: SurfaceViews,
+  scope: AgentSessionScope,
+  panelId?: string,
+  diffSource?: string,
+  openCommit?: (review: VcsCommitReview) => void
+) {
+  const { openRightPanel, openDiffReview } = useAgentSessionActions()
   const source = useSurfaceScope(scope, views.pluginId)
   const active = useRef<typeof source | undefined>(undefined)
   useLayoutEffect(() => {
@@ -43,6 +50,32 @@ function useOpenPanel(views: SurfaceViews, scope: AgentSessionScope, panelId: st
     }
   }, [source])
   return async (gesture?: SurfaceGesture) => {
+    if (
+      gesture &&
+      views
+        .current(source)
+        ?.bindings.some(
+          (binding) => binding.kind === 'host' && binding.slot === gesture.slot && binding.ref === gesture.ref
+        )
+    ) {
+      const result = await views.invoke(source, gesture)
+      if (
+        result.kind === 'host' &&
+        active.current === source &&
+        result.request.sourceId === diffSource &&
+        !views.current(source)?.failed &&
+        views.current(source)?.owner.instance === gesture.instance &&
+        views.current(source)?.revision === gesture.revision
+      ) {
+        if (result.request.type === 'openCommitDialog') {
+          openCommit?.(result.request)
+          return
+        }
+        const { scopeId, filePath } = result.request
+        openDiffReview({ kind: 'scope', scopeId, filePath })
+      }
+      return
+    }
     // A sidebar badge can retain a source after its overview has switched sessions.
     if (panelId && (await views.navigate(source, gesture)) && active.current === source) openRightPanel(panelId)
   }
@@ -73,7 +106,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labels[key] = text
       return key
     }
-    for (const entry of [badge, summary, header, workspace, vcs?.header, vcs?.summary, vcs?.clone]) {
+    for (const entry of [badge, summary, header, workspace, vcs?.clone]) {
       if (entry) entry.labelKey = literal(entry.labelKey)
     }
     for (const entry of [panel, settings, setup, ...launchpad]) {
@@ -153,10 +186,21 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       order: summary.order,
       defaultVisible: summary.defaultVisible,
       ...artwork(summary),
-      component: function Summary({ scope, renderSection }) {
-        const open = useOpenPanel(views, scope, panelId)
-        return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
-      }
+      component: vcs?.diff
+        ? function VersionControlSummary({ scope, renderSection }) {
+            const { openDialog, dialog } = useCommitDialog(scope)
+            const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
+            return (
+              <>
+                <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+                {dialog}
+              </>
+            )
+          }
+        : function Summary({ scope, renderSection }) {
+            const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
+            return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+          }
     })
   if (header) {
     const { icon: Icon } = artwork(header)
@@ -167,7 +211,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       defaultVisible: header.defaultVisible,
       icon: Icon,
       component: function Header({ scope }) {
-        const open = useOpenPanel(views, scope, panelId)
+        const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
         const { t } = useTranslation(getPluginI18nNamespace(pluginId))
         if (!header.route) return <SurfaceContent scope={scope} views={views} slot="header" open={open} />
         if (!scope.workspacePath) return null
@@ -250,7 +294,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     },
     i18n: { resources: publication.declaration.i18n },
     extensions,
-    usesWindowApi: Boolean(vcs?.branch || vcs?.header || vcs?.summary || vcs?.diff || vcs?.statusTitleKey),
+    usesWindowApi: Boolean(vcs?.branch || vcs?.diff || vcs?.statusTitleKey),
     views
   }
 }

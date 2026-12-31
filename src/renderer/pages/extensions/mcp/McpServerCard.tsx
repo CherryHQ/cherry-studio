@@ -31,10 +31,11 @@ const logger = loggerService.withContext('McpServerCard')
 
 interface McpServerCardProps {
   server: McpServer
+  displayName?: string
   onEdit: () => void
 }
 
-const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
+const McpServerCard: FC<McpServerCardProps> = ({ server, displayName = server.name, onEdit }) => {
   const { updateMcpServer, removeMcpServer } = useMcpServerMutations(server.id)
   const [loading, setLoading] = useState(false)
   const [version, setVersion] = useState<string | null>(null)
@@ -214,11 +215,11 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
       <ErrorBoundary fallbackComponent={Fallback}>
         <SettingRow onClick={handleRowClick} className="cursor-pointer flex-nowrap gap-3" data-slot="mcp-server-row">
           <ServerNameCell>
-            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
+            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={displayName} />}
             <ServerNameText
-              title={server.name}
+              title={displayName}
               className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
-              {server.name}
+              {displayName}
             </ServerNameText>
             {isPluginManaged && (
               <MetaBadge className="shrink-0 bg-secondary text-muted-foreground">
@@ -273,7 +274,7 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               </Button>
             )}
             <Switch
-              aria-label={server.name}
+              aria-label={displayName}
               checked={server.isActive}
               key={server.id}
               disabled={isLoading || server.sourcePluginEnabled === false}

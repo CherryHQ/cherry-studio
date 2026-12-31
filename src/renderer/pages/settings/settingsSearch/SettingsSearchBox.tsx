@@ -172,7 +172,7 @@ const SettingsSearchBox = ({ onCollapse }: { onCollapse: () => void }) => {
 
   // Expands horizontally over the header row at the standing box's width
   return (
-    <div className="fade-in slide-in-from-right-2 w-full animate-in duration-150">
+    <div className="w-full animate-in duration-150 fade-in slide-in-from-right-2">
       <SearchInput
         ref={inputRef}
         autoFocus

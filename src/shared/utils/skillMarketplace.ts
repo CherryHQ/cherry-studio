@@ -363,16 +363,18 @@ export function normalizeSkillsSh(raw: unknown): SkillSearchResult[] {
   const parsed = SkillsShSearchResponseSchema.safeParse(raw)
   if (!parsed.success) throw new Error('Invalid skills.sh search response')
 
-  return parsed.data.skills.map((skill) => ({
-    slug: skill.id,
-    ...skillDisplayText(skill),
-    author: skill.source.split('/')[0] ?? null,
-    stars: 0,
-    downloads: skill.installs,
-    sourceRegistry: 'skills.sh',
-    sourceUrl: `https://skills.sh/${skill.id}`,
-    installSource: `skills.sh:${skill.id}`
-  }))
+  return parsed.data.skills
+    .filter((skill) => parseRepositorySkillSource(`skills.sh:${skill.id}`))
+    .map((skill) => ({
+      slug: skill.id,
+      ...skillDisplayText(skill),
+      author: skill.source.split('/')[0] ?? null,
+      stars: 0,
+      downloads: skill.installs,
+      sourceRegistry: 'skills.sh',
+      sourceUrl: `https://skills.sh/${skill.id}`,
+      installSource: `skills.sh:${skill.id}`
+    }))
 }
 
 export function normalizeClawhub(raw: unknown): SkillSearchResult[] {
