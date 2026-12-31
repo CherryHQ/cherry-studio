@@ -29,3 +29,26 @@ describe('citationSection', () => {
     expect(citationSection(() => undefined, false)).toBeUndefined()
   })
 })
+
+describe('synthesis file-back guidance (issue #31382)', () => {
+  const onlyKnowledge = citationSection.bind(null, (server: string, name: string) =>
+    name === 'kb_search' ? `<${server}/${name}>` : undefined
+  )
+
+  it('rides the citation section when a knowledge tool is citable', () => {
+    const prompt = onlyKnowledge(true)
+
+    expect(prompt).toContain('Synthesis file-back')
+    expect(prompt).toContain('kb_manage')
+    expect(prompt).toContain('single source')
+    expect(prompt).toContain('contradiction')
+    expect(prompt).toContain('plain sentence')
+  })
+
+  it('stays out of web-only sessions', () => {
+    const prompt = citationSection((server, name) => (name === 'web_search' ? `<${server}/${name}>` : undefined), false)
+
+    expect(prompt).toContain('<web-search/web_search>')
+    expect(prompt).not.toContain('Synthesis file-back')
+  })
+})

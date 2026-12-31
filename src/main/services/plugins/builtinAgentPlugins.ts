@@ -2,7 +2,7 @@ import { application } from '@application'
 import type { BuiltinPluginPreset, BuiltinPluginSkillPreset } from '@data/services/PluginService'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
-import { buildCitationInstructions } from './builtin/citationInstructions'
+import { buildCitationInstructions, buildSynthesisFileBackInstructions } from './builtin/citationInstructions'
 import type { GuidanceContext } from './builtin/guidance'
 import {
   type automationPlugins,
@@ -93,6 +93,8 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
       }
     }
   }
+  // Request-local: true only when the knowledge tools were citable for this build.
+  let knowledgeCitable = false
   const lookups = citationSources.flatMap((mcp) => {
     if (mcp === knowledgeMcp && !context.includeKnowledgeCitations && !context.citableTools) return []
     const tools = mcp.citations
@@ -100,16 +102,20 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
         context.citableTools ? context.citableTools.includes(name) && name : context.referenceTool?.(mcp.name, name)
       )
       .filter(Boolean)
+    if (tools.length && mcp === knowledgeMcp) knowledgeCitable = true
     return tools.length ? [tools.join(' / ')] : []
   })
   const citations = buildCitationInstructions(lookups)
-  if (citations) {
+  // Synthesis file-back rides the same knowledge-availability condition as its kb_manage write.
+  const citationsText =
+    citations && knowledgeCitable ? `${citations}\n\n${buildSynthesisFileBackInstructions()}` : citations
+  if (citationsText) {
     const server =
       context.webSearchEnabled ||
       webPlugin.mcpServers[0].tools.some((tool) => context.referenceTool?.(CHERRY_MCP_SERVER.WEB_SEARCH, tool))
         ? CHERRY_MCP_SERVER.WEB_SEARCH
         : CHERRY_MCP_SERVER.KNOWLEDGE
-    sections.push(['citations', 'guidance', citations, server] as const)
+    sections.push(['citations', 'guidance', citationsText, server] as const)
   }
   return sections
 }

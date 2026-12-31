@@ -171,6 +171,74 @@ describe('manageKnowledge add for file type', () => {
   })
 })
 
+// Synthesis file-back (issue #31382): a note add carrying `sources` becomes a Synthesis snapshot.
+// The tool layer resolves concept references to §5.1 resource strings (same-base bundle-relative,
+// cross-base kb://) and stamps generated/verified at approval time, before the async capture.
+describe('manageKnowledge add for synthesis notes', () => {
+  it('resolves sources and attaches synthesis metadata for a note add', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    const result = await manageKnowledge(
+      {
+        action: 'add',
+        baseId: 'base-1',
+        type: 'note',
+        content: '# Analysis\n\nA implies B.',
+        title: 'Analysis',
+        sources: [{ conceptId: 'readme' }, { baseId: 'base-2', conceptId: 'policy.md', title: 'Policy' }]
+      },
+      []
+    )
+
+    expect(result).toEqual({ action: 'add', added: ['Analysis'] })
+    expect(addItemsMock).toHaveBeenCalledWith('base-1', [
+      expect.objectContaining({
+        type: 'note',
+        data: expect.objectContaining({
+          synthesis: {
+            sources: [
+              { resource: '/readme.md', title: undefined },
+              { resource: 'kb://base-2/policy.md', title: 'Policy' }
+            ],
+            generated: { by: 'cherry-agent', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) },
+            verified: { by: 'human:owner', at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) }
+          }
+        })
+      })
+    ])
+  })
+
+  it('leaves a plain note add untouched (no synthesis key)', async () => {
+    addItemsMock.mockResolvedValueOnce({ status: 'added' })
+
+    await manageKnowledge({ action: 'add', baseId: 'base-1', type: 'note', content: 'body', title: 'Plain' }, [])
+
+    const lastCall = addItemsMock.mock.calls.at(-1) as unknown as [string, { data: Record<string, unknown> }[]]
+    expect(lastCall[1][0].data).not.toHaveProperty('synthesis')
+  })
+
+  it.each([
+    ['empty sources array', { sources: [] }],
+    ['entry without conceptId', { sources: [{ baseId: 'base-2' }] }],
+    ['conceptId with a path separator', { sources: [{ conceptId: 'a/b' }] }],
+    ['conceptId escaping the base', { sources: [{ conceptId: '../secret' }] }],
+    ['cross-base entry without baseId falls back to same-base only when baseId absent', null]
+  ] as const)('steers an invalid sources payload: %s', async (_label, override) => {
+    if (!override) return
+    addItemsMock.mockClear()
+
+    const result = await manageKnowledge(
+      { action: 'add', baseId: 'base-1', type: 'note', content: 'body', ...override } as unknown as Parameters<
+        typeof manageKnowledge
+      >[0],
+      []
+    )
+
+    expect(result).toEqual({ error: expect.stringContaining('sources') })
+    expect(addItemsMock).not.toHaveBeenCalled()
+  })
+})
+
 // `groupId` places new sources inside a folder (a directory item's `itemId` from kb_list). The
 // single-source form and every `items` entry carry it; an entry's own groupId wins over the top level.
 describe('manageKnowledge add into a folder', () => {

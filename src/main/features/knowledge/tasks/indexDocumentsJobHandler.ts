@@ -267,7 +267,7 @@ function resolveSnapshotCaptureSpec(item: IndexableKnowledgeItem): SnapshotCaptu
 
   if (item.type === 'note' && !item.data.relativePath) {
     const { baseId } = item
-    const { source, content } = item.data
+    const { source, content, synthesis } = item.data
     return {
       type: 'note',
       // The content is already in hand, so there is no network step — but still
@@ -280,7 +280,8 @@ function resolveSnapshotCaptureSpec(item: IndexableKnowledgeItem): SnapshotCaptu
         }
         return { markdown: content }
       },
-      capture: ({ markdown }, reservedPaths) => captureNoteSnapshotFile(baseId, source, markdown, reservedPaths)
+      capture: ({ markdown }, reservedPaths) =>
+        captureNoteSnapshotFile(baseId, source, markdown, reservedPaths, synthesis)
     }
   }
 

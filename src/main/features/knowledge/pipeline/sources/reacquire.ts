@@ -52,7 +52,7 @@ export function resolveKnowledgeReacquireProducer(item: IndexableKnowledgeItem):
     }
   }
 
-  const { source, content, relativePath } = item.data
+  const { source, content, relativePath, synthesis } = item.data
   if (!relativePath) {
     return null
   }
@@ -62,7 +62,7 @@ export function resolveKnowledgeReacquireProducer(item: IndexableKnowledgeItem):
     if (content.trim() === '') {
       throw new Error(`Knowledge note has empty content: ${source}`)
     }
-    const { fileText } = buildNoteSnapshotFile(source, content, new Date().toISOString())
+    const { fileText } = buildNoteSnapshotFile(source, content, new Date().toISOString(), synthesis)
     return async () => {
       await writeFileIntoKnowledgeBaseAt(baseId, relativePath, fileText, { overwrite: true })
     }

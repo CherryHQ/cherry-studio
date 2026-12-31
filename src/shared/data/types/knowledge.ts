@@ -356,10 +356,44 @@ export const UrlItemDataSchema = KnowledgeItemSharedSchema.extend({
 })
 
 /**
+ * Synthesis file-back provenance (OKF v0.2 §5.1 sources / §5.2 generated+verified).
+ *
+ * `resource` strings are final at approval time: the tool layer resolves concept
+ * references (same-base bundle-relative `/<concept>.md`, cross-base
+ * `kb://<baseId>/<concept>.md`) before the item is stored, so the snapshot writer
+ * serializes these entries verbatim and readers never re-resolve anything.
+ */
+export const KnowledgeSynthesisSourceSchema = z.strictObject({
+  resource: z
+    .string()
+    .min(1)
+    .describe('Bundle-relative path ("/<concept>.md") or cross-base kb URI ("kb://<baseId>/<concept>.md").'),
+  title: z.string().trim().min(1).optional().describe('Display label of the referenced material.')
+})
+export type KnowledgeSynthesisSource = z.infer<typeof KnowledgeSynthesisSourceSchema>
+
+export const KnowledgeSynthesisTrustSchema = z.strictObject({
+  by: z.string().min(1).describe('Actor identifier of the trust record, e.g. "cherry-agent" or "human:owner".'),
+  at: z.string().min(1).describe('ISO 8601 timestamp of the generation / approval moment.')
+})
+export type KnowledgeSynthesisTrust = z.infer<typeof KnowledgeSynthesisTrustSchema>
+
+export const KnowledgeSynthesisMetaSchema = z.strictObject({
+  sources: z.array(KnowledgeSynthesisSourceSchema).min(1).describe('Materials the synthesis derives from (§5.1).'),
+  generated: KnowledgeSynthesisTrustSchema.describe('What produced the content and when (§5.2).'),
+  verified: KnowledgeSynthesisTrustSchema.describe('Who confirmed the content and when (§5.2).')
+})
+export type KnowledgeSynthesisMeta = z.infer<typeof KnowledgeSynthesisMetaSchema>
+
+/**
  * Note item data.
  */
 export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
   content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
+  // Written by the approved kb_manage synthesis file-back only; plain notes omit it.
+  synthesis: KnowledgeSynthesisMetaSchema.optional().describe(
+    'Provenance to serialize into the snapshot frontmatter (type becomes "Synthesis").'
+  ),
   // Written lazily by main on first index, never by raw caller input (add omits
   // it).
   relativePath: KnowledgeRelativePathSchema.optional().describe(
@@ -761,7 +795,10 @@ export const KnowledgeRestoreUrlItemInputSchema = CreateKnowledgeItemBaseSchema.
 // written lazily by main on first index (see ensureSnapshot), never by raw
 // caller input, so it is omitted from the add surface.
 const RuntimeNoteItemDataSchema = KnowledgeItemSharedSchema.extend({
-  content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.')
+  content: z.string().max(KNOWLEDGE_NOTE_CONTENT_MAX).describe('Plain text note content to index.'),
+  // Accepted on the add surface for synthesis file-back: already-resolved §5.1/§5.2 metadata
+  // (see KnowledgeSynthesisMetaSchema); the writer never mutates it afterwards.
+  synthesis: KnowledgeSynthesisMetaSchema.optional()
 })
 
 const RuntimeNoteItemMemberSchema = CreateKnowledgeItemBaseSchema.extend({

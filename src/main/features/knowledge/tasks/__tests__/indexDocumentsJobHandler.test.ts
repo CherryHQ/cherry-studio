@@ -613,7 +613,8 @@ describe('index-documents job handler', () => {
 
     // No network fetch; the in-hand content is written and the relativePath persisted.
     expect(fetchKnowledgeWebPageMock).not.toHaveBeenCalled()
-    expect(captureNoteSnapshotFileMock).toHaveBeenCalledWith('kb-1', 'My note', 'note body', expect.any(Set))
+    // The fifth argument is the synthesis provenance pass-through — undefined for a plain note.
+    expect(captureNoteSnapshotFileMock).toHaveBeenCalledWith('kb-1', 'My note', 'note body', expect.any(Set), undefined)
     expect(knowledgeItemUpdateSnapshotRelativePathMock).toHaveBeenCalledWith(NOTE_ITEM_ID, 'note', 'My note.md')
     // The reader receives the item carrying the freshly captured snapshot path.
     expect(loadKnowledgeItemDocumentsMock).toHaveBeenCalledWith(

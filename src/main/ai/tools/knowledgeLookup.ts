@@ -33,6 +33,7 @@ import type {
   KbListOutputItem,
   KbManageAddItem,
   KbManageOutput,
+  KbManageSynthesisSource,
   KbReadInput,
   KbReadOutput,
   KbSearchOutput,
@@ -44,7 +45,9 @@ import type {
   KnowledgeAddItemInput,
   KnowledgeBase,
   KnowledgeItem,
-  KnowledgeSearchResult
+  KnowledgeSearchResult,
+  KnowledgeSynthesisMeta,
+  KnowledgeSynthesisSource
 } from '@shared/data/types/knowledge'
 import { KnowledgeAddItemInputSchema } from '@shared/data/types/knowledge'
 import { clampSurrogateBoundary } from '@shared/utils/text'
@@ -460,10 +463,11 @@ type ManageKnowledgeInput = {
   title?: string
   groupId?: string
   conceptIds?: string[]
+  sources?: readonly KbManageSynthesisSource[]
 }
 
 /** The add-source fields, shared verbatim by the single-source form (top level) and each `items` entry. */
-type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId'>
+type ManageAddSource = Pick<ManageKnowledgeInput, 'type' | 'path' | 'url' | 'content' | 'title' | 'groupId' | 'sources'>
 
 /**
  * Apply a destructive knowledge-base change (add / delete / refresh / create). Like the
@@ -512,7 +516,7 @@ export async function manageKnowledge(
           }
           const built: ValidatedAddInput[] = []
           for (const [index, item] of input.items.entries()) {
-            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId })
+            const result = buildAddInput({ ...item, groupId: item.groupId ?? input.groupId }, input.baseId)
             if (!result.ok) return { error: `items[${index}]: ${result.error}` }
             built.push(result)
           }
@@ -522,7 +526,7 @@ export async function manageKnowledge(
           )
           return { action: 'add', added: built.map((entry) => entry.source) }
         }
-        const built = buildAddInput(input)
+        const built = buildAddInput(input, input.baseId)
         if (!built.ok) return { error: built.error }
         await service.addItems(input.baseId, [built.input])
         return { action: 'add', added: [built.source] }
@@ -587,7 +591,7 @@ type ValidatedAddInput = Extract<AddInputResult, { ok: true }>
  * rejected before it reaches the filesystem boundary. `source` is the identifier reported
  * back as `added`.
  */
-function buildAddInput(input: ManageAddSource): AddInputResult {
+function buildAddInput(input: ManageAddSource, targetBaseId: string): AddInputResult {
   switch (input.type) {
     case 'file': {
       if (!input.path) {
@@ -613,14 +617,83 @@ function buildAddInput(input: ManageAddSource): AddInputResult {
       if (!input.content) {
         return { ok: false, error: 'kb_manage add with type "note" requires `content`.' }
       }
+      // `sources` present => this is a synthesis file-back: resolve the concept references to
+      // final §5.1 resource strings and stamp the §5.2 trust records at the approval moment
+      // (this handler only runs after the user approved the write).
+      let synthesis: KnowledgeSynthesisMeta | undefined
+      if (input.sources !== undefined) {
+        const built = buildSynthesisMeta(input.sources, targetBaseId)
+        if (!built.ok) {
+          return { ok: false, error: built.error }
+        }
+        synthesis = built.meta
+      }
       const source = deriveNoteSource(input.content, input.title)
       return validateAddInput(
-        { type: 'note', groupId: input.groupId, data: { source, content: input.content } },
+        {
+          type: 'note',
+          groupId: input.groupId,
+          data: { source, content: input.content, ...(synthesis ? { synthesis } : {}) }
+        },
         source
       )
     }
     default:
       return { ok: false, error: 'kb_manage add requires `type` to be "file", "url", or "note".' }
+  }
+}
+
+/** §5.2 trust-record actors stamped on an approved synthesis file-back. */
+const SYNTHESIS_GENERATED_BY = 'cherry-agent'
+const SYNTHESIS_VERIFIED_BY = 'human:owner'
+
+/**
+ * Turn kb_manage `sources` concept references into persisted {@link KnowledgeSynthesisMeta}.
+ * Same-base entries become bundle-relative `/<concept>.md`; a different `baseId` becomes the
+ * cross-base `kb://<baseId>/<concept>.md` form (kb:// is a Cherry-owned scheme — only Cherry
+ * consumers resolve it). `.md` is appended unless already present so both forms end in one
+ * extension and consumers get a single resolution rule.
+ */
+function buildSynthesisMeta(
+  refs: readonly KbManageSynthesisSource[],
+  targetBaseId: string
+): { ok: true; meta: KnowledgeSynthesisMeta } | { ok: false; error: string } {
+  if (refs.length === 0) {
+    return {
+      ok: false,
+      error:
+        'kb_manage add with type "note" needs `sources` to list at least one contributing knowledge result — omit `sources` to store a plain note.'
+    }
+  }
+  const entries: KnowledgeSynthesisSource[] = []
+  for (const ref of refs) {
+    const conceptId = ref.conceptId?.trim()
+    if (!conceptId) {
+      return {
+        ok: false,
+        error: 'kb_manage add `sources` entries each require `conceptId` — the exact id from a kb_search hit.'
+      }
+    }
+    if (conceptId.includes('/') || conceptId.includes('\\') || conceptId.includes('..')) {
+      return {
+        ok: false,
+        error: `kb_manage add \`sources\` conceptId "${conceptId}" must be a plain concept name — no "/", "\\" or ".."; pass the id exactly as kb_search reports it.`
+      }
+    }
+    const file = conceptId.endsWith('.md') ? conceptId : `${conceptId}.md`
+    const refBaseId = ref.baseId?.trim()
+    const resource = !refBaseId || refBaseId === targetBaseId ? `/${file}` : `kb://${refBaseId}/${file}`
+    const title = ref.title?.trim()
+    entries.push(title ? { resource, title } : { resource })
+  }
+  const at = new Date().toISOString()
+  return {
+    ok: true,
+    meta: {
+      sources: entries,
+      generated: { by: SYNTHESIS_GENERATED_BY, at },
+      verified: { by: SYNTHESIS_VERIFIED_BY, at }
+    }
   }
 }
 
