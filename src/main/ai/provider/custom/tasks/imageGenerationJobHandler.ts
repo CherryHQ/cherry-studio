@@ -1,6 +1,7 @@
 import type { ImageModelV3File } from '@ai-sdk/provider'
 
 import { application } from '@application'
+import { resolveRoute } from '@cherrystudio/model-runtime/route'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
 import { loggerService } from '@logger'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
@@ -14,7 +15,6 @@ import { parseUniqueModelId } from '@shared/data/types/model'
 import type { Base64String } from '@shared/types/file'
 
 import { resolveProviderAiSdkConfig } from '../../config'
-import { resolveEffectiveEndpoint, resolveWireModelId } from '../../endpoint'
 import type { ImageGenerationSubmitInput, ImageGenerationTransport } from '../imageGenerationModel'
 import { resolveImageTransport } from '../imageTransportRegistry'
 import { createAbortError } from '../transportUtils'
@@ -67,9 +67,10 @@ export const imageGenerationJobHandler: JobHandler<ImageGenerationJobPayload> = 
     if (!model) throw new Error(`Image generation job: model '${modelId}' not found for provider '${providerId}'`)
 
     const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model)
+    const route = resolveRoute(provider, model)
     const sdkConfig = {
       ...config,
-      modelId: resolveWireModelId(model, resolveEffectiveEndpoint(provider, model).endpointType)
+      modelId: route.wireModelId
     }
 
     const transport = resolveImageTransport(sdkConfig.providerId, sdkConfig.modelId, sdkConfig.providerSettings)

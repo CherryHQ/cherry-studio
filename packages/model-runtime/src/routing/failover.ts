@@ -224,3 +224,101 @@ export async function executeValueWithFailover<TPayload, TResult>(input: {
 
   throw lastError ?? new Error(`RoutingPlan "${input.plan.poolId}" skipped all candidates`)
 }
+
+/**
+ * Runs an ordered candidate sequence where each candidate is resolved lazily per
+ * attempt (e.g., HTTP gateway / agent routing plans) and fails over when
+ * `shouldSwitch` accepts a pre-content error.
+ */
+export async function executeCandidateSequence<TCandidate, TResult>(input: {
+  readonly candidates: readonly TCandidate[]
+  readonly invoke: (
+    candidate: TCandidate,
+    context: { readonly index: number; readonly isLast: boolean }
+  ) => Promise<TResult>
+  readonly shouldSwitch: (error: unknown, candidate: TCandidate, index: number) => boolean
+  readonly onSwitch?: (info: {
+    readonly from: TCandidate
+    readonly to: TCandidate
+    readonly error: unknown
+    readonly index: number
+  }) => void
+  readonly emptyMessage?: string
+}): Promise<TResult> {
+  if (input.candidates.length === 0) {
+    throw new Error(input.emptyMessage ?? 'Candidate failover sequence has no candidates')
+  }
+
+  let lastError: unknown
+  for (let index = 0; index < input.candidates.length; index++) {
+    const candidate = input.candidates[index]
+    const isLast = index === input.candidates.length - 1
+    try {
+      return await input.invoke(candidate, { index, isLast })
+    } catch (error) {
+      lastError = error
+      if (isLast || isAbortLikeError(error) || !input.shouldSwitch(error, candidate, index)) {
+        throw error
+      }
+      input.onSwitch?.({ from: candidate, to: input.candidates[index + 1], error, index })
+    }
+  }
+
+  throw lastError ?? new Error(input.emptyMessage ?? 'Candidate failover sequence ran out of attempts')
+}
+
+/**
+ * Runs an ordered streaming candidate sequence with a pre-first-content hold buffer:
+ * events are buffered until `isContentPart(part)` is true; if the candidate signals a
+ * pre-content switch (`didSwitch()`), buffered events are discarded cleanly and the
+ * next candidate is attempted.
+ */
+export async function executeBufferedStreamSequence<
+  TCandidate,
+  TStream extends AsyncIterable<any>,
+  TPart = TStream extends AsyncIterable<infer P> ? P : never
+>(input: {
+  readonly candidates: readonly TCandidate[]
+  readonly open: (
+    candidate: TCandidate,
+    context: { readonly index: number; readonly isLast: boolean }
+  ) => Promise<{
+    readonly stream: TStream
+    readonly didSwitch: () => boolean
+  }>
+  readonly isContentPart: (part: TPart) => boolean
+  readonly onFirstContent?: (part: TPart, candidate: TCandidate, index: number) => void
+  readonly onEmit: (part: TPart) => void
+  readonly onComplete: (stream: TStream, candidate: TCandidate, index: number) => Promise<void> | void
+  readonly onSwitch?: (info: { readonly from: TCandidate; readonly to: TCandidate; readonly index: number }) => void
+}): Promise<void> {
+  for (let index = 0; index < input.candidates.length; index++) {
+    const candidate = input.candidates[index]
+    const isLast = index === input.candidates.length - 1
+    const { stream, didSwitch } = await input.open(candidate, { index, isLast })
+    const held: TPart[] = []
+    let flowing = false
+
+    for await (const part of stream) {
+      if (flowing) {
+        input.onEmit(part)
+        continue
+      }
+      if (didSwitch()) break
+      held.push(part)
+      if (!input.isContentPart(part)) continue
+      input.onFirstContent?.(part, candidate, index)
+      flowing = true
+      for (const buffered of held) input.onEmit(buffered)
+      held.length = 0
+    }
+
+    if (didSwitch() && !isLast) {
+      input.onSwitch?.({ from: candidate, to: input.candidates[index + 1], index })
+      continue
+    }
+
+    await input.onComplete(stream, candidate, index)
+    return
+  }
+}

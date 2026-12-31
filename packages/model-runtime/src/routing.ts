@@ -14,6 +14,8 @@ export {
   parseRetryAfterMs
 } from './routing/cooldown'
 export {
+  executeBufferedStreamSequence,
+  executeCandidateSequence,
   executeStreamWithFailover,
   executeValueWithFailover,
   type FailoverRuntimeOptions,

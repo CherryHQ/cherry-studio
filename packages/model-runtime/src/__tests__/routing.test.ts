@@ -5,6 +5,8 @@ import { ENDPOINT_TYPE } from '@cherrystudio/provider-registry'
 import {
   classifyCooldownFailure,
   createRotateStrategy,
+  executeBufferedStreamSequence,
+  executeCandidateSequence,
   executeStreamWithFailover,
   executeValueWithFailover,
   InMemoryAffinityStore,
@@ -268,5 +270,54 @@ describe('Pre-first-byte streaming failover', () => {
     expect(result).toBe('answered:usable')
     expect(target.seatKey).toBe('seat-usable')
     expect(cooldown.isResting('seat-filtered', 10_001)).toBe(false)
+  })
+
+  it('executeCandidateSequence switches on eligible pre-content errors and stops on last or abort', async () => {
+    const switches: Array<[string, string]> = []
+    const answered = await executeCandidateSequence({
+      candidates: ['m1', 'm2', 'm3'],
+      invoke: async (candidate) => {
+        if (candidate === 'm1') throw new Error('switchable')
+        return `ok:${candidate}`
+      },
+      shouldSwitch: (err) => err instanceof Error && err.message === 'switchable',
+      onSwitch: ({ from, to }) => switches.push([from, to])
+    })
+
+    expect(answered).toBe('ok:m2')
+    expect(switches).toEqual([['m1', 'm2']])
+  })
+
+  it('executeBufferedStreamSequence discards pre-content events on switch and flushes on first content', async () => {
+    const emitted: string[] = []
+    const completed: string[] = []
+    const switches: Array<[string, string]> = []
+
+    await executeBufferedStreamSequence({
+      candidates: ['m1', 'm2'],
+      open: async (candidate) => {
+        let switched = false
+        async function* gen() {
+          yield { type: 'start', id: candidate }
+          if (candidate === 'm1') {
+            switched = true
+            yield { type: 'error', id: candidate }
+            return
+          }
+          yield { type: 'delta', id: candidate }
+        }
+        return { stream: gen(), didSwitch: () => switched }
+      },
+      isContentPart: (part) => part.type !== 'start',
+      onEmit: (part) => emitted.push(`${part.id}:${part.type}`),
+      onSwitch: ({ from, to }) => switches.push([from, to]),
+      onComplete: (_stream, candidate) => {
+        completed.push(candidate)
+      }
+    })
+
+    expect(switches).toEqual([['m1', 'm2']])
+    expect(emitted).toEqual(['m2:start', 'm2:delta'])
+    expect(completed).toEqual(['m2'])
   })
 })

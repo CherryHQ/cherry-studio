@@ -6,6 +6,7 @@
  */
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages'
 
+import { executeCandidateSequence } from '@cherrystudio/model-runtime/routing'
 import { loggerService } from '@logger'
 import { measureTurnBody, type ModelRouter, type RoutingAttempt, modelRouterRegistry } from '@main/ai/routing'
 
@@ -105,30 +106,29 @@ export async function runRoutedAttempts<T>(
 
   const attemptModelIds = [route.uniqueModelId, ...route.fallbackModelIds]
   const addresses = attemptModelIds.map(gatewayAddressForUniqueModelId)
-  for (const [index, address] of addresses.entries()) {
-    const last = index === addresses.length - 1
-    try {
-      return await start(
+  return executeCandidateSequence({
+    candidates: addresses,
+    emptyMessage: 'Routed model ran out of attempts',
+    invoke: (address, { isLast }) =>
+      start(
         { ...config, modelString: address },
         {
           canSwitch: (failure, modelAddress) =>
-            !last && modelAddress === address && !config.signal?.aborted && route.shouldSwitchModel(failure),
+            !isLast && modelAddress === address && !config.signal?.aborted && route.shouldSwitchModel(failure),
           started: (modelAddress) => {
             const matchedIndex = addresses.indexOf(modelAddress)
             if (matchedIndex >= 0) route.commit(attemptModelIds[matchedIndex])
           }
         },
         { ...incoming, modelString: address }
-      )
-    } catch (error) {
-      if (!(error instanceof AttemptSwitchError)) throw error
+      ),
+    shouldSwitch: (error) => error instanceof AttemptSwitchError,
+    onSwitch: ({ from, to }) => {
       logger.info('Routed gateway attempt moves an Agent step to the next model', {
         agentSessionId: incoming.agentSessionId,
-        failedModel: address,
-        nextModel: addresses[index + 1]
+        failedModel: from,
+        nextModel: to
       })
     }
-  }
-  // The last attempt never switches, so the loop always returns or throws.
-  throw new Error('Routed model ran out of attempts')
+  })
 }

@@ -6,6 +6,7 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { AgentChange } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { executeBufferedStreamSequence } from '@cherrystudio/model-runtime/routing'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { getPiTraceContext } from '@main/ai/observability'
@@ -489,47 +490,45 @@ async function streamRoutedAttempts(args: {
     maxOutputTokens: args.options?.maxTokens
   })
   const attempts = [route.uniqueModelId, ...route.fallbackModelIds]
-  for (const [index, uniqueModelId] of attempts.entries()) {
-    const target = await resolveGatewayModelAddress(gatewayAddressForUniqueModelId(uniqueModelId), true)
-    const binding = await args.bindTo(target.provider, target.model)
-    let switched = false
-    const attempt: RoutingAttempt = {
-      canSwitch: (failure) => {
-        switched = index < attempts.length - 1 && route.shouldSwitchModel(failure)
-        return switched
-      },
-      started: () => {
-        route.commit(uniqueModelId)
-        args.onAnswered(answeredModelSnapshot(uniqueModelId))
+  let activeAttempt: RoutingAttempt | undefined
+  let activeBinding: PiGatewayModelBinding | undefined
+  await executeBufferedStreamSequence({
+    candidates: attempts,
+    open: async (uniqueModelId, { isLast }) => {
+      const target = await resolveGatewayModelAddress(gatewayAddressForUniqueModelId(uniqueModelId), true)
+      const binding = await args.bindTo(target.provider, target.model)
+      let switched = false
+      const attempt: RoutingAttempt = {
+        canSwitch: (failure) => {
+          switched = !isLast && route.shouldSwitchModel(failure)
+          return switched
+        },
+        started: () => {
+          route.commit(uniqueModelId)
+          args.onAnswered(answeredModelSnapshot(uniqueModelId))
+        }
       }
-    }
-    const stream = routingAttemptScope.run(attempt, () =>
-      binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
-    )
-    // Hold events until the attempt either answers or is abandoned, so a switched attempt leaves no trace.
-    const held: Parameters<ReturnType<PiStreamSimple>['push']>[0][] = []
-    let flowing = false
-    for await (const event of stream) {
-      if (flowing) {
-        args.output.push(event)
-        continue
-      }
-      if (switched) break
-      held.push(event)
-      if (event.type === 'start') continue
-      if (event.type !== 'error') attempt.started(binding.model.id)
-      flowing = true
-      for (const heldEvent of held) args.output.push(heldEvent)
-    }
-    if (switched) {
+      activeAttempt = attempt
+      activeBinding = binding
+      const stream = routingAttemptScope.run(attempt, () =>
+        binding.modelRuntime.streamSimple(binding.model, args.context, args.options)
+      )
+      return { stream, didSwitch: () => switched }
+    },
+    isContentPart: (event) => event.type !== 'start',
+    onFirstContent: (event) => {
+      if (event.type !== 'error' && activeBinding) activeAttempt?.started(activeBinding.model.id)
+    },
+    onEmit: (event) => args.output.push(event),
+    onSwitch: ({ from, to }) => {
       loggerService.withContext('PiGatewayModelBinding').info('Routed model moves a Pi step to the next model', {
         sessionId: args.input.sessionId,
-        failedModel: uniqueModelId,
-        nextModel: attempts[index + 1]
+        failedModel: from,
+        nextModel: to
       })
-      continue
+    },
+    onComplete: async (stream) => {
+      args.output.end(await stream.result())
     }
-    args.output.end(await stream.result())
-    return
-  }
+  })
 }
