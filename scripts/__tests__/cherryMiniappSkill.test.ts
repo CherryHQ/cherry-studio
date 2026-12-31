@@ -161,6 +161,39 @@ export const pad = '${'x'.repeat(1024 * 1024)}';
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(printed.sha256)
   })
 
+  it('runs as a CLI through a symlinked skill path', async () => {
+    // Cherry mirrors the skill at .claude/skills/cherry-miniapp. Node reports the
+    // resolved module path in import.meta.url while argv keeps the symlink, so the
+    // entry guard has to resolve argv too or the command silently exits 0 and does
+    // nothing. macOS temp dirs (/var -> /private/var) hit the same defect.
+    const root = await makeTempDir()
+    const real = path.join(root, 'real-skill')
+    await fs.cp(SKILL_DIR, real, { recursive: true })
+    const linked = path.join(root, 'linked-skill')
+    await fs.symlink(real, linked, 'dir')
+
+    const appDir = await copyTemplate()
+    const validated = await execFileAsync(process.execPath, [path.join(linked, 'scripts/validate.mjs'), appDir])
+    expect(JSON.parse(validated.stdout)).toMatchObject({ ok: true })
+
+    const out = path.join(await makeTempDir(), 'linked.miniapp')
+    const packed = await execFileAsync(process.execPath, [path.join(linked, 'scripts/package.mjs'), appDir, out])
+    const printed = JSON.parse(packed.stdout)
+    expect(printed.ok).toBe(true)
+    expect(
+      createHash('sha256')
+        .update(await fs.readFile(out))
+        .digest('hex')
+    ).toBe(printed.sha256)
+
+    // An invalid app must still fail loudly through the symlinked entry, not exit 0.
+    const broken = await copyTemplate()
+    await fs.rm(path.join(broken, 'manifest.json'))
+    await expect(
+      execFileAsync(process.execPath, [path.join(linked, 'scripts/validate.mjs'), broken])
+    ).rejects.toMatchObject({ code: 1 })
+  })
+
   it('refuses to package an invalid app', async () => {
     const dir = await copyTemplate()
     await fs.rm(path.join(dir, 'manifest.json'))

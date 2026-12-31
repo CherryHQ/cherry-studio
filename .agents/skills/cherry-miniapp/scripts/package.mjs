@@ -133,11 +133,21 @@ export async function packageApp(appDir, outFile) {
 }
 
 // argv[1] is a raw filesystem path, import.meta.url a file URL: comparing them
-// directly skips the CLI entirely on Windows or in a directory with spaces.
-// Normalize the argv side to a URL so the documented `node <script>` invocation
-// always enters (and importing the module never does).
-const isCliEntry = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
-if (isCliEntry) {
+// directly skips the CLI entirely on Windows, in a directory with spaces, or
+// through a symlinked path (the .claude/skills mirror, macOS /var -> /private/var),
+// because Node reports the resolved module path while argv keeps the symlink.
+// Resolve both sides so the documented `node <script>` invocation always enters
+// (and importing the module never does).
+async function isCliEntry() {
+  const argvPath = process.argv[1]
+  if (!argvPath) return false
+  try {
+    return import.meta.url === pathToFileURL(await fs.realpath(path.resolve(argvPath))).href
+  } catch {
+    return false
+  }
+}
+if (await isCliEntry()) {
   const [appDir, outFile] = process.argv.slice(2)
   if (!appDir || !outFile) {
     console.error('Usage: node scripts/package.mjs <appDir> <out.miniapp>')
