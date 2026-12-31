@@ -58,20 +58,28 @@ describe('usePaintingDraft', () => {
   })
 
   it.each([
-    ['keeps', 'Dusk, but edited', 'Dusk, but edited'],
-    ['still drops', 'Dusk', '']
-  ])('%s a restored draft of "%s" when the earlier generation gets its record late', (_, second, kept) => {
-    const first = visit()
-    act(() => first.result.current.setCurrentPainting((current) => ({ ...current, prompt: 'Dusk' })))
-    const sent = first.result.current.currentPainting
-    first.unmount()
-    const next = visit()
-    act(() => next.result.current.setCurrentPainting((current) => ({ ...current, prompt: second })))
-    next.unmount()
-    first.result.current.setCurrentPainting({ ...sent, id: 'record', persistedAt: '2026-01-01T00:00:00.000Z' })
+    ['keeps', 'Dusk, but edited', 'Dusk, but edited', 'after the second visit'],
+    ['still drops', 'Dusk', '', 'after the second visit'],
+    ['keeps', 'Dusk, but edited', 'Dusk, but edited', 'during the second visit'],
+    ['still drops', 'Dusk', '', 'during the second visit']
+  ])(
+    '%s a restored draft of "%s" (then "%s") when the earlier generation gets its record %s',
+    (_, second, kept, arrives) => {
+      const first = visit()
+      act(() => first.result.current.setCurrentPainting((current) => ({ ...current, prompt: 'Dusk' })))
+      const sent = first.result.current.currentPainting
+      first.unmount()
+      const next = visit()
+      act(() => next.result.current.setCurrentPainting((current) => ({ ...current, prompt: second })))
+      const recordArrives = () =>
+        first.result.current.setCurrentPainting({ ...sent, id: 'record', persistedAt: '2026-01-01T00:00:00.000Z' })
+      if (arrives === 'during the second visit') recordArrives()
+      next.unmount()
+      if (arrives === 'after the second visit') recordArrives()
 
-    expect(visit().result.current.currentPainting.prompt).toBe(kept)
-  })
+      expect(visit().result.current.currentPainting.prompt).toBe(kept)
+    }
+  )
 
   it('leaves the draft out of other tabs', () => {
     const page = visit()

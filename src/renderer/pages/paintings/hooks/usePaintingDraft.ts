@@ -11,12 +11,14 @@ import type { PaintingData } from '../model/types/paintingData'
 
 const IDLE_TTL = 24 * 60 * 60 * 1000
 
+type ShownModel = Pick<PaintingData, 'id' | 'providerId'> & { model: string }
+
 const getDraftCacheKey = (tabId: string) => `painting.draft.${tabId}` as const
 
 function toCachedDraft(
   painting: PaintingData,
   attachments: ComposerAttachment[],
-  shownModel: string | undefined,
+  shown: ShownModel | undefined,
   defaults: PaintingDraftDefaults
 ): CachePaintingDraft | undefined {
   if (painting.persistedAt) return undefined
@@ -30,7 +32,8 @@ function toCachedDraft(
     painting.requestTimeoutMs !== undefined ||
     Object.keys(painting.params ?? {}).length > 0
   if (!edited) return undefined
-  const model = painting.model || shownModel
+  const wasShown = shown?.id === painting.id && shown.providerId === painting.providerId
+  const model = painting.model || (wasShown ? shown.model : undefined)
   return {
     ...pick(painting, ['id', 'mode', 'prompt', 'params', 'requestTimeoutMs', 'maskDataUrl']),
     ...(model && { providerId: painting.providerId, model }),
@@ -44,15 +47,18 @@ function toCachedDraft(
  */
 export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
   const tabId = useCurrentTabId()
-  const [restored] = useState(() => (tabId ? cacheService.get(getDraftCacheKey(tabId)) : undefined))
+  const [restored] = useState(() => {
+    const cached = tabId ? cacheService.get(getDraftCacheKey(tabId)) : undefined
+    return cached?.sent ? undefined : cached
+  })
   const [currentPainting, setPainting] = useState<PaintingData>(() => ({
     ...createDefaultPainting(draftDefaults),
     ...(restored && omit(restored, ['attachments']))
   }))
   const attachmentsRef = useRef<ComposerAttachment[]>(restored?.attachments ?? [])
   // The composer shows a catalog model while the painting has none. The draft, images included, was
-  // written for that provider, so the page reports it here.
-  const shownModelRef = useRef<string>(undefined)
+  // written for that provider, so the page reports it here; it stays when the catalog loses the model.
+  const shownModelRef = useRef<ShownModel>(undefined)
   const getUnsentDraft = useCallback(
     () => toCachedDraft(currentPainting, attachmentsRef.current, shownModelRef.current, draftDefaults),
     [currentPainting, draftDefaults]
@@ -66,10 +72,12 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
   useEffect(() => {
     if (!tabId) return
     return () => {
+      const key = getDraftCacheKey(tabId)
       const draft = getUnsentDraftRef.current()
       keptDraftRef.current = draft
-      if (draft) cacheService.set(getDraftCacheKey(tabId), draft, IDLE_TTL)
-      else cacheService.delete(getDraftCacheKey(tabId))
+      if (!draft) cacheService.delete(key)
+      // The record can arrive while the restored draft is shown; unchanged, it was sent and stays so.
+      else if (!isEqual(cacheService.get(key), { ...draft, sent: true })) cacheService.set(key, draft, IDLE_TTL)
     }
   }, [tabId])
 
@@ -79,7 +87,8 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
       // A draft edited since then is a new one and stays.
       if (tabId && keptDraftRef.current && typeof next !== 'function' && next.persistedAt) {
         const key = getDraftCacheKey(tabId)
-        if (isEqual(cacheService.get(key), keptDraftRef.current)) cacheService.delete(key)
+        if (isEqual(cacheService.get(key), keptDraftRef.current))
+          cacheService.set(key, { ...keptDraftRef.current, sent: true }, IDLE_TTL)
       }
       setPainting(next)
     },

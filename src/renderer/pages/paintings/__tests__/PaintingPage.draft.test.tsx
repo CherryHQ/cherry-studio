@@ -4,7 +4,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { type ReactNode, useEffect, useState } from 'react'
+import { Activity, type ReactNode, useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
@@ -50,8 +50,8 @@ vi.mock('../components/PaintingStrip', () => ({ default: () => null }))
 
 import PaintingPage from '../PaintingPage'
 
-/** One tab that shows a single route at a time, like the main window's tab does for these pages. */
-function Tab() {
+/** One tab that shows a single route at a time and stays mounted while hidden, like the main window's tabs. */
+function Tab({ hidden = false }: { hidden?: boolean }) {
   const [path, setPath] = useState('/app/paintings')
   useEffect(() => {
     const open = (event: Event) => {
@@ -63,7 +63,9 @@ function Tab() {
   }, [])
   return (
     <TabIdContext value="tab-1">
-      {path === '/app/paintings' ? <PaintingPage /> : <main aria-label="other page">{path}</main>}
+      <Activity mode={hidden ? 'hidden' : 'visible'}>
+        {path === '/app/paintings' ? <PaintingPage /> : <main aria-label="other page">{path}</main>}
+      </Activity>
     </TabIdContext>
   )
 }
@@ -147,5 +149,31 @@ describe('PaintingPage draft', () => {
     expect(screen.getByLabelText('attached images')).toHaveTextContent('1')
     expect(screen.getByRole('button', { name: /openai image/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /gemini image/ })).not.toBeInTheDocument()
+  })
+
+  it('does not hand a reference image to another provider after the shown provider was turned off', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_provider', 'openai')
+    catalog('openai')
+    const user = userEvent.setup()
+    const tab = render(<Tab />)
+    await user.type(screen.getByLabelText('prompt'), 'Dusk')
+    await user.click(screen.getByRole('button', { name: 'attach image' }))
+    expect(screen.getByRole('button', { name: /openai image/ })).toBeInTheDocument()
+
+    tab.rerender(<Tab hidden />)
+    catalog('gemini')
+    tab.rerender(<Tab />)
+    expect(screen.getByLabelText('attached images')).toHaveTextContent('1')
+    expect(screen.queryByRole('button', { name: /openai image/ })).not.toBeInTheDocument()
+    act(() => openRoute('/app/chat'))
+    act(() => openRoute('/app/paintings'))
+
+    expect(screen.getByLabelText('attached images')).toHaveTextContent('1')
+    expect(screen.queryByRole('button', { name: /gemini image/ })).not.toBeInTheDocument()
+
+    act(() => openRoute('/app/chat'))
+    catalog('gemini', 'openai')
+    act(() => openRoute('/app/paintings'))
+    expect(screen.getByRole('button', { name: /openai image/ })).toBeInTheDocument()
   })
 })

@@ -244,6 +244,8 @@ export interface CachePaintingDraft {
   providerId?: string
   model?: string
   attachments: CacheComposerAttachment[]
+  /** Its generation got a record, so it is no longer unsent and is not restored. */
+  sent?: true
 }
 
 export type CacheAgentSessionCost = AgentSessionCostSnapshot | null

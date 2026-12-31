@@ -83,8 +83,9 @@ const PaintingPage: FC = () => {
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
   useLayoutEffect(() => {
-    shownModelRef.current = composerPainting.model
-  }, [composerPainting.model, shownModelRef])
+    const { id, providerId, model } = composerPainting
+    if (model) shownModelRef.current = { id, providerId, model }
+  }, [composerPainting, shownModelRef])
 
   const outputModel = useMemo(() => {
     if (currentPainting.files.length === 0) return undefined
