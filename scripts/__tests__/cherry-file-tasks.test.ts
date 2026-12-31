@@ -278,9 +278,36 @@ syncBuiltinESMExports()`
     expect(undone.facts).toMatchObject(
       step === 'done' ? { put_back: 0, not_put_back: 1 } : { ok: false, error: 'nothing_to_undo' }
     )
-    if (step === 'done') expect(undone.shown).toContain('- `Texts/a.txt`: changed after the plan')
+    if (step === 'done') expect(undone.shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
     expect(fs.readdirSync(outside)).toEqual(['a.txt'])
     expect(fs.readdirSync(downloads)).toEqual(['Texts'])
+  })
+
+  // Catches a look at files outside the folder: the reason would then depend on what the link leads to.
+  it.each(['the file', 'nothing'])('names a replaced subfolder as the reason when its link leads to %s', (what) => {
+    put('a.txt')
+    const { plan } = tidy(byType('Texts', 'txt')).facts
+    run(['apply', '--plan', plan])
+    const outside = path.join(root, 'outside')
+    fs.renameSync(path.join(downloads, 'Texts'), outside)
+    fs.symlinkSync(outside, path.join(downloads, 'Texts'), process.platform === 'win32' ? 'junction' : 'dir')
+    if (what === 'nothing') fs.rmSync(path.join(outside, 'a.txt'))
+    expect(run(['undo', '--plan', plan]).shown).toContain('- `Texts/a.txt`: the subfolder was replaced')
+  })
+
+  // Catches an undo that takes a folder for its own because an earlier run created one of the same name.
+  it('leaves an empty folder that the user created under the name of an earlier subfolder', () => {
+    put('a.txt')
+    const plans = [1, 2].map((round) => {
+      const { plan } = tidy(byType('Texts', 'txt')).facts
+      if (round === 2) fs.mkdirSync(path.join(downloads, 'Texts'))
+      expect(run(['apply', '--plan', plan]).facts).toMatchObject({ ok: true, moved: 1 })
+      const undone = run(['undo', '--plan', plan])
+      expect(undone.facts).toMatchObject({ ok: true, put_back: 1, folders_left: 0 })
+      expect(fs.existsSync(path.join(downloads, 'Texts'))).toBe(round === 2)
+      return plan
+    })
+    expect(plans[0]).toBe(plans[1])
   })
 
   // Catches a plan that counts as done because an equal one was applied before the user moved the file back.
@@ -624,7 +651,12 @@ describe('an interrupted run', () => {
     fs.mkdirSync(path.join(downloads, 'Texts'))
     fs.linkSync(path.join(downloads, '1.txt'), path.join(downloads, 'Texts', '1.txt'))
     fs.mkdirSync(path.dirname(record(plan)), { recursive: true })
-    fs.writeFileSync(record(plan), '\n{"folder":"Texts"}\n{"command":"apply","file":0,"step":"start"}\n{"command":"app')
+    const { ino, birthtimeNs } = fs.lstatSync(path.join(downloads, 'Texts'), { bigint: true })
+    const entries = [
+      { folder: 'Texts', id: `${ino}:${birthtimeNs}` },
+      { command: 'apply', file: 0, step: 'start' }
+    ]
+    fs.writeFileSync(record(plan), `${entries.map((entry) => `\n${JSON.stringify(entry)}`).join('')}\n{"command":"app`)
     return { plan, before }
   }
 
@@ -639,6 +671,59 @@ describe('an interrupted run', () => {
     const { plan, before } = crashHalfway()
     expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, not_put_back: 0 })
     expect(snapshot()).toEqual(before)
+  })
+
+  // Root ignores permission bits, and Windows does not have them.
+  describe.skipIf(!process.getuid?.())('with a subfolder that does not open', () => {
+    const access = (mode: number) => fs.chmodSync(path.join(downloads, 'Texts'), mode)
+    afterEach(() => {
+      if (fs.existsSync(path.join(downloads, 'Texts'))) access(0o700)
+    })
+
+    // Catches one closed subfolder that takes the report and the undo of all other files with it.
+    it('moves, reports and undoes the other files', () => {
+      put('a.txt')
+      put('b.jpg')
+      fs.mkdirSync(path.join(downloads, 'Texts'))
+      const { plan } = tidy(byType('Texts', 'txt'), byType('Images', 'jpg')).facts
+      access(0)
+      const applied = run(['apply', '--plan', plan])
+      expect(applied.facts).toMatchObject({ ok: true, moved: 1, not_moved: 1 })
+      expect(applied.shown).toContain('- `a.txt`: no permission')
+      expect(run(['status', '--plan', plan]).facts).toMatchObject({ moved: 1, waiting: 1 })
+      expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
+      expect(fs.readdirSync(downloads).sort()).toEqual(['Texts', 'a.txt', 'b.jpg'])
+    })
+
+    it('puts back the other files after a full run, and the rest once it opens again', () => {
+      put('a.txt')
+      put('b.jpg')
+      const before = snapshot()
+      const { plan } = tidy(byType('Texts', 'txt'), byType('Images', 'jpg')).facts
+      expect(run(['apply', '--plan', plan]).facts).toMatchObject({ moved: 2 })
+      access(0)
+      expect(run(['status', '--plan', plan]).facts).toMatchObject({ moved: 2 })
+      const undone = run(['undo', '--plan', plan])
+      expect(undone.facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 1 })
+      expect(undone.shown).toContain('- `Texts/a.txt`: no permission')
+      access(0o700)
+      expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
+      expect(snapshot()).toEqual(before)
+    })
+
+    it('says which files of a cut-off run it cannot check, and settles them later', () => {
+      const { plan, before } = crashHalfway()
+      access(0)
+      const status = run(['status', '--plan', plan])
+      expect(status.facts).toMatchObject({ moved: 0, waiting: 1, unclear: 1 })
+      expect(status.shown).toContain('Files that could not be checked, because their subfolder does not open: 1.')
+      const undone = run(['undo', '--plan', plan])
+      expect(undone.facts).toMatchObject({ ok: true, put_back: 0, not_put_back: 1 })
+      expect(undone.shown).toContain('- `Texts/1.txt`: no permission')
+      access(0o700)
+      expect(run(['undo', '--plan', plan]).facts).toMatchObject({ ok: true, put_back: 1, not_put_back: 0 })
+      expect(snapshot()).toEqual(before)
+    })
   })
 
   it('leaves a file in place when its old name was taken again, and says so', () => {
