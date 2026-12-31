@@ -134,10 +134,11 @@ describe('BuiltinToolsField', () => {
     expect(globalOff.current.enabled).toBe(baseline.current.total - 1)
 
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
-    const { result: customAcpNoBrowser } = renderHook(() =>
+    const { result: customAcp } = renderHook(() =>
       useAgentBuiltinToolsSummary('local', false, [], { presetId: undefined })
     )
-    expect(customAcpNoBrowser.current.total).toBe(baseline.current.total - 1)
+    expect(customAcp.current.total).toBe(baseline.current.total)
+    expect(customAcp.current.enabled).toBe(baseline.current.enabled)
 
     const { result: openClaw } = renderHook(() =>
       useAgentBuiltinToolsSummary('local', true, [], { presetId: 'openclaw' })

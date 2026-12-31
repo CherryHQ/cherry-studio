@@ -1,12 +1,14 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
 
 import { createAutomationReplController, type AutomationReplController } from '@main/ai/mcp/servers/automationRepl'
+import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import type {
   GatewayCallContext,
   GatewayEvalContext,
+  GatewayPreparedCall,
   GatewayToolDescriptor,
   SessionMcpCapabilityProvider
 } from '../types'
@@ -69,7 +71,7 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
   }
 
   async listTools(ctx: GatewayEvalContext): Promise<readonly GatewayToolDescriptor[]> {
-    if (ctx.headless || !this.hasPotentialTools()) return []
+    if (ctx.headless || ctx.disabledTools.includes(BROWSER_TOOL_GROUP) || !this.hasPotentialTools()) return []
     await this.ensureConnected()
     if (!this.connection || this.disposed) return []
     const tools = await listInProcessTools(this.connection.client)
@@ -88,6 +90,17 @@ export class AutomationProvider implements SessionMcpCapabilityProvider {
         tool,
         providerId: this.id
       }))
+  }
+
+  prepareCall(
+    _descriptor: GatewayToolDescriptor,
+    _args: Record<string, unknown>,
+    ctx: GatewayEvalContext
+  ): GatewayPreparedCall {
+    if (ctx.disabledTools.includes(BROWSER_TOOL_GROUP)) {
+      return { error: `The ${BROWSER_TOOL_GROUP} tool is disabled for this agent.` }
+    }
+    return {}
   }
 
   async callTool(

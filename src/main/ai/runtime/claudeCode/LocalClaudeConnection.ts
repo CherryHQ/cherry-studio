@@ -211,7 +211,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.input.agentId,
       anchor,
       this.target,
-      this.config.browserControl,
       nativeId,
       this.target.kind === 'new' && this.context
         ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
@@ -226,7 +225,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
-        this.config.browserControl,
         this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
       )
     }
@@ -301,8 +299,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       turnSignal: () => this.getTurnSignal(),
       permissionMode: () => this.effectivePermissionMode,
       selectedKnowledgeBaseIds: this.input.knowledgeBaseIds,
-      isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(this.config),
-      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.effectivePermissionMode),
+      isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(agentId),
+      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.effectivePermissionMode),
       attachedSkills: this.input.attachedSkills,
       includeSkillBridge: Boolean(this.input.useSkillBridge),
       capabilityTier: claudeCapabilityTier
@@ -702,7 +700,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       !localBindingMatches(
         this.target,
         current,
-        this.config.browserControl,
         this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
       )
     ) {

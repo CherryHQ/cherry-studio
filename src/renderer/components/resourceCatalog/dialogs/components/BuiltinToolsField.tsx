@@ -47,7 +47,6 @@ export function useAgentBuiltinToolsSummary(
   const [genUiEnabled] = usePreference('chat.gen_ui.enabled')
   const hasLocalRuntime = localRuntime != null
   const presetId = localRuntime?.presetId
-  const browserControl = localRuntime?.browserControl
   return useMemo(() => {
     const preferenceAvailable: Record<BuiltinPluginToolPreference, boolean> = {
       'app.browser.agent_control.enabled': browserEnabled !== false,
@@ -55,11 +54,7 @@ export function useAgentBuiltinToolsSummary(
       'chat.gen_ui.enabled': genUiEnabled !== false
     }
     const disabled = new Set(disabledTools)
-    const tools = getAgentBuiltinTools(
-      agentType,
-      hasKnowledgeScope,
-      hasLocalRuntime ? { presetId, browserControl } : undefined
-    )
+    const tools = getAgentBuiltinTools(agentType, hasKnowledgeScope, hasLocalRuntime ? { presetId } : undefined)
     const enabled = tools.filter(
       (tool) =>
         (tool.preference ? preferenceAvailable[tool.preference] : true) &&
@@ -73,7 +68,6 @@ export function useAgentBuiltinToolsSummary(
     disabledTools,
     hasLocalRuntime,
     presetId,
-    browserControl,
     browserEnabled,
     computerUseEnabled,
     genUiEnabled
@@ -124,11 +118,9 @@ export function BuiltinToolsField({
 
   const hasLocalRuntime = localRuntime != null
   const presetId = localRuntime?.presetId
-  const browserControl = localRuntime?.browserControl
   const tools = useMemo(
-    () =>
-      getAgentBuiltinTools(agentType, hasKnowledgeScope, hasLocalRuntime ? { presetId, browserControl } : undefined),
-    [agentType, hasKnowledgeScope, hasLocalRuntime, presetId, browserControl]
+    () => getAgentBuiltinTools(agentType, hasKnowledgeScope, hasLocalRuntime ? { presetId } : undefined),
+    [agentType, hasKnowledgeScope, hasLocalRuntime, presetId]
   )
   const groups = useMemo(() => tools.filter((tool) => tool.kind === 'group'), [tools])
   const sections = useMemo(() => {

@@ -287,7 +287,6 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       !localBindingMatches(
         this.target,
         current,
-        this.config.browserControl,
         this.headless ? undefined : agentSessionService.getLocalModel(this.sessionId)
       )
     ) {
@@ -348,7 +347,6 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
           this.agentId,
           anchor,
           this.target,
-          this.config.browserControl,
           nativeId,
           undefined,
           tx,
@@ -395,7 +393,6 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.agentId),
-        this.config.browserControl,
         this.headless ? undefined : agentSessionService.getLocalModel(this.sessionId)
       )
     }
@@ -404,7 +401,6 @@ export abstract class LocalConnection implements AgentRuntimeConnection {
       this.agentId,
       inputId,
       this.target,
-      this.config.browserControl,
       resume,
       undefined,
       undefined,

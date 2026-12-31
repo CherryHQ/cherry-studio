@@ -301,12 +301,7 @@ export function ResourceCreateResultView({
     isLocalAgent && values.localRuntime?.runtimeId
       ? runtimes.find((runtime) => runtime.id === values.localRuntime?.runtimeId)
       : undefined
-  const localScope = isLocalAgent
-    ? {
-        presetId: matchedRuntime?.presetId,
-        browserControl: values.localRuntime?.browserControl ?? matchedRuntime?.browserControl
-      }
-    : undefined
+  const localScope = isLocalAgent ? { presetId: matchedRuntime?.presetId } : undefined
   const localCaps = isLocalAgent ? resolveEffectiveLocalRuntimeCapabilities(localScope) : undefined
   const supportsSessionMcp = !isLocalAgent || (localCaps?.supportsSessionMcp ?? true)
   const localRuntimeLabel =

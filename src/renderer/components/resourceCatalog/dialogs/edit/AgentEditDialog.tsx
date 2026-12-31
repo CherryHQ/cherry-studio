@@ -58,12 +58,7 @@ import {
   resolveEffectiveLocalRuntimeCapabilities
 } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE, isSealedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import {
-  getLocalAgentPreset,
-  resolveLocalAgentBrowserControl,
-  usesLocalRuntimeDefaultAvatar,
-  type LocalAgentBrowserControlMode
-} from '@shared/ai/localAgent'
+import { getLocalAgentPreset, usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import { LEGACY_DSH_TOOL_PREFIX } from '@shared/ai/retiredAgentRuntime'
 import type { AgentPermissionMode, UpdateAgentDto } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -707,12 +702,6 @@ function AgentEditDialogContent({
             subPages={subPages}
             patchAgentForm={patchAgentForm}
             permissionAuthorityKey={`${resource.id}:${resource.configuration?.permission_mode ?? 'default'}`}
-            onBrowserControlChange={(browserControl) => {
-              void updateAgent({ localRuntime: { browserControl } }).catch((error: unknown) => {
-                logger.error('Failed to update local agent browser control', error as Error, { agentId: resource.id })
-                toast.error(saveFailedMessage)
-              })
-            }}
             onOpen={setPage}
           />
         </div>
@@ -837,7 +826,6 @@ function AgentSettingsCards({
   subPages,
   patchAgentForm,
   permissionAuthorityKey,
-  onBrowserControlChange,
   onOpen
 }: {
   agent: AgentDetail
@@ -847,7 +835,6 @@ function AgentSettingsCards({
   subPages: ReadonlySet<EditSubPage>
   patchAgentForm: (patch: Partial<AgentFormState>) => void
   permissionAuthorityKey: string
-  onBrowserControlChange: (mode: LocalAgentBrowserControlMode) => void
   onOpen: (page: EditPage) => void
 }) {
   const { t } = useTranslation()
@@ -960,27 +947,6 @@ function AgentSettingsCards({
         <ReplyLanguageRow form={form} portalContainer={portalContainer} patchAgentForm={patchAgentForm} />
         {agent.type === 'local' && agent.localRuntime ? (
           <LocalAgentModelRow agent={agent} portalContainer={portalContainer} />
-        ) : null}
-        {agent.type === 'local' &&
-        agent.localRuntime &&
-        resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp ? (
-          <SettingsRow label={t('local_agents.browser_control')} hint={t('local_agents.browser_control_hint')}>
-            <Select
-              value={resolveLocalAgentBrowserControl(agent.localRuntime)}
-              onValueChange={(next) => onBrowserControlChange(next as LocalAgentBrowserControlMode)}>
-              <SelectTrigger
-                size="sm"
-                className={cn(settingsPillClassName, 'w-auto')}
-                aria-label={t('local_agents.browser_control')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent portalContainer={portalContainer}>
-                <SelectItem value="inherit">{t('local_agents.browser_control_inherit')}</SelectItem>
-                <SelectItem value="readonly">{t('local_agents.browser_control_readonly')}</SelectItem>
-                <SelectItem value="disabled">{t('local_agents.browser_control_disabled')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </SettingsRow>
         ) : null}
         {agent.type !== 'local' ? (
           <SettingsRow label={bootstrapLabel} hint={t('library.config.agent.field.bootstrap_disabled.hint')}>

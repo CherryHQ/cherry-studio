@@ -69,8 +69,8 @@ enabled Agents. Local refers to the CLI process, which may call a remote model.
 A Cherry model provider is optional.
 
 Each local runtime (`local_runtime`) is a first-class managed CLI/SDK connection
-owning its stable UUID, name, optional `preset_id`, `enabled` state, `default_browser_control`,
-`default_model`, and `current_provider_id` pointing to an immutable `agent_provider` launch
+owning its stable UUID, name, optional `preset_id`, `enabled` state, `default_model`,
+and `current_provider_id` pointing to an immutable `agent_provider` launch
 and credential snapshot. Enabling a preset or custom ACP runtime creates or enables its
 `local_runtime` row and, if zero active Agents currently bind to it, auto-creates one default
 local Agent so onboarding stays one-click. Every local Agent (`type = 'local'`) is an equal
@@ -107,8 +107,8 @@ while retaining CLI installations and per-Agent skill choices.
 - SQLite stores each managed runtime in `local_runtime`, each immutable launch and
   credential snapshot in `agent_provider` (referenced by `local_runtime.current_provider_id`
   and historical `agent_session_context.local_provider_id`), and each local Agent's binding
-  to its runtime (`runtime_id`, per-agent `enabled`, nullable `browser_control` override, and
-  nullable `model` override) in `agent_provider_binding`.
+  to its runtime (`runtime_id`, per-agent `enabled`, and nullable `model` override) in
+  `agent_provider_binding`.
   The preset ID and user overrides are stored separately from the bundled catalog.
   Presets supply the protocol and launch defaults. A custom executable uses ACP. The DataApi
   exposes read-only `/local-runtimes` and `/local-runtimes/:runtimeId` endpoints, and the Agent
@@ -117,7 +117,7 @@ while retaining CLI installations and per-Agent skill choices.
   discovery, checks and session capability reads use `ai.local_agents.*` IpcApi commands.
 - The local runtime settings and login commands encrypt credential environment values
   before writing them. Agent DataApi reads expose ordinary overrides. Saving a
-  per-agent model or browser-control override uses the existing Agent DataApi, while
+  per-agent model override uses the existing Agent DataApi, while
   updating runtime defaults uses `ai.local_runtimes.update` or `ai.local_runtimes.select_model`.
 - A session context records its provider snapshot directly in `agent_session_context.local_provider_id`.
   A new context uses the current provider snapshot of the Agent's bound `local_runtime`.
@@ -268,18 +268,19 @@ while retaining CLI installations and per-Agent skill choices.
   stream after `initialize` to forward `notifications/tools/list_changed`, tracks `Last-Event-ID`
   (emitting a self-healing `notifications/tools/list_changed` on reconnect), backs off on transient
   drops while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
-- Per-agent `browserControl` (`inherit`, `readonly`, or `disabled`, defaulting to `disabled` for
-  custom ACP) and session mode (`plan` / `readOnly`) enforce read-only or disabled isolation via
-  `isHostBrowserControlAllowed` and `isHostBrowserControlReadOnly`. Headless scheduled tasks omit
-  browser injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting the
-  session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter must
-  register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP bridge
-  receives the MCP descriptor, but registering that descriptor with Pi on session creation and
-  resume remains pending in `pi-acp@0.0.34`.
+- Browser access for local Agents follows the same unified contract as built-in Agents:
+  the global browser control preference (`app.browser.agent_control.enabled`), per-agent
+  opt-out via `mcp__browser` in `disabledTools` (`isHostBrowserControlAllowed`), and automatic
+  read-only isolation in `plan` mode (`isHostBrowserControlReadOnly`). Headless scheduled tasks
+  omit browser injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting
+  the session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter
+  must register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP
+  bridge receives the MCP descriptor, but registering that descriptor with Pi on session creation
+  and resume remains pending in `pi-acp@0.0.34`.
 - For every local Agent, `AgentEditDialog` exposes a read-only runtime badge with a direct
   **Runtime settings** button (`/settings/local-agents?id=<presetId|runtimeId>`), an editable
-  avatar (defaulting to `LocalAgentIcon` when untouched), unified built-in tool toggles, and
-  independent per-agent `browserControl` and `model` override controls.
+  avatar (defaulting to `LocalAgentIcon` when untouched), unified built-in tool toggles (including
+  Browser Control), and independent per-agent `model` override controls.
 - Harness-owned capabilities live in `packages/agent-runtime*`: browser-safe preset declarations
   (`skillMount`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
   `RuntimeMcpEndpoint` / strict wire-name matching & normalization, attached Skill prompt appendix

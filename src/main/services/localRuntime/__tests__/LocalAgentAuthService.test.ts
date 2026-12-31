@@ -205,7 +205,7 @@ describe('LocalAgentAuthService', () => {
   })
 
   it.each([
-    { patch: { browserControl: 'readonly' as const }, expected: 'available' },
+    { patch: { enabled: true }, expected: 'available' },
     { patch: { nativeModel: 'new-model' }, expected: 'unavailable' }
   ])('rechecks the quota route after saving $patch', async ({ patch, expected }) => {
     const runtime = agentService.createLocalRuntime({

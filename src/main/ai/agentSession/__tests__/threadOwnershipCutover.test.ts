@@ -1044,7 +1044,6 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         handoffCutoffMessageId: a1.id,
         supersedesPriorSessionContexts: true
       },
-      undefined,
       'codex-thread-1'
     )!
     expect(hCodex.status).toBe('pending')
@@ -1087,7 +1086,6 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
         handoffCutoffMessageId: a2.id,
         supersedesPriorSessionContexts: true
       },
-      undefined,
       'cursor-thread-1'
     )!
     expect(hCursor.status).toBe('pending')

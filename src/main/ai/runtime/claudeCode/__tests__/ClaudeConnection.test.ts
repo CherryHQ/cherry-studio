@@ -128,8 +128,7 @@ async function session({
     enabled: config.enabled,
     nativeModel: config.nativeModel,
     sourceModelId: config.sourceModelId,
-    sourceModelViaGateway: config.sourceModelViaGateway,
-    browserControl: config.browserControl
+    sourceModelViaGateway: config.sourceModelViaGateway
   })
   const launch = localLaunch(runtime, runtime.providerId)
   let localTarget: LocalLaunchTarget = launch.target

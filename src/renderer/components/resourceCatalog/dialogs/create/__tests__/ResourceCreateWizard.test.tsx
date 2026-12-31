@@ -349,7 +349,6 @@ function StepHarness({
           form.setValue('agentType', 'local')
           form.setValue('localRuntimeId', 'rt-codex')
           form.setValue('localPresetId', 'codex')
-          form.setValue('localBrowserControl', 'disabled')
           form.setValue('modelId', null)
         }}>
         pick local codex
@@ -1907,7 +1906,7 @@ describe('ResourceCreateWizard auto create', () => {
       await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     ).toBeVisible()
     expect(summaryValue('library.config.dialogs.create.runtime.label')).toHaveTextContent('Codex')
-    expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Review skill$/)
+    expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/Review skill/)
     expect(screen.queryByText('common.model')).not.toBeInTheDocument()
   })
 })

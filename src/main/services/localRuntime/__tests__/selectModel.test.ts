@@ -49,7 +49,7 @@ describe('local Agent model selection', () => {
   })
 
   function createLocalAgent(id: string, name: string, config: Partial<LocalAgentConfiguration>) {
-    const { nativeModel, sourceModelId, sourceModelViaGateway, browserControl, ...runtimeSettings } = config
+    const { nativeModel, sourceModelId, sourceModelViaGateway, ...runtimeSettings } = config
     const runtime = agentService.createLocalRuntime({
       name,
       settings: { enabled: true, args: [], env: {}, ...runtimeSettings }
@@ -63,8 +63,7 @@ describe('local Agent model selection', () => {
         enabled: config.enabled ?? true,
         ...(nativeModel !== undefined ? { nativeModel } : {}),
         ...(sourceModelId !== undefined ? { sourceModelId } : {}),
-        ...(sourceModelViaGateway !== undefined ? { sourceModelViaGateway } : {}),
-        ...(browserControl !== undefined ? { browserControl } : {})
+        ...(sourceModelViaGateway !== undefined ? { sourceModelViaGateway } : {})
       }
     })
   }

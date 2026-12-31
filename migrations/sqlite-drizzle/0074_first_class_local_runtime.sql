@@ -4,7 +4,6 @@ CREATE TABLE `local_runtime` (
 	`preset_id` text,
 	`current_provider_id` text NOT NULL,
 	`enabled` integer NOT NULL,
-	`default_browser_control` text,
 	`default_model` text NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
@@ -20,7 +19,6 @@ INSERT INTO `local_runtime` (
 	`preset_id`,
 	`current_provider_id`,
 	`enabled`,
-	`default_browser_control`,
 	`default_model`,
 	`created_at`,
 	`updated_at`,
@@ -31,7 +29,6 @@ WITH ranked AS (
 		b.`provider_id` AS `provider_id`,
 		b.`agent_id` AS `agent_id`,
 		b.`enabled` AS `binding_enabled`,
-		b.`browser_control` AS `browser_control`,
 		b.`model` AS `model`,
 		a.`name` AS `agent_name`,
 		a.`deleted_at` AS `agent_deleted_at`,
@@ -76,7 +73,6 @@ SELECT
 		WHEN `is_base` = 1 AND `agent_deleted_at` IS NULL AND `binding_enabled` = 1 THEN 1
 		ELSE 0
 	END AS `enabled`,
-	`browser_control` AS `default_browser_control`,
 	`model` AS `default_model`,
 	`provider_created_at` AS `created_at`,
 	`provider_updated_at` AS `updated_at`,
@@ -87,19 +83,35 @@ SELECT
 	END AS `deleted_at`
 FROM ranked
 WHERE `rn` = 1;--> statement-breakpoint
+UPDATE `agent`
+SET `disabled_tools` = json_insert(
+	CASE WHEN json_valid(`disabled_tools`) AND json_type(`disabled_tools`) = 'array' THEN `disabled_tools` ELSE '[]' END,
+	'$[#]',
+	'mcp__browser'
+)
+WHERE `id` IN (
+	SELECT b.`agent_id`
+	FROM `agent_provider_binding` b
+	INNER JOIN `agent_provider` ap ON ap.`id` = b.`provider_id`
+	WHERE b.`browser_control` = 'disabled' OR (b.`browser_control` IS NULL AND ap.`preset_id` IS NULL)
+)
+AND NOT EXISTS (
+	SELECT 1
+	FROM json_each(CASE WHEN json_valid(`agent`.`disabled_tools`) AND json_type(`agent`.`disabled_tools`) = 'array' THEN `agent`.`disabled_tools` ELSE '[]' END)
+	WHERE value = 'mcp__browser'
+);--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_agent_provider_binding` (
 	`agent_id` text PRIMARY KEY NOT NULL,
 	`runtime_id` text NOT NULL,
 	`enabled` integer NOT NULL,
-	`browser_control` text,
 	`model` text,
 	FOREIGN KEY (`agent_id`) REFERENCES `agent`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`runtime_id`) REFERENCES `local_runtime`(`id`) ON UPDATE no action ON DELETE restrict
 );
 --> statement-breakpoint
-INSERT INTO `__new_agent_provider_binding`("agent_id", "runtime_id", "enabled", "browser_control", "model")
-SELECT b.`agent_id`, lr.`id`, b.`enabled`, b.`browser_control`, b.`model`
+INSERT INTO `__new_agent_provider_binding`("agent_id", "runtime_id", "enabled", "model")
+SELECT b.`agent_id`, lr.`id`, b.`enabled`, b.`model`
 FROM `agent_provider_binding` b
 INNER JOIN `local_runtime` lr ON lr.`current_provider_id` = b.`provider_id`;--> statement-breakpoint
 DROP TABLE `agent_provider_binding`;--> statement-breakpoint

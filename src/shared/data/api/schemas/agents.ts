@@ -10,7 +10,7 @@ import * as z from 'zod'
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { LocalAgentBrowserControlModeSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
+import { LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import {
   AgentTaskRunFilterSchema,
   AgentTaskRunReportStateSchema,
@@ -59,7 +59,6 @@ export const AgentSchedulerTypeSchema = z.enum(['cron', 'interval', 'one-time'])
 
 const LocalAgentBindingFieldsSchema = z.strictObject({
   enabled: z.boolean().optional(),
-  browserControl: LocalAgentBrowserControlModeSchema.nullable().optional(),
   nativeModel: z.string().min(1).nullable().optional(),
   sourceModelId: UniqueModelIdSchema.nullable().optional(),
   sourceModelViaGateway: z.boolean().nullable().optional()

@@ -118,7 +118,6 @@ export function AgentRuntimeField({
     nextAgentType: 'pi-durable' | 'local',
     nextLocalRuntime?: {
       presetId?: ResourceCreateWizardFormValues['localPresetId']
-      browserControl?: ResourceCreateWizardFormValues['localBrowserControl']
     }
   ) => {
     const currentDisabled = form.getValues('disabledTools') ?? []
@@ -138,7 +137,6 @@ export function AgentRuntimeField({
       form.setValue('agentType', 'pi-durable', { shouldDirty: true })
       form.setValue('localRuntimeId', null, { shouldDirty: true })
       form.setValue('localPresetId', undefined, { shouldDirty: true })
-      form.setValue('localBrowserControl', undefined, { shouldDirty: true })
       form.setValue('permissionMode', AGENT_RUNTIME_CAPABILITIES['pi-durable'].createDefaults.permissionMode, {
         shouldDirty: true
       })
@@ -153,7 +151,6 @@ export function AgentRuntimeField({
     form.setValue('agentType', 'local', { shouldDirty: true })
     form.setValue('localRuntimeId', target.id, { shouldDirty: true })
     form.setValue('localPresetId', target.presetId, { shouldDirty: true })
-    form.setValue('localBrowserControl', target.browserControl, { shouldDirty: true })
     if (form.getValues('modelId') !== null) {
       form.setValue('modelId', null, { shouldDirty: true })
     }

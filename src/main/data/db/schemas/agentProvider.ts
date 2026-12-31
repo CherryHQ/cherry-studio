@@ -33,7 +33,6 @@ export const localRuntimeTable = sqliteTable(
       .notNull()
       .references(() => agentProviderTable.id, { onDelete: 'restrict' }),
     enabled: integer({ mode: 'boolean' }).notNull(),
-    defaultBrowserControl: text().$type<LocalAgentConfiguration['browserControl']>(),
     defaultModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>().notNull(),
     ...createUpdateDeleteTimestamps
   },
@@ -53,7 +52,6 @@ export const agentProviderBindingTable = sqliteTable(
       .notNull()
       .references(() => localRuntimeTable.id, { onDelete: 'restrict' }),
     enabled: integer({ mode: 'boolean' }).notNull(),
-    browserControl: text().$type<LocalAgentConfiguration['browserControl']>(),
     model: text({ mode: 'json' }).$type<LocalAgentModelSelection>()
   },
   (table) => [index('agent_provider_binding_runtime_idx').on(table.runtimeId)]

@@ -534,7 +534,9 @@ async function runPrewarmAcpConnection(input: {
     const willAttachGateway =
       gatewayReady &&
       preset?.sessionMcp !== 'unsupported' &&
-      (agentNeedsGateway || isHostBrowserControlAllowed(config) || redactionLeaseTools({ sessionId, agentId }).size > 0)
+      (agentNeedsGateway ||
+        isHostBrowserControlAllowed(agentId) ||
+        redactionLeaseTools({ sessionId, agentId }).size > 0)
     // Match AcpConnection.start(): isolated when resume requires fresh MCP or without-mcp attaches a gateway lease.
     const canShare =
       sharing !== undefined &&
@@ -1086,8 +1088,8 @@ export class AcpConnection extends LocalConnection {
         turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
         permissionMode: () => this.hostPermissionMode,
         selectedKnowledgeBaseIds: options?.knowledgeBaseIds,
-        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
-        isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.hostPermissionMode),
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.agentId),
+        isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.hostPermissionMode),
         includeRedaction: !this.headless,
         attachedSkills: options?.attachedSkills,
         includeSkillBridge: Boolean(options?.useSkillBridge),

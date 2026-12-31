@@ -55,7 +55,7 @@ describe('0074_first_class_local_runtime migration', () => {
 
     const runtimes = dbh.sqlite
       .prepare(
-        'SELECT id, name, preset_id, current_provider_id, enabled, default_browser_control, default_model, deleted_at FROM local_runtime ORDER BY created_at'
+        'SELECT id, name, preset_id, current_provider_id, enabled, default_model, deleted_at FROM local_runtime ORDER BY created_at'
       )
       .all()
     expect(runtimes).toEqual([
@@ -65,7 +65,6 @@ describe('0074_first_class_local_runtime migration', () => {
         preset_id: 'antigravity-acp',
         current_provider_id: 'prov-agy',
         enabled: 1,
-        default_browser_control: 'inherit',
         default_model: '{"kind":"native","modelId":"gemini-3-pro"}',
         deleted_at: null
       },
@@ -75,7 +74,6 @@ describe('0074_first_class_local_runtime migration', () => {
         preset_id: 'claude',
         current_provider_id: 'prov-claude',
         enabled: 0,
-        default_browser_control: 'inherit',
         default_model: '{"kind":"native-default"}',
         deleted_at: null
       },
@@ -85,7 +83,6 @@ describe('0074_first_class_local_runtime migration', () => {
         preset_id: null,
         current_provider_id: 'prov-custom-active',
         enabled: 1,
-        default_browser_control: 'disabled',
         default_model: '{"kind":"native-default"}',
         deleted_at: null
       },
@@ -95,7 +92,6 @@ describe('0074_first_class_local_runtime migration', () => {
         preset_id: null,
         current_provider_id: 'prov-custom-archived',
         enabled: 0,
-        default_browser_control: 'disabled',
         default_model: '{"kind":"native-default"}',
         deleted_at: 450
       },
@@ -105,7 +101,6 @@ describe('0074_first_class_local_runtime migration', () => {
         preset_id: 'codex',
         current_provider_id: 'prov-purged-preset',
         enabled: 0,
-        default_browser_control: 'inherit',
         default_model: '{"kind":"native-default"}',
         deleted_at: null
       }
@@ -113,61 +108,66 @@ describe('0074_first_class_local_runtime migration', () => {
 
     // Both former Base and former Custom Profile share the same local_runtime.id.
     const bindings = dbh.sqlite
-      .prepare(
-        'SELECT agent_id, runtime_id, enabled, browser_control, model FROM agent_provider_binding ORDER BY agent_id'
-      )
+      .prepare('SELECT agent_id, runtime_id, enabled, model FROM agent_provider_binding ORDER BY agent_id')
       .all()
     expect(bindings).toEqual([
       {
         agent_id: 'agent-agy-base',
         runtime_id: 'prov-agy',
         enabled: 1,
-        browser_control: 'inherit',
         model: '{"kind":"native","modelId":"gemini-3-pro"}'
       },
       {
         agent_id: 'agent-agy-custom',
         runtime_id: 'prov-agy',
         enabled: 1,
-        browser_control: 'readonly',
         model: '{"kind":"native-default"}'
       },
       {
         agent_id: 'agent-claude-archived',
         runtime_id: 'prov-claude',
         enabled: 1,
-        browser_control: 'inherit',
         model: '{"kind":"native-default"}'
       },
       {
         agent_id: 'agent-codex-orphan-profile',
         runtime_id: 'prov-purged-preset',
         enabled: 1,
-        browser_control: 'inherit',
         model: '{"kind":"native-default"}'
       },
       {
         agent_id: 'agent-custom-archived-base',
         runtime_id: 'agent-custom-archived-base',
         enabled: 1,
-        browser_control: 'disabled',
         model: '{"kind":"native-default"}'
       },
       {
         agent_id: 'agent-custom-base',
         runtime_id: 'agent-custom-base',
         enabled: 1,
-        browser_control: 'disabled',
         model: '{"kind":"native-default"}'
       },
       {
         agent_id: 'agent-custom-profile',
         runtime_id: 'agent-custom-base',
         enabled: 1,
-        browser_control: 'readonly',
         model: '{"kind":"native-default"}'
       }
     ])
+
+    // Legacy browser_control = 'disabled' migrates into disabled_tools ('mcp__browser').
+    const disabledByAgent = new Map(
+      (
+        dbh.sqlite.prepare('SELECT id, disabled_tools FROM agent').all() as Array<{
+          id: string
+          disabled_tools: string
+        }>
+      ).map((row) => [row.id, JSON.parse(row.disabled_tools)])
+    )
+    expect(disabledByAgent.get('agent-agy-base')).toEqual([])
+    expect(disabledByAgent.get('agent-custom-base')).toEqual(['mcp__browser'])
+    expect(disabledByAgent.get('agent-custom-archived-base')).toEqual(['mcp__browser'])
+    expect(disabledByAgent.get('agent-custom-profile')).toEqual([])
 
     // configuration.local_profile is completely removed while preserving custom avatar and other keys.
     const configs = dbh.sqlite.prepare('SELECT id, configuration FROM agent ORDER BY id').all() as Array<{

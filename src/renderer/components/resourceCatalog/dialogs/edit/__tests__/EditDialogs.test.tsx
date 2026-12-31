@@ -2330,8 +2330,8 @@ describe('edit dialogs', () => {
       expect(screen.queryByLabelText('Environment variables')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Runtime settings' })).toBeInTheDocument()
       expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
+        screen.queryByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
+      ).not.toBeInTheDocument()
       const modelCombo = screen.getByRole('combobox', {
         name: /Model|模型|library\.config\.agent\.field\.model\.label/
       })
@@ -2340,42 +2340,7 @@ describe('edit dialogs', () => {
       expect(modelCombo).not.toHaveTextContent('Follow CLI')
       expect(modelCombo).not.toHaveTextContent('local_agents.follow_cli')
 
-      // Disabling browser control must keep the selector visible so users can recover to inherit/readonly.
-      const disabledCodex = {
-        ...openClawAgent,
-        localRuntime: {
-          runtimeId: 'rt-codex',
-          providerId: 'prov-codex',
-          presetId: 'codex' as const,
-          enabled: true,
-          browserControl: 'disabled' as const,
-          args: [],
-          env: {}
-        }
-      }
-      rerender(<AgentEditDialog open resource={disabledCodex} onOpenChange={vi.fn()} />)
-      expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
-
-      // Custom ACP agents (no presetId, default disabled browser policy) still show the recovery selector.
-      const customAcpDefault = {
-        ...openClawAgent,
-        localRuntime: {
-          runtimeId: 'rt-custom-acp',
-          providerId: 'prov-custom-acp',
-          enabled: true,
-          executableOverride: '/usr/local/bin/my-acp',
-          args: [],
-          env: {}
-        }
-      }
-      rerender(<AgentEditDialog open resource={customAcpDefault} onOpenChange={vi.fn()} />)
-      expect(
-        screen.getByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })
-      ).toBeInTheDocument()
-
-      // OpenClaw lacks session MCP support so browser control stays hidden.
+      // Local agents do not expose a duplicate browser control dropdown; browser control lives inside Built-in tools.
       rerender(<AgentEditDialog open resource={openClawAgent} onOpenChange={vi.fn()} />)
       expect(
         screen.queryByRole('combobox', { name: /Built-in browser control|local_agents\.browser_control/ })

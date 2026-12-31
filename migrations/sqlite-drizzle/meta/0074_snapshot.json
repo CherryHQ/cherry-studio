@@ -749,13 +749,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "browser_control": {
-          "name": "browser_control",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "model": {
           "name": "model",
           "type": "text",
@@ -919,13 +912,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "default_browser_control": {
-          "name": "default_browser_control",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         },
         "default_model": {

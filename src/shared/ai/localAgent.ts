@@ -14,9 +14,6 @@ import {
 import { ModelSchema, UniqueModelIdSchema } from '@shared/data/types/model'
 import { DEFAULT_CHERRY_IP_OUTFIT, tagCherryIpAvatar } from '@shared/utils/cherryIpAvatar'
 
-export const LocalAgentBrowserControlModeSchema = z.enum(['inherit', 'readonly', 'disabled'])
-export type LocalAgentBrowserControlMode = z.infer<typeof LocalAgentBrowserControlModeSchema>
-
 export {
   getLocalAgentCliToolId,
   getLocalAgentPreset,
@@ -118,8 +115,7 @@ export const LocalAgentConfigurationSchema = z.strictObject({
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string()).default({}),
   nativeModel: z.string().min(1).optional(),
   sourceModelId: UniqueModelIdSchema.optional(),
-  sourceModelViaGateway: z.boolean().optional(),
-  browserControl: LocalAgentBrowserControlModeSchema.optional()
+  sourceModelViaGateway: z.boolean().optional()
 })
 export type LocalAgentConfiguration = z.infer<typeof LocalAgentConfigurationSchema>
 
@@ -169,13 +165,6 @@ export const StoredLocalAgentConfigurationSchema = LocalAgentConfigurationSchema
   ({ presetId, executableOverride }) => presetId !== undefined || executableOverride !== undefined,
   { path: ['executableOverride'], error: 'A custom ACP agent requires an executable' }
 )
-
-/** Custom third-party executables default to opt-in (`disabled`); built-in presets inherit Browser settings. */
-export function resolveLocalAgentBrowserControl(
-  config: Pick<LocalAgentConfiguration, 'presetId' | 'browserControl'>
-): LocalAgentBrowserControlMode {
-  return config.browserControl ?? (config.presetId === undefined ? 'disabled' : 'inherit')
-}
 
 export const LocalAgentLaunchSettingsSchema = LocalAgentConfigurationSchema.pick({
   executableOverride: true,

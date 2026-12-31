@@ -4,7 +4,6 @@ import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntim
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { isBuiltinSkillAllowedByTools } from '@shared/ai/builtinPluginTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
-import type { LocalAgentBrowserControlMode } from '@shared/ai/localAgent'
 import type { AgentType } from '@shared/data/types/agent'
 import type { InstalledSkill } from '@shared/types/skill'
 import { toAvatarEmoji } from '@shared/utils/emoji'
@@ -83,7 +82,7 @@ export function filterWizardSkillsForAgent<
   skills: readonly T[],
   agentType: AgentType,
   disabledTools: readonly string[] = [],
-  localRuntime?: { presetId?: string; browserControl?: LocalAgentBrowserControlMode } | null
+  localRuntime?: { presetId?: string } | null
 ): T[] {
   const effectiveDisabledTools = [...disabledTools]
   if (agentType === 'local') {

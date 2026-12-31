@@ -119,7 +119,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
       runtimeId: 'rt-local-backend',
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'inherit',
       env: {},
       args: [],
       encryptedEnv: null
@@ -133,7 +132,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'inherit',
         env: {},
         args: []
       },
@@ -163,7 +161,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)
@@ -176,7 +173,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -214,7 +210,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)
@@ -227,7 +222,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -282,7 +276,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -332,7 +325,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
       runtimeId: 'rt-local-backend',
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       args: [],
       encryptedEnv: null
@@ -371,7 +363,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -387,7 +378,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -418,7 +408,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },
@@ -453,7 +442,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
         runtimeId: 'rt-local-backend',
         enabled: true,
         providerId: 'local-backend',
-        browserControl: 'disabled',
         env: {},
         args: []
       },

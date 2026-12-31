@@ -981,7 +981,7 @@ it('reopens the original native thread when the provider login changes', async (
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'first' }] } }
   })
   const launch = resolveLocalLaunch('session', 'agent')!
-  const seeded = localContext('session', 'agent', message.id, launch.target, undefined, 'native-session')!
+  const seeded = localContext('session', 'agent', message.id, launch.target, 'native-session')!
   agentSessionContextService.confirmNativeAdmission(seeded.id)
   const original = resolveLocalContext('session')!
   await service.refreshSessionCommands('session')
@@ -1018,7 +1018,7 @@ it.each([
       message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Keep the blue notebook' }] } }
     })
     const launch = resolveLocalLaunch('session', 'agent')!
-    const original = localContext('session', 'agent', remembered.id, launch.target, undefined, 'lost-thread')!
+    const original = localContext('session', 'agent', remembered.id, launch.target, 'lost-thread')!
     agentSessionContextService.confirmNativeAdmission(original.id)
     agentSessionMessageService.saveMessage({
       sessionId: 'session',
@@ -1402,27 +1402,17 @@ it('resolves, matches, and isolates per-session localModel overrides from Agent 
     sessionId: 'session-native',
     message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'hi' }] } }
   })
-  const reserved = localContext('session-native', 'agent', msgNative.id, nativeLaunch.target, undefined, 'native-1')
+  const reserved = localContext('session-native', 'agent', msgNative.id, nativeLaunch.target, 'native-1')
   expect(reserved?.nativeThreadId).toBe('native-1')
 
   // Changing the Agent default model must neither break localBindingMatches nor alter pinned sessions.
   agentProviderService.setAgentBindingTx(dbh.db, 'agent', { nativeModel: 'other-agent-default' })
   const updatedBinding = agentProviderService.getBinding('agent')
   expect(
-    localBindingMatches(
-      nativeLaunch.target,
-      updatedBinding,
-      nativeLaunch.config.browserControl,
-      agentSessionService.getLocalModel('session-native')
-    )
+    localBindingMatches(nativeLaunch.target, updatedBinding, agentSessionService.getLocalModel('session-native'))
   ).toBe(true)
   expect(
-    localBindingMatches(
-      followLaunch.target,
-      updatedBinding,
-      followLaunch.config.browserControl,
-      agentSessionService.getLocalModel('session-follow')
-    )
+    localBindingMatches(followLaunch.target, updatedBinding, agentSessionService.getLocalModel('session-follow'))
   ).toBe(false)
 })
 
@@ -1454,17 +1444,10 @@ it('uses the Agent default for headless launches, reconcile checks, and context 
   expect(headlessLaunch.config.nativeModel).toBe('agent-default-model')
 
   const binding = agentProviderService.getBinding('agent')
-  expect(localBindingMatches(headlessLaunch.target, binding, headlessLaunch.config.browserControl, undefined)).toBe(
-    true
+  expect(localBindingMatches(headlessLaunch.target, binding, undefined)).toBe(true)
+  expect(localBindingMatches(headlessLaunch.target, binding, agentSessionService.getLocalModel('session-pinned'))).toBe(
+    false
   )
-  expect(
-    localBindingMatches(
-      headlessLaunch.target,
-      binding,
-      headlessLaunch.config.browserControl,
-      agentSessionService.getLocalModel('session-pinned')
-    )
-  ).toBe(false)
 
   const anchor = agentSessionMessageService.saveMessage({
     sessionId: 'session-pinned',
@@ -1475,7 +1458,6 @@ it('uses the Agent default for headless launches, reconcile checks, and context 
     'agent',
     anchor.id,
     headlessLaunch.target,
-    undefined,
     'headless-thread-1',
     undefined,
     undefined,

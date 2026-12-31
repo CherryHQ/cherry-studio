@@ -1522,20 +1522,7 @@ describe('local agent settings navigation', () => {
     )
   })
 
-  it('defaults built-in browser control to Disabled for custom ACP and persists opt-in changes', async () => {
-    for (const method of [
-      'hasPointerCapture',
-      'setPointerCapture',
-      'releasePointerCapture',
-      'scrollIntoView'
-    ] as const) {
-      if (!(method in HTMLElement.prototype)) {
-        Object.defineProperty(HTMLElement.prototype, method, {
-          configurable: true,
-          value: method === 'hasPointerCapture' ? () => false : () => {}
-        })
-      }
-    }
+  it('omits separate browser control policy selector from runtime advanced settings', async () => {
     const user = userEvent.setup()
     navigation.search = { id: 'custom-agent' }
     const runtime = localRuntime('Custom Agent', { executableOverride: '/test/custom-acp' }, 'custom-agent')
@@ -1549,26 +1536,9 @@ describe('local agent settings navigation', () => {
 
     render(<LocalAgentDirectory />)
     await user.click(await screen.findByRole('button', { name: '高级设置' }))
-    const combobox = within(screen.getByRole('dialog')).getByRole('combobox', { name: '内置浏览器控制' })
-    expect(combobox).toHaveTextContent('禁用')
-
-    await user.click(combobox)
-    await user.click(await screen.findByRole('option', { name: '仅只读' }))
-    const saveButton = within(screen.getByRole('dialog')).getByRole('button', { name: '保存' })
-    expect(saveButton).toBeEnabled()
-    await user.click(saveButton)
-
-    await waitFor(() =>
-      expect(ipcApi.request).toHaveBeenCalledWith(
-        'ai.local_runtimes.update',
-        expect.objectContaining({
-          runtimeId: runtime.id,
-          settings: expect.objectContaining({
-            browserControl: 'readonly'
-          })
-        })
-      )
-    )
+    expect(
+      within(screen.getByRole('dialog')).queryByRole('combobox', { name: '内置浏览器控制' })
+    ).not.toBeInTheDocument()
   })
 
   it('closes the creation drawer and selects the new custom ACP agent after saving from custom-new', async () => {

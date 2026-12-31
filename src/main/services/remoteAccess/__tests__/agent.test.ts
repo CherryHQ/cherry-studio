@@ -3532,10 +3532,7 @@ describe('remote agent access', () => {
         enabled: runtime.enabled ?? true,
         ...(runtime.nativeModel !== undefined ? { nativeModel: runtime.nativeModel } : {}),
         ...(runtime.sourceModelId !== undefined ? { sourceModelId: runtime.sourceModelId } : {}),
-        ...(runtime.sourceModelViaGateway !== undefined
-          ? { sourceModelViaGateway: runtime.sourceModelViaGateway }
-          : {}),
-        ...(runtime.browserControl !== undefined ? { browserControl: runtime.browserControl } : {})
+        ...(runtime.sourceModelViaGateway !== undefined ? { sourceModelViaGateway: runtime.sourceModelViaGateway } : {})
       })
     }
 

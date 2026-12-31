@@ -25,7 +25,6 @@ import { normalizeFolderKey, resolvePluginSkillFolderName, sanitizeFolderName } 
 import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
-import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
@@ -135,7 +134,7 @@ export class SkillService {
         effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
       }
       const localCaps = resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime)
-      if (!localCaps.supportsBrowserMcp || resolveLocalAgentBrowserControl(agent.localRuntime ?? {}) === 'disabled') {
+      if (!localCaps.supportsBrowserMcp) {
         if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
           effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
         }

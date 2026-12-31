@@ -679,7 +679,7 @@ describe('CodexSessionHost identity delivery across commands and /clear', () => 
 
     const rowsById = new Map<string, Record<string, unknown>>()
     vi.mocked(localContextModule.localContext).mockImplementation((...args: unknown[]) => {
-      const nativeThreadId = (args[5] as string | undefined) ?? 'thread-1'
+      const nativeThreadId = (args[4] as string | undefined) ?? 'thread-1'
       const rowId = `row-${nativeThreadId}`
       const row = rowsById.get(rowId) ?? {
         id: rowId,
@@ -1452,7 +1452,6 @@ describe('CodexSessionHost loopback proxy protection', () => {
     const getBindingSpy = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)
@@ -1552,7 +1551,6 @@ describe('CodexSessionHost loopback proxy protection', () => {
     const getBindingSpy = vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)

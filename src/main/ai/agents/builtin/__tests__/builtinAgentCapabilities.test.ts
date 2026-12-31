@@ -190,7 +190,6 @@ describe('Agent browser mounting', () => {
 
   it.each([
     ['missing binding', undefined],
-    ['disabled browser control', { ...codexRuntime, browserControl: 'disabled' }],
     ['no session MCP support', { ...codexRuntime, presetId: 'openclaw' }]
   ] as const)('keeps automation unmounted for a local Agent with %s', (_, localRuntime) => {
     const mounted = resolveMountedMcpServers(

@@ -41,7 +41,6 @@ describe('first-class local runtimes and unified local agents on migrated SQLite
         presetId: 'codex',
         enabled: true,
         nativeModel: 'gpt-5.4',
-        browserControl: 'readonly',
         args: [],
         env: {}
       }
@@ -80,7 +79,6 @@ describe('first-class local runtimes and unified local agents on migrated SQLite
       expect(agent.localRuntime?.runtimeId).toBe(runtime.id)
       expect(agent.localRuntime?.providerId).toBe(runtime.providerId)
       expect(agent.localRuntime?.nativeModel).toBe('gpt-5.4')
-      expect(agent.localRuntime?.browserControl).toBe('readonly')
     }
 
     // Deleting the initially created agent leaves the runtime, credentials, and sibling agents untouched.

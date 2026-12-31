@@ -23,9 +23,9 @@
 
 | 概念 | 标识与生命周期 |
 | --- | --- |
-| 本地运行时（`local_runtime`） | 一等托管本地 CLI/SDK 连接实体，拥有稳定 UUID `id`、`name`、可选 `preset_id`、`current_provider_id`（外键指向 `agent_provider`）、`enabled`、`default_browser_control`、`default_model`、时间戳与可空 `deleted_at`。由「设置 → 本地智能体」直接管理。 |
+| 本地运行时（`local_runtime`） | 一等托管本地 CLI/SDK 连接实体，拥有稳定 UUID `id`、`name`、可选 `preset_id`、`current_provider_id`（外键指向 `agent_provider`）、`enabled`、`default_model`、时间戳与可空 `deleted_at`。由「设置 → 本地智能体」直接管理。 |
 | Provider 启动快照（`agent_provider`） | 不可变启动目标与凭据快照（`preset_id`、`executable`、`args`、`env`、`encrypted_env`、`account`），由 `local_runtime.current_provider_id` 与历史 `agent_session_context.local_provider_id` 引用。启动目标变化时轮换新行，无引用时自动回收。 |
-| 智能体运行时绑定（`agent_provider_binding`） | 每个本地 `agent` 对应的 1:1 绑定行，将 `agent_id`（主键，级联删除）关联到 `runtime_id`（外键指向 `local_runtime`，`RESTRICT`），携带智能体级 `enabled`、可空 `browser_control` 覆盖与可空 `model` 覆盖。 |
+| 智能体运行时绑定（`agent_provider_binding`） | 每个本地 `agent` 对应的 1:1 绑定行，将 `agent_id`（主键，级联删除）关联到 `runtime_id`（外键指向 `local_runtime`，`RESTRICT`），携带智能体级 `enabled` 与可空 `model` 覆盖。浏览器控制统一通过内置工具开关（`disabledTools` 中的 `mcp__browser`）与全局浏览器设置管理，不再单独维护浏览器策略字段。 |
 | 本地智能体（`agent`，`type = 'local'`） | 完全平等的对话智能体配置，拥有 UUIDv4 `id`、数据目录、可自定义头像（未自定义时默认显示 `LocalAgentIcon`）、提示词、记忆、技能、知识库、MCP 服务器、渠道、定时任务与统一的 Cherry 内置工具。不再存在 `local_profile` 标志位。 |
 
 ## 所有权与边界
@@ -37,11 +37,11 @@
 | [AgentService.ts](../../../../src/main/data/services/AgentService.ts) 与 [AgentLifecycleService.ts](../../../../src/main/ai/agents/AgentLifecycleService.ts) | 统一管理所有智能体，彻底移除 Base/Custom 分支与 Base 删除级联逻辑。 |
 | [ai.ts](../../../../src/main/ipc/handlers/ai.ts) 与 [LocalAgentAuthService.ts](../../../../src/main/services/localRuntime/LocalAgentAuthService.ts) | 提供运行时生命周期命令（`ai.local_runtimes.*`）及支持 `runtimeId` 的检查/登录/模型/终端操作；首次启用某运行时且尚无活跃绑定智能体时自动创建 1 个默认本地智能体。 |
 | [BuiltinDomainProvider.ts](../../../../src/main/ai/mcp/gateway/providers/BuiltinDomainProvider.ts) 与 [builtinTools.ts](../../../../src/renderer/components/resourceCatalog/dialogs/components/builtinTools.ts) | 向所有本地智能体开放统一的 Cherry 内置工具目录（`browser`、`workspace`、`schedules`、`gen-ui`，以及绑定/选中时的 `knowledge`），完全由 `disabledTools` 与预设能力控制。 |
-| [LocalAgentDirectory.tsx](../../../../src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx) 与 [AgentEditDialog.tsx](../../../../src/renderer/components/resourceCatalog/dialogs/edit/AgentEditDialog.tsx) | 将运行时管理（`/local-runtimes`，关闭时不归档智能体）与平等的智能体编辑（完整内置工具、头像选择器、模型覆盖、浏览器控制）彻底解耦。 |
+| [LocalAgentDirectory.tsx](../../../../src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx) 与 [AgentEditDialog.tsx](../../../../src/renderer/components/resourceCatalog/dialogs/edit/AgentEditDialog.tsx) | 将运行时管理（`/local-runtimes`，关闭时不归档智能体）与平等的智能体编辑（完整内置工具含浏览器控制、头像选择器、模型覆盖）彻底解耦。 |
 
 ## 不变量
 
-- **运行时生命周期一等化**：`local_runtime` 独占 `enabled`、`deleted_at`、`name`、`default_model`、`default_browser_control` 与 `current_provider_id`。关闭运行时仅设置 `local_runtime.enabled = false`、停止活跃连接与 WebUI 并暂停绑定智能体的定时任务，不会软删任何 `agent` 行或归档会话。
+- **运行时生命周期一等化**：`local_runtime` 独占 `enabled`、`deleted_at`、`name`、`default_model` 与 `current_provider_id`。关闭运行时仅设置 `local_runtime.enabled = false`、停止活跃连接与 WebUI 并暂停绑定智能体的定时任务，不会软删任何 `agent` 行或归档会话。
 - **稳定运行时 ID 与快照隔离**：修改启动配置轮换 `agent_provider` 时仅更新 `local_runtime.current_provider_id`。`local_runtime.id` 保持不变，无需重写兄弟 `agent_provider_binding` 行，同时 `agent_session_context.local_provider_id` 仍能准确识别启动目标切换并触发全新上下文交接。
 - **本地智能体完全平等（无 `local_profile`）**：所有 `type = 'local'` 智能体拥有一致的数据结构、生命周期、头像定制能力（未设置自定义头像时通过 `usesLocalRuntimeDefaultAvatar` 回退到 `LocalAgentIcon`）、编辑控件与 Cherry 内置工具资格。删除或归档任一本地智能体均不影响其 `local_runtime`、凭据或兄弟智能体。
 - **按黑名单开关内置工具并保持零网关短路**：所有支持 `supportsSessionMcp` 的本地智能体均可按需开关 `browser`（支持 `supportsBrowserMcp` 时）、`workspace`、`schedules`、`gen-ui` 与 `knowledge`（关联/选中时）。全部关闭后 `hasPotentialTools()` 返回 `false`，空白会话依然不建网关并保持 ACP `without-mcp` 进程复用。
@@ -84,7 +84,7 @@
 
 ## 后果
 
-- 所有本地智能体（包括自动创建的预设智能体如 Google Antigravity）均暴露统一的 Cherry 内置工具目录（未关联知识库 `6 / 6`、关联知识库 `8 / 8`、OpenClaw `0 / 0`）、可编辑头像（未自定义时默认显示 `LocalAgentIcon`）、智能体级模型覆盖与浏览器控制。
+- 所有本地智能体（包括自动创建的预设智能体如 Google Antigravity）均暴露统一的 Cherry 内置工具目录（未关联知识库 `6 / 6`、关联知识库 `8 / 8`、OpenClaw `0 / 0`，其中浏览器控制直接由 `disabledTools` 管理而不再维护单独的浏览器策略字段）、可编辑头像（未自定义时默认显示 `LocalAgentIcon`）与智能体级模型覆盖。
 - 运行时凭据、登录态、启动配置与启停状态清晰归属 `local_runtime` + `agent_provider` 快照；停用运行时不会归档智能体或会话，删除任一智能体也不会干扰其运行时或兄弟智能体。
 - `AgentProviderService`、`AgentService`、`BuiltinDomainProvider`、`AcpConnection` 与渲染层 UI 彻底移除了 `local_profile` / Base-Custom 分支与 Base 删除级联复杂度。
 - 支持 `supportsSessionMcp` 的自动创建本地智能体默认挂载 `SessionMcpGateway`，若用户关闭内置 Cherry 工具仍会零网关短路并恢复 ACP `without-mcp` 进程复用。

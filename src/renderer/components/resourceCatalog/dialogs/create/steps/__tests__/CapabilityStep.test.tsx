@@ -202,7 +202,7 @@ describe('CapabilityStep', () => {
       { id: 'skill-a', name: 'Alpha Skill', source: 'local', isGlobalEnabled: true }
     ] as InstalledSkill[]
 
-    function LocalCapabilityHarness({ browserControl }: { browserControl?: 'inherit' | 'disabled' }) {
+    function LocalCapabilityHarness({ disabledTools = [] }: { disabledTools?: string[] }) {
       const form = useForm<ResourceCreateWizardFormValues>({
         defaultValues: {
           avatar: '🤖',
@@ -210,7 +210,7 @@ describe('CapabilityStep', () => {
           description: '',
           agentType: 'local',
           localPresetId: 'codex',
-          localBrowserControl: browserControl,
+          disabledTools,
           permissionMode: 'default',
           modelId: null,
           prompt: '',
@@ -221,11 +221,11 @@ describe('CapabilityStep', () => {
       return <CapabilityStep form={form} portalContainer={null} />
     }
 
-    const { rerender } = render(<LocalCapabilityHarness key="inherit" browserControl="inherit" />)
+    const { rerender } = render(<LocalCapabilityHarness key="enabled" disabledTools={[]} />)
     expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Browser Skill' })).toBeInTheDocument()
 
-    rerender(<LocalCapabilityHarness key="disabled" browserControl="disabled" />)
+    rerender(<LocalCapabilityHarness key="disabled" disabledTools={['mcp__browser']} />)
     expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
   })
 })

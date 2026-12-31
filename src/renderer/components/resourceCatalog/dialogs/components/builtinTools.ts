@@ -12,7 +12,6 @@ import {
 } from '@shared/ai/builtinPluginTools'
 import type { ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
 import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
-import type { LocalAgentBrowserControlMode } from '@shared/ai/localAgent'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
@@ -33,7 +32,6 @@ export interface AgentBuiltinToolRow {
 
 export type LocalBuiltinToolsRuntimeScope = {
   presetId?: string
-  browserControl?: LocalAgentBrowserControlMode
 } | null
 
 const LOCAL_BUILTIN_SERVERS = new Set(['workspace', 'schedules', 'gen-ui', 'knowledge'])

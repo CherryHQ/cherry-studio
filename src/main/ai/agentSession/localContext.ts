@@ -136,7 +136,6 @@ export function resolveLocalLaunch(
       runtimeId: binding.runtimeId,
       runtimeName: binding.runtimeName,
       enabled: binding.enabled,
-      browserControl: binding.browserControl,
       providerId
     }
   }
@@ -228,10 +227,9 @@ export function computeLocalAgentSignaturesForAgentId(
 export function localBindingMatches(
   target: LocalLaunchTarget,
   binding: ReturnType<typeof agentProviderService.getBinding>,
-  browserControl: LocalAgentConfiguration['browserControl'],
   sessionModel?: LocalAgentModelSelection
 ): boolean {
-  if (!binding?.enabled || binding.browserControl !== browserControl || target.providerId !== binding.providerId) {
+  if (!binding?.enabled || target.providerId !== binding.providerId) {
     return false
   }
   if (
@@ -250,7 +248,6 @@ export function localContext(
   agentId: string,
   anchorMessageId: string,
   target: LocalLaunchTarget,
-  browserControl: LocalAgentConfiguration['browserControl'],
   nativeId?: string,
   provisional?: { id: string; nativeConfirmed: boolean },
   db?: DbOrTx,
@@ -260,7 +257,7 @@ export function localContext(
   const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
     const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
-    if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
+    if (!localBindingMatches(target, binding, sessionModel)) return
     const replaces = target.kind === 'new' ? target.replaces : undefined
     let handoffCutoff: string | null = null
     if (replaces) {

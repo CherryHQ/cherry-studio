@@ -98,7 +98,6 @@ function getDefaultValues(
     agentType,
     localRuntimeId: null,
     localPresetId: undefined,
-    localBrowserControl: undefined,
     permissionMode:
       kind === 'agent' ? 'bypassPermissions' : AGENT_RUNTIME_CAPABILITIES[agentType].createDefaults.permissionMode,
     modelId: null,
@@ -608,11 +607,7 @@ export function ResourceCreateWizard({
       const image = values.avatarImage
       const saved = image && (kind === 'agent' || (await saveAssistantAvatar(id, image.data)))
       const avatarSrc = saved ? image.previewUrl : undefined
-      // The binding inherits browser control on save. Keep the selected mode for the tools and skills summary.
-      const resultValues = payload.localRuntime
-        ? { ...payload, localRuntime: { ...payload.localRuntime, browserControl: values.localBrowserControl } }
-        : payload
-      setCreated({ id, values: resultValues, generated, avatarSrc })
+      setCreated({ id, values: payload, generated, avatarSrc })
       setView('result')
       return true
     } catch (error) {
@@ -668,8 +663,7 @@ export function ResourceCreateWizard({
           ...(isLocal
             ? {
                 localRuntime: {
-                  presetId: values.localPresetId,
-                  browserControl: values.localBrowserControl
+                  presetId: values.localPresetId
                 }
               }
             : {}),

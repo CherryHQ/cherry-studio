@@ -129,16 +129,15 @@ export interface EffectiveLocalRuntimeCapabilities {
   skillMountMode: CliSkillMountMode
 }
 
-/** Resolve preset- and binding-specific capability limits for a local CLI or SDK runtime. */
+/** Resolve preset-specific capability limits for a local CLI or SDK runtime. */
 export function resolveEffectiveLocalRuntimeCapabilities(
-  localRuntime?: { presetId?: string; browserControl?: 'inherit' | 'readonly' | 'disabled' } | null
+  localRuntime?: { presetId?: string } | null
 ): EffectiveLocalRuntimeCapabilities {
   const preset = localRuntime?.presetId ? getLocalAgentPreset(localRuntime.presetId) : undefined
   const supportsSessionMcp = preset?.supportsSessionMcp !== false
-  const effectiveBrowserControl = localRuntime?.browserControl ?? (localRuntime?.presetId ? 'inherit' : 'disabled')
   return {
     supportsSessionMcp,
-    supportsBrowserMcp: supportsSessionMcp && effectiveBrowserControl !== 'disabled',
+    supportsBrowserMcp: supportsSessionMcp,
     supportsTurnEnvVars: preset?.supportsTurnEnvVars !== false,
     skillMountMode: preset?.skillMount?.mode ?? (supportsSessionMcp ? 'mcp-gateway' : 'none')
   }

@@ -38,8 +38,6 @@ export type ResourceCreateWizardFormValues = {
   localRuntimeId: string | null
   /** Optional preset ID of the selected local runtime. */
   localPresetId?: LocalAgentConfiguration['presetId']
-  /** Effective browser-control mode inherited from the selected local runtime provider. */
-  localBrowserControl?: LocalAgentConfiguration['browserControl']
   /** Agent permission policy. Ignored for the assistant kind. */
   permissionMode: AgentPermissionMode
   modelId: UniqueModelId | null

@@ -113,7 +113,6 @@ function rowToLocalRuntime(runtime: LocalRuntimeRow, provider: AgentProviderRow)
     runtimeName: runtime.name,
     name: runtime.name,
     enabled: runtime.enabled && runtime.deletedAt === null,
-    browserControl: runtime.defaultBrowserControl ?? undefined,
     providerId: runtime.currentProviderId,
     providerCatalogFingerprint: providerCatalogFingerprint(provider),
     createdAt: timestampToISO(runtime.createdAt),
@@ -137,7 +136,6 @@ function bindingConfiguration(
     runtimeId: runtime.id,
     runtimeName: runtime.name,
     enabled: effectiveEnabled,
-    browserControl: binding.browserControl ?? runtime.defaultBrowserControl ?? undefined,
     providerId: runtime.currentProviderId,
     providerCatalogFingerprint: providerCatalogFingerprint(provider)
   }
@@ -336,7 +334,6 @@ class AgentProviderService {
         presetId: config.presetId ?? null,
         currentProviderId: provider.id,
         enabled: config.enabled,
-        defaultBrowserControl: config.browserControl ?? null,
         defaultModel: getLocalAgentModelSelection(config)
       })
       .returning()
@@ -382,15 +379,11 @@ class AgentProviderService {
       Object.hasOwn(fields, 'sourceModelViaGateway')
     const currentDefaultModel = LocalAgentModelSelectionSchema.parse(currentRuntime.defaultModel)
     const baseModel = modelExplicitlyPatched ? {} : localAgentModelConfig(currentDefaultModel)
-    const browserControl = Object.hasOwn(fields, 'browserControl')
-      ? fields.browserControl
-      : (currentRuntime.defaultBrowserControl ?? undefined)
 
     const validation = StoredLocalAgentConfigurationSchema.safeParse({
       presetId: currentProviderConfig.presetId,
       executableOverride: currentProviderConfig.executableOverride,
       ...baseModel,
-      browserControl,
       ...fields,
       args: fields.args ?? currentProviderConfig.args,
       enabled: fields.enabled ?? (currentRuntime.enabled && currentRuntime.deletedAt === null),
@@ -457,7 +450,6 @@ class AgentProviderService {
         presetId: config.presetId ?? null,
         currentProviderId: nextProvider.id,
         enabled: config.enabled,
-        defaultBrowserControl: config.browserControl ?? null,
         defaultModel: getLocalAgentModelSelection(config),
         deletedAt: nextDeletedAt,
         updatedAt: Math.max(Date.now(), currentRuntime.updatedAt + 1)
@@ -519,9 +511,6 @@ class AgentProviderService {
     }
 
     const enabled = patch.enabled ?? existing?.binding.enabled ?? true
-    const browserControl = Object.hasOwn(patch, 'browserControl')
-      ? (patch.browserControl ?? null)
-      : (existing?.binding.browserControl ?? null)
 
     const modelExplicitlyPatched =
       Object.hasOwn(patch, 'nativeModel') ||
@@ -553,7 +542,6 @@ class AgentProviderService {
       agentId,
       runtimeId: target.runtime.id,
       enabled,
-      browserControl,
       model
     }
     tx.insert(bindings).values(binding).onConflictDoUpdate({ target: bindings.agentId, set: binding }).run()
