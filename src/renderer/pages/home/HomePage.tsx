@@ -360,6 +360,7 @@ const HomePage: FC = () => {
   useConversationCycleShortcuts({
     conversations: allTopics,
     activeId: visibleTopic?.id ?? activeTopicId,
+    isComplete: assistantTopicsSource.isFullyLoaded,
     onSelect: (topic) => setActiveTopicAndCloseResourceView(mapApiTopicToRendererTopic(topic))
   })
   const openProfileTopic = useCallback(

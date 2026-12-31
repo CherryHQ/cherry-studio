@@ -5,6 +5,12 @@ import { type CycleableConversation, getAdjacentConversation } from '@renderer/u
 interface Options<T extends CycleableConversation> {
   conversations: readonly T[]
   activeId: string | null | undefined
+  /**
+   * False while the source is still cold-loading. The list is then a progressive snapshot, and
+   * cycling it lands on the wrong neighbour or stops early, so the shortcuts stay inert until a
+   * complete snapshot exists.
+   */
+  isComplete?: boolean
   onSelect: (conversation: T) => void
 }
 
@@ -12,11 +18,13 @@ interface Options<T extends CycleableConversation> {
 export function useConversationCycleShortcuts<T extends CycleableConversation>({
   conversations,
   activeId,
+  isComplete = true,
   onSelect
 }: Options<T>): void {
   const isActiveTab = useIsActiveTab()
 
   const cycle = (direction: 'next' | 'prev') => {
+    if (!isComplete) return
     const target = getAdjacentConversation(conversations, activeId, direction)
     if (target) onSelect(target)
   }

@@ -894,6 +894,7 @@ const AgentPage = () => {
   useConversationCycleShortcuts({
     conversations: agentSessions,
     activeId: visibleSession?.id ?? activeSessionId,
+    isComplete: agentSessionsSource.isFullyLoaded,
     onSelect: (session) => setActiveSessionAndClearTransient(session.id, session)
   })
   const handleResourceSessionSelect = useCallback(
