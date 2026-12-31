@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} 個檔案不被支援",
   "chat.input.followup_queue.edit": "編輯",
   "chat.input.followup_queue.editing": "編輯中",
+  "chat.input.followup_queue.input_not_empty": "請先傳送或清空目前輸入的內容，再編輯佇列中的訊息。",
   "chat.input.followup_queue.pause": "暫停自動傳送",
   "chat.input.followup_queue.remove": "移除",
   "chat.input.followup_queue.resume": "繼續自動傳送",

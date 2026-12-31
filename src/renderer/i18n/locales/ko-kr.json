@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "지원하지 않는 파일 {{count}}개",
   "chat.input.followup_queue.edit": "편집",
   "chat.input.followup_queue.editing": "편집 중",
+  "chat.input.followup_queue.input_not_empty": "대기열의 메시지를 편집하려면 먼저 작성 중인 메시지를 보내거나 지우세요.",
   "chat.input.followup_queue.pause": "자동 전송 일시 중지",
   "chat.input.followup_queue.remove": "제거",
   "chat.input.followup_queue.resume": "자동 전송 재개",

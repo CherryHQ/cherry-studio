@@ -129,10 +129,18 @@ describe('ComposerFollowupQueueService', () => {
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
   }
 
-  it('dispatches the queued head on done without depending on the holding window', async () => {
-    const item = service.enqueue({ topicId, draft, payload: payload() })
+  it('drains only the remaining follow-up after the editing window closes', async () => {
+    const edited = service.enqueue({
+      topicId,
+      draft: { text: 'unsent original', tokens: [] },
+      payload: payload({ text: 'unsent original', userMessageParts: [{ type: 'text', text: 'unsent original' }] })
+    })
+    const remaining = service.enqueue({ topicId, draft, payload: payload() })
 
+    expect(service.remove(topicId, edited.id, { detachFor: 'owner-window' })).toBe(true)
+    windows.release('owner-window')
     windows.destroy('owner-window')
+    expect(dispatch).not.toHaveBeenCalled()
     completeTurn()
     await flush()
 
@@ -145,7 +153,9 @@ describe('ComposerFollowupQueueService', () => {
     })
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
     expect(service.hasQueuedItems(topicId)).toBe(false)
-    expect(item.id).toBeTruthy()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.hasShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(edited.id))).toBe(false)
+    expect(cacheService.hasShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(remaining.id))).toBe(true)
   })
 
   it('lets composer follow-ups own the next turn and wakes deliveries once they no longer block', () => {
@@ -164,18 +174,14 @@ describe('ComposerFollowupQueueService', () => {
     expect(deliveryKick).toHaveBeenCalledWith('agent-session-1')
   })
 
-  it('resolves concurrent cross-window edit and remove operations in main memory', () => {
-    const item = service.enqueue({ topicId, draft, payload: payload() })
+  it('publishes removal to every window and refuses a second edit of the same item', () => {
+    const first = service.enqueue({ topicId, draft, payload: payload() })
+    const second = service.enqueue({ topicId, draft, payload: payload() })
 
-    expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
-      id: item.id,
-      editing: true
-    })
-    expect(service.beginEdit(topicId, item.id, 'window-2')).toBeNull()
-
-    expect(service.remove(topicId, item.id)).toBe(true)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+    expect(service.remove(topicId, first.id)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([second])
+    expect(service.remove(topicId, first.id)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([second])
   })
 
   it('retains the composer Default choice for editing but dispatches its captured effective effort', async () => {
@@ -184,11 +190,10 @@ describe('ComposerFollowupQueueService', () => {
       draft,
       payload: payload({ reasoningEffort: 'low', reasoningEffortSelection: 'default' })
     })
-    expect(service.beginEdit(topicId, item.id, 'window-1')?.payload).toMatchObject({
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0].payload).toMatchObject({
       reasoningEffort: 'low',
       reasoningEffortSelection: 'default'
     })
-    expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
     await expect(service.send(topicId, item.id)).resolves.toBe(true)
     const [, request] = dispatch.mock.calls[0]
     expect(request.reasoningEffort).toBe('low')
@@ -203,101 +208,6 @@ describe('ComposerFollowupQueueService', () => {
     const [, request] = dispatch.mock.calls[0]
     expect(request).toMatchObject({ trigger: 'submit-message', topicId })
     expect(request.followUp).toBeUndefined()
-  })
-
-  it.each(['close', 'release'] as const)(
-    'drains a completed turn when the edit hold is released by %s without another status change',
-    async (releaseMode) => {
-      const item = service.enqueue({ topicId, draft, payload: payload() })
-      expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
-
-      completeTurn()
-      await Promise.resolve()
-      expect(dispatch).not.toHaveBeenCalled()
-
-      if (releaseMode === 'close') windows.destroy('window-1')
-      else expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
-
-      await flush()
-      expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ topicId, trigger: 'submit-message' })
-    }
-  )
-
-  it('rejects an unknown consumed edit before subscribing a queue record', () => {
-    const subscriptions = statusListeners.size
-
-    expect(() =>
-      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: 'missing-edit' }, 'window-1')
-    ).toThrow('another window')
-
-    expect(statusListeners.size, 'validation must happen before creating the queue record').toBe(subscriptions)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
-  })
-
-  it('consumes a held edit on successful requeue and preserves it when ownership validation fails', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(() =>
-      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: original.id }, 'window-2')
-    ).toThrow('another window')
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
-      id: original.id,
-      editing: true
-    })
-
-    const revision = service.enqueue(
-      {
-        topicId,
-        draft: { text: 'revision', tokens: [] },
-        payload: payload({ text: 'revision' }),
-        consumeEditId: original.id
-      },
-      'window-1'
-    )
-    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
-    expect(snapshot?.items.map((item) => item.id)).toEqual([revision.id])
-    expect(snapshot?.items[0]).not.toHaveProperty('editing')
-  })
-
-  it('consumes a held edit only when releaseEdit is marked consume', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(service.releaseEdit(topicId, original.id, 'window-1', { consume: true })).toBe(true)
-    expect(service.hasQueuedItems(topicId)).toBe(false)
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
-  })
-
-  it('preserves a held edit when releaseEdit is not marked consume', () => {
-    const original = service.enqueue({ topicId, draft, payload: payload() })
-    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
-
-    expect(service.releaseEdit(topicId, original.id, 'window-1')).toBe(true)
-
-    const items = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items
-    expect(items).toEqual([expect.objectContaining({ id: original.id })])
-    expect(items?.[0]).not.toHaveProperty('editing')
-  })
-
-  it('rejects a cross-window incoming edit before changing or unlocking the outgoing item', () => {
-    const a = service.enqueue({ topicId, draft: { text: 'A', tokens: [] }, payload: payload({ text: 'A' }) })
-    const b = service.enqueue({ topicId, draft: { text: 'B', tokens: [] }, payload: payload({ text: 'B' }) })
-    expect(service.beginEdit(topicId, a.id, 'window-1')).toMatchObject({ id: a.id })
-    expect(service.beginEdit(topicId, b.id, 'window-2')).toMatchObject({ id: b.id })
-
-    const outgoing = {
-      id: a.id,
-      draft: { text: 'A edited', tokens: [] },
-      payload: payload({ text: 'A edited' })
-    }
-    expect(service.beginEdit(topicId, b.id, 'window-1', outgoing)).toBeNull()
-
-    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
-      expect.objectContaining({ id: a.id, editing: true, draft: expect.objectContaining({ text: 'A' }) }),
-      expect.objectContaining({ id: b.id, editing: true, draft: expect.objectContaining({ text: 'B' }) })
-    ])
   })
 
   it('publishes an acceptance acknowledgement keyed to the dispatched queue item', async () => {
@@ -771,11 +681,6 @@ describe('ComposerFollowupQueueService', () => {
     const rev2 = service.getSnapshot(topicId).queueRevision
     expect(rev2).toBeGreaterThan(rev1)
 
-    // Rejects updateItem while held by a Desktop editor.
-    expect(service.beginEdit(topicId, first.id, 'window-1')).not.toBeNull()
-    expect(service.updateItem(topicId, first.id, 1, { text: 'v2', tokens: [] }, payload({ text: 'v2' }))).toBeNull()
-    expect(service.releaseEdit(topicId, first.id, 'window-1')).toBe(true)
-
     // Stale expectedQueueRevision / expectedRevision guards on setPaused, remove, send.
     const currentQueueRev = service.getSnapshot(topicId).queueRevision
     expect(service.setPaused(topicId, true, { expectedQueueRevision: currentQueueRev - 1 })).toBe(false)
@@ -985,8 +890,13 @@ describe('ComposerFollowupQueueService', () => {
     expect(disposed.get('pre-1')).toBe(1)
   })
 
-  it('rejects untrusted or tampered prePublishedPart attachments over renderer IPC while allowing untampered round-trips', () => {
-    const retainTemporaryEntry = vi.fn((_id: string) => ({ dispose: vi.fn() }))
+  it('lets only the window that took a follow-up out re-enqueue the files main published for it', () => {
+    const disposed = new Map<string, number>()
+    const retainTemporaryEntry = vi.fn((id: string) => ({
+      dispose: vi.fn(() => {
+        disposed.set(id, (disposed.get(id) ?? 0) + 1)
+      })
+    }))
     MockApplicationUtils.setService('FileManager', {
       createInternalEntry,
       getPhysicalPath: vi.fn(() => '/internal/pre-1.txt'),
@@ -1017,67 +927,135 @@ describe('ComposerFollowupQueueService', () => {
       type: 'document' as const,
       prePublishedPart: trustedPart
     }
-
-    // 1. Fresh renderer enqueue cannot inject any prePublishedPart.
-    expect(() =>
+    const rendererEnqueue = (windowId: string, prePublishedPart: typeof trustedPart | typeof forgedPart) =>
       service.enqueue(
         {
           topicId,
-          draft: { text: 'forged', tokens: [] },
-          payload: payload({ text: 'forged', attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }] })
+          draft: { text: 'edited', tokens: [] },
+          payload: payload({ text: 'edited', attachments: [{ ...remoteAttachment, prePublishedPart }] })
         },
-        'window-1'
+        windowId
       )
-    ).toThrow('Untrusted prePublishedPart')
 
-    // 2. Main-enqueued item with trustedPart can be round-tripped untouched during a Desktop edit,
-    //    but tampering with its prePublishedPart is rejected on both enqueue(consumeEditId) and beginEdit(outgoing).
-    const first = service.enqueue({
+    // A renderer cannot introduce a prePublishedPart, not even one main published for a queued item.
+    const remote = service.enqueue({
       topicId,
       draft: { text: 'remote', tokens: [] },
       payload: payload({ text: 'remote', attachments: [remoteAttachment] })
     })
-    const second = service.enqueue({
-      topicId,
-      draft: { text: 'second', tokens: [] },
-      payload: payload({ text: 'second' })
-    })
-    expect(service.beginEdit(topicId, first.id, 'window-1')).not.toBeNull()
+    expect(() => rendererEnqueue('window-1', forgedPart)).toThrow('Untrusted prePublishedPart')
+    expect(() => rendererEnqueue('window-1', trustedPart)).toThrow('Untrusted prePublishedPart')
 
-    expect(() =>
-      service.enqueue(
-        {
-          topicId,
-          consumeEditId: first.id,
-          draft: { text: 'tampered', tokens: [] },
-          payload: payload({ text: 'tampered', attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }] })
-        },
-        'window-1'
-      )
-    ).toThrow('Untrusted prePublishedPart')
+    // Taking the item out for editing keeps its file retained for that window alone.
+    expect(service.remove(topicId, remote.id, { detachFor: 'window-1' })).toBe(true)
+    expect(disposed.get('pre-1')).toBeUndefined()
+    expect(() => rendererEnqueue('window-1', forgedPart)).toThrow('Untrusted prePublishedPart')
+    expect(() => rendererEnqueue('window-2', trustedPart)).toThrow('Untrusted prePublishedPart')
 
-    expect(
-      service.beginEdit(topicId, second.id, 'window-1', {
-        id: first.id,
-        draft: { text: 'tampered outgoing', tokens: [] },
-        payload: payload({
-          text: 'tampered outgoing',
-          attachments: [{ ...remoteAttachment, prePublishedPart: forgedPart }]
-        })
-      })
-    ).toBeNull()
-
-    // Untampered round-trip succeeds.
-    const edited = service.enqueue(
-      {
-        topicId,
-        consumeEditId: first.id,
-        draft: { text: 'edited cleanly', tokens: [] },
-        payload: payload({ text: 'edited cleanly', attachments: [remoteAttachment] })
-      },
-      'window-1'
-    )
+    const edited = rendererEnqueue('window-1', trustedPart)
     expect(edited.payload.attachments?.[0]?.prePublishedPart).toEqual(trustedPart)
+    expect(disposed.get('pre-1')).toBe(1)
+
+    // The round-trip is spent: the queued copy owns the file now, and a second copy is refused.
+    expect(() => rendererEnqueue('window-1', trustedPart)).toThrow('Untrusted prePublishedPart')
+    expect(service.remove(topicId, edited.id)).toBe(true)
+    expect(disposed.get('pre-1')).toBe(2)
+  })
+
+  it.each(['destroy', 'release'] as const)(
+    'releases the files of a taken-out follow-up when its window is gone (%s)',
+    (event) => {
+      const dispose = vi.fn()
+      MockApplicationUtils.setService('FileManager', {
+        createInternalEntry,
+        getPhysicalPath: vi.fn(() => '/internal/pre-1.txt'),
+        getMetadata: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 })),
+        retainTemporaryEntry: vi.fn(() => ({ dispose }))
+      })
+      const prePublishedPart = {
+        type: 'file' as const,
+        url: 'file:///internal/pre-1.txt',
+        mediaType: 'text/plain',
+        filename: 'pre.txt',
+        providerMetadata: { cherry: { fileEntryId: 'pre-1' } }
+      }
+      const input = {
+        topicId,
+        draft: { text: 'remote', tokens: [] },
+        payload: payload({
+          text: 'remote',
+          attachments: [
+            {
+              fileTokenSourceId: 'remote-pre-1',
+              name: 'pre.txt',
+              origin_name: 'pre.txt',
+              ext: '.txt',
+              size: 4,
+              type: 'document' as const,
+              prePublishedPart
+            }
+          ]
+        })
+      }
+      const remote = service.enqueue(input)
+      expect(service.remove(topicId, remote.id, { detachFor: 'window-1' })).toBe(true)
+
+      windows[event]('window-2')
+      expect(dispose).not.toHaveBeenCalled()
+      windows[event]('window-1')
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(() => service.enqueue(input, 'window-1')).toThrow('Untrusted prePublishedPart')
+    }
+  )
+
+  describe('pausing while a turn runs', () => {
+    const revised = {
+      topicId,
+      draft: { text: 'revised', tokens: [] },
+      payload: payload({ text: 'revised', userMessageParts: [{ type: 'text', text: 'revised' }] })
+    }
+
+    beforeEach(() => {
+      cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+        status: 'streaming',
+        turnId: 'turn-1',
+        activeExecutions: [],
+        awaitingApprovalAnchors: []
+      })
+    })
+
+    it('holds a resubmitted edit of the last paused follow-up until Resume', async () => {
+      const original = service.enqueue({ topicId, draft, payload: payload() })
+      service.setPaused(topicId, true)
+
+      expect(service.remove(topicId, original.id, { detachFor: 'window-1' })).toBe(true)
+      expect(service.getSnapshot(topicId)).toMatchObject({ items: [], paused: true })
+      expect(service.hasQueuedItemsForSession(topicId)).toBe(false)
+
+      service.enqueue(revised, 'window-1')
+      completeTurn()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(dispatch).not.toHaveBeenCalled()
+
+      service.setPaused(topicId, false)
+      await flush()
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch.mock.calls[0][1]).toMatchObject({ userMessageParts: [{ type: 'text', text: 'revised' }] })
+    })
+
+    it('forgets the pause of an emptied queue once the turn ends', async () => {
+      const original = service.enqueue({ topicId, draft, payload: payload() })
+      service.setPaused(topicId, true)
+      expect(service.remove(topicId, original.id, { detachFor: 'window-1' })).toBe(true)
+
+      completeTurn()
+      expect(service.getSnapshot(topicId)).toMatchObject({ items: [], paused: false })
+      expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+
+      service.enqueue(revised, 'window-1')
+      await flush()
+      expect(dispatch).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('forwards explicit steer config overrides and re-kicks auto-drain after a failed fenced steer races turn completion', async () => {

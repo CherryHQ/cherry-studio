@@ -458,7 +458,6 @@ export class AgentFollowupService {
           revision?: number
           draft: ComposerFollowupDraft
           payload: ComposerQueuedMessagePayload
-          editing?: true
           sending?: true
         }>
         paused: boolean
@@ -596,7 +595,7 @@ export class AgentFollowupService {
           revision: item.revision ?? 0,
           text,
           attachments,
-          state: item.sending ? 'sending' : item.editing ? 'editing' : 'queued'
+          state: item.sending ? 'sending' : 'queued'
         }
       })
     }
@@ -760,9 +759,7 @@ export class AgentFollowupService {
     const snapshot = this.readComposerSnapshot(topicId)
     const item = snapshot.items.find((candidate) => candidate.id === input.followupId)
     if (!item) throw new AgentFollowupError('NOT_FOUND', 'Follow-up not found')
-    if (item.editing || item.sending) {
-      throw new AgentFollowupError('CONFLICT', 'Follow-up is currently being edited or sent')
-    }
+    if (item.sending) throw new AgentFollowupError('CONFLICT', 'Follow-up is currently being sent')
     if ((item.revision ?? 0) !== expectedRevision) {
       throw new AgentFollowupError('CONFLICT', 'Follow-up revision changed')
     }
@@ -868,9 +865,7 @@ export class AgentFollowupService {
     const snapshot = this.readComposerSnapshot(topicId)
     const item = snapshot.items.find((candidate) => candidate.id === input.followupId)
     if (!item) throw new AgentFollowupError('NOT_FOUND', 'Follow-up not found')
-    if (item.editing || item.sending) {
-      throw new AgentFollowupError('CONFLICT', 'Follow-up is currently being edited or sent')
-    }
+    if (item.sending) throw new AgentFollowupError('CONFLICT', 'Follow-up is currently being sent')
     if ((item.revision ?? 0) !== expectedRevision) {
       throw new AgentFollowupError('CONFLICT', 'Follow-up revision changed')
     }

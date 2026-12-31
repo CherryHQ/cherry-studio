@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} 個のファイルはサポートされていません",
   "chat.input.followup_queue.edit": "編集",
   "chat.input.followup_queue.editing": "編集中",
+  "chat.input.followup_queue.input_not_empty": "キュー内のメッセージを編集する前に、入力中のメッセージを送信するか消去してください。",
   "chat.input.followup_queue.pause": "自動送信を一時停止",
   "chat.input.followup_queue.remove": "削除",
   "chat.input.followup_queue.resume": "自動送信を再開",

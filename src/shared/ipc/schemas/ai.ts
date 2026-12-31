@@ -345,11 +345,6 @@ const composerFollowupPayloadSchema = z.strictObject({
     })
     .optional()
 })
-const composerFollowupEditOutgoingSchema = z.strictObject({
-  id: z.uuid(),
-  draft: composerFollowupDraftSchema,
-  payload: composerFollowupPayloadSchema
-})
 
 const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('inherit') }),
@@ -566,12 +561,15 @@ export const aiRequestSchemas = {
       topicId: z.string().min(1),
       statusTopicId: z.string().min(1).optional(),
       draft: composerFollowupDraftSchema,
-      payload: composerFollowupPayloadSchema,
-      consumeEditId: z.uuid().optional()
+      payload: composerFollowupPayloadSchema
     }),
     output: z.custom<ComposerFollowupQueueItem>()
   }),
-  'ai.followups.remove': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
+  'ai.followups.remove': defineRoute({
+    // `forEdit` keeps files main published for the item usable by the window that takes it out.
+    input: composerFollowupItemInput.extend({ forEdit: z.boolean().optional() }),
+    output: z.boolean()
+  }),
   'ai.followups.reorder': defineRoute({
     input: z.strictObject({
       topicId: z.string().min(1),
@@ -585,14 +583,6 @@ export const aiRequestSchemas = {
     output: z.boolean()
   }),
   'ai.followups.send': defineRoute({ input: composerFollowupItemInput, output: z.boolean() }),
-  'ai.followups.begin_edit': defineRoute({
-    input: composerFollowupItemInput.extend({ outgoing: composerFollowupEditOutgoingSchema.optional() }),
-    output: z.custom<ComposerFollowupQueueItem>().nullable()
-  }),
-  'ai.followups.release_edit': defineRoute({
-    input: composerFollowupItemInput.extend({ consume: z.boolean().optional() }),
-    output: z.boolean()
-  }),
 
   // ── Tool calls: deferred results + approval decisions. Spans two owners
   // (AiStreamManager holds the live output, AiService applies the decision) —

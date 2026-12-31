@@ -3,17 +3,19 @@ import path from 'node:path'
 
 import type { Locator } from '@playwright/test'
 
+import en from '../../../src/renderer/i18n/locales/en-us.json'
 import { AgentEntitySchema } from '../../../src/shared/data/api/schemas/agents'
 import { AgentSessionEntitySchema } from '../../../src/shared/data/api/schemas/agentSessions'
 import type { UnifiedPreferenceType } from '../../../src/shared/data/preference/preferenceTypes'
 import { createUniqueModelId } from '../../../src/shared/data/types/model'
 import { type MockChatRequest, startMockChatServer } from '../../helpers/http/mockChatServer'
-import { selectSidebarApp } from '../regression/helpers/navigation'
+import { resizeGlobalSidebar, selectSidebarApp } from '../regression/helpers/navigation'
 import { expect, test } from './fixtures/electron.fixture'
 import { uiLocator } from './utils/uiLocator'
 
 for (const variant of ['Chat', 'Work Agent'] as const) {
-  const editingContract = variant === 'Chat' ? 'switching Edit targets' : 'editing one native queue item at a time'
+  const editingContract =
+    variant === 'Chat' ? 'hiding the tab until the queue drains' : 'editing one native queue item at a time'
   test(`${variant} preserves the edited queued draft when ${editingContract}`, async ({
     mainWindow: page,
     electronApp
@@ -194,8 +196,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(editor).toBeEditable()
       await expect(editor).toHaveText('')
       await expect(view.getByRole('button', { name: /^Queued \(/ })).toHaveCount(0)
-      const send = async (text: string) => {
-        await editor.fill(text)
+      const send = async (text?: string) => {
+        if (text !== undefined) await editor.fill(text)
         const button = composer.getByRole('button', { name: 'Send', exact: true })
         await expect(button, 'The Send role is on an i element and uses aria-disabled').toHaveAttribute(
           'aria-disabled',
@@ -242,15 +244,13 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
       await expect(list.getByText(b, { exact: true })).toBeVisible()
       await editRow(list, oldA)
       await expect(editor).toHaveText(oldA)
-      const remaining = await listFor(2)
-      await expect(remaining.getByText(oldA, { exact: true })).toBeVisible()
-      await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toHaveCount(1)
-      await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toBeVisible()
+      const remaining = await listFor(variant === 'Chat' ? 1 : 2)
       await expect(remaining.getByText(b, { exact: true })).toBeVisible()
       await expect(rowFor(remaining, b).getByText('Editing', { exact: true })).toHaveCount(0)
       await editor.fill(editedA)
       await expect(editor).toHaveText(editedA)
       if (variant === 'Work Agent') {
+        await expect(remaining.getByText(oldA, { exact: true })).toBeVisible()
         await expect(rowFor(remaining, b).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
         await expect(editor, 'Native Edit B must leave the A draft unchanged').toHaveText(editedA)
         await expect(rowFor(remaining, oldA).getByText('Editing', { exact: true })).toHaveCount(1)
@@ -279,38 +279,74 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
         await expect(cancelled.getByText(oldA, { exact: true })).toHaveCount(0)
         await expect(cancelled.getByText('Editing', { exact: true })).toHaveCount(0)
         await editRow(cancelled, b)
+        await screenshot('queued-edit-next-target.png')
+        const returned = await listFor(2)
+        await expect(
+          returned.getByText(editedA, { exact: true }),
+          'Moving to Edit B must preserve the latest saved A draft in the dock'
+        ).toBeVisible()
+        await expect(rowFor(returned, editedA).getByText('Editing', { exact: true })).toHaveCount(0)
+        await expect(returned.getByText(oldA, { exact: true })).toHaveCount(0)
+        await expect(returned.getByText(b, { exact: true })).toBeVisible()
+        await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toHaveCount(1)
+        await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toBeVisible()
+        await expect(editor, 'B must be the new edited document').toHaveText(b)
+        expect(heldClosed, 'The initial turn must remain held through both edits').toBe(false)
+        held.complete()
       } else {
+        await expect(remaining.getByText(oldA, { exact: true })).toHaveCount(0)
         await editRow(remaining, b)
+        await expect(page.getByText(en['chat.input.followup_queue.input_not_empty'], { exact: true })).toBeVisible()
+        await expect(editor).toHaveText(editedA)
+        await expect(remaining.getByText(b, { exact: true })).toBeVisible()
+        await screenshot('queued-edit-draft.png')
+
+        // A route request reuses the active tab in sidebar mode; top-tab mode opens a second tab.
+        const sidebarWidth = await resizeGlobalSidebar(page, 6)
+        const tabs = uiLocator(page, 'app.tab-bar')
+        const tabId = await tabs.locator('[data-tab-id][data-active="true"]').getAttribute('data-tab-id')
+        expect(tabId).toBeTruthy()
+        const originalTab = tabs.locator(`[data-tab-id="${tabId}"]`)
+        const opened = await page.evaluate(() =>
+          window.api.ipcApi.request('navigation.open_route_in_main', { path: '/app/knowledge' })
+        )
+        expect(opened).toMatchObject({ ok: true })
+        await expect(uiLocator(page, 'knowledge.view').filter({ visible: true })).toBeVisible()
+        await expect(originalTab, 'Chat must stay open as a hidden tab').not.toHaveAttribute('data-active')
+        await expect(view).toBeHidden()
+        expect(heldClosed).toBe(false)
+        held.complete()
+        const next = await nextCorrelated()
+        const lastUser = next.body.messages.filter((message) => (message as { role?: string }).role === 'user').at(-1)
+        expect(JSON.stringify(lastUser)).toContain(b)
+        expect(JSON.stringify(next.body.messages)).not.toContain(oldA)
+        expect(JSON.stringify(next.body.messages)).not.toContain(editedA)
+        next.complete('Second message delivered')
+        await originalTab.click()
+        await expect(uiLocator(view, 'chat.message').filter({ hasText: 'Second message delivered' })).toBeVisible()
+        await expect(view.getByRole('button', { name: /^Queued \(/ })).toHaveCount(0)
+        await expect(editor).toHaveText(editedA)
+        await resizeGlobalSidebar(page, sidebarWidth)
+        await send()
+        await expect(editor).toHaveText('')
       }
-      await screenshot('queued-edit-next-target.png')
-      const returned = await listFor(2)
-      await expect(
-        returned.getByText(editedA, { exact: true }),
-        'Moving to Edit B must preserve the latest saved A draft in the dock'
-      ).toBeVisible()
-      await expect(rowFor(returned, editedA).getByText('Editing', { exact: true })).toHaveCount(0)
-      await expect(returned.getByText(oldA, { exact: true })).toHaveCount(0)
-      await expect(returned.getByText(b, { exact: true })).toBeVisible()
-      await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toHaveCount(1)
-      await expect(rowFor(returned, b).getByText('Editing', { exact: true })).toBeVisible()
-      await expect(editor, 'B must be the new edited document').toHaveText(b)
-      expect(heldClosed, 'The initial turn must remain held through both edits').toBe(false)
-      held.complete()
-      const drained = await nextCorrelated()
-      const users = drained.body.messages.filter((message) => (message as { role?: string }).role === 'user')
+      const revised = await nextCorrelated()
+      const users = revised.body.messages.filter((message) => (message as { role?: string }).role === 'user')
       const latest = JSON.stringify(users.at(-1))
-      expect(latest, 'Auto-drain must submit A-prime rather than stale A or editor B').toContain(editedA)
-      expect(latest).not.toContain(oldA)
+      expect(latest).toContain(editedA)
+      expect(JSON.stringify(users)).not.toContain(oldA)
       expect(latest).not.toContain(b)
-      drained.complete(finalMarker)
+      revised.complete(finalMarker)
       await expect(uiLocator(view, 'chat.message').filter({ hasText: finalMarker })).toBeVisible({ timeout: 30_000 })
-      const afterDrain = await listFor(1)
-      await expect(afterDrain.getByText(editedA, { exact: true })).toHaveCount(0)
-      await expect(afterDrain.getByText(oldA, { exact: true })).toHaveCount(0)
-      await expect(afterDrain.getByText(b, { exact: true })).toBeVisible()
-      await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toHaveCount(1)
-      await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toBeVisible()
-      await expect(editor, 'Draining A must leave B editable').toHaveText(b)
+      if (variant === 'Work Agent') {
+        const afterDrain = await listFor(1)
+        await expect(afterDrain.getByText(editedA, { exact: true })).toHaveCount(0)
+        await expect(afterDrain.getByText(oldA, { exact: true })).toHaveCount(0)
+        await expect(afterDrain.getByText(b, { exact: true })).toBeVisible()
+        await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toHaveCount(1)
+        await expect(rowFor(afterDrain, b).getByText('Editing', { exact: true })).toBeVisible()
+        await expect(editor, 'Draining A must leave B editable').toHaveText(b)
+      }
       const extraDeadline = Date.now() + 500
       while (Date.now() < extraDeadline) {
         let extra: MockChatRequest
@@ -328,8 +364,8 @@ for (const variant of ['Chat', 'Work Agent'] as const) {
           (body) =>
             body.model === server.modelId && body.messages.some((message) => JSON.stringify(message).includes(initial))
         ),
-        'The held turn and one drained follow-up must be the only correlated submissions'
-      ).toHaveLength(2)
+        'Each submitted message must produce exactly one request'
+      ).toHaveLength(variant === 'Chat' ? 3 : 2)
     } finally {
       try {
         if (!captured) await screenshot('queued-edit-failure.png')

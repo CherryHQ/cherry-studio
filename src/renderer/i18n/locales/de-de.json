@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} Dateien werden nicht unterstützt",
   "chat.input.followup_queue.edit": "Bearbeiten",
   "chat.input.followup_queue.editing": "Wird bearbeitet",
+  "chat.input.followup_queue.input_not_empty": "Senden oder löschen Sie Ihre aktuelle Nachricht, bevor Sie eine Nachricht in der Warteschlange bearbeiten.",
   "chat.input.followup_queue.pause": "Automatisches Senden pausieren",
   "chat.input.followup_queue.remove": "Entfernen",
   "chat.input.followup_queue.resume": "Auto-Send fortsetzen",

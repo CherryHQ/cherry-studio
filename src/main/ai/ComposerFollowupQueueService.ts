@@ -11,7 +11,12 @@ import {
   type ComposerFollowupQueueItem,
   type ComposerFollowupQueueSnapshot
 } from '@shared/ai/composerFollowups'
-import type { AiStreamOpenResponse, ComposerQueuedAttachment, ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import {
+  type AiStreamOpenResponse,
+  classifyTurn,
+  type ComposerQueuedAttachment,
+  type ComposerQueuedMessagePayload
+} from '@shared/ai/transport'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import type { ServiceTierSelection } from '@shared/data/types/model'
@@ -70,8 +75,11 @@ export interface ComposerFollowupQueueState {
   queueRevision: number
 }
 
-interface EditingFollowup {
+/** Files main published for a follow-up that a window took out of the queue for editing. */
+interface DetachedAttachments {
   windowId: WindowId
+  parts: FileUIPart[]
+  retentions: Map<string, Disposable>
 }
 
 interface QueueRecord {
@@ -81,9 +89,13 @@ interface QueueRecord {
   queueRevision: number
   paused: boolean
   sendingIds: Set<string>
-  editors: Map<string, EditingFollowup>
   retentions: Map<string, Map<string, Disposable>>
   unsubscribeStatus?: () => void
+}
+
+/** A record can outlive its items while it holds a pause; only items and dispatches count as work. */
+function hasWork(record: QueueRecord): boolean {
+  return record.items.length > 0 || record.sendingIds.size > 0
 }
 
 interface EnqueueInput {
@@ -91,14 +103,7 @@ interface EnqueueInput {
   statusTopicId?: string
   draft: ComposerFollowupDraft
   payload: ComposerQueuedMessagePayload
-  consumeEditId?: string
   userMessageId?: string
-}
-
-interface EditOutgoingInput {
-  id: string
-  draft: ComposerFollowupDraft
-  payload: ComposerQueuedMessagePayload
 }
 
 function cloneItem(item: ComposerFollowupQueueItemWithRevision): ComposerFollowupQueueItemWithRevision {
@@ -113,8 +118,7 @@ function cloneItem(item: ComposerFollowupQueueItemWithRevision): ComposerFollowu
   }
 }
 
-function collectTrustedPrePublishedParts(item: ComposerFollowupQueueItemWithRevision | undefined): FileUIPart[] {
-  if (!item) return []
+function collectPrePublishedParts(item: ComposerFollowupQueueItemWithRevision): FileUIPart[] {
   const parts: FileUIPart[] = []
   for (const part of item.payload.userMessageParts) {
     if (part.type === 'file') parts.push(part)
@@ -125,17 +129,10 @@ function collectTrustedPrePublishedParts(item: ComposerFollowupQueueItemWithRevi
   return parts
 }
 
-function hasTrustedRendererPrePublishedParts(
-  payload: ComposerQueuedMessagePayload,
-  trustedSource: ComposerFollowupQueueItemWithRevision | undefined
-): boolean {
-  const incoming = (payload.attachments ?? [])
+function attachmentPrePublishedParts(payload: ComposerQueuedMessagePayload): FileUIPart[] {
+  return (payload.attachments ?? [])
     .map((attachment) => attachment.prePublishedPart)
     .filter((part): part is FileUIPart => part !== undefined)
-  if (!incoming.length) return true
-  const trusted = collectTrustedPrePublishedParts(trustedSource)
-  if (!trusted.length) return false
-  return incoming.every((candidate) => trusted.some((known) => isDeepStrictEqual(candidate, known)))
 }
 
 function collectPrePublishedFileEntryIds(payload: ComposerQueuedMessagePayload): Set<string> {
@@ -193,6 +190,7 @@ function bytes(data: unknown): Uint8Array | undefined {
 export class ComposerFollowupQueueService extends BaseService {
   private readonly queues = new Map<string, QueueRecord>()
   private readonly queueRevisions = new Map<string, number>()
+  private readonly detachedAttachments = new Map<string, DetachedAttachments>()
   private readonly _onSessionChanged = new Emitter<string>()
 
   /** Fired whenever an agent session's composer follow-up queue changes membership. */
@@ -200,24 +198,10 @@ export class ComposerFollowupQueueService extends BaseService {
 
   protected onInit(): void {
     const windows = application.get('WindowManager')
-    const restoreWindowEdits = (windowId: WindowId) => {
-      const releasedTopicIds: string[] = []
-      for (const record of this.queues.values()) {
-        let changed = false
-        for (const [id, edit] of [...record.editors]) {
-          if (edit.windowId !== windowId) continue
-          record.editors.delete(id)
-          changed = true
-        }
-        if (changed) {
-          this.publish(record)
-          releasedTopicIds.push(record.topicId)
-        }
-      }
-      for (const topicId of releasedTopicIds) void this.maybeDrain(topicId)
-    }
-    this.registerDisposable(windows.onWindowDestroyed((window) => restoreWindowEdits(window.id)))
-    this.registerDisposable(windows.onWindowReleasedToPool((window) => restoreWindowEdits(window.id)))
+    // A closing window drops the follow-ups it took out for editing, even one whose removal result
+    // never reached it. Returning them to the queue would send content the user chose to edit.
+    this.registerDisposable(windows.onWindowDestroyed((window) => this.releaseDetachedAttachments(window.id)))
+    this.registerDisposable(windows.onWindowReleasedToPool((window) => this.releaseDetachedAttachments(window.id)))
     this.registerDisposable(() => this.releaseAllRetentions())
   }
 
@@ -232,6 +216,42 @@ export class ComposerFollowupQueueService extends BaseService {
       record.unsubscribeStatus?.()
     }
     this.queues.clear()
+    for (const detached of this.detachedAttachments.values()) disposeRetentionMap(detached.retentions)
+    this.detachedAttachments.clear()
+  }
+
+  /**
+   * Editing takes a follow-up out of the queue. Files a remote client published for it stay
+   * retained and trusted for the window that took it, until it enqueues them again or closes.
+   */
+  private detachAttachments(
+    record: QueueRecord,
+    item: ComposerFollowupQueueItemWithRevision,
+    windowId: WindowId
+  ): void {
+    const retentions = record.retentions.get(item.id) ?? new Map<string, Disposable>()
+    record.retentions.delete(item.id)
+    const parts = collectPrePublishedParts(item)
+    if (!parts.length) {
+      disposeRetentionMap(retentions)
+      return
+    }
+    this.detachedAttachments.set(item.id, { windowId, parts, retentions })
+  }
+
+  private detachedPartsFor(windowId: WindowId): FileUIPart[] {
+    return [...this.detachedAttachments.values()]
+      .filter((detached) => detached.windowId === windowId)
+      .flatMap((detached) => detached.parts)
+  }
+
+  private releaseDetachedAttachments(windowId: WindowId, enqueued?: readonly FileUIPart[]): void {
+    for (const [id, detached] of [...this.detachedAttachments]) {
+      if (detached.windowId !== windowId) continue
+      if (enqueued && !detached.parts.some((part) => enqueued.some((known) => isDeepStrictEqual(part, known)))) continue
+      disposeRetentionMap(detached.retentions)
+      this.detachedAttachments.delete(id)
+    }
   }
 
   private acquireFileRetentions(
@@ -310,7 +330,6 @@ export class ComposerFollowupQueueService extends BaseService {
       queueRevision: this.queueRevisions.get(topicId) ?? 0,
       paused: false,
       sendingIds: new Set(),
-      editors: new Map(),
       retentions: new Map()
     }
     const cache = application.get('CacheService')
@@ -328,8 +347,7 @@ export class ComposerFollowupQueueService extends BaseService {
   private snapshotItems(record: QueueRecord): ComposerFollowupQueueItemWithRevision[] {
     return record.items.map((item) => ({
       ...cloneItem(item),
-      ...(record.sendingIds.has(item.id) ? { sending: true as const } : {}),
-      ...(record.editors.has(item.id) ? { editing: true as const } : {})
+      ...(record.sendingIds.has(item.id) ? { sending: true as const } : {})
     }))
   }
 
@@ -349,11 +367,21 @@ export class ComposerFollowupQueueService extends BaseService {
     }
   }
 
+  /**
+   * Editing takes the last follow-up out of a paused queue. The pause outlives the empty queue
+   * while the turn runs, so the resubmitted message still waits for Resume.
+   */
+  private holdsPause(record: QueueRecord): boolean {
+    if (!record.paused) return false
+    const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
+    return classifyTurn(status?.status).isTurnActive
+  }
+
   private publish(record: QueueRecord): void {
     const cache = application.get('CacheService')
     const key = COMPOSER_FOLLOWUPS_CACHE_KEY(record.topicId)
     record.queueRevision = this.nextQueueRevision(record.topicId)
-    if (!record.items.length && !record.editors.size && !record.sendingIds.size) {
+    if (!record.items.length && !record.sendingIds.size && !this.holdsPause(record)) {
       cache.deleteShared(key)
       record.unsubscribeStatus?.()
       for (const handles of record.retentions.values()) disposeRetentionMap(handles)
@@ -397,38 +425,27 @@ export class ComposerFollowupQueueService extends BaseService {
   }
 
   enqueue(input: EnqueueInput, windowId?: WindowId): ComposerFollowupQueueItemWithRevision {
-    const existingRecord = this.existingRecord(input.topicId)
-    if (input.consumeEditId) {
-      const edit = existingRecord?.editors.get(input.consumeEditId)
-      if (!edit || edit.windowId !== windowId)
-        throw new Error('Cannot consume a follow-up edit owned by another window')
-    }
-    const consumedItem = input.consumeEditId
-      ? existingRecord?.items.find((candidate) => candidate.id === input.consumeEditId)
-      : undefined
-    // Renderer IPC may only round-trip prePublishedParts already owned by the edited main-process item.
-    if (windowId !== undefined && !hasTrustedRendererPrePublishedParts(input.payload, consumedItem)) {
-      throw new Error('Untrusted prePublishedPart attachment in renderer enqueue')
+    const incomingParts = attachmentPrePublishedParts(input.payload)
+    // Renderer IPC may only round-trip prePublishedParts main published for an item that window took out.
+    if (windowId !== undefined && incomingParts.length) {
+      const trusted = this.detachedPartsFor(windowId)
+      if (!incomingParts.every((candidate) => trusted.some((known) => isDeepStrictEqual(candidate, known)))) {
+        throw new Error('Untrusted prePublishedPart attachment in renderer enqueue')
+      }
     }
     // Acquire file retentions before creating or mutating any queue state so failures stay atomic.
     const retentions = this.acquireFileRetentions(collectPrePublishedFileEntryIds(input.payload))
-    const record = existingRecord ?? this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
-    const userMessageId = input.userMessageId ?? consumedItem?.userMessageId
+    const record = this.recordFor(input.topicId, input.statusTopicId ?? input.topicId)
     const item: ComposerFollowupQueueItemWithRevision = {
       id: randomUUID(),
       revision: 0,
-      ...(userMessageId ? { userMessageId } : {}),
+      ...(input.userMessageId ? { userMessageId: input.userMessageId } : {}),
       draft: input.draft,
       payload: input.payload
     }
     record.items.push(item)
     if (retentions.size > 0) record.retentions.set(item.id, retentions)
-    if (input.consumeEditId) {
-      const consumedIndex = record.items.findIndex((candidate) => candidate.id === input.consumeEditId)
-      if (consumedIndex !== -1) record.items.splice(consumedIndex, 1)
-      record.editors.delete(input.consumeEditId)
-      this.releaseItemRetentions(record, input.consumeEditId)
-    }
+    if (windowId !== undefined && incomingParts.length) this.releaseDetachedAttachments(windowId, incomingParts)
     this.publish(record)
     void this.maybeDrain(record.topicId)
     return cloneItem(item)
@@ -442,7 +459,7 @@ export class ComposerFollowupQueueService extends BaseService {
     payload: ComposerQueuedMessagePayload
   ): ComposerFollowupQueueItemWithRevision | null {
     const record = this.existingRecord(topicId)
-    if (!record || record.sendingIds.has(id) || record.editors.has(id)) return null
+    if (!record || record.sendingIds.has(id)) return null
     const index = record.items.findIndex((candidate) => candidate.id === id)
     if (index === -1) return null
     const current = record.items[index]
@@ -465,7 +482,7 @@ export class ComposerFollowupQueueService extends BaseService {
     return cloneItem(updated)
   }
 
-  remove(topicId: string, id: string, options?: { expectedRevision?: number }): boolean {
+  remove(topicId: string, id: string, options?: { expectedRevision?: number; detachFor?: WindowId }): boolean {
     const record = this.existingRecord(topicId)
     if (!record || record.sendingIds.has(id)) return false
     const index = record.items.findIndex((item) => item.id === id)
@@ -473,9 +490,9 @@ export class ComposerFollowupQueueService extends BaseService {
     if (options?.expectedRevision !== undefined && record.items[index].revision !== options.expectedRevision) {
       return false
     }
-    record.items.splice(index, 1)
-    record.editors.delete(id)
-    this.releaseItemRetentions(record, id)
+    const [item] = record.items.splice(index, 1)
+    if (options?.detachFor !== undefined) this.detachAttachments(record, item, options.detachFor)
+    else this.releaseItemRetentions(record, id)
     this.publish(record)
     return true
   }
@@ -506,71 +523,21 @@ export class ComposerFollowupQueueService extends BaseService {
     return true
   }
 
-  beginEdit(topicId: string, id: string, windowId: WindowId, outgoing?: EditOutgoingInput) {
-    const record = this.existingRecord(topicId)
-    if (!record) return null
-
-    const item = record.items.find((candidate) => candidate.id === id)
-    if (!item || record.sendingIds.has(id) || record.editors.has(id)) return null
-
-    if (outgoing) {
-      const outgoingEdit = record.editors.get(outgoing.id)
-      if (!outgoingEdit || outgoingEdit.windowId !== windowId) return null
-      const outgoingIndex = record.items.findIndex((candidate) => candidate.id === outgoing.id)
-      if (outgoingIndex === -1) return null
-      if (!hasTrustedRendererPrePublishedParts(outgoing.payload, record.items[outgoingIndex])) return null
-      const previousRetentions = record.retentions.get(outgoing.id)
-      const nextRetentions = this.acquireFileRetentions(
-        collectPrePublishedFileEntryIds(outgoing.payload),
-        previousRetentions
-      )
-      record.items[outgoingIndex] = {
-        id: outgoing.id,
-        revision: record.items[outgoingIndex].revision + 1,
-        ...(record.items[outgoingIndex].userMessageId
-          ? { userMessageId: record.items[outgoingIndex].userMessageId }
-          : {}),
-        draft: outgoing.draft,
-        payload: outgoing.payload
-      }
-      if (nextRetentions.size > 0) record.retentions.set(outgoing.id, nextRetentions)
-      else record.retentions.delete(outgoing.id)
-      this.releaseDroppedRetentions(previousRetentions, nextRetentions)
-      record.editors.delete(outgoing.id)
-    }
-
-    record.editors.set(id, { windowId })
-    this.publish(record)
-    return cloneItem(item)
-  }
-
-  releaseEdit(topicId: string, id: string, windowId: WindowId, options: { consume?: boolean } = {}): boolean {
-    const record = this.existingRecord(topicId)
-    const edit = record?.editors.get(id)
-    if (!record || !edit || edit.windowId !== windowId) return false
-    if (options.consume) {
-      const index = record.items.findIndex((candidate) => candidate.id === id)
-      if (index !== -1) record.items.splice(index, 1)
-      this.releaseItemRetentions(record, id)
-    }
-    record.editors.delete(id)
-    this.publish(record)
-    void this.maybeDrain(topicId)
-    return true
-  }
-
   hasQueuedItems(topicId: string): boolean {
     const record = this.existingRecord(topicId)
     return !!record && record.items.length > 0
   }
 
   hasQueuedItemsForSession(topicId: string): boolean {
-    return [...this.queues.keys()].some((key) => key === topicId || key.startsWith(`${topicId}:edit:`))
+    return [...this.queues].some(
+      ([key, record]) => (key === topicId || key.startsWith(`${topicId}:edit:`)) && hasWork(record)
+    )
   }
 
   listQueuedAgentSessionIds(): string[] {
     const sessionIds = new Set<string>()
-    for (const key of this.queues.keys()) {
+    for (const [key, record] of this.queues) {
+      if (!hasWork(record)) continue
       const baseTopicId = key.split(':edit:', 1)[0]
       if (isAgentSessionTopic(baseTopicId)) sessionIds.add(extractAgentSessionId(baseTopicId))
     }
@@ -580,7 +547,7 @@ export class ComposerFollowupQueueService extends BaseService {
   async send(topicId: string, id: string, options?: ComposerFollowupSendOptions): Promise<boolean> {
     const record = this.existingRecord(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
-    if (!record || !item || record.sendingIds.has(id) || record.editors.has(id)) return false
+    if (!record || !item || record.sendingIds.has(id)) return false
     if (options?.expectedRevision !== undefined && item.revision !== options.expectedRevision) return false
 
     record.sendingIds.add(id)
@@ -613,11 +580,16 @@ export class ComposerFollowupQueueService extends BaseService {
 
   private async maybeDrain(topicId: string): Promise<void> {
     const record = this.existingRecord(topicId)
-    if (!record || record.paused || record.sendingIds.size > 0) return
+    if (!record || record.sendingIds.size > 0) return
+    const head = record.items[0]
+    if (!head) {
+      // The turn that kept an emptied paused queue alive has ended; publishing drops it.
+      if (!this.holdsPause(record)) this.publish(record)
+      return
+    }
+    if (record.paused) return
     const status = application.get('CacheService').getShared(this.statusKey(record.statusTopicId))
     if (status?.status !== 'done' || status.lastCompletedAt == null) return
-    const head = record.items.find((item) => !record.editors.has(item.id))
-    if (!head) return
     await this.send(topicId, head.id)
   }
 

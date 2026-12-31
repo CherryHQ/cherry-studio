@@ -12,11 +12,10 @@ type Dispatch = (topicId: string, item: QueueItem) => boolean | Promise<boolean>
 type RecordState = {
   items: QueueItem[]
   paused: boolean
-  editors: Set<string>
   sending: Set<string>
 }
 
-const emptyRecord = (): RecordState => ({ items: [], paused: false, editors: new Set(), sending: new Set() })
+const emptyRecord = (): RecordState => ({ items: [], paused: false, sending: new Set() })
 
 /**
  * Test double for the main-process follow-up queue boundary. It owns queue state and publishes
@@ -40,7 +39,7 @@ export function createFollowupQueueHarness() {
   const publish = (topicId: string) => {
     const record = records.get(topicId)
     const key = COMPOSER_FOLLOWUPS_CACHE_KEY(topicId)
-    if (!record || (!record.items.length && !record.editors.size)) {
+    if (!record || (!record.items.length && !record.sending.size)) {
       MockUseCacheUtils.deleteSharedCacheValue(key)
       records.delete(topicId)
       return
@@ -48,8 +47,7 @@ export function createFollowupQueueHarness() {
     MockUseCacheUtils.setSharedCacheValue(key, {
       items: record.items.map((item) => ({
         ...item,
-        ...(record.sending.has(item.id) ? { sending: true as const } : {}),
-        ...(record.editors.has(item.id) ? { editing: true as const } : {})
+        ...(record.sending.has(item.id) ? { sending: true as const } : {})
       })),
       paused: record.paused
     })
@@ -58,7 +56,7 @@ export function createFollowupQueueHarness() {
   const send = async (topicId: string, id: string) => {
     const record = records.get(topicId)
     const item = record?.items.find((candidate) => candidate.id === id)
-    if (!record || !item || record.editors.has(id) || record.sending.has(id)) return false
+    if (!record || !item || record.sending.has(id)) return false
     record.sending.add(id)
     publish(topicId)
     let sent = false
@@ -90,8 +88,8 @@ export function createFollowupQueueHarness() {
     async drain(topicId: string) {
       for (;;) {
         const record = records.get(topicId)
-        const head = record?.items.find((item) => !record.editors.has(item.id) && !record.sending.has(item.id))
-        if (!record || record.paused || !head) return
+        const head = record?.items[0]
+        if (!record || record.paused || record.sending.size || !head) return
         if (!(await send(topicId, head.id))) return
       }
     },
@@ -103,27 +101,20 @@ export function createFollowupQueueHarness() {
       const topicId = input.topicId as string
       switch (route) {
         case 'ai.followups.enqueue': {
-          const existingRecord = records.get(topicId)
-          if (input.consumeEditId && !existingRecord?.editors.has(input.consumeEditId))
-            throw new Error('edit is not held')
-          const record = existingRecord ?? recordFor(topicId)
+          const record = recordFor(topicId)
           const item: QueueItem = { id: `followup-${nextId++}`, draft: input.draft, payload: input.payload }
           record.items.push(item)
-          if (input.consumeEditId) {
-            record.items = record.items.filter((candidate) => candidate.id !== input.consumeEditId)
-            record.editors.delete(input.consumeEditId)
-          }
           publish(topicId)
           return { handled: true, result: { ...item } }
         }
         case 'ai.followups.remove': {
           const record = records.get(topicId)
-          const before = record?.items.length ?? 0
-          if (!record) return { handled: true, result: false }
-          record.items = record.items.filter((candidate) => candidate.id !== input.id)
-          record.editors.delete(input.id)
+          if (!record || record.sending.has(input.id)) return { handled: true, result: false }
+          const index = record.items.findIndex((item) => item.id === input.id)
+          if (index === -1) return { handled: true, result: false }
+          record.items.splice(index, 1)
           publish(topicId)
-          return { handled: true, result: record.items.length !== before }
+          return { handled: true, result: true }
         }
         case 'ai.followups.reorder': {
           const record = records.get(topicId)
@@ -150,32 +141,6 @@ export function createFollowupQueueHarness() {
         }
         case 'ai.followups.send':
           return { handled: true, result: await send(topicId, input.id) }
-        case 'ai.followups.begin_edit': {
-          const record = records.get(topicId)
-          const item = record?.items.find((candidate) => candidate.id === input.id)
-          if (!record || !item || record.sending.has(input.id) || record.editors.has(input.id)) {
-            return { handled: true, result: null }
-          }
-          const outgoing = input.outgoing
-          if (outgoing) {
-            if (!record.editors.has(outgoing.id)) return { handled: true, result: null }
-            const index = record.items.findIndex((candidate) => candidate.id === outgoing.id)
-            if (index === -1) return { handled: true, result: null }
-            record.items[index] = { id: outgoing.id, draft: outgoing.draft, payload: outgoing.payload }
-            record.editors.delete(outgoing.id)
-          }
-          record.editors.add(input.id)
-          publish(topicId)
-          return { handled: true, result: { ...item } }
-        }
-        case 'ai.followups.release_edit': {
-          const record = records.get(topicId)
-          if (!record?.editors.has(input.id)) return { handled: true, result: false }
-          if (input.consume) record.items = record.items.filter((candidate) => candidate.id !== input.id)
-          record.editors.delete(input.id)
-          publish(topicId)
-          return { handled: true, result: true }
-        }
         default:
           return { handled: false }
       }

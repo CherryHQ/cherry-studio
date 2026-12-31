@@ -40,7 +40,6 @@ function ScreenshotShortcut() {
 
 interface FixtureOptions {
   draftTokens?: ComposerSurfaceProps['draftTokens']
-  editingFollowup?: boolean
   showScreenshot?: boolean
   promptSuggestion?: string
   hasAgentCommands?: boolean
@@ -57,7 +56,6 @@ interface FixtureOptions {
 function Composer({
   select,
   draftTokens,
-  editingFollowup,
   showScreenshot,
   promptSuggestion,
   commands = COMMANDS,
@@ -74,7 +72,6 @@ function Composer({
       onTextChange={setText}
       onCompositionChange={onCompositionChange}
       draftTokens={draftTokens}
-      editingFollowup={editingFollowup}
       tokens={[]}
       managedTokenKinds={[]}
       onTokensChange={() => undefined}
@@ -156,33 +153,27 @@ function createFixture(select: (label: string) => void, options?: FixtureOptions
   )
 }
 
-it('protects an empty queued edit and allows New Conversation once a restored quote is removed', async () => {
+it('allows New Conversation once a restored quote is removed', async () => {
   const create = vi.fn()
   const user = userEvent.setup()
   const draftTokens = [{ id: 'quote-1', kind: 'quote' as const, label: 'Quote', index: 0, textOffset: 0 }]
-  function Chat({ editing }: { editing: boolean }) {
+  function Chat() {
     useCommandHandler('topic.create', create)
-    return createFixture(vi.fn(), { draftTokens, editingFollowup: editing })
+    return createFixture(vi.fn(), { draftTokens })
   }
-  const page = (editing: boolean) => (
+  const { container } = render(
     <CommandContextKeyProvider>
       <CommandProvider>
-        <Chat editing={editing} />
+        <Chat />
       </CommandProvider>
     </CommandContextKeyProvider>
   )
-  const { container, rerender } = render(page(false))
   const editor = focusEditor(container)
   await user.keyboard('{Control>}n{/Control}')
   expect(create).not.toHaveBeenCalled()
 
-  rerender(page(true))
   await user.keyboard('{Control>}a{/Control}{Backspace}')
   expect(editor).toHaveFocus()
-  await user.keyboard('{Control>}n{/Control}')
-  expect(create).not.toHaveBeenCalled()
-
-  rerender(page(false))
   await user.keyboard('{Control>}n{/Control}')
   expect(create).toHaveBeenCalledOnce()
 })

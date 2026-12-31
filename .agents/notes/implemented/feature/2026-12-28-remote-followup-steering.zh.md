@@ -20,7 +20,7 @@ Status: implemented
 
 - **`AgentFollowupService`（`src/main/ai/agentSession/AgentFollowupService.ts`）** 是主进程中唯一的远程后续消息领域门面。远程 RPC 处理器（`src/main/services/remoteAccess/agentFollowupHandlers.ts`）仅做薄层适配，将 `AgentFollowupError` 映射为 `RemoteRpcError`，绝不直接访问 `ComposerFollowupQueueService`、`CacheService` 或运行时连接。
 - **`AgentSessionRuntimeService`** 拥有 `pi-durable` 实时队列投影（`AGENT_SESSION_FOLLOWUPS_CACHE_KEY`）、单调递增的持久化 `followupQueueRevisions`、`onFollowupsChanged`、按会话串行化的无头 `editFollowupAtomic`、实时引导能力判定（`canSteerFollowups`、`getActiveSteerableTurnId`、`getActiveSteerableTurnConfig`、`canAcceptNativeSteer`）、带执行与轮次围栏的 `changeFollowups`，以及同时覆盖实时缓存与冷重启 SQLite `stagedFollowups` 的 `getSessionBusyState(..., { scope: 'archive' })`。
-- **`ComposerFollowupQueueService`** 是内存版后续消息队列的权威写入者，负责跨空队列周期单调递增的 `queueRevision`、带 CAS `updateItem` 的单条 `revision`、桌面端编辑租约（`beginEdit` / `releaseEdit`）、`FileManager.retainTemporaryEntry` 句柄管理，以及 IPC 信任边界校验（当 `windowId !== undefined` 时，仅允许渲染进程原样往返被编辑项已持有的 `prePublishedPart`）。
+- **`ComposerFollowupQueueService`** 是内存版后续消息队列的权威写入者，负责跨空队列周期单调递增的 `queueRevision`、带 CAS `updateItem` 的单条 `revision`、`FileManager.retainTemporaryEntry` 句柄管理、为桌面端窗口取出编辑的条目保留的文件，以及 IPC 信任边界校验（当 `windowId !== undefined` 时，仅允许渲染进程原样往返该窗口取出的条目的 `prePublishedPart`）。[排队后续消息编辑笔记](../simplification/2026-12-28-queued-follow-up-edit-as-draft.md)用这种移除替换了桌面端编辑租约。
 - **`AgentSessionMessageService`** 拥有持久化 SQLite 暂存（`stageFollowup: true`）、批量冷重启计数（`countStagedFollowupsBySessionIds`），并保证在暂存项通过 `publishStagedFollowup` 正式提升前不推进 `session.updatedAt` 与 `historyRevision`。
 - **`RemoteAgentHub` 与 `sessionSyncBridge.ts`** 订阅 `ComposerFollowupQueueService.onSessionChanged` 与 `AgentSessionRuntimeService.onFollowupsChanged`，以 `messagesChanged = false` 发布 `session.updated`；`hub.activeExecutionId` 在命中空闲日志时主动轮询 `journal.poll()`，确保桌面端本地启动的轮次立即对远程后续消息请求可见。
 - **桌面端输入框（`AgentComposer.tsx`、`useFollowupQueue.ts`、`agentFileParts.ts`、`buildFileParts.ts`）** 作为队列消费者与编辑器，在编辑或发送远程排队项时原样复用 `prePublishedPart`，绝不重复创建内部 `FileManager` 条目。
@@ -28,10 +28,10 @@ Status: implemented
 ## 不变量
 
 - **不透明协议边界**：`sessionSchema.followups` 与 `agent.followups.*` 绝不泄露宿主机路径、内部 URL、`topicId` 或 `contextId`；同一条目内跨来源重复附件会按确定性规则消歧生成唯一 `attachmentId`，确保 `retainAttachmentIds` 无损且无冲突。
-- **IPC `prePublishedPart` 信任边界**：`composerFileMessagePartSchema` 拒绝非 `file://` URL 及非法 `FileEntryId` 元数据；`ComposerFollowupQueueService` 拒绝任何来自渲染进程（`windowId !== undefined`）且未与被编辑项（`consumeEditId` 或 `outgoing`）权威记录深度相等的 `prePublishedPart`，防止 URL 或 `fileEntryId` 伪造。
+- **IPC `prePublishedPart` 信任边界**：`composerFileMessagePartSchema` 拒绝非 `file://` URL 及非法 `FileEntryId` 元数据；`ComposerFollowupQueueService` 拒绝任何来自渲染进程（`windowId !== undefined`）且未与该窗口取出编辑的条目的权威记录深度相等的 `prePublishedPart`，防止 URL 或 `fileEntryId` 伪造。
 - **避免无关 `historyRevision` 抖动**：暂存、编辑、重排、撤回或暂停后续消息绝不推进 `session.updatedAt` 或 `historyRevision`；仅在消息提升或提交为正式轮次时才递增 `historyRevision`。
 - **严格的执行、轮次与引导配置围栏**：`agent.followups.enqueue` 在 `queue` 与 `steer` 模式下均要求存在活跃执行（空闲时返回 `CONFLICT`）；`requireNativeSteer` 在持久化任何用户消息前校验运行时 `threadInput.steer.submit` 能力、活跃轮次 ID、会话模型未在轮次中途切换，以及 `reasoningEffort` / `serviceTier` / `fastMode` / 知识库范围匹配（`canAcceptNativeSteer`），确保带围栏引导绝不静默降级为 `queue-turn`。持久化 `steer` 同样在 `AgentSessionRuntimeService.changeFollowups` 内再次校验 `expectedTurnId` 与 `verifyExecution`。
-- **乐观并发与编辑锁隔离**：变更操作校验 `expectedRevision`、`expectedOrder` 或 `expectedQueueRevision`（漂移时返回 `CONFLICT`）；无头 `editFollowupAtomic` 绝不抢占活跃的桌面端编辑锁，且失败时必定执行 `cancel-edit`；内存队列远程编辑保留非文件类桌面端草稿 token（技能、知识库、模型提及）及调用方 `retainAttachmentIds` 顺序。
+- **乐观并发与编辑锁隔离**：变更操作校验 `expectedRevision`、`expectedOrder` 或 `expectedQueueRevision`（漂移时返回 `CONFLICT`）；无头 `editFollowupAtomic` 绝不抢占持久化队列上活跃的桌面端编辑锁，且失败时必定执行 `cancel-edit`；被桌面端窗口取出编辑的内存队列条目已经离开队列，因此对它的远程变更会因找不到条目而失败；内存队列远程编辑保留非文件类桌面端草稿 token（技能、知识库、模型提及）及调用方 `retainAttachmentIds` 顺序。
 - **临时上传保留与合计配额**：`ComposerFollowupQueueService` 在变更队列状态前获取 `FileManager.retainTemporaryEntry` 句柄，并在移除、撤回、派发落库后或服务停止时释放；`agent.followups.edit` 对保留与新增附件的合计数量（8 个文件）与总字节数（2 GiB）执行上限校验（超限返回 `RESOURCE_EXHAUSTED`）。
 - **归档安全**：只要存在内存队列项、实时持久化队列项或冷重启 SQLite `stagedFollowups`，`getSessionBusyState(sessionId, { scope: 'archive' })` 均返回 `{ busy: true, reason: 'queued_followups' }`，防止归档时静默丢弃未发送用户输入。
 - **持久化幂等与冻结上传引用**：全部六个变更方法在 `RemoteCommandService` 中记录规范化 `commandId` 回执；完全相同的重试即使在上传保留期过期后也原样重放已记录回执，而在同一 `commandId` 下修改载荷会返回 `IDEMPOTENCY_CONFLICT`。
@@ -39,7 +39,7 @@ Status: implemented
 ## 生命周期、失败与恢复
 
 - **入队与消费**：远程 `agent.followups.enqueue` 通过 `RemoteUploads.withFiles` 固定上传条目并复检 `access.requireAgent()`，随后按后端走 `followUp: true` 派发（`pi-durable` SQLite 暂存）或携带 `FileManager.retainTemporaryEntry` 句柄与预分配 `userMessageId` 写入 `ComposerFollowupQueueService`。`mode: 'queue'` 生效后调用 `AttachmentPresenceService.clear` 清理 `selectionId` 展示芯片，避免桌面端残留上传中横幅；`mode: 'steer'` 生效后保持 `selectionId` 经由 `commandId` -> `userMessageId` 关联直至可见用户消息渲染，与 `agent.messages.send` 保持一致。
-- **中途失败与锁恢复**：若上传校验失败、授权撤销（`GRANT_REVOKED`）、会话转为空闲（`CONFLICT`）或临时保留句柄获取抛错，队列状态保持不变且已新获取的保留句柄会立即回滚。若 `editFollowupAtomic` 在 `begin-edit` 之后失败，`finally` 路径会调用 `cancel-edit` 释放编辑锁。桌面端窗口关闭或回收至窗口池时，`ComposerFollowupQueueService` 自动释放该窗口持有的编辑锁并恢复消费。
+- **中途失败与锁恢复**：若上传校验失败、授权撤销（`GRANT_REVOKED`）、会话转为空闲（`CONFLICT`）或临时保留句柄获取抛错，队列状态保持不变且已新获取的保留句柄会立即回滚。若 `editFollowupAtomic` 在 `begin-edit` 之后失败，`finally` 路径会调用 `cancel-edit` 释放编辑锁。桌面端窗口关闭或回收至窗口池时，`ComposerFollowupQueueService` 释放为该窗口取出编辑的条目保留的文件。
 - **冷重启与重连**：内存队列（`persistence: 'memory'`）与进程同生命周期，重启后清空。持久化队列（`persistence: 'durable'`）保留在 SQLite（`stagedFollowup: true`）中：运行时重新连接前，`AgentFollowupService.list` 与 `getSummaries` 直接回退读取 SQLite（列表场景通过 `countStagedFollowupsBySessionIds` 单次批量计数），`getSessionBusyState(..., { scope: 'archive' })` 仍以 `queued_followups` 拦截归档，写操作则返回 `TARGET_UNAVAILABLE` 直至运行时重连完成。
 
 ## 可证伪假设与重新评估条件
@@ -55,7 +55,7 @@ Status: implemented
 - 为 `pi-durable` 与内存输入框队列分别暴露两套 RPC 的方案被否决，因为远程客户端应面向统一队列契约和显式能力标志（`persistence`、`canPause`、`canSteer`）编程，而不是感知宿主机运行时类型。
 - 允许 `agent.sessions.archive` 静默丢弃排队后续消息的方案被否决，因为未发送用户输入会在无确认的情况下丢失；在实时与冷重启队列上统一返回 `CONFLICT`（`queued_followups`）才能保护明确的用户意图。
 - 每次后续消息队列变更都递增 `historyRevision` 的方案被否决，因为那会在已提交历史未变化时迫使远程客户端重复拉取消息历史。
-- 在 `ComposerFollowupQueueService` 中无条件信任渲染进程传入 `prePublishedPart` 的方案被否决，因为受损渲染进程可能借此向主进程注入任意 `file://` URL 或伪造 `fileEntryId`；结合 schema 校验与主进程被编辑项权威比对可在不影响桌面端编辑的前提下封闭该边界。
+- 在 `ComposerFollowupQueueService` 中无条件信任渲染进程传入 `prePublishedPart` 的方案被否决，因为受损渲染进程可能借此向主进程注入任意 `file://` URL 或伪造 `fileEntryId`；结合 schema 校验与主进程对窗口取出条目的权威比对可在不影响桌面端编辑的前提下封闭该边界。
 
 ## 决策
 

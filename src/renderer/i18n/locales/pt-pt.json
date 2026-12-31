@@ -1163,6 +1163,7 @@
   "chat.input.file_not_supported_count_other": "{{count}} ficheiros não suportados",
   "chat.input.followup_queue.edit": "Editar",
   "chat.input.followup_queue.editing": "Em edição",
+  "chat.input.followup_queue.input_not_empty": "Envie ou apague a mensagem atual antes de editar uma mensagem na fila.",
   "chat.input.followup_queue.pause": "Pausar envio automático",
   "chat.input.followup_queue.remove": "Remover",
   "chat.input.followup_queue.resume": "Retomar envio automático",

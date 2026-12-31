@@ -10,10 +10,7 @@ interface ComposerFocusShortcutProps {
   focus: () => void
   editable?: boolean
   inputRef: RefObject<HTMLElement | null>
-  draft: Pick<
-    ComposerSurfaceProps,
-    'text' | 'tokens' | 'filesCount' | 'draftTokens' | 'editingState' | 'editingFollowup'
-  >
+  draft: Pick<ComposerSurfaceProps, 'text' | 'tokens' | 'filesCount' | 'draftTokens' | 'editingState'>
   editorEmpty?: boolean
 }
 
@@ -33,8 +30,7 @@ export function ComposerFocusShortcut({
     !draft.text &&
     !draft.tokens.length &&
     !draft.filesCount &&
-    !draft.editingState &&
-    !draft.editingFollowup
+    !draft.editingState
   return (
     <CommandFocusScope rootRef={inputRef} context={{ 'composer.empty': isActiveTab && editable && empty }}>
       {null}
