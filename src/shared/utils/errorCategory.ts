@@ -160,8 +160,23 @@ export function isInvalidInlineImageMessage(message: string, status?: number): b
   return status !== 429 && INVALID_INLINE_IMAGE.test(message.toLowerCase())
 }
 
+const TOOL_SCHEMA_REJECTION_PATTERNS = [
+  /\binvalid schema for function\b/i,
+  /\bunsupported tool schema keyword\b/i,
+  /\btools\[\d+\]\.function\.parameters\S*\s+contains unsupported field propertynames\b/i,
+  /\bschema must have type ['"]object['"] and not have\b/i
+] as const
+
+export function isToolSchemaRejectionMessage(message: string): boolean {
+  return TOOL_SCHEMA_REJECTION_PATTERNS.some((pattern) => pattern.test(message))
+}
+
 export function isMcpErrorMessage(message: string): boolean {
   const msg = message.toLowerCase()
+
+  if (isToolSchemaRejectionMessage(msg)) {
+    return false
+  }
 
   // Tool-schema normalization errors mention MCP tool ids (mcp__server__tool) but are
   // request-validation failures, not connection failures (#26754).

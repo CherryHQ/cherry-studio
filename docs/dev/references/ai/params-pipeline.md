@@ -6,6 +6,7 @@ sources:
   - src/main/ai/tools/adapters/aiSdk/repair.ts
   - src/main/ai/replay
   - src/main/ai/runtime/aiSdk/params/buildAgentParams.ts
+  - src/main/ai/runtime/aiSdk/params/customParamsFetch.ts
   - src/main/ai/runtime/aiSdk/params/feature.ts
   - src/main/ai/runtime/aiSdk/params/features/internalFeatures.ts
   - src/main/ai/runtime/aiSdk/params/features/privacyRedaction.ts
@@ -70,6 +71,15 @@ Per-call overrides carry sampling, penalties and seed through the standard param
 and forward tool choice, active tools and structured `Output` settings to caller-owned execution.
 Provider-scoped options merge after capability defaults, so explicit Gemini safety settings and
 cached context reach the same provider for HTTP and object callers.
+
+On `openai-chat-completions`, `openai-responses`, and `anthropic-messages`,
+tool-schema middleware strips disallowed top-level root keywords (`oneOf`,
+`anyOf`, `allOf`, `enum`, `const`, `not`), hoisting object-branch properties and
+merged `required` constraints (`allOf` union, `oneOf`/`anyOf` intersection)
+while keeping constraint summaries in `description` and collapsing
+unrepresentable non-object roots to an empty object schema with a warning.
+Original schemas remain intact for local MCP validation, and native Gemini keeps
+its existing `anyOf` handling.
 
 On `openai-chat-completions`, tool-schema middleware normalizes incompatible enums
 and `const` values (turning compatible string `const` into a single-value `enum` and
@@ -337,7 +347,21 @@ AI SDK serializes its JSON POST body. This preserves provider-defined wire names
 such as `snake_case` keys that an adapter schema does not recognize. Provider
 namespace bags remain exclusive to `providerOptions`, non-JSON requests are
 left unchanged, and SDK-produced body fields take precedence over custom
-parameters.
+parameters. Top-level fields use shallow replacement by default, with two
+endpoint-allowlisted exceptions when both custom parameters and the SDK body
+supply plain objects:
+
+- `output_config` on `anthropic-messages` performs shallow top-level sibling
+  merging so SDK subkeys (such as `effort` or `format`) replace their
+  corresponding custom subkey wholesale without cross-variant deep merging
+  while preserving custom sibling keys.
+- `reasoning` on `openai-responses` uses recursive plain-object merging
+  (`mergePlainObjects`) so SDK leaf keys win while custom sibling keys (such as
+  `reasoning.summary`) are preserved; arrays, primitives, `null`, and other
+  non-plain values replace wholesale, and prototype-pollution keys are ignored.
+
+`thinking` on `anthropic-messages` stays excluded from merging so SDK `thinking`
+still replaces the raw object as a whole before the adaptive-budget guard runs.
 
 For Anthropic Messages, each model attempt applies flat model custom
 `tool_choice` strings (`auto`, `none`, `any`, and `required`) through AI SDK

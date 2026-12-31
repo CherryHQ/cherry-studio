@@ -4,6 +4,30 @@ import { baseIconNames } from './icons'
 
 const gap = z.enum(['none', 'xs', 'sm', 'md', 'lg'])
 const width = z.enum(['content', 'fill'])
+const alignment = z.enum(['start', 'center', 'end', 'stretch'])
+const size = z.enum(['sm', 'md', 'lg'])
+const item = {
+  grow: z.boolean().optional(),
+  shrink: z.boolean().optional(),
+  basis: width.optional(),
+  alignSelf: alignment.optional()
+}
+const box = {
+  ...item,
+  width: width.optional(),
+  minWidth: size.optional(),
+  maxWidth: size.optional(),
+  minHeight: size.optional(),
+  height: size.optional(),
+  padding: gap.optional(),
+  margin: gap.optional(),
+  surface: z.enum(['default', 'muted']).optional(),
+  border: z.boolean().optional(),
+  radius: z.enum(['none', 'sm', 'md', 'lg']).optional(),
+  align: alignment.optional(),
+  gap: gap.default('md')
+}
+const trigger = z.strictObject({ label: z.string().regex(/\S/) })
 const rowData = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
 const options = z.array(z.string()).min(1)
 const textTone = z.enum(['default', 'muted', 'info', 'success', 'warning', 'error'])
@@ -43,8 +67,7 @@ export const genUiCatalog = {
     description: 'Lays out children in a row or column.',
     props: z.strictObject({
       direction: z.enum(['vertical', 'horizontal']).default('vertical'),
-      gap: gap.default('md'),
-      align: z.enum(['start', 'center', 'end', 'stretch']).optional(),
+      ...box,
       justify: z.enum(['start', 'center', 'end', 'between']).optional(),
       wrap: z.boolean().optional()
     })
@@ -56,8 +79,26 @@ export const genUiCatalog = {
     props: z.strictObject({
       columns: z.number().int().min(1).max(4),
       widths: z.array(width).min(1).max(4).optional(),
-      gap: gap.default('md')
+      ...box
     })
+  },
+  Scroll: {
+    group: 'layout',
+    container: true,
+    description: 'A vertical region that scrolls when content exceeds the chosen height.',
+    props: z.strictObject({ maxHeight: size.default('md') })
+  },
+  Popover: {
+    group: 'layout',
+    container: true,
+    description: 'A labeled trigger that reveals its children in a popup.',
+    props: trigger
+  },
+  Menu: {
+    group: 'layout',
+    container: true,
+    description: 'A labeled actions menu. Supply one or more labeled Button children directly.',
+    props: trigger
   },
   Card: {
     group: 'layout',
@@ -90,7 +131,9 @@ export const genUiCatalog = {
     container: false,
     description: 'A run of text.',
     props: z.strictObject({
+      ...item,
       variant: z.enum(['title', 'heading', 'body', 'caption', 'code', 'label']).default('body'),
+      lineClamp: z.literal([1, 2, 3]).optional().describe('Limit visible lines. Omit truncate when using this.'),
       truncate: z
         .boolean()
         .optional()
@@ -299,8 +342,9 @@ export const genUiCatalog = {
       "Clicking sends `message` as a chat message from the user, with each {name} replaced by that field's value. " +
       'The click may come several turns later, so the message must make sense on its own: name what is chosen ' +
       "or asked instead of writing just 'this one' or 'confirm'. Disabled until every required field the " +
-      'message references is filled. Optional inline Text, Icon and Badge children replace the visible label. Keep the full accessible name in label.',
+      'message references is filled. Group Text, Icon and Badge in Stack or Grid for a custom row. Keep the full accessible name in label.',
     props: z.strictObject({
+      ...item,
       label: z.string(),
       message: z.string().min(1).optional(),
       actionRef: z.string().min(1).optional().describe('Plugin-only host binding. In chat always use message instead.'),
@@ -315,7 +359,11 @@ export const genUiCatalog = {
 export type GenUiCatalog = typeof genUiCatalog
 export type GenUiComponentName = keyof GenUiCatalog
 
-export const buttonContent: ReadonlySet<GenUiComponentName> = new Set(['Text', 'Icon', 'Badge'])
+/** A row must size to its contents and have only one focus target. */
+export function isButtonContent(node: { type: GenUiComponentName; props: object }): boolean {
+  if (node.type === 'Stack' || node.type === 'Grid') return !('height' in node.props)
+  return node.type === 'Text' || node.type === 'Icon' || node.type === 'Badge'
+}
 
 export const GEN_UI_FIELD_TYPES = ['Input', 'Select', 'RadioGroup', 'CheckboxGroup'] as const
 export type GenUiFieldType = (typeof GEN_UI_FIELD_TYPES)[number]

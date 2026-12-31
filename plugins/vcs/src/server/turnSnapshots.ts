@@ -103,9 +103,13 @@ export function createTurnSnapshotManager(deps: {
   const activeCheckoutTurns = new Map<string, Set<string>>()
   const inFlightBefore = new Map<string, Promise<void>>()
   const inFlightAfterBySession = new Map<string, Promise<void>>()
-  const openTurns = () => deps.cache.namespace<VcsTurnSnapshotDto[]>('turn-snapshots', { persist: true })
-  function readTurnsByKey(storageKey: string, turns = openTurns()): VcsTurnSnapshotDto[] {
-    const raw = turns.get(storageKey)
+  const openTurns = (storageKey: string) =>
+    deps.cache.namespace<VcsTurnSnapshotDto[]>(`turn-snapshots:${storageKey}`, { persist: true, maxEntries: 1 })
+  function readTurnsByKey(storageKey: string, turns = openTurns(storageKey)): VcsTurnSnapshotDto[] {
+    const raw =
+      turns.get('a') ??
+      turns.get('b') ??
+      deps.cache.namespace<VcsTurnSnapshotDto[]>('turn-snapshots', { persist: true }).get(storageKey)
     if (!Array.isArray(raw)) return []
     return raw.flatMap((item) => {
       const parsed = VcsTurnSnapshotSchema.safeParse(item)
@@ -125,7 +129,8 @@ export function createTurnSnapshotManager(deps: {
     if (!workspacePath) return
 
     const key = pendingKey(input.sessionId, input.assistantMessageId)
-    const turns = openTurns()
+    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
+    const turns = openTurns(storageKey)
     const startedAt = Date.now()
     const deadline = startedAt + beforeTimeoutMs
     const callerSignal = opts?.signal as AbortSignal | undefined
@@ -151,7 +156,6 @@ export function createTurnSnapshotManager(deps: {
     if (!repo) return
 
     const checkoutKey = normalizeWorkspaceKeyPath(repo.root)
-    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
     const entry: PendingTurnCapture = {
       turns,
       sessionId: input.sessionId,
@@ -286,7 +290,9 @@ export function createTurnSnapshotManager(deps: {
           ? { ...base, completeness: 'complete', ...changes }
           : { ...base, completeness: 'incomplete', incompleteReason: captured.incompleteReason ?? 'capture-failed' }
       const updated = sortTurnsNewestFirst([entry, ...existing.filter((item) => item !== previous)])
-      if (!captured.turns.set(captured.storageKey, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))) return
+      // A failed set invalidates its key. Write to the unused slot so only a successful save evicts the old one.
+      const nextSlot = captured.turns.get('a') ? 'b' : 'a'
+      if (!captured.turns.set(nextSlot, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))) return
       deps.onSnapshotSaved?.({
         sessionId: input.sessionId,
         workspacePath: captured.workspacePath,

@@ -1,0 +1,145 @@
+{
+  "elements": [
+    { "id": "feed", "type": "Scroll", "props": { "maxHeight": "md" }, "children": ["review", "task", "tools"] },
+    {
+      "id": "review",
+      "type": "Button",
+      "props": {
+        "label": "Review #42, Restore the widget label, checks failed",
+        "message": "Open the review for #42",
+        "variant": "ghost",
+        "width": "fill",
+        "align": "start",
+        "alignSelf": "stretch",
+        "grow": true,
+        "basis": "fill"
+      },
+      "children": ["row"]
+    },
+    {
+      "id": "row",
+      "type": "Grid",
+      "props": {
+        "columns": 2,
+        "widths": ["content", "fill"],
+        "gap": "sm",
+        "align": "start",
+        "padding": "none",
+        "margin": "none",
+        "radius": "none",
+        "width": "fill",
+        "alignSelf": "stretch",
+        "basis": "fill"
+      },
+      "children": ["icon", "body"]
+    },
+    { "id": "icon", "type": "Icon", "props": { "name": "code", "symbol": "pull-request" } },
+    {
+      "id": "body",
+      "type": "Stack",
+      "props": {
+        "gap": "xs",
+        "alignSelf": "stretch",
+        "grow": true,
+        "basis": "fill",
+        "padding": "none",
+        "margin": "none",
+        "radius": "none",
+        "width": "fill"
+      },
+      "children": ["title", "metadata"]
+    },
+    {
+      "id": "title",
+      "type": "Text",
+      "props": {
+        "lineClamp": 2,
+        "alignSelf": "stretch",
+        "grow": true,
+        "basis": "fill",
+        "text": "Restore the widget label"
+      }
+    },
+    {
+      "id": "metadata",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "align": "center",
+        "wrap": true,
+        "gap": "sm",
+        "padding": "xs",
+        "margin": "xs",
+        "radius": "sm",
+        "alignSelf": "start",
+        "basis": "content",
+        "width": "content"
+      },
+      "children": ["number", "checks"]
+    },
+    {
+      "id": "number",
+      "type": "Text",
+      "props": { "tone": "muted", "text": "#42", "alignSelf": "center", "basis": "content", "shrink": false }
+    },
+    { "id": "checks", "type": "Badge", "props": { "label": "Checks failed", "tone": "error" } },
+    {
+      "id": "task",
+      "type": "Button",
+      "props": {
+        "label": "File report, due Friday",
+        "message": "Show the report due Friday",
+        "alignSelf": "start",
+        "basis": "content"
+      },
+      "children": ["details"]
+    },
+    {
+      "id": "details",
+      "type": "Grid",
+      "props": {
+        "columns": 2,
+        "align": "center",
+        "padding": "xs",
+        "margin": "xs",
+        "radius": "sm",
+        "width": "content",
+        "alignSelf": "center",
+        "basis": "content"
+      },
+      "children": ["task-title", "due"]
+    },
+    { "id": "task-title", "type": "Text", "props": { "lineClamp": 3, "alignSelf": "start", "text": "File report" } },
+    { "id": "due", "type": "Text", "props": { "lineClamp": 1, "alignSelf": "end", "text": "Friday" } },
+    {
+      "id": "tools",
+      "type": "Stack",
+      "props": {
+        "direction": "horizontal",
+        "gap": "xs",
+        "padding": "sm",
+        "margin": "sm",
+        "surface": "muted",
+        "radius": "md",
+        "border": true,
+        "alignSelf": "end"
+      },
+      "children": ["more", "space", "actions"]
+    },
+    { "id": "more", "type": "Popover", "props": { "label": "Details" }, "children": ["notes"] },
+    { "id": "notes", "type": "Scroll", "props": { "maxHeight": "sm" }, "children": ["note"] },
+    { "id": "note", "type": "Text", "props": { "text": "All times are local." } },
+    { "id": "space", "type": "Stack", "props": { "gap": "none", "grow": true } },
+    { "id": "actions", "type": "Menu", "props": { "label": "Actions" }, "children": ["save", "archive"] },
+    {
+      "id": "save",
+      "type": "Button",
+      "props": { "alignSelf": "center", "label": "Save", "message": "Save my report" }
+    },
+    {
+      "id": "archive",
+      "type": "Button",
+      "props": { "alignSelf": "end", "label": "Archive", "message": "Archive my report" }
+    }
+  ]
+}

@@ -49,7 +49,7 @@ const publishedBranch = ExpectedGitHubRepoSchema.extend({
 })
 type Row = GitHubItemTarget & { current?: boolean } & Pick<
     PullRequestSummary,
-    'title' | 'isDraft' | 'state' | 'reviewDecision' | 'checksState' | 'checksFailed' | 'checksPending' | 'checksPassed'
+    'title' | 'isDraft' | 'state' | 'checksState' | 'checksFailed' | 'checksPending' | 'checksPassed'
   >
 type Language = Readonly<Record<string, string>>
 type Bindings = (sessionId: string, account: string) => Promise<readonly GitHubItemTarget[]>
@@ -60,16 +60,10 @@ function reviewTone(row: Row) {
   return row.isDraft ? 'muted' : 'success'
 }
 
-function rowLabel(row: Row, checks: string, labels: Language) {
-  const state =
-    row.state === 'CLOSED'
-      ? labels['pr.state.closed']
-      : row.state === 'MERGED'
-        ? labels['pr.state.merged']
-        : row.isDraft
-          ? labels['pr.state.draft']
-          : undefined
-  return [`#${row.number} ${row.title}`, state, checks].filter(Boolean).join(' · ')
+function reviewState(row: Row, labels: Language) {
+  if (row.state === 'CLOSED') return labels['pr.state.closed']
+  if (row.state === 'MERGED') return labels['pr.state.merged']
+  return row.isDraft ? labels['pr.state.draft'] : undefined
 }
 
 function snapshot(rows: Row[], labels: Language, account: string, repository?: ExpectedGitHubRepo): SurfaceSnapshot {
@@ -83,27 +77,13 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
     const key = failed ? 'failure' : pending ? 'pending' : checksPassed ? 'success' : 'neutral'
     const label = labels['pr.checks.state.' + key]
     const id = 'review-' + ref.toLowerCase()
-    return { row, id, ref, target, tone, label, name: rowLabel(row, label, labels) } as const
+    const state = reviewState(row, labels)
+    const name = ['#' + number + ' ' + row.title, state, label].filter(Boolean).join(' · ')
+    return { row, id, ref, target, tone, label, state, name } as const
   })
   const actions: SurfaceAction[] = entries.map(({ target, ref }) => ({ ref, target, route: 'detail' }))
-  const current = entries.find(({ row }) => row.current && row.state === 'OPEN')
   let header: SurfaceSnapshot['header']
-  if (current) {
-    const { row, tone, ref } = current
-    const status = tone === 'neutral' ? (row.reviewDecision === 'APPROVED' ? 'success' : 'info') : tone
-    const view = labels['header.quick.view_pr']
-    header = genUi(
-      <ui.Stack id="current" direction="horizontal" align="center" gap="xs">
-        <ui.Icon id="checks" name="info" symbol="dot" tone={status} />
-        <ui.Text id="number" variant="label" weight="medium" text={'PR #' + row.number} />
-        <ui.Text id="title" variant="caption" truncate text={row.title} />
-        <ui.Button id="view" label={view} variant="outline" size="sm" width="content" actionRef={ref}>
-          <ui.Icon id="view-icon" name="code" symbol="pull-request" size="sm" />
-          <ui.Text id="view-label" variant="label" weight="medium" text={view} />
-        </ui.Button>
-      </ui.Stack>
-    )
-  } else if (repository) {
+  if (repository && !rows.some((row) => row.current && row.state === 'OPEN')) {
     const create = labels['header.quick.create_pr']
     actions.push({ ref: 'create', route: 'create', target: repository })
     header = genUi(
@@ -152,19 +132,58 @@ function snapshot(rows: Row[], labels: Language, account: string, repository?: E
         showLess: labels['details.pr.show_less']
       } satisfies ReviewSummaryProps
     },
+    // Match the Worker's list parent so its first frame keeps a focused review button mounted.
     summary: genUi(
-      <ui.List
-        id="pulls"
-        plain
-        preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
-        {entries.map(({ id, ref, row, name }) => (
-          <ui.Button key={id} id={id} variant="ghost" width="fill" align="start" size="sm" label={name} actionRef={ref}>
-            <ui.Icon id={id + '-state'} name="code" symbol="pull-request" size="sm" tone={reviewTone(row)} />
-            <ui.Text id={id + '-number'} variant="label" text={'#' + row.number} />
-            <ui.Text id={id + '-title'} variant="label" truncate text={row.title} />
-          </ui.Button>
-        ))}
-      </ui.List>
+      <ui.Stack id="summary" gap="xs">
+        <ui.List
+          id="pulls"
+          plain
+          preview={{ count: 4, more: labels['details.pr.show_all'], less: labels['details.pr.show_less'] }}>
+          {entries.map(({ id, ref, row, name, state, tone, label }) => (
+            <ui.Button
+              key={id}
+              id={id}
+              variant="ghost"
+              width="fill"
+              align="start"
+              size="sm"
+              label={name}
+              actionRef={ref}>
+              <ui.Grid columns={2} widths={['content', 'fill']} gap="sm" align="start" width="fill" padding="xs">
+                <ui.Icon id={id + '-state'} name="code" symbol="pull-request" tone={reviewTone(row)} />
+                <ui.Stack gap="xs">
+                  <ui.Text id={id + '-title'} lineClamp={2} weight="regular">
+                    {row.title}
+                  </ui.Text>
+                  <ui.Row gap="sm" wrap align="center">
+                    <ui.Text id={id + '-number'} variant="caption">
+                      {'#' + row.number}
+                    </ui.Text>
+                    {!!state && (
+                      <ui.Text id={id + '-status'} variant="caption">
+                        {state}
+                      </ui.Text>
+                    )}
+                    <ui.Row gap="xs" align="center">
+                      {tone !== 'neutral' && (
+                        <ui.Icon
+                          id={id + '-checks-icon'}
+                          name={tone === 'warning' ? 'clock' : tone}
+                          tone={tone}
+                          size="sm"
+                        />
+                      )}
+                      <ui.Text id={id + '-checks'} variant="caption">
+                        {label}
+                      </ui.Text>
+                    </ui.Row>
+                  </ui.Row>
+                </ui.Stack>
+              </ui.Grid>
+            </ui.Button>
+          ))}
+        </ui.List>
+      </ui.Stack>
     )
   }
 }
@@ -366,7 +385,6 @@ export function createReviewSurfaces(
             title: result.title,
             state: result.state,
             isDraft: result.isDraft,
-            reviewDecision: result.reviewDecision,
             ...summarizePrChecks(result.checks, result.checksSummary)
           })
         } catch (error) {

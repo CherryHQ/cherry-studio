@@ -1,6 +1,11 @@
 import * as z from 'zod'
 
-import { collectGenUiIssues, type GenUiInput, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import {
+  collectGenUiIssues,
+  type GenUiInput,
+  type GenUiInputElement,
+  genUiInputSchema
+} from '@cherrystudio/gen-ui-protocol'
 import type { ViewRequest } from '@cherrystudio/plugin-sdk/gen-ui/worker'
 
 const maxMounts = 8
@@ -39,7 +44,59 @@ export interface SurfaceFrame {
   click(eventId: number): void
 }
 
-// Bind only this contribution. Rich business buttons must also display the approved number, title and icon.
+type NodeIndex = ReadonlyMap<string, GenUiInputElement>
+type BoundButton = Extract<GenUiInputElement, { type: 'Button' }>
+
+// Both inputs have already passed the graph checks, including the nesting limit.
+function* descendants(nodes: NodeIndex, node: GenUiInputElement): Generator<GenUiInputElement> {
+  if (!('children' in node)) return
+  for (const id of node.children ?? []) {
+    const child = nodes.get(id)!
+    yield child
+    yield* descendants(nodes, child)
+  }
+}
+
+function facts(nodes: NodeIndex, button: BoundButton) {
+  return [...descendants(nodes, button)].filter((node) => node.type !== 'Stack' && node.type !== 'Grid')
+}
+
+function restoreFacts(approved: NodeIndex, projected: NodeIndex, button: BoundButton) {
+  const original = approved.get(button.id)
+  if (original?.type !== 'Button') throw new Error('Unbound action')
+  const source = facts(approved, original)
+  const visible = facts(projected, button)
+  if (!source.length || source.length !== visible.length) throw new Error('Missing button content')
+  for (const [index, node] of visible.entries()) {
+    const fact = source[index]
+    if (node.id !== fact.id || node.type !== fact.type) throw new Error('Changed button content')
+    if (node.type === 'Text' && fact.type === 'Text') {
+      const { align, alignSelf, basis, grow, shrink, ...props } = node.props
+      if (
+        props.text !== fact.props.text ||
+        (props.tone !== undefined && props.tone !== (fact.props.tone ?? 'default')) ||
+        (props.truncate && !fact.props.truncate) ||
+        (props.lineClamp !== undefined && props.lineClamp !== fact.props.lineClamp)
+      )
+        throw new Error('Changed button text')
+      node.props = { ...fact.props, align, alignSelf, basis, grow, shrink }
+    } else if (node.type === 'Badge' && fact.type === 'Badge') {
+      if (node.props.label !== fact.props.label || (node.props.tone ?? 'neutral') !== (fact.props.tone ?? 'neutral'))
+        throw new Error('Changed badge')
+      node.props = fact.props
+    } else if (node.type === 'Icon' && fact.type === 'Icon') {
+      if (
+        node.props.name !== fact.props.name ||
+        node.props.symbol !== fact.props.symbol ||
+        (node.props.tone ?? 'default') !== (fact.props.tone ?? 'default')
+      )
+        throw new Error('Changed icon')
+      node.props = fact.props
+    } else throw new Error('Unexpected button content')
+  }
+}
+
+// Bind only this contribution. A Worker can group approved facts, never choose another target.
 function project(frame: z.infer<typeof output>, reading: Reading) {
   if (new Set(frame.elements.map(({ id }) => id)).size !== frame.elements.length) throw new Error('Duplicate node')
   const approved = new Map(reading.fallback.elements.map((element) => [element.id, element]))
@@ -48,6 +105,7 @@ function project(frame: z.infer<typeof output>, reading: Reading) {
   if (ids.size !== frame.events.length || new Set(ids.values()).size !== ids.size) throw new Error('Duplicate event')
   const local = new Map<string, number>()
   const elements: unknown[] = []
+  const regrouped = new Set<string>()
   for (const node of frame.elements) {
     if (node.type !== 'Button') {
       elements.push(node)
@@ -71,16 +129,25 @@ function project(frame: z.infer<typeof output>, reading: Reading) {
       original.props.actionRef !== node.props.actionRef ||
       original.props.label !== node.props.label ||
       !refs.has(original.props.actionRef) ||
-      'message' in node.props ||
-      node.children !== undefined
+      'message' in node.props
     )
       throw new Error('Unbound business action')
-    elements.push({ ...original, props: { ...original.props, ...node.props } })
-    for (const id of original.children ?? []) elements.push(approved.get(id))
+    const props = { ...original.props, ...node.props }
+    if (node.children?.length) {
+      regrouped.add(node.id)
+      elements.push({ ...node, props })
+    } else {
+      elements.push({ ...original, props }, ...descendants(approved, original))
+    }
   }
   if (ids.size) throw new Error('Unbound event')
   const input = genUiInputSchema.parse({ elements })
   if (collectGenUiIssues(input, { localImages: false }).length) throw new Error('Invalid view')
+  if (regrouped.size) {
+    const projected = new Map(input.elements.map((node) => [node.id, node]))
+    for (const node of input.elements)
+      if (node.type === 'Button' && regrouped.has(node.id)) restoreFacts(approved, projected, node)
+  }
   return { input, local }
 }
 
