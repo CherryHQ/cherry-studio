@@ -76,6 +76,12 @@ function makeFakeHeicBuffer(): Buffer {
   return Buffer.concat([ftyp, Buffer.alloc(64, 1)])
 }
 
+function makeFakeHeifBuffer(): Buffer {
+  // Valid ISO BMFF ftyp box identifying generic HEIF (mif1) brand without sharp decoder support.
+  const ftyp = Buffer.from('00000018667479706d696631000000006d6966316d696631', 'hex')
+  return Buffer.concat([ftyp, Buffer.alloc(64, 2)])
+}
+
 function managedPart(fileEntryId: string, filename: string, mediaType: string) {
   return {
     type: 'file' as const,
@@ -115,6 +121,7 @@ describe('managed image provider-boundary compatibility', () => {
   let avifBytes: Buffer
   let bmpBytes: Buffer
   let heicBytes: Buffer
+  let heifBytes: Buffer
 
   beforeAll(async () => {
     avifBytes = await sharp({
@@ -124,6 +131,7 @@ describe('managed image provider-boundary compatibility', () => {
       .toBuffer()
     bmpBytes = makeBmpBuffer(512, 512)
     heicBytes = makeFakeHeicBuffer()
+    heifBytes = makeFakeHeifBuffer()
 
     files.set('bmp-entry', { content: bmpBytes, mime: 'image/bmp' })
     meta.set('bmp-entry', { ext: 'bmp' })
@@ -131,6 +139,8 @@ describe('managed image provider-boundary compatibility', () => {
     meta.set('avif-entry', { ext: 'avif' })
     files.set('heic-entry', { content: heicBytes, mime: 'image/heic' })
     meta.set('heic-entry', { ext: 'heic' })
+    files.set('heif-entry', { content: heifBytes, mime: 'image/heif' })
+    meta.set('heif-entry', { ext: 'heif' })
   })
 
   beforeEach(() => {
@@ -603,5 +613,100 @@ describe('managed image provider-boundary compatibility', () => {
       type: 'image_url',
       image_url: { url: `data:image/heic;base64,${heicBytes.toString('base64')}` }
     })
+  })
+
+  it('does not route image/heif natively to DashScope and skips DashScope fallback when Gemini preserves HEIF', async () => {
+    const dashscopeProvider = makeProvider({ id: 'dashscope' })
+    const qwenModel = makeModel({
+      id: 'dashscope::qwen3-vl-plus',
+      providerId: 'dashscope',
+      apiModelId: 'qwen3-vl-plus',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const dashscopeSupport = resolveNativeFileSupport(dashscopeProvider, qwenModel, {
+      aiSdkProviderId: 'dashscope',
+      runtimeProviderId: 'dashscope',
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+    })
+
+    const preparedDashscope = await prepareChatMessages(
+      [
+        {
+          id: 'u-heif-dashscope',
+          role: 'user',
+          parts: [managedPart('heif-entry', 'photo.heif', 'image/heif')]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      {
+        attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heif', displayName: 'photo.heif' }],
+        nativeSupport: dashscopeSupport,
+        isToolCapable: false
+      }
+    )
+    const dashscopeParts = preparedDashscope[0]?.parts ?? []
+    expect(dashscopeParts.some((part) => part.type === 'file' && part.mediaType === 'image/heif')).toBe(false)
+
+    const googleProvider = makeProvider({ id: 'google' })
+    const geminiPrimary = makeModel({
+      id: 'google::gemini-2.5-pro',
+      providerId: 'google',
+      apiModelId: 'gemini-2.5-pro',
+      name: 'gemini-2.5-pro',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION]
+    })
+    const geminiSupport = resolveNativeFileSupport(googleProvider, geminiPrimary, {
+      aiSdkProviderId: 'google',
+      runtimeProviderId: 'google',
+      endpointType: ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    })
+    const preparedGemini = await prepareChatMessages(
+      [
+        {
+          id: 'u-heif-gemini',
+          role: 'user',
+          parts: [managedPart('heif-entry', 'photo.heif', 'image/heif')]
+        }
+      ] as Parameters<typeof prepareChatMessages>[0],
+      {
+        attachments: [{ fileEntryId: 'heif-entry', handle: 'photo.heif', displayName: 'photo.heif' }],
+        nativeSupport: geminiSupport,
+        isToolCapable: false
+      }
+    )
+    const requiredSupport = resolveRequiredNativeFileSupport(preparedGemini, geminiSupport)
+    expect(requiredSupport.imageMimeTypes?.has('image/heif')).toBe(true)
+
+    getByProviderId.mockResolvedValue(dashscopeProvider)
+    getByKey.mockResolvedValue(qwenModel)
+    buildAgentParamsMock.mockResolvedValue({
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      sdkConfig: {
+        providerId: 'dashscope',
+        providerOptionsKey: 'dashscope',
+        providerSettings: { modelFactory: () => ({}) },
+        modelId: 'qwen3-vl-plus'
+      },
+      plugins: [],
+      options: {},
+      nativeFileSupport: dashscopeSupport
+    })
+
+    const fallbacks = buildFallbackModels({
+      request: { messages: preparedGemini } as never,
+      assistant: undefined,
+      signal: undefined,
+      primaryUniqueModelId: 'google::gemini-2.5-pro',
+      primaryHasTools: false,
+      requiredNativeFileSupport: requiredSupport,
+      extraFeatures: [],
+      retryPolicy: {
+        enabled: true,
+        maxAttempts: 1,
+        backoffEnabled: false,
+        fallbackModelIds: ['dashscope::qwen3-vl-plus']
+      },
+      createUsagePlugin: () => ({ name: 'usage' })
+    })
+    await expect(fallbacks[0]()).resolves.toBeNull()
   })
 })

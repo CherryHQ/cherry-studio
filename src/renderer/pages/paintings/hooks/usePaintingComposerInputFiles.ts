@@ -10,6 +10,8 @@ import type { FileEntry, FileEntryId } from '@shared/data/types/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { getFileTypeByExt } from '@shared/utils/file'
 
+import { isPaintingImageExt } from '../utils/paintingImageFormats'
+
 const logger = loggerService.withContext('usePaintingComposerInputFiles')
 
 /**
@@ -135,6 +137,7 @@ export function usePaintingComposerInputFiles({
       const attachments: ComposerAttachment[] = []
       const unseeded: FileEntry[] = []
       for (const entry of entries) {
+        if (!isPaintingImageExt(entry.ext)) continue
         try {
           const path = await ipcApi.request('file.get_physical_path', { id: entry.id })
           const sourceId = createComposerFileTokenSourceId()
@@ -188,6 +191,16 @@ export function usePaintingComposerInputFiles({
     setSeededPaintingId(paintingId)
   }, [inputCapability, paintingId, providerId, setFiles])
 
+  // Drop unsupported attachments (e.g. rich clipboard file tokens copied from Chat)
+  // so the reference tray never retains images that generation would omit.
+  useEffect(() => {
+    const unsupported = files.filter((file) => !isPaintingImageExt(file.ext))
+    if (unsupported.length === 0) return
+    const unsupportedIds = new Set(unsupported.map((file) => file.fileTokenSourceId))
+    setFiles((prev) => prev.filter((file) => !unsupportedIds.has(file.fileTokenSourceId)))
+    toast.info(t('chat.input.file_not_supported_count', { count: unsupported.length }))
+  }, [files, setFiles, t])
+
   // MATERIALIZE — at generate time. Promote the current composer attachments to
   // FileEntry[]; a cache hit (seeded, or promoted earlier this session) is reused,
   // a miss is imported via `createInternalEntry`.
@@ -195,7 +208,12 @@ export function usePaintingComposerInputFiles({
     const cache = entryCacheRef.current
     const entries: FileEntry[] = []
     const failedSourceIds: string[] = []
+    const unsupportedSourceIds: string[] = []
     for (const file of filesRef.current) {
+      if (!isPaintingImageExt(file.ext)) {
+        unsupportedSourceIds.push(file.fileTokenSourceId)
+        continue
+      }
       const cached = cache.get(file.fileTokenSourceId)
       // A cached id is not proof the row still exists. Materialized entries are
       // `delete_when_unreferenced`, and any send that ends before `generate`
@@ -235,10 +253,15 @@ export function usePaintingComposerInputFiles({
     // caller must abort the send rather than generate without the image (mirrors
     // chat aborting when buildFileParts rejects). The chip is the only feedback
     // channel; the toast tells the user to re-add it.
-    if (failedSourceIds.length > 0) {
-      const failed = new Set(failedSourceIds)
-      setFiles((prev) => prev.filter((file) => !failed.has(file.fileTokenSourceId)))
-      toast.error(t('paintings.image_file_retry'))
+    if (failedSourceIds.length > 0 || unsupportedSourceIds.length > 0) {
+      const rejected = new Set([...failedSourceIds, ...unsupportedSourceIds])
+      setFiles((prev) => prev.filter((file) => !rejected.has(file.fileTokenSourceId)))
+      if (unsupportedSourceIds.length > 0) {
+        toast.info(t('chat.input.file_not_supported_count', { count: unsupportedSourceIds.length }))
+      }
+      if (failedSourceIds.length > 0) {
+        toast.error(t('paintings.image_file_retry'))
+      }
     }
 
     // Carry through inputs that failed to seed (transient read error) so they are
@@ -248,7 +271,7 @@ export function usePaintingComposerInputFiles({
     const preserved = unseededEntriesRef.current
     return {
       entries: preserved.length ? [...entries, ...preserved] : entries,
-      complete: failedSourceIds.length === 0
+      complete: failedSourceIds.length === 0 && unsupportedSourceIds.length === 0
     }
   }, [setFiles, t])
 
