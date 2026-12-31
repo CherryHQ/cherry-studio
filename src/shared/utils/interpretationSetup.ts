@@ -10,12 +10,17 @@ export function pairOf([{ source, target }, back]: readonly InterpretationDirect
   return { first: source, second: target, twoWay: back !== undefined }
 }
 
-/** Without a choice only an engine on this computer is taken, so that no sound leaves it unasked. */
+/**
+ * Without a choice only an engine on this computer is taken, so that no sound leaves it unasked. One that still
+ * lacks its models comes before a demonstration, because installing them is the next step.
+ */
 export function chosenEngine(
   engines: readonly InterpretationEngineInfo[],
   engineId: string | null
 ): InterpretationEngineInfo | undefined {
   if (engineId !== null) return engines.find(({ id }) => id === engineId)
   const local = engines.filter(({ kind }) => kind === 'local')
-  return local.find(({ status }) => status === 'ready') ?? local[0]
+  const usable = local.filter(({ demo, status }) => !demo && status !== 'unsupported')
+  const isReady = ({ status }: InterpretationEngineInfo) => status === 'ready'
+  return usable.find(isReady) ?? usable[0] ?? local.find(isReady) ?? local[0]
 }

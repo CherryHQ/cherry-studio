@@ -1,9 +1,9 @@
-import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { ShortcutKeycaps } from '@renderer/components/ShortcutKeycaps'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
@@ -45,13 +45,12 @@ function Shortcut({ command, label }: Props) {
             {binding.length ? t('settings.screenshot.shortcut.disabled') : t('settings.screenshot.shortcut.unset')}
           </span>
         )}
-        <Button asChild variant="outline" size="sm">
-          <Link
-            to="/settings/shortcut"
-            search={{ command }}
-            aria-label={`${label}: ${t('settings.screenshot.shortcut.link')}`}>
-            {t('settings.screenshot.shortcut.link')}
-          </Link>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`${label}: ${t('settings.screenshot.shortcut.link')}`}
+          onClick={() => openSettingsTab(`/settings/shortcut?command=${command}`)}>
+          {t('settings.screenshot.shortcut.link')}
         </Button>
       </div>
     </Setting>

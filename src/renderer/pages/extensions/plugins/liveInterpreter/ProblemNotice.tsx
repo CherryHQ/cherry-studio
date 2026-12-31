@@ -1,26 +1,81 @@
-import { TriangleAlert } from 'lucide-react'
+import { Download, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { formatFileSize } from '@renderer/utils/file'
+import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 
+import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
 import { problemKey } from './problemText'
 import type { InterpreterSession, InterpreterSetup } from './useInterpreterSetup'
+import { useModelInstallation } from './useModelInstallation'
 
 interface Props {
   readonly setup: InterpreterSetup
   readonly session: InterpreterSession
+  /** Also tells why the last session broke off. */
+  readonly withFailure?: boolean
 }
 
-/** Why the last command was refused, or why a session cannot start. Nothing when all is well. */
-export function ProblemNotice({ setup: { problem }, session: { active, refusal } }: Props) {
+/** Whether there is anything to tell. */
+export function hasProblem({ setup: { problem }, session: { active, refusal, failure }, withFailure }: Props): boolean {
+  return Boolean(refusal || (!active && (problem || (withFailure && failure))))
+}
+
+/** Why the last command was refused, or why a session cannot start, with the way out. Nothing when all is well. */
+export function ProblemNotice(props: Props) {
   const { t } = useTranslation()
-  const error = refusal ? ERROR_KEYS[refusal] : !active && problem ? problemKey(problem) : undefined
+  const { setup, session } = props
+  if (!hasProblem(props)) return null
+
+  const problem = session.active ? undefined : setup.problem
+  // What stands in the way now matters more than what happened before.
+  const reason = session.refusal ?? (problem ? undefined : session.failure)
+  const installing = !reason && problem === 'model_installing'
+  const Icon = installing ? LoaderCircle : TriangleAlert
   return (
-    error && (
-      <p role="alert" className="flex min-w-0 items-center gap-2 text-sm">
-        <TriangleAlert aria-hidden className="size-4 shrink-0 text-warning" />
-        {t(error)}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      <p role={installing ? 'status' : 'alert'} className="flex min-w-0 items-center gap-2 text-sm">
+        <Icon
+          aria-hidden
+          className={
+            installing
+              ? 'size-4 shrink-0 text-muted-foreground motion-safe:animate-spin'
+              : 'size-4 shrink-0 text-warning'
+          }
+        />
+        {t(reason ? ERROR_KEYS[reason] : problemKey(problem!))}
       </p>
-    )
+      {(problem === 'model_required' || problem === 'model_installing') && <ModelInstall models={setup.models} />}
+      {reason === 'microphone_permission' && <MicrophoneSettingsButton />}
+    </div>
+  )
+}
+
+function ModelInstall({ models }: { readonly models: readonly InterpretationModelChoice[] }) {
+  const { t } = useTranslation()
+  const { missing, downloading, bytes, freeBytes, install, cancel } = useModelInstallation(models)
+  return (
+    <>
+      {missing && (
+        <Button variant="outline" size="sm" onClick={() => void install()}>
+          <Download aria-hidden className="size-3.5" />
+          {bytes
+            ? t('interpretation.settings.install_size', { size: formatFileSize(bytes) })
+            : t('interpretation.settings.install')}
+        </Button>
+      )}
+      {downloading && (
+        <Button variant="outline" size="sm" onClick={cancel}>
+          {t('interpretation.settings.cancel_install')}
+        </Button>
+      )}
+      {missing && freeBytes !== undefined && (
+        <p role="alert" className="basis-full pl-6 text-xs">
+          {t('interpretation.settings.disk_full', { needed: formatFileSize(bytes), free: formatFileSize(freeBytes) })}
+        </p>
+      )}
+    </>
   )
 }

@@ -1,8 +1,10 @@
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useSharedCacheSelector, useSharedCacheValue } from '@data/hooks/useCache'
 import {
   captionIpc,
   segment,
@@ -13,6 +15,7 @@ import {
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
 import i18n from '@renderer/i18n/resolver'
 import { attachPluginI18nBridge, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -47,6 +50,7 @@ const { preferenceService } = await import('@data/PreferenceService')
 
 const PAGE = `/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`
 const RECOGNITION = `${PAGE}/recognition`
+const SOUND = `${PAGE}/sound`
 const CAPTIONS = `${PAGE}/captions`
 const TRANSCRIPT = `${PAGE}/transcript`
 const GENERAL = `${PAGE}/general`
@@ -61,6 +65,29 @@ const LOCAL = {
   status: 'ready'
 }
 const CLOUD = { ...LOCAL, id: 'cloud', name: 'Example', kind: 'cloud', service: 'Example Cloud', offline: false }
+const MB = 1024 ** 2
+const HEARS = {
+  engineId: 'local',
+  role: 'recognition',
+  modelId: 'hears',
+  name: 'Example Hears',
+  bundleId: 'hears-files',
+  languages: ['zh', 'en'],
+  selected: true,
+  recommended: true,
+  measured: true
+}
+const TRANSLATES = {
+  ...HEARS,
+  role: 'translation',
+  modelId: 'translates',
+  name: 'Example Translates',
+  bundleId: 'translates-files'
+}
+const MISSING = { status: 'not_downloaded', percent: 0 }
+const READY = { status: 'ready', percent: 100 }
+const HEADSET = { kind: 'audioinput', deviceId: 'headset', label: 'Example headset', groupId: 'headset' }
+const BUILT_IN = { kind: 'audioinput', deviceId: 'built-in', label: 'Built-in microphone', groupId: 'built-in' }
 const SCREEN = { x: 0, y: 0, width: 1440, height: 900 }
 const USUAL_PLACE: CaptionPlace = {
   workArea: SCREEN,
@@ -71,11 +98,27 @@ const USUAL_PLACE: CaptionPlace = {
 
 let enabled: boolean
 let engines: object[]
+let models: object[]
+let diskFreeBytes: number
+let microphone: { permission: string; capture: string }
+let devices: object[]
 let sequence = 1
 
 const button = (name: string | RegExp) => screen.findByRole('button', { name })
 const requestsTo = (name: string) => captionIpc.requestsTo(name)
 const read = (key: Parameters<typeof storedPreferences.read>[0]) => storedPreferences.read(key)
+/** The main process shares how far each model is. */
+const modelStatus = (hears: object, translates: object) =>
+  act(async () =>
+    MockUseCacheUtils.setSharedCacheValue('local_model.statuses', {
+      'hears-files': hears,
+      'translates-files': translates
+    } as never)
+  )
+const microphoneState = (change: Partial<typeof microphone>) =>
+  act(async () =>
+    captionIpc.emit('ai.interpretation.microphone.state_changed', (microphone = { ...microphone, ...change }))
+  )
 const places = () => requestsTo('ai.interpretation.caption_window.set_place') as PlaceChange[]
 
 async function session(phase: Parameters<typeof stateOf>[0], rest: object = {}) {
@@ -120,6 +163,20 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   enabled = true
   engines = [LOCAL, CLOUD]
+  models = []
+  diskFreeBytes = 9000 * MB
+  microphone = { permission: 'granted', capture: 'off' }
+  devices = [{ ...BUILT_IN, deviceId: 'default' }, BUILT_IN, HEADSET]
+  const enumerateDevices = async () => devices
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: Object.assign(new EventTarget(), { enumerateDevices })
+  })
+  MockUseCacheUtils.resetMocks()
+  // The shared mock of the selector does not follow changes.
+  vi.mocked(useSharedCacheSelector).mockImplementation((keys, select) =>
+    select(keys.map((key) => useSharedCacheValue(key)) as never)
+  )
   storedPreferences.values = {}
   preferenceService.clearCache()
   captionIpc.reset()
@@ -144,6 +201,15 @@ beforeEach(async () => {
     return item()
   })
   captionIpc.answer('ai.interpretation.engine.list', () => engines)
+  captionIpc.answer('ai.interpretation.engine.list_models', () => models)
+  captionIpc.answer('ai.interpretation.microphone.get_state', () => microphone)
+  captionIpc.answer('local_model.list', () => ({
+    host: { diskFreeBytes },
+    models: [
+      { id: 'hears-files', weightBytes: 200 * MB },
+      { id: 'translates-files', weightBytes: 1000 * MB }
+    ]
+  }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
     ...snapshot('running'),
     state: { phase: 'idle' }
@@ -231,6 +297,29 @@ describe('the first page', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Another recording or interpretation is still running.')
   })
 
+  it('says why the last session broke off, until the next one starts', async () => {
+    openAt(PAGE)
+    await button('Start')
+    await session('failed', { reason: 'microphone_permission' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
+    await userEvent.click(await button('Open system settings'))
+    expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
+    expect(await button('Start')).toBeEnabled()
+
+    await session('starting')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('takes the engine that still lacks its models before a demonstration', async () => {
+    engines = [
+      { ...LOCAL, id: 'demo', name: 'Demo', demo: true },
+      { ...LOCAL, status: 'needs-download' }
+    ]
+    openAt(PAGE)
+    expect(await button('Engine Example Local On this computer')).toBeVisible()
+    expect(await button('Start')).toBeDisabled()
+  })
+
   it.each([
     ['no engine is installed', [], 'No interpretation engine is installed.'],
     // Sound leaves this computer only after someone chose that.
@@ -286,6 +375,183 @@ describe('recognition and translation', () => {
     await userEvent.click(await button('Swap languages'))
     expect(requestsTo('ai.interpretation.session.set_directions').at(-1)).toMatchObject({ directions: [EN_ZH, ZH_EN] })
     await waitFor(() => expect(read('feature.interpretation.languages')).toMatchObject({ first: 'en', second: 'zh' }))
+  })
+})
+
+describe('the local models', () => {
+  const row = (name: string) => within(screen.getByRole('group', { name }))
+  const downloads = () => requestsTo('local_model.download')
+
+  beforeEach(async () => {
+    engines = [{ ...LOCAL, status: 'needs-download' }]
+    models = [HEARS, TRANSLATES]
+    await modelStatus(MISSING, MISSING)
+  })
+
+  it('installs only what is missing', async () => {
+    await modelStatus(READY, { ...MISSING, remainingDownloadBytes: 700 * MB })
+    openAt(PAGE)
+    expect(await screen.findByRole('alert')).toHaveTextContent('The local model has not been downloaded yet.')
+    await userEvent.click(await button('Install (700 MB)'))
+    await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
+  })
+
+  it('leaves out what an earlier download has kept', async () => {
+    await modelStatus({ ...MISSING, keptBytes: 150 * MB }, READY)
+    openAt(RECOGNITION)
+    expect(await button('Install (50 MB)')).toBeVisible()
+    expect(row('Recognition').getByText('Paused · 150 MB kept')).toBeVisible()
+  })
+
+  it('downloads nothing while the disk is too full, and looks again before it does', async () => {
+    diskFreeBytes = 300 * MB
+    openAt(RECOGNITION)
+    expect(await screen.findByText('This needs 1.2 GB, but only 300 MB is free on the disk.')).toBeVisible()
+    await userEvent.click(await button(/^Install/))
+    await waitFor(() => expect(requestsTo('local_model.list').length).toBeGreaterThan(1))
+    expect(downloads()).toHaveLength(0)
+
+    diskFreeBytes = 9000 * MB
+    await userEvent.click(await button(/^Install/))
+    await waitFor(() => expect(downloads()).toEqual([{ id: 'hears-files' }, { id: 'translates-files' }]))
+    expect(screen.queryByText(/^This needs/)).toBeNull()
+  })
+
+  it('follows each download, can cancel it, and is ready on its own afterwards', async () => {
+    openAt(RECOGNITION)
+    await button(/^Install/)
+    engines = [{ ...LOCAL, status: 'installing' }]
+    await modelStatus({ status: 'downloading', percent: 41.6 }, { status: 'downloading', percent: 5 })
+    expect(
+      await screen.findByText('The local model is still being installed.', { selector: '[role=status]' })
+    ).toBeVisible()
+    expect(row('Recognition').getByText('42%')).toBeVisible()
+    expect(row('Translation').getByText('5%')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
+
+    await userEvent.click(await button('Cancel installation'))
+    expect(requestsTo('local_model.cancel')).toEqual([{ id: 'hears-files' }, { id: 'translates-files' }])
+
+    const asked = requestsTo('ai.interpretation.engine.list').length
+    await modelStatus({ status: 'downloading', percent: 80 }, { status: 'downloading', percent: 60 })
+    expect(requestsTo('ai.interpretation.engine.list')).toHaveLength(asked)
+
+    engines = [LOCAL]
+    await modelStatus(READY, READY)
+    await waitFor(() => expect(screen.queryByText('The local model is still being installed.')).toBeNull())
+    expect(row('Recognition').getByText('Installed')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /install/i })).toBeNull()
+  })
+
+  it('names what went wrong with a model and offers to try again', async () => {
+    await modelStatus(READY, { status: 'error', percent: 0, errorCode: 'insufficient_disk' })
+    openAt(RECOGNITION)
+    expect(await screen.findByText('Not enough disk space')).toBeVisible()
+    await userEvent.click(await button(/^Install/))
+    await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
+  })
+
+  it('offers a choice only between models that work here', async () => {
+    const other = { ...TRANSLATES, modelId: 'other', name: 'Example Other', bundleId: 'other', selected: false }
+    models = [
+      HEARS,
+      { ...HEARS, modelId: 'segments', name: 'Example Segments', selected: false, unusable: ['segment-only'] },
+      TRANSLATES,
+      other
+    ]
+    openAt(RECOGNITION)
+    expect(await screen.findByText('Example Hears')).toBeVisible()
+    await userEvent.click(await button('Manage local models'))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([{ path: '/settings/local-models' }])
+    expect(screen.queryByText('Example Segments')).toBeNull()
+    // One model leaves nothing to choose.
+    expect(row('Recognition').queryByRole('radio')).toBeNull()
+    expect(row('Translation').getByRole('radio', { name: 'Example Translates' })).toBeChecked()
+
+    await userEvent.click(row('Translation').getByRole('radio', { name: 'Example Other' }))
+    await waitFor(() => expect(read('feature.interpretation.local.translation_model')).toBe('other'))
+  })
+})
+
+describe('sound', () => {
+  const device = (name: string) => screen.findByRole('radio', { name })
+  const heard = (level: number) => act(async () => captionIpc.emit('ai.interpretation.microphone.level', level))
+
+  it('chooses the microphone and says when the chosen one is gone', async () => {
+    openAt(SOUND)
+    expect(await device('Follow system (Built-in microphone)')).toBeChecked()
+    await userEvent.click(await device('Example headset'))
+    await waitFor(() => expect(read('feature.interpretation.microphone.device_id')).toBe('headset'))
+    expect(await device('Example headset')).toBeChecked()
+
+    devices = [BUILT_IN]
+    await act(async () => void navigator.mediaDevices.dispatchEvent(new Event('devicechange')))
+    expect(await device('The chosen microphone is not connected')).toBeChecked()
+  })
+
+  it('saves gain and sensitivity, with a way back to the default', async () => {
+    openAt(SOUND)
+    await userEvent.click(await screen.findByRole('switch', { name: 'Automatic gain' }))
+    await waitFor(() => expect(read('feature.interpretation.microphone.auto_gain')).toBe(false))
+    await userEvent.click(screen.getByRole('radio', { name: 'Noise-resistant' }))
+    await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('noise-resistant'))
+    await userEvent.click(await button('Reset to default: Sensitivity'))
+    await waitFor(() => expect(read('feature.interpretation.microphone.sensitivity')).toBe('sensitive'))
+  })
+
+  it('leads to the system settings when the permission is missing', async () => {
+    microphone = { permission: 'denied', capture: 'off' }
+    openAt(SOUND)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Microphone permission is required')
+    await userEvent.click(await button('Open system settings'))
+    expect(requestsTo('ai.interpretation.microphone.open_settings')).toHaveLength(1)
+
+    await microphoneState({ permission: 'granted' })
+    expect(await screen.findByText('The system allows the microphone')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows the level of the running session and what counted as speech', async () => {
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running', { listening: 'speech' }))
+    openAt(SOUND)
+    expect(await screen.findByText('Start or test the microphone to see the sound here.')).toBeVisible()
+    await microphoneState({ capture: 'on' })
+    await heard(0.6)
+    expect(await screen.findByRole('meter', { name: 'Input level' })).toHaveAttribute('aria-valuenow', '60')
+    expect(screen.getByText('Other sounds')).toBeVisible()
+    // The session has the microphone.
+    expect(screen.queryByRole('button', { name: 'Test microphone' })).toBeNull()
+
+    await microphoneState({ capture: 'off' })
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
+  it('tests the chosen microphone until another one is chosen', async () => {
+    storedPreferences.values = { 'feature.interpretation.microphone.device_id': 'headset' }
+    const test = vi.spyOn(voiceService, 'testMicrophone').mockImplementation(async (signal, _id, onReady, onLevel) => {
+      onReady([])
+      onLevel(35)
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()))
+    })
+    openAt(SOUND)
+    await userEvent.click(await button('Test microphone'))
+    expect(test.mock.calls[0][1]).toBe('headset')
+    expect(await screen.findByRole('meter')).toHaveAttribute('aria-valuenow', '35')
+    // A test has no detector, so it does not claim to know speech.
+    expect(screen.queryByText('Other sounds')).toBeNull()
+
+    await userEvent.click(await device('Built-in microphone'))
+    expect(await button('Test microphone')).toBeVisible()
+    expect(test.mock.calls[0][0].aborted).toBe(true)
+    expect(screen.queryByRole('meter')).toBeNull()
+  })
+
+  it('says why a test cannot listen', async () => {
+    vi.spyOn(voiceService, 'testMicrophone').mockRejectedValue(new VoiceDomainError('busy'))
+    openAt(SOUND)
+    await userEvent.click(await button('Test microphone'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another recording or interpretation')
+    expect(await button('Test microphone')).toBeVisible()
   })
 })
 
@@ -479,7 +745,12 @@ describe('transcript', () => {
   const SEGMENTS = [
     said('a', 2_000, 'The lockers run all night.', '借阅柜整晚都开着。', { id: 'one' }),
     said('b', 6_000, 'Good.', '很好。', { id: 'one' }),
-    said('c', 75_000, 'Who pays?', '谁付钱？', { id: 'two', name: 'Mira' })
+    // The session ended before this one was finished.
+    {
+      ...said('c', 75_000, '', '谁付钱？', { id: 'two', name: 'Mira' }),
+      final: false,
+      source: { lang: 'en', settled: 'Who ', tentative: 'pays?' }
+    }
   ]
   const GAP = { fromMs: 20_000, toMs: 32_000, reason: 'connection-lost' }
 
@@ -544,8 +815,9 @@ describe('general', () => {
     const panel = within(await screen.findByRole('region', { name: 'Shortcuts' }))
     expect(await panel.findByRole('img')).toHaveAccessibleName(/L$/)
     expect(panel.getByText('Not set')).toBeInTheDocument()
-    expect(
-      panel.getByRole('link', { name: 'Pause or resume interpretation: Set shortcut' }).getAttribute('href')
-    ).toContain('command=interpretation.pause')
+    await userEvent.click(panel.getByRole('button', { name: 'Pause or resume interpretation: Set shortcut' }))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([
+      { path: '/settings/shortcut?command=interpretation.pause' }
+    ])
   })
 })

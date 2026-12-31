@@ -8,11 +8,17 @@ export type SetupProblem =
   | 'engine_not_chosen'
   | Extract<
       InterpretationErrorReason,
-      'engine_not_found' | 'model_required' | 'key_required' | 'unsupported' | 'language_unsupported'
+      | 'engine_not_found'
+      | 'model_required'
+      | 'model_installing'
+      | 'key_required'
+      | 'unsupported'
+      | 'language_unsupported'
     >
 
 const NOT_READY = {
   'needs-download': 'model_required',
+  installing: 'model_installing',
   'needs-key': 'key_required',
   unsupported: 'unsupported'
 } as const satisfies Record<Exclude<InterpretationEngineInfo['status'], 'ready'>, SetupProblem>

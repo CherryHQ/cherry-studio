@@ -13,7 +13,9 @@ import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
 import { useLanguageName } from './LanguagePairPicker'
 import { problemKey } from './problemText'
+import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { isActive, useInterpreterSetup } from './useInterpreterSetup'
+import { useMicrophones, useMicrophoneState } from './useMicrophone'
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
@@ -23,7 +25,12 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const { look } = useCaptionLook()
   const session = useCaptionSession()
   const [toggle] = usePreference('shortcut.interpretation.toggle')
+  const [deviceId] = usePreference('feature.interpretation.microphone.device_id')
+  const [sensitivity] = usePreference('feature.interpretation.microphone.sensitivity')
+  const permission = useMicrophoneState()?.permission
+  const device = useMicrophones(permission)?.devices.find((microphone) => microphone.deviceId === deviceId)
 
+  const installing = problem === 'model_installing'
   const place = (info: InterpretationEngineInfo) => {
     if (info.demo) return engineName(info, t)
     return info.kind === 'cloud' ? info.service : t('interpretation.settings.on_this_computer')
@@ -33,8 +40,22 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
 
   return children({
     recognition: {
-      label: [engine && place(engine), languages(pair)].filter(Boolean).join(' · '),
-      ...(problem && { attention: t(problemKey(problem)) })
+      label: [engine && place(engine), languages(pair), installing && t(problemKey(problem))]
+        .filter(Boolean)
+        .join(' · '),
+      // An installation needs nobody.
+      ...(problem && !installing && { attention: t(problemKey(problem)) })
+    },
+    sound: {
+      label: [
+        deviceId === null ? t('settings.voice.microphone.system_default') : device?.label,
+        t(SENSITIVITY_LABELS[sensitivity])
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      ...((permission === 'denied' || permission === 'restricted') && {
+        attention: t('interpretation.error.microphone_permission')
+      })
     },
     captions: {
       label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')

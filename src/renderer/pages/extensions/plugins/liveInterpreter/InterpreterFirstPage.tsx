@@ -13,7 +13,7 @@ import { directionsOf } from '@shared/utils/interpretationSetup'
 import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'
 import { LanguagePairPicker } from './LanguagePairPicker'
-import { ProblemNotice } from './ProblemNotice'
+import { hasProblem, ProblemNotice } from './ProblemNotice'
 import {
   type InterpreterSession,
   type InterpreterSetup,
@@ -130,12 +130,12 @@ export function EngineSummary({ id, engine }: { readonly id?: string; readonly e
 function StartBar({ setup, session }: PanelProps) {
   const { t } = useTranslation()
   const { engine, problem } = setup
-  const { active, refusal, start, stop } = session
+  const { active, start, stop } = session
 
   return (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-      {refusal || (problem && !active) ? (
-        <ProblemNotice setup={setup} session={session} />
+      {hasProblem({ setup, session, withFailure: true }) ? (
+        <ProblemNotice setup={setup} session={session} withFailure />
       ) : (
         engine && (
           <p className="min-w-0 text-sm text-muted-foreground">

@@ -3,23 +3,29 @@ import { type ReactNode, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, InfoTooltip, Slider } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 
 import { ClickableIconTooltip } from '../ClickableIconTooltip'
 
 interface PanelProps {
   readonly title: string
   readonly hint?: string
+  /** Opposite the title. */
+  readonly action?: ReactNode
   readonly children: ReactNode
 }
 
 /** Settings that belong together. */
-export function SettingPanel({ title, hint, children }: PanelProps) {
+export function SettingPanel({ title, hint, action, children }: PanelProps) {
   return (
     <section aria-label={title} className="min-w-0 rounded-xl border border-border-subtle p-4">
-      <h2 className="mb-3 flex items-center gap-1.5 text-sm font-medium">
-        {title}
-        {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
-      </h2>
+      <div className={cn('mb-3 flex items-center gap-3', Boolean(action) && 'min-h-8')}>
+        <h2 className="flex items-center gap-1.5 text-sm font-medium">
+          {title}
+          {hint && <ClickableIconTooltip icon={InfoTooltip} content={hint} />}
+        </h2>
+        {action && <div className="ml-auto shrink-0">{action}</div>}
+      </div>
       {children}
     </section>
   )

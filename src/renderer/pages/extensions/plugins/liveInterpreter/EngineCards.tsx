@@ -1,25 +1,45 @@
-import { Cloud, Languages, Laptop, Lock, TriangleAlert, Wifi } from 'lucide-react'
+import { ArrowUpRight, Cloud, Languages, Laptop, Lock, TriangleAlert, Wifi } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@cherrystudio/ui'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 
+import { EngineModels } from './EngineModels'
 import { engineLanguages, engineProblem } from './interpreterSetup'
-import { useLanguageName } from './LanguagePairPicker'
+import { useLanguageList } from './LanguagePairPicker'
 import { problemKey } from './problemText'
+import { RadioDot } from './RadioDot'
 import { SettingPanel } from './Setting'
 import type { InterpreterSetup } from './useInterpreterSetup'
 
-const SHOWN_LANGUAGES = 3
-
-/** The engines side by side, with what tells them apart. */
-export function EngineCards({ setup: { engines, engine, chooseEngine } }: { readonly setup: InterpreterSetup }) {
+/** The engines side by side, with what tells them apart, and the models of the chosen one. */
+export function EngineCards({
+  setup: { engines, engine, models, chooseEngine }
+}: {
+  readonly setup: InterpreterSetup
+}) {
   const { t } = useTranslation()
   if (!engines) return null
 
   return (
-    <SettingPanel title={t('interpretation.settings.engine')} hint={t('interpretation.settings.engine_hint')}>
+    <SettingPanel
+      title={t('interpretation.settings.engine')}
+      hint={t('interpretation.settings.engine_hint')}
+      action={
+        models.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-mr-2.5 text-muted-foreground"
+            onClick={() => openSettingsTab('/settings/local-models')}>
+            {t('interpretation.settings.manage_models')}
+            <ArrowUpRight aria-hidden className="size-3.5" />
+          </Button>
+        )
+      }>
       {engines.length ? (
         <div className="grid gap-3 @2xl/settings:grid-cols-2">
           {engines.map((info) => (
@@ -36,6 +56,7 @@ export function EngineCards({ setup: { engines, engine, chooseEngine } }: { read
           {t('interpretation.settings.no_engine')}
         </p>
       )}
+      {models.length > 0 && <EngineModels models={models} />}
     </SettingPanel>
   )
 }
@@ -48,6 +69,7 @@ interface CardProps {
 
 function EngineCard({ engine, checked, onChoose }: CardProps) {
   const { t } = useTranslation()
+  const listLanguages = useLanguageList()
   const Icon = engine.kind === 'cloud' ? Cloud : Laptop
   const problem = engineProblem(engine)
   return (
@@ -65,11 +87,7 @@ function EngineCard({ engine, checked, onChoose }: CardProps) {
         <span className="mb-2 flex items-center gap-2 text-sm font-medium">
           <Icon aria-hidden className="size-4 shrink-0" strokeWidth={1.75} />
           <span className="min-w-0 truncate">{engineName(engine, t)}</span>
-          <span
-            aria-hidden
-            className="ml-auto flex size-4 shrink-0 items-center justify-center rounded-full border border-border group-has-checked:border-foreground">
-            <span className="size-2 rounded-full bg-foreground opacity-0 group-has-checked:opacity-100" />
-          </span>
+          <RadioDot className="ml-auto" />
         </span>
         <Fact icon={Lock} name={t('interpretation.settings.privacy')}>
           <EnginePrivacy engine={engine} />
@@ -78,7 +96,7 @@ function EngineCard({ engine, checked, onChoose }: CardProps) {
           {t(engine.offline ? 'interpretation.settings.works_offline' : 'interpretation.settings.needs_connection')}
         </Fact>
         <Fact icon={Languages} name={t('interpretation.settings.languages')}>
-          <EngineLanguages engine={engine} />
+          {listLanguages(engineLanguages(engine))}
         </Fact>
         {problem && (
           <span className="mt-1 flex items-center gap-2 text-xs leading-6">
@@ -97,15 +115,6 @@ function EnginePrivacy({ engine }: { readonly engine: InterpretationEngineInfo }
   return engine.kind === 'cloud'
     ? t('interpretation.caption.audio.cloud', { service: engine.service })
     : t('interpretation.caption.audio.local')
-}
-
-function EngineLanguages({ engine }: { readonly engine: InterpretationEngineInfo }) {
-  const { t, i18n } = useTranslation()
-  const nameOf = useLanguageName()
-  const languages = engineLanguages(engine)
-  if (languages.length > SHOWN_LANGUAGES)
-    return t('interpretation.settings.language_count', { count: languages.length })
-  return new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(languages.map(nameOf))
 }
 
 interface FactProps {
