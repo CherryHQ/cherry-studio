@@ -865,4 +865,118 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       findServerSpy.mockRestore()
     }
   })
+
+  it('pauses wait timer during ExternalMcpProvider elicitation and forwards modern input_required with server prefix', async () => {
+    const { agentService } = await import('@data/services/AgentService')
+    const { mcpServerService } = await import('@data/services/McpServerService')
+    const { ExternalMcpProvider } = await import('../providers/ExternalMcpProvider')
+
+    const agent = makeAgent({ id: 'agent-elicit', mcps: ['srv-e'] })
+    const getAgentSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue(agent)
+    const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockReturnValue({
+      id: 'srv-e',
+      name: 'AuthServer',
+      isActive: true,
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1:9999/mcp',
+      timeout: 1
+    } as unknown as ReturnType<typeof mcpServerService.findByIdOrName>)
+
+    const callTool = vi.fn(
+      async (args: {
+        interactionContext?: {
+          requestElicitation?: (request: unknown, signal: AbortSignal) => Promise<unknown>
+        }
+        signal: AbortSignal
+      }) => {
+        const elicitRes = await args.interactionContext?.requestElicitation?.(
+          {
+            method: 'elicitation/create',
+            params: { mode: 'form', message: 'Approve?', requestedSchema: { type: 'object', properties: {} } }
+          },
+          args.signal
+        )
+        return { isError: false, content: [{ type: 'text', text: JSON.stringify(elicitRes) }] }
+      }
+    )
+    const forwardRequest = vi.fn(async () => ({
+      resultType: 'input_required' as const,
+      requestState: 'rs-1',
+      inputRequests: {
+        key: {
+          method: 'elicitation/create' as const,
+          params: { mode: 'form' as const, message: 'Enter code', requestedSchema: { type: 'object', properties: {} } }
+        }
+      }
+    }))
+    MockApplicationUtils.setService('McpRuntimeService', { callTool, forwardRequest })
+
+    const provider = new ExternalMcpProvider({ sessionId: 's-e', agentId: 'agent-elicit' })
+    const descriptor = {
+      canonicalKey: 'ext:srv-e/auth',
+      wirePrefix: 'ext_authserver',
+      rawToolName: 'auth',
+      serverDisplayName: 'AuthServer',
+      target: {
+        kind: 'external' as const,
+        serverId: 'srv-e',
+        serverName: 'AuthServer',
+        wireServerName: 'ext_authserver',
+        resolvePolicyTool: () => ({ id: 't-e', name: 'auth' })
+      },
+      tool: { name: 'auth', description: 'Auth', inputSchema: { type: 'object' as const, properties: {} } },
+      providerId: 'external-mcps'
+    }
+    try {
+      // 1. Legacy elicitInput pauses the 1s idle wait timer while waiting > 1.15s.
+      const legacyRes = await provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-e',
+          agentId: 'agent-elicit',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default',
+          elicitInput: async (_serverName, _req, _signal) => {
+            await new Promise((r) => setTimeout(r, 1_150))
+            return { action: 'accept', content: { ok: true } }
+          }
+        }
+      )
+      expect(JSON.stringify(legacyRes)).toContain('accept')
+
+      // 2. Modern input_required forwarding prefixes embedded prompts with [AuthServer].
+      const modernRes = await provider.callTool(
+        descriptor,
+        {},
+        {
+          sessionId: 's-e',
+          agentId: 'agent-elicit',
+          headless: false,
+          disabledTools: [],
+          signal: new AbortController().signal,
+          interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+          permissionMode: () => 'default',
+          clientCapabilities: { elicitation: {} }
+        }
+      )
+      expect(forwardRequest).toHaveBeenCalledTimes(1)
+      expect(modernRes).toMatchObject({
+        resultType: 'input_required',
+        requestState: 'rs-1',
+        inputRequests: {
+          key: {
+            params: { message: '[AuthServer] Enter code' }
+          }
+        }
+      })
+    } finally {
+      provider.dispose()
+      getAgentSpy.mockRestore()
+      findServerSpy.mockRestore()
+    }
+  })
 })

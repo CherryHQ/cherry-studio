@@ -1,12 +1,19 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 
 import {
   type CallToolResult,
+  CLIENT_CAPABILITIES_META_KEY,
   createMcpHandler,
+  type ElicitRequest,
+  type ElicitResult,
+  type InputRequiredResult,
   isInitializeRequest,
+  isInputRequiredResult,
   isLegacyRequest,
   type McpHttpHandler,
   Server,
+  type ServerContext,
   type Tool,
   WebStandardStreamableHTTPServerTransport
 } from '@modelcontextprotocol/server'
@@ -20,6 +27,18 @@ import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
+import {
+  annotateAlwaysLoadMeta,
+  DEFAULT_META_TOOL_THRESHOLD,
+  GATEWAY_TOOL_INVOKE_NAME,
+  GATEWAY_TOOL_INVOKE_TOOL,
+  GATEWAY_TOOL_SEARCH_NAME,
+  GATEWAY_TOOL_SEARCH_TOOL,
+  type GatewayClientCapabilityTier,
+  isAlwaysLoadTool,
+  prefixElicitationMessage,
+  searchGatewayTools
+} from './metaTools'
 import { computeGatewayWireToolNameBudget, GatewayToolNameMapper } from './toolNameMapper'
 import type {
   GatewayCallContext,
@@ -122,6 +141,8 @@ export interface SessionMcpGatewayConfig {
     request: Parameters<ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['presentLocalToolApproval']>[1]
   ) => void
   readonly wireServerName?: string
+  readonly capabilityTier?: GatewayClientCapabilityTier
+  readonly metaToolThreshold?: number
   readonly sessionIdleTimeoutMs?: number
   readonly sessionSweepIntervalMs?: number
 }
@@ -140,6 +161,10 @@ export class SessionMcpGateway {
   private readonly subscriptions: Array<() => void> = []
   private readonly lastDescriptorsByProvider = new Map<string, readonly GatewayToolDescriptor[]>()
   private readonly modernHandler: McpHttpHandler
+  private readonly callerStorage = new AsyncLocalStorage<string>()
+  private readonly capabilityTier: GatewayClientCapabilityTier
+  private readonly metaToolThreshold: number
+  private onDemandActive = false
   private turnAbort = new AbortController()
   private evalInFlight?: Promise<Tool[]>
   private evalDirty = false
@@ -156,6 +181,8 @@ export class SessionMcpGateway {
     this.mapper = new GatewayToolNameMapper(
       config.wireServerName ? computeGatewayWireToolNameBudget(config.wireServerName) : undefined
     )
+    this.capabilityTier = config.capabilityTier ?? 'flat'
+    this.metaToolThreshold = config.metaToolThreshold ?? DEFAULT_META_TOOL_THRESHOLD
     this.providers = config.providers
     this.modernHandler = createMcpHandler(() => this.createProtocolServer(), { legacy: 'reject' })
     for (const provider of this.providers) {
@@ -231,10 +258,7 @@ export class SessionMcpGateway {
     const taskRef: { current?: Promise<Tool[]> } = {}
     const run = async (): Promise<Tool[]> => {
       try {
-        let latest: Tool[] = this.lastMappedTools.map(({ wireName, descriptor }) => ({
-          ...descriptor.tool,
-          name: wireName
-        }))
+        let latest: Tool[] = this.buildExposedTools()
         do {
           this.evalDirty = false
           const ctx = this.evalContext()
@@ -266,10 +290,10 @@ export class SessionMcpGateway {
           }
           const mapped = this.mapper.rebuild(flattened)
           this.lastMappedTools = mapped
-          latest = mapped.map(({ wireName, descriptor }) => ({
-            ...descriptor.tool,
-            name: wireName
-          }))
+          if (this.capabilityTier === 'on-demand' && mapped.length > this.metaToolThreshold) {
+            this.onDemandActive = true
+          }
+          latest = this.buildExposedTools()
         } while (this.evalDirty && !this.disposed)
         return latest
       } finally {
@@ -282,12 +306,20 @@ export class SessionMcpGateway {
     return task
   }
 
+  private buildExposedTools(): Tool[] {
+    const annotated = this.lastMappedTools.map(({ wireName, descriptor }) =>
+      annotateAlwaysLoadMeta(descriptor, { ...descriptor.tool, name: wireName })
+    )
+    if (!this.onDemandActive) return annotated
+    return [...annotated.filter(isAlwaysLoadTool), GATEWAY_TOOL_SEARCH_TOOL, GATEWAY_TOOL_INVOKE_TOOL]
+  }
+
   async listApprovedToolNames(): Promise<readonly string[]> {
     const tools = await this.evaluateTools()
     if (this.lastPublishedToolsDigest === undefined) {
       this.lastPublishedToolsDigest = computeToolsDigest(tools)
     }
-    return this.mapper.listWireNames()
+    return tools.map((tool) => tool.name)
   }
 
   resolveToolDisplayInfo(wireName: string): GatewayToolDisplayInfo | undefined {
@@ -391,105 +423,227 @@ export class SessionMcpGateway {
       return { tools }
     })
 
-    server.setRequestHandler('tools/call', async (request, ctx): Promise<CallToolResult> => {
-      const wireName = typeof request.params?.name === 'string' ? request.params.name : ''
+    server.setRequestHandler('tools/call', async (request, ctx): Promise<CallToolResult | InputRequiredResult> => {
+      const requestedName = typeof request.params?.name === 'string' ? request.params.name : ''
       const rawArgs = request.params?.arguments
       const args =
         rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
 
-      let descriptor = this.mapper.getByWireName(wireName)
+      if (
+        (requestedName === GATEWAY_TOOL_SEARCH_NAME || requestedName === GATEWAY_TOOL_INVOKE_NAME) &&
+        !this.onDemandActive &&
+        this.capabilityTier === 'on-demand'
+      ) {
+        await this.evaluateTools()
+      }
+
+      if (this.onDemandActive && requestedName === GATEWAY_TOOL_SEARCH_NAME) {
+        await this.evaluateTools()
+        const result = searchGatewayTools(this.lastMappedTools, {
+          query: typeof args.query === 'string' ? args.query : undefined,
+          server: typeof args.server === 'string' ? args.server : undefined,
+          limit: typeof args.limit === 'number' ? args.limit : undefined,
+          includeSchema: args.includeSchema === true
+        })
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+        }
+      }
+
+      if (this.onDemandActive && requestedName === GATEWAY_TOOL_INVOKE_NAME) {
+        const targetName = typeof args.name === 'string' ? args.name.trim() : ''
+        if (!targetName) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'tool_invoke requires a non-empty `name` string.' }]
+          }
+        }
+        const rawInvokeArgs = args.arguments !== undefined ? args.arguments : args.params
+        if (
+          rawInvokeArgs !== undefined &&
+          (typeof rawInvokeArgs !== 'object' || rawInvokeArgs === null || Array.isArray(rawInvokeArgs))
+        ) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'tool_invoke `arguments` must be a JSON object.' }]
+          }
+        }
+        const invokeArgs = (rawInvokeArgs as Record<string, unknown> | undefined) ?? {}
+        let resolvedWire = targetName
+        let descriptor = this.mapper.getByWireName(targetName)
+        if (!descriptor) {
+          const byCanonical = this.mapper.getWireName(targetName)
+          if (byCanonical) {
+            resolvedWire = byCanonical
+            descriptor = this.mapper.getByWireName(byCanonical)
+          }
+        }
+        if (!descriptor) {
+          await this.evaluateTools()
+          descriptor = this.mapper.getByWireName(targetName)
+          if (!descriptor) {
+            const byCanonical = this.mapper.getWireName(targetName)
+            if (byCanonical) {
+              resolvedWire = byCanonical
+              descriptor = this.mapper.getByWireName(byCanonical)
+            }
+          }
+        }
+        if (!descriptor) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: `Unknown gateway tool: ${targetName}` }]
+          }
+        }
+        return this.executeMappedTool(
+          server,
+          resolvedWire,
+          descriptor,
+          invokeArgs,
+          request.params._meta?.progressToken,
+          ctx
+        )
+      }
+
+      let descriptor = this.mapper.getByWireName(requestedName)
       if (!descriptor) {
         // Refresh once in case a catalog update raced with the client's call.
         await this.evaluateTools()
-        descriptor = this.mapper.getByWireName(wireName)
+        descriptor = this.mapper.getByWireName(requestedName)
       }
       if (!descriptor) {
         return {
           isError: true,
-          content: [{ type: 'text', text: `Unknown gateway tool: ${wireName}` }]
+          content: [{ type: 'text', text: `Unknown gateway tool: ${requestedName}` }]
         }
       }
-
-      const provider = this.providerById.get(descriptor.providerId)
-      if (!provider) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: `Capability provider unavailable: ${descriptor.providerId}` }]
-        }
-      }
-
-      const callTurnSignal = this.turnAbort.signal
-      const evalCtx = this.evalContext()
-      const prepared = provider.prepareCall?.(descriptor, args, evalCtx)
-      if (prepared && 'error' in prepared) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: prepared.error }]
-        }
-      }
-      const requestSignals = [this.config.signal, ctx.mcpReq.signal, callTurnSignal]
-      if (this.config.turnSignal) requestSignals.push(this.config.turnSignal())
-      if (prepared?.bindingSignal) requestSignals.push(prepared.bindingSignal)
-      const signal = AbortSignal.any(requestSignals)
-
-      // Skills provider targets are always read-only; run through unified approval gate for live disabledTools/mode.
-      try {
-        await approveLocalLeasedMcpTool(
-          this.config.sessionId,
-          descriptor.target,
-          descriptor.rawToolName,
-          args,
-          signal,
-          {
-            headless: this.config.headless,
-            mode: this.config.permissionMode,
-            interaction: () => this.resolveInteraction(),
-            disabled: () =>
-              this.config.disabledTools
-                ? this.config.disabledTools()
-                : agentService.getAgent(this.config.agentId)?.disabledTools,
-            emit: (approvalRequest) => this.emitApproval(approvalRequest),
-            verifyBinding: prepared?.verifyBinding,
-            displayInfo: this.resolveToolDisplayInfo(wireName)
-          }
-        )
-        signal.throwIfAborted()
-      } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
-        }
-      }
-
-      const progressToken = request.params._meta?.progressToken
-      const onProgress =
-        progressToken === undefined
-          ? undefined
-          : (progress: { progress: number; total?: number; message?: string }) => {
-              ctx.mcpReq
-                .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
-                .catch((error) => logger.debug('Gateway progress notification dropped', { error }))
-            }
-
-      const callCtx: GatewayCallContext = {
-        ...evalCtx,
-        signal,
-        interaction: () => this.resolveInteraction(),
-        permissionMode: this.config.permissionMode,
-        onProgress,
-        ...(prepared?.binding !== undefined ? { binding: prepared.binding } : {})
-      }
-      try {
-        return await provider.callTool(descriptor, args, callCtx)
-      } catch (error) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
-        }
-      }
+      return this.executeMappedTool(server, requestedName, descriptor, args, request.params._meta?.progressToken, ctx)
     })
 
     return server
+  }
+
+  private async executeMappedTool(
+    server: Server,
+    wireName: string,
+    descriptor: GatewayToolDescriptor,
+    args: Record<string, unknown>,
+    progressToken: string | number | undefined,
+    ctx: ServerContext
+  ): Promise<CallToolResult | InputRequiredResult> {
+    const provider = this.providerById.get(descriptor.providerId)
+    if (!provider) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: `Capability provider unavailable: ${descriptor.providerId}` }]
+      }
+    }
+
+    const callTurnSignal = this.turnAbort.signal
+    const evalCtx = this.evalContext()
+    const prepared = provider.prepareCall?.(descriptor, args, evalCtx)
+    if (prepared && 'error' in prepared) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: prepared.error }]
+      }
+    }
+    const requestSignals = [this.config.signal, ctx.mcpReq.signal, callTurnSignal]
+    if (this.config.turnSignal) requestSignals.push(this.config.turnSignal())
+    if (prepared?.bindingSignal) requestSignals.push(prepared.bindingSignal)
+    const signal = AbortSignal.any(requestSignals)
+
+    // Skills provider targets are always read-only; run through unified approval gate for live disabledTools/mode.
+    try {
+      await approveLocalLeasedMcpTool(this.config.sessionId, descriptor.target, descriptor.rawToolName, args, signal, {
+        headless: this.config.headless,
+        mode: this.config.permissionMode,
+        interaction: () => this.resolveInteraction(),
+        disabled: () =>
+          this.config.disabledTools
+            ? this.config.disabledTools()
+            : agentService.getAgent(this.config.agentId)?.disabledTools,
+        emit: (approvalRequest) => this.emitApproval(approvalRequest),
+        verifyBinding: prepared?.verifyBinding,
+        displayInfo: this.resolveToolDisplayInfo(wireName)
+      })
+      signal.throwIfAborted()
+    } catch (error) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
+      }
+    }
+
+    const onProgress =
+      progressToken === undefined
+        ? undefined
+        : (progress: { progress: number; total?: number; message?: string }) => {
+            ctx.mcpReq
+              .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
+              .catch((error) => logger.debug('Gateway progress notification dropped', { error }))
+          }
+
+    const rawElicitCaps = server.getClientCapabilities?.()?.elicitation
+    const elicitForm = Boolean(
+      rawElicitCaps && typeof rawElicitCaps === 'object' && 'form' in rawElicitCaps && rawElicitCaps.form
+    )
+    const elicitUrl = Boolean(
+      rawElicitCaps && typeof rawElicitCaps === 'object' && 'url' in rawElicitCaps && rawElicitCaps.url
+    )
+    const elicitCapabilities =
+      elicitForm || elicitUrl
+        ? {
+            ...(elicitForm ? { form: {} } : {}),
+            ...(elicitUrl ? { url: {} } : {})
+          }
+        : undefined
+    const elicitInput = elicitCapabilities
+      ? (serverName: string, req: ElicitRequest, elicitSignal: AbortSignal): Promise<ElicitResult> => {
+          const reqMode = req.params.mode === 'url' ? 'url' : 'form'
+          if ((reqMode === 'url' && !elicitCapabilities.url) || (reqMode === 'form' && !elicitCapabilities.form)) {
+            return Promise.resolve({ action: 'decline' })
+          }
+          const prefixedParams = {
+            ...req.params,
+            message: prefixElicitationMessage(serverName, req.params.message)
+          }
+          return server.elicitInput(prefixedParams, {
+            signal: elicitSignal,
+            relatedRequestId: ctx.mcpReq.id
+          })
+        }
+      : undefined
+
+    const envelopeCaps = ctx.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY] as Record<string, unknown> | undefined
+    const inputResponses =
+      ctx.mcpReq.inputResponses && typeof ctx.mcpReq.inputResponses === 'object' ? ctx.mcpReq.inputResponses : undefined
+    const requestState = ctx.mcpReq.requestState?.()
+
+    const callCtx: GatewayCallContext = {
+      ...evalCtx,
+      signal,
+      interaction: () => this.resolveInteraction(),
+      permissionMode: this.config.permissionMode,
+      onProgress,
+      ...(prepared?.binding !== undefined ? { binding: prepared.binding } : {}),
+      ...(elicitInput ? { elicitInput } : {}),
+      ...(elicitCapabilities ? { elicitCapabilities } : {}),
+      ...(inputResponses !== undefined ? { inputResponses } : {}),
+      ...(typeof requestState === 'string' ? { requestState } : {}),
+      ...(envelopeCaps ? { clientCapabilities: envelopeCaps } : {}),
+      ...(this.callerStorage.getStore() ? { callerKey: this.callerStorage.getStore() } : {})
+    }
+    try {
+      const result = await provider.callTool(descriptor, args, callCtx)
+      if (isInputRequiredResult(result)) return result
+      return result
+    } catch (error) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
+      }
+    }
   }
 
   private ensureSweeping(): void {
@@ -681,7 +835,13 @@ export class SessionMcpGateway {
       if (this.disposed) {
         return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
       }
-      const response = await this.modernHandler.fetch(request, parsedBody !== undefined ? { parsedBody } : undefined)
+      // Each lease requires a unique per-session Bearer token, so hashing auth + session isolates continuation state per caller.
+      const callerKey = createHash('sha256')
+        .update(`${request.headers.get('authorization') ?? ''}\0${request.headers.get('mcp-session-id') ?? ''}`)
+        .digest('hex')
+      const response = await this.callerStorage.run(callerKey, () =>
+        this.modernHandler.fetch(request, parsedBody !== undefined ? { parsedBody } : undefined)
+      )
       return isModernSubscription ? this.trackSseResponse(request, response, { allowPostSubscription: true }) : response
     }
     if (mcpSessionId) {

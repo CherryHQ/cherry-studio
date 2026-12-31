@@ -43,6 +43,7 @@
 - **严格作用域隔离**：`/v1/internal/mcp/:leaseId` 不会出现在 `surface === 'public'` 或 OpenAPI 文档中；模型令牌与无作用域内部密钥返回 `403`；`mcp-session` 令牌仅能访问其精确匹配的 `leaseId` 路径上的 `POST`/`GET`/`DELETE`。
 - **零裸前缀审批绕过**：ACP 自动委派（`isCherryGatewayWireTool`）仅在 `capabilityHost.hasGateway` 为真、工具类型为 `other`，且归一化工具名严格匹配当前会话 `gatewayWireServerName` 的 `mcp__<wire>__`、`mcp_<wire>.` 或 `<wire>:` 前缀时生效。
 - **单门禁审批**：Codex 从活跃网关租约读取 `approvedTools`，使每次工具调用仅经过 Cherry 的 `approveLocalLeasedMcpTool` 门禁一次，并在平铺模式下 SSE 热刷新引入启动时未放行的新工具时触发 `'rebuild'`。
+- **按需元工具与双向问询**：`SessionMcpGateway` 为核心工具标注 `_meta['anthropic/alwaysLoad']` 与 `_meta['antigravity/alwaysLoad']`，在 `on-demand` 运行时（Codex、ACP、Cursor 及关闭 `ENABLE_TOOL_SEARCH` 的 Claude Code）且工具数超过 10 时自动折叠为 `tool_search` / `tool_invoke`（`tool_invoke` 重入同一审批门禁），并转发带 `[<serverName>] ` 防伪前缀的双向 `elicitation/create`（等待用户输入期间暂停 `GatewayCallWaitTimer`）及现代 `input_required` 续传。
 - **线路工具名预算**：网关暴露的 `wireName` 默认不超过 44 字符（`mcp__cherry_studio__` + 44 ≤ 64），在 ACP `unique-session-mcp` 后缀更长时自动收紧预算（确保 `mcp__<wireServerName>__<wireName>` ≤ 64），通过确定性无冲突 SHA-256 截断与 O(1) 反向查询保留原始显示元数据。
 - **Base 单例克制（D1）**：空白 Base 本地单例默认获得 0 个内置域（仅在绑定/选中时挂载 `knowledge`）与 0 个默认全局技能；自定义本地配置默认仅获得不与原生 CLI 重叠的 Cherry 域（`workspace` 记忆/Cherry 子集、`schedules`、非 headless 的 `gen-ui`）及显式启用的能力。
 - **不可变配置标记**：`configuration.local_profile: true` 创建后不可切换，且自定义配置写入不能修改共享的 `agent_provider` 启动配置或凭据。

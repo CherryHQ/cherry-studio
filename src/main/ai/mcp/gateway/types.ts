@@ -1,9 +1,17 @@
-import type { CallToolResult, Tool } from '@modelcontextprotocol/server'
+import type {
+  CallToolResult,
+  ElicitRequest,
+  ElicitResult,
+  InputRequiredResult,
+  Tool
+} from '@modelcontextprotocol/server'
 
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import type { LocalLeasedMcpTarget } from '@main/ai/toolApproval/mcpApproval'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+
+import type { GatewayClientCapabilityTier } from './metaTools'
 
 export const CHERRY_GATEWAY_SERVER_NAME = 'cherry_studio'
 
@@ -54,6 +62,18 @@ export interface GatewayCallContext extends GatewayEvalContext {
   readonly onProgress?: (progress: { progress: number; total?: number; message?: string }) => Promise<void> | void
   /** Opaque provider-owned binding captured in `prepareCall` before approval. */
   readonly binding?: unknown
+  /** Legacy bidirectional elicitation callback bound to the active MCP session. */
+  readonly elicitInput?: (serverName: string, request: ElicitRequest, signal: AbortSignal) => Promise<ElicitResult>
+  /** Explicit legacy elicitation modes advertised by the connected MCP client. */
+  readonly elicitCapabilities?: {
+    readonly form?: Record<string, unknown>
+    readonly url?: Record<string, unknown>
+  }
+  /** Modern multi-round-trip input continuation fields forwarded from `tools/call`. */
+  readonly inputResponses?: Record<string, unknown>
+  readonly requestState?: string
+  readonly clientCapabilities?: Record<string, unknown>
+  readonly callerKey?: string
 }
 
 export type GatewayPreparedCall =
@@ -88,7 +108,7 @@ export interface SessionMcpCapabilityProvider {
     descriptor: GatewayToolDescriptor,
     args: Record<string, unknown>,
     ctx: GatewayCallContext
-  ): Promise<CallToolResult>
+  ): Promise<CallToolResult | InputRequiredResult>
   /** Subscribe to underlying catalog/config changes so the gateway can emit `notifications/tools/list_changed`. */
   subscribeChanges?(onChanged: () => void): () => void
   dispose?(): Promise<void> | void
@@ -112,6 +132,10 @@ export interface IssueSessionMcpGatewayInput {
   readonly includeSkillBridge?: boolean
   /** Optional wire server name override (e.g. ACP `unique-session-mcp` suffix) for wire name length budgeting. */
   readonly wireServerName?: string
+  /** Tool exposition tier controlling whether large catalogs fold behind `tool_search` / `tool_invoke`. */
+  readonly capabilityTier?: GatewayClientCapabilityTier
+  /** Threshold above which `on-demand` tier folds tools into meta-tools (defaults to 10). */
+  readonly metaToolThreshold?: number
   /** Optional override used in tests or custom callers to supply providers directly. */
   readonly providers?: readonly SessionMcpCapabilityProvider[]
   /** When provided, skip re-evaluating capabilities if the caller already checked emptiness. */

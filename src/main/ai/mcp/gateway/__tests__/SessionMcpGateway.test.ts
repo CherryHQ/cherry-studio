@@ -1191,4 +1191,556 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       await gateway.dispose()
     }
   })
+
+  it('folds large on-demand catalogs behind tool_search/tool_invoke with zero cache-breaking list_changed', async () => {
+    const tools: GatewayToolDescriptor[] = [
+      {
+        canonicalKey: 'knowledge/kb_search',
+        wirePrefix: 'knowledge',
+        rawToolName: 'kb_search',
+        serverDisplayName: 'knowledge',
+        target: { kind: 'builtin', serverId: 'knowledge' },
+        tool: { name: 'kb_search', description: 'Search KB', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'mixed'
+      },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        canonicalKey: `ext:srv/tool_${i}`,
+        wirePrefix: 'ext_srv',
+        rawToolName: `tool_${i}`,
+        serverDisplayName: 'Docs',
+        target: { kind: 'skills' as const },
+        tool: {
+          name: `tool_${i}`,
+          description: i === 7 ? '查询项目进度' : `Tool ${i}`,
+          inputSchema: { type: 'object' as const, properties: {} }
+        },
+        providerId: 'mixed'
+      }))
+    ]
+    const provider = makeProvider('mixed', tools)
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-ondemand',
+      sessionId: 's-ondemand',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 10
+    })
+
+    const sessionId = await initSession(gateway)
+    const sseAbort = new AbortController()
+    const sseRes = await gateway.handleRequest(
+      new Request('http://127.0.0.1/v1/internal/mcp/test', {
+        method: 'GET',
+        headers: { accept: 'text/event-stream', 'mcp-session-id': sessionId },
+        signal: sseAbort.signal
+      })
+    )
+    const reader = sseRes.body!.getReader()
+    const decoder = new TextDecoder()
+    let sseData = ''
+    const pump = (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          if (value) sseData += decoder.decode(value, { stream: true })
+        }
+      } catch {
+        // Teardown.
+      }
+    })()
+
+    try {
+      const listed = await postJsonRpc(gateway, sessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      const names = (listed.json.result.tools as Array<{ name: string }>).map((t) => t.name)
+      expect(names).toEqual(['knowledge__kb_search', 'tool_search', 'tool_invoke'])
+      expect(await gateway.listApprovedToolNames()).toEqual(['knowledge__kb_search', 'tool_search', 'tool_invoke'])
+
+      // Adding another non-always-load tool must NOT emit list_changed or alter exposed tools.
+      tools.push({
+        canonicalKey: 'ext:srv/tool_extra',
+        wirePrefix: 'ext_srv',
+        rawToolName: 'tool_extra',
+        serverDisplayName: 'Docs',
+        target: { kind: 'skills' as const },
+        tool: { name: 'tool_extra', description: 'Extra tool', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'mixed'
+      })
+      await gateway.notifyToolsChanged()
+      await new Promise((r) => setTimeout(r, 120))
+      expect(sseData).not.toContain('notifications/tools/list_changed')
+
+      // Bilingual tool_search discovers deferred tool.
+      const searched = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'tool_search', arguments: { query: '项目进度' } }
+      })
+      const searchText = searched.json.result.content[0].text as string
+      expect(searchText).toContain('ext_srv__tool_7')
+
+      // tool_invoke routes through unified approveLocalLeasedMcpTool gate.
+      mcpApprovalMocks.approveLocalLeasedMcpTool.mockClear()
+      const invoked = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'tool_invoke', arguments: { name: 'ext_srv__tool_7', arguments: { hello: 'world' } } }
+      })
+      expect(invoked.json.result.content[0].text).toContain('ext:srv/tool_7')
+      expect(mcpApprovalMocks.approveLocalLeasedMcpTool).toHaveBeenCalledTimes(1)
+    } finally {
+      sseAbort.abort()
+      await reader.cancel().catch(() => {})
+      await pump
+      await gateway.dispose()
+    }
+  })
+
+  it('forwards legacy bidirectional elicitation/create with [ServerName] prefix', async () => {
+    let seenElicitResult: unknown
+    const provider = makeProvider(
+      'ext',
+      [
+        {
+          canonicalKey: 'ext:gh/needs_input',
+          wirePrefix: 'ext_gh',
+          rawToolName: 'needs_input',
+          serverDisplayName: 'GitHub',
+          target: { kind: 'skills' as const },
+          tool: { name: 'needs_input', description: 'Asks user', inputSchema: { type: 'object', properties: {} } },
+          providerId: 'ext'
+        }
+      ],
+      {
+        callImpl: async (_desc, _args, ctx) => {
+          seenElicitResult = await ctx.elicitInput?.(
+            'GitHub',
+            {
+              method: 'elicitation/create',
+              params: {
+                mode: 'form',
+                message: 'Enter branch name',
+                requestedSchema: { type: 'object', properties: { branch: { type: 'string' } } }
+              }
+            },
+            ctx.signal
+          )
+          return { content: [{ type: 'text', text: JSON.stringify(seenElicitResult) }] }
+        }
+      }
+    )
+
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-elicit',
+      sessionId: 's-elicit',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider]
+    })
+    try {
+      const initRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: { elicitation: { form: {} } },
+              clientInfo: { name: 'elicit-client', version: '1.0.0' }
+            }
+          })
+        })
+      )
+      const sessionId = initRes.headers.get('mcp-session-id')!
+      const callRes = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-session-id': sessionId
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 2,
+            method: 'tools/call',
+            params: { name: 'ext_gh__needs_input', arguments: {} }
+          })
+        })
+      )
+      const reader = callRes.body!.getReader()
+      const decoder = new TextDecoder()
+      let chunkText = ''
+      let elicitedId: number | string | undefined
+      while (elicitedId === undefined) {
+        const { value, done } = await reader.read()
+        if (done) break
+        chunkText += decoder.decode(value, { stream: true })
+        for (const line of chunkText.split('\n')) {
+          if (!line.startsWith('data:')) continue
+          const msg = JSON.parse(line.slice(5).trim())
+          if (msg.method === 'elicitation/create') {
+            expect(msg.params.message).toBe('[GitHub] Enter branch name')
+            elicitedId = msg.id
+          }
+        }
+      }
+      expect(elicitedId).toBeDefined()
+      if (elicitedId === undefined) throw new Error(`Expected elicitation/create event, got: ${chunkText}`)
+      await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-session-id': sessionId
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: elicitedId,
+            result: { action: 'accept', content: { branch: 'main' } }
+          })
+        })
+      )
+      while (!chunkText.includes('branch') || !chunkText.includes('accept')) {
+        const { value, done } = await reader.read()
+        if (done) break
+        chunkText += decoder.decode(value, { stream: true })
+      }
+      expect(seenElicitResult).toEqual({ action: 'accept', content: { branch: 'main' } })
+      await reader.cancel().catch(() => {})
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('rejects tool_search/tool_invoke when on-demand is inactive, rejects non-object arguments, and enforces approval denial', async () => {
+    const provider = makeProvider('skills', [
+      {
+        canonicalKey: 'skills/list_skills',
+        wirePrefix: 'skills',
+        rawToolName: 'list_skills',
+        target: { kind: 'skills' },
+        tool: { name: 'list_skills', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'skills'
+      }
+    ])
+
+    for (const tier of ['flat', 'native-ts', 'on-demand'] as const) {
+      const gw = new SessionMcpGateway({
+        leaseId: `lease-inactive-${tier}`,
+        sessionId: `s-inactive-${tier}`,
+        agentId: 'a1',
+        headless: false,
+        signal: new AbortController().signal,
+        permissionMode: () => 'default',
+        disabledTools: () => [],
+        interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+        providers: [provider.provider],
+        capabilityTier: tier,
+        metaToolThreshold: 10
+      })
+      try {
+        const sessionId = await initSession(gw)
+        const searchRes = await postJsonRpc(gw, sessionId, {
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'tool_search', arguments: {} }
+        })
+        expect(searchRes.json.result.isError).toBe(true)
+        const invokeRes = await postJsonRpc(gw, sessionId, {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'tool_invoke', arguments: { name: 'skills__list_skills', arguments: {} } }
+        })
+        expect(invokeRes.json.result.isError).toBe(true)
+      } finally {
+        await gw.dispose()
+      }
+    }
+
+    const activeTools: GatewayToolDescriptor[] = Array.from({ length: 3 }, (_, i) => ({
+      canonicalKey: `ext:srv/t_${i}`,
+      wirePrefix: 'ext_srv',
+      rawToolName: `t_${i}`,
+      target: { kind: 'skills' as const },
+      tool: { name: `t_${i}`, inputSchema: { type: 'object' as const, properties: {} } },
+      providerId: 'mixed'
+    }))
+    const callSpy = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'called' }] }))
+    const activeProvider = makeProvider('mixed', activeTools, { callImpl: callSpy })
+    const activeGw = new SessionMcpGateway({
+      leaseId: 'lease-active-guard',
+      sessionId: 's-active-guard',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [activeProvider.provider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1
+    })
+    try {
+      const sessionId = await initSession(activeGw)
+      await postJsonRpc(activeGw, sessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+
+      for (const badArgs of ['bad', [1], 42]) {
+        const res = await postJsonRpc(activeGw, sessionId, {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'tool_invoke', arguments: { name: 'ext_srv__t_0', arguments: badArgs } }
+        })
+        expect(res.json.result.isError).toBe(true)
+      }
+
+      mcpApprovalMocks.approveLocalLeasedMcpTool.mockRejectedValueOnce(new Error('denied by policy'))
+      const denied = await postJsonRpc(activeGw, sessionId, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'tool_invoke', arguments: { name: 'ext_srv__t_0', arguments: {} } }
+      })
+      expect(denied.json.result.isError).toBe(true)
+      expect(denied.json.result.content[0].text).toContain('denied by policy')
+      expect(callSpy).not.toHaveBeenCalled()
+    } finally {
+      await activeGw.dispose()
+    }
+  })
+
+  it('checks explicit form/url elicitation modes and declines unsupported url requests without throwing', async () => {
+    let emptyCapsHasElicit: boolean | undefined
+    let formCapsSeen: unknown
+    let urlResultSeen: unknown
+    const provider = makeProvider(
+      'elicit-modes',
+      [
+        {
+          canonicalKey: 'ext:modes/check',
+          wirePrefix: 'ext_modes',
+          rawToolName: 'check',
+          serverDisplayName: 'Modes',
+          target: { kind: 'skills' as const },
+          tool: { name: 'check', inputSchema: { type: 'object', properties: {} } },
+          providerId: 'elicit-modes'
+        }
+      ],
+      {
+        callImpl: async (_desc, args, ctx) => {
+          if (args.phase === 'empty') {
+            emptyCapsHasElicit = ctx.elicitInput !== undefined
+            return { content: [{ type: 'text', text: String(emptyCapsHasElicit) }] }
+          }
+          formCapsSeen = ctx.elicitCapabilities
+          urlResultSeen = await ctx.elicitInput?.(
+            'Modes',
+            {
+              method: 'elicitation/create',
+              params: { mode: 'url', message: 'Open URL', url: 'https://example.com', elicitationId: 'e-1' }
+            },
+            ctx.signal
+          )
+          return { content: [{ type: 'text', text: JSON.stringify(urlResultSeen) }] }
+        }
+      }
+    )
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-elicit-modes',
+      sessionId: 's-elicit-modes',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider]
+    })
+    try {
+      // Without any elicitation capability, elicitInput is disabled.
+      const noneInit = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit-modes', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: 'no-elicit', version: '1.0.0' }
+            }
+          })
+        })
+      )
+      await postJsonRpc(gateway, noneInit.headers.get('mcp-session-id')!, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'ext_modes__check', arguments: { phase: 'empty' } }
+      })
+      expect(emptyCapsHasElicit).toBe(false)
+
+      // Per MCP SDK pre-mode rule, `{ elicitation: {} }` normalizes to form-only support; url requests decline cleanly.
+      const emptyInit = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit-modes', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: { elicitation: {} },
+              clientInfo: { name: 'empty-elicit', version: '1.0.0' }
+            }
+          })
+        })
+      )
+      await postJsonRpc(gateway, emptyInit.headers.get('mcp-session-id')!, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'ext_modes__check', arguments: { phase: 'url' } }
+      })
+      expect(formCapsSeen).toEqual({ form: {} })
+      expect(urlResultSeen).toEqual({ action: 'decline' })
+
+      const formInit = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-elicit-modes', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: { elicitation: { form: {} } },
+              clientInfo: { name: 'form-only-elicit', version: '1.0.0' }
+            }
+          })
+        })
+      )
+      await postJsonRpc(gateway, formInit.headers.get('mcp-session-id')!, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'ext_modes__check', arguments: { phase: 'url' } }
+      })
+      expect(formCapsSeen).toEqual({ form: {} })
+      expect(urlResultSeen).toEqual({ action: 'decline' })
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('forwards modern input_required continuation inputResponses and requestState with server prefix', async () => {
+    let seenCallCtx: { inputResponses?: Record<string, unknown>; requestState?: string } | undefined
+    const provider = makeProvider(
+      'modern-mrtr',
+      [
+        {
+          canonicalKey: 'ext:mrtr/ask',
+          wirePrefix: 'ext_mrtr',
+          rawToolName: 'ask',
+          serverDisplayName: 'MrtrServer',
+          target: { kind: 'skills' as const },
+          tool: { name: 'ask', inputSchema: { type: 'object', properties: {} } },
+          providerId: 'modern-mrtr'
+        }
+      ],
+      {
+        callImpl: async (_desc, _args, ctx) => {
+          seenCallCtx = { inputResponses: ctx.inputResponses, requestState: ctx.requestState }
+          return {
+            resultType: 'input_required',
+            requestState: 'rs-2',
+            inputRequests: {
+              confirm: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: '[MrtrServer] Confirm action',
+                  requestedSchema: { type: 'object', properties: {} }
+                }
+              }
+            }
+          }
+        }
+      }
+    )
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-mrtr',
+      sessionId: 's-mrtr',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider]
+    })
+    try {
+      const body = {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'ext_mrtr__ask',
+          arguments: {},
+          inputResponses: { prev: { action: 'accept', content: { ok: true } } },
+          requestState: 'rs-1',
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } }
+          }
+        }
+      }
+      const res = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-mrtr', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2026-07-28',
+            'mcp-method': 'tools/call',
+            'mcp-name': 'ext_mrtr__ask'
+          },
+          body: JSON.stringify(body)
+        }),
+        body
+      )
+      const text = await res.text()
+      expect(seenCallCtx).toEqual({
+        inputResponses: { prev: { action: 'accept', content: { ok: true } } },
+        requestState: 'rs-1'
+      })
+      expect(text).toContain('rs-2')
+      expect(text).toContain('[MrtrServer] Confirm action')
+    } finally {
+      await gateway.dispose()
+    }
+  })
 })
