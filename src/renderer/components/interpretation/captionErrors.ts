@@ -2,6 +2,7 @@ import { interpretationErrorCodes, type InterpretationErrorReason } from '@share
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 export const ERROR_KEYS = {
+  plugin_disabled: 'interpretation.error.plugin_disabled',
   busy: 'interpretation.error.busy',
   invalid_request: 'interpretation.error.engine_failed',
   engine_not_found: 'interpretation.error.engine_not_found',

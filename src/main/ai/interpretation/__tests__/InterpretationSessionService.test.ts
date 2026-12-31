@@ -4,7 +4,7 @@ import { BaseService } from '@main/core/lifecycle'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine, segment, ZH_EN } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin, ZH_EN } from './interpretationHarness'
 
 describe('InterpretationSessionService', () => {
   let service: InterpretationSessionService
@@ -101,6 +101,43 @@ describe('InterpretationSessionService', () => {
     await service.stop(id)
     await expect(service.stop(id)).resolves.toMatchObject({ phase: 'stopped' })
     expect(() => service.resume(id)).toThrow('invalid_request')
+  })
+
+  describe('while the plugin is switched off', () => {
+    it('starts nothing and takes no audio', async () => {
+      switchPlugin(false)
+      await expect(start()).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+
+      switchPlugin(true)
+      await running()
+    })
+
+    it('gives the audio back when the switch moves while a session is being admitted', async () => {
+      const starting = start()
+      switchPlugin(false)
+      await expect(starting).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+      expect(phase()).toBe('idle')
+    })
+
+    it.each(['starting', 'running', 'paused'])('ends a session that is %s', async (from) => {
+      if (from === 'starting') {
+        engine.ready = new Promise(() => {})
+        await start()
+      } else {
+        const id = await running()
+        if (from === 'paused') service.pause(id)
+      }
+      expect(phase()).toBe(from)
+
+      switchPlugin(false)
+      await vi.waitFor(() => expect(phase()).toBe('stopped'))
+      expect(audioHeld).toBe(false)
+      expect(runtime.sleepHolds.size).toBe(0)
+    })
   })
 
   it('resumes into reconnecting when the connection dropped during a pause', async () => {

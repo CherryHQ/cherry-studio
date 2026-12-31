@@ -13,6 +13,7 @@ import {
   cliSkills,
   codeMatePlugin,
   computerUsePlugin,
+  isBuiltinEnabledByDefault,
   knowledgeMcp,
   webPlugin,
   type BuiltinPlugin
@@ -157,7 +158,7 @@ function toBuiltinPreset(id: string): BuiltinPluginPreset {
         : []
   return {
     id,
-    enabled: preference ? application.get('PreferenceService').get(preference) === true : true,
+    enabled: preference ? application.get('PreferenceService').get(preference) === true : isBuiltinEnabledByDefault(id),
     syncEnabled: Boolean(preference),
     skills,
     servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []

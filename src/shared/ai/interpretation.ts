@@ -3,6 +3,9 @@ import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretatio
 
 import type { UnsuitableReason } from './modelSuitability'
 
+/** The built-in plugin whose switch decides whether live interpretation exists. */
+export const LIVE_INTERPRETER_PLUGIN_ID = 'cherry.live-interpreter'
+
 /** One language direction, as BCP 47 tags. Two-way interpretation uses two directions. */
 export interface InterpretationDirection {
   readonly source: string
@@ -33,6 +36,8 @@ export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly hotwords: boolean
   /** Labels segments with a speaker. */
   readonly speakers: boolean
+  /** Plays a script and does not listen. Only a development build has such an engine. */
+  readonly demo?: 'conversation' | 'failure'
   readonly status: InterpretationEngineStatus
 }
 

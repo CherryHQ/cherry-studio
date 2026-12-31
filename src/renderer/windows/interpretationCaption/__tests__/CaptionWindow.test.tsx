@@ -2,17 +2,27 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  captionIpc,
+  CLOCK,
+  segment,
+  SESSION,
+  snapshot,
+  stateOf,
+  storedPreferences
+} from '@renderer/components/interpretation/__tests__/captionFixtures'
 import i18n from '@renderer/i18n/resolver'
 import type { CaptionSpeaker, InterpretationSnapshot } from '@shared/ai/interpretation'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { captionIpc, CLOCK, segment, SESSION, snapshot, stateOf, storedPreferences } from './captionFixtures'
-
 const platform = vi.hoisted(() => ({ isLinux: false }))
 
-vi.mock('@renderer/ipc', async () => (await import('./captionFixtures')).captionIpc.module)
+vi.mock(
+  '@renderer/ipc',
+  async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
+)
 vi.mock('@renderer/utils/platform', async (original) => ({
   ...(await original<object>()),
   get isLinux() {

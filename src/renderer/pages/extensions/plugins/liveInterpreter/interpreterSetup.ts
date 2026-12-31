@@ -1,0 +1,86 @@
+import type { InterpretationDirection, InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
+import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+
+export type SetupProblem =
+  | 'no_engine'
+  | 'engine_not_chosen'
+  | Extract<
+      InterpretationErrorReason,
+      'engine_not_found' | 'model_required' | 'key_required' | 'unsupported' | 'language_unsupported'
+    >
+
+const NOT_READY = {
+  'needs-download': 'model_required',
+  'needs-key': 'key_required',
+  unsupported: 'unsupported'
+} as const satisfies Record<Exclude<InterpretationEngineInfo['status'], 'ready'>, SetupProblem>
+
+/** Without a choice only an engine on this computer is taken, so that no sound leaves it unasked. */
+export function chosenEngine(
+  engines: readonly InterpretationEngineInfo[],
+  engineId: string | null
+): InterpretationEngineInfo | undefined {
+  if (engineId !== null) return engines.find(({ id }) => id === engineId)
+  const local = engines.filter(({ kind }) => kind === 'local')
+  return local.find(({ status }) => status === 'ready') ?? local[0]
+}
+
+export function directionsOf({ first, second, twoWay }: InterpretationLanguagePair): InterpretationDirection[] {
+  const there = { source: first, target: second }
+  return twoWay ? [there, { source: second, target: first }] : [there]
+}
+
+export function pairOf([{ source, target }, back]: readonly InterpretationDirection[]): InterpretationLanguagePair {
+  return { first: source, second: target, twoWay: back !== undefined }
+}
+
+export function canInterpret(
+  { languages }: InterpretationEngineInfo,
+  directions: readonly InterpretationDirection[]
+): boolean {
+  return directions.every(({ source, target }) =>
+    languages.some((language) => language.source === source && language.target === target)
+  )
+}
+
+/** Why a session cannot start with these settings. */
+export function setupProblem(
+  engines: readonly InterpretationEngineInfo[],
+  engineId: string | null,
+  pair: InterpretationLanguagePair
+): SetupProblem | undefined {
+  if (!engines.length) return 'no_engine'
+  const engine = chosenEngine(engines, engineId)
+  if (!engine) return engineId === null ? 'engine_not_chosen' : 'engine_not_found'
+  if (engine.status !== 'ready') return NOT_READY[engine.status]
+  return canInterpret(engine, directionsOf(pair)) ? undefined : 'language_unsupported'
+}
+
+export type LanguageSide = 'first' | 'second'
+
+/** Languages to offer on one side. What the second side can be depends on the first. */
+export function languageChoices(
+  engine: InterpretationEngineInfo | undefined,
+  pair: InterpretationLanguagePair,
+  side: LanguageSide
+): string[] {
+  const possible = (engine?.languages ?? []).flatMap(({ source, target }) => {
+    if (side === 'first') return [source]
+    return source === pair.first ? [target] : []
+  })
+  // The other side's language stays on offer, because choosing it exchanges the two.
+  return [...new Set([pair[side], ...possible, side === 'first' ? pair.second : pair.first])]
+}
+
+/** Exchanges the two when the other side's language is chosen. Falls back to one way if only that is possible. */
+export function withLanguage(
+  engine: InterpretationEngineInfo | undefined,
+  pair: InterpretationLanguagePair,
+  side: LanguageSide,
+  language: string
+): InterpretationLanguagePair {
+  const other = side === 'first' ? 'second' : 'first'
+  const next = { ...pair, [side]: language, ...(pair[other] === language && { [other]: pair[side] }) }
+  return next.twoWay && engine && !canInterpret(engine, directionsOf(next)) ? { ...next, twoWay: false } : next
+}

@@ -190,6 +190,7 @@ function scriptedEngine(
       speech: false,
       hotwords: false,
       speakers: true,
+      demo: script === failingScript ? 'failure' : 'conversation',
       status: 'ready'
     }),
     start: async (request) => {

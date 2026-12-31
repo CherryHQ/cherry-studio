@@ -1,10 +1,9 @@
+import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
 import type {
   InterpretationGap,
   InterpretationListeningState,
   InterpretationPauseReason
 } from '@shared/ai/interpretation'
-
-import type { CaptionSession } from './captionSession'
 
 /** People pause to think; only a longer silence is worth a word. */
 const QUIET_MS = 10_000

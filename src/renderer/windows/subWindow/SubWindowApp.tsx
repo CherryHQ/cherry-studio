@@ -19,6 +19,7 @@ import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import { getBuiltinUiPlugins } from '@renderer/pages/extensions/plugins/builtinUiPlugins'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { SubWindowAppShell } from '@renderer/windows/subWindow/SubWindowAppShell'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
@@ -52,7 +53,7 @@ function SubWindowApp(): React.ReactElement {
           <CodeStyleProvider>
             <FileEditSessionProvider>
               <CommandContextKeyProvider>
-                <CherryPluginUiHostProvider>
+                <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
                   <CommandProvider>
                     <TabsProvider initialDefaultTab={null} includePinnedTabs={false}>
                       <SubWindowAppShell />

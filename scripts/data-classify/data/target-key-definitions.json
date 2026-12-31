@@ -2118,6 +2118,24 @@
       "description": "Own colour of the translation in the interpretation captions as #rrggbb, or empty for the colour of the preset"
     },
     {
+      "targetKey": "feature.interpretation.engine",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "Interpretation engine that the user chose. Without one, the first ready engine on this computer is used"
+    },
+    {
+      "targetKey": "feature.interpretation.languages",
+      "type": "PreferenceTypes.InterpretationLanguagePair",
+      "defaultValue": {
+        "first": "zh",
+        "second": "en",
+        "twoWay": true
+      },
+      "status": "classified",
+      "description": "Languages of live interpretation and whether both are interpreted"
+    },
+    {
       "targetKey": "feature.interpretation.local.recognition_model",
       "type": "string",
       "defaultValue": "local-voice::x-asr-zh-en",

@@ -3,10 +3,10 @@ import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-import { ERROR_KEYS } from './captionErrors'
 import { formatDuration } from './formatDuration'
 
 interface CaptionEndCardProps {

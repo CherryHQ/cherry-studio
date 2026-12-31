@@ -25,6 +25,8 @@ import {
   PopoverTrigger,
   Tooltip
 } from '@cherrystudio/ui'
+import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
+import type { CaptionLookControls } from '@renderer/components/interpretation/useCaptionLook'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { cn } from '@renderer/utils/style'
 import type { InterpretationDirection, InterpretationSessionState } from '@shared/ai/interpretation'
@@ -32,12 +34,10 @@ import type { InterpretationCaptionContent } from '@shared/data/preference/prefe
 
 import { CaptionLanguagePanel } from './CaptionLanguagePanel'
 import { CaptionMessageIcon, type CaptionMessage } from './CaptionNoticeBar'
-import type { CaptionSession } from './captionSession'
 import { CaptionStylePanel } from './CaptionStylePanel'
 import { formatDuration } from './formatDuration'
 import { STILL, TOOLTIP_DELAY_MS } from './toolbarStyle'
 import { useCaptionLanguages } from './useCaptionLanguages'
-import type { CaptionLookControls } from './useCaptionLook'
 
 export type CaptionPanel = 'language' | 'content' | 'style'
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' }>

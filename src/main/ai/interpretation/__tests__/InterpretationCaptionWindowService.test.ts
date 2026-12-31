@@ -10,7 +10,7 @@ import { BaseService, Emitter } from '@main/core/lifecycle'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, switchPlugin } from './interpretationHarness'
 
 const LAPTOP = { x: 0, y: 0, width: 1440, height: 900 }
 const PROJECTOR = { x: 1440, y: 0, width: 1920, height: 1080 }
@@ -121,6 +121,20 @@ describe('InterpretationCaptionWindowService', () => {
   }
 
   describe('staying together with the session', () => {
+    it('closes when the plugin is switched off, also after the session has ended', async () => {
+      await running()
+      switchPlugin(false)
+      expect(manager.window).toBeUndefined()
+      await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+
+      switchPlugin(true)
+      await running()
+      await sessions.stop((state() as { sessionId: string }).sessionId)
+      expect(manager.window).toBeDefined()
+      switchPlugin(false)
+      expect(manager.window).toBeUndefined()
+    })
+
     it('opens with the session and reuses the window for the next one', async () => {
       const window = await running()
       expect(window.visible).toBe(true)

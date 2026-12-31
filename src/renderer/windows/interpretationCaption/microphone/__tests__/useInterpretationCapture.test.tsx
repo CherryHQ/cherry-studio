@@ -1,15 +1,17 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { captionIpc } from '@renderer/components/interpretation/__tests__/captionFixtures'
 import type { InterpretationCaptureRequest } from '@shared/ai/interpretation'
-
-import { captionIpc } from '../../__tests__/captionFixtures'
 
 /** Answers `start()`; a device that never opens leaves it pending. */
 let opening: () => Promise<void> = async () => undefined
 const started: Array<{ captureId: string; deviceId: string | null; close: ReturnType<typeof vi.fn> }> = []
 
-vi.mock('@renderer/ipc', async () => (await import('../../__tests__/captionFixtures')).captionIpc.module)
+vi.mock(
+  '@renderer/ipc',
+  async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
+)
 vi.mock('../InterpretationCapture', () => ({
   InterpretationCapture: class {
     close = vi.fn(async () => undefined)

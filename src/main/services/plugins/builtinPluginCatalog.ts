@@ -7,6 +7,7 @@ import { filesPlugin, filesMcp } from './builtin/files/plugin'
 import { genUiPlugin, genUiMcp } from './builtin/genUi/plugin'
 import { imagePlugin } from './builtin/imageGeneration/plugin'
 import { knowledgePlugin, knowledgeMcp } from './builtin/knowledge/plugin'
+import { liveInterpreterPlugin } from './builtin/liveInterpreter/plugin'
 import { schedulesPlugin, schedulesMcp } from './builtin/schedules/plugin'
 import { webPlugin } from './builtin/webSearch/plugin'
 import {
@@ -57,7 +58,8 @@ export const builtinAgentPlugins = [
   imagePlugin,
   genUiPlugin,
   ...automationPlugins,
-  codeMatePlugin
+  codeMatePlugin,
+  liveInterpreterPlugin
 ] as const
 
 export type BuiltinPlugin = (typeof builtinAgentPlugins)[number]
@@ -112,6 +114,12 @@ for (const plugin of builtinAgentPlugins) {
 export function builtinPreference(pluginId: string) {
   const plugin = builtinAgentPlugins.find((p) => p.id === pluginId)
   return plugin && 'preference' in plugin ? plugin.preference : undefined
+}
+
+/** Applies when the plugin's row is created. From then on the row decides. */
+export function isBuiltinEnabledByDefault(pluginId: string): boolean {
+  const plugin = builtinAgentPlugins.find((p) => p.id === pluginId)
+  return !(plugin && 'defaultEnabled' in plugin) || plugin.defaultEnabled
 }
 
 export function builtinSkillOwner(skill: { source: string; folderName: string; namespace: string | null }) {

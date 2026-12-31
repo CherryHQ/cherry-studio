@@ -5,7 +5,13 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
-import type { CaptionWindowPlacement, InterpretationPhase, InterpretationSessionState } from '@shared/ai/interpretation'
+import { builtinPluginState, isBuiltinEnabled } from '@main/services/plugins/builtinPluginState'
+import {
+  LIVE_INTERPRETER_PLUGIN_ID,
+  type CaptionWindowPlacement,
+  type InterpretationPhase,
+  type InterpretationSessionState
+} from '@shared/ai/interpretation'
 import type { InputFor } from '@shared/ipc/types'
 
 import {
@@ -40,7 +46,8 @@ type CaptionView = {
 
 /**
  * Keeps the caption window and the session together, so that nothing listens without a visible sign: the window
- * opens when a session starts, closing it stops the session, and hiding it pauses the session.
+ * opens when a session starts, closing it stops the session, and hiding it pauses the session. Switching the
+ * plugin off closes it.
  */
 @Injectable('InterpretationCaptionWindowService')
 @ServicePhase(Phase.WhenReady)
@@ -61,6 +68,11 @@ export class InterpretationCaptionWindowService extends BaseService {
       wm.onWindowDestroyedByType(WindowType.InterpretationCaption, () => {
         this.view = undefined
         this.stopSession()
+      })
+    )
+    this.registerDisposable(
+      builtinPluginState.onChanged(() => {
+        if (this.view && !isBuiltinEnabled(LIVE_INTERPRETER_PLUGIN_ID)) wm.close(this.view.id)
       })
     )
 

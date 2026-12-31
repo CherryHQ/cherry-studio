@@ -93,6 +93,8 @@ export enum SelectionFilterMode {
   Blacklist = 'blacklist'
 }
 
+/** BCP 47 tags. One way means from `first` to `second`. */
+export type InterpretationLanguagePair = { first: string; second: string; twoWay: boolean }
 export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'original'
 /** Colours only. Size, lines and opacity are separate choices. */
 export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
