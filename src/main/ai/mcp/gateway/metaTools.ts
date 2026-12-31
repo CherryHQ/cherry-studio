@@ -123,7 +123,7 @@ export const GATEWAY_CODEMODE_TOOL: Tool = {
   title: 'Run JavaScript codemode',
   description:
     `${CODEMODE_DESCRIPTION}\n` +
-    'This tool orchestrates Cherry Studio gateway tools in an isolated QuickJS sandbox (use `automation__js` instead for interactive browser DOM automation). Every nested `tools.<name>(args)` call enforces the same approval and policy gates as direct calls; if a tool requires multi-step `input_required` continuation, call it directly via `tool_invoke`.',
+    'This tool orchestrates Cherry Studio gateway tools in an isolated QuickJS sandbox (use `automation__js` instead for interactive browser DOM automation). Every nested `tools.<name>(args)` call enforces the same approval and policy gates as direct calls; if a tool requires multi-step `input_required` continuation, call it directly via `tool_invoke`. Nested calls resolve to `structuredContent` when present, a plain string for text-only results, an image block (or array) for image-only results, or `{ text, images, content }` when a tool returns both text and images — pass each block in `result.images` to `image(block)` to return images (such as QR codes) to the user.',
   inputSchema: {
     type: 'object',
     properties: {

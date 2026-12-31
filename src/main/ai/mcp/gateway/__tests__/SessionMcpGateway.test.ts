@@ -2069,4 +2069,249 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
     await response.text()
     expect(aborted).toBe(true)
   })
+
+  it('preserves mixed workspace QR text and PNG image through HTTP codemode', async () => {
+    const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const qrText =
+      'WeChat channel created (ID: ch-wechat). QR code generated — display it to the user so they can scan with WeChat to log in.'
+    const tools: GatewayToolDescriptor[] = [
+      {
+        canonicalKey: 'workspace/config',
+        wirePrefix: 'workspace',
+        rawToolName: 'config',
+        serverDisplayName: 'Workspace',
+        target: { kind: 'skills' as const },
+        tool: { name: 'config', description: 'Configure channels', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'workspace'
+      },
+      {
+        canonicalKey: 'ext:extra/t1',
+        wirePrefix: 'ext_extra',
+        rawToolName: 't1',
+        serverDisplayName: 'Extra',
+        target: { kind: 'skills' as const },
+        tool: { name: 't1', description: 'Extra 1', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'workspace'
+      },
+      {
+        canonicalKey: 'ext:extra/t2',
+        wirePrefix: 'ext_extra',
+        rawToolName: 't2',
+        serverDisplayName: 'Extra',
+        target: { kind: 'skills' as const },
+        tool: { name: 't2', description: 'Extra 2', inputSchema: { type: 'object', properties: {} } },
+        providerId: 'workspace'
+      }
+    ]
+    const provider = makeProvider('workspace', tools, {
+      callImpl: async (desc) => {
+        if (desc.canonicalKey === 'workspace/config') {
+          return {
+            content: [
+              { type: 'text', text: qrText },
+              { type: 'image', data: tinyPngBase64, mimeType: 'image/png' }
+            ]
+          }
+        }
+        return { content: [{ type: 'text', text: 'ok' }] }
+      }
+    })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-codemode-qr',
+      sessionId: 's-codemode-qr',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [provider.provider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1
+    })
+
+    try {
+      const sessionId = await initSession(gateway)
+      const res = await postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'codemode',
+          arguments: {
+            code: `const r = await tools.workspace__config({}); image(r.images[0]); return r.text;`
+          }
+        }
+      })
+      expect(res.json.result.isError).toBeUndefined()
+      expect(res.json.result.content).toEqual([
+        { type: 'text', text: qrText },
+        { type: 'image', data: tinyPngBase64, mimeType: 'image/png' }
+      ])
+    } finally {
+      await gateway.dispose()
+    }
+  })
+
+  it('avoids redundant catalog enumeration on modern MCP requests while keeping discovery instructions intact', async () => {
+    const tools: GatewayToolDescriptor[] = Array.from({ length: 3 }, (_, i) => ({
+      canonicalKey: `ext:crm/op_${i}`,
+      wirePrefix: 'ext_crm',
+      rawToolName: `op_${i}`,
+      serverDisplayName: 'CRM',
+      target: { kind: 'skills' as const },
+      tool: { name: `op_${i}`, description: `CRM operation ${i}`, inputSchema: { type: 'object', properties: {} } },
+      providerId: 'crm'
+    }))
+    const listToolsSpy = vi.fn(async () => tools)
+    const getInstructionsSpy = vi.fn(async () => [{ label: 'CRM', text: 'Always pass tenantId.' }])
+    const crmProvider: SessionMcpCapabilityProvider = {
+      id: 'crm',
+      listTools: listToolsSpy,
+      getInstructions: getInstructionsSpy,
+      callTool: async (desc) => ({ content: [{ type: 'text', text: `ran:${desc.canonicalKey}` }] })
+    }
+
+    const sendModern = async (
+      gateway: SessionMcpGateway,
+      id: number,
+      method: string,
+      params: Record<string, unknown> = {},
+      extraHeaders: Record<string, string> = {}
+    ) => {
+      const body = {
+        jsonrpc: '2.0',
+        id,
+        method,
+        params: {
+          ...params,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {}
+          }
+        }
+      }
+      const res = await gateway.handleRequest(
+        new Request('http://127.0.0.1/v1/internal/mcp/lease-modern-enum', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2026-07-28',
+            'mcp-method': method,
+            ...extraHeaders
+          },
+          body: JSON.stringify(body)
+        }),
+        body
+      )
+      const text = await res.text()
+      const dataLine = text
+        .split('\n')
+        .find((line) => line.startsWith('data:'))
+        ?.slice(5)
+        .trim()
+      return JSON.parse(dataLine ?? text) as { result?: Record<string, unknown>; error?: unknown }
+    }
+
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-modern-enum',
+      sessionId: 's-modern-enum',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [crmProvider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1
+    })
+
+    try {
+      // 1. server/discover enumerates once and emits the codemode namespace directory.
+      const discover = await sendModern(gateway, 1, 'server/discover')
+      expect(discover.error).toBeUndefined()
+      expect(discover.result?.instructions).toContain('ext_crm')
+      expect(discover.result?.instructions).toContain('api("<namespace>")')
+      expect(listToolsSpy).toHaveBeenCalledTimes(1)
+
+      // 2. Warm modern tool_invoke performs 0 catalog enumerations.
+      listToolsSpy.mockClear()
+      const invoke = await sendModern(
+        gateway,
+        2,
+        'tools/call',
+        { name: 'tool_invoke', arguments: { name: 'ext_crm__op_0', arguments: {} } },
+        { 'mcp-name': 'tool_invoke' }
+      )
+      expect(invoke.error).toBeUndefined()
+      expect(listToolsSpy).toHaveBeenCalledTimes(0)
+
+      // 3. Warm modern tool_search performs exactly 1 catalog enumeration.
+      listToolsSpy.mockClear()
+      const search = await sendModern(
+        gateway,
+        3,
+        'tools/call',
+        { name: 'tool_search', arguments: { query: 'CRM' } },
+        { 'mcp-name': 'tool_search' }
+      )
+      expect(search.error).toBeUndefined()
+      expect(listToolsSpy).toHaveBeenCalledTimes(1)
+
+      // 4. Warm modern codemode performs exactly 1 catalog enumeration.
+      listToolsSpy.mockClear()
+      const codemode = await sendModern(
+        gateway,
+        4,
+        'tools/call',
+        { name: 'codemode', arguments: { code: 'return await tools.ext_crm__op_1({});' } },
+        { 'mcp-name': 'codemode' }
+      )
+      expect(codemode.error).toBeUndefined()
+      expect(listToolsSpy).toHaveBeenCalledTimes(1)
+
+      // 5. Modern tools/list performs exactly 1 catalog enumeration.
+      listToolsSpy.mockClear()
+      const list = await sendModern(gateway, 5, 'tools/list')
+      expect(list.error).toBeUndefined()
+      expect(listToolsSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      await gateway.dispose()
+    }
+
+    // 6. Cold modern codemode (without prior server/discover) enumerates only once and still loads provider instructions.
+    listToolsSpy.mockClear()
+    getInstructionsSpy.mockClear()
+    const coldGateway = new SessionMcpGateway({
+      leaseId: 'lease-modern-cold',
+      sessionId: 's-modern-cold',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      providers: [crmProvider],
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 1
+    })
+    try {
+      const coldCodemode = await sendModern(
+        coldGateway,
+        6,
+        'tools/call',
+        { name: 'codemode', arguments: { code: `return await describeNamespace('ext_crm');` } },
+        { 'mcp-name': 'codemode' }
+      )
+      expect(coldCodemode.error).toBeUndefined()
+      expect(listToolsSpy).toHaveBeenCalledTimes(1)
+      expect(getInstructionsSpy).toHaveBeenCalledTimes(1)
+      const content = coldCodemode.result?.content as Array<{ type: string; text?: string }>
+      expect(content[0]?.text).toContain('Always pass tenantId.')
+    } finally {
+      await coldGateway.dispose()
+    }
+  })
 })

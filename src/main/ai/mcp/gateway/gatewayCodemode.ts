@@ -71,6 +71,13 @@ function extractImageParts(result: CallToolResult): Array<{ type: 'image'; data:
   return parts
 }
 
+export interface NestedMixedToolResult {
+  readonly text: string
+  readonly images: readonly { readonly type: 'image'; readonly data: string; readonly mimeType: string }[]
+  readonly content: CallToolResult['content']
+  readonly structuredContent?: unknown
+}
+
 function unpackNestedToolResult(wireName: string, result: CallToolResult | InputRequiredResult): unknown {
   if (isInputRequiredResult(result)) {
     throw new Error(
@@ -81,14 +88,27 @@ function unpackNestedToolResult(wireName: string, result: CallToolResult | Input
     const message = extractTextParts(result).join('\n').trim()
     throw new Error(message || `Tool ${wireName} failed`)
   }
-  if (result.structuredContent !== undefined) {
-    return result.structuredContent
-  }
   const textParts = extractTextParts(result)
+  const imageParts = extractImageParts(result)
+  if (result.structuredContent !== undefined) {
+    if (imageParts.length === 0) return result.structuredContent
+    return {
+      structuredContent: result.structuredContent,
+      ...(textParts.length > 0 ? { text: textParts.join('\n') } : {}),
+      images: imageParts,
+      content: result.content
+    }
+  }
+  if (textParts.length > 0 && imageParts.length > 0) {
+    return {
+      text: textParts.join('\n'),
+      images: imageParts,
+      content: result.content
+    } satisfies NestedMixedToolResult
+  }
   if (textParts.length > 0) {
     return textParts.join('\n')
   }
-  const imageParts = extractImageParts(result)
   if (imageParts.length === 1) {
     return imageParts[0]
   }
@@ -137,7 +157,11 @@ function truncateTextToBudget(text: string, maxTokens: number): string {
   return `Warning: truncated output (original ~${Math.ceil(text.length / CHARS_PER_TOKEN)} tokens)\n\n${head}\n…${Math.ceil(removed / CHARS_PER_TOKEN)} tokens truncated…\n${tail}`
 }
 
-function formatCodemodeCallResult(result: CodemodeResult, maxOutputTokens: number): CallToolResult {
+function formatCodemodeCallResult(
+  result: CodemodeResult,
+  maxOutputTokens: number,
+  nestedReturnedImages = 0
+): CallToolResult {
   const items: CodemodeOutputItem[] = [...result.output]
   if (result.ok && result.value !== undefined) {
     items.push({ type: 'text', text: stringifyReturnValue(result.value) })
@@ -175,6 +199,11 @@ function formatCodemodeCallResult(result: CodemodeResult, maxOutputTokens: numbe
   }
   if (droppedImages > 0) {
     sections.push(`[${droppedImages} additional image(s) omitted beyond the ${MAX_OUTPUT_IMAGES}-image limit]`)
+  }
+  if (result.ok && nestedReturnedImages > 0 && imageBlocks.length === 0) {
+    sections.push(
+      `Note: nested tool call(s) returned ${nestedReturnedImages} image${nestedReturnedImages === 1 ? '' : 's'} that the script did not emit via image(block). Pass each image block from result.images to image(block) to return them.`
+    )
   }
   if (!result.ok) {
     sections.push(`Script error:\n${formatCodemodeError(result)}`)
@@ -255,6 +284,7 @@ export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promis
 
   const catalog = buildGatewayDiscoveryCatalog(input.mappedTools, input.instructionSections)
   const globals = buildDiscoveryGlobals(catalog, () => waitTimer.touch())
+  let nestedReturnedImages = 0
 
   const tools: CodemodeTool[] = input.mappedTools.map((entry) => ({
     name: entry.wireName,
@@ -274,6 +304,9 @@ export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promis
         onActivity: () => waitTimer.touch()
       })
       waitTimer.touch()
+      if (!isInputRequiredResult(result) && result.isError !== true) {
+        nestedReturnedImages += extractImageParts(result).length
+      }
       return unpackNestedToolResult(entry.wireName, result)
     }
   }))
@@ -304,10 +337,11 @@ export async function runGatewayCodemode(input: RunGatewayCodemodeInput): Promis
           ...result,
           error: { kind: 'timeout', message }
         },
-        maxOutputTokens
+        maxOutputTokens,
+        nestedReturnedImages
       )
     }
-    return formatCodemodeCallResult(result, maxOutputTokens)
+    return formatCodemodeCallResult(result, maxOutputTokens, nestedReturnedImages)
   } finally {
     unregister?.()
     waitTimer.dispose()

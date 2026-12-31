@@ -239,4 +239,77 @@ describe('gatewayCodemode', () => {
     })
     expect(oversized).toEqual(baseStore)
   })
+
+  it('preserves mixed text and image MCP results (e.g. workspace QR auth) while keeping text-only scalar returns', async () => {
+    const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const mappedTools = [
+      makeMapped('workspace/config', 'workspace__config', 'Workspace', 'Manage workspace channels', {
+        wirePrefix: 'workspace'
+      }),
+      makeMapped('ext:notes/ping', 'ext_notes__ping', 'Notes', 'Return plain text', {
+        wirePrefix: 'ext_notes'
+      })
+    ]
+
+    const executeTool = vi.fn(async (entry: GatewayMappedTool): Promise<CallToolResult> => {
+      if (entry.wireName === 'workspace__config') {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: 'WeChat channel created (ID: ch-1). QR code generated — display it to the user so they can scan with WeChat to log in.'
+            },
+            {
+              type: 'image',
+              data: tinyPngBase64,
+              mimeType: 'image/png'
+            }
+          ]
+        }
+      }
+      return { content: [{ type: 'text', text: 'pong' }] }
+    })
+
+    // Mixed text + image result exposes { text, images, content } so callers can forward QR images via image(),
+    // while text-only calls continue returning a plain string.
+    const withImage = await runGatewayCodemode({
+      code: `
+        const ping = await tools.ext_notes__ping({});
+        const qr = await tools.workspace__config({ action: 'add_channel', type: 'wechat' });
+        if (typeof ping !== 'string') throw new Error('expected scalar string for text-only tool');
+        if (!Array.isArray(qr.images) || qr.images.length !== 1) throw new Error('missing QR image');
+        if (!Array.isArray(qr.content) || qr.content.length !== 2) throw new Error('missing raw content');
+        image(qr.images[0]);
+        return { ping, instructions: qr.text };
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      executeTool
+    })
+
+    expect(withImage.isError).toBeUndefined()
+    expect(withImage.content).toHaveLength(2)
+    expect(withImage.content[0]).toMatchObject({ type: 'text' })
+    const summaryText = (withImage.content[0] as { type: 'text'; text: string }).text
+    expect(summaryText).toContain('WeChat channel created (ID: ch-1)')
+    expect(summaryText).toContain('"ping": "pong"')
+    expect(summaryText).not.toContain('not emitted via image(block)')
+    expect(withImage.content[1]).toEqual({ type: 'image', data: tinyPngBase64, mimeType: 'image/png' })
+
+    // If a script omits image() after a nested tool returns image(s), surface an actionable hint.
+    const omittedImage = await runGatewayCodemode({
+      code: `
+        const qr = await tools.workspace__config({ action: 'add_channel', type: 'feishu' });
+        return qr.text;
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      executeTool
+    })
+    expect(omittedImage.isError).toBeUndefined()
+    expect(omittedImage.content).toHaveLength(1)
+    expect((omittedImage.content[0] as { type: 'text'; text: string }).text).toContain(
+      'returned 1 image that the script did not emit via image(block)'
+    )
+  })
 })

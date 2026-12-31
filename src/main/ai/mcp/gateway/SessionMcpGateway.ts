@@ -131,6 +131,30 @@ async function isModernSubscriptionRequest(request: Request, parsedBody?: unknow
   return isSubscriptionsListenBody(cloned)
 }
 
+function isDiscoveryMethodBody(body: unknown): boolean {
+  if (Array.isArray(body)) return body.some(isDiscoveryMethodBody)
+  if (!body || typeof body !== 'object') return false
+  const method = (body as { method?: unknown }).method
+  return method === 'server/discover' || method === 'initialize'
+}
+
+async function isModernDiscoveryRequest(request: Request, parsedBody?: unknown): Promise<boolean> {
+  if (request.method !== 'POST') return false
+  if (parsedBody !== undefined) return isDiscoveryMethodBody(parsedBody)
+  const headerMethod = request.headers.get('mcp-method')
+  if (headerMethod) return headerMethod === 'server/discover' || headerMethod === 'initialize'
+  const cloned = await request
+    .clone()
+    .json()
+    .catch(() => undefined)
+  return isDiscoveryMethodBody(cloned)
+}
+
+interface ModernRequestContext {
+  readonly callerKey: string
+  readonly includeInstructions: boolean
+}
+
 export interface SessionMcpGatewayConfig {
   readonly leaseId: string
   readonly sessionId: string
@@ -168,13 +192,14 @@ export class SessionMcpGateway {
   private readonly subscriptions: Array<() => void> = []
   private readonly lastDescriptorsByProvider = new Map<string, readonly GatewayToolDescriptor[]>()
   private readonly modernHandler: McpHttpHandler
-  private readonly callerStorage = new AsyncLocalStorage<string>()
+  private readonly modernContextStorage = new AsyncLocalStorage<ModernRequestContext>()
   private readonly sessionKeyStorage = new AsyncLocalStorage<string>()
   private readonly activeSandboxes = new Set<CodemodeSandbox>()
   private readonly codemodeStores = new Map<string, Record<string, unknown>>()
   private readonly capabilityTier: GatewayClientCapabilityTier
   private readonly metaToolThreshold: number
   private onDemandActive = false
+  private hasCollectedInstructions = false
   private lastInstructionSections: GatewayInstructionSection[] = []
   private turnAbort = new AbortController()
   private evalInFlight?: Promise<Tool[]>
@@ -195,7 +220,13 @@ export class SessionMcpGateway {
     this.capabilityTier = config.capabilityTier ?? 'flat'
     this.metaToolThreshold = config.metaToolThreshold ?? DEFAULT_META_TOOL_THRESHOLD
     this.providers = config.providers
-    this.modernHandler = createMcpHandler(() => this.createProtocolServer(), { legacy: 'reject' })
+    this.modernHandler = createMcpHandler(
+      () =>
+        this.createProtocolServer({
+          includeInstructions: this.modernContextStorage.getStore()?.includeInstructions ?? true
+        }),
+      { legacy: 'reject' }
+    )
     for (const provider of this.providers) {
       this.providerById.set(provider.id, provider)
       if (provider.subscribeChanges) {
@@ -410,7 +441,7 @@ export class SessionMcpGateway {
     )
   }
 
-  private async collectInstructions(): Promise<string | undefined> {
+  private async collectInstructionSections(): Promise<GatewayInstructionSection[]> {
     const ctx = this.evalContext()
     const collected: GatewayInstructionSection[] = []
     await Promise.all(
@@ -429,6 +460,12 @@ export class SessionMcpGateway {
       })
     )
     this.lastInstructionSections = collected
+    this.hasCollectedInstructions = true
+    return collected
+  }
+
+  private async collectInstructions(): Promise<string | undefined> {
+    const collected = await this.collectInstructionSections()
     const aggregated = aggregateInstructionSections(collected)
     if (this.capabilityTier === 'on-demand') {
       await this.evaluateTools()
@@ -442,8 +479,8 @@ export class SessionMcpGateway {
     return aggregated
   }
 
-  private async createProtocolServer(): Promise<Server> {
-    const instructions = await this.collectInstructions()
+  private async createProtocolServer(options?: { readonly includeInstructions?: boolean }): Promise<Server> {
+    const instructions = options?.includeInstructions === false ? undefined : await this.collectInstructions()
     const server = new Server(
       { name: CHERRY_GATEWAY_SERVER_NAME, version: '1.0.0' },
       {
@@ -467,6 +504,7 @@ export class SessionMcpGateway {
       const args =
         rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
 
+      let evaluatedInCall = false
       if (
         (requestedName === GATEWAY_TOOL_SEARCH_NAME ||
           requestedName === GATEWAY_TOOL_INVOKE_NAME ||
@@ -475,10 +513,11 @@ export class SessionMcpGateway {
         this.capabilityTier === 'on-demand'
       ) {
         await this.evaluateTools()
+        evaluatedInCall = true
       }
 
       if (this.onDemandActive && requestedName === GATEWAY_TOOL_SEARCH_NAME) {
-        await this.evaluateTools()
+        if (!evaluatedInCall) await this.evaluateTools()
         const result = searchGatewayTools(this.lastMappedTools, {
           query: typeof args.query === 'string' ? args.query : undefined,
           server: typeof args.server === 'string' ? args.server : undefined,
@@ -499,8 +538,10 @@ export class SessionMcpGateway {
             content: [{ type: 'text', text: 'codemode requires a non-empty `code` string.' }]
           }
         }
-        await this.evaluateTools()
-        const storeKey = this.sessionKeyStorage.getStore() ?? this.callerStorage.getStore() ?? '__lease__'
+        if (!evaluatedInCall) await this.evaluateTools()
+        if (!this.hasCollectedInstructions) await this.collectInstructionSections()
+        const storeKey =
+          this.sessionKeyStorage.getStore() ?? this.modernContextStorage.getStore()?.callerKey ?? '__lease__'
         const scriptSignals = [this.config.signal, ctx.mcpReq.signal, this.turnAbort.signal]
         if (this.config.turnSignal) scriptSignals.push(this.config.turnSignal())
         const scriptSignal = AbortSignal.any(scriptSignals)
@@ -726,6 +767,7 @@ export class SessionMcpGateway {
         }
       : undefined
 
+    const modernCallerKey = this.modernContextStorage.getStore()?.callerKey
     const callCtx: GatewayCallContext = {
       ...evalCtx,
       signal,
@@ -738,7 +780,7 @@ export class SessionMcpGateway {
       ...(inputResponses !== undefined ? { inputResponses } : {}),
       ...(typeof requestState === 'string' ? { requestState } : {}),
       ...(envelopeCaps ? { clientCapabilities: envelopeCaps } : {}),
-      ...(this.callerStorage.getStore() ? { callerKey: this.callerStorage.getStore() } : {}),
+      ...(modernCallerKey ? { callerKey: modernCallerKey } : {}),
       ...(onExternalWait ? { onExternalWait } : {})
     }
     try {
@@ -944,6 +986,7 @@ export class SessionMcpGateway {
     const mcpSessionId = request.headers.get('mcp-session-id')
     if (!mcpSessionId && !(await isLegacyRequest(request, parsedBody))) {
       const isModernSubscription = await isModernSubscriptionRequest(request, parsedBody)
+      const includeInstructions = await isModernDiscoveryRequest(request, parsedBody)
       if (this.disposed) {
         return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
       }
@@ -951,7 +994,7 @@ export class SessionMcpGateway {
       const callerKey = createHash('sha256')
         .update(`${request.headers.get('authorization') ?? ''}\0${request.headers.get('mcp-session-id') ?? ''}`)
         .digest('hex')
-      const response = await this.callerStorage.run(callerKey, () =>
+      const response = await this.modernContextStorage.run({ callerKey, includeInstructions }, () =>
         this.modernHandler.fetch(request, parsedBody !== undefined ? { parsedBody } : undefined)
       )
       return isModernSubscription ? this.trackSseResponse(request, response, { allowPostSubscription: true }) : response
