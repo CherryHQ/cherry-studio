@@ -29,7 +29,7 @@ import {
 } from '@shared/utils/pluginSurfaces'
 import { validateSubmission } from '@shared/utils/surfaceForm'
 
-import { type Binding, bindSurface } from './surfaceBindings'
+import { type Binding, bindingKey, bindSurface } from './surfaceBindings'
 import { WorkspaceChoices } from './WorkspaceChoices'
 
 const logger = loggerService.withContext('SurfacePublication')
@@ -222,7 +222,8 @@ export class SurfacePublication {
   async invoke(owner: Owner, input: SurfaceInvocation, signal: AbortSignal): Promise<SurfaceResult> {
     const { revision, slot, ref, form } = input
     const view = this.views.get(owner.instance)
-    const binding = view?.bindings.get(ref)
+    const keyForBinding = bindingKey(slot, ref)
+    const binding = view?.bindings.get(keyForBinding)
     if (
       !view ||
       view.owner.windowId !== owner.windowId ||
@@ -234,7 +235,7 @@ export class SurfacePublication {
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, this.accountLifetime.signal])
     const verify = () => {
       signal.throwIfAborted()
-      if (view.revision !== revision || view.bindings.get(ref) !== binding) throw new Error('Stale action')
+      if (view.revision !== revision || view.bindings.get(keyForBinding) !== binding) throw new Error('Stale action')
       if (binding.kind === 'command' && binding.permission && !this.allows?.(binding.permission))
         throw new Error('Command permission revoked')
     }
@@ -277,7 +278,7 @@ export class SurfacePublication {
       if (this.provider.rememberSelection) {
         await this.provider.rememberSelection(view.scope.sessionId, action, signal)
         signal.throwIfAborted()
-        if (view.bindings.get(ref) !== binding) throw new Error('Stale action')
+        if (view.bindings.get(keyForBinding) !== binding) throw new Error('Stale action')
       }
       const existing = this.selections.get(key)
       if (existing && existing.windowId === owner.windowId && samePageAction(existing.action, action)) {

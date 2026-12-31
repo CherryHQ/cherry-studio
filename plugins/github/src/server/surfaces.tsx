@@ -99,14 +99,13 @@ function snapshot(
   const checks = count ? labels['details.pr.checks_failed'].replace('{{count}}', String(count)) : primary.label
   const number = '#' + primary.row.number
   const more = entries.length > 1 ? '+' + (entries.length - 1) : ''
-  if (supportsBadgeAction) actions.push({ ref: primary.id, route: 'detail', target: primary.target, tab: primary.tab })
   return {
     header,
     actions,
     badge: {
       tone: primary.tone,
       label: [number, primary.state, checks, more].filter(Boolean).join(' · '),
-      ...(supportsBadgeAction && { actionRef: primary.id, icon: primary.icon }),
+      ...(supportsBadgeAction && { actionRef: primary.ref, icon: primary.icon }),
       content: genUi(
         <ui.Stack id="status" direction="horizontal" align="center" gap="xs">
           {!supportsBadgeAction && (

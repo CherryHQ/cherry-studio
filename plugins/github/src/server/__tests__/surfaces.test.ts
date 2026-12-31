@@ -189,10 +189,12 @@ it.each([
     expect(reading.badge?.icon).toEqual({ symbol, tone })
     expect(reading.badge?.label).toContain(zh['pr.checks.state.pending'])
     expect(reading.badge?.content?.elements.filter((node) => node.type === 'Icon')).toHaveLength(0)
-    const badgeAction = reading.actions.find((action) => action.ref === reading.badge?.actionRef)
-    expect(badgeAction?.tab).toEqual({ label: '#42 · ' + state, icon: { symbol, tone } })
-    const summaryAction = reading.actions.find((action) => action.ref !== reading.badge?.actionRef)
-    expect(summaryAction?.tab).toEqual({ label: '#42 · ' + state, icon: { symbol, tone } })
+    const detailActions = reading.actions.filter((item) => item.route === 'detail')
+    expect(detailActions).toHaveLength(1)
+    expect(detailActions[0]).toMatchObject({
+      ref: reading.badge?.actionRef,
+      tab: { label: '#42 · ' + state, icon: { symbol, tone } }
+    })
   }
 )
 

@@ -429,14 +429,13 @@ it('reuses the selection token across slots for the same target, projects select
     const base = snapshot(42, 13)
     return {
       ...base,
-      badge: { label: '#42', tone: 'neutral' as const, actionRef: 'badge-42' },
+      badge: { label: '#42', tone: 'neutral' as const, actionRef: 'pr-42' },
       actions: [
         { ...base.actions[0], tab: pr42Tab },
         {
           ...base.actions[1],
           tab: { label: '#13 · Draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' as const } }
-        },
-        { ref: 'badge-42', route: 'detail', target: { repo: 'demo', number: 42 }, tab: pr42Tab }
+        }
       ]
     }
   }
@@ -451,10 +450,10 @@ it('reuses the selection token across slots for the same target, projects select
   expect(firstResult).toEqual({ kind: 'page', token: expect.any(String), tab: pr42Tab })
   const firstToken = firstResult.kind === 'page' ? firstResult.token : ''
 
-  // Re-activating the same target via the sidebar badge (different ref/slot) reuses the token.
+  // Re-activating the same target via the sidebar badge (sharing the same page actionRef) reuses the token.
   const badgeResult = await publication.invoke(
     windowA,
-    { slot: 'badge', revision: firstRead.revision, ref: 'badge-42' },
+    { slot: 'badge', revision: firstRead.revision, ref: 'pr-42' },
     signal
   )
   expect(badgeResult).toEqual({ kind: 'page', token: firstToken, tab: pr42Tab })

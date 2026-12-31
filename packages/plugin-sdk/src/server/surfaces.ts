@@ -121,7 +121,7 @@ export interface SurfaceSnapshot<Action extends SurfaceBinding = SurfaceBinding>
     /** Optional leading status icon on hosts with interactive badges. */
     readonly icon?: SurfaceIcon
     readonly content?: GenUiInput
-    /** A unique page action for the whole badge. Its content remains read-only. */
+    /** A page action for the whole badge; may share a page actionRef with another slot. */
     readonly actionRef?: string
     readonly tone: 'success' | 'warning' | 'error' | 'neutral'
   }
