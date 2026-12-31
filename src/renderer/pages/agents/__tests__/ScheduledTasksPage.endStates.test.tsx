@@ -126,7 +126,14 @@ async function openPage({
   ]
   vi.spyOn(dataApiService, 'get').mockImplementation(async (path, options) => {
     const query = options?.query as
-      | { status?: string | string[]; page?: number; limit?: number; ids?: string[]; taskId?: string }
+      | {
+          status?: string | string[]
+          page?: number
+          limit?: number
+          ids?: string[]
+          taskId?: string
+          includeRunId?: string
+        }
       | undefined
     if (path === '/agent-tasks') {
       const items = tasks.filter((item) =>
@@ -145,7 +152,12 @@ async function openPage({
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
     if (path === '/agent-task-runs') {
-      const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : []
+      // The server returns a named run even when it sits outside the page window.
+      const selected =
+        query?.includeRunId === 'one-time-skipped'
+          ? [run('one-time-skipped', { status: 'skipped', reasonCode: 'guard-skipped', result: skippedOneTimeResult })]
+          : []
+      const items = withHistory ? runs.filter((item) => !query?.taskId || item.scheduleId === query.taskId) : selected
       return { items, total: items.length, page: 1 } as never
     }
     if (path === '/agent-task-runs/attention')
@@ -366,11 +378,12 @@ it('keeps the open session title in sync across name-only edits and reopening', 
 })
 
 it('shows one-time guard recovery instructions in the skipped run result without a conversation', async () => {
-  const { router } = await openPage(false)
+  const { router } = await openPage({ withHistory: false })
   await act(async () =>
     router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0', runId: 'one-time-skipped' } })
   )
   expect(await screen.findByText(skippedOneTimeResult)).toBeVisible()
-  expect(screen.getByText('Status:', { exact: false })).toHaveTextContent('Skipped')
-  expect(screen.getByRole('status', { name: 'Conversation' })).toBeEmptyDOMElement()
+  expect(screen.getByText('Skipped')).toBeVisible()
+  // The run never opened a conversation, so the detail has none to link to.
+  expect(screen.queryByRole('status', { name: 'Conversation' })).not.toBeInTheDocument()
 })

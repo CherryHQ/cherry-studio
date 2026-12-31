@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
+  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,

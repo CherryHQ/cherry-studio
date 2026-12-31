@@ -29,9 +29,6 @@ const {
   mockRecordTaskExecutionStart,
   mockPersistRecoveredTaskBaseline,
   mockReleaseTaskSessionReuse,
-  mockUpdateJobScheduleTx,
-  mockSyncJobScheduleTimerById,
-  mockAssertAgentStorageDirectory,
   mockOpenRunSession,
   mockAcceptDelivery,
   mockAcceptWithNewSession,
@@ -52,9 +49,6 @@ const {
     mockBindTaskSessionReuse: vi.fn(() => true),
     mockRecordTaskExecutionStart: vi.fn(),
     mockPersistRecoveredTaskBaseline: vi.fn(),
-    mockUpdateJobScheduleTx: vi.fn(),
-    mockSyncJobScheduleTimerById: vi.fn(),
-    mockAssertAgentStorageDirectory: vi.fn(),
     mockOpenRunSession: vi.fn(),
     mockDiscardRunSession: vi.fn(),
     mockAcceptDelivery: vi.fn(),
@@ -328,10 +322,8 @@ describe('runAgentTask', () => {
       vi.mocked(jobService.getById).mockReturnValueOnce(makeJobSnapshot())
       // The task already fired: its one-time trigger is spent, so the skip must
       // tell the user to recreate it rather than point at a future fire.
-      const spentOnce = {
-        ...makeSchedule('task', {}, taskTemplate, { kind: 'once', at: 1_000 }),
-        lastRun: '2026-05-20T00:00:01.000Z'
-      }
+      const spentOnce = makeSchedule('task', {}, taskTemplate, { kind: 'once', at: 1_000 }) as Record<string, unknown>
+      spentOnce.lastRun = '2026-05-20T00:00:01.000Z'
       vi.mocked(jobScheduleService.getById).mockReturnValue(spentOnce as never)
       vi.mocked(agentService.getAgent).mockReturnValueOnce(makeAgent({}))
       const out = await runAgentTask(

@@ -1085,15 +1085,14 @@ describe('cherry-tools autonomy tools', () => {
 
       expect(result.content[0].text).toContain('pending user approval')
       expect(result.content[0].text).toContain('test -f /tmp/ok')
-      expect(result.content[0].text).toContain('must approve the new command again')
+      expect(result.content[0].text).toContain('Changing the command later needs approval again')
 
-      // The renderer JSON-parses everything after the `Job <outcome>:` prefix
-      // for the scheduled-task card, so the notice must ride inside the
-      // payload, never trail it as prose.
-      const payload = JSON.parse(result.content[0].text.replace(/^Job (?:created|updated):\s*/, ''))
+      // The renderer parses the task JSON after the `Job <outcome>:` prefix and
+      // stops at the blank line that opens the note, so the note trails the payload.
+      const payload = JSON.parse(result.content[0].text.replace(/^Job (?:created|updated):\s*/, '').split('\n\n', 1)[0])
       expect(payload.id).toBe('task_guarded')
       expect(payload.name).toBe('Nightly backup')
-      expect(payload.notice).toContain('pending user approval')
+      expect(result.content[0].text.slice(result.content[0].text.indexOf('\n\n'))).toContain('pending user approval')
     })
 
     it('should escape a crafted command in the pending-approval notice instead of interpolating it raw', async () => {
@@ -1283,7 +1282,7 @@ describe('cherry-tools autonomy tools', () => {
         userResponse: 'unavailable',
         autoApproveHeadlessTools: true
       })
-      mockUpdateTask.mockReturnValue({ id: 'task_1' })
+      mockUpdateTask.mockReturnValue({ id: 'task_1', guard: { type: 'always' } })
       mockDeleteTask.mockResolvedValue(true)
       const server = createServer('agent_1')
       const updated = await callTool(server, { action: 'update', id: 'task_1', message: 'changed' })

@@ -24,6 +24,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
+  ItemDescription,
   RadioGroup,
   RadioGroupItem,
   RowFlex,
@@ -523,13 +524,15 @@ const formToGuard = (type: TaskGuard['type'], value: string): TaskGuard => {
  * not send them back over a newer stored guard.
  */
 export const guardUpdateFromForm = (
-  initialGuard: TaskGuard,
+  initialGuard: TaskGuard | null,
   type: TaskGuard['type'],
   value: string
 ): TaskGuard | undefined => {
   const guard = formToGuard(type, value)
+  // A task stored before guards existed has no record; the default ('always') is what it runs as.
+  const openingGuard = initialGuard ?? ({ type: 'always' } as TaskGuard)
   const unchanged =
-    guard.type === initialGuard.type && guardToFormValue(guard) === guardToFormValue(initialGuard).trim()
+    guard.type === openingGuard.type && guardToFormValue(guard) === guardToFormValue(openingGuard).trim()
   return unchanged ? undefined : guard
 }
 
@@ -663,8 +666,9 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
       setChannelIds(draft?.channelIds ?? [])
       setWorkspaceId(draft?.workspaceId ?? null)
       setReuseSession(draft?.reuseSession ?? false)
-      setGuardType(draft?.guard.type ?? 'always')
-      setGuardValue(draft ? guardToFormValue(draft.guard) : '')
+      const draftGuard = (draft?.guard ?? null) as TaskGuard | null
+      setGuardType(draftGuard?.type ?? 'always')
+      setGuardValue(draftGuard ? guardToFormValue(draftGuard) : '')
       setReuseSessionId(draft?.reuseSessionId ?? null)
       setSaving(false)
       setSubmitted(false)
@@ -746,7 +750,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
         if (workspaceId !== baseline.workspaceId) updates.workspace = workspace
         if (reuseSession !== baseline.reuseSession) updates.reuseSession = reuseSession
         if (reuseSession && reuseSessionId !== baseline.reuseSessionId) updates.reuseSessionId = reuseSessionId
-        const guardUpdate = guardUpdateFromForm(baseline.guard, guardType, guardValue)
+        const guardUpdate = guardUpdateFromForm(baseline.guard ?? null, guardType, guardValue)
         if (guardUpdate) updates.guard = guardUpdate
         if (!stringArraysEqual(channelIds, baseline.channelIds)) updates.channelIds = channelIds
         if (!scheduleInputsEqual(schedule, baseline.schedule)) {
@@ -775,7 +779,6 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   }, [
     agentId,
     channelIds,
-    baseline,
     guardInvalid,
     guardType,
     guardValue,

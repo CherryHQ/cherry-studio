@@ -51,7 +51,6 @@ import {
   isTerminalStatus,
   JOB_ERROR_CODES,
   triggersEqual,
-  type JobScheduleSnapshot,
   type UpdateJobScheduleDto
 } from '@shared/data/api/schemas/jobs'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -369,7 +368,7 @@ export class AgentJobsService extends BaseService {
     agentId: string,
     taskId: string,
     patch: AgentTaskPatch,
-    options?: { expectedUpdatedAt?: string }
+    options?: { expectedUpdatedAt?: string; guardApprovedByUser?: boolean }
   ): { taskId: string; triggerChanged: boolean; sessionLinksChanged: boolean; affectedSessionIds: string[] } | null {
     const ownerState = agentTaskService.getTaskOwnerStateTx(tx, agentId)
     if (ownerState === 'not-found') return null
@@ -520,7 +519,7 @@ export class AgentJobsService extends BaseService {
     agentId: string,
     taskId: string,
     patch: AgentTaskPatch,
-    options?: { expectedUpdatedAt?: string }
+    options?: { expectedUpdatedAt?: string; guardApprovedByUser?: boolean }
   ): ScheduledTaskEntity | null {
     const result = application
       .get('DbService')
