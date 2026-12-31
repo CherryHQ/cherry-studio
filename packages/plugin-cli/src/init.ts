@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { namespace } from '@cherrystudio/agent-plugin-format/extension'
+import { namespace, workerProtocolV2MinSdk } from '@cherrystudio/agent-plugin-format/extension'
 import { parseCommunityManifest } from '@cherrystudio/agent-plugin-format/manifest'
 import { authoringSchema } from '@cherrystudio/agent-plugin-format/schema'
 import { workerProtocolV2 } from '@cherrystudio/agent-plugin-format/workerSlots'
@@ -28,6 +28,7 @@ export function initProject(root: string, { name = 'alice.notes', worker, page, 
       [namespace]: {
         ...extension,
         ...(worker && {
+          engines: { ...extension.engines, sdk: '^' + workerProtocolV2MinSdk },
           hostAccess: ['ui.worker'],
           workers: {
             protocol: workerProtocolV2,

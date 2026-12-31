@@ -199,5 +199,42 @@ describe('official plugin manifest', () => {
     expect(() => parseOfficialManifest(modelPlugin, { sdk: '1.0.0', cherry: '2.3.1' })).toThrow(
       expect.objectContaining({ stage: 'compatibility', pointer: path + '/engines/sdk' })
     )
+
+    // workers.protocol = 2 requires engines.sdk >= 1.2.0 so 1.1.0 hosts skip protocol-2 releases cleanly.
+    const protocol2Workers = {
+      protocol: 2 as const,
+      views: [{ id: 'pr-review-list', entry: './com.cherryai.studio/workers/pr-review-list.mjs' }]
+    }
+    for (const sdk of ['^1.0.0', '^1.1.0', '>=1.1.0 <2']) {
+      expect(() =>
+        assertCapabilityEngines({
+          engines: { ...extension.engines, sdk },
+          hostAccess: ['ui.worker'],
+          workers: protocol2Workers
+        })
+      ).toThrow(
+        expect.objectContaining({
+          stage: 'compatibility',
+          pointer: path + '/engines/sdk',
+          message: expect.stringMatching(/1\.2\.0.*workers\.protocol = 2/)
+        })
+      )
+    }
+    expect(() =>
+      assertCapabilityEngines({
+        engines: { ...extension.engines, sdk: '^1.2.0' },
+        hostAccess: ['ui.worker'],
+        workers: protocol2Workers
+      })
+    ).not.toThrow()
+    const v2Plugin = manifest({
+      engines: { ...extension.engines, sdk: '^1.2.0' },
+      hostAccess: ['ui.worker'],
+      workers: protocol2Workers
+    })
+    expect(parseOfficialManifest(v2Plugin, { sdk: hostSdkVersion, cherry: '2.3.1' }).version).toBe('1.0.0')
+    expect(() => parseOfficialManifest(v2Plugin, { sdk: '1.1.0', cherry: '2.3.1' })).toThrow(
+      expect.objectContaining({ stage: 'compatibility', pointer: path + '/engines/sdk' })
+    )
   })
 })

@@ -42,7 +42,10 @@ export const requestedAccess = z.enum([
 export type RequestedAccess = z.infer<typeof requestedAccess>
 
 /** Current host SDK contract version supported by this Cherry Studio build. */
-export const hostSdkVersion = '1.1.0'
+export const hostSdkVersion = '1.2.0'
+
+/** Minimum host SDK contract version required for workers.protocol = 2 named Worker views. */
+export const workerProtocolV2MinSdk = '1.2.0'
 
 /** Minimum host SDK contract version required for each hostAccess capability. */
 export const hostAccessMinSdk = {
