@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Create sessions",
   "extensions.install.official.permissions.agent.sessions.get": "Read session details",
   "extensions.install.official.permissions.agent.turns.submit": "Send requests to the agent",
+  "extensions.install.official.permissions.model.generate": "Send text to your default or quick model",
+  "extensions.install.official.permissions.model.image.generate": "Generate images with your painting model",
   "extensions.install.official.permissions.ui.worker": "Run interactive UI in a separately approved Worker",
   "extensions.install.official.permissions.workspace.list": "List workspaces",
   "extensions.install.official.permissions.workspace.register": "Register workspaces",

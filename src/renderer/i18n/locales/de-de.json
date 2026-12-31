@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Sitzungen erstellen",
   "extensions.install.official.permissions.agent.sessions.get": "Sitzungsdetails lesen",
   "extensions.install.official.permissions.agent.turns.submit": "Anfragen an den Agenten senden",
+  "extensions.install.official.permissions.model.generate": "Text an dein Standardmodell oder dein schnelles Modell senden",
+  "extensions.install.official.permissions.model.image.generate": "Bilder mit deinem Bildmodell erstellen",
   "extensions.install.official.permissions.ui.worker": "Interaktive Oberfläche in einem separat genehmigten Worker ausführen",
   "extensions.install.official.permissions.workspace.list": "Arbeitsbereiche auflisten",
   "extensions.install.official.permissions.workspace.register": "Arbeitsbereiche registrieren",

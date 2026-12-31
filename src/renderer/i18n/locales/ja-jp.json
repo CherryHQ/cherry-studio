@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "セッションを作成",
   "extensions.install.official.permissions.agent.sessions.get": "セッションの詳細を読み取る",
   "extensions.install.official.permissions.agent.turns.submit": "エージェントにリクエストを送信",
+  "extensions.install.official.permissions.model.generate": "デフォルトモデルまたは高速モデルにテキストを送信する",
+  "extensions.install.official.permissions.model.image.generate": "画像生成モデルで画像を生成する",
   "extensions.install.official.permissions.ui.worker": "個別に承認された Worker で対話型 UI を実行",
   "extensions.install.official.permissions.workspace.list": "ワークスペース一覧を表示",
   "extensions.install.official.permissions.workspace.register": "ワークスペースを登録",

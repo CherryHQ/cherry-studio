@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "建立工作階段",
   "extensions.install.official.permissions.agent.sessions.get": "讀取工作階段詳細資料",
   "extensions.install.official.permissions.agent.turns.submit": "向智慧體傳送要求",
+  "extensions.install.official.permissions.model.generate": "向預設模型或快速模型傳送文字",
+  "extensions.install.official.permissions.model.image.generate": "使用繪圖模型產生圖片",
   "extensions.install.official.permissions.ui.worker": "在另行核准的 Worker 中執行互動介面",
   "extensions.install.official.permissions.workspace.list": "查看工作區清單",
   "extensions.install.official.permissions.workspace.register": "註冊工作區",

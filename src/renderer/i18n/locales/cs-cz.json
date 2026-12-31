@@ -2262,6 +2262,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Vytvářet relace",
   "extensions.install.official.permissions.agent.sessions.get": "Číst podrobnosti relace",
   "extensions.install.official.permissions.agent.turns.submit": "Odesílat agentovi požadavky",
+  "extensions.install.official.permissions.model.generate": "Odesílat text výchozímu nebo rychlému modelu",
+  "extensions.install.official.permissions.model.image.generate": "Vytvářet obrázky pomocí modelu pro generování obrázků",
   "extensions.install.official.permissions.ui.worker": "Spouštět interaktivní rozhraní v samostatně schváleném procesu Worker",
   "extensions.install.official.permissions.workspace.list": "Zobrazit seznam pracovních prostorů",
   "extensions.install.official.permissions.workspace.register": "Registrovat pracovní prostory",

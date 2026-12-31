@@ -43,6 +43,8 @@ npm 和目录任务各自在发布或签名前核对公钥与[宿主固定公钥
 
 在 `extensions.com.cherryai.studio` 中声明桌面端和 SDK 的版本范围以及 `hostAccess`。命令行工具和宿主会离线校验这些字段，并检查各版本范围是否有解。官方扩展接受指向指定仓库和路径的 `schema-v1.<minor>.<patch>` 标签 URL。可选元数据放在同级命名空间。动作和提供方在 `setup(ctx)` 中注册。使用现有 API 修改动作或页面时，只需发布插件。若要新增宿主 API 或插槽，桌面端需先提供支持，插件也要相应提高最低版本要求。
 
+官方插件的 Server 如需使用默认模型或快速模型生成文本，在 `hostAccess` 中声明 `model.generate`。使用绘图模型须单独声明 `model.image.generate`。只在用户操作后调用[模型接口](../../../../packages/plugin-sdk/README.md#generate-text-and-images)。请先发布 `schema-v1.3.0`，再发布首个申请这些权限的插件包。已安装的插件新增权限时，需要用户确认。
+
 [Preview 构建](../../../../.github/workflows/preview-release.yml)在发现、下载和安装官方插件时，使用桌面端的基础版本号检查 `engines.cherry`。例如，`2.2.12-preview-72357f3` 按 `2.2.12` 检查。其他预发布版本仍使用完整版本号。
 
 ## 准备插件介绍

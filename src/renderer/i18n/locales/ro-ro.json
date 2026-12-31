@@ -2262,6 +2262,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "Crearea sesiunilor",
   "extensions.install.official.permissions.agent.sessions.get": "Citește detaliile sesiunii",
   "extensions.install.official.permissions.agent.turns.submit": "Trimiterea cererilor către agent",
+  "extensions.install.official.permissions.model.generate": "Trimite text modelului implicit sau celui rapid",
+  "extensions.install.official.permissions.model.image.generate": "Generează imagini cu modelul tău de imagini",
   "extensions.install.official.permissions.ui.worker": "Rularea interfeței interactive într-un Worker aprobat separat",
   "extensions.install.official.permissions.workspace.list": "Listează spațiile de lucru",
   "extensions.install.official.permissions.workspace.register": "Înregistrarea spațiilor de lucru",

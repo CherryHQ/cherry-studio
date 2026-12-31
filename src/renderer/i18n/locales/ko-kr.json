@@ -2259,6 +2259,8 @@
   "extensions.install.official.permissions.agent.sessions.create": "세션 생성",
   "extensions.install.official.permissions.agent.sessions.get": "세션 세부 정보 읽기",
   "extensions.install.official.permissions.agent.turns.submit": "에이전트에 요청 보내기",
+  "extensions.install.official.permissions.model.generate": "기본 모델 또는 빠른 모델에 텍스트 보내기",
+  "extensions.install.official.permissions.model.image.generate": "이미지 모델로 이미지 생성",
   "extensions.install.official.permissions.ui.worker": "별도로 승인된 Worker에서 대화형 UI 실행",
   "extensions.install.official.permissions.workspace.list": "작업 공간 목록 보기",
   "extensions.install.official.permissions.workspace.register": "작업 공간 등록",

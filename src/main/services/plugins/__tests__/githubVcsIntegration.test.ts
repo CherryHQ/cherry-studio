@@ -226,6 +226,7 @@ describe('Official GitHub + official Git real-Git integration', () => {
         version: '0.0.1',
         logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
         ...pluginServerFixture(),
+        model: { generateText: vi.fn(), generateImage: vi.fn() },
         storage: {
           kv: {
             get: async () => undefined,
