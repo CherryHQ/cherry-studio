@@ -72,8 +72,7 @@ function useSurfaceAction(
           return
         }
         const { scopeId, filePath } = result.request
-        const preferSaved = gesture.slot === 'summary' && !filePath
-        openDiffReview({ kind: 'scope', scopeId, filePath, ...(preferSaved ? { preferSaved: true } : undefined) })
+        openDiffReview({ kind: 'scope', scopeId, filePath })
       }
       return
     }

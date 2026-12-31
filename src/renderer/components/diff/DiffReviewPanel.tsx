@@ -182,10 +182,18 @@ function resolveSavedScope(
     const exactKey = makeScopeKey(sessionSelected.sourceId, sessionSelected.scopeId)
     const exactMatch = flatScopes.find((item) => item.key === exactKey)
     if (exactMatch) return exactMatch
-    const sameSourceAndKind = flatScopes.find(
-      (item) => item.source.id === sessionSelected.sourceId && item.descriptor.kind === sessionSelected.scopeKind
-    )
-    if (sameSourceAndKind) return sameSourceAndKind
+    const allowKindFallback =
+      sessionSelected.scopeKind !== 'snapshot' &&
+      (sessionSelected.scopeKind !== 'turn' || sessionSelected.scopeId === SESSION_ALL_SCOPE_ID)
+    if (allowKindFallback) {
+      const sameSourceAndKind = flatScopes.find(
+        (item) =>
+          item.source.id === sessionSelected.sourceId &&
+          item.descriptor.kind === sessionSelected.scopeKind &&
+          item.descriptor.group !== 'history'
+      )
+      if (sameSourceAndKind) return sameSourceAndKind
+    }
   }
   if (globalPref) {
     const prefMatch = flatScopes.find(

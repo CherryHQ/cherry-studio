@@ -271,6 +271,7 @@ it('restores the fresh shortcut order even when Browser is unavailable during re
 it('renders host session changes summary, lets a plugin replace the slot with fallback, and migrates legacy saved git-changes preferences', () => {
   const openChanges = vi.fn()
   const model = {
+    partial: false,
     sessionFiles: [
       {
         path: 'src/app.ts',
@@ -362,4 +363,61 @@ it('renders host session changes summary, lets a plugin replace the slot with fa
   } finally {
     plugin.dispose()
   }
+})
+
+it('shows localized partial label instead of +0 -0 for unknown replace_all counts and marks paginated history partial', () => {
+  const unknownCounts = render(
+    <AgentSessionChangesSummary
+      model={{
+        partial: true,
+        sessionFiles: [
+          {
+            path: 'src/replaceAll.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 0,
+            deletions: 0,
+            binary: false,
+            partial: true
+          }
+        ],
+        totalAdditions: 0,
+        totalDeletions: 0
+      }}
+      onOpenChanges={vi.fn()}
+    />
+  )
+  const unknownBtn = screen.getByTestId('agent-session-changes-summary')
+  expect(unknownBtn).toHaveTextContent('agent.diff.partial')
+  expect(unknownBtn).not.toHaveTextContent('+0')
+  expect(unknownBtn).not.toHaveTextContent('−0')
+  expect(unknownBtn).toHaveAttribute('aria-label', expect.stringContaining('agent.diff.partial'))
+  unknownCounts.unmount()
+
+  const paginated = render(
+    <AgentSessionChangesSummary
+      model={{
+        partial: true,
+        sessionFiles: [
+          {
+            path: 'src/loaded.ts',
+            previousPath: null,
+            kind: 'modified',
+            additions: 5,
+            deletions: 2,
+            binary: false
+          }
+        ],
+        totalAdditions: 5,
+        totalDeletions: 2
+      }}
+      onOpenChanges={vi.fn()}
+    />
+  )
+  const paginatedBtn = screen.getByTestId('agent-session-changes-summary')
+  expect(paginatedBtn).toHaveTextContent('agent.diff.partial')
+  expect(paginatedBtn).toHaveTextContent('+5')
+  expect(paginatedBtn).toHaveTextContent('−2')
+  expect(paginatedBtn).toHaveAttribute('aria-label', expect.stringContaining('agent.diff.partial'))
+  paginated.unmount()
 })

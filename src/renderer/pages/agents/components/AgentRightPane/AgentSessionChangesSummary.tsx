@@ -14,6 +14,7 @@ interface GroupTotals {
   count: number
   additions: number
   deletions: number
+  partial: boolean
 }
 
 const BREAKDOWN_LABEL_KEY: Record<
@@ -46,8 +47,8 @@ function classifyChangePath(path: string): ChangeCategory {
   return 'other'
 }
 
-function computeTotals(files: readonly DiffFileSummary[]): Record<BreakdownGroup, GroupTotals> {
-  const empty = (): GroupTotals => ({ additions: 0, deletions: 0, count: 0 })
+function computeTotals(files: readonly DiffFileSummary[], modelPartial: boolean): Record<BreakdownGroup, GroupTotals> {
+  const empty = (): GroupTotals => ({ additions: 0, deletions: 0, count: 0, partial: false })
   const counts: Record<BreakdownGroup, GroupTotals> = {
     code: empty(),
     tests: empty(),
@@ -60,8 +61,10 @@ function computeTotals(files: readonly DiffFileSummary[]): Record<BreakdownGroup
       group.count += 1
       group.additions += file.additions
       group.deletions += file.deletions
+      if (file.partial) group.partial = true
     }
   }
+  if (modelPartial) counts.total.partial = true
   return counts
 }
 
@@ -69,19 +72,26 @@ export function AgentSessionChangesSummary({
   model,
   onOpenChanges
 }: {
-  model: Pick<AgentSessionTurnDiffModel, 'sessionFiles' | 'totalAdditions' | 'totalDeletions'>
+  model: Pick<AgentSessionTurnDiffModel, 'partial' | 'sessionFiles' | 'totalAdditions' | 'totalDeletions'>
   onOpenChanges?: () => void
 }) {
   const { t } = useTranslation()
   const files = model.sessionFiles
-  const counts = useMemo(() => computeTotals(files), [files])
+  const counts = useMemo(() => computeTotals(files, model.partial), [files, model.partial])
 
   if (files.length === 0) return null
 
-  const { additions, deletions } = counts.total
+  const { additions, deletions, partial } = counts.total
+  const hasTotals = additions > 0 || deletions > 0
   const title = t('agent.right_pane.tabs.changes')
   const scopeLabel = t('agent.diff.all_session_changes')
-  const label = `${title} ${scopeLabel} · ${t('agent.diff.summary', { count: files.length, additions, deletions })}`
+  const partialLabel = t('agent.diff.partial')
+  const summaryDetail = partial
+    ? hasTotals
+      ? `${partialLabel} · ${t('agent.diff.summary', { count: files.length, additions, deletions })}`
+      : `${t('agent.diff.turn_bar.files_changed', { count: files.length })} · ${partialLabel}`
+    : t('agent.diff.summary', { count: files.length, additions, deletions })
+  const label = `${title} ${scopeLabel} · ${summaryDetail}`
 
   const breakdownRows = (Object.entries(counts) as Array<[BreakdownGroup, GroupTotals]>).filter(
     ([group, stats]) => group === 'total' || stats.count > 0
@@ -89,15 +99,25 @@ export function AgentSessionChangesSummary({
 
   const hint = (
     <div className="flex w-44 flex-col gap-1">
-      {breakdownRows.map(([group, stats]) => (
-        <div key={group} className="flex items-center gap-2 text-xs tabular-nums">
-          <span className={group === 'total' ? 'flex-1 font-semibold' : 'flex-1 font-normal'}>
-            {t(BREAKDOWN_LABEL_KEY[group])}
-          </span>
-          <span className="text-success">+{stats.additions}</span>
-          <span className="text-destructive">−{stats.deletions}</span>
-        </div>
-      ))}
+      {breakdownRows.map(([group, stats]) => {
+        const rowHasTotals = stats.additions > 0 || stats.deletions > 0
+        return (
+          <div key={group} className="flex items-center gap-2 text-xs tabular-nums">
+            <span className={group === 'total' ? 'flex-1 font-semibold' : 'flex-1 font-normal'}>
+              {t(BREAKDOWN_LABEL_KEY[group])}
+            </span>
+            {stats.partial && !rowHasTotals ? (
+              <span className="text-muted-foreground">{partialLabel}</span>
+            ) : (
+              <>
+                <span className="text-success">+{stats.additions}</span>
+                <span className="text-destructive">−{stats.deletions}</span>
+              </>
+            )}
+          </div>
+        )
+      })}
+      {partial && hasTotals ? <div className="pt-0.5 text-[11px] text-muted-foreground">{partialLabel}</div> : null}
     </div>
   )
 
@@ -114,8 +134,15 @@ export function AgentSessionChangesSummary({
       <FileDiff className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
       <span className="shrink-0 text-xs font-medium text-foreground">{title}</span>
       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{scopeLabel}</span>
-      <span className="shrink-0 text-xs text-success tabular-nums">+{additions}</span>
-      <span className="shrink-0 text-xs text-destructive tabular-nums">−{deletions}</span>
+      {partial && !hasTotals ? (
+        <span className="shrink-0 text-xs text-muted-foreground">{partialLabel}</span>
+      ) : (
+        <>
+          {partial ? <span className="shrink-0 text-[11px] text-muted-foreground">{partialLabel}</span> : null}
+          <span className="shrink-0 text-xs text-success tabular-nums">+{additions}</span>
+          <span className="shrink-0 text-xs text-destructive tabular-nums">−{deletions}</span>
+        </>
+      )}
     </Button>
   )
 

@@ -2286,4 +2286,126 @@ describe('DiffReviewPanel', () => {
     )
     await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
   })
+
+  it('preserves explicit plugin comparison scope over saved Working tree, avoids unrelated commit fallback, and falls back to session:all from host summary when no preference is saved', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const listFilesMock = vi.fn(async (_ctx: unknown, scopeId: string) => {
+      if (scopeId === 'vcs:target:main') {
+        return [
+          { path: 'a.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false },
+          { path: 'b.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false }
+        ]
+      }
+      return [
+        { path: 'b.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false }
+      ]
+    })
+    let historyCommits: DiffScopeDescriptor[] = [
+      { id: 'vcs:commit:aaa1111', kind: 'snapshot', group: 'history', label: 'Git · aaa1111 First' },
+      { id: 'vcs:commit:bbb2222', kind: 'snapshot', group: 'history', label: 'Git · bbb2222 Second' }
+    ]
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.explicit',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: async () => [
+              {
+                id: 'vcs:target:main',
+                kind: 'comparison',
+                group: 'workspace',
+                triggerLabel: 'Compare branch',
+                label: 'Compare main'
+              },
+              {
+                id: 'vcs:working',
+                kind: 'workspace',
+                group: 'workspace',
+                label: 'Working tree'
+              }
+            ],
+            listHistoryScopes: async () => historyCommits,
+            listFiles: listFilesMock,
+            loadFileDiff: async (_ctx, scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: `@@ -1 +1 @@\n-old\n+${scopeId}`,
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+
+    // 1. With no saved preference, host fallback { scopeId: 'session:all', preferSaved: true } opens session:all even when Git advertises Compare main.
+    const hostFallbackView = render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-clean-branch' }}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'session:all', preferSaved: true } }}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes'))
+    hostFallbackView.unmount()
+
+    // 2. Save Working tree preference, then activate an explicit plugin comparison scope (no preferSaved) -> must load vcs:target:main including a.txt & b.txt.
+    const explicitView = render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch'))
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Working tree/ }))
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+
+    listFilesMock.mockClear()
+    explicitView.rerender(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 2, target: { kind: 'scope', scopeId: 'vcs:target:main' } }}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch'))
+    await waitFor(() => expect(listFilesMock).toHaveBeenCalledWith(expect.anything(), 'vcs:target:main'))
+    expect(sectionFor('a.txt')).toBeDefined()
+    expect(sectionFor('b.txt')).toBeDefined()
+
+    // 3. Remember a historical commit, then remove that commit from history -> reopening must not jump to an unrelated replacement commit.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await screen.findByTestId('diff-scope-commits-trigger')
+    await selectSubmenuRadioItem(user, 'diff-scope-commits-trigger', 'Git · aaa1111 First')
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('aaa1111'))
+    explicitView.unmount()
+
+    historyCommits = [{ id: 'vcs:commit:bbb2222', kind: 'snapshot', group: 'history', label: 'Git · bbb2222 Second' }]
+    render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    // Falls back to global non-history preference (Working tree), never to unrelated commit bbb2222.
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(screen.getByTestId('diff-scope-picker')).not.toHaveTextContent('bbb2222')
+  })
 })

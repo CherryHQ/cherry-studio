@@ -697,7 +697,7 @@ it('opens a native file from a summary with no page and discards a late diff fro
   host.releaseInstallations()
 })
 
-it('marks version-control summary as replacing host changes, falls back when empty, and opens with preferSaved when no filePath is set', async () => {
+it('marks version-control summary as replacing host changes, falls back when empty, and preserves explicit plugin scope on click', async () => {
   const host = new UiPluginRegistry()
   on.mockReturnValue(() => () => {})
   let summaryPayload: unknown = { revision: 1, bindings: [] }
@@ -737,7 +737,7 @@ it('marks version-control summary as replacing host changes, falls back when emp
   const view = render(renderSummary('empty-git'))
   expect(await view.findByTestId('host-fallback')).toBeVisible()
 
-  // Once the plugin publishes a summary, it replaces the host fallback and clicks open with preferSaved.
+  // Once the plugin publishes a summary, it replaces the host fallback and clicks preserve its explicit comparison scope.
   summaryPayload = {
     revision: 2,
     bindings: [{ kind: 'host', slot: 'summary', ref: 'review' }],
@@ -752,8 +752,7 @@ it('marks version-control summary as replacing host changes, falls back when emp
     expect(actions.openDiffReview).toHaveBeenCalledExactlyOnceWith({
       kind: 'scope',
       scopeId: 'vcs:target:main',
-      filePath: undefined,
-      preferSaved: true
+      filePath: undefined
     })
   )
   host.releaseInstallations()

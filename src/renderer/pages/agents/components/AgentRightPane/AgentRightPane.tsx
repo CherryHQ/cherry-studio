@@ -137,7 +137,12 @@ import { createFilePathHandle, toSafeFileUrl, type TreeDirRoot } from '@shared/u
 import { formatAgentWebviewAnnotationPrompt } from '@shared/utils/webviewAnnotations'
 import { WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
-import { SessionChangeIndex, createBuiltInSessionDiffSource, isAgentDiffToolPart } from '../../diff/agentTurnDiffModel'
+import {
+  SESSION_ALL_SCOPE_ID,
+  SessionChangeIndex,
+  createBuiltInSessionDiffSource,
+  isAgentDiffToolPart
+} from '../../diff/agentTurnDiffModel'
 import { SessionChangesContext, useSessionChanges } from '../../diff/useSessionChanges'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { resolvePluginWorkspaceScope } from '../../pluginWorkspaceScope'
@@ -3173,7 +3178,7 @@ function AgentDetailsContent() {
               onOpenChanges={
                 actions.canOpenDiffReview
                   ? () => {
-                      actions.openDiffReview()
+                      actions.openDiffReview({ kind: 'scope', scopeId: SESSION_ALL_SCOPE_ID, preferSaved: true })
                       details.dismissPopup()
                     }
                   : undefined
