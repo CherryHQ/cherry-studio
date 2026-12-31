@@ -5,7 +5,11 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
-import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
+import { connectInProcessMcpServer } from '@main/ai/mcp/gateway/providers/inProcessMcpProvider'
+import {
+  type AttachedLocalSkillDescriptor,
+  createLocalAgentSkillsServer
+} from '@main/ai/mcp/servers/localAgentSkillsServer'
 
 import {
   hashSessionSkillMountDir,
@@ -35,6 +39,49 @@ describe('localAgentSkillMount', () => {
 
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true })
+  })
+
+  it('reads the selected folder even when an earlier skill has that name', async ({ onTestFinished }) => {
+    const plugin = {
+      ...skill,
+      id: 'plugin',
+      name: skill.folderName,
+      folderName: 'tools--demo-skill',
+      directory: path.join(root, 'plugin')
+    }
+    await fs.mkdir(plugin.directory)
+    await fs.writeFile(path.join(plugin.directory, 'SKILL.md'), 'Plugin instructions')
+    await fs.writeFile(path.join(plugin.directory, 'notes.md'), 'Plugin notes')
+    await fs.writeFile(path.join(skillDir, 'notes.md'), 'Local notes')
+    const { client, dispose } = await connectInProcessMcpServer('skills', () =>
+      createLocalAgentSkillsServer([plugin, skill])
+    )
+    onTestFinished(dispose)
+
+    const read = (name: string) => client.callTool({ name: 'read_skill', arguments: { name } })
+    const local = await read(skill.folderName)
+    expect(local).toMatchObject({ content: [{ text: expect.stringContaining('# Demo skill') }] })
+    expect(await read(skill.name)).toEqual(local)
+    expect(await read(plugin.folderName)).toMatchObject({
+      content: [{ text: expect.stringContaining('Plugin instructions') }]
+    })
+    expect(
+      await client.callTool({ name: 'read_skill_file', arguments: { name: skill.folderName, path: 'notes.md' } })
+    ).toMatchObject({
+      content: [{ text: 'Local notes' }]
+    })
+  })
+
+  it('asks for a folder when multiple attached skills share a display name', async ({ onTestFinished }) => {
+    const other = { ...skill, id: 'other', folderName: 'other--demo-skill' }
+    const { client, dispose } = await connectInProcessMcpServer('skills', () =>
+      createLocalAgentSkillsServer([skill, other])
+    )
+    onTestFinished(dispose)
+    expect(await client.callTool({ name: 'read_skill', arguments: { name: skill.name } })).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('folderName') }]
+    })
   })
 
   it('mounts Claude plugin symlinks while returning gateway fallback for all non-Claude runtimes', async () => {
