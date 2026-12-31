@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
@@ -82,7 +82,9 @@ const PaintingPage: FC = () => {
     const fallback = modelCatalog.currentModelOptions.find((option) => option.isEnabled !== false)?.value
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
-  shownModelRef.current = composerPainting.model
+  useLayoutEffect(() => {
+    shownModelRef.current = composerPainting.model
+  }, [composerPainting.model, shownModelRef])
 
   const outputModel = useMemo(() => {
     if (currentPainting.files.length === 0) return undefined

@@ -1,5 +1,5 @@
 import { isEqual, omit, pick } from 'es-toolkit'
-import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
+import { type SetStateAction, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { cacheService } from '@data/CacheService'
 import { useCurrentTabId } from '@renderer/hooks/tab'
@@ -53,10 +53,14 @@ export function usePaintingDraft(draftDefaults: PaintingDraftDefaults) {
   // The composer shows a catalog model while the painting has none. The draft, images included, was
   // written for that provider, so the page reports it here.
   const shownModelRef = useRef<string>(undefined)
-  const getUnsentDraft = () =>
-    toCachedDraft(currentPainting, attachmentsRef.current, shownModelRef.current, draftDefaults)
+  const getUnsentDraft = useCallback(
+    () => toCachedDraft(currentPainting, attachmentsRef.current, shownModelRef.current, draftDefaults),
+    [currentPainting, draftDefaults]
+  )
   const getUnsentDraftRef = useRef(getUnsentDraft)
-  getUnsentDraftRef.current = getUnsentDraft
+  useLayoutEffect(() => {
+    getUnsentDraftRef.current = getUnsentDraft
+  }, [getUnsentDraft])
   const keptDraftRef = useRef<CachePaintingDraft>(undefined)
 
   useEffect(() => {
