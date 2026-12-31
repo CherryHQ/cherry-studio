@@ -2,6 +2,7 @@ import type { LanguageModelV3Prompt, LanguageModelV3StreamPart, SharedV3Provider
 import type { LanguageModelMiddleware } from 'ai'
 
 import { hasGeminiSignature, hasGeminiThought } from '@main/ai/messages/geminiTextSignature'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { type ResponsesStoreObserver, runWithResponsesStoreObserver } from '../utils/responsesSseNormalizer'
 import { isReplayUserMessage } from './routePolicy'
@@ -90,6 +91,16 @@ const omitResponsesItemId = <T extends AssistantPart>(part: T, optionsKey: strin
     changed = true
   }
   return changed ? { ...part, providerOptions } : part
+}
+
+// A hosted call and its inline result must travel together. Some adapters send only the call as a client tool.
+function isUnsupportedHostedTool(part: AssistantPart, endpoint: ReplayContract['endpoint']): boolean {
+  if (part.type !== 'tool-result' && !(part.type === 'tool-call' && part.providerExecuted)) return false
+  if (endpoint === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+    const options = part.providerOptions?.google ?? part.providerOptions?.googleVertex ?? part.providerOptions?.vertex
+    return !options?.serverToolCallId || !options.serverToolType
+  }
+  return endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpoint === ENDPOINT_TYPE.OLLAMA_CHAT
 }
 
 /** Create one unified AI SDK replay middleware driven by a resolved `ReplayContract`. */
@@ -322,6 +333,7 @@ export function createReplayMiddleware(routeId: string, contract: ReplayContract
           return changed ? { ...message, content } : message
         }
         const content = message.content.flatMap((part) => {
+          if (index < currentTurn && isUnsupportedHostedTool(part, contract.endpoint)) return []
           const { foreign: foreignPart, unstored, responsesOptionsKey } = classifyPart(part)
           // Older previews lack a route stamp. A signed image in the same turn identifies their source.
           const foreign =

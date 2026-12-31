@@ -3,6 +3,28 @@ import { describe, expect, it } from 'vitest'
 import { lintSources } from './lint-fixture'
 
 describe('plugin isolation import boundaries', () => {
+  it('routes renderer GenUI documents through the plugin entry while keeping icons and independent views available', () => {
+    const direct = "import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'"
+    const bypass = {
+      'src/renderer/components/plugins/NewBadge.tsx': direct,
+      'src/renderer/pages/agents/Shortcut.tsx': direct.replace('GenUiRenderer', 'GenUiRenderer as Render'),
+      'src/renderer/services/plugins/Custom.tsx':
+        "import * as ui from '@cherrystudio/ui/gen-ui'\nexport const Page = ui.GenUiRenderer"
+    }
+    const { diagnostics } = lintSources({
+      ...bypass,
+      'src/renderer/components/plugins/SurfaceDocument.tsx': direct,
+      'src/renderer/components/chat/messages/tools/genUi/MessageGenUi.tsx': direct,
+      'src/renderer/pages/settings/GenUiSettings.tsx': direct,
+      'src/renderer/components/plugins/__tests__/Replay.test.tsx': direct,
+      'src/renderer/components/plugins/Artwork.tsx': direct.replace('GenUiRenderer', 'GenUiIcon'),
+      'plugins/example/src/ui/main.tsx': "import './page.css'"
+    })
+    const violations = diagnostics.filter((d) => d.code === 'eslint(no-restricted-imports)')
+    expect(violations.map((d) => d.filename).sort()).toEqual(Object.keys(bypass).sort())
+    for (const violation of violations) expect(violation.help).toContain('SurfaceDocument')
+  })
+
   it('shares MCP core data types without exposing server factories or transports in the protocol', () => {
     const { diagnostics } = lintSources({
       'packages/protocol/src/domain/mcp.ts': [

@@ -7,7 +7,11 @@ import {
   isRedactionLabelMap,
   mergeWindowEntities
 } from '@main/ai/localModel/capabilities/redaction/bioDecoder'
-import type { RedactionModelDir, RedactionNerEntity } from '@main/ai/localModel/capabilities/redaction/protocol'
+import {
+  REDACTION_MAX_INPUT_CHARS,
+  type RedactionModelDir,
+  type RedactionNerEntity
+} from '@main/ai/localModel/capabilities/redaction/protocol'
 import type { RedactionInferenceContract } from '@main/ai/localModel/runtime/inferenceProcess'
 import type { UtilityProcessHandlers } from '@main/core/utilityProcess/runtime/serveUtilityProcess'
 
@@ -20,8 +24,6 @@ import {
 } from './inferenceRuntime'
 
 const MAX_WINDOWS = 6
-// Keep the tokenizer's work bounded by the original six 1,000-character input windows.
-const MAX_INPUT_CHARS = MAX_WINDOWS * 1000
 const WINDOW_TOKENS = 512 - 2 // Reserve <s> and </s> for every classifier call.
 const WINDOW_STRIDE = WINDOW_TOKENS - 64
 
@@ -105,14 +107,23 @@ function getRedactionModel(
   })
 }
 
-async function detectSingleText(model: LoadedRedactionModel, text: string): Promise<RedactionNerEntity[]> {
-  if (!text.trim()) return []
-  if (text.length > MAX_INPUT_CHARS) throw new Error('Redaction input exceeds the character budget')
+type SingleTextResult =
+  | { status: 'ok'; entities: RedactionNerEntity[] }
+  | { status: 'skipped' }
+  | { status: 'timed_out'; entities: RedactionNerEntity[] }
+
+async function detectSingleText(
+  model: LoadedRedactionModel,
+  text: string,
+  deadline?: number
+): Promise<SingleTextResult> {
+  if (!text.trim()) return { status: 'ok', entities: [] }
+  if (text.length > REDACTION_MAX_INPUT_CHARS) return { status: 'skipped' }
 
   const encoded = await model.tokenizer(text, { truncation: false, padding: false })
   const ids = toNumberArray(encoded.input_ids.data)
   if (ids.length - 2 > WINDOW_TOKENS + (MAX_WINDOWS - 1) * WINDOW_STRIDE) {
-    throw new Error('Redaction input exceeds the token window budget')
+    return { status: 'skipped' }
   }
   // Unigram preserves out-of-vocabulary source pieces only before conversion to the shared <unk> ID.
   const tokens = model.tokenizer.tokenize(text, { add_special_tokens: true })
@@ -130,6 +141,9 @@ async function detectSingleText(model: LoadedRedactionModel, text: string): Prom
   const numLabels = Object.keys(model.id2label).length
   // Align once in the original text so repeated tokens in overlapping windows keep their source offsets.
   for (let start = 1; start < ids.length - 1; start += WINDOW_STRIDE) {
+    if (start > 1 && deadline !== undefined && performance.now() >= deadline) {
+      return { status: 'timed_out', entities: mergeWindowEntities(windowEntities) }
+    }
     const end = Math.min(start + WINDOW_TOKENS, ids.length - 1)
     const inputIds = [ids[0], ...ids.slice(start, end), ids[ids.length - 1]]
     const seqLen = inputIds.length
@@ -156,7 +170,7 @@ async function detectSingleText(model: LoadedRedactionModel, text: string): Prom
     if (end === ids.length - 1) break
   }
 
-  return mergeWindowEntities(windowEntities)
+  return { status: 'ok', entities: mergeWindowEntities(windowEntities) }
 }
 
 export function createRedactionHandlers(
@@ -164,15 +178,47 @@ export function createRedactionHandlers(
 ): UtilityProcessHandlers<RedactionInferenceContract> {
   const loadModel = deps.loadModel ?? getRedactionModel
   return {
-    detect: ({ modelDir, texts }, { logger }) =>
+    detect: ({ modelDir, texts, budgetMs }, { logger }) =>
       withHardwareFallback(
         async () => {
           const model = await loadModel(modelDir, logger)
-          const entitiesByText: RedactionNerEntity[][] = []
-          for (const text of texts) {
-            entitiesByText.push(await detectSingleText(model, text))
+          if (texts.length === 0) {
+            return { entitiesByText: [], skippedIndices: [], timedOut: false }
           }
-          return { entitiesByText }
+          const deadline =
+            typeof budgetMs === 'number' && Number.isFinite(budgetMs) && budgetMs > 0
+              ? performance.now() + budgetMs
+              : undefined
+          const entitiesByText: RedactionNerEntity[][] = []
+          const skippedIndices: number[] = []
+          let timedOut = false
+          for (let i = 0; i < texts.length; i += 1) {
+            if (deadline !== undefined && i > 0 && performance.now() >= deadline) {
+              timedOut = true
+              for (let j = i; j < texts.length; j += 1) {
+                entitiesByText.push([])
+                if (texts[j].trim().length > 0) skippedIndices.push(j)
+              }
+              break
+            }
+            const result = await detectSingleText(model, texts[i], deadline)
+            if (result.status === 'ok') {
+              entitiesByText.push(result.entities)
+            } else if (result.status === 'skipped') {
+              entitiesByText.push([])
+              skippedIndices.push(i)
+            } else {
+              entitiesByText.push(result.entities)
+              skippedIndices.push(i)
+              timedOut = true
+              for (let j = i + 1; j < texts.length; j += 1) {
+                entitiesByText.push([])
+                if (texts[j].trim().length > 0) skippedIndices.push(j)
+              }
+              break
+            }
+          }
+          return { entitiesByText, skippedIndices, timedOut }
         },
         { logger, describeRequest: () => `request=redaction.detect count=${texts.length}` }
       )

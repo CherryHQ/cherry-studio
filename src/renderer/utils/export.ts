@@ -5,7 +5,6 @@ import { markdownToPlainText } from '@renderer/utils/markdown'
 import { readComposerFileTokenSourceIdFromTokenId } from '@renderer/utils/message/composerFileTokenSource'
 import { getComposerTextFromMessage, getComposerTokenClipboardText } from '@renderer/utils/message/composerTokens'
 import { getNamingTextContent, getToolCitationExport } from '@renderer/utils/message/find'
-import type { ComposerMessageToken } from '@shared/data/types/uiParts'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { tryFileUrlToPath } from '@shared/utils/file'
 
@@ -209,19 +208,6 @@ async function readPastedTextFileContents(messages: readonly ExportableMessage[]
   return contents
 }
 
-function createPastedTextTokenTextResolver(
-  contents: ReadonlyMap<string, string>
-): (token: ComposerMessageToken, index: number) => string {
-  return (token) => {
-    if (token.kind === 'file') {
-      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
-      const content = sourceId ? contents.get(sourceId) : undefined
-      if (content !== undefined) return content
-    }
-    return getComposerTokenClipboardText(token)
-  }
-}
-
 /**
  * `markdownToPlainText` takes `[1][2]` for a reference link and keeps only `1`, so the numbers
  * `copyableTextContent` produces are masked while it runs. A linked `[1](url)` is not masked.
@@ -231,14 +217,13 @@ const citedTextToPlainText = (content: string): string =>
 
 const formatMessageAsPlainText = (
   message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string,
+  contents: ReadonlyMap<string, string>,
   hideCitationMarkers = false
 ): string => {
   // Assistant/agent rows lead with the frozen producing author (survives rename/delete), like the header.
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   const roleText = message.role === 'user' ? 'User:' : `${author?.name ?? 'Assistant'}:`
-  const plainTextContent = citedTextToPlainText(copyableTextContent(message, getTokenText, hideCitationMarkers)).trim()
-  return `${roleText}\n${plainTextContent}`
+  return `${roleText}\n${copyableTextContent(message, contents, hideCitationMarkers)}`
 }
 
 /**
@@ -252,13 +237,46 @@ const formatMessageAsPlainText = (
  */
 const copyableTextContent = (
   message: ExportableMessage,
-  getTokenText?: (token: ComposerMessageToken, index: number) => string,
+  contents: ReadonlyMap<string, string>,
   hideCitationMarkers = false
 ): string => {
-  const content = getComposerTextFromMessage(message, getNamingTextContent(message), getTokenText)
-  return message.role === 'user'
-    ? content
-    : getToolCitationExport(message, content, hideCitationMarkers && message.role === 'assistant').content
+  // Pasted files are literal text. Expanding them before citation and Markdown cleanup can erase entire XML files.
+  const text = getNamingTextContent(message)
+  const pastes: string[] = []
+  let sentinel = '\uE003'
+  while (text.includes(sentinel)) sentinel += '\uE003'
+  const content = getComposerTextFromMessage(message, text, (token) => {
+    if (token.kind === 'file') {
+      const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
+      const pasted = sourceId ? contents.get(sourceId) : undefined
+      if (pasted !== undefined) {
+        pastes.push(pasted)
+        return `${sentinel}${pastes.length - 1}${sentinel}`
+      }
+    }
+    return getComposerTokenClipboardText(token)
+  })
+  const format = (value: string) =>
+    citedTextToPlainText(
+      getToolCitationExport(message, value, hideCitationMarkers && message.role === 'assistant').content
+    )
+  const plain = format(content).trim()
+  if (!pastes.length) return plain
+  const markers = new RegExp(`${sentinel}(\\d+)${sentinel}`, 'g')
+  if (plain.match(markers)?.length === pastes.length) {
+    return plain.replace(markers, (_, index) => pastes[Number(index)])
+  }
+
+  // A citation or reference definition can consume a marker. Format the original prose on each side separately.
+  return content
+    .trim()
+    .split(markers)
+    .map((part, index) => {
+      if (index % 2) return pastes[Number(part)]
+      if (!part) return ''
+      return format(part.replaceAll(']: ', `]${sentinel}: `)).replaceAll(sentinel, '')
+    })
+    .join('')
 }
 
 const readHideCitationMarkers = async () =>
@@ -267,14 +285,11 @@ const readHideCitationMarkers = async () =>
 export const messageToPlainText = async (message: ExportableMessage): Promise<string> => {
   const contents = await readPastedTextFileContents([message])
   const hideCitationMarkers = await readHideCitationMarkers()
-  return citedTextToPlainText(
-    copyableTextContent(message, createPastedTextTokenTextResolver(contents), hideCitationMarkers)
-  ).trim()
+  return copyableTextContent(message, contents, hideCitationMarkers)
 }
 
 export const messagesToPlainText = async (messages: ExportableMessage[]): Promise<string> => {
   const contents = await readPastedTextFileContents(messages)
-  const getTokenText = createPastedTextTokenTextResolver(contents)
   const hideCitationMarkers = await readHideCitationMarkers()
-  return messages.map((message) => formatMessageAsPlainText(message, getTokenText, hideCitationMarkers)).join('\n\n')
+  return messages.map((message) => formatMessageAsPlainText(message, contents, hideCitationMarkers)).join('\n\n')
 }

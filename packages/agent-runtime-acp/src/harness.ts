@@ -120,6 +120,8 @@ export interface AcpHarnessAdapter {
   }): (sessionId: string) => {
     readonly metadata?: NonNullable<PromptRequest['_meta']>
     read(response: PromptResponse): AcpTurnUsage | undefined
+    /** Optional post-processor for top-level or observed prompt usage (e.g., cumulative-to-delta conversion). */
+    normalizeUsage?(usage: AcpTurnUsage): AcpTurnUsage | undefined
     release(): void
   }
   readonly setupUpdate?: 'agent_message_chunk'

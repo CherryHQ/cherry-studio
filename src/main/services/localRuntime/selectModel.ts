@@ -2,8 +2,13 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { agentService } from '@data/services/AgentService'
 import { t } from '@main/i18n'
+import { mergeEnvironment } from '@main/utils/env'
 import { getLocalAgentModelSelection } from '@shared/ai/localAgent'
-import { getLocalAgentLaunchBinding, getLocalAgentModelStorage } from '@shared/ai/localAgentModel'
+import {
+  getLocalAgentLaunchBinding,
+  getLocalAgentModelStorage,
+  supportsManagedDeepSeekHarnessGateway
+} from '@shared/ai/localAgentModel'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 export async function selectLocalAgentModel(
@@ -17,9 +22,13 @@ export async function selectLocalAgentModel(
   if (agent?.type !== 'local' || !runtime || !storage) throw new Error(t('code_cli.model.unsupported'))
 
   if (selection.sourceModelId || selection.sourceModelViaGateway) {
+    const effectiveEnv = mergeEnvironment(runtime.env, agent.configuration?.env_vars)
+    const managedDeepSeekHarness = supportsManagedDeepSeekHarnessGateway({ ...runtime, env: effectiveEnv })
     const supportsCherryModel =
       !runtime.executableOverride &&
-      (getLocalAgentLaunchBinding(runtime.presetId) || (storage.type === 'agent' && storage.gatewayModelEndpoint))
+      (managedDeepSeekHarness ||
+        getLocalAgentLaunchBinding(runtime.presetId) ||
+        (storage.type === 'agent' && storage.gatewayModelEndpoint))
     if (
       !supportsCherryModel ||
       !selection.sourceModelId ||

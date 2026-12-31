@@ -35,7 +35,7 @@ export function DiffStatsText({ additions, deletions, partial, binary, title, cl
   return (
     <span
       title={title}
-      className={cn('inline-flex shrink-0 items-center gap-1 font-code text-xs tabular-nums', className)}>
+      className={cn('font-code inline-flex shrink-0 items-center gap-1 text-xs tabular-nums', className)}>
       {additions > 0 ? <span className="text-success">+{additions}</span> : null}
       {deletions > 0 ? <span className="text-destructive">-{deletions}</span> : null}
     </span>
@@ -91,8 +91,8 @@ export function MessageFileCard({
           <FileIcon path={path} className="text-[20px]" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate font-medium text-[13px] text-foreground leading-5">{fileName}</span>
-          <span aria-hidden className="grid min-w-0 text-muted-foreground text-xs leading-4">
+          <span className="truncate text-[13px] leading-5 font-medium text-foreground">{fileName}</span>
+          <span aria-hidden className="grid min-w-0 text-xs leading-4 text-muted-foreground">
             <span
               className={
                 showHoverSubtitle

@@ -171,7 +171,7 @@ function createExportView(parts: any[], role: 'user' | 'assistant' | 'system' = 
 function createPastedTextExportView(
   sourceId: string,
   fileUrl: string,
-  options?: { label?: string; preface?: string }
+  options?: { label?: string; preface?: string; suffix?: string }
 ): MessageExportView {
   const label = options?.label ?? 'Pasted text.txt'
   const preface = options?.preface ?? 'Look at this:'
@@ -179,7 +179,7 @@ function createPastedTextExportView(
     [
       {
         type: 'text',
-        text: preface,
+        text: preface + (options?.suffix ?? ''),
         providerMetadata: {
           cherry: {
             composer: {
@@ -265,10 +265,11 @@ describe('export', () => {
         .mockResolvedValueOnce(false)
         .mockResolvedValueOnce(false)
       expect(await messageToPlainText(assistant)).toBe('Claim.')
-      expect(await messageToPlainText(user)).toBe('Claim.[cite:3f2a1b9c-1]')
+      // Markers are only hidden on assistant rows; a user row keeps its resolved marker.
+      expect(await messageToPlainText(user)).toBe('Claim.[1]')
       const copied = await messagesToPlainText([assistant, user])
       expect(copied).toContain('Assistant:\nClaim.')
-      expect(copied).toContain('User:\nClaim.[cite:3f2a1b9c-1]')
+      expect(copied).toContain('User:\nClaim.[1]')
     })
 
     it.each([
@@ -424,6 +425,35 @@ describe('export', () => {
       expect(result).toBe('Look at this:the full pasted content')
       expect(result).not.toContain('Pasted text.txt')
       expect(readTextMock).toHaveBeenCalledWith('/tmp/pasted_text.txt')
+    })
+
+    it.each(['<add key="Region" value="east" />', '  # Setup\n**literal** [cite:3f2a1b9c-1]\n'])(
+      'keeps pasted text literal when stripping Markdown from the surrounding message: %s',
+      async (pasted) => {
+        const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+        vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+        readTextMock.mockResolvedValue(pasted)
+        const message = createPastedTextExportView('config', 'file:///tmp/config.txt', { preface: '**Check**: ' })
+
+        expect.soft(await messageToPlainText(message)).toBe(`Check: ${pasted}`)
+        expect.soft(await messagesToPlainText([message])).toBe(`User:\nCheck: ${pasted}`)
+      }
+    )
+
+    it.each([
+      ['Error [ERR_MODULE_NOT_FOUND]: Cannot find package ', '', 'Error [ERR_MODULE_NOT_FOUND]: Cannot find package '],
+      ['**Explain** [ERROR]: ', '', 'Explain [ERROR]: '],
+      ['**Explain** [cite:', '] **now**', 'Explain [cite:']
+    ])('keeps terminal output and formats prose around %s', async (preface, suffix, expected) => {
+      const actual = await vi.importActual<typeof MarkdownUtils>('@renderer/utils/markdown')
+      vi.mocked(markdownToPlainText).mockImplementation(actual.markdownToPlainText)
+      const pasted = 'Traceback\n    at main'
+      readTextMock.mockResolvedValue(pasted)
+      const message = createPastedTextExportView('trace', 'file:///tmp/trace.txt', { preface, suffix })
+      const plain = expected + pasted + (suffix ? '] now' : '')
+
+      expect.soft(await messageToPlainText(message)).toBe(plain)
+      expect.soft(await messagesToPlainText([message])).toBe(`User:\n${plain}`)
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {

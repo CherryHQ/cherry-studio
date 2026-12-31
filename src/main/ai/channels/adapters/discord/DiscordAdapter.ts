@@ -233,6 +233,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   private sessionId: string | null = null
   private applicationId: string | null = null
+  private botUserId: string | null = null
   private lastSeq: number | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private heartbeatJitterTimer: ReturnType<typeof setTimeout> | null = null
@@ -538,6 +539,7 @@ class DiscordAdapter extends ChannelAdapter {
         this.sessionId = ready.session_id
         this.resumeGatewayUrl = ready.resume_gateway_url
         this.applicationId = ready.application.id
+        this.botUserId = ready.user.id
         this.markConnected()
         this.log.info(`Discord bot ready (user: ${ready.user.username})`)
         this.registerSlashCommands().catch((err) => {
@@ -634,7 +636,9 @@ class DiscordAdapter extends ChannelAdapter {
     imageUrls: string[]
     fileAttachments: DiscordAttachment[]
   } {
-    const text = msg.content.replace(/<@!?\d+>/g, '').trim()
+    const text = this.botUserId
+      ? msg.content.replaceAll(`<@${this.botUserId}>`, '').replaceAll(`<@!${this.botUserId}>`, '')
+      : msg.content
     const imageUrls: string[] = []
     const fileAttachments: DiscordAttachment[] = []
 
@@ -648,7 +652,7 @@ class DiscordAdapter extends ChannelAdapter {
       }
     }
 
-    return { text, imageUrls, fileAttachments }
+    return { text: text.trim(), imageUrls, fileAttachments }
   }
 
   private isAllowed(chatId: string, rawChannelId?: string): boolean {
@@ -871,6 +875,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   private clearSessionState(): void {
     this.sessionId = null
+    this.botUserId = null
     this.lastSeq = null
     this.resumeGatewayUrl = null
   }

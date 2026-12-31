@@ -7,7 +7,6 @@ import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAssistantApiById } from '@renderer/hooks/useAssistant'
-import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { isNonChatModel } from '@shared/utils/model'
@@ -178,17 +177,11 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     [clearCloseTimer, onOpenChange]
   )
 
-  const handleOpenSettings = useCallback(
-    (id: string) => {
-      clearCloseTimer()
-      openerRef.current = null
-      setOpen(false)
-      // Navigation hides this host and cancels its delayed dialog cleanup.
-      onOpenChange(false)
-      openRoute('/settings/local-agents', { id })
-    },
-    [clearCloseTimer, onOpenChange]
-  )
+  const handleCloseImmediate = useCallback(() => {
+    clearCloseTimer()
+    setOpen(false)
+    onOpenChange(false)
+  }, [clearCloseTimer, onOpenChange])
 
   if (target?.kind === 'assistant') {
     return <AssistantEditDialogHost target={target} open={open} onOpenChange={handleOpenChange} />
@@ -200,7 +193,7 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
         target={target}
         open={open}
         onOpenChange={handleOpenChange}
-        onOpenSettings={handleOpenSettings}
+        onCloseImmediate={handleCloseImmediate}
       />
     )
   }
@@ -242,20 +235,15 @@ function AgentEditDialogHost({
   target,
   open,
   onOpenChange,
-  onOpenSettings
+  onCloseImmediate
 }: ResourceEditDialogHostProps & {
   target: Extract<ResourceEditDialogTarget, { kind: 'agent' }>
   open: boolean
-  onOpenSettings: (id: string) => void
+  onCloseImmediate: () => void
 }) {
   const { t } = useTranslation()
   const { agent, error } = useAgent(target.id)
   const modelFilter = useAgentModelFilter(agent?.type)
-  useEffect(() => {
-    if (open && agent?.type === 'local') {
-      onOpenSettings(agent.id)
-    }
-  }, [agent?.id, agent?.type, open, onOpenSettings])
 
   useEffect(() => {
     if (!error) return
@@ -264,12 +252,12 @@ function AgentEditDialogHost({
     toast.error(t('common.error'))
   }, [error, t, target.id])
 
-  if (agent?.type === 'local') return null
   return (
     <AgentEditDialog
       open={open}
       resource={agent ?? null}
       onOpenChange={onOpenChange}
+      onCloseImmediate={onCloseImmediate}
       modelFilter={modelFilter}
       initialTab={target.initialTab}
       sessionId={target.sessionId}

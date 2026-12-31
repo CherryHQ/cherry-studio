@@ -29,6 +29,20 @@ function assertIsolatedHost(): Plugin {
 
 main.build = { ...main.build, lib: { entry: { main: resolve('scripts/official-plugins/trialMain.ts') } } }
 main.plugins = [assertIsolatedHost(), ...(main.plugins ?? [])]
-renderer.plugins = [assertIsolatedHost(), ...(renderer.plugins ?? [])]
+renderer.plugins = [
+  assertIsolatedHost(),
+  {
+    name: 'trial-slot-layout',
+    buildStart() {
+      this.emitFile({
+        type: 'chunk',
+        id: resolve('src/renderer/components/plugins/__tests__/slotLayoutFixture.tsx'),
+        fileName: 'slot-layout.js',
+        preserveSignature: 'strict'
+      })
+    }
+  },
+  ...(renderer.plugins ?? [])
+]
 
 export default defineConfig({ main, preload, renderer })

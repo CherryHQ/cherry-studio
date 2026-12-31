@@ -60,6 +60,22 @@ it('packs compatible extensions without executing the entry and rejects impossib
   expect(inspectReleaseArchive(readFileSync(result.path), result.integrity).manifest.pluginId).toBe(root.name)
 })
 
+it('rejects packaging plugins whose engines.sdk is below the minimum SDK for requested hostAccess', async () => {
+  const { build, out } = fixture()
+  const path = join(build, 'plugin.json')
+  const root = JSON.parse(readFileSync(path, 'utf8'))
+  const extension = root.extensions['com.cherryai.studio']
+  extension.hostAccess = ['agent.context.provide', 'model.generate']
+  extension.engines.sdk = '^1.0.0'
+  writeFileSync(path, JSON.stringify(root))
+  await expect(packageDirectory(build, out)).rejects.toThrow(/\/engines\/sdk.*1\.1\.0.*model\.generate/)
+
+  extension.engines.sdk = '^1.1.0'
+  writeFileSync(path, JSON.stringify(root))
+  const packed = await packageDirectory(build, out)
+  expect(verifyPackage(packed.path, packed.integrity).integrity).toBe(packed.integrity)
+})
+
 describe('package directory', () => {
   it('accepts one official page and rejects per-route HTML in builds and independent archives', async () => {
     const { build, out, root, independentArchive } = fixture()
@@ -128,9 +144,10 @@ describe('package directory', () => {
   })
 
   it.each([
-    ['ui/index.mjs', 'export default {}', 'Undeclared entry'],
-    ['ui/styles.css', 'button {}', 'Unexpected renderer stylesheet']
-  ])('rejects undeclared renderer content at both package boundaries: %s', async (name, source, reason) => {
+    ['ui/index.mjs', 'export default {}'],
+    ['ui/styles.css', 'button {}']
+  ])('rejects undeclared renderer content at both package boundaries: %s', async (name, source) => {
+    const reason = 'Invalid package path'
     const { build, out, root, independentArchive } = fixture()
     mkdirSync(join(root, 'ui'))
     writeFileSync(join(root, name), source)

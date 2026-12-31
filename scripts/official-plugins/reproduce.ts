@@ -3,12 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { maxTarballBytes } from '../../src/main/features/plugins/package/official/archive'
+import { maxTarballBytes } from '@cherrystudio/agent-plugin-format/archive'
+
 import { packageDirectory, readRegularFile, verifyPackage } from './package'
 import { releaseTarget } from './target'
 
-const [id, output] = process.argv.slice(2)
-if (!id || !output || process.argv.length !== 4) throw new Error('Expected <plugin-id> <output-directory>')
+const args = process.argv.slice(2)
+const once = args[0] === '--once'
+const [id, output] = once ? args.slice(1) : args
+if (!id || !output || args.length !== (once ? 3 : 2))
+  throw new Error('Expected [--once] <plugin-id> <output-directory>')
 const target = releaseTarget(id)
 const work = mkdtempSync(join(tmpdir(), 'plugin-release-'))
 
@@ -28,10 +32,14 @@ async function build() {
 
 async function reproduce() {
   const first = await build()
-  const second = await build()
   const bytes = readRegularFile(first.path, maxTarballBytes)
-  if (!bytes.equals(readRegularFile(second.path, maxTarballBytes))) throw new Error('Plugin archives differ')
-  verifyPackage(second.path, first.integrity)
+  if (!once) {
+    const second = await build()
+    if (!bytes.equals(readRegularFile(second.path, maxTarballBytes))) throw new Error('Plugin archives differ')
+    verifyPackage(second.path, first.integrity)
+  } else {
+    verifyPackage(first.path, first.integrity)
+  }
   mkdirSync(output)
   writeFileSync(join(output, basename(first.path)), bytes, { flag: 'wx' })
   console.log(first.integrity)
