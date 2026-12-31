@@ -70,6 +70,23 @@ describe('useSession after an earlier request for the same session failed', () =
     expect(errors.every((error) => error === undefined)).toBe(true)
   })
 
+  it.each([
+    ['is back', () => get.mockResolvedValue({ id: 'session-a', name: 'Restored' }), 'Restored', false],
+    ['is still missing', () => get.mockRejectedValue(notFound()), undefined, true]
+  ])('asks again when another view still shows the old error and the session %s', async (_name, serve, name, fails) => {
+    get.mockRejectedValueOnce(notFound())
+    const first = renderHook(() => useSession('session-a'), { wrapper })
+    await waitFor(() => expect(first.result.current.error).toBeDefined())
+    serve()
+
+    const second = renderHook(() => useSession('session-a'), { wrapper })
+
+    await waitFor(() => expect(second.result.current.isLoading).toBe(false))
+    expect(second.result.current.session?.name).toBe(name)
+    expect(second.result.current.error !== undefined).toBe(fails)
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it('reports a session that is still missing once the new request settles', async () => {
     await failOnce()
     const error = notFound()

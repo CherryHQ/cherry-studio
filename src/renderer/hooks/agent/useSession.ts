@@ -104,6 +104,7 @@ export const useSession = (sessionId: string | null) => {
     data: session,
     error: queryError,
     isLoading: isQueryLoading,
+    isRefreshing,
     mutate
   } = useQuery('/agent-sessions/:sessionId', {
     params: { sessionId: sessionId! },
@@ -118,6 +119,11 @@ export const useSession = (sessionId: string | null) => {
   const isReplayedError = queryError !== undefined && queryError === replayedError
   const error = isReplayedError ? undefined : queryError
   const isLoading = isQueryLoading || (isReplayedError && !session)
+  // SWR skips the refetch on mount while another subscriber holds the error, so ask for it here.
+  const needsRefetch = isReplayedError && !isRefreshing
+  useEffect(() => {
+    if (needsRefetch) void mutate()
+  }, [needsRefetch, mutate])
 
   const sessionModelRef = useRef(session?.model ?? null)
   useEffect(() => {

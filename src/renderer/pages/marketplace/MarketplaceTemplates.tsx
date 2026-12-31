@@ -6,7 +6,7 @@ import { Button, Dialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ResourceCreateWizard } from '@renderer/components/resourceCatalog/dialogs/create'
-import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { ipcApi } from '@renderer/ipc'
@@ -158,14 +158,20 @@ export function MarketplaceTemplates({
 }) {
   const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
-  const { agents, isLoading: isLoadingAgents, refetch: refetchAgents } = useAgents()
+  // Read by role, so a large library cannot page the Assistant out.
+  const {
+    data: activeAssistants,
+    isLoading: isLoadingAssistant,
+    refetch: refetchAssistant
+  } = useQuery('/agents', { query: { builtinRole: BUILTIN_AGENT_ROLE.ASSISTANT } })
+  useDataChange('/agents', () => void refetchAssistant())
   const [isAddingAssistant, setIsAddingAssistant] = useState(false)
-  const hasAssistant = agents.some((agent) => agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT)
+  const hasAssistant = (activeAssistants?.items ?? []).length > 0
   const assistantState: AddState = isAddingAssistant
     ? 'adding'
     : hasAssistant
       ? 'added'
-      : isLoadingAgents
+      : isLoadingAssistant
         ? 'loading'
         : 'available'
   const addStateOf = useCallback(
@@ -217,7 +223,7 @@ export function MarketplaceTemplates({
     try {
       await ipcApi.request('ai.agent.assistant.add_back', { createSession: true })
       // Refresh first, so the button goes straight to Added.
-      await refetchAgents()
+      await refetchAssistant()
       toast.success(t('common.add_success'))
     } catch (error) {
       logger.error('Failed to add Cherry Assistant', error as Error)
@@ -225,7 +231,7 @@ export function MarketplaceTemplates({
     } finally {
       setIsAddingAssistant(false)
     }
-  }, [refetchAgents, t])
+  }, [refetchAssistant, t])
   const add = useCallback(
     (item: MarketplaceTemplate) => {
       if (item.isCherryAssistant) {
