@@ -19,9 +19,9 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
 import {
-  clearDeletedCompressionModelsTx,
-  clearSessionsUsingLocalModelsTx,
-  type CompressionModelChanges,
+  clearDeletedLocalAgentModelsTx,
+  clearDeletedModelReferencesTx,
+  createModelDeletionReferenceChanges,
   getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
@@ -875,7 +875,7 @@ class ModelService {
       if (row.presetModelId) {
         try {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.resolveModel(providerContext, row.modelId)
+            providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
             return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
           }
@@ -921,7 +921,7 @@ class ModelService {
       }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.resolveModel(providerContext, modelId)
+          providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
           return { ...applyStoredModelState(applyStoredPresetDeltas(providerModel, row), row), presetModelId: null }
         }
@@ -1361,7 +1361,7 @@ class ModelService {
     const values = payload.toAdd.map(({ dto, registryData }) => this.buildCreateValues(dto, registryData))
     const deletedIds: string[] = []
     const affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const referenceChanges = createModelDeletionReferenceChanges()
     const rows = withSqliteErrors(
       () =>
         dbService.withWriteTx((tx) => {
@@ -1378,8 +1378,8 @@ class ModelService {
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
-              clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
+              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1420,7 +1420,7 @@ class ModelService {
     )
 
     if (deletedIds.length > 0) pinService.notifyPurged()
-    notifyModelsDeleted(deletedIds, affectedSessionIds, compressionChanges)
+    notifyModelsDeleted(deletedIds, affectedSessionIds, referenceChanges)
     return { models: this.enrichRowsFromRegistryTx(dbService.getDb(), rows), deletedIds }
   }
 
@@ -1435,7 +1435,7 @@ class ModelService {
     assertModelNotUsedAsDefaultModel(uniqueModelId, `delete model ${uniqueModelId}`)
 
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const referenceChanges = createModelDeletionReferenceChanges()
     withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
@@ -1450,15 +1450,15 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
-          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
-          clearDeletedCompressionModelsTx(tx, [rows[0].id], compressionChanges)
+          affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, [rows[0].id]))
+          clearDeletedModelReferencesTx(tx, [rows[0].id], referenceChanges)
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
           pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted([uniqueModelId], affectedSessionIds, compressionChanges)
+    notifyModelsDeleted([uniqueModelId], affectedSessionIds, referenceChanges)
 
     logger.info('Deleted model', { providerId, modelId })
   }
@@ -1487,7 +1487,7 @@ class ModelService {
 
     const ids = [...uniqueItems.keys()]
     let affectedSessionIds: string[] = []
-    const compressionChanges: CompressionModelChanges = { assistantIds: [] }
+    const referenceChanges = createModelDeletionReferenceChanges()
 
     withSqliteErrors(
       () =>
@@ -1519,8 +1519,8 @@ class ModelService {
 
             if (deletedRows.length > 0) {
               const deletedChunkIds = deletedRows.map((row) => row.id)
-              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
-              clearDeletedCompressionModelsTx(tx, deletedChunkIds, compressionChanges)
+              affectedSessionIds.push(...clearDeletedLocalAgentModelsTx(tx, deletedChunkIds))
+              clearDeletedModelReferencesTx(tx, deletedChunkIds, referenceChanges)
               pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
               pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
@@ -1529,7 +1529,7 @@ class ModelService {
       deleteModelsSqliteHandlers(ids.length === 1 ? ids[0] : `batch(${ids.length} items)`)
     )
     pinService.notifyPurged()
-    notifyModelsDeleted(ids, affectedSessionIds, compressionChanges)
+    notifyModelsDeleted(ids, affectedSessionIds, referenceChanges)
 
     logger.info('Bulk deleted models', {
       count: ids.length,

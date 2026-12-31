@@ -6,19 +6,39 @@ import {
   HOST_FILE_TOOL_NAMES,
   WORKSPACE_HOST_TOOL_NAMES
 } from '@main/ai/toolApproval/assistantToolNames'
-import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole } from '@shared/ai/builtinAgent'
+import type { LocalAgentRuntime } from '@shared/ai/localAgent'
 import { AGENT_TYPES, type AgentType } from '@shared/data/api/schemas/agents'
 
 import {
   hostToolsEnabled,
   resolveAgentCapabilities,
   resolveAgentMcpToolExposure,
+  resolveAutomationAccess,
   resolveMountedMcpServers
 } from '../builtinAgentCapabilities'
 import { builtinMcpContext } from '../builtinMcpContext'
 
-const agentOf = (type: AgentType, builtinRole?: string) =>
-  ({ type, configuration: builtinRole ? { builtin_role: builtinRole } : {} }) as never
+const codexRuntime = {
+  providerId: 'provider-codex',
+  presetId: 'codex',
+  enabled: true,
+  args: [],
+  env: {}
+} satisfies LocalAgentRuntime
+
+const agentOf = (type: AgentType, builtinRole?: BuiltinAgentRole) => ({
+  id: 'agent',
+  name: 'Test agent',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  orderKey: 'a0',
+  model: null,
+  modelName: null,
+  type,
+  configuration: builtinRole ? { builtin_role: builtinRole } : {},
+  localRuntime: type === 'local' ? codexRuntime : undefined
+})
 
 describe('resolveAgentCapabilities', () => {
   it('does not grant host tools to an unrecognized role', () => {
@@ -43,7 +63,7 @@ describe('resolveAgentCapabilities', () => {
 })
 
 describe('render_ui exposure', () => {
-  const offers = (agent: never, options: { channelLinked: boolean; genUiEnabled?: boolean }) =>
+  const offers = (agent: ReturnType<typeof agentOf>, options: { channelLinked: boolean; genUiEnabled?: boolean }) =>
     resolveAgentMcpToolExposure(agent, options).allowsTool('gen-ui', 'render_ui')
 
   // Catches render_ui reaching people who read only text, a headless Doctor, or a user who switched it off.
@@ -88,7 +108,7 @@ describe('hostToolsEnabled', () => {
   it.each(['claude-code', 'pi-durable'] as const)(
     'gives a channel-linked Cherry Assistant the app tools of Support and nothing else from the host on %s',
     (type) => {
-      const offered = (role: string, channelLinked: boolean) => {
+      const offered = (role: BuiltinAgentRole, channelLinked: boolean) => {
         const { allowsTool } = resolveAgentMcpToolExposure(agentOf(type, role), { channelLinked })
         return {
           app: APP_HOST_TOOL_NAMES.filter((tool) => allowsTool('app', tool)),
@@ -157,10 +177,32 @@ describe('Redaction tools', () => {
 })
 
 describe('Agent browser mounting', () => {
+  it('allows only browser control on a local Codex session even when desktop control is enabled', () => {
+    const agent = agentOf('local')
+    const options = { channelLinked: false, computerUseEnabled: true }
+    expect(resolveMountedMcpServers(agent, options).has('automation')).toBe(false)
+    expect(resolveAutomationAccess(agent, { ...options, browserEnabled: true })).toEqual({
+      browser: true,
+      computer: false
+    })
+  })
+
+  it.each([
+    ['missing binding', undefined],
+    ['disabled browser control', { ...codexRuntime, browserControl: 'disabled' }],
+    ['no session MCP support', { ...codexRuntime, presetId: 'openclaw' }]
+  ] as const)('keeps automation unmounted for a local Agent with %s', (_, localRuntime) => {
+    const mounted = resolveMountedMcpServers(
+      { type: 'local', configuration: {}, localRuntime },
+      { channelLinked: false, browserEnabled: true }
+    )
+    expect(mounted.has('automation')).toBe(false)
+  })
+
   it.each(AGENT_TYPES)('honors the built-in browser opt-out on %s', (type) => {
     expect(
       resolveMountedMcpServers(
-        { type, configuration: {}, disabledTools: ['mcp__browser'] },
+        { ...agentOf(type), disabledTools: ['mcp__browser'] },
         {
           channelLinked: false,
           browserEnabled: true

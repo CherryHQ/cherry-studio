@@ -1,4 +1,4 @@
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { TFunction } from 'i18next'
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { toast } from '@renderer/services/toast'
 import type { MarketplaceTemplate } from '@renderer/types/marketplace'
+import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
 
 const mocks = vi.hoisted(() => ({
   createAgent: vi.fn(),
@@ -63,6 +64,24 @@ afterEach(() => {
   vi.clearAllMocks()
   vi.useRealTimers()
   mocks.wizardProps = undefined
+})
+
+it('shows loading only for the first read and keeps retry and empty results distinct', () => {
+  const retry = vi.fn()
+  const props = { active: true, query: '', retry, error: null, loading: true }
+  const { rerender } = render(<MarketplaceTemplates {...props} items={[]} />)
+  expect(screen.getByRole('status', { name: 'common.loading' })).toBeVisible()
+  expect(screen.queryByText('marketplace.no_results')).toBeNull()
+
+  rerender(<MarketplaceTemplates {...props} items={[template]} />)
+  expect(screen.getByText('Product manager')).toBeVisible()
+  expect(screen.queryByRole('status', { name: 'common.loading' })).toBeNull()
+
+  rerender(<MarketplaceTemplates {...props} items={[]} loading={false} error={new Error('offline')} />)
+  fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'common.retry' }))
+  expect(retry).toHaveBeenCalledOnce()
+  rerender(<MarketplaceTemplates {...props} items={[]} loading={false} />)
+  expect(screen.getByText('marketplace.no_results')).toBeVisible()
 })
 
 describe('MarketplaceTemplates create', () => {
@@ -228,13 +247,19 @@ describe('MarketplaceTemplates Cherry Assistant', () => {
   const addName = `common.add: ${entry.name}`
   const addedName = `marketplace.added: ${entry.name}`
 
-  /** The active Agents, as the list query returns them now and after its next refetch. */
+  /** Serves the active Agents like the Data API, by role and page, now and after the next refetch. */
   function setAgents(roles: string[], afterRefetch = roles) {
-    const result = (list: string[]) => ({ items: list.map(agent), total: list.length, page: 1 }) as never
-    MockUseDataApiUtils.mockQueryResult('/agents', {
-      data: result(roles),
-      refetch: async () => MockUseDataApiUtils.mockQueryResult('/agents', { data: result(afterRefetch) })
-    })
+    const serve = (list: string[]) => {
+      mockUseQuery.mockImplementation(((
+        _path: string,
+        { query }: { query: { builtinRole?: string; limit?: number } }
+      ) => {
+        const matched = list.filter((role) => !query.builtinRole || role === query.builtinRole)
+        const items = matched.slice(0, query.limit ?? AGENTS_MAX_LIMIT).map(agent)
+        return { data: { items, total: matched.length, page: 1 }, refetch: async () => serve(afterRefetch) }
+      }) as never)
+    }
+    serve(roles)
   }
 
   it.each([
@@ -259,9 +284,12 @@ describe('MarketplaceTemplates Cherry Assistant', () => {
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('common.add_success')
   })
 
-  it('shows Added and offers nothing to add while the Assistant is active', async () => {
+  it.each([
+    ['alone', []],
+    ['behind a full page of other Agents', Array<string>(AGENTS_MAX_LIMIT).fill('custom')]
+  ])('shows Added and offers nothing to add while the Assistant is active %s', async (_name, others) => {
     const user = userEvent.setup()
-    setAgents(['assistant'])
+    setAgents([...others, 'assistant'])
     renderCard(entry)
     expect(screen.getByRole('button', { name: addedName })).toBeDisabled()
     expect(screen.queryByRole('button', { name: addName })).not.toBeInTheDocument()

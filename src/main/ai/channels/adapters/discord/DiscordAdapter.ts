@@ -82,6 +82,11 @@ type DiscordMessage = {
  */
 const DISCORD_STREAM_THROTTLE_MS = 1200
 
+// The allowlist accepts raw IDs as well as channel:<id> and dm:<id>.
+function resolveDiscordChannelId(chatId: string): string {
+  return encodeURIComponent(chatId.split(':')[1] ?? chatId)
+}
+
 /**
  * Manages a single streaming response by creating a message, then
  * editing it in-place with throttled updates via FlushController.
@@ -228,6 +233,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   private sessionId: string | null = null
   private applicationId: string | null = null
+  private botUserId: string | null = null
   private lastSeq: number | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private heartbeatJitterTimer: ReturnType<typeof setTimeout> | null = null
@@ -533,6 +539,7 @@ class DiscordAdapter extends ChannelAdapter {
         this.sessionId = ready.session_id
         this.resumeGatewayUrl = ready.resume_gateway_url
         this.applicationId = ready.application.id
+        this.botUserId = ready.user.id
         this.markConnected()
         this.log.info(`Discord bot ready (user: ${ready.user.username})`)
         this.registerSlashCommands().catch((err) => {
@@ -629,7 +636,9 @@ class DiscordAdapter extends ChannelAdapter {
     imageUrls: string[]
     fileAttachments: DiscordAttachment[]
   } {
-    const text = msg.content.replace(/<@!?\d+>/g, '').trim()
+    const text = this.botUserId
+      ? msg.content.replaceAll(`<@${this.botUserId}>`, '').replaceAll(`<@!${this.botUserId}>`, '')
+      : msg.content
     const imageUrls: string[] = []
     const fileAttachments: DiscordAttachment[] = []
 
@@ -643,7 +652,7 @@ class DiscordAdapter extends ChannelAdapter {
       }
     }
 
-    return { text, imageUrls, fileAttachments }
+    return { text: text.trim(), imageUrls, fileAttachments }
   }
 
   private isAllowed(chatId: string, rawChannelId?: string): boolean {
@@ -764,7 +773,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature
   async sendMessage(chatId: string, text: string, _opts?: SendMessageOptions): Promise<void> {
-    await this.postChunks(chatId.split(':')[1], splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
+    await this.postChunks(resolveDiscordChannelId(chatId), splitMarkdownMessage(text, DISCORD_MAX_LENGTH))
   }
 
   private async postChunks(channelId: string, chunks: string[], continuing = false): Promise<void> {
@@ -780,7 +789,7 @@ class DiscordAdapter extends ChannelAdapter {
   }
 
   async sendTypingIndicator(chatId: string): Promise<void> {
-    const channelId = chatId.split(':')[1]
+    const channelId = resolveDiscordChannelId(chatId)
     try {
       await this.apiRequest(`${DISCORD_API_BASE}/channels/${channelId}/typing`, {
         method: 'POST'
@@ -793,7 +802,7 @@ class DiscordAdapter extends ChannelAdapter {
   // ─── Streaming ─────────────────────────────────────────────────
 
   override async onTextUpdate(chatId: string, fullText: string): Promise<void> {
-    const discordChannelId = chatId.split(':')[1]
+    const discordChannelId = resolveDiscordChannelId(chatId)
     let controller = this.streamingControllers.get(chatId)
     if (!controller || controller.completed) {
       controller = new DiscordStreamingController(
@@ -866,6 +875,7 @@ class DiscordAdapter extends ChannelAdapter {
 
   private clearSessionState(): void {
     this.sessionId = null
+    this.botUserId = null
     this.lastSeq = null
     this.resumeGatewayUrl = null
   }

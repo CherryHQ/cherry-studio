@@ -100,7 +100,14 @@ it('shows a standalone plugin manifest without an official badge, download actio
 
 it('summarizes exactly the requested access before revealing the technical names', async () => {
   const user = userEvent.setup()
-  const hostAccess = ['workspace.list', 'agent.sessions.archive', 'agent.sessions.get', 'ui.worker', 'workspace.list']
+  const hostAccess = [
+    'workspace.list',
+    'agent.sessions.archive',
+    'agent.sessions.get',
+    'model.generate',
+    'model.image.generate',
+    'workspace.list'
+  ]
   render(
     <Dialog open>
       <MarketplacePluginDetails
@@ -113,13 +120,13 @@ it('summarizes exactly the requested access before revealing the technical names
   expect(detail).toHaveTextContent('List workspaces')
   expect(detail).toHaveTextContent('Read session details')
   expect(detail).toHaveTextContent('Archive sessions')
-  expect(detail).toHaveTextContent('Show interactive controls with separate approval')
+  expect(detail).toHaveTextContent('Send text to your default or quick model')
+  expect(detail).toHaveTextContent('Generate images with your painting model')
   expect(detail).not.toHaveTextContent(/Worker|Create sessions|Send requests|Add workspaces|workspace\.list/)
   const toggle = dialog.getByRole('button', { name: 'Technical details' })
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await user.click(toggle)
   for (const permission of new Set(hostAccess)) expect(dialog.getByText(permission)).toBeVisible()
-  expect(dialog.getByText('Run interactive UI in a separately approved Worker')).toBeVisible()
   await user.keyboard('{Enter}')
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(marketplaceState.request).not.toHaveBeenCalled()
@@ -182,16 +189,15 @@ it('browses localized plugin guides on demand and filters them locally without d
   expect(request).toHaveBeenCalledTimes(1)
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.queryByText('cherry.other')).toBeNull()
   expect(router.state.location.search).toMatchObject({ type: 'plugin' })
   expect(git.getByText('Git')).toBeVisible()
   expect(git.getByText(introduction.summary)).toBeVisible()
   expect(git.getByRole('button', { name: '管理' })).toBeEnabled()
   expect(git.queryByRole('button', { name: '下载' })).toBeNull()
-  expect(screen.getByText('other')).toBeVisible()
+  expect(screen.getByText('cherry.other')).toBeVisible()
   const search = screen.getByPlaceholderText(i18next.t('marketplace.search_placeholder'))
   await user.type(search, '工作树')
-  await waitFor(() => expect(screen.queryByText('other')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('cherry.other')).toBeNull())
   expect(git.getByText('Git')).toBeVisible()
   await user.click(git.getByRole('button', { name: '使用说明' }))
   await user.click(git.getByRole('button', { name: '版本历史' }))
@@ -201,15 +207,39 @@ it('browses localized plugin guides on demand and filters them locally without d
     ['system.shell.open_external_website', introduction.changelog]
   ])
   await user.clear(search)
-  expect(await screen.findByText('other')).toBeVisible()
+  expect(await screen.findByText('cherry.other')).toBeVisible()
   await user.type(search, 'cherry.git')
-  await waitFor(() => expect(screen.queryByText('other')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('cherry.other')).toBeNull())
   expect(git.getByText('Git')).toBeVisible()
   await user.clear(search)
   request.mockResolvedValueOnce([target])
   await user.click(screen.getByRole('button', { name: '刷新' }))
   await waitFor(() => expect(request).toHaveBeenCalledTimes(4))
   expect(request).toHaveBeenLastCalledWith('plugin.official.list', { language: 'zh' })
+})
+
+it('keeps the plugin catalog across category switches and while a manual refresh is pending', async () => {
+  const user = userEvent.setup()
+  const { request } = marketplaceState
+  const release = { pluginId: 'cherry.git', version: '1.0.0', tarballLength: 2048 }
+  await renderMarketplace()
+  const nav = within(await screen.findByRole('navigation'))
+  const plugins = nav.getByRole('button', { name: 'Plugins' })
+  const first = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(first.promise)
+  await user.click(plugins)
+  expect(await screen.findByRole('status', { name: i18next.t('common.loading') })).toBeVisible()
+  await act(async () => first.resolve([release]))
+  expect(await screen.findByRole('article', { name: release.pluginId })).toBeVisible()
+  await user.click(nav.getByRole('button', { name: 'Skill' }))
+  await user.click(plugins)
+  expect(request.mock.calls.filter(([method]) => method === 'plugin.official.list')).toHaveLength(1)
+  const refresh = Promise.withResolvers<unknown>()
+  request.mockReturnValueOnce(refresh.promise)
+  await user.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(screen.getByRole('article', { name: release.pluginId })).toHaveTextContent('1.0.0')
+  await act(async () => refresh.resolve([{ ...release, version: '1.1.0' }]))
+  expect(await screen.findByText(/1\.1\.0/)).toBeVisible()
 })
 
 it('defers both catalogs and keeps resource labels count-free while switching tabs', async () => {

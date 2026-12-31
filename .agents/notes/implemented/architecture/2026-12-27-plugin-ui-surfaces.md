@@ -95,7 +95,7 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
-An approved plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
+An enabled, verified official plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. The host loads only the Worker entries declared in the signed package.
 
 ```mermaid
 flowchart TD
@@ -105,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -124,6 +126,8 @@ flowchart TD
 **Authoring.** Badges and fixed shortcuts use declared properties. Plugins compose dynamic headers and summaries in [GenUI TSX](2026-12-27-gen-ui-composition.md). The host maps the serialized nodes to themed Cherry components. GitHub chooses View or Create for the current branch and lists the session’s reviews independently. Pages bundle their own scripts and CSS separately. Page scripts cannot become slot callbacks.
 
 ## Compatibility and migration
+
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) binds actions to the current reading and the slot that displays them. The Server reads the union of mounted slots. Only a page action requires a panel and selection token. A command or native diff works without any guest.
 
 At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
 

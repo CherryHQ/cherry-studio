@@ -25,6 +25,13 @@ export function channelSummary(
     return card ? t(card.titleKey, card.titleFallback) : ''
   }
   const ids = allowedChatIds(channel.config)
+  const explicitTitle = channel.permissionMode ? modeTitle(channel.permissionMode) : ''
+  const inheritedTitle = !explicitTitle && agentPermissionMode ? modeTitle(agentPermissionMode) : ''
+  const permissionSegment = explicitTitle
+    ? t('library.config.dialogs.create.channels.permission', { mode: explicitTitle })
+    : inheritedTitle
+      ? t('library.config.dialogs.create.channels.permission_inherit', { mode: inheritedTitle })
+      : null
   return [
     channel.type === 'feishu'
       ? t(channel.config.domain === 'lark' ? 'agent.channels.feishu.domainLark' : 'agent.channels.feishu.domainFeishu')
@@ -32,9 +39,7 @@ export function channelSummary(
     ids.length
       ? t('library.config.dialogs.create.channels.chats_count', { count: ids.length })
       : t('library.config.dialogs.create.channels.chats_all'),
-    channel.permissionMode
-      ? t('library.config.dialogs.create.channels.permission', { mode: modeTitle(channel.permissionMode) })
-      : t('library.config.dialogs.create.channels.permission_inherit', { mode: modeTitle(agentPermissionMode) })
+    permissionSegment
   ]
     .filter(Boolean)
     .join(' · ')

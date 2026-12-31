@@ -1,0 +1,538 @@
+import { randomUUID } from 'node:crypto'
+
+import {
+  type CallToolResult,
+  createMcpHandler,
+  isLegacyRequest,
+  type McpHttpHandler,
+  Server,
+  type Tool,
+  WebStandardStreamableHTTPServerTransport
+} from '@modelcontextprotocol/server'
+
+import { application } from '@application'
+import { agentService } from '@data/services/AgentService'
+import { loggerService } from '@logger'
+import { approveLocalLeasedMcpTool } from '@main/ai/toolApproval/mcpApproval'
+import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
+
+import { computeGatewayWireToolNameBudget, GatewayToolNameMapper } from './toolNameMapper'
+import type {
+  GatewayCallContext,
+  GatewayEvalContext,
+  GatewayToolDescriptor,
+  GatewayToolDisplayInfo,
+  SessionMcpCapabilityProvider
+} from './types'
+import { CHERRY_GATEWAY_SERVER_NAME } from './types'
+
+const logger = loggerService.withContext('SessionMcpGateway')
+const LIST_CHANGED_DEBOUNCE_MS = 120
+const MAX_HTTP_SESSIONS_PER_LEASE = 16
+
+interface LiveHttpSession {
+  readonly id: string
+  readonly server: Server
+  readonly transport: WebStandardStreamableHTTPServerTransport
+  lastActivityAt: number
+}
+
+export interface SessionMcpGatewayConfig {
+  readonly leaseId: string
+  readonly sessionId: string
+  readonly agentId: string
+  readonly headless: boolean
+  readonly signal: AbortSignal
+  readonly turnSignal?: () => AbortSignal
+  readonly permissionMode: () => AgentPermissionMode | undefined
+  readonly providers: readonly SessionMcpCapabilityProvider[]
+  readonly interaction?: () => ToolGuardInteractionState
+  readonly disabledTools?: () => readonly string[]
+  readonly presentApproval?: (
+    request: Parameters<ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['presentLocalToolApproval']>[1]
+  ) => void
+  readonly wireServerName?: string
+}
+
+/**
+ * Stateful, single-entry Streamable HTTP MCP gateway for one local Agent session.
+ * Aggregates multiple composable capability providers under `cherry_studio`, enforces one
+ * unified `tools/call` approval gate, tracks active GET SSE subscribers, and pushes
+ * `notifications/tools/list_changed` when underlying catalogs change.
+ */
+export class SessionMcpGateway {
+  private readonly mapper: GatewayToolNameMapper
+  private readonly providers: readonly SessionMcpCapabilityProvider[]
+  private readonly providerById = new Map<string, SessionMcpCapabilityProvider>()
+  private readonly sessions = new Map<string, LiveHttpSession>()
+  private readonly subscriptions: Array<() => void> = []
+  private readonly lastDescriptorsByProvider = new Map<string, readonly GatewayToolDescriptor[]>()
+  private readonly modernHandler: McpHttpHandler
+  private turnAbort = new AbortController()
+  private evalSeq = 0
+  private pendingAdmissions = 0
+  private activeSseSubscribers = 0
+  private changeTimer?: NodeJS.Timeout
+  private disposed = false
+  private disposeTask?: Promise<void>
+  private lastMappedTools: Array<{ wireName: string; descriptor: GatewayToolDescriptor }> = []
+
+  constructor(private readonly config: SessionMcpGatewayConfig) {
+    this.mapper = new GatewayToolNameMapper(
+      config.wireServerName ? computeGatewayWireToolNameBudget(config.wireServerName) : undefined
+    )
+    this.providers = config.providers
+    this.modernHandler = createMcpHandler(() => this.createProtocolServer(), { legacy: 'reject' })
+    for (const provider of this.providers) {
+      this.providerById.set(provider.id, provider)
+      if (provider.subscribeChanges) {
+        const unsub = provider.subscribeChanges(() => this.scheduleToolsChanged())
+        this.subscriptions.push(unsub)
+      }
+    }
+    const runtime = application.getExisting('AgentSessionRuntimeService')
+    if (runtime) {
+      const rotateTurn = () => {
+        this.turnAbort.abort()
+        this.turnAbort = new AbortController()
+      }
+      if (typeof runtime.onTurnTerminal === 'function') {
+        const sub = runtime.onTurnTerminal((event) => {
+          if (event.sessionId === this.config.sessionId && event.boundary !== 'row-roll') rotateTurn()
+        })
+        this.subscriptions.push(() => sub.dispose())
+      }
+      if (typeof runtime.onRuntimeIdle === 'function') {
+        const sub = runtime.onRuntimeIdle((event) => {
+          if (event.sessionId === this.config.sessionId && !runtime.getLiveAssistantMessageId(this.config.sessionId)) {
+            rotateTurn()
+          }
+        })
+        this.subscriptions.push(() => sub.dispose())
+      }
+    }
+  }
+
+  private evalContext(): GatewayEvalContext {
+    const disabled = this.config.disabledTools
+      ? this.config.disabledTools()
+      : (agentService.getAgent(this.config.agentId)?.disabledTools ?? [])
+    return {
+      sessionId: this.config.sessionId,
+      agentId: this.config.agentId,
+      headless: this.config.headless,
+      disabledTools: disabled
+    }
+  }
+
+  private resolveInteraction(): ToolGuardInteractionState {
+    if (this.config.interaction) return this.config.interaction()
+    const runtime = application.getExisting('AgentSessionRuntimeService')
+    if (!runtime) {
+      return { currentTurn: 'none', userResponse: 'unavailable' }
+    }
+    return runtime.getInteractionState(this.config.sessionId)
+  }
+
+  private emitApproval(
+    request: Parameters<ReturnType<typeof application.get<'AgentSessionRuntimeService'>>['presentLocalToolApproval']>[1]
+  ): void {
+    if (this.config.presentApproval) {
+      this.config.presentApproval(request)
+      return
+    }
+    const runtime = application.getExisting('AgentSessionRuntimeService')
+    if (!runtime || typeof runtime.presentLocalToolApproval !== 'function') {
+      throw new Error('Local tool approval UI is unavailable')
+    }
+    runtime.presentLocalToolApproval(this.config.sessionId, request)
+  }
+
+  private async evaluateTools(): Promise<Tool[]> {
+    const seq = ++this.evalSeq
+    const ctx = this.evalContext()
+    const results = await Promise.all(
+      this.providers.map(async (provider) => {
+        try {
+          const descriptors = await provider.listTools(ctx)
+          return { providerId: provider.id, descriptors, failed: false as const }
+        } catch (error) {
+          logger.warn('Session MCP provider listTools failed', {
+            leaseId: this.config.leaseId,
+            providerId: provider.id,
+            error
+          })
+          return {
+            providerId: provider.id,
+            descriptors: this.lastDescriptorsByProvider.get(provider.id) ?? [],
+            failed: true as const
+          }
+        }
+      })
+    )
+    if (seq !== this.evalSeq) {
+      return this.lastMappedTools.map(({ wireName, descriptor }) => ({
+        ...descriptor.tool,
+        name: wireName
+      }))
+    }
+    const flattened: GatewayToolDescriptor[] = []
+    for (const result of results) {
+      if (!result.failed) {
+        this.lastDescriptorsByProvider.set(result.providerId, result.descriptors)
+      }
+      flattened.push(...result.descriptors)
+    }
+    const mapped = this.mapper.rebuild(flattened)
+    this.lastMappedTools = mapped
+    return mapped.map(({ wireName, descriptor }) => ({
+      ...descriptor.tool,
+      name: wireName
+    }))
+  }
+
+  async listApprovedToolNames(): Promise<readonly string[]> {
+    await this.evaluateTools()
+    return this.mapper.listWireNames()
+  }
+
+  resolveToolDisplayInfo(wireName: string): GatewayToolDisplayInfo | undefined {
+    return this.mapper.resolveDisplayInfo(wireName)
+  }
+
+  hasActiveSseSubscriber(): boolean {
+    return this.activeSseSubscribers > 0
+  }
+
+  private scheduleToolsChanged(): void {
+    if (this.disposed || this.changeTimer) return
+    this.changeTimer = setTimeout(() => {
+      this.changeTimer = undefined
+      void this.notifyToolsChanged()
+    }, LIST_CHANGED_DEBOUNCE_MS)
+    this.changeTimer.unref?.()
+  }
+
+  async updateSelectedKnowledgeBaseIds(ids: readonly string[]): Promise<void> {
+    if (this.disposed) return
+    let changed = false
+    for (const provider of this.providers) {
+      const candidate = provider as { setSelectedKnowledgeBaseIds?: (next: readonly string[]) => boolean }
+      if (typeof candidate.setSelectedKnowledgeBaseIds === 'function' && candidate.setSelectedKnowledgeBaseIds(ids)) {
+        changed = true
+      }
+    }
+    if (changed) await this.notifyToolsChanged()
+  }
+
+  async notifyToolsChanged(): Promise<void> {
+    if (this.disposed) return
+    await this.evaluateTools()
+    try {
+      this.modernHandler.notify.toolsChanged()
+    } catch (error) {
+      logger.debug('Failed to notify modern tools/list_changed', {
+        leaseId: this.config.leaseId,
+        error
+      })
+    }
+    const live = [...this.sessions.values()]
+    await Promise.allSettled(
+      live.map(async (session) => {
+        try {
+          await session.server.sendToolListChanged()
+        } catch (error) {
+          logger.debug('Failed to send tools/list_changed', {
+            leaseId: this.config.leaseId,
+            mcpSessionId: session.id,
+            error
+          })
+        }
+      })
+    )
+  }
+
+  private createProtocolServer(): Server {
+    const server = new Server(
+      { name: CHERRY_GATEWAY_SERVER_NAME, version: '1.0.0' },
+      { capabilities: { tools: { listChanged: true } } }
+    )
+
+    server.setRequestHandler('tools/list', async () => ({
+      tools: await this.evaluateTools()
+    }))
+
+    server.setRequestHandler('tools/call', async (request, ctx): Promise<CallToolResult> => {
+      const wireName = typeof request.params?.name === 'string' ? request.params.name : ''
+      const rawArgs = request.params?.arguments
+      const args =
+        rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
+
+      let descriptor = this.mapper.getByWireName(wireName)
+      if (!descriptor) {
+        // Refresh once in case a catalog update raced with the client's call.
+        await this.evaluateTools()
+        descriptor = this.mapper.getByWireName(wireName)
+      }
+      if (!descriptor) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Unknown gateway tool: ${wireName}` }]
+        }
+      }
+
+      const provider = this.providerById.get(descriptor.providerId)
+      if (!provider) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: `Capability provider unavailable: ${descriptor.providerId}` }]
+        }
+      }
+
+      const callTurnSignal = this.turnAbort.signal
+      const evalCtx = this.evalContext()
+      const prepared = provider.prepareCall?.(descriptor, args, evalCtx)
+      if (prepared && 'error' in prepared) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: prepared.error }]
+        }
+      }
+      const requestSignals = [this.config.signal, ctx.mcpReq.signal, callTurnSignal]
+      if (this.config.turnSignal) requestSignals.push(this.config.turnSignal())
+      if (prepared?.bindingSignal) requestSignals.push(prepared.bindingSignal)
+      const signal = AbortSignal.any(requestSignals)
+
+      // Skills provider targets are always read-only; run through unified approval gate for live disabledTools/mode.
+      try {
+        await approveLocalLeasedMcpTool(
+          this.config.sessionId,
+          descriptor.target,
+          descriptor.rawToolName,
+          args,
+          signal,
+          {
+            headless: this.config.headless,
+            mode: this.config.permissionMode,
+            interaction: () => this.resolveInteraction(),
+            disabled: () =>
+              this.config.disabledTools
+                ? this.config.disabledTools()
+                : agentService.getAgent(this.config.agentId)?.disabledTools,
+            emit: (approvalRequest) => this.emitApproval(approvalRequest),
+            verifyBinding: prepared?.verifyBinding
+          }
+        )
+        signal.throwIfAborted()
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
+        }
+      }
+
+      const progressToken = request.params._meta?.progressToken
+      const onProgress =
+        progressToken === undefined
+          ? undefined
+          : (progress: { progress: number; total?: number; message?: string }) => {
+              ctx.mcpReq
+                .notify({ method: 'notifications/progress', params: { ...progress, progressToken } })
+                .catch((error) => logger.debug('Gateway progress notification dropped', { error }))
+            }
+
+      const callCtx: GatewayCallContext = {
+        ...evalCtx,
+        signal,
+        interaction: () => this.resolveInteraction(),
+        permissionMode: this.config.permissionMode,
+        onProgress,
+        ...(prepared?.binding !== undefined ? { binding: prepared.binding } : {})
+      }
+      try {
+        return await provider.callTool(descriptor, args, callCtx)
+      } catch (error) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }]
+        }
+      }
+    })
+
+    return server
+  }
+
+  private trackSseResponse(request: Request, response: Response): Response {
+    if (request.method !== 'GET' || !response.body) return response
+    const contentType = response.headers.get('content-type') ?? ''
+    if (!contentType.includes('text/event-stream')) return response
+
+    this.activeSseSubscribers += 1
+    let decremented = false
+    const release = () => {
+      if (decremented) return
+      decremented = true
+      this.activeSseSubscribers = Math.max(0, this.activeSseSubscribers - 1)
+    }
+
+    const reader = response.body.getReader()
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const onAbort = () => {
+          release()
+          void reader.cancel().catch(() => {})
+          try {
+            controller.close()
+          } catch {
+            // Stream already closed.
+          }
+        }
+        request.signal.addEventListener('abort', onAbort, { once: true })
+        const pump = async () => {
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              controller.enqueue(value)
+            }
+            try {
+              controller.close()
+            } catch {
+              // Already closed.
+            }
+          } catch (error) {
+            try {
+              controller.error(error)
+            } catch {
+              // Already closed.
+            }
+          } finally {
+            request.signal.removeEventListener('abort', onAbort)
+            release()
+          }
+        }
+        void pump()
+      },
+      cancel: async (reason) => {
+        release()
+        await reader.cancel(reason).catch(() => {})
+      }
+    })
+
+    return new Response(stream, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers
+    })
+  }
+
+  async handleRequest(request: Request, parsedBody?: unknown): Promise<Response> {
+    if (this.disposed) {
+      return Response.json({ error: 'Session MCP gateway lease is closed' }, { status: 410 })
+    }
+
+    const mcpSessionId = request.headers.get('mcp-session-id')
+    if (!mcpSessionId && !(await isLegacyRequest(request, parsedBody))) {
+      let forwardRequest = request
+      if (parsedBody !== undefined && (request.method === 'POST' || request.bodyUsed)) {
+        const headers = new Headers(request.headers)
+        headers.delete('content-length')
+        forwardRequest = new Request(request.url, {
+          method: request.method,
+          headers,
+          body: typeof parsedBody === 'string' ? parsedBody : JSON.stringify(parsedBody),
+          signal: request.signal
+        })
+      }
+      return this.modernHandler.fetch(forwardRequest)
+    }
+    if (mcpSessionId) {
+      const existing = this.sessions.get(mcpSessionId)
+      if (!existing) {
+        return Response.json({ error: 'MCP session not found' }, { status: 404 })
+      }
+      existing.lastActivityAt = Date.now()
+      const response = await existing.transport.handleRequest(request, {
+        ...(parsedBody !== undefined ? { parsedBody } : {})
+      })
+      return this.trackSseResponse(request, response)
+    }
+
+    if (request.method !== 'POST') {
+      return Response.json({ error: 'Missing Mcp-Session-Id header' }, { status: 400 })
+    }
+
+    if (this.sessions.size + this.pendingAdmissions >= MAX_HTTP_SESSIONS_PER_LEASE) {
+      return Response.json({ error: 'Too many HTTP sessions for this gateway lease' }, { status: 429 })
+    }
+    this.pendingAdmissions += 1
+
+    let registeredId: string | undefined
+    const server = this.createProtocolServer()
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      enableJsonResponse: false,
+      onsessioninitialized: (id) => {
+        registeredId = id
+        const session: LiveHttpSession = { id, server, transport, lastActivityAt: Date.now() }
+        const send = transport.send.bind(transport)
+        transport.send = async (message, options) => {
+          session.lastActivityAt = Date.now()
+          return send(message, options)
+        }
+        this.sessions.set(id, session)
+      },
+      onsessionclosed: (id) => {
+        this.sessions.delete(id)
+      }
+    })
+
+    try {
+      await server.connect(transport)
+      const response = await transport.handleRequest(request, { parsedBody })
+      if (!registeredId) {
+        await server.close().catch(() => {})
+      } else if (this.disposed) {
+        const created = this.sessions.get(registeredId)
+        this.sessions.delete(registeredId)
+        await created?.server.close().catch(() => {})
+      }
+      return this.trackSseResponse(request, response)
+    } catch (error) {
+      if (!registeredId) await server.close().catch(() => {})
+      throw error
+    } finally {
+      this.pendingAdmissions -= 1
+    }
+  }
+
+  getMappedToolCount(): number {
+    return this.lastMappedTools.length
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposeTask) return this.disposeTask
+    this.disposed = true
+    this.turnAbort.abort()
+    if (this.changeTimer) {
+      clearTimeout(this.changeTimer)
+      this.changeTimer = undefined
+    }
+    for (const unsub of this.subscriptions.splice(0)) {
+      try {
+        unsub()
+      } catch {
+        // Ignore listener teardown errors.
+      }
+    }
+    const sessions = [...this.sessions.values()]
+    this.sessions.clear()
+    this.disposeTask = Promise.allSettled([
+      this.modernHandler.close(),
+      ...sessions.map((session) => session.server.close()),
+      ...this.providers.map((provider) => provider.dispose?.())
+    ]).then(() => undefined)
+    return this.disposeTask
+  }
+}

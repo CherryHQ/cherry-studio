@@ -30,7 +30,7 @@ Status: implemented
 ## 所有权与边界
 
 - [插件服务端](../../../../packages/plugin-sdk/src/server/genUi.ts)从同一次读取中提供本地化事实、静态降级文档和当前动作绑定。主进程保管目标并校验每次选择。
-- 获准运行的 Worker 用常规 React 和 TSX 决定显示哪些行、行内如何布局。服务端和 Worker 的 SDK 在传输前将类型安全的属性和插件自定义组件展开为目录节点。Worker 拿不到 DOM 句柄，也不能导入渲染进程组件。
+- 包内声明的 Worker 用常规 React 和 TSX 决定显示哪些行、行内如何布局。服务端和 Worker 的 SDK 在传输前将类型安全的属性和插件自定义组件展开为目录节点。Worker 拿不到 DOM 句柄，也不能导入渲染进程组件。
 - [协议](../../../../packages/gen-ui-protocol/README.md)负责可移植的值、合法的子节点角色、阅读顺序和文本投影。对话负责保存原始 `render_ui` 输入和提交消息。
 - [渲染器](../../../../packages/ui/src/components/composites/gen-ui/registry.tsx)把节点映射成 Cherry 控件，负责测量、换行、应用[设计令牌](../../../../DESIGN.md)、键盘操作和浮层定位。[宿主扩展协议](2026-12-28-plugin-host-extensions.md)继续负责展示位置和权限。
 
@@ -46,7 +46,7 @@ Status: implemented
 ```mermaid
 flowchart TD
   S[Server reading] -->|Server SDK resolves TSX| F[Validated fallback and bindings]
-  S -->|Display props| W[Approved Worker]
+  S -->|Display props| W[Verified package Worker]
   W -->|Worker SDK emits complete catalog frame| V[Check layout and bind actions]
   F --> V
   V -->|Accepted| P[Portable reader]
@@ -56,15 +56,16 @@ flowchart TD
   D --> P
   C[Chat or history] --> P
   P --> R[Host renderer]
+  H[Host container] -->|Available space| R
   R -->|Resize, hover, focus, overlay| R
-  R -->|Current local click| W
+  R -->|Local click or typed field edit| W
   R -->|Bound selection| M[Main checks target]
   R -->|Explicit message| A[Chat checks submission]
 ```
 
 用户在版本 7 打开菜单，版本 8 调换了 PR 42 和 17 的顺序。接纳下一次选择前，先撤销旧事件并关闭旧菜单。同一次挂载保留筛选条件。原触发器仍在时按 ID 恢复焦点，否则把焦点交给当前视图的安全控件。不能选中刚移到原位置的新条目。
 
-Worker 未获批准时，渲染当前降级文档。丢弃迟到的旧帧。当前帧格式错误、超时或崩溃时，按 [Worker 恢复规则](2026-12-27-plugin-slot-web-worker.md)处理，不重放手势。读取失败后保留的内容只能阅读。撤销或卸载时关闭浮层并释放处理函数。重新挂载时浮层默认关闭。
+插槽没有 Worker 时，渲染当前降级文档。丢弃迟到的旧帧。当前帧格式错误、超时或崩溃时，按 [Worker 恢复规则](2026-12-27-plugin-slot-web-worker.md)处理，不重放手势。读取失败后保留的内容只能阅读。撤销或卸载时关闭浮层并释放处理函数。重新挂载时浮层默认关闭。
 
 ## 可证伪假设与重审条件
 
@@ -91,7 +92,9 @@ Tailwind 子集能让作者沿用熟悉的写法，但 SDK 需要解析类名、
 
 父容器设置 `gap`、对齐和换行方式。子节点可指定 `grow`、`shrink`、`basis` 和 `alignSelf`。网格为 `content` 列保留内容所需的宽度，让 `fill` 列优先收缩。渲染器在宿主分配的区域内应用尺寸上下限。调整宽度时，同一棵树直接重排，无需生成新帧。
 
-只有 `Scroll`、`Popover` 和 `Menu` 需要新增节点类型。弹出框接收标签和内容子节点。菜单接收标签，直接子节点为一个或多个 `Button`。悬停、焦点、键盘导航、浮层定位和关闭都由宿主处理。菜单项沿用现有点击路径。`Input` 保留[本地表单状态](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx)。若将来确有场景需要 Worker 控制输入值，再单独定义带类型的变更事件。协议不包含此类事件、通用 RPC、DOM 代理、服务或插件包权限。
+[侧栏徽标](../../../../src/renderer/components/plugins/PluginSurface.tsx)通过 `badge` 强制单行显示。[宿主布局规则](./2026-12-31-gen-ui-slot-layout.md)按挂载实例分别生效。可移植文档树保留原有布局能力和子节点规则。
+
+只有 `Scroll`、`Popover` 和 `Menu` 需要新增节点类型。弹出框接收标签和内容子节点。菜单接收标签，直接子节点为一个或多个 `Button`。悬停、焦点、键盘导航、浮层定位和关闭都由宿主处理。菜单项沿用现有点击路径。非受控 `Input` 保留[本地表单状态](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx)。[插槽交互](2026-12-31-plugin-slot-interactions.md)负责将带类型的字段编辑事件传给获准运行的 Worker。布局协议不增加事件、通用 RPC、DOM 代理、服务或插件包权限。
 
 ### 用类型安全的 TSX 属性编写布局
 

@@ -6,7 +6,7 @@ import { Button, Dialog } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ResourceCreateWizard } from '@renderer/components/resourceCatalog/dialogs/create'
-import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useAgentMutations } from '@renderer/hooks/resourceCatalog'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { ipcApi } from '@renderer/ipc'
@@ -27,7 +27,9 @@ import {
   MarketplaceDetailProperties,
   MarketplaceDetailContent,
   MarketplaceGrid,
-  MarketplaceLoadState
+  MarketplaceEmpty,
+  MarketplaceError,
+  MarketplaceSkeleton
 } from './MarketplaceComponents'
 import { GROUP_LABEL_KEYS } from './marketplaceGroupTranslations'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
@@ -124,7 +126,7 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
       }>
       {item.groups.length ? (
         <div className="mt-1 flex min-w-0 items-center gap-2">
-          <span className="text-foreground-tertiary truncate text-xs font-normal">{groupsLabel}</span>
+          <span className="truncate text-xs font-normal text-foreground-tertiary">{groupsLabel}</span>
         </div>
       ) : null}
     </MarketplaceCard>
@@ -156,14 +158,20 @@ export function MarketplaceTemplates({
 }) {
   const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
-  const { agents, isLoading: isLoadingAgents, refetch: refetchAgents } = useAgents()
+  // Read by role, so a large library cannot page the Assistant out.
+  const {
+    data: activeAssistants,
+    isLoading: isLoadingAssistant,
+    refetch: refetchAssistant
+  } = useQuery('/agents', { query: { builtinRole: BUILTIN_AGENT_ROLE.ASSISTANT } })
+  useDataChange('/agents', () => void refetchAssistant())
   const [isAddingAssistant, setIsAddingAssistant] = useState(false)
-  const hasAssistant = agents.some((agent) => agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT)
+  const hasAssistant = (activeAssistants?.items ?? []).length > 0
   const assistantState: AddState = isAddingAssistant
     ? 'adding'
     : hasAssistant
       ? 'added'
-      : isLoadingAgents
+      : isLoadingAssistant
         ? 'loading'
         : 'available'
   const addStateOf = useCallback(
@@ -215,7 +223,7 @@ export function MarketplaceTemplates({
     try {
       await ipcApi.request('ai.agent.assistant.add_back', { createSession: true })
       // Refresh first, so the button goes straight to Added.
-      await refetchAgents()
+      await refetchAssistant()
       toast.success(t('common.add_success'))
     } catch (error) {
       logger.error('Failed to add Cherry Assistant', error as Error)
@@ -223,7 +231,7 @@ export function MarketplaceTemplates({
     } finally {
       setIsAddingAssistant(false)
     }
-  }, [refetchAgents, t])
+  }, [refetchAssistant, t])
   const add = useCallback(
     (item: MarketplaceTemplate) => {
       if (item.isCherryAssistant) {
@@ -283,7 +291,13 @@ export function MarketplaceTemplates({
           )}
         </div>
       ) : null}
-      <MarketplaceLoadState loading={loading} error={error} empty={!filtered.length} retry={retry} />
+      {error ? (
+        <MarketplaceError retry={retry} />
+      ) : !filtered.length && loading ? (
+        <MarketplaceSkeleton count={preview ? 6 : 12} />
+      ) : !filtered.length ? (
+        <MarketplaceEmpty />
+      ) : null}
       <MarketplaceGrid
         resetScrollKey={preview ? undefined : `${query}:${category ?? ''}`}
         items={filtered}
@@ -323,17 +337,17 @@ export function MarketplaceTemplates({
                   />
                 ) : null}
                 {selected.description ? (
-                  <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap cursor-text select-text">
+                  <p className="cursor-text text-sm leading-6 break-words whitespace-pre-wrap text-muted-foreground select-text">
                     {selected.description}
                   </p>
                 ) : null}
                 {selected.prompt ? (
                   <section className="space-y-2">
                     <h3 className="flex items-center gap-2 text-xs font-medium">
-                      <FileText className="text-foreground-tertiary size-3.5" />
+                      <FileText className="size-3.5 text-foreground-tertiary" />
                       {t('marketplace.instructions')}
                     </h3>
-                    <p className="text-muted-foreground text-sm leading-6 break-words whitespace-pre-wrap cursor-text select-text">
+                    <p className="cursor-text text-sm leading-6 break-words whitespace-pre-wrap text-muted-foreground select-text">
                       {selected.prompt}
                     </p>
                   </section>

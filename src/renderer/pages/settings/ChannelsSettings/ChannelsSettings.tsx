@@ -260,7 +260,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
       isCherryAssistant={boundAgent?.isCherryAssistant}
       onRemove={() => channel && onDelete(channel.id)}>
       <div className="contents">
-        <Label htmlFor={agentSelectId} className="font-normal text-sm">
+        <Label htmlFor={agentSelectId} className="text-sm font-normal">
           {t('agent.channels.bindAgent')}
         </Label>
         <Select value={agentId ?? NO_AGENT_VALUE} onValueChange={handleAgentChange}>
@@ -287,7 +287,7 @@ const ChannelEditModal: FC<EditModalProps> = ({ open, channel, agents, onClose, 
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 min-w-0 max-w-full justify-self-end gap-1 px-1.5 text-muted-foreground">
+                className="h-8 max-w-full min-w-0 gap-1 justify-self-end px-1.5 text-muted-foreground">
                 {isSystemWorkspace ? (
                   <CircleSlash className="size-3.5" />
                 ) : (

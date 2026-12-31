@@ -104,10 +104,12 @@ A built-in role has at most one active Agent. Only an explicit restore or adding
 Cherry Assistant back makes a deleted one active again.
 
 Users can archive and permanently delete Cherry Assistant and Cherry Support like any other
-Agent. `isDeletableAgentRole` lists each role explicitly, and the UI offers neither action for
-Cherry Doctor or a role it does not know. `ai.agent.delete` and `ai.agent.delete_permanently`
-refuse those for an active Agent before they stop any work; purging one that is already archived
-stays allowed so that it can expire. The predicate is independent of
+Agent. `isDeletableAgentRole` lists each role explicitly. `ai.agent.delete` and
+`ai.agent.delete_permanently` read the stored role and refuse Cherry Doctor or a role this version
+does not know for an active Agent before they stop any work; purging one that is already archived
+stays allowed so that it can expire. The UI hides both actions for Cherry Doctor. An unknown role
+is dropped from the Agent the renderer reads, so the UI can still offer the actions there and the
+command refuses them. The predicate is independent of
 `isProtectedBuiltinAgentRole`, which still controls default models, self-configuration, and
 collaboration. Only Cherry Assistant can be added back, so the confirmation for Cherry Support
 says that the marketplace does not offer it.

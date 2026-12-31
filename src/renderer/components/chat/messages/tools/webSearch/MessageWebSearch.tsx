@@ -210,7 +210,7 @@ export const MessageWebSearchToolTitle = ({ view: originalView }: { view: ToolCa
           ) : hasResults ? (
             <MessageWebSearchToolBody display={display} />
           ) : (
-            <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs text-foreground">{failureText}</pre>
+            <pre className="m-0 font-mono text-xs break-words whitespace-pre-wrap text-foreground">{failureText}</pre>
           )
         }
       />
@@ -232,7 +232,7 @@ export const MessageWebSearchToolBody = ({ display }: { display: ExtractedWebSea
         const content = (
           <>
             <span className="flex min-w-0 items-baseline gap-2">
-              <span aria-hidden className="text-xs tabular-nums text-muted-foreground">
+              <span aria-hidden className="text-xs text-muted-foreground tabular-nums">
                 {index + 1}
               </span>
               <span className="min-w-0 flex-1 truncate">{title || result.url.split(/[?#]/)[0].replace(/.*@/, '')}</span>
@@ -270,7 +270,7 @@ function WebSearchText({ text }: { text: string }) {
   const truncated = end < text.length
   return (
     <div>
-      <pre className="m-0 whitespace-pre-wrap break-words text-[13px] leading-5 text-foreground">
+      <pre className="m-0 text-[13px] leading-5 break-words whitespace-pre-wrap text-foreground">
         {text.slice(offset, end)}
       </pre>
       {truncated && <TruncatedIndicator originalLength={new TextEncoder().encode(text).byteLength} />}
