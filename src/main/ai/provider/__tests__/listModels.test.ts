@@ -1842,7 +1842,10 @@ describe('listModels — newApiFetcher endpoint types', () => {
           { id: 'seedream-5-0', supported_endpoint_types: ['image-generation'] },
           { id: 'seedance-2.5', supported_endpoint_types: ['openai-video'] },
           { id: 'MiniMax-H3', supported_endpoint_types: ['video'] },
-          { id: 'sonilo-video-to-music', supported_endpoint_types: ['video-to-music'] }
+          { id: 'sonilo-video-to-music', supported_endpoint_types: ['video-to-music'] },
+          { id: 'typesafe/jev-1.13', supported_endpoint_types: ['openai'] },
+          { id: 'gemini-2.5-flash-image', supported_endpoint_types: ['openai'] },
+          { id: 'gemini-3-pro-image', supported_endpoint_types: ['gemini', 'openai'] }
         ]
       }
     })
@@ -1853,7 +1856,7 @@ describe('listModels — newApiFetcher endpoint types', () => {
       ['gemini-4-neon', [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]],
       ['glm-5.4', [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]],
       ['seedream-5-0', [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]],
-      ['seedance-2.5', [ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]]
+      ['gemini-3-pro-image', [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]]
     ])
     expect(models[2].capabilities).toEqual([MODEL_CAPABILITY.IMAGE_GENERATION])
   })
