@@ -14,6 +14,8 @@ on:
       - .github/workflows/plugin-schemas.yml
       - .github/workflows/plugin-release.yml
       - scripts/official-plugins/**
+      - scripts/release/plugin-changesets.mjs
+      - scripts/release/check-changesets.mjs
       - plugins/**
       - packages/plugin-sdk/src/**
       - packages/plugin-sdk/package.json
@@ -53,7 +55,8 @@ jobs:
         run: pnpm exec vitest run packages/plugin-cli/tests/*.test.ts
       - name: Build an independent project with the packaged plugin tools
         run: pnpm --filter @cherrystudio/plugin-cli test:package
-
+      - name: Check release selection and bilingual Changesets
+        run: bash scripts/official-plugins/changesets.test.sh
       - name: Check plugin selection and reject changed outputs
         run: bash scripts/official-plugins/reproduce.test.sh
       - name: Reproduce each official plugin and test publication locally
@@ -89,12 +92,19 @@ jobs:
           path: ${{ runner.temp }}/schemas
           if-no-files-found: error
 
-  publish:
+  approve:
     needs: generate
     if: >-
       github.event_name == 'workflow_dispatch' && github.repository == 'CherryHQ/cherry-studio' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
       (inputs.operation == 'bootstrap' || inputs.operation == 'publish')
+    environment: official-plugin-npm
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Schema publication approved for $GITHUB_SHA"
+
+  publish:
+    needs: approve
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: official-plugin-catalog
