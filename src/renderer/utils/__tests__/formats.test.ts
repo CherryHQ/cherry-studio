@@ -98,6 +98,16 @@ describe('formats', () => {
       expect(getFileNameFromHtmlTitle('中文标题 测试')).toBe('中文标题-测试')
     })
 
+    it('should preserve combining vowel signs and tone marks', () => {
+      expect(getFileNameFromHtmlTitle('हिन्दी रिपोर्ट')).toBe('हिन्दी-रिपोर्ट')
+      expect(getFileNameFromHtmlTitle('คู่มือการใช้งาน')).toBe('คู่มือการใช้งาน')
+    })
+
+    it('should remove emoji together with their variation selectors and keycaps', () => {
+      expect(getFileNameFromHtmlTitle('Hello ❤️')).toBe('Hello-')
+      expect(getFileNameFromHtmlTitle('1️⃣ Intro')).toBe('1-Intro')
+    })
+
     it('should preserve alphanumeric characters', () => {
       expect(getFileNameFromHtmlTitle('Hello123')).toBe('Hello123')
       expect(getFileNameFromHtmlTitle('Hello World 123')).toBe('Hello-World-123')

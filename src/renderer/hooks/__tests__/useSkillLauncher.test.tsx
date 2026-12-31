@@ -4,14 +4,18 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { InstalledSkill } from '@shared/data/types/agent'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const mocks = vi.hoisted(() => ({
   enablePlugin: vi.fn(),
   getPlugin: vi.fn(),
   setEnabled: vi.fn(),
   createSession: vi.fn(),
+  addBack: vi.fn(),
   openRoute: vi.fn()
 }))
 
@@ -23,6 +27,7 @@ vi.mock('@renderer/ipc', () => ({
       if (route === 'plugin.get') return mocks.getPlugin(input)
       if (route === 'plugin.set_enabled') return mocks.setEnabled(input)
       if (route === 'ai.agent.skill_session.create') return mocks.createSession(input)
+      if (route === 'ai.agent.assistant.add_back') return mocks.addBack(input)
       throw new Error(`Unexpected IPC route: ${route}`)
     }
   }
@@ -112,6 +117,23 @@ describe('useSkillLauncher', () => {
     await launch(createSkill(true))
     await expectSessionOpened()
     expect(mockDataApiService.patch).not.toHaveBeenCalled()
+  })
+
+  it('offers to add a missing Cherry Assistant back, then tries the same Skill', async () => {
+    mocks.createSession.mockRejectedValueOnce(new IpcError(aiErrorCodes.AI_AGENT_ASSISTANT_MISSING, 'missing'))
+    await launch(createSkill(true))
+
+    await waitFor(() =>
+      expect(mocks.openRoute).toHaveBeenCalledExactlyOnceWith('/app/agents', {
+        intent: 'skill',
+        sessionId: 'session-1',
+        skillId: 'skill-1'
+      })
+    )
+    expect(popup.confirm).toHaveBeenCalledOnce()
+    expect(mocks.addBack).toHaveBeenCalledExactlyOnceWith({ createSession: false })
+    expect(mocks.createSession.mock.calls).toEqual([[{ skillId: 'skill-1' }], [{ skillId: 'skill-1' }]])
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('names the disabled plugin and waits for it before enabling a separately disabled Skill and opening a session', async () => {

@@ -93,7 +93,7 @@ export function ExportAssistantsDialog({
             visible.map((assistant) => (
               <ControlRow
                 key={assistant.id}
-                className="gap-3 rounded-md p-3 hover:bg-accent focus-within:bg-accent"
+                className="gap-3 rounded-md p-3 focus-within:bg-accent hover:bg-accent"
                 control={
                   <Checkbox
                     aria-label={assistant.name}
@@ -112,7 +112,7 @@ export function ExportAssistantsDialog({
                 <span className="min-w-0">
                   <span className="block truncate text-foreground">{assistant.name}</span>
                   {assistant.description && (
-                    <span className="block line-clamp-2 text-muted-foreground">{assistant.description}</span>
+                    <span className="line-clamp-2 block text-muted-foreground">{assistant.description}</span>
                   )}
                 </span>
               </ControlRow>

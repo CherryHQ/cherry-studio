@@ -1447,4 +1447,145 @@ describe('AiUsageRecordService', () => {
     ).toBe(true)
     expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
   })
+
+  it('reconciles historical exclusive-input ACP localTurnUsage rows across session stats and usage queries', () => {
+    const db = dbh.db
+    db.insert(agentWorkspaceTable)
+      .values({
+        id: 'ws-agy-legacy',
+        type: 'user',
+        name: 'AGY Workspace',
+        path: '/tmp/ws-agy-legacy',
+        orderKey: 'a0'
+      })
+      .run()
+    db.insert(agentTable)
+      .values({
+        id: 'agent-agy',
+        name: 'Google Antigravity',
+        type: 'local',
+        instructions: '',
+        model: null,
+        orderKey: 'a0'
+      })
+      .run()
+    db.insert(agentSessionTable)
+      .values({
+        id: 'session-agy-legacy',
+        agentId: 'agent-agy',
+        name: 'Legacy AGY',
+        workspaceId: 'ws-agy-legacy',
+        orderKey: 'a0'
+      })
+      .run()
+
+    const root = '33333333-3333-4333-8333-333333333330'
+    const msg1 = '33333333-3333-4333-8333-333333333331'
+    const msg2 = '33333333-3333-4333-8333-333333333332'
+    db.insert(agentSessionMessageTable)
+      .values([
+        { id: root, sessionId: 'session-agy-legacy', role: 'root', parentId: null, data: {}, status: 'success' },
+        {
+          id: msg1,
+          sessionId: 'session-agy-legacy',
+          role: 'assistant',
+          parentId: root,
+          status: 'success',
+          data: {
+            // Historical AGY row where inputTokens < cacheReadTokens clamped noCacheTokens to 0.
+            localTurnUsage: {
+              nativeSessionId: 'native-agy-1',
+              model: 'gemini-4-neon',
+              reportedAt: 5_000,
+              correlation: 'unknown',
+              usage: {
+                inputTokens: 99_125,
+                outputTokens: 10_441,
+                totalTokens: 991_777,
+                noCacheTokens: 0,
+                cacheReadTokens: 882_211,
+                cacheWriteTokens: 0,
+                reasoningTokens: 5_426
+              }
+            }
+          }
+        },
+        {
+          id: msg2,
+          sessionId: 'session-agy-legacy',
+          role: 'assistant',
+          parentId: msg1,
+          status: 'success',
+          data: {
+            // Historical AGY row where inputTokens >= cacheReadTokens stored miscomputed noCacheTokens.
+            localTurnUsage: {
+              nativeSessionId: 'native-agy-1',
+              model: 'gemini-4-neon',
+              reportedAt: 6_000,
+              correlation: 'unknown',
+              usage: {
+                inputTokens: 27_344,
+                outputTokens: 1_045,
+                totalTokens: 51_295,
+                noCacheTokens: 4_438,
+                cacheReadTokens: 22_906,
+                cacheWriteTokens: 0,
+                reasoningTokens: 783
+              }
+            }
+          }
+        }
+      ])
+      .run()
+
+    const expectedNoCache = 99_125 + 27_344
+    const expectedCacheRead = 882_211 + 22_906
+    const expectedInput = expectedNoCache + expectedCacheRead
+
+    const stats = aiUsageRecordService.getAgentSessionStats('session-agy-legacy')
+    expect(stats.invocationCount).toBe(2)
+    expect(stats.noCacheTokens).toBe(expectedNoCache)
+    expect(stats.cacheReadTokens).toBe(expectedCacheRead)
+    expect(stats.cacheWriteTokens).toBe(0)
+    expect(stats.cacheHitRate).toBeCloseTo(expectedCacheRead / expectedInput, 10)
+
+    const localSummary = aiUsageRecordService.localUsageSummary({ from: 0, to: 10_000 })
+    expect(localSummary.totals).toMatchObject({
+      inputTokens: expectedInput,
+      noCacheTokens: expectedNoCache,
+      cacheReadTokens: expectedCacheRead,
+      outputTokens: 10_441 + 1_045,
+      totalTokens: 991_777 + 51_295
+    })
+
+    const localEntries = aiUsageRecordService.listLocalUsage({
+      from: 0,
+      to: 10_000,
+      scope: 'turn',
+      limit: 10
+    })
+    expect(localEntries.items.map((item) => item.summary?.usage)).toEqual([
+      expect.objectContaining({ inputTokens: 50_250, noCacheTokens: 27_344, cacheReadTokens: 22_906 }),
+      expect.objectContaining({ inputTokens: 981_336, noCacheTokens: 99_125, cacheReadTokens: 882_211 })
+    ])
+
+    const unifiedEntries = aiUsageRecordService.list({
+      scope: 'local-agent',
+      from: 0,
+      to: 10_000,
+      limit: 10,
+      sortBy: 'createdAt',
+      sortOrder: 'desc'
+    })
+    expect(
+      unifiedEntries.items.map((item) => ({
+        inputTokens: item.inputTokens,
+        noCacheTokens: item.noCacheTokens,
+        cacheReadTokens: item.cacheReadTokens
+      }))
+    ).toEqual([
+      { inputTokens: 50_250, noCacheTokens: 27_344, cacheReadTokens: 22_906 },
+      { inputTokens: 981_336, noCacheTokens: 99_125, cacheReadTokens: 882_211 }
+    ])
+  })
 })

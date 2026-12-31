@@ -24,6 +24,7 @@ vi.mock('@renderer/services/messageUiStateCache', () => ({
 import type { Topic } from '@renderer/types/topic'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { SetActiveNodeSchema } from '@shared/data/api/schemas/topics'
+import type { AssistantTurnOptions, Message } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -71,7 +72,7 @@ function renderActions(
   const regenerate = vi.fn<Parameters<typeof useChatWriteActions>[0]['regenerate']>(async () => {})
   const seedReservedMessages = vi.fn(async () => {})
   const { result, rerender } = renderHook(
-    ({ composerModelId, messages = uiMessages, activeId = activeNodeId }) =>
+    ({ composerModelId, composerTurnOptions, messages = uiMessages, activeId = activeNodeId }) =>
       useChatWriteActions({
         topic,
         uiMessages: messages,
@@ -83,11 +84,13 @@ function renderActions(
         seedReservedMessages,
         scrollToBottom,
         startNewContextBlocked,
-        composerModelId
+        composerModelId,
+        composerTurnOptions
       }),
     {
       initialProps: {
         composerModelId: undefined as UniqueModelId | undefined,
+        composerTurnOptions: undefined as AssistantTurnOptions | undefined,
         messages: undefined as ReturnType<typeof uiMsg>[] | undefined,
         activeId: undefined as string | null | undefined
       }
@@ -98,6 +101,7 @@ function renderActions(
     result,
     rerender: rerender as (props: {
       composerModelId: UniqueModelId | undefined
+      composerTurnOptions?: AssistantTurnOptions
       messages?: ReturnType<typeof uiMsg>[]
       activeId?: string | null
     }) => void,
@@ -414,6 +418,21 @@ describe('useChatWriteActions — first-turn delete', () => {
 describe('useChatWriteActions — edit message', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('applies streamed translations to the latest cached reply without sending its source back', async () => {
+    const { actions, cache } = renderActions([uiMsg('m1', 'assistant', 'u1')])
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    await actions.editMessage('m1', { translation })
+
+    const edited = { type: 'text', text: 'Saved edit' }
+    const message = { id: 'm1', data: { parts: [edited] } } as Message
+    const patch = vi.mocked(cache.seedOptimisticBranch).mock.calls[0][0]
+    expect(patch([{ message }])[0].message.data.parts).toEqual([
+      edited,
+      { type: 'data-translation', data: translation }
+    ])
+    expect(cache.patchMessageTrigger).toHaveBeenCalledWith({ params: { id: 'm1' }, body: { translation } })
+  })
+
   it('optimistically patches branch messages and persists edited parts', async () => {
     const editedParts = [{ type: 'text', text: 'edited' }]
     const { actions, cache } = renderActions([uiMsg('m1', 'user', 'vroot')])
@@ -504,6 +523,114 @@ describe('useChatWriteActions — regenerate', () => {
         serviceTier: 'flex',
         fastMode: true
       })
+    })
+  })
+
+  it.each(['provider::model-a', 'provider::model-b'] as const)(
+    'uses composer turn options instead of the persisted snapshot when regenerating with %s',
+    async (composerModelId) => {
+      const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+      assistantMessage.metadata.modelId = 'provider::model-a'
+      assistantMessage.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+      assistantMessage.parts = [{ type: 'text', text: 'answer' }]
+      streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+      const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+      rerender({
+        composerModelId,
+        composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+      })
+
+      await result.current.actions.regenerate('a1')
+
+      expect(regenerate).not.toHaveBeenCalled()
+      expect(streamOpen).toHaveBeenCalledWith({
+        trigger: 'regenerate-message',
+        topicId: 't1',
+        parentAnchorId: 'u1',
+        appendToLiveGroupMessageId: 'a1',
+        mentionedModelIds: [composerModelId],
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    }
+  )
+
+  it('uses composer turn options including explicit fastMode false when retrying a failed assistant in place', async () => {
+    const failedAssistant = uiMsg('a1', 'assistant', 'u1', false, 'error')
+    failedAssistant.metadata.modelId = 'provider::model-a'
+    failedAssistant.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    failedAssistant.parts = [{ type: 'data-error', data: { message: 'failed' } }]
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), failedAssistant])
+    rerender({
+      composerModelId: 'provider::model-a',
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('a1')
+
+    expect(regenerate).not.toHaveBeenCalled()
+    expect(streamOpen).toHaveBeenCalledWith({
+      trigger: 'regenerate-message',
+      topicId: 't1',
+      parentAnchorId: 'u1',
+      retryMessageId: 'a1',
+      mentionedModelIds: ['provider::model-a'],
+      reasoningEffort: 'high',
+      serviceTier: 'standard',
+      fastMode: false
+    })
+  })
+
+  it('uses composer turn options on the fallback regenerate branch for a user message', async () => {
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.isActiveBranch = true
+    assistantMessage.metadata.turnOptions = { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+    rerender({
+      composerModelId: undefined,
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('u1')
+
+    expect(streamOpen).not.toHaveBeenCalled()
+    expect(regenerate).toHaveBeenCalledWith({
+      body: expect.objectContaining({
+        parentAnchorId: 'u1',
+        reasoningEffort: 'high',
+        serviceTier: 'standard',
+        fastMode: false
+      })
+    })
+  })
+
+  it('prefers explicit options.turnOptions over composer turn options when regenerating', async () => {
+    const assistantMessage = uiMsg('a1', 'assistant', 'u1')
+    assistantMessage.metadata.modelId = 'provider::model-a'
+    assistantMessage.parts = [{ type: 'text', text: 'answer' }]
+    streamOpen.mockResolvedValueOnce({ mode: 'started', reservedMessages: [] })
+    const { result, rerender, regenerate } = renderActions([uiMsg('u1', 'user', 'vroot'), assistantMessage])
+    rerender({
+      composerModelId: 'provider::model-a',
+      composerTurnOptions: { reasoningEffort: 'high', serviceTier: 'standard', fastMode: false }
+    })
+
+    await result.current.actions.regenerate('a1', {
+      turnOptions: { reasoningEffort: 'low', serviceTier: 'flex', fastMode: true }
+    })
+
+    expect(regenerate).not.toHaveBeenCalled()
+    expect(streamOpen).toHaveBeenCalledWith({
+      trigger: 'regenerate-message',
+      topicId: 't1',
+      parentAnchorId: 'u1',
+      appendToLiveGroupMessageId: 'a1',
+      mentionedModelIds: ['provider::model-a'],
+      reasoningEffort: 'low',
+      serviceTier: 'flex',
+      fastMode: true
     })
   })
 

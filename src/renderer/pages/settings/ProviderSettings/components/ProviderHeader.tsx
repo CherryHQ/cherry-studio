@@ -51,7 +51,7 @@ export default function ProviderHeader({ providerId }: ProviderHeaderProps) {
           <div className="min-w-0 self-center">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {/* Truncates like `truncate`; the clip margin keeps the website link's halo visible. */}
-              <h1 className="overflow-clip text-ellipsis whitespace-nowrap text-sm leading-5 font-medium text-foreground [overflow-clip-margin:3px]">
+              <h1 className="overflow-clip text-sm leading-5 font-medium text-ellipsis whitespace-nowrap text-foreground [overflow-clip-margin:3px]">
                 {meta.officialWebsite ? (
                   <a
                     href={meta.officialWebsite}

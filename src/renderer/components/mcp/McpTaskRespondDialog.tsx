@@ -223,13 +223,13 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
                 <p className="text-xs font-medium text-foreground">{entry.params.message?.trim() || entry.key}</p>
               )}
               {input ? (
-                <p className="text-muted-foreground text-xs">{input.description}</p>
+                <p className="text-xs text-muted-foreground">{input.description}</p>
               ) : isUrl && entry.params.url ? (
                 <div className="space-y-2">
-                  <pre className="whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-2.5 text-xs">
+                  <pre className="rounded-lg border border-border-subtle bg-muted p-2.5 text-xs break-all whitespace-pre-wrap">
                     {entry.params.url}
                   </pre>
-                  {safeUrl && <p className="break-all text-xs font-medium">{safeUrl.host}</p>}
+                  {safeUrl && <p className="text-xs font-medium break-all">{safeUrl.host}</p>}
                   <p className="text-xs text-muted-foreground">{t('settings.mcp.interaction.url.instructions')}</p>
                   <Button
                     type="button"

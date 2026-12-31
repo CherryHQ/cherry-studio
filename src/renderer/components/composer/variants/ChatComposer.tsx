@@ -71,7 +71,7 @@ import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import { resolveGatewayChatRoute } from '@shared/data/presets/gatewayChatRouting'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import type { CherryMessagePart } from '@shared/data/types/message'
+import type { AssistantTurnOptions, CherryMessagePart } from '@shared/data/types/message'
 import {
   type Model,
   parseUniqueModelId,
@@ -90,6 +90,7 @@ import { resolveReadyWebSearchProvider } from '@shared/utils/webSearch'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
 import { createComposerUserMessageParts, trimComposerDraftBoundaryBlankLines } from '../composerDraft'
+import { DictationFailureNotice } from '../DictationFailureNotice'
 import type { InputHistoryDirection } from '../inputHistoryNavigation'
 import { ProviderQuotaNotice } from '../ProviderQuotaNotice'
 import { QueuedFollowupsDock } from '../QueuedFollowupsDock'
@@ -197,6 +198,7 @@ export type { ChatComposerResolvedContext, ChatContextUsageSource }
 export interface ChatConversationControlsSnapshot {
   scopeKey: string
   supportsImageInput: boolean
+  turnOptions: AssistantTurnOptions
   mentionedModels: Model[]
   mentionedModelSelectorValue: Model[]
   lockedMentionedModels: Model[]
@@ -1123,6 +1125,9 @@ const ChatComposerInner = ({
         .find((provider) => provider?.isEnabled === false)
     : undefined
   const hasInheritedEditTargets = isEditingUserMessage && resendModelIds.length > 0
+  // Single-model resends use the assistant default, so the picker must update that default.
+  const useMentionedModelSelectorForControls =
+    useMentionedModelSelector && !(isEditingUserMessage && assistantId && !hasInheritedEditTargets)
   const disabledProviderReason = disabledProvider
     ? t(hasInheritedEditTargets ? 'error.chat.provider_disabled_locked' : 'error.chat.provider_disabled', {
         provider: getProviderDisplayName(disabledProvider)
@@ -1212,10 +1217,29 @@ const ChatComposerInner = ({
     },
     [selectedAssistantId, updateAssistantSettings]
   )
+  const composerTurnOptions = useMemo<AssistantTurnOptions>(
+    () => ({
+      reasoningEffort:
+        assistantId && speedControlModel
+          ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
+          : assistantId
+            ? reasoningEffort
+            : 'default',
+      serviceTier:
+        assistantId && speedControlModel
+          ? resolveSupportedServiceTier(speedControlModel, serviceTier)
+          : assistantId
+            ? serviceTier
+            : 'standard',
+      fastMode: fastMode && speedControlModel?.supportsFastMode === true
+    }),
+    [assistantId, fastMode, reasoningEffort, serviceTier, speedControlModel, unavailableReasoningEfforts]
+  )
   const conversationControlsSnapshot = useMemo<ChatConversationControlsSnapshot>(
     () => ({
       scopeKey,
       supportsImageInput,
+      turnOptions: composerTurnOptions,
       mentionedModels,
       mentionedModelSelectorValue,
       lockedMentionedModels,
@@ -1227,6 +1251,7 @@ const ChatComposerInner = ({
       onMentionedModelSelectorRestore: handleMentionedModelSelectorRestore
     }),
     [
+      composerTurnOptions,
       handleMentionedModelMultiSelectModeChange,
       handleMentionedModelSelectorRestore,
       handleMentionedModelsSelect,
@@ -1825,19 +1850,9 @@ const ChatComposerInner = ({
             ? submittedMentionedModels.map((currentModel) => currentModel.id)
             : undefined,
           reasoningEffortSelection: assistantId ? reasoningEffort : 'default',
-          reasoningEffort:
-            assistantId && speedControlModel
-              ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-              : assistantId
-                ? reasoningEffort
-                : 'default',
-          serviceTier:
-            assistantId && speedControlModel
-              ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-              : assistantId
-                ? serviceTier
-                : 'standard',
-          ...(fastMode && speedControlModel?.supportsFastMode === true ? { fastMode: true } : {}),
+          reasoningEffort: composerTurnOptions.reasoningEffort,
+          serviceTier: composerTurnOptions.serviceTier,
+          ...(composerTurnOptions.fastMode ? { fastMode: true } : {}),
           chatTarget: chatTargetProp ?? composerStateStore?.getSnapshot().chatTarget
         })
       })
@@ -1858,13 +1873,10 @@ const ChatComposerInner = ({
       assistantId,
       chatTargetProp,
       composerStateStore,
-      fastMode,
+      composerTurnOptions,
       files,
       reasoningEffort,
-      serviceTier,
       selectedKnowledgeBasesInScope,
-      speedControlModel,
-      unavailableReasoningEfforts,
       submittedMentionedModels
     ]
   )
@@ -1906,7 +1918,8 @@ const ChatComposerInner = ({
         return true
       } catch (error) {
         logger.warn('send failed', { error })
-        toast.errorFromException(error ?? new Error(t('chat.input.send_failed')))
+        const summary = t('chat.input.send_failed')
+        toast.errorFromException(error ?? new Error(summary), { title: summary })
         return false
       } finally {
         setSendingScopeKeys((prev) => prev.filter((key) => key !== targetScopeKey))
@@ -2097,23 +2110,7 @@ const ChatComposerInner = ({
         if (isAssistantReply || !resend) {
           await chatWrite.editMessage(editingMessageForCurrentTopic.message.id, savedParts)
         } else {
-          const editedTurnOptions = isMentionedModelSelectorLocked
-            ? undefined
-            : {
-                reasoningEffort:
-                  assistantId && speedControlModel
-                    ? resolveSupportedReasoningEffort(speedControlModel, reasoningEffort, unavailableReasoningEfforts)
-                    : assistantId
-                      ? reasoningEffort
-                      : 'default',
-                serviceTier:
-                  assistantId && speedControlModel
-                    ? resolveSupportedServiceTier(speedControlModel, serviceTier)
-                    : assistantId
-                      ? serviceTier
-                      : 'standard',
-                fastMode: fastMode && speedControlModel?.supportsFastMode === true
-              }
+          const editedTurnOptions = isMentionedModelSelectorLocked ? undefined : composerTurnOptions
           await chatWrite.forkAndResend(editingMessageForCurrentTopic.message.id, savedParts, editedTurnOptions)
         }
         if (reasoningChanged) toast.success(t('message.reasoning.saved'))
@@ -2137,22 +2134,17 @@ const ChatComposerInner = ({
       }
     },
     [
-      assistantId,
       buildEditedMessageParts,
       chatWrite,
+      composerTurnOptions,
       disabledProvider,
       editingMessageForCurrentTopic,
       editingMessageForCurrentTopicRef,
       editingReasoning,
-      fastMode,
       hasNonChatModel,
       isMentionedModelSelectorLocked,
       reasoningDraft,
-      reasoningEffort,
-      serviceTier,
       restoreSavedDraft,
-      speedControlModel,
-      unavailableReasoningEfforts,
       stopEditing,
       t
     ]
@@ -2361,7 +2353,7 @@ const ChatComposerInner = ({
           mentionedModelSelectorValue={mentionedModelSelectorValue}
           lockedMentionedModels={lockedMentionedModels}
           mentionedModelMultiSelectMode={mentionedModelMultiSelectMode}
-          useMentionedModelSelector={useMentionedModelSelector}
+          useMentionedModelSelector={useMentionedModelSelectorForControls}
           selectModelLabel={runtimeModelPending ? t('common.loading') : t('button.select_model')}
           side="top"
           align="end"
@@ -2391,7 +2383,7 @@ const ChatComposerInner = ({
       runtimeModelPending,
       speedControlConfig,
       t,
-      useMentionedModelSelector
+      useMentionedModelSelectorForControls
     ]
   )
 
@@ -2409,7 +2401,7 @@ const ChatComposerInner = ({
     mentionedModelSelectorValue,
     lockedMentionedModels,
     mentionedModelMultiSelectMode,
-    useMentionedModelSelector,
+    useMentionedModelSelector: useMentionedModelSelectorForControls,
     shouldAutoSelectCreatedAssistant: Boolean(onDraftAssistantChange),
     selectModelLabel: runtimeModelPending ? t('common.loading') : t('button.select_model'),
     topBarPortalAvailable,
@@ -2509,6 +2501,7 @@ const ChatComposerInner = ({
     !!missingAssistantMessage ||
     !!missingModelMessage ||
     !!missingSelectedModelMessage
+  const voiceTargetId = `composer:chat:${streamScopeKey}`
 
   return (
     <ComposerToolDerivedStateProvider
@@ -2531,7 +2524,7 @@ const ChatComposerInner = ({
               <Alert type="warning" showIcon message={nonChatReason} />
             ) : undefined
           }
-          voiceTarget={{ targetId: `composer:chat:${streamScopeKey}`, sourceEntityId: streamScopeKey }}
+          voiceTarget={{ targetId: voiceTargetId, sourceEntityId: streamScopeKey }}
           text={text}
           onTextChange={(value) => handleDocumentChange({ text: value, tokens: draftTokens })}
           onDraftChange={handleDocumentChange}
@@ -2604,6 +2597,7 @@ const ChatComposerInner = ({
                 isMentionedModelSelectorLocked={isMentionedModelSelectorLocked}
                 onSelectSubscriptionModel={selectSubscriptionModel}
               />
+              <DictationFailureNotice targetId={voiceTargetId} focusInput={() => actionsRef.current.focus()} />
               {followupsDock}
               {disabledProviderNotice}
               {codexSignInNotice}

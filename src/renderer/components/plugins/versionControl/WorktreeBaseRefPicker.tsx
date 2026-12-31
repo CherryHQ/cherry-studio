@@ -10,8 +10,7 @@ import { Button, Selector, Switch } from '@cherrystudio/ui'
 import { usePluginRpcClient, usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 import type { AgentWorkspaceProvisionerOptionsProps } from '@renderer/utils/agentPluginSlots'
 
-import { useWorkspaceBranch } from './useWorkspaceBranch'
-import type { ChangeEvent } from './vcsChangesEvents'
+import { useWorkspaceBranch, type ChangeEvent } from './useWorkspaceBranch'
 import { VcsRefPicker, useVcsRefPicker } from './VcsRefPickerPopover'
 
 function WorktreeUpstreamHint({ item }: { readonly item: VcsRefItem }) {

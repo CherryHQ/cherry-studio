@@ -50,7 +50,7 @@ function completedPurgeBatch(
  */
 const PURGE_DOMAINS: ReadonlyArray<{
   name: string
-  purgeExpired: (cutoffMs: number, limit: number) => PurgeBatch | Promise<PurgeBatch>
+  purgeExpired: (cutoffMs: number, limit: number, options?: { emptyAll?: boolean }) => PurgeBatch | Promise<PurgeBatch>
 }> = [
   {
     name: 'topic',
@@ -70,8 +70,10 @@ const PURGE_DOMAINS: ReadonlyArray<{
   },
   {
     name: 'agent',
-    purgeExpired: async (cutoffMs, limit) => {
-      const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit)
+    purgeExpired: async (cutoffMs, limit, options) => {
+      const batch = await application.get('AgentLifecycleService').purgeExpiredAgents(cutoffMs, limit, {
+        cascadeCustomAcpOrphans: !options?.emptyAll
+      })
       return completedPurgeBatch(batch.purgedIds, batch.hasMore, () => {})
     }
   },
@@ -152,7 +154,7 @@ export const trashPurgeJobHandler: JobHandlerFor<'trash.purge'> = {
         // One batch is the cancellation boundary; a Session runtime drain is allowed
         // to finish before the next check.
         ctx.signal.throwIfAborted()
-        batch = await domain.purgeExpired(cutoffMs, PURGE_BATCH_SIZE)
+        batch = await domain.purgeExpired(cutoffMs, PURGE_BATCH_SIZE, { emptyAll })
         purgedIds.push(...batch.purgedIds)
         if (batch.hasDeferredCleanup) hasDeferredCleanup = true
         // A later batch may fail after this transaction has already committed.

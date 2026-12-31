@@ -30,7 +30,7 @@ const ThinkingEffect: React.FC<Props> = ({ thinkingTimeText, trailing, isExpande
       <ChevronDown
         aria-hidden="true"
         className={cn(
-          'size-3.5 shrink-0 opacity-60 transition-[transform,opacity] motion-reduce:transition-none group-hover/thought:opacity-100',
+          'size-3.5 shrink-0 opacity-60 transition-[transform,opacity] group-hover/thought:opacity-100 motion-reduce:transition-none',
           isExpanded && 'rotate-180'
         )}
       />

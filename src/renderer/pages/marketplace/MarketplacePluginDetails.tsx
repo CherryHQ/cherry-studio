@@ -42,6 +42,8 @@ function PluginAccess({ engines, hostAccess }: Pick<PluginManifestPreview, 'engi
           t('marketplace.plugin.access.context')
         ),
         permission('agent.turns.submit', t('extensions.install.official.permissions.agent.turns.submit')),
+        permission('model.generate', t('extensions.install.official.permissions.model.generate')),
+        permission('model.image.generate', t('extensions.install.official.permissions.model.image.generate')),
         permission(
           'workspace.register',
           t('extensions.install.official.permissions.workspace.register'),
@@ -57,11 +59,6 @@ function PluginAccess({ engines, hostAccess }: Pick<PluginManifestPreview, 'engi
           'agent.conversation.embed',
           t('extensions.install.official.permissions.agent.conversation.embed'),
           t('marketplace.plugin.access.conversation')
-        ),
-        permission(
-          'ui.worker',
-          t('extensions.install.official.permissions.ui.worker'),
-          t('marketplace.plugin.access.worker')
         )
       ]
     }
