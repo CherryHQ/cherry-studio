@@ -550,7 +550,7 @@ describe('KnowledgeService integration', () => {
           // The healthy file restores beside the failed scan; the destination base survives.
           expect(restoredItems.filter((item) => item.type === 'file')).toHaveLength(2)
           const restoredScan = restoredItems.find(
-            (item) => item.type === 'file' && item.data.relativePath === 'scan.pdf'
+            (item) => item.type === 'file' && item.data?.relativePath === 'scan.pdf'
           )
           expect(restoredScan).toBeDefined()
           expect(knowledgeBaseService.getById(restoredBase.id)).toBeDefined()
