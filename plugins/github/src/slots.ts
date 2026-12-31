@@ -18,7 +18,8 @@ export const githubSlots = {
     labelKey: 'header.menu.aria_label'
   },
   summary: {
-    id: manifest.extensions['com.cherryai.studio'].workers.summary.id,
+    id: 'github-pr-summary',
+    viewId: manifest.extensions['com.cherryai.studio'].workers.views[0].id,
     labelKey: 'details.pr.list_title'
   },
   badge: {

@@ -589,14 +589,24 @@ it('distinguishes installation, login and temporary failures without exposing CL
   await expect(status()).rejects.toThrow('GitHub CLI unavailable')
 })
 
-it('uses the manifest Worker ID as the summary contribution ID', async () => {
+it('uses the manifest named Worker viewId while preserving the summary contribution ID', async () => {
   vi.resetModules()
   vi.doMock('../../../plugin.json', () => ({
-    default: { extensions: { 'com.cherryai.studio': { workers: { summary: { id: 'review-fixture' } } } } }
+    default: {
+      extensions: {
+        'com.cherryai.studio': {
+          workers: {
+            protocol: 2,
+            views: [{ id: 'review-fixture', entry: './com.cherryai.studio/workers/review-fixture.mjs' }]
+          }
+        }
+      }
+    }
   }))
   try {
     const { githubSlots } = await import('../../slots')
-    expect(githubSlots.summary.id).toBe('review-fixture')
+    expect(githubSlots.summary.id).toBe('github-pr-summary')
+    expect(githubSlots.summary.viewId).toBe('review-fixture')
   } finally {
     vi.doUnmock('../../../plugin.json')
     vi.resetModules()

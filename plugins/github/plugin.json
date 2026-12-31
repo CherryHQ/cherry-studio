@@ -24,8 +24,8 @@
         "workspace.register"
       ],
       "workers": {
-        "protocol": 1,
-        "summary": { "id": "github-pr-summary", "entry": "./com.cherryai.studio/workers/summary.mjs" }
+        "protocol": 2,
+        "views": [{ "id": "pr-review-list", "entry": "./com.cherryai.studio/workers/pr-review-list.mjs" }]
       }
     }
   }

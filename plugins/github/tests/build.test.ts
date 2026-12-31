@@ -97,7 +97,10 @@ it('ships one server, its summary Worker and one isolated GitHub page from the c
   expect(extensions['com.cherryai.studio'].contributes?.mcpServers).toBeUndefined()
   expect(registerSurfaces).toHaveBeenCalledOnce()
   const { declaration } = registerSurfaces.mock.calls[0][0]
-  expect(declaration.summary.id).toBe(extensions['com.cherryai.studio'].workers.summary.id)
+  expect(extensions['com.cherryai.studio'].workers.protocol).toBe(2)
+  expect(declaration.summary.id).toBe('github-pr-summary')
+  expect(declaration.summary.viewId).toBe(extensions['com.cherryai.studio'].workers.views[0].id)
+  expect(declaration.summary.viewId).toBe('pr-review-list')
   expect(declaration).toMatchObject({
     launchpad: [
       { id: 'pr-review', route: 'inbox', artwork: 'pr-review.svg' },
@@ -256,7 +259,7 @@ it('scopes the packaged review tool to one repository and credential per call wi
 it('runs the packaged React filter in independent Workers and rejects retired handlers', async ({ onTestFinished }) => {
   const manifest = JSON.parse(readFileSync(join(output, 'plugin.json'), 'utf8'))
   const { workers } = manifest.extensions['com.cherryai.studio']
-  const entry = pathToFileURL(join(output, workers.summary.entry))
+  const entry = pathToFileURL(join(output, workers.views[0].entry))
   // Supply the two Web Worker endpoints to the unmodified production bundle.
   function mount(mountId: string) {
     const bridge = `

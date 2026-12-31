@@ -4,6 +4,8 @@ Status: implemented
 
 [English](2026-12-31-gen-ui-slot-layout.md) | 中文
 
+关于宿主渲染的结构化概览行（`summaryRow`）与解耦槽位的命名 Worker，另见[结构化插件概览行与解耦槽位的命名 Worker 视图](2027-01-01-plugin-surface-rows-and-named-workers.md)。
+
 ## 问题
 
 用户收窄会话侧栏，打开概览查看变更。分支名要放得进徽标。比较基准可以缩短，但用户仍要看得见增删统计、点得到菜单。打开菜单后，操作名称要能完整显示。插件作者用 TSX 组合这些视图时，无需知道侧栏有多宽，也无需了解用户设备上的字体度量。

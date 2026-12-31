@@ -10,6 +10,8 @@ Status: implemented
 
 [首发契约](../simplification/2026-12-28-official-plugin-contract-v1.md)将 Worker 声明并入官方扩展。
 
+[结构化插件概览行与解耦槽位的命名 Worker 视图](2027-01-01-plugin-surface-rows-and-named-workers.md)进一步引入 `workers.protocol = 2` 命名视图、`contributionId` 隔离与宿主 `PLACEMENT_POLICIES`，同时保持 v1 签名包兼容、官方验签准入与既有资源上限不变。
+
 ## 问题
 
 用户在会话概览中选择只看检查失败的 PR。刷新后，PR 17 取代了 PR 42。筛选条件应该保留，新点击应打开 17，迟到的旧点击不能再打开 42。另一个窗口仍应显示全部评审。插件作者希望用 React 编排这段交互，按钮、主题和焦点仍由 Cherry 管理。
