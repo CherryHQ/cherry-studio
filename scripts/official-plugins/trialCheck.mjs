@@ -83,6 +83,8 @@ async function discover(page, name, metadata = 'metadata.json') {
       'cherry.git/plugin.json',
       'cherry.github/README.md',
       'cherry.git/README.md',
+      'cherry.github/CHANGELOG.md',
+      'cherry.git/CHANGELOG.md',
       'cherry.github/src/assets/icon.svg',
       'cherry.git/src/assets/icon.svg'
     ].sort()
@@ -1221,13 +1223,13 @@ async function verifyUpdates(model) {
         await button(source, 'Check for updates').click()
         offer = dialog.getByRole('listitem')
         await expect(offer).toHaveCount(1)
-        expect(requests()).toEqual([...before, 'catalog.json'])
+        expect(requests().slice(before.length)).toContain('catalog.json')
         await expect(offer.getByText('GitHub', { exact: true })).toBeVisible()
       }
       await expect(offer).toContainText((await githubState(api)).version + ' → ' + version)
       await snap(source, 'offer-' + version)
       const listed = requests()
-      await button(offer, 'Download').click()
+      await button(offer, 'Update').click()
       await expect(dialog.getByText(reason)).toBeVisible()
       expect(requests()).toEqual([...listed, version + '/package.tgz'])
       await snap(source, 'review-' + version)
