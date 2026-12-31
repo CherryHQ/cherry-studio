@@ -14,7 +14,7 @@ Git 和 GitHub 发布 1.1.0 时，私有工作区的版本仍是 0.0.1。[#31234
 
 当本仓库的 `changeset-release/main` PR 合入受保护的 `main` 时，根据这次合并选出升版的插件，从该合并提交构建。校验公开 Schema、目录检查点和宿主固定的公钥。在没有发布凭据的环境中独立构建两次。仅当产物相同时，附带来源证明发布同一份归档，随后将它的摘要和长度签入最新目录。目录更新串行执行。npm 发布成功后无需立即从公网下载。重试遇到已发布的版本时，只有字节一致才能复用。npm 步骤失败时不更新市场。重跑已完成的发布不会增加签名目录序号。
 
-Schema 写入和手动目录操作须通过 `official-plugin-npm` 前置审批。签名使用 `official-plugin-catalog`。两个环境都只允许从受保护的 `main` 部署。待两个工作流都合入且旧任务都已结束后，按[切换步骤](../../../../docs/dev/references/plugin/publishing.md#configure-release-access)仅移除目录环境的指定审批人。本决策取代[分发契约](../architecture/2026-12-18-official-plugin-distribution-and-server.md)和 [npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md)中的手动触发、常规审批和发布后回读要求。源码、凭据范围、签名、安装和执行规则继续生效。
+Schema 写入和手动目录操作须通过 `official-plugin-npm` 前置审批。签名使用 `official-plugin-catalog`。两个环境都只允许从受保护的 `main` 部署。待两个工作流都合入且旧任务都已结束后，按[切换步骤](../../../../docs/dev/references/plugin/publishing.md#configure-release-access)仅移除目录环境的指定审批人。本决策取代[分发契约](../architecture/2026-12-18-official-plugin-distribution-and-server.md)和 [npm 授权决策](../bug-fix/2026-12-30-official-plugin-npm-auth.md)中的手动触发、常规审批和发布后回读要求。源码、凭据范围、签名、安装和执行规则继续生效。[后续提案](../../proposed/process/2026-12-31-automatic-plugin-schemas.md)计划自动发布常规 Schema。
 
 ## 考虑过的替代方案
 
