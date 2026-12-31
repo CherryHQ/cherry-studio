@@ -1,3 +1,4 @@
+import { mockPreferenceService } from '@test-mocks/renderer/PreferenceService'
 import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -27,86 +28,44 @@ describe('useFileProcessingPreferences', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
+    vi.mocked(mockPreferenceService.editFileProcessorOption).mockClear()
   })
 
-  it('writes API keys by merging into the current overrides', async () => {
-    overridesMock.value = {
-      paddleocr: {
-        capabilities: {
-          document_to_markdown: {
-            modelId: 'PP-StructureV3'
-          }
-        }
-      }
-    }
-
+  it('routes API key edits through the main process instead of writing a captured map', async () => {
     const { result } = renderHook(() => useFileProcessingPreferences())
 
     await result.current.setApiKeys('mistral', ['mistral-key'])
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      paddleocr: {
-        capabilities: {
-          document_to_markdown: {
-            modelId: 'PP-StructureV3'
-          }
-        }
-      },
-      mistral: {
-        apiKeys: ['mistral-key']
-      }
+    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('mistral', {
+      type: 'apiKeys',
+      apiKeys: ['mistral-key']
     })
+    expect(setOverridesMock).not.toHaveBeenCalled()
   })
 
-  it('writes capability fields by preserving existing processor override fields', async () => {
-    overridesMock.value = {
-      paddleocr: {
-        apiKeys: ['paddle-key'],
-        capabilities: {
-          image_to_text: {
-            modelId: 'PP-OCRv5'
-          }
-        }
-      }
-    }
-
+  it('routes capability edits through the main process', async () => {
     const { result } = renderHook(() => useFileProcessingPreferences())
 
     await result.current.setCapabilityField('paddleocr', 'document_to_markdown', 'modelId', 'PP-StructureV3')
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      paddleocr: {
-        apiKeys: ['paddle-key'],
-        capabilities: {
-          image_to_text: {
-            modelId: 'PP-OCRv5'
-          },
-          document_to_markdown: {
-            modelId: 'PP-StructureV3'
-          }
-        }
-      }
+    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('paddleocr', {
+      type: 'capability',
+      feature: 'document_to_markdown',
+      field: 'modelId',
+      value: 'PP-StructureV3'
     })
+    expect(setOverridesMock).not.toHaveBeenCalled()
   })
 
-  it('writes language options from the current overrides', async () => {
-    overridesMock.value = {
-      tesseract: {
-        apiKeys: ['unused-key']
-      }
-    }
-
+  it('routes language option edits through the main process', async () => {
     const { result } = renderHook(() => useFileProcessingPreferences())
 
     await result.current.setLanguageOptions('tesseract', ['eng', 'chi_sim'])
 
-    expect(setOverridesMock).toHaveBeenCalledWith({
-      tesseract: {
-        apiKeys: ['unused-key'],
-        options: {
-          langs: ['eng', 'chi_sim']
-        }
-      }
+    expect(mockPreferenceService.editFileProcessorOption).toHaveBeenCalledWith('tesseract', {
+      type: 'langs',
+      langs: ['eng', 'chi_sim']
     })
+    expect(setOverridesMock).not.toHaveBeenCalled()
   })
 })

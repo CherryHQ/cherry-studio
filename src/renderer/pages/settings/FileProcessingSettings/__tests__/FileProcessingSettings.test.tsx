@@ -21,6 +21,16 @@ import {
 import DocumentProcessingSettings from '../DocumentProcessingSettings'
 import OcrSettings from '../OcrSettings'
 
+// Reads the map the hook actually persisted, rather than the arguments of a whole-map write.
+const persistedOverrides = async () =>
+  ((await mockPreferenceService.get('feature.file_processing.overrides')) ?? {}) as Record<string, any>
+
+/** Seeds both the hook's mocked value and the persisted map, so an edit starts from the same state. */
+const seedOverrides = async (value: Record<string, any>) => {
+  overridesMock.value = value
+  await mockPreferenceService.set('feature.file_processing.overrides', value)
+}
+
 vi.unmock('@data/hooks/useCache')
 
 const OCR = 'pp-ocrv6-medium'
@@ -280,6 +290,7 @@ describe('processing settings pages', () => {
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
     setOverridesMock.mockResolvedValue(undefined)
+    vi.mocked(mockPreferenceService.editFileProcessorOption).mockClear()
     loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
     loggerWarnSpy = vi.spyOn(mockRendererLoggerService, 'warn').mockImplementation(() => {})
     ipcRequestMock.mockReset()
@@ -333,16 +344,16 @@ describe('processing settings pages', () => {
     fireEvent.blur(host)
     fireEvent.change(host, { target: { value: 'http://localhost:11434/v1' } })
     fireEvent.blur(host)
-    await waitFor(() =>
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () =>
+      expect(await persistedOverrides()).toMatchObject({
         minicpm: { capabilities: { image_to_text: { apiHost: 'http://localhost:11434/v1' } } }
       })
     )
-    expect(setOverridesMock).toHaveBeenCalledTimes(1)
+    expect(Object.keys(await persistedOverrides())).toEqual(['minicpm'])
     fireEvent.change(model, { target: { value: '  my-ocr  ' } })
     fireEvent.blur(model)
-    await waitFor(() =>
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () =>
+      expect(await persistedOverrides()).toMatchObject({
         minicpm: { capabilities: { image_to_text: { modelId: 'my-ocr' } } }
       })
     )
@@ -351,15 +362,15 @@ describe('processing settings pages', () => {
   it('removes a cleared MiniCPM model override and keeps the server', async () => {
     preferencesMock.defaultImageProcessor = 'minicpm'
     const apiHost = 'http://localhost:11434/v1'
-    overridesMock.value = { minicpm: { capabilities: { image_to_text: { apiHost, modelId: 'custom' } } } }
+    await seedOverrides({ minicpm: { capabilities: { image_to_text: { apiHost, modelId: 'custom' } } } })
     render(<OcrSettings />)
     const model = await screen.findByLabelText('models.detail.model_id')
     expect(model).toHaveValue('custom')
     fireEvent.change(model, { target: { value: ' ' } })
     fireEvent.blur(model)
     expect(model).toHaveValue('minicpm-ocr')
-    await waitFor(() =>
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () =>
+      expect(await persistedOverrides()).toMatchObject({
         minicpm: { capabilities: { image_to_text: { apiHost } } }
       })
     )
@@ -619,8 +630,8 @@ describe('processing settings pages', () => {
     await user.type(apiKeysInput, ' key-1, key-2 ')
     await user.tab()
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         mistral: {
           apiKeys: ['key-1', 'key-2']
         }
@@ -645,15 +656,15 @@ describe('processing settings pages', () => {
     })
     fireEvent.blur(screen.getByLabelText('settings.tool.file_processing.fields.api_key'))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         mistral: {
           apiKeys: ['key-1']
         }
       })
     })
 
-    overridesMock.value = setOverridesMock.mock.calls.at(-1)?.[0] ?? {}
+    overridesMock.value = await persistedOverrides()
     preferencesMock.defaultImageProcessor = 'mistral'
     rerender(<OcrSettings />)
 
@@ -663,7 +674,7 @@ describe('processing settings pages', () => {
   it('reports API host save failures', async () => {
     const user = userEvent.setup()
     const error = new Error('persist failed')
-    setOverridesMock.mockRejectedValueOnce(error)
+    vi.mocked(mockPreferenceService.editFileProcessorOption).mockRejectedValueOnce(error)
     render(<OcrSettings />)
 
     await user.click(
@@ -693,8 +704,8 @@ describe('processing settings pages', () => {
     await user.type(apiHostInput, '  https://draft.example.com  ')
     await user.tab()
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         mistral: {
           capabilities: {
             image_to_text: {
@@ -723,7 +734,7 @@ describe('processing settings pages', () => {
     await waitFor(() => {
       expect(toast.warning).toHaveBeenCalledWith('settings.tool.file_processing.errors.invalid_api_host')
     })
-    expect(setOverridesMock).not.toHaveBeenCalled()
+    expect(mockPreferenceService.editFileProcessorOption).not.toHaveBeenCalled()
     expect(apiHostInput).toHaveValue('not-a-url')
   })
 
@@ -822,8 +833,8 @@ describe('processing settings pages', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /English \(en-us\)/ }))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         system: {
           options: {
             langs: ['en-us']
@@ -842,8 +853,8 @@ describe('processing settings pages', () => {
 
     await user.click(await screen.findByRole('button', { name: 'PP-OCRv5' }))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         paddleocr: {
           capabilities: {
             image_to_text: {
@@ -854,13 +865,13 @@ describe('processing settings pages', () => {
       })
     })
 
-    overridesMock.value = setOverridesMock.mock.calls.at(-1)?.[0] ?? {}
+    overridesMock.value = await persistedOverrides()
     rerender(<DocumentProcessingSettings />)
 
     await user.click(await screen.findByRole('button', { name: 'PP-StructureV3' }))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         paddleocr: {
           capabilities: {
             image_to_text: {
@@ -928,8 +939,8 @@ describe('processing settings pages', () => {
 
     await user.click(screen.getByRole('button', { name: /Chinese \(chi_sim\)/ }))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         tesseract: {
           options: {
             langs: ['eng', 'chi_sim']
@@ -940,8 +951,8 @@ describe('processing settings pages', () => {
 
     await user.click(screen.getByRole('button', { name: /English \(eng\)/ }))
 
-    await waitFor(() => {
-      expect(setOverridesMock).toHaveBeenCalledWith({
+    await waitFor(async () => {
+      expect(await persistedOverrides()).toMatchObject({
         tesseract: {
           options: {
             langs: []

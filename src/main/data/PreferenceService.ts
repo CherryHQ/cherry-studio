@@ -21,7 +21,6 @@ import { bootConfigService } from '@main/data/bootConfig'
 import type { BootConfigSchema } from '@shared/data/bootConfig/bootConfigSchemas'
 import type { BootConfigKey } from '@shared/data/bootConfig/bootConfigTypes'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
-import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
 import type {
   FileProcessorId,
   FileProcessorOptionEdit,
@@ -38,6 +37,7 @@ import {
   isPublicBootConfigKey,
   toBootConfigKey
 } from '@shared/data/preference/preferenceUtils'
+import { FileProcessorIdSchema } from '@shared/data/presets/fileProcessing'
 import { parseUniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { RedactionPreferences } from '@shared/data/types/redaction'
 import { IpcChannel } from '@shared/IpcChannel'

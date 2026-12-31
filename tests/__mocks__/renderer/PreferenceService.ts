@@ -161,6 +161,33 @@ export const createMockPreferenceService = (
       return Promise.resolve()
     }),
 
+    // Mirrors the main-process single-field edit: applies the edit to the current value and notifies,
+    // so a caller never writes back a stale whole-map snapshot.
+    editFileProcessorOption: vi.fn((processorId: string, edit: any) => {
+      const key = 'feature.file_processing.overrides'
+      const current = (state.get(key) as Record<string, any> | undefined) ?? {}
+      const override = current[processorId] ?? {}
+      let next: Record<string, any>
+      if (edit.type === 'apiKeys') {
+        next = { ...override, apiKeys: edit.apiKeys }
+      } else if (edit.type === 'langs') {
+        next = { ...override, options: { ...override.options, langs: edit.langs } }
+      } else {
+        next = {
+          ...override,
+          capabilities: {
+            ...override.capabilities,
+            [edit.feature]: { ...override.capabilities?.[edit.feature], [edit.field]: edit.value }
+          }
+        }
+      }
+      const value = { ...current, [processorId]: next }
+      alignedValues.set(key, value)
+      state.set(key, value)
+      listeners.get(key)?.forEach((listener) => listener())
+      return Promise.resolve()
+    }),
+
     preload: vi.fn(() => Promise.resolve()),
 
     preloadAll: vi.fn(() => Promise.resolve()),
