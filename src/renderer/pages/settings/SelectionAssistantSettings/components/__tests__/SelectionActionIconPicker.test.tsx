@@ -38,13 +38,13 @@ beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get(this: HTMLElement) {
-      return this.getAttribute('data-ui') === 'part:selection-icon-grid' ? 320 : 0
+      return this.className.includes('overflow-y-auto') ? 320 : 0
     }
   })
   Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
     get(this: HTMLElement) {
-      return this.getAttribute('data-ui') === 'part:selection-icon-grid' ? 256 : 0
+      return this.className.includes('overflow-y-auto') ? 256 : 0
     }
   })
   for (const [name, dimension] of [
@@ -54,7 +54,7 @@ beforeAll(() => {
     Object.defineProperty(HTMLElement.prototype, name, {
       configurable: true,
       get(this: HTMLElement) {
-        return this.getAttribute('data-ui') === 'part:selection-icon-grid' ? dimension : 0
+        return this.className.includes('overflow-y-auto') ? dimension : 0
       }
     })
   }
@@ -85,7 +85,7 @@ describe('SelectionActionIconPicker', () => {
 
     fireEvent.click(screen.getByText('selection.settings.user_modal.icon.placeholder'))
     await waitFor(() =>
-      expect(document.querySelector('[data-ui="part:selection-icon-grid"]')).toHaveStyle({
+      expect(document.querySelector('.overflow-y-auto')).toHaveStyle({
         maxHeight: 'calc(var(--radix-popover-content-available-height) - 104px)'
       })
     )
@@ -195,7 +195,7 @@ describe('SelectionActionIconPicker', () => {
     render(<SelectionActionIconPicker value="" onChange={vi.fn()} />)
     fireEvent.click(screen.getByText('selection.settings.user_modal.icon.placeholder'))
     await waitFor(() => expect(document.querySelectorAll('button[aria-pressed]').length).toBeGreaterThan(0))
-    const scroller = document.querySelector('[data-ui="part:selection-icon-grid"]') as HTMLElement
+    const scroller = document.querySelector('.overflow-y-auto') as HTMLElement
     scroller.scrollTop = 400
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'heart' } })
     expect(scroller.scrollTop).toBe(0)
