@@ -27,7 +27,7 @@ import type { CaptionMetrics, CaptionStyle } from './captionStyle'
 
 const SIDES: readonly CaptionSide[] = ['source', 'translation']
 /** Only tell speakers apart faster; the label beside the dot says who it is. */
-const SPEAKER_DOTS = ['bg-chart-4', 'bg-chart-2', 'bg-chart-1', 'bg-chart-5']
+export const SPEAKER_DOTS = ['bg-chart-4', 'bg-chart-2', 'bg-chart-1', 'bg-chart-5']
 /** `top` and `height` move in step, so a new line of the original does not shake the translation below it. */
 const MOVING = 'duration-200 ease-out motion-reduce:transition-none'
 

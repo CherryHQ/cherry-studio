@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 
 import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
+import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
@@ -9,7 +10,7 @@ import type { InterpretationLanguagePair } from '@shared/data/preference/prefere
 
 import { useLanguageName } from './LanguagePairPicker'
 import { problemKey } from './problemText'
-import { useInterpreterSetup } from './useInterpreterSetup'
+import { isActive, useInterpreterSetup } from './useInterpreterSetup'
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
@@ -17,6 +18,7 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
   const nameOf = useLanguageName()
   const { engine, pair, problem } = useInterpreterSetup()
   const { look } = useCaptionLook()
+  const session = useCaptionSession()
 
   const place = (info: InterpretationEngineInfo) => {
     if (info.demo) return engineName(info, t)
@@ -32,6 +34,16 @@ export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {
     },
     captions: {
       label: [t(PRESET_LABELS[look.preset]), t(CONTENT_LABELS[look.content]), look.size].join(' · ')
+    },
+    transcript: {
+      label: session?.segments.length
+        ? [
+            isActive(session.state) && t('interpretation.settings.transcript.live'),
+            t('interpretation.settings.transcript.sentences', { count: session.segments.length })
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : t('interpretation.settings.transcript.none')
     }
   })
 }

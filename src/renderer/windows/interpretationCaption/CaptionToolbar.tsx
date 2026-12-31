@@ -27,6 +27,7 @@ import {
 } from '@cherrystudio/ui'
 import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import type { CaptionLookControls } from '@renderer/components/interpretation/useCaptionLook'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { cn } from '@renderer/utils/style'
@@ -36,7 +37,6 @@ import type { InterpretationCaptionContent } from '@shared/data/preference/prefe
 import { CaptionLanguagePanel } from './CaptionLanguagePanel'
 import { CaptionMessageIcon, type CaptionMessage } from './CaptionNoticeBar'
 import { CaptionStylePanel } from './CaptionStylePanel'
-import { formatDuration } from './formatDuration'
 import { STILL, TOOLTIP_DELAY_MS } from './toolbarStyle'
 import { useCaptionLanguages } from './useCaptionLanguages'
 

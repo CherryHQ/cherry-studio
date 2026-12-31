@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import {
   captionIpc,
+  segment,
   snapshot,
   SESSION,
   stateOf,
@@ -47,6 +48,7 @@ const { preferenceService } = await import('@data/PreferenceService')
 const PAGE = `/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`
 const RECOGNITION = `${PAGE}/recognition`
 const CAPTIONS = `${PAGE}/captions`
+const TRANSCRIPT = `${PAGE}/transcript`
 const EN_ZH = { source: 'en', target: 'zh' }
 const ZH_EN = { source: 'zh', target: 'en' }
 const LOCAL = {
@@ -371,5 +373,74 @@ describe('captions', () => {
     await userEvent.click(await button('Reset to default: Position'))
     expect(places().at(-1)).toEqual({ box: null, width: null })
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Reset to default/ })).toBeNull())
+  })
+})
+
+describe('transcript', () => {
+  const said = (id: string, startMs: number, source: string, translation: string, speaker?: object) =>
+    segment(id, 1, source, {
+      startMs,
+      final: true,
+      translation: { lang: 'zh', settled: translation, tentative: '' },
+      ...(speaker && { speaker: speaker as never })
+    })
+  const SEGMENTS = [
+    said('a', 2_000, 'The lockers run all night.', '借阅柜整晚都开着。', { id: 'one' }),
+    said('b', 6_000, 'Good.', '很好。', { id: 'one' }),
+    said('c', 75_000, 'Who pays?', '谁付钱？', { id: 'two', name: 'Mira' })
+  ]
+  const GAP = { fromMs: 20_000, toMs: 32_000, reason: 'connection-lost' }
+
+  it('keeps the last session to read and to copy', async () => {
+    const user = userEvent.setup()
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () =>
+      snapshot('stopped', { segments: SEGMENTS, gaps: [GAP as never], clock: { elapsedMs: 80_000, running: false } })
+    )
+    openAt(TRANSCRIPT)
+
+    const list = within(await screen.findByRole('region', { name: 'Transcript' }))
+    expect(list.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '00:02Speaker 1借阅柜整晚都开着。The lockers run all night.',
+      '00:06很好。Good.',
+      '00:20The connection was lost. 12 s have no captions.',
+      '01:15Mira谁付钱？Who pays?'
+    ])
+    expect(screen.getByText('01:20 · 3 sentences')).toBeInTheDocument()
+
+    await user.click(await button('Copy'))
+    expect(await button('Copied')).toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toBe(
+      [
+        '00:02 Speaker 1\nThe lockers run all night.\n借阅柜整晚都开着。',
+        '00:06 Speaker 1\nGood.\n很好。',
+        '00:20 The connection was lost. 12 s have no captions.',
+        '01:15 Mira\nWho pays?\n谁付钱？'
+      ].join('\n\n')
+    )
+  })
+
+  it('grows with the running session and starts anew with the next one', async () => {
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('running'))
+    openAt(TRANSCRIPT)
+    expect(await screen.findByRole('region', { name: 'In progress' })).toHaveTextContent('Listening.')
+    expect(screen.queryByRole('button', { name: 'Copy' })).not.toBeInTheDocument()
+
+    const say = (revision: number, final: boolean) =>
+      act(async () =>
+        captionIpc.emit('ai.interpretation.session_event', {
+          type: 'segment',
+          sequence: ++sequence,
+          segment: segment('a', revision, 'The lockers run', { final })
+        })
+      )
+    // A sentence is listed once it is finished.
+    await say(1, false)
+    expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()
+    await say(2, true)
+    expect(await screen.findByText('The lockers run')).toBeInTheDocument()
+    expect(screen.getByText('1 sentence')).toBeInTheDocument()
+
+    await session('starting')
+    expect(screen.queryByText('The lockers run')).not.toBeInTheDocument()
   })
 })

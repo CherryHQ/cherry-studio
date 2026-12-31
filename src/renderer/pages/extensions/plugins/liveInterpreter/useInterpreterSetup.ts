@@ -41,7 +41,7 @@ function save(saving: Promise<void>) {
 
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' | 'stopped' | 'failed' }>
 
-function isActive(state: InterpretationSessionState): state is ActiveState {
+export function isActive(state: InterpretationSessionState): state is ActiveState {
   return state.phase !== 'idle' && state.phase !== 'stopped' && state.phase !== 'failed'
 }
 

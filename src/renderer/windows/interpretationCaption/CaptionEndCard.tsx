@@ -4,10 +4,9 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { formatDuration } from '@renderer/components/interpretation/formatDuration'
 import type { InterpretationSnapshot } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
-
-import { formatDuration } from './formatDuration'
 
 interface CaptionEndCardProps {
   readonly session: InterpretationSnapshot

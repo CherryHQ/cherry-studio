@@ -1,3 +1,6 @@
+import type { TFunction } from 'i18next'
+
+import type { InterpretationGap } from '@shared/ai/interpretation'
 import type { InterpretationCaptionContent, InterpretationCaptionPreset } from '@shared/data/preference/preferenceTypes'
 
 /** In the order in which people choose from them. */
@@ -12,3 +15,15 @@ export const CONTENT_LABELS = {
   translation: 'interpretation.caption.content.translation',
   original: 'interpretation.caption.content.original'
 } as const satisfies Record<InterpretationCaptionContent, string>
+
+const GAP_LABELS = {
+  'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
+  'direction-change': 'interpretation.caption.notice.gap_direction_change',
+  'audio-lost': 'interpretation.caption.notice.gap_audio_lost',
+  'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
+  'not-translated': 'interpretation.caption.notice.gap_not_translated'
+} as const satisfies Record<InterpretationGap['reason'], string>
+
+export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
+  return t(GAP_LABELS[reason], { seconds: Math.max(1, Math.round((toMs - fromMs) / 1000)) })
+}
