@@ -42,7 +42,8 @@ export const MODEL_TASK = {
   OCR: 'ocr',
   ASR: 'asr',
   TTS: 'tts',
-  REDACTION: 'redaction'
+  REDACTION: 'redaction',
+  TRANSLATION: 'translation'
 } as const
 export type ModelTask = (typeof MODEL_TASK)[keyof typeof MODEL_TASK]
 

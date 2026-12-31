@@ -232,6 +232,69 @@ export const bundledModelAssets = {
       }
     ]
   },
+  'hy-mt3-1.8b-q4_k_m': {
+    id: 'hy-mt3-1.8b-q4_k_m',
+    display: {
+      name: 'Hy-MT3 1.8B',
+      format: 'gguf',
+      quant: 'Q4_K_M',
+      repository: 'tencent/Hy-MT3-1.8B-GGUF',
+      revision: '02969629feae5b30a9c084179517a5de188f8862',
+      modelScope: {
+        repo: 'Tencent-Hunyuan/Hy-MT3-1.8B-GGUF',
+        revision: 'd90a5d2b61c8598c9cc313464bd74930f526fb2b'
+      }
+    },
+    task: 'translation',
+    provenance: {
+      license: {
+        spdx: 'Apache-2.0',
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt'
+      },
+      upstream: {
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/tree/3e6f986e50bc409f31168973183bf653b236174d',
+        revision: '3e6f986e50bc409f31168973183bf653b236174d'
+      },
+      conversion: {
+        url: 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/02969629feae5b30a9c084179517a5de188f8862',
+        revision: '02969629feae5b30a9c084179517a5de188f8862',
+        license: {
+          spdx: 'Apache-2.0',
+          url: 'https://huggingface.co/tencent/Hy-MT3-1.8B/blob/3e6f986e50bc409f31168973183bf653b236174d/LICENSE.txt'
+        }
+      }
+    },
+    files: [
+      {
+        key: 'weights',
+        relPath: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+        sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
+        sizeBytes: 1_348_432_160,
+        minBytes: 1_348_432_160,
+        weight: 1348,
+        sources: [
+          {
+            source: 'huggingface',
+            repo: 'tencent/Hy-MT3-1.8B-GGUF',
+            revision: '02969629feae5b30a9c084179517a5de188f8862',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          },
+          {
+            source: 'hf-mirror',
+            repo: 'tencent/Hy-MT3-1.8B-GGUF',
+            revision: '02969629feae5b30a9c084179517a5de188f8862',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          },
+          {
+            source: 'modelscope',
+            repo: 'Tencent-Hunyuan/Hy-MT3-1.8B-GGUF',
+            revision: 'd90a5d2b61c8598c9cc313464bd74930f526fb2b',
+            remoteFile: 'Hy-MT3-1.8B-Q4_K_M.gguf'
+          }
+        ]
+      }
+    ]
+  },
   'qwen3-asr-1.7b-8bit': {
     id: 'qwen3-asr-1.7b-8bit',
     display: {

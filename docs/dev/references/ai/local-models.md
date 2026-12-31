@@ -9,6 +9,7 @@ sources:
   - src/shared/data/cache/cacheSchemas.ts
   - src/shared/data/presets/localModel.ts
   - src/shared/data/presets/localLlm.ts
+  - src/shared/ai/localTranslation.ts
   - src/shared/ai/modelSuitability.ts
   - src/main/ai/provider/custom/localLlm
   - src/shared/ipc/schemas/localModel.ts
@@ -16,10 +17,10 @@ sources:
 
 # Local Models
 
-Cherry Studio runs six model tasks locally. These include knowledge-base embedding,
+Cherry Studio runs seven model tasks locally. These include knowledge-base embedding,
 PaddleOCR text recognition, [privacy redaction](./privacy-redaction.md) with AstrLink Guard,
 speech recognition with FunASR Nano, Qwen3-ASR or X-ASR, speech synthesis with Qwen3-TTS or Kokoro,
-and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
+translation with Hy-MT3, and local chat through llama.cpp (GGUF), MLX (Apple Silicon, macOS 26.2+) or Ryzen Hybrid
 Bridge (Windows and Linux x64). The app downloads model bundles and required native runtimes on demand.
 
 ## Where local inference fits
@@ -104,6 +105,7 @@ src/main/ai/localModel/
     ├── redaction/                 ← facade, protocol, token offsets and BIO decoding
     ├── asr/                       ← facade, discriminated engine requests, selected model paths
     ├── tts/                       ← facade, complete WAV and bounded PCM contracts
+    ├── translation/               ← sessions that hold a translation model, prompts
     └── llm/                       ← chat facade, protocol, hardware recommendations and memory estimates
 ```
 
@@ -156,7 +158,7 @@ This metadata is for auditability; `repo` or `sources` still own the actual down
 ### Tasks, capabilities and bundles
 
 - A **task** (`ModelTask` in Provider Registry) selects the model's job and runtime hooks.
-  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts` and `llm`.
+  Each bundle has one task among `embedding`, `ocr`, `redaction`, `asr`, `tts`, `translation` and `llm`.
 - A **capability** (`ModelCapability` in Provider Registry) describes a supported feature.
   The list and model registration derive capabilities from the same release fields.
   Input modalities determine media support, `functionCall` enables the tool tag and
@@ -209,7 +211,7 @@ Publish through the existing catalog generator. Update the engine bindings in `p
 ### Shared artifacts
 
 A **shared artifact** is a pinned native runtime. Embedding, OCR and redaction (`onnx-ner`) use
-`onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
+`onnxruntime-node`. FunASR, X-ASR and Kokoro use `sherpa-onnx`. Qwen3-ASR, Qwen3-TTS and MLX chat share the same mlx-node archive. Hy-MT3 uses the `llama-server` that GGUF chat models use. The `requiredArtifacts` function in `runtime/modelRuntime.ts` derives dependencies from the selected engine. Installation, manifest recovery and cleanup use the same function. A shared archive stays on disk while another installed bundle needs it.
 
 Provider Registry generates `data/local-runtimes.json` from `src/localRuntimes.ts` with
 `pnpm --filter @cherrystudio/provider-registry generate:local`. Desktop imports
@@ -444,8 +446,9 @@ its weights — also evicts the 600MB embedding pipeline an unrelated knowledge-
 mid-way through. Separate processes isolate native runtimes, pending requests and termination.
 
 Each host is a lifecycle service (`EmbeddingInferenceService`, `OcrInferenceService`,
-`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`) over `InferenceServiceBase`. The host serializes calls and selects the
-runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
+`RedactionInferenceService`, `AsrInferenceService`, `TtsInferenceService`, `TranslationInferenceService`)
+over `InferenceServiceBase`. The host serializes calls and selects the runtime profile;
+`UtilityProcessManager` owns spawning, cancellation, idle release and teardown:
 
 - **Lazy spawn** on the first request, and respawn when the acceleration profile changes —
   a process's execution provider is fixed at session creation.
@@ -454,9 +457,10 @@ runtime profile; `UtilityProcessManager` owns spawning, cancellation, idle relea
   instance with no other coordination. A streamed execution retains its slot until `closed`,
   including cancellation cleanup; returning its handle does not release the queue.
 - **Terminate cancellation** for inference, so aborting a native call cannot leave it running.
+  Translation cancels one request and keeps its process, because `llama-server` can stop a request.
 - **Idle release** after 10 minutes for ASR so successive dictations can reuse the recognizer.
-  Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. All five processes
-  stop during application shutdown.
+  Embedding, OCR, redaction and TTS processes exit after 60 seconds of inactivity. The translation
+  process stays until its session closes. All six processes stop during application shutdown.
 
 ### Protocol
 
@@ -844,6 +848,34 @@ the garbage collector frees native streams and it cannot see how much memory the
 
 `xAsr` in the voice adapters turns segments into full-text revisions for dictation. X-ASR stands
 last in the definition list, so automatic selection takes it only when no other recogniser is ready.
+
+## Translation with Hy-MT3
+
+`hy-mt3-1.8b-q4_k_m` translates between 102 languages. It is a bundled asset with the task
+`translation`, so it appears neither in the chat model picker nor in the published chat catalog.
+
+`TranslationInferenceService.openSession(modelId, signal?)` loads the model and returns a session:
+
+- `translate({ text, from, to, signal? })` returns the translation. Calls run one after another.
+- `close()`, or aborting the session's `signal`, stops running translations, ends the process and
+  frees the memory.
+
+The process has no idle timeout, so the model stays loaded through silence. One session can be open
+at a time. After a crash the current translation fails and the next one loads the model again.
+
+The `inference.translation` process runs the same handlers as `inference.llm`, in a process of its
+own. Chat and translation therefore have separate queues, residents and crashes, and cannot unload
+each other. The context is 2,048 tokens and sampling is off, so a text always gets the same
+translation.
+
+Before loading, the service budgets memory with `planChatMemory`, from what is free with the chat
+model loaded. It uses the CPU when the graphics card has no room. If main memory is short as well,
+opening fails with `insufficient_memory` and the chat model stays. Hy-MT3 took 1.64 GB on Metal.
+Every refusal is a `TranslationError` with a `reason`.
+
+`checkModel(modelId, { from, to })` says whether the model suits a direction on this computer.
+`measured` is true only for Chinese to English and English to Chinese. The publisher states the
+others.
 
 ## Choosing a recogniser
 

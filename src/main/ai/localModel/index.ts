@@ -15,6 +15,13 @@ export {
   type RedactionDetectResult,
   type RedactionNerEntity
 } from './capabilities/redaction/protocol'
+export {
+  TranslationError,
+  type TranslationErrorReason,
+  TranslationInferenceService,
+  type TranslationRequest,
+  type TranslationSession
+} from './capabilities/translation/TranslationInferenceService'
 export { TtsInferenceService } from './capabilities/tts/TtsInferenceService'
 export { resolveDownloadSourcePreference } from './acquisition/modelSource'
 export { LocalModelService } from './LocalModelService'

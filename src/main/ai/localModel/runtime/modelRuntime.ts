@@ -22,6 +22,7 @@ export type NativeBinding =
   | Binding<'embedding', { engine: 'transformers'; dtype: string }>
   | Binding<'ocr', { engine: 'paddle-ocr' }>
   | Binding<'redaction', { engine: 'onnx-ner' }>
+  | Binding<'translation', { engine: 'llama-server' }>
   | Binding<
       'asr',
       | { engine: 'sherpa-onnx'; architecture: 'funasr-nano' | 'streaming-zipformer' }
@@ -64,5 +65,7 @@ export function requiredArtifacts(runtime: ModelRuntime, needsVideo = true): rea
       return ['mlx-node']
     case 'sherpa-onnx':
       return ['sherpa-onnx']
+    case 'llama-server':
+      return ['llama-server']
   }
 }

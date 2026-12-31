@@ -484,6 +484,7 @@ it('exposes native bundle files and regional model sources through the catalog I
     'embedding',
     'ocr',
     'redaction',
+    'translation',
     'tts',
     'tts'
   ])
