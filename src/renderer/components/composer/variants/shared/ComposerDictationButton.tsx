@@ -86,6 +86,9 @@ function DictationDiscardButton({
 export function ComposerDictationPreview() {
   const { launcher, snapshot, capturing } = useComposerDictation()
   if (launcher.hidden || !capturing) return null
+  // Covering the editor would hide the transcript it shows at the caret.
+  if (snapshot.transcript && snapshot.transcriptInTarget)
+    return <DictationTranscript transcript={snapshot.transcript} className="sr-only" live />
 
   return (
     <div
@@ -224,7 +227,12 @@ export function ComposerDictationButton({
           : 'flex shrink-0 items-center gap-1.5'
       }>
       {snapshot.transcript && (
-        <DictationTranscript transcript={snapshot.transcript} className="max-w-64 text-sm" live />
+        // The composer shows the transcript at the caret; keep this one for assistive technology only.
+        <DictationTranscript
+          transcript={snapshot.transcript}
+          className={snapshot.transcriptInTarget ? 'sr-only' : 'max-w-64 text-sm'}
+          live
+        />
       )}
       {capturing && <DictationWaveform snapshot={snapshot} />}
       {capturing && launcher.suffix && (
