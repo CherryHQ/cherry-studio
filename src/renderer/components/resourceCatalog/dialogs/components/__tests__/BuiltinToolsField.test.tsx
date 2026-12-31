@@ -124,14 +124,14 @@ describe('BuiltinToolsField', () => {
       useAgentBuiltinToolsSummary('local', false, [BROWSER_TOOL_GROUP], { presetId: 'codex' })
     )
     expect(browserOff.current.total).toBe(baseline.current.total)
-    expect(browserOff.current.enabled).toBe(baseline.current.total - 1)
+    expect(browserOff.current.enabled).toBe(baseline.current.enabled - 1)
 
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', false)
     const { result: globalOff } = renderHook(() =>
       useAgentBuiltinToolsSummary('local', false, [], { presetId: 'codex' })
     )
     expect(globalOff.current.total).toBe(baseline.current.total)
-    expect(globalOff.current.enabled).toBe(baseline.current.total - 1)
+    expect(globalOff.current.enabled).toBe(baseline.current.enabled - 1)
 
     MockUsePreferenceUtils.setPreferenceValue('app.browser.agent_control.enabled', true)
     const { result: customAcp } = renderHook(() =>
@@ -145,16 +145,22 @@ describe('BuiltinToolsField', () => {
     )
     expect(openClaw.current).toEqual({ enabled: 0, total: 0 })
 
-    // Unified local agent built-in tools: every local agent (including Antigravity/Codex) exposes
-    // browser + workspace (config, memory) + schedules (cron, notify) + gen-ui (render_ui) = 6,
-    // plus kb_search and kb_manage (8 total) once a knowledge base is linked.
+    // Unified local agent built-in tools: every supportsSessionMcp local agent exposes the full
+    // Cherry plugin catalog (browser + computer-use + workspace + schedules + files + web-search +
+    // image-generation + gen-ui = 11 without KB, 13 with KB). Computer Use is off in beforeEach.
     const { result: agyNoKb } = renderHook(() =>
       useAgentBuiltinToolsSummary('local', false, [], { presetId: 'antigravity-acp' })
     )
     const { result: agyWithKb } = renderHook(() =>
       useAgentBuiltinToolsSummary('local', true, [], { presetId: 'antigravity-acp' })
     )
-    expect(agyNoKb.current).toEqual({ enabled: 6, total: 6 })
-    expect(agyWithKb.current).toEqual({ enabled: 8, total: 8 })
+    expect(agyNoKb.current).toEqual({ enabled: 10, total: 11 })
+    expect(agyWithKb.current).toEqual({ enabled: 12, total: 13 })
+
+    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', true)
+    const { result: agyComputerOn } = renderHook(() =>
+      useAgentBuiltinToolsSummary('local', true, [], { presetId: 'antigravity-acp' })
+    )
+    expect(agyComputerOn.current).toEqual({ enabled: 13, total: 13 })
   })
 })

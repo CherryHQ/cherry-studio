@@ -77,10 +77,12 @@ local Agent so onboarding stays one-click. Every local Agent (`type = 'local'`) 
 conversational profile with its own UUIDv4 ID, data directory (`Data/Agents/<agentId>/memory`),
 customizable avatar (falling back to `LocalAgentIcon` when untouched), and 1:1
 `agent_provider_binding` pointing to a `local_runtime.id` without duplicating credentials or
-launch configuration. Every local Agent on a `supportsSessionMcp` runtime receives the same
-restrained Cherry-only default builtin domains (`workspace` memory/Cherry helpers, `schedules`,
-and non-headless `gen-ui`, plus `knowledge` when bound or selected) governed by `disabledTools`,
-while omitting `files`, `extensions`, `web-search`, and `image-generation`; global skills remain
+launch configuration. Every local Agent on a `supportsSessionMcp` runtime receives the full unified Cherry
+builtin domains (`workspace` collaboration/management/memory, `schedules`, `files`,
+`web-search`, `image-generation`, non-headless `gen-ui`, `extensions` CLI/skill management
+excluding remote MCP skills owned by `RemoteMcpSkillsProvider`, plus `knowledge` when bound or
+selected) and unified automation (`browser` + `computer-use`) governed by `disabledTools`,
+global preferences, and live CLI `permissionMode()`; global skills remain
 opt-in (`AgentGlobalSkillService` defaults all local Agents to disabled unless explicitly enabled).
 Disabling a runtime sets `local_runtime.enabled = false`, stops active connections and managed
 WebUIs, and pauses bound Agents' scheduled tasks without archiving any Agent or its conversations.
@@ -268,11 +270,13 @@ while retaining CLI installations and per-Agent skill choices.
   stream after `initialize` to forward `notifications/tools/list_changed`, tracks `Last-Event-ID`
   (emitting a self-healing `notifications/tools/list_changed` on reconnect), backs off on transient
   drops while stdin remains open, and sends best-effort `DELETE` on stdin EOF/exit.
-- Browser access for local Agents follows the same unified contract as built-in Agents:
-  the global browser control preference (`app.browser.agent_control.enabled`), per-agent
-  opt-out via `mcp__browser` in `disabledTools` (`isHostBrowserControlAllowed`), and automatic
-  read-only isolation in `plan` mode (`isHostBrowserControlReadOnly`). Headless scheduled tasks
-  omit browser injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting
+- Browser and desktop automation for local Agents follow the same unified contract as built-in Agents:
+  the global preferences (`app.browser.agent_control.enabled`, `app.computer_use.agent_control.enabled`),
+  per-agent opt-out via `mcp__browser` / `mcp__computer` in `disabledTools`
+  (`isHostBrowserControlAllowed` / `isHostComputerUseAllowed`), live CLI `permissionMode()` for
+  automatic read-only browser isolation and desktop-control suppression in `plan` mode plus live
+  `computerApproval.bypass` propagation in `bypassPermissions` mode. Headless scheduled tasks
+  omit automation injection, and OpenClaw's ACP bridge declares `supportsSessionMcp: false` (omitting
   the session MCP gateway altogether because it rejects per-session `mcpServers`). An ACP adapter
   must register the supplied `cherry_studio` MCP server to use gateway tools; the bundled Pi ACP
   bridge receives the MCP descriptor, but registering that descriptor with Pi on session creation

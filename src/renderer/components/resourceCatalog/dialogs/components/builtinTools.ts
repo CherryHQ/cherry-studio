@@ -10,7 +10,6 @@ import {
   type BuiltinPluginToolPreference
 } from '@shared/ai/builtinPluginTools'
 import type { ClaudeToolCategory } from '@shared/ai/claudecode/toolRegistry'
-import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentType } from '@shared/data/types/agent'
 import type { SettingsPath } from '@shared/data/types/settingsPath'
@@ -33,8 +32,6 @@ export type LocalBuiltinToolsRuntimeScope = {
   presetId?: string
 } | null
 
-const LOCAL_BUILTIN_SERVERS = new Set(['workspace', 'schedules', 'gen-ui', 'knowledge'])
-
 /** Edit-dialog catalog: runtime-native tools plus tools from Cherry's built-in plugins. */
 export function getAgentBuiltinTools(
   agentType: AgentType,
@@ -49,15 +46,10 @@ export function getAgentBuiltinTools(
     agentType === 'local' && localRuntime != null ? resolveEffectiveLocalRuntimeCapabilities(localRuntime) : undefined
   if (localCaps && !localCaps.supportsSessionMcp) return native
 
-  const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.filter((group) => {
-    if (agentType !== 'local') return true
-    return group.id !== COMPUTER_USE_TOOL_GROUP
-  }).map((group) => ({ ...group }))
-  const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => {
-    if (!hasKnowledgeScope && entry.requiresKnowledgeScope) return false
-    if (agentType !== 'local') return true
-    return LOCAL_BUILTIN_SERVERS.has(entry.server)
-  }).map((entry) => ({
+  const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.map((group) => ({ ...group }))
+  const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter(
+    (entry) => hasKnowledgeScope || !entry.requiresKnowledgeScope
+  ).map((entry) => ({
     id: buildRawMcpToolName(entry.server, entry.tool),
     labelKey: entry.labelKey ?? `agent.tools.builtin.${entry.tool}.label`,
     descriptionKey: entry.descriptionKey ?? `agent.tools.builtin.${entry.tool}.description`,

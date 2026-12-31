@@ -41,14 +41,26 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     })
   })
 
-  it('gives every local agent unified non-overlapping Cherry domains and honors disabledTools and headless filtering', () => {
+  it('gives every local agent unified Cherry domains and honors disabledTools and headless filtering', () => {
     const agent = makeAgent({ configuration: {} })
     const scope = resolveLocalBuiltinDomainScope(agent, [], false, emptyNotification)
 
-    expect(scope.has(CHERRY_MCP_SERVER.FILES)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.EXTENSIONS)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.WEB_SEARCH)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)).toBe(false)
+    expect(scope.has(CHERRY_MCP_SERVER.FILES)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.FILES)?.has('to_markdown')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.FILES)?.has('report_artifacts')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.WEB_SEARCH)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WEB_SEARCH)?.has('web_search')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WEB_SEARCH)?.has('web_fetch')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.IMAGE_GENERATION)?.has('generate_image')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.EXTENSIONS)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('cli_list')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('search_skills')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('install_skill')).toBe(true)
+    // Remote MCP skill tools remain owned exclusively by RemoteMcpSkillsProvider.
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('list_mcp_skills')).toBe(false)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('load_mcp_skill')).toBe(false)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('read_mcp_skill_file')).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.WORKSPACE)).toBe(true)
     expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)).toEqual(
@@ -66,21 +78,24 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     const headlessScope = resolveLocalBuiltinDomainScope(agent, ['kb-1'], true, emptyNotification)
     expect(headlessScope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(false)
     expect(headlessScope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(true)
+    expect(headlessScope.get(CHERRY_MCP_SERVER.FILES)?.has('to_markdown')).toBe(true)
     expect(headlessScope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(AGENT_CREATE_TOOL_NAME)).toBe(false)
+    expect(headlessScope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('install_skill')).toBe(false)
 
     // Disabling all exposed Cherry domains yields an empty scope (preserving zero-gateway behavior).
     const allDisabled = makeAgent({
       disabledTools: [
-        'mcp__workspace__config',
-        'mcp__workspace__memory',
-        'mcp__schedules__cron',
-        'mcp__schedules__notify',
-        'mcp__gen-ui__render_ui'
+        'mcp__workspace__*',
+        'mcp__schedules__*',
+        'mcp__files__*',
+        'mcp__web-search__*',
+        'mcp__image-generation__*',
+        'mcp__gen-ui__*',
+        'mcp__extensions__*'
       ]
     })
     const disabledScope = resolveLocalBuiltinDomainScope(allDisabled, [], false, emptyNotification)
-    expect(disabledScope.has(CHERRY_MCP_SERVER.SCHEDULES)).toBe(false)
-    expect(disabledScope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(false)
+    expect(disabledScope.size).toBe(0)
   })
 
   it('allows skills target in Plan and headless turns while honoring live disabledTools', async () => {
@@ -1251,6 +1266,65 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       vi.useRealTimers()
       getAgentSpy.mockRestore()
       findServerSpy.mockRestore()
+    }
+  })
+
+  it('AutomationProvider exposes automation when either browser or computer use is enabled and blocks when both are disabled', async () => {
+    const { AutomationProvider } = await import('../providers/AutomationProvider')
+    const provider = new AutomationProvider({
+      sessionId: 's-auto',
+      agentId: 'agent-auto',
+      isBrowserAllowed: () => true,
+      isComputerAllowed: () => true
+    })
+    const dummyDescriptor = {
+      canonicalKey: 'automation/js',
+      wirePrefix: 'automation',
+      rawToolName: 'js',
+      target: { kind: 'builtin' as const, serverId: CHERRY_MCP_SERVER.AUTOMATION },
+      tool: { name: 'js', inputSchema: { type: 'object' as const } },
+      providerId: provider.id
+    }
+    try {
+      expect(provider.hasPotentialTools()).toBe(true)
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__browser']
+          }
+        )
+      ).toEqual({})
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__computer']
+          }
+        )
+      ).toEqual({})
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__browser', 'mcp__computer']
+          }
+        )
+      ).toEqual({ error: 'Automation control is disabled for this agent.' })
+    } finally {
+      await provider.dispose()
     }
   })
 })

@@ -178,11 +178,17 @@ describe('Redaction tools', () => {
 })
 
 describe('Agent browser mounting', () => {
-  it('allows only browser control on a local Codex session even when desktop control is enabled', () => {
+  it('allows both browser and computer control on a supportsSessionMcp local agent and honors per-group opt-out', () => {
     const agent = agentOf('local')
     const options = { channelLinked: false, computerUseEnabled: true }
-    expect(resolveMountedMcpServers(agent, options).has('automation')).toBe(false)
+    expect(resolveMountedMcpServers(agent, options).has('automation')).toBe(true)
     expect(resolveAutomationAccess(agent, { ...options, browserEnabled: true })).toEqual({
+      browser: true,
+      computer: true
+    })
+    expect(
+      resolveAutomationAccess({ ...agent, disabledTools: ['mcp__computer'] }, { ...options, browserEnabled: true })
+    ).toEqual({
       browser: true,
       computer: false
     })
@@ -194,7 +200,7 @@ describe('Agent browser mounting', () => {
   ] as const)('keeps automation unmounted for a local Agent with %s', (_, localRuntime) => {
     const mounted = resolveMountedMcpServers(
       { type: 'local', configuration: {}, localRuntime },
-      { channelLinked: false, browserEnabled: true }
+      { channelLinked: false, browserEnabled: true, computerUseEnabled: true }
     )
     expect(mounted.has('automation')).toBe(false)
   })

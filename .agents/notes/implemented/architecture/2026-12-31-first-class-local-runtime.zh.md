@@ -36,7 +36,7 @@
 | [AgentProviderService.ts](../../../../src/main/data/services/AgentProviderService.ts) 与 [localRuntimes.ts](../../../../src/main/data/api/handlers/localRuntimes.ts) | 权威 SQLite 数据所有者与 DataApi 只读投影（`/local-runtimes`、`/local-runtimes/:runtimeId`），负责 `local_runtime`、`agent_provider`、`agent_provider_binding` 的 CRUD、启动快照轮换（仅更新 `local_runtime.current_provider_id`，无需改写兄弟绑定）、投影解析，以及回收已软删运行时与无引用快照。 |
 | [AgentService.ts](../../../../src/main/data/services/AgentService.ts) 与 [AgentLifecycleService.ts](../../../../src/main/ai/agents/AgentLifecycleService.ts) | 统一管理所有智能体，彻底移除 Base/Custom 分支与 Base 删除级联逻辑。 |
 | [ai.ts](../../../../src/main/ipc/handlers/ai.ts) 与 [LocalAgentAuthService.ts](../../../../src/main/services/localRuntime/LocalAgentAuthService.ts) | 提供运行时生命周期命令（`ai.local_runtimes.*`）及支持 `runtimeId` 的检查/登录/模型/终端操作；首次启用某运行时且尚无活跃绑定智能体时自动创建 1 个默认本地智能体。 |
-| [BuiltinDomainProvider.ts](../../../../src/main/ai/mcp/gateway/providers/BuiltinDomainProvider.ts) 与 [builtinTools.ts](../../../../src/renderer/components/resourceCatalog/dialogs/components/builtinTools.ts) | 向所有本地智能体开放统一的 Cherry 内置工具目录（`browser`、`workspace`、`schedules`、`gen-ui`，以及绑定/选中时的 `knowledge`），完全由 `disabledTools` 与预设能力控制。 |
+| [BuiltinDomainProvider.ts](../../../../src/main/ai/mcp/gateway/providers/BuiltinDomainProvider.ts) 与 [builtinTools.ts](../../../../src/renderer/components/resourceCatalog/dialogs/components/builtinTools.ts) | 向所有支持 `supportsSessionMcp` 的本地智能体开放完整的 Cherry 内置工具目录（`browser`、`computer-use`、`workspace`、`schedules`、`files`、`web-search`、`image-generation`、`gen-ui`、`extensions` CLI/技能管理，以及绑定/选中时的 `knowledge`），统一受 `disabledTools`、全局偏好与实时 CLI `permissionMode` 控制。 |
 | [LocalAgentDirectory.tsx](../../../../src/renderer/pages/localAgents/components/LocalAgentDirectory.tsx) 与 [AgentEditDialog.tsx](../../../../src/renderer/components/resourceCatalog/dialogs/edit/AgentEditDialog.tsx) | 将运行时管理（`/local-runtimes`，关闭时不归档智能体）与平等的智能体编辑（完整内置工具含浏览器控制、头像选择器、模型覆盖）彻底解耦。 |
 
 ## 不变量
@@ -44,7 +44,7 @@
 - **运行时生命周期一等化**：`local_runtime` 独占 `enabled`、`deleted_at`、`name`、`default_model` 与 `current_provider_id`。关闭运行时仅设置 `local_runtime.enabled = false`、停止活跃连接与 WebUI 并暂停绑定智能体的定时任务，不会软删任何 `agent` 行或归档会话。
 - **稳定运行时 ID 与快照隔离**：修改启动配置轮换 `agent_provider` 时仅更新 `local_runtime.current_provider_id`。`local_runtime.id` 保持不变，无需重写兄弟 `agent_provider_binding` 行，同时 `agent_session_context.local_provider_id` 仍能准确识别启动目标切换并触发全新上下文交接。
 - **本地智能体完全平等（无 `local_profile`）**：所有 `type = 'local'` 智能体拥有一致的数据结构、生命周期、头像定制能力（未设置自定义头像时通过 `usesLocalRuntimeDefaultAvatar` 回退到 `LocalAgentIcon`）、编辑控件与 Cherry 内置工具资格。删除或归档任一本地智能体均不影响其 `local_runtime`、凭据或兄弟智能体。
-- **按黑名单开关内置工具并保持零网关短路**：所有支持 `supportsSessionMcp` 的本地智能体均可按需开关 `browser`、`workspace`、`schedules`、`gen-ui` 与 `knowledge`（关联/选中时）。全部关闭后 `hasPotentialTools()` 返回 `false`，空白会话依然不建网关并保持 ACP `without-mcp` 进程复用。
+- **按黑名单开关内置工具并保持零网关短路**：所有支持 `supportsSessionMcp` 的本地智能体均可按需开关完整的 Cherry 内置工具目录（`browser`、`computer-use`、`workspace`、`schedules`、`files`、`web-search`、`image-generation`、`gen-ui`、`extensions` CLI/技能管理与 `knowledge`）。自动化（`browser` + `computer-use`）读取实时运行时 `permissionMode()` 而非静态 `agent.configuration.permission_mode`，在 `plan` 模式下保持浏览器只读并禁止桌面操控，同时支持实时 bypass 联动。全部关闭后 `hasPotentialTools()` 返回 `false`，空白会话依然不建网关并保持 ACP `without-mcp` 进程复用。
 - **引用完整性与自动清理**：`agent_provider_binding.runtime_id` 采用 `ON DELETE RESTRICT`。删除自定义 ACP 运行时时，若无绑定智能体则立即硬删除；若存在绑定则软删并停用，待最后一个引用智能体被永久删除时由 `pruneUnreferencedTx` 自动清理该软删运行时与无引用 `agent_provider` 快照。
 
 ## 生命周期、故障与恢复
@@ -84,7 +84,7 @@
 
 ## 后果
 
-- 所有本地智能体（包括自动创建的预设智能体如 Google Antigravity）均暴露统一的 Cherry 内置工具目录（未关联知识库 `6 / 6`、关联知识库 `8 / 8`、OpenClaw `0 / 0`，其中浏览器控制直接由 `disabledTools` 管理而不再维护单独的浏览器策略字段）、可编辑头像（未自定义时默认显示 `LocalAgentIcon`）与智能体级模型覆盖。
+- 所有本地智能体（包括自动创建的预设智能体如 Google Antigravity）均暴露统一的 Cherry 内置工具目录（未关联知识库 `11` 项——含浏览器控制、电脑操控、Workspace、Schedules、Files、Web Search、Image Generation、Gen UI——关联知识库 `13` 项、OpenClaw `0 / 0`，并在网关侧提供 `extensions` CLI/技能管理）、可编辑头像（未自定义时默认显示 `LocalAgentIcon`）与智能体级模型覆盖。
 - 运行时凭据、登录态、启动配置与启停状态清晰归属 `local_runtime` + `agent_provider` 快照；停用运行时不会归档智能体或会话，删除任一智能体也不会干扰其运行时或兄弟智能体。
 - `AgentProviderService`、`AgentService`、`BuiltinDomainProvider`、`AcpConnection` 与渲染层 UI 彻底移除了 `local_profile` / Base-Custom 分支与 Base 删除级联复杂度。
 - 支持 `supportsSessionMcp` 的自动创建本地智能体默认挂载 `SessionMcpGateway`，若用户关闭内置 Cherry 工具仍会零网关短路并恢复 ACP `without-mcp` 进程复用。
@@ -92,7 +92,7 @@
 ## 验证
 
 - AC1 — `pnpm db:migrations:check` 与 `pnpm test:main src/main/data/db/__tests__/firstClassLocalRuntimeMigration.test.ts src/main/data/db/__tests__/applyMigrations.test.ts src/main/data/db/__tests__/applyMigrations.populated.test.ts`：验证 `0074_first_class_local_runtime.sql` 能将预设 Base、已归档 Base、自定义 ACP Base、自定义本地配置及活跃 `agent_session_context` 行无损迁移至 `local_runtime` + `agent_provider_binding(runtime_id)`，外键检查为空且清除 `configuration.local_profile`。
-- AC2 — `pnpm test:main src/main/ai/mcp/gateway/__tests__/providers.test.ts src/main/ai/runtime/acp/__tests__/AcpConnection.customProfile.test.ts` 与 `pnpm test:renderer src/renderer/components/resourceCatalog/dialogs/components/__tests__/BuiltinToolsField.test.tsx src/renderer/components/resourceCatalog/dialogs/edit/__tests__/EditDialogs.test.tsx`：验证所有本地智能体统一暴露 Cherry 内置工具（`browser`、`workspace`、`schedules`、`gen-ui`，关联/选中知识库时含 `knowledge`）并受 `disabledTools` 门控，无 Base/Custom 分支。
+- AC2 — `pnpm test:main src/main/ai/mcp/gateway/__tests__/providers.test.ts src/main/ai/mcp/servers/__tests__/automationRepl.test.ts src/main/ai/agents/builtin/__tests__/builtinAgentCapabilities.test.ts src/main/ai/runtime/acp/__tests__/AcpConnection.customProfile.test.ts` 与 `pnpm test:renderer src/renderer/components/resourceCatalog/dialogs/components/__tests__/BuiltinToolsField.test.tsx src/renderer/components/resourceCatalog/dialogs/edit/__tests__/EditDialogs.test.tsx`：验证所有本地智能体统一暴露完整 Cherry 内置域（`browser`、`computer-use`、`workspace`、`schedules`、`files`、`web-search`、`image-generation`、`gen-ui`、`extensions` CLI/技能管理，关联/选中知识库时含 `knowledge`）及实时 `permissionMode()` 自动化门控，无 Base/Custom 分支。
 - AC3 — `pnpm test:main src/main/data/services/__tests__/LocalAgent.test.ts src/main/data/services/__tests__/AgentService.customLocal.test.ts src/main/ipc/handlers/__tests__/ai.test.ts`：验证停用 `local_runtime` 仅设置 `enabled: false`、从可选列表隐藏绑定智能体并暂停其定时任务，不归档任何智能体或会话；重新启用后直接恢复且不重复创建智能体。
 - AC4 — `pnpm test:main src/main/data/services/__tests__/LocalAgent.test.ts src/main/data/services/__tests__/AgentService.customLocal.test.ts src/main/ai/agentSession/__tests__/threadOwnershipCutover.test.ts`：验证更新启动配置将 `local_runtime.current_provider_id` 轮换到新 `agent_provider` 快照且保持 `local_runtime.id` 不变，保留历史 `agent_session_context.local_provider_id` 用于切换交接，并立即对所有绑定智能体生效。
 - AC5 — `pnpm test:main src/main/data/services/__tests__/LocalAgent.test.ts src/main/data/services/__tests__/AgentService.customLocal.test.ts`：验证删除/归档任一本地智能体不影响 `local_runtime`、凭据与兄弟智能体，删除自定义 ACP 运行时无绑定时立即硬删除、有绑定时软删停用并在最后引用智能体永久删除后自动回收。

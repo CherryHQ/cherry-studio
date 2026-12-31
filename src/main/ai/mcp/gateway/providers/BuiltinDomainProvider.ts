@@ -7,15 +7,20 @@ import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { builtinMcpContext } from '@main/ai/agents/builtin/builtinMcpContext'
+import { createExtensionsServer } from '@main/ai/mcp/servers/extensionsServer'
+import { createFilesServer } from '@main/ai/mcp/servers/filesServer'
 import { createGenUiServer } from '@main/ai/mcp/servers/genUiServer'
+import { createImageGenerationServer } from '@main/ai/mcp/servers/imageGenerationServer'
 import { createKnowledgeServer } from '@main/ai/mcp/servers/knowledgeServer'
 import { createSchedulesServer } from '@main/ai/mcp/servers/schedulesServer'
+import { createWebSearchServer } from '@main/ai/mcp/servers/webSearchServer'
 import { createWorkspaceServer } from '@main/ai/mcp/servers/workspaceServer'
 import { resolveAgentNotificationContext } from '@main/ai/runtime/agentMcpServers'
 import { isLocalHeadlessBuiltinToolExposed, type LocalLeasedMcpTarget } from '@main/ai/toolApproval/mcpApproval'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
-import { CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
-import { buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { MCP_TASK_TOOL_NAMES } from '@shared/ai/builtinTools'
+import { buildRawMcpToolName, CHERRY_MCP_SERVER, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
+import { remoteSkillTools } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
@@ -30,6 +35,8 @@ import type {
 import { callInProcessTool, connectInProcessMcpServer, listInProcessTools } from './inProcessMcpProvider'
 
 const logger = loggerService.withContext('BuiltinDomainProvider')
+const REMOTE_SKILL_TOOL_SET = new Set<string>(Object.values(remoteSkillTools))
+const MCP_TASK_TOOL_SET = new Set<string>(MCP_TASK_TOOL_NAMES)
 
 function canonicalWirePrefix(serverId: string): string {
   return serverId.replaceAll('-', '_')
@@ -63,8 +70,9 @@ function normalizeIds(ids: readonly string[]): string[] {
 
 /**
  * Compute which built-in domains and tools should mount for a local agent:
- * all local agents expose the unified Cherry built-in domains (`workspace`, `schedules`,
- * non-headless `gen-ui`, plus `knowledge` when bound or selected), filtered by `disabledTools`.
+ * all local agents expose the unified Cherry built-in domains (`workspace`, `schedules`, `files`,
+ * `web-search`, `image-generation`, non-headless `gen-ui`, `extensions` excluding remote MCP skills
+ * owned by `RemoteMcpSkillsProvider`, plus `knowledge` when bound or selected), filtered by `disabledTools`.
  */
 export function resolveLocalBuiltinDomainScope(
   agent: AgentEntity,
@@ -81,7 +89,11 @@ export function resolveLocalBuiltinDomainScope(
   const candidateServers = [
     CHERRY_MCP_SERVER.WORKSPACE,
     CHERRY_MCP_SERVER.SCHEDULES,
+    CHERRY_MCP_SERVER.FILES,
+    CHERRY_MCP_SERVER.WEB_SEARCH,
+    CHERRY_MCP_SERVER.IMAGE_GENERATION,
     CHERRY_MCP_SERVER.GEN_UI,
+    CHERRY_MCP_SERVER.EXTENSIONS,
     CHERRY_MCP_SERVER.KNOWLEDGE
   ]
 
@@ -97,10 +109,18 @@ export function resolveLocalBuiltinDomainScope(
 
     const filtered = new Set<string>()
     for (const tool of rawAllowed) {
+      if (serverId === CHERRY_MCP_SERVER.EXTENSIONS && REMOTE_SKILL_TOOL_SET.has(tool)) continue
       if (headless && !isLocalHeadlessBuiltinToolExposed(serverId, tool)) continue
       filtered.add(tool)
     }
     if (filtered.size > 0) selected.set(serverId, filtered)
+  }
+
+  // Keep zero-gateway behavior when every user-facing domain is disabled and only implicit `mcp_task_*` tools remain.
+  const extensionsTools = selected.get(CHERRY_MCP_SERVER.EXTENSIONS)
+  if (extensionsTools && selected.size === 1) {
+    const hasNonTaskTool = [...extensionsTools].some((tool) => !MCP_TASK_TOOL_SET.has(tool))
+    if (!hasNonTaskTool) selected.delete(CHERRY_MCP_SERVER.EXTENSIONS)
   }
 
   return selected
@@ -280,8 +300,35 @@ export class BuiltinDomainProvider implements SessionMcpCapabilityProvider {
           resolvedGuidance
         })
       ),
+      mountDomain(CHERRY_MCP_SERVER.FILES, (allowedTools, resolvedGuidance) =>
+        createFilesServer({
+          agentId: agent.id,
+          agentDataPath,
+          sessionId: session.id,
+          workspacePath: workingDirectory,
+          workspaceType: session.workspace.type,
+          hostFiles: false,
+          allowedTools,
+          resolvedGuidance
+        })
+      ),
+      mountDomain(CHERRY_MCP_SERVER.WEB_SEARCH, (allowedTools, resolvedGuidance) =>
+        createWebSearchServer({ allowedTools, resolvedGuidance })
+      ),
+      mountDomain(CHERRY_MCP_SERVER.IMAGE_GENERATION, (allowedTools, resolvedGuidance) =>
+        createImageGenerationServer({ allowedTools, resolvedGuidance })
+      ),
       mountDomain(CHERRY_MCP_SERVER.GEN_UI, (allowedTools, resolvedGuidance) =>
         createGenUiServer({ allowedTools, resolvedGuidance })
+      ),
+      mountDomain(CHERRY_MCP_SERVER.EXTENSIONS, (allowedTools, resolvedGuidance) =>
+        createExtensionsServer({
+          ...autonomyContext,
+          openEnvironment: builtin.exposure.openEnvironment,
+          includeRemoteMcpSkills: false,
+          allowedTools,
+          resolvedGuidance
+        })
       )
     ])
     return scope

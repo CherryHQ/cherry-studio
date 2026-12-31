@@ -85,14 +85,16 @@ export function filterWizardSkillsForAgent<
   localRuntime?: { presetId?: string } | null
 ): T[] {
   const effectiveDisabledTools = [...disabledTools]
-  if (agentType === 'local') {
+  if (
+    agentType === 'local' &&
+    localRuntime != null &&
+    !resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsSessionMcp
+  ) {
     if (!effectiveDisabledTools.includes(COMPUTER_USE_TOOL_GROUP)) {
       effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
     }
-    if (localRuntime != null && !resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsSessionMcp) {
-      if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
-        effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
-      }
+    if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
+      effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
     }
   }
   return skills.filter((skill) => isBuiltinSkillAllowedByTools(skill, effectiveDisabledTools))

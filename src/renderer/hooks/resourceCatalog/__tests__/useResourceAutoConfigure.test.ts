@@ -129,7 +129,7 @@ describe('useResourceAutoConfigure', () => {
     await expect(result.current.installFeaturedMcpServers(['preset:@cherry/fetch'])).rejects.toThrow('npm offline')
   })
 
-  it('omits uninstalled featured MCP presets and cherry-computer when auto-configuring a local Agent', async () => {
+  it('omits uninstalled featured MCP presets and builtin skills when auto-configuring a local Agent', async () => {
     fetchGenerate.mockResolvedValue(
       JSON.stringify({
         name: 'Local Reviewer',

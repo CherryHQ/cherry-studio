@@ -183,7 +183,7 @@ describe('CapabilityStep', () => {
     expect(systemSkillDialogState.current?.selectedSkillIds).toEqual(['system-skill-id'])
   })
 
-  it('hides cherry-computer on local Agents and cherry-browser when browser control is disabled', () => {
+  it('exposes cherry-computer and cherry-browser on supportsSessionMcp local Agents and honors disabledTools', () => {
     installedSkillsState.skills = [
       {
         id: 'skill-computer',
@@ -202,14 +202,20 @@ describe('CapabilityStep', () => {
       { id: 'skill-a', name: 'Alpha Skill', source: 'local', isGlobalEnabled: true }
     ] as InstalledSkill[]
 
-    function LocalCapabilityHarness({ disabledTools = [] }: { disabledTools?: string[] }) {
+    function LocalCapabilityHarness({
+      disabledTools = [],
+      localPresetId = 'codex'
+    }: {
+      disabledTools?: string[]
+      localPresetId?: string
+    }) {
       const form = useForm<ResourceCreateWizardFormValues>({
         defaultValues: {
           avatar: '🤖',
           name: '',
           description: '',
           agentType: 'local',
-          localPresetId: 'codex',
+          localPresetId,
           disabledTools,
           permissionMode: 'default',
           modelId: null,
@@ -222,10 +228,15 @@ describe('CapabilityStep', () => {
     }
 
     const { rerender } = render(<LocalCapabilityHarness key="enabled" disabledTools={[]} />)
-    expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Computer Skill' })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Browser Skill' })).toBeInTheDocument()
 
-    rerender(<LocalCapabilityHarness key="disabled" disabledTools={['mcp__browser']} />)
+    rerender(<LocalCapabilityHarness key="disabled" disabledTools={['mcp__browser', 'mcp__computer']} />)
     expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
+
+    rerender(<LocalCapabilityHarness key="openclaw" localPresetId="openclaw" disabledTools={[]} />)
+    expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
   })
 })

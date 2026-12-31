@@ -27,6 +27,7 @@ export interface AutomationReplServerOptions {
   skipApproval?: boolean
   permissionMode?: () => AgentPermissionMode | undefined
   isBrowserAllowed?: () => boolean
+  isComputerAllowed?: () => boolean
   isReadOnly?: () => boolean
 }
 
@@ -62,14 +63,13 @@ export function createAutomationReplController(
     agent = agentService.getAgent(agentId),
     channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
   ) => {
-    const browserEnabled = isPluginToolEnabled(browserPlugin, tool)
-    if (options?.browserOnly)
-      return { browser: browserEnabled && (options.isBrowserAllowed?.() ?? true), computer: false }
+    const browserEnabled = isPluginToolEnabled(browserPlugin, tool) && (options?.isBrowserAllowed?.() ?? true)
+    if (options?.browserOnly) return { browser: browserEnabled, computer: false }
     if (!agent) return { browser: false, computer: false }
     return resolveAutomationAccess(agent, {
       channelLinked,
       browserEnabled,
-      computerUseEnabled: isPluginToolEnabled(computerUsePlugin, tool)
+      computerUseEnabled: isPluginToolEnabled(computerUsePlugin, tool) && (options?.isComputerAllowed?.() ?? true)
     })
   }
   const access = (): AutomationAccess => {
@@ -84,11 +84,19 @@ export function createAutomationReplController(
     ) {
       throw new Error('Automation requires an active local Agent task')
     }
+    const livePermissionMode = options?.permissionMode ? options.permissionMode() : agent.configuration?.permission_mode
+    const browserReadOnly = options?.isReadOnly ? Boolean(options.isReadOnly()) : livePermissionMode === 'plan'
     const allowed = capabilities('js', agent, false)
-    if (options?.browserOnly) return { ...allowed, browserReadOnly: Boolean(options.isReadOnly?.()) }
-    if (!allowed.computer) return allowed
+    // Plan mode is strictly read-only, so mutating desktop control stays disabled even if browser inspection is allowed.
+    const effectiveComputer = allowed.computer && livePermissionMode !== 'plan'
+    const base: AutomationAccess = {
+      browser: allowed.browser,
+      computer: effectiveComputer,
+      ...(browserReadOnly ? { browserReadOnly: true } : {})
+    }
+    if (!effectiveComputer) return base
     return {
-      ...allowed,
+      ...base,
       traceOperation: (runId, attributes) => {
         // A row roll keeps the run but moves its stream to the successor reply.
         if (active?.id !== runId) return
@@ -99,7 +107,7 @@ export function createAutomationReplController(
             .recordComputerOperation(buildAgentSessionTopicId(sessionId), replyId, attributes)
       },
       computerApproval: {
-        bypass: agent.configuration?.permission_mode === 'bypassPermissions',
+        bypass: livePermissionMode === 'bypassPermissions',
         windowId: runtime.getMcpInteractionHost(sessionId)?.windowId
       }
     }
@@ -139,8 +147,11 @@ export function createAutomationReplController(
       )
       requestSignal.throwIfAborted()
       if (!access().browser || !capabilities(tool).browser) throw new Error('Browser control is disabled')
-    } else if (options?.browserOnly) {
-      if (!access().browser || !capabilities(tool).browser) throw new Error('Browser control is disabled')
+    } else if (options?.skipApproval || options?.browserOnly) {
+      const live = access()
+      const caps = capabilities(tool)
+      const hasSurface = (live.browser && caps.browser) || (live.computer && caps.computer)
+      if (!hasSurface) throw new Error('Automation control is disabled')
     }
     if (!active) {
       const id = runtime.getLiveAssistantMessageId(sessionId)!

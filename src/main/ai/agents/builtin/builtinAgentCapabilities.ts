@@ -237,19 +237,18 @@ export function resolveAutomationAccess(
   options: { channelLinked: boolean; browserEnabled?: boolean; computerUseEnabled?: boolean }
 ): { browser: boolean; computer: boolean } {
   const local = !options.channelLinked && resolveAgentCapabilities(agent).environment === 'open'
-  const isLocalRuntime = agent.type === 'local'
-  const localBrowserAllowed =
-    !isLocalRuntime ||
+  const supportsSessionMcp =
+    agent.type !== 'local' ||
     (Boolean(agent.localRuntime) && resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp)
   return {
     browser:
       local &&
-      localBrowserAllowed &&
+      supportsSessionMcp &&
       options.browserEnabled === true &&
       !agent.disabledTools?.includes(BROWSER_TOOL_GROUP),
     computer:
       local &&
-      !isLocalRuntime &&
+      supportsSessionMcp &&
       options.computerUseEnabled === true &&
       !agent.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
   }

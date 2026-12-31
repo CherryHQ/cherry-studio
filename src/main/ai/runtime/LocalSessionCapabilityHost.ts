@@ -10,6 +10,7 @@ import type { IssueSessionMcpGatewayInput, SessionMcpGatewayLease } from '@main/
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import { BaseService } from '@main/core/lifecycle'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
+import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
@@ -41,6 +42,16 @@ export function isHostBrowserControlAllowed(agentId?: string): boolean {
   if (!agentId) return true
   try {
     return !agentService.getAgent(agentId)?.disabledTools?.includes(BROWSER_TOOL_GROUP)
+  } catch {
+    return true
+  }
+}
+
+export function isHostComputerUseAllowed(agentId?: string): boolean {
+  if (!application.getExisting('PreferenceService')?.get('app.computer_use.agent_control.enabled')) return false
+  if (!agentId) return true
+  try {
+    return !agentService.getAgent(agentId)?.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
   } catch {
     return true
   }
@@ -205,6 +216,7 @@ export class LocalSessionCapabilityHost {
     const apiGateway = application.getExisting('ApiGatewayService')!
     const lease = await apiGateway.issueSessionMcpGateway({
       ...input,
+      isComputerAllowed: input.isComputerAllowed ?? (() => !input.headless && isHostComputerUseAllowed(input.agentId)),
       getSelectedKnowledgeBaseIds: input.getSelectedKnowledgeBaseIds ?? (() => this.selectedKnowledgeBaseIds),
       getAttachedSkills: input.getAttachedSkills ?? (() => this.attachedSkills ?? [])
     })
