@@ -5,6 +5,7 @@ import {
   isSensitiveKey,
   maskSecretTokens,
   redactDeep,
+  redactEmbeddedUrls,
   REDACTED,
   redactDiagnosticText,
   redactLiteral,
@@ -474,6 +475,31 @@ describe('redactDiagnosticText', () => {
   })
 })
 
+describe('redactSecretTokens', () => {
+  const keyBody = 'MC4CAQAwBQYDK2VwBCIEIIJ0r5k4mQvVZ8xH2kYk0mQvZ8xH2kYk0mQvZ8xH2kYk'
+
+  it('redacts a complete PEM private key', () => {
+    const text = `-----BEGIN RSA PRIVATE KEY-----\n${keyBody}\n-----END RSA PRIVATE KEY-----`
+    expect(redactSecretTokens(text)).not.toContain(keyBody)
+  })
+
+  it('redacts a footerless PEM private key instead of leaking the whole body', () => {
+    // Log lines truncate: a BEGIN header without its END footer still carries the key.
+    const text = `ERROR provider rejected key -----BEGIN PRIVATE KEY-----\n${keyBody}`
+    const redacted = redactSecretTokens(text)
+    expect(redacted).not.toContain(keyBody)
+    expect(redacted.startsWith('ERROR provider rejected key ')).toBe(true)
+  })
+
+  it('redacts each key when a complete block precedes a footerless one', () => {
+    const text = `first -----BEGIN PRIVATE KEY-----\n${keyBody}\n-----END PRIVATE KEY----- middle -----BEGIN PRIVATE KEY-----\n${keyBody}`
+    const redacted = redactSecretTokens(text)
+    expect(redacted).not.toContain(keyBody)
+    expect(redacted).toContain('first ')
+    expect(redacted).toContain(' middle ')
+  })
+})
+
 describe('redactLiteral', () => {
   it('replaces an exact runtime-known secret everywhere', () => {
     expect(redactLiteral('prefix sk-abc middle sk-abc end', 'sk-abc')).toBe(`prefix ${REDACTED} middle ${REDACTED} end`)
@@ -482,6 +508,20 @@ describe('redactLiteral', () => {
   it('ignores an empty secret instead of destroying the text', () => {
     expect(redactLiteral('text', '')).toBe('text')
     expect(redactLiteral('text', undefined)).toBe('text')
+  })
+})
+
+describe('redactEmbeddedUrls', () => {
+  it('redacts an opaque query credential and userinfo in URLs inside free text', () => {
+    const out = redactEmbeddedUrls('gateway exited, see https://user:pw@host.test/ui?key=abc123opaque&x=1. Retry later')
+    expect(out).not.toContain('abc123opaque')
+    expect(out).not.toContain('pw@')
+    expect(out).toContain('x=1')
+    expect(out).toContain('Retry later')
+  })
+
+  it('leaves text without URLs untouched', () => {
+    expect(redactEmbeddedUrls('Gateway failed on port 18789')).toBe('Gateway failed on port 18789')
   })
 })
 

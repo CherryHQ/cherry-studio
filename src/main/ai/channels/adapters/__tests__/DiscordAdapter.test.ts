@@ -110,7 +110,7 @@ function ready(socket: FakeWebSocket, seq = 42): void {
     d: {
       session_id: 'session',
       resume_gateway_url: 'wss://gateway.example',
-      user: { id: 'bot', username: 'test-bot' },
+      user: { id: '123', username: 'test-bot' },
       application: { id: 'application' }
     }
   })
@@ -185,6 +185,25 @@ describe('DiscordAdapter gateway handshake', () => {
     } finally {
       await adapter.disconnect()
       vi.useRealTimers()
+    }
+  })
+
+  it('strips both bot mention forms and keeps other users in messages', async () => {
+    const adapter = createAdapter()
+    try {
+      await adapter.connect()
+      const socket = sockets[0]
+      socket.open()
+      ready(socket)
+      const messages: string[] = []
+      adapter.on('message', ({ text }) => messages.push(text))
+      for (const content of ['<@123> <@456>', '<@!123> Assign <@!456>', '<@456> /new']) {
+        socket.receive({ op: 0, t: 'MESSAGE_CREATE', d: { channel_id: 'a', author: { id: '789' }, content } })
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(messages).toEqual(['<@456>', 'Assign <@!456>', '<@456> /new'])
+    } finally {
+      await adapter.disconnect()
     }
   })
 

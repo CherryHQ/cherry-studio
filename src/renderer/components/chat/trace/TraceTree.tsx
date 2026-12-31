@@ -235,11 +235,11 @@ const TraceTree = ({ model, revision, handleClick, handleToggle }: TraceTreeProp
       // The tree fills this clipped frame, so the frame shows the tree's keyboard focus.
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle bg-card has-[[role=tree]:focus-visible]:border-ring has-[[role=tree]:focus-visible]:outline-3 dark:[[data-workbench-group]_&]:bg-transparent">
       <div
-        className={`${TRACE_ROW_GRID} z-[2] w-full shrink-0 border-border border-b-[0.5px] bg-card dark:[[data-workbench-group]_&]:bg-transparent`}>
-        <div className="flex h-8 min-w-0 items-center bg-background-subtle px-2 text-left font-medium text-muted-foreground text-xs max-[520px]:px-1">
+        className={`${TRACE_ROW_GRID} z-[2] w-full shrink-0 border-b-[0.5px] border-border bg-card dark:[[data-workbench-group]_&]:bg-transparent`}>
+        <div className="flex h-8 min-w-0 items-center bg-background-subtle px-2 text-left text-xs font-medium text-muted-foreground max-[520px]:px-1">
           <span className="min-w-0 truncate">{t('trace.name')}</span>
         </div>
-        <div className="flex h-8 min-w-0 items-center justify-center bg-background-subtle px-2 text-center font-medium text-muted-foreground text-xs max-[520px]:px-1">
+        <div className="flex h-8 min-w-0 items-center justify-center bg-background-subtle px-2 text-center text-xs font-medium text-muted-foreground max-[520px]:px-1">
           <span className="min-w-0 truncate">{t('trace.spendTime')}</span>
         </div>
         <div className="flex h-8 min-w-0 items-center bg-background-subtle px-2 max-[520px]:px-1" />
@@ -333,7 +333,7 @@ const TraceTreeRow = memo(function TraceTreeRow({
       tabIndex={-1}
       // Forced colors drop the accent, so the active row takes the system highlight; adjust-none
       // keeps text backplates from covering it.
-      className={`${TRACE_ROW_GRID} h-8 w-full overflow-hidden border-border-subtle border-b-[0.5px] px-2 text-xs hover:cursor-pointer hover:bg-accent dark:[[data-workbench-group]_&]:hover:bg-resource-list-row-hover max-[520px]:px-1 [&>div]:min-w-0 ${isActive ? 'bg-accent dark:[[data-workbench-group]_&]:bg-resource-list-row-selected dark:[[data-workbench-group]_&]:hover:bg-resource-list-row-selected forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]!' : ''}`}
+      className={`${TRACE_ROW_GRID} h-8 w-full overflow-hidden border-b-[0.5px] border-border-subtle px-2 text-xs hover:cursor-pointer hover:bg-accent max-[520px]:px-1 [&>div]:min-w-0 dark:[[data-workbench-group]_&]:hover:bg-resource-list-row-hover ${isActive ? 'bg-accent forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! dark:[[data-workbench-group]_&]:bg-resource-list-row-selected dark:[[data-workbench-group]_&]:hover:bg-resource-list-row-selected' : ''}`}
       onClick={(event) => {
         event.preventDefault()
         handleClick(node.id)
@@ -357,13 +357,13 @@ const TraceTreeRow = memo(function TraceTreeRow({
           </Button>
           <OverflowTitle title={node.name}>
             <span
-              className={`${node.status === 'ERROR' ? 'text-destructive' : 'text-foreground'} min-w-0 flex-1 cursor-pointer select-none truncate whitespace-nowrap`}>
+              className={`${node.status === 'ERROR' ? 'text-destructive' : 'text-foreground'} min-w-0 flex-1 cursor-pointer truncate whitespace-nowrap select-none`}>
               {node.name}
             </span>
           </OverflowTitle>
         </div>
       </div>
-      <div className="min-w-0 whitespace-nowrap text-center">
+      <div className="min-w-0 text-center whitespace-nowrap">
         <span>{usedTime}</span>
       </div>
       <div className="min-w-0 px-1 py-2 text-center">

@@ -87,12 +87,10 @@ console.log('Packaged trial', app.getVersion(), home)
 require('./out/main/main.js')
 JS
 (cd plugins/github && test -f package.json && CHERRY_PLUGIN_OUT_DIR="$run/build" node --run build) > "$run/build.log"
-cp "$run/build/plugin.json" "$resources/trial/plugin.json"
 (cd plugins/vcs && CHERRY_PLUGIN_OUT_DIR="$run/git" node --run build) >> "$run/build.log"
 mkdir "$resources/trial/git"
 cp "$run/git/plugin.json" "$resources/trial/git/plugin.json"
 GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/git" "$resources/trial/git" >> "$run/build.log"
-GITHUB_SHA="$(git rev-parse HEAD)" node --import tsx scripts/official-plugins/cli.ts pack "$run/build" "$resources/trial" >> "$run/build.log"
 node scripts/official-plugins/trialCatalog.mjs "$run" "${1:-}"
 cat > "$run/start" <<'SH'
 #!/usr/bin/env bash

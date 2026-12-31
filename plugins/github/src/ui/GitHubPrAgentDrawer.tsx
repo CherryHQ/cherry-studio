@@ -22,6 +22,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  ControlRow,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -997,12 +998,11 @@ export function GitHubPrAgentDrawer({
 
           {/* Worktree Isolation Option */}
           <div className="space-y-2 rounded-lg border border-border bg-card p-3">
-            <label className="flex cursor-pointer items-start gap-2 select-none">
-              <Checkbox
-                checked={useWorktree}
-                onCheckedChange={(checked) => handleToggleWorktree(Boolean(checked))}
-                className="mt-0.5"
-              />
+            <ControlRow
+              className="cursor-pointer select-none"
+              control={
+                <Checkbox checked={useWorktree} onCheckedChange={(checked) => handleToggleWorktree(Boolean(checked))} />
+              }>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="font-medium text-foreground">{t('pr.agent.worktree_checkbox')}</div>
                 <div className="text-[11px] text-muted-foreground">{t('pr.agent.worktree_hint')}</div>
@@ -1013,7 +1013,7 @@ export function GitHubPrAgentDrawer({
                   </div>
                 )}
               </div>
-            </label>
+            </ControlRow>
           </div>
 
           {(errorMsg || headMovedError) && (

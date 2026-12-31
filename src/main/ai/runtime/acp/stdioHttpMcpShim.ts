@@ -6,6 +6,10 @@ if (!url || !token) process.exit(1);
 
 let sessionId;
 let protocolVersion;
+let shuttingDown = false;
+let sseController;
+let sseStarted = false;
+let sseRetryTimer;
 const writeLine = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
 const writeJsonText = (text) => {
   const trimmed = text.trim();
@@ -13,11 +17,11 @@ const writeJsonText = (text) => {
   try {
     writeLine(JSON.parse(trimmed));
   } catch {
-    process.stdout.write(trimmed + '\\n');
+    // Drop non-JSON SSE chunks or bodies so the stdio JSON-RPC stream stays valid.
   }
 };
 
-const flushSse = async (body) => {
+const flushSse = async (body, onEvent) => {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -26,7 +30,10 @@ const flushSse = async (body) => {
     if (!eventData.length) return;
     const payload = eventData.join('\\n').trim();
     eventData = [];
-    if (payload) writeJsonText(payload);
+    if (payload) {
+      if (onEvent) onEvent();
+      writeJsonText(payload);
+    }
   };
   while (true) {
     const { done, value } = await reader.read();
@@ -45,6 +52,73 @@ const flushSse = async (body) => {
     else if (line.startsWith('data:')) eventData.push(line.slice(5).trimStart());
   }
   emitEvent();
+};
+
+const scheduleSseReconnect = (attempt) => {
+  if (shuttingDown || !sessionId || sseRetryTimer) return;
+  const delayMs = Math.min(5000, 200 * Math.pow(2, Math.min(attempt, 5)));
+  sseRetryTimer = setTimeout(() => {
+    sseRetryTimer = undefined;
+    void openSseStream(attempt + 1);
+  }, delayMs);
+  if (typeof sseRetryTimer.unref === 'function') sseRetryTimer.unref();
+};
+
+const openSseStream = async (attempt = 0) => {
+  if (shuttingDown || !sessionId) return;
+  sseController = new AbortController();
+  const headers = {
+    Authorization: 'Bearer ' + token,
+    Accept: 'text/event-stream',
+    'MCP-Session-Id': sessionId
+  };
+  if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
+  try {
+    const res = await fetch(url, { method: 'GET', headers, signal: sseController.signal });
+    if (res.status === 405 || res.status === 404 || res.status === 410) return;
+    if (!res.ok || !res.body) {
+      scheduleSseReconnect(attempt);
+      return;
+    }
+    const connectedAt = Date.now();
+    let receivedEvent = false;
+    await flushSse(res.body, () => {
+      receivedEvent = true;
+    });
+    if (!shuttingDown) {
+      const healthy = receivedEvent || Date.now() - connectedAt >= 5000;
+      scheduleSseReconnect(healthy ? 0 : attempt + 1);
+    }
+  } catch {
+    if (!shuttingDown && !sseController.signal.aborted) {
+      scheduleSseReconnect(attempt);
+    }
+  }
+};
+
+const maybeStartSse = () => {
+  if (sseStarted || shuttingDown || !sessionId) return;
+  sseStarted = true;
+  void openSseStream(0);
+};
+
+const closeRemoteSession = async () => {
+  if (!sessionId) return;
+  const headers = {
+    Authorization: 'Bearer ' + token,
+    'MCP-Session-Id': sessionId
+  };
+  if (protocolVersion) headers['MCP-Protocol-Version'] = protocolVersion;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  if (typeof timer.unref === 'function') timer.unref();
+  try {
+    await fetch(url, { method: 'DELETE', headers, signal: controller.signal });
+  } catch {
+    // Best-effort session cleanup during shutdown.
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const relay = async (parsed, body, controller) => {
@@ -66,9 +140,12 @@ const relay = async (parsed, body, controller) => {
   try {
     const res = await fetch(url, { method: 'POST', headers, body, signal: controller && controller.signal });
     const nextSessionId = res.headers.get('mcp-session-id');
-    if (nextSessionId) sessionId = nextSessionId;
+    if (nextSessionId) {
+      sessionId = nextSessionId;
+      maybeStartSse();
+    }
     if (!res.ok) {
-      if (parsed && parsed.id !== undefined) {
+      if (parsed && parsed.id !== undefined && !cancelledIds.has(parsed.id)) {
         writeLine({ jsonrpc: '2.0', id: parsed.id, error: { code: -32000, message: 'MCP HTTP ' + res.status } });
       }
       return;
@@ -77,22 +154,22 @@ const relay = async (parsed, body, controller) => {
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('text/event-stream') && res.body) {
       await flushSse(res.body);
-    } else {
+    } else if (!(parsed && parsed.id !== undefined && cancelledIds.has(parsed.id))) {
       writeJsonText(await res.text());
     }
   } catch (err) {
     if (controller && controller.signal.aborted) return;
-    if (parsed && parsed.id !== undefined) {
+    if (parsed && parsed.id !== undefined && !cancelledIds.has(parsed.id)) {
       writeLine({ jsonrpc: '2.0', id: parsed.id, error: { code: -32000, message: err && err.message ? err.message : String(err) } });
     }
   } finally {
+    if (parsed && parsed.id !== undefined) cancelledIds.delete(parsed.id);
     if (controller && inFlight.get(parsed.id) === controller) inFlight.delete(parsed.id);
   }
 };
 
-// The bridge serves each POST with a fresh stateless server, so a forwarded
-// notifications/cancelled reaches nothing; closing the request's stream is what aborts it.
 const inFlight = new Map();
+const cancelledIds = new Set();
 const pending = new Set();
 let initialized = Promise.resolve();
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -107,8 +184,15 @@ rl.on('line', (line) => {
   }
   if (!parsed || typeof parsed !== 'object') return;
   if (parsed.method === 'notifications/cancelled') {
-    const controller = parsed.params && inFlight.get(parsed.params.requestId);
-    if (controller) controller.abort();
+    const targetId = parsed.params && parsed.params.requestId;
+    if (targetId !== undefined) {
+      cancelledIds.add(targetId);
+      const controller = inFlight.get(targetId);
+      if (controller) controller.abort();
+    }
+    const cancelTask = initialized.then(() => relay(parsed, trimmed, undefined));
+    pending.add(cancelTask);
+    cancelTask.finally(() => pending.delete(cancelTask));
     return;
   }
   let controller;
@@ -127,7 +211,16 @@ rl.on('line', (line) => {
   task.finally(() => pending.delete(task));
 });
 rl.on('close', () => {
-  Promise.allSettled(pending).then(() => process.exit(0));
+  shuttingDown = true;
+  if (sseRetryTimer) {
+    clearTimeout(sseRetryTimer);
+    sseRetryTimer = undefined;
+  }
+  if (sseController) sseController.abort();
+  for (const controller of inFlight.values()) controller.abort();
+  Promise.allSettled(pending)
+    .then(() => closeRemoteSession())
+    .finally(() => process.exit(0));
 });
 `.trim()
 
@@ -137,7 +230,7 @@ export interface StdioHttpMcpShimConfig {
   env: Array<{ name: string; value: string }>
 }
 
-/** Build an ACP stdio MCP server config relaying JSON-RPC to the loopback bridge without exposing tokens in argv. */
+/** Build an ACP stdio MCP server config relaying JSON-RPC and GET SSE notifications to the loopback gateway. */
 export function buildStdioHttpMcpShimConfig(url: string, token: string): StdioHttpMcpShimConfig {
   return {
     command: process.execPath,
