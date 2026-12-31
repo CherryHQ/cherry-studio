@@ -1224,7 +1224,7 @@ export const REGRESSION_CASES = [
     id: 'MP-228',
     title:
       'A streamed provider error whose message text starts with Error code: 400 but carries no structured status shows the HTTP 400 request diagnosis with Go to Settings and the provider text instead of the generic error, while an embedded or non-HTTP code (mid-sentence, 400ms, exited with code 429, 4000) keeps the generic diagnosis',
-    tasks: ['chatCore', 'daily-1231', 'daily-20261231'],
+    tasks: ['chat-core', 'daily-1231', 'daily-20261231'],
     phase: 'chatCore',
     capabilities: []
   },
@@ -1232,7 +1232,7 @@ export const REGRESSION_CASES = [
     id: 'MP-230',
     title:
       'MCP JSON import deduplicates a configuration repeated inside one batch and imports it once, and still rejects a whole batch that repeats an installed server',
-    tasks: ['integrations', 'daily-1231', 'daily-20261231'],
+    tasks: ['mcp-skills', 'daily-1231', 'daily-20261231'],
     phase: 'integrations',
     capabilities: []
   },
@@ -1240,7 +1240,7 @@ export const REGRESSION_CASES = [
     id: 'MP-231',
     title:
       "An HTTP 400 whose current error is an ordinary parameter validation rejection keeps the bad-request diagnosis, HTTP 400 advice and settings recovery even when the same data:-prefixed SSE frame, gateway envelope or JSON body carries a previous attempt's moderation code or sentence, while a frame whose current error is the moderation rejection still shows the content-filter diagnosis",
-    tasks: ['chatCore', 'daily-1231', 'daily-20261231'],
+    tasks: ['chat-core', 'daily-1231', 'daily-20261231'],
     phase: 'chatCore',
     capabilities: []
   },
