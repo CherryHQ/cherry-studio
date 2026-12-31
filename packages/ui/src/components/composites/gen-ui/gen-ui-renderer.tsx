@@ -21,6 +21,8 @@ export interface GenUiRendererProps {
   onSend?: (message: string) => void
   /** Host bindings for this live snapshot only. Never recovered from stored tool arguments. */
   actions?: ReadonlyMap<string, () => void>
+  /** Attach the host preview to its actionable button only. */
+  actionHint?: GenUiContextValue['actionHint']
   /** Field values to start from, such as an unsent draft. Read on mount only. */
   initialValues?: Readonly<Record<string, unknown>>
   /** A host already providing a form surface can omit the automatic surrounding card. */
@@ -81,6 +83,7 @@ export function GenUiRenderer({
   missingFieldHint,
   onSend,
   actions,
+  actionHint,
   initialValues,
   embedded = false,
   values: controlled,
@@ -147,6 +150,7 @@ export function GenUiRenderer({
     setValue,
     send: onSend,
     actions,
+    actionHint,
     localFields,
     selected: view.selected,
     select: (id, tab) => setView((prev) => ({ ...prev, selected: new Map(prev.selected).set(id, tab) })),

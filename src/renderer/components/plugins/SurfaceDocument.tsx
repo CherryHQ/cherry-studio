@@ -183,6 +183,7 @@ export function SurfaceDocument({
       actions.set(ref, () => {
         if (active()) view?.click(eventId)
       })
+  const hint = slot === 'summary' ? reading.summaryInline?.hint : undefined
   return (
     <div
       aria-busy={pending}
@@ -193,6 +194,12 @@ export function SurfaceDocument({
         input={view?.input ?? fallback}
         interactive={!reading.failed && !pending}
         actions={actions}
+        actionHint={
+          hint && {
+            actionRef: hint.actionRef,
+            content: <GenUiRenderer input={hint.content} interactive={false} className="w-44" />
+          }
+        }
         values={controlled}
         onValuesChange={(_, edit) => {
           if (!edit || !active()) return

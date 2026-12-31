@@ -4,7 +4,7 @@ import useSWR from 'swr'
 
 import type { WorkerSlot } from '@cherrystudio/agent-plugin-format/workerSlots'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
-import { Badge, Button, Tooltip } from '@cherrystudio/ui'
+import { Badge, Button } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { useWindow } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
@@ -187,16 +187,6 @@ export function SurfaceContent({
       }}
     />
   )
-  if (slot === 'summary' && reading.summaryInline) {
-    const { hint } = reading.summaryInline
-    const row = <div className="min-w-0 px-2 py-1">{body}</div>
-    return hint ? (
-      <Tooltip asChild content={<GenUiRenderer input={hint} interactive={false} className="w-44" />}>
-        {row}
-      </Tooltip>
-    ) : (
-      row
-    )
-  }
+  if (slot === 'summary' && reading.summaryInline) return <div className="min-w-0 px-2 py-1">{body}</div>
   return renderSection ? renderSection(body, reading.summaryCount) : body
 }

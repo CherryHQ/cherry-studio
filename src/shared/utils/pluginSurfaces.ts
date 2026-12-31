@@ -38,8 +38,6 @@ const versionControl = z
     version: z.literal(1),
     changeEvent: controlEvent.optional(),
     branch: control.optional(),
-    summary: labeledControl.optional(),
-    header: labeledControl.optional(),
     clone: labeledControl
       .extend({ descriptionKey: label.optional(), progressEvent: controlEvent.optional() })
       .optional(),
@@ -93,12 +91,8 @@ export const surfaceDeclaration = z
     header: contribution.extend({ route: id.optional() }).optional()
   })
   .refine(
-    ({ versionControl: vcs, header, summary, workspace, settings, setup }) =>
-      !vcs ||
-      (!(vcs.header && header) &&
-        !(vcs.summary && summary) &&
-        !(vcs.clone && workspace) &&
-        (!vcs.statusTitleKey || (settings && !setup))),
+    ({ versionControl: vcs, workspace, settings, setup }) =>
+      !vcs || (!(vcs.clone && workspace) && (!vcs.statusTitleKey || (settings && !setup))),
     'Conflicting controls or missing settings'
   )
   .refine(
@@ -143,53 +137,51 @@ const displayProps = SerializableSchema.refine(
 
 // Read-only slots retain the text projection even if the optional layout is unsupported.
 function statusContent(compact: boolean, limit = compact ? 6 : 12) {
-  return genUiInputSchema
-    .refine((doc) => {
-      const { elements } = doc
-      if (elements.length > limit || !elements.some((node) => node.type === 'Text' || node.type === 'Badge'))
-        return false
-      if (
-        compact &&
-        elements.length > 1 &&
-        (elements[0].type !== 'Stack' || elements[0].children?.length !== elements.length - 1)
-      )
-        return false
-      return (
-        elements.every((node) => {
-          switch (node.type) {
-            case 'Stack':
-              return (
-                !compact ||
-                (node.props.direction === 'horizontal' &&
-                  !node.props.wrap &&
-                  Object.keys(node.props).every((key) =>
-                    ['direction', 'wrap', 'align', 'justify', 'gap'].includes(key)
-                  ))
-              )
-            case 'Text':
-              return (
-                node.props.text.length <= (compact ? 48 : 512) &&
-                (!compact ||
-                  ((node.props.lineClamp ?? 1) === 1 &&
-                    node.props.basis === undefined &&
-                    node.props.grow === undefined &&
-                    node.props.shrink === undefined &&
-                    node.props.alignSelf === undefined))
-              )
-            case 'Badge':
-              return node.props.label.length <= 48
-            case 'Icon':
-              return !compact || node.props.size !== 'lg'
-            default:
-              return false
-          }
-        }) && !collectGenUiIssues(doc, { localImages: false }).length
-      )
-    })
-    .optional()
-    .catch(undefined)
+  return genUiInputSchema.refine((doc) => {
+    const { elements } = doc
+    if (elements.length > limit || !elements.some((node) => node.type === 'Text' || node.type === 'Badge')) return false
+    if (
+      compact &&
+      elements.length > 1 &&
+      (elements[0].type !== 'Stack' || elements[0].children?.length !== elements.length - 1)
+    )
+      return false
+    return (
+      elements.every((node) => {
+        switch (node.type) {
+          case 'Stack':
+            return (
+              !compact ||
+              (node.props.direction === 'horizontal' &&
+                !node.props.wrap &&
+                Object.keys(node.props).every((key) => ['direction', 'wrap', 'align', 'justify', 'gap'].includes(key)))
+            )
+          case 'Text':
+            return (
+              node.props.text.length <= (compact ? 48 : 512) &&
+              (!compact ||
+                ((node.props.lineClamp ?? 1) === 1 &&
+                  node.props.basis === undefined &&
+                  node.props.grow === undefined &&
+                  node.props.shrink === undefined &&
+                  node.props.alignSelf === undefined))
+            )
+          case 'Badge':
+            return node.props.label.length <= 48
+          case 'Icon':
+            return !compact || node.props.size !== 'lg'
+          default:
+            return false
+        }
+      }) && !collectGenUiIssues(doc, { localImages: false }).length
+    )
+  })
 }
-export const surfaceStatus = z.strictObject({ label, ready: z.boolean(), content: statusContent(false) })
+export const surfaceStatus = z.strictObject({
+  label,
+  ready: z.boolean(),
+  content: statusContent(false).optional().catch(undefined)
+})
 
 const slot = z.enum(workerSlots)
 export const surfaceDemand = z
@@ -218,17 +210,29 @@ const command = z.strictObject({
   disabled: z.boolean().optional()
 })
 const host = z.strictObject({ kind: z.literal('host'), ref: actionRef })
-const hostRequest = z.strictObject({
-  type: z.literal('openDiffReview'),
-  sourceId,
-  scopeId: z.string().min(1).max(256),
-  filePath: z
-    .string()
-    .min(1)
-    .max(4096)
-    .refine((path) => !path.includes('\0'))
-    .optional()
-})
+const hostRequest = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('openCommitDialog'),
+    sourceId,
+    actionId: id,
+    target: z.string().min(1).max(4096).nullable(),
+    revision: z.string().min(1).max(128),
+    count: z.int().positive(),
+    labelKey: label,
+    titleKey: label
+  }),
+  z.strictObject({
+    type: z.literal('openDiffReview'),
+    sourceId,
+    scopeId: z.string().min(1).max(256),
+    filePath: z
+      .string()
+      .min(1)
+      .max(4096)
+      .refine((path) => !path.includes('\0'))
+      .optional()
+  })
+])
 const binding = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
   host.extend({ slot }),
@@ -259,12 +263,23 @@ export const surfaceReading = z.strictObject({
   revision: z.int().positive(),
   viewProps: z.strictObject(mapWorkerSlots(() => displayProps.optional())).optional(),
   badge: z
-    .strictObject({ label, content: statusContent(true), tone: z.enum(['success', 'warning', 'error', 'neutral']) })
+    .strictObject({
+      label,
+      content: statusContent(true).optional().catch(undefined),
+      tone: z.enum(['success', 'warning', 'error', 'neutral'])
+    })
     .optional(),
   header: genUiInputSchema.optional(),
   summary: genUiInputSchema.optional(),
   summaryCount: z.int().nonnegative().optional(),
-  summaryInline: z.strictObject({ hint: statusContent(false, 24) }).optional(),
+  summaryInline: z
+    .strictObject({
+      hint: z
+        .strictObject({ actionRef, content: statusContent(false, 24) })
+        .optional()
+        .catch(undefined)
+    })
+    .optional(),
   bindings: z.array(binding).max(1024)
 })
 

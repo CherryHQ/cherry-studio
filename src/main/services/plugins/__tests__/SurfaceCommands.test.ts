@@ -202,15 +202,17 @@ it('opens the exact comparison without a file and keeps the preview read-only', 
   const row = {
     ...snapshot,
     summary: { elements: [{ type: 'Button', id: 'open', props: { label: 'Changes', actionRef: 'open' } }] },
-    summaryInline: { hint },
+    summaryInline: { hint: { actionRef: 'open', content: hint } },
     actions: [{ kind: 'host', ref: 'open', request }]
   } satisfies SurfaceSnapshot
   read.mockResolvedValue(row)
   const current = await load()
-  expect(current.summaryInline?.hint?.elements[0]).toMatchObject(hint.elements[0])
+  expect(current.summaryInline?.hint?.content.elements[0]).toMatchObject(hint.elements[0])
   expect(await publication.invoke(owner, { slot: 'summary', ref: 'open', revision: current.revision }, signal)).toEqual(
     { kind: 'host', request }
   )
-  read.mockResolvedValue({ ...row, summaryInline: { hint: row.summary } })
+  read.mockResolvedValue({ ...row, summaryInline: { hint: { actionRef: 'open', content: row.summary } } })
   expect((await load()).summaryInline?.hint).toBeUndefined()
+  read.mockResolvedValue({ ...row, summaryInline: { hint: { actionRef: 'missing', content: hint } } })
+  await expect(load()).rejects.toThrow()
 })

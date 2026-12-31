@@ -105,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -125,7 +127,7 @@ flowchart TD
 
 ## Compatibility and migration
 
-The [slot interaction proposal](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) would let a shared read follow mounted demand and let a binding invoke a Server command or a native host action without a panel. Current bindings still select pages. Page tokens, packaged assets and guest approvals continue to govern page access.
+[Slot interactions](2026-12-31-plugin-slot-interactions.md) binds actions to the current reading and the slot that displays them. The Server reads the union of mounted slots. Only a page action requires a panel and selection token. A command or native diff works without any guest.
 
 At initial delivery, GitHub shipped built in. The [isolated trial](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial) omitted that registration and installed the verified package. Package and server trust checks remain in force. Unsupported entries cannot fall back to host execution.
 

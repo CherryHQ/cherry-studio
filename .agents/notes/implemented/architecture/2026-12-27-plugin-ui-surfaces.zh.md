@@ -105,7 +105,9 @@ flowchart TD
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
   Summary --> Gate
-  Gate -->|valid| Page[WebView detail]
+  Gate -->|page| Page[WebView detail]
+  Gate -->|command| Operation[Bound Server operation]
+  Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
   Page -->|proposed action| Confirm[Host preview and confirmation]
   Confirm -->|approved excerpt| Draft[Host draft]
@@ -125,7 +127,7 @@ flowchart TD
 
 ## 兼容性与迁移
 
-[插槽交互提案](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md)计划让共享读取跟随挂载需求，并允许在没有面板时通过绑定执行服务端命令或原生宿主操作。当前绑定仍只选择页面。页面访问继续遵守选择令牌、打包资源和隔离页审批规则。
+[插槽交互](2026-12-31-plugin-slot-interactions.md)把操作绑定到当前快照及显示它的插槽。服务端按已挂载插槽的需求并集读取。只有页面操作需要面板和选择令牌。命令和原生差异查看无需创建 WebView。
 
 首次交付时 GitHub 为内置插件。[隔离试跑](../../../../docs/dev/references/plugin/README.md#run-the-packaged-github-trial)省去内置注册，安装校验过的独立包。包校验和服务端信任规则继续生效。不支持的入口不能回退到宿主执行。
 

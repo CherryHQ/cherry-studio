@@ -1,6 +1,6 @@
 # Agent Note: Forms, actions and on-demand reads in plugin slots
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-31-plugin-slot-interactions.zh.md)
 
@@ -8,11 +8,9 @@ English | [中文](2026-12-31-plugin-slot-interactions.zh.md)
 
 A developer wants to see the comparison base and size of a change, inspect the diff and ask for a commit message. A file picker and a second commit form crowd Overview and duplicate the native diff viewer. Comparing a branch can include earlier commits. Only local changes belong in a new commit. A badge alone needs neither a comparison nor a model call.
 
-## Current behavior and evidence
+## Baseline
 
-- [GenUiRenderer](../../../../packages/ui/src/components/composites/gen-ui/gen-ui-renderer.tsx) reports entered values through `onValuesChange`. [PluginSurface](../../../../src/renderer/components/plugins/PluginSurface.tsx) supplies actions only. The [Worker SDK](../../../../packages/plugin-sdk/src/worker/index.ts) binds local clicks, and the [channel](../../../../src/renderer/services/SurfaceWorker.ts) can ignore a click while waiting for a frame. Dropping the final keystroke would corrupt a draft. An untouched default selection can be absent from the callback even though [form resolution](../../../../packages/gen-ui-protocol/src/form.ts) includes it.
-- Every [SurfaceAction](../../../../packages/plugin-sdk/src/server/surfaces.ts) carries a route and a target. [Publication](../../../../src/main/services/plugins/SurfacePublication.ts) requires a panel, [SurfaceViews](../../../../src/renderer/services/SurfaceViews.ts) selects a token and [the slot adapter](../../../../src/renderer/components/plugins/surfaceModule.tsx) opens that panel. [Publication tests](../../../../src/main/services/plugins/__tests__/SurfacePublication.test.ts) distinguish a valid standalone summary from a rejected page action without a panel. Removing one check still leaves a navigation-only caller.
-- `SurfaceViews` shares a read across slots without telling the Server which ones are mounted. Git's [reader](../../../../plugins/vcs/src/server/worktreeBadge.tsx) currently serves the badge. Its [declaration](../../../../plugins/vcs/src/server/surfaces.ts) delegates `git-changes` to [native controls](../../../../src/renderer/components/plugins/versionControl/addVersionControls.tsx). [VcsChangesSection](../../../../src/renderer/components/plugins/versionControl/VcsChangesSection.tsx) and [useVcsActions](../../../../src/renderer/components/plugins/versionControl/useVcsActions.ts) own selection, message, target and feedback. Moving both queries into every badge read would increase work across the sidebar.
+The renderer could resolve form values, but the slot adapter only forwarded actions. Every action needed a page to navigate to. The Server could not distinguish a sidebar badge from an open summary. Git kept a separate native file picker and commit form in Overview.
 
 ## Bounded context and domain model
 
@@ -28,9 +26,9 @@ A **slot** is a host placement. A **reading** is the Server's snapshot for one s
 
 ## Ownership and boundaries
 
-[GenUI content](../../implemented/architecture/2026-12-28-gen-ui-content-protocol.md) and [layout](../../implemented/architecture/2026-12-30-gen-ui-layout-composition.md) describe renderable data. The renderer owns native controls, focus, keyboard input, accessibility and the last displayed values. A [live view](../../implemented/architecture/2026-12-27-gen-ui-live-views.md) owns React state and composition. Within slots, only approved [Workers](../../implemented/architecture/2026-12-27-plugin-slot-web-worker.md) run plugin UI code.
+[GenUI content](2026-12-28-gen-ui-content-protocol.md) and [layout](2026-12-30-gen-ui-layout-composition.md) describe renderable data. The renderer owns native controls, focus, keyboard input, accessibility and the last displayed values. A [live view](2026-12-27-gen-ui-live-views.md) owns React state and composition. Within slots, only approved [Workers](2026-12-27-plugin-slot-web-worker.md) run plugin UI code.
 
-The Server publishes the fallback, display props and permitted actions. Main owns the private bindings, authority checks and lifetime of each [publication](../../implemented/architecture/2026-12-27-plugin-ui-surfaces.md). [Host extensions](../../implemented/architecture/2026-12-28-plugin-host-extensions.md) still own placement, visibility, ordering and surrounding controls. The [diff viewer](../../implemented/architecture/2026-12-15-host-diff-surface.md) and workspace wizard remain native.
+The Server publishes the fallback, display props and permitted actions. Main owns the private bindings, authority checks and lifetime of each [publication](2026-12-27-plugin-ui-surfaces.md). [Host extensions](2026-12-28-plugin-host-extensions.md) still own placement, visibility, ordering and surrounding controls. The [diff viewer](2026-12-15-host-diff-surface.md) and workspace wizard remain native.
 
 ## Invariants
 
@@ -70,7 +68,7 @@ Release pending reads, subscriptions and handlers on scope loss. Abort cancellab
 
 ## Falsifiable assumptions and revisit conditions
 
-One shared read should suffice when a badge and summary overlap. Measure query calls, including for invisible summaries, and reject a design where mounting a duplicate consumer adds work. If bounded frames fail to keep up with typing, measure frame cost and edit latency before considering a different transport. For a large checkout, verify that the summary sends only aggregate counts and its size stays independent of the number of files.
+Count reads when a second consumer mounts and when the summary closes. A duplicate mount should add no work. If input lags, measure frame cost and edit latency. If a large checkout increases the summary document size, check that only totals cross the boundary.
 
 ## Alternatives considered
 
@@ -78,7 +76,7 @@ Forwarding `onValuesChange` directly loses untouched defaults. Requiring a hidde
 
 A per-file commit form would require paging, selection reconciliation and path authority across revisions. The diff viewer already handles inspection. A model tool or Agent conversation would add a second interaction and permission path for a text suggestion. A direct provider client in Git would expose credentials and bypass host model preferences.
 
-## Proposal
+## Decision
 
 ### Resolve the action before choosing a destination
 
@@ -120,15 +118,15 @@ Keep one `SurfaceViews` source per window, activation, session, workspace ID and
 
 Coalesce changes to the union. Grow demand with one updated reading, drop unused bindings and observers on shrink, and ignore replies for an obsolete set. Release the source on last unsubscribe. A collapsed summary can request the totals it displays. A badge alone never requests status, a base ref or files. Start the Worker only for a mounted body.
 
-Follow the [Server query decision](../../implemented/architecture/2026-12-30-github-server-queries.md). Subscribe before reading. Reuse the [Git Server](../../../../plugins/vcs/src/server/index.ts) keys by normalized checkout and projection, including shared concurrent loads and revalidation after external edits. Invalidate both affected projections before notifying consumers, including on partial writes. Coalesce `reader.changed()` for the slot. Retain native events for independent consumers without scheduling the same refresh twice. Keep `force`, query keys and caches out of the Worker. Clearing disposable data preserves `ctx.storage`.
+The [Git reader](../../../../plugins/vcs/src/server/changesReader.ts) follows the [Server query contract](2026-12-30-github-server-queries.md). It subscribes before reading and shares concurrent work by checkout and projection. The base depends on the session. The working tree and the comparison have separate keys. A mutation invalidates the checkout before notifying observers, including on partial success. A later focus rechecks external edits. Clearing disposable data preserves `ctx.storage`.
 
 ### Present one changes row and review a suggested message
 
-The [Git package](../../../../plugins/vcs/plugin.json) publishes one inline `git-changes` summary in place of `versionControl.summary` and the separate quick actions block. Keep its saved order and visibility. Display the localized label, comparison base, additions, deletions and an overflow menu. Hover or keyboard focus reveals totals for code, tests, documentation and remaining files. Every path contributes once. Open the exact same native diff on activation. Use the working tree when no comparison is available. A clean checkout can still have a comparison or outgoing commits.
+The [Git package](../../../../plugins/vcs/src/server/changesSummary.tsx) publishes one inline `git-changes` summary in place of `versionControl.summary` and the separate quick actions block. Keep its saved order and visibility. Display the localized label, comparison base, additions, deletions and an overflow menu. Hover or keyboard focus reveals totals for code, tests, documentation and remaining files. Every path contributes once. Open the exact same native diff on activation. Use the working tree when no comparison is available. A clean checkout can still have a comparison or outgoing commits.
 
-Keep the full file list in the Server. Send only bounded display data and action references. Native controls provide hover, focus, the menu and an editable confirmation dialog. Never ask for a path selection, package a page or require a Worker for this row. The [Git action checks](../../../../plugins/vcs/src/server/actions.ts) own availability, target validation, pull, push, commit and partial success. Confirm a commit against all current local changes only. Reject an empty message, changed target or stale review. Keep pull and push independent of generation.
+Keep the full file list in the Server. Send only bounded display data and action references. Native controls provide hover, focus, the menu and an editable confirmation dialog. Never ask for a path selection, package a page or require a Worker for this row. The [Git action checks](../../../../plugins/vcs/src/server/actions.ts) own availability, target validation, pull, push, commit and partial success. Confirm a commit against all current local changes only. Reject an empty message, changed target or stale review. Keep pull and push independent of generation. The hint names its trigger by action reference. Only the diff button anchors the hint. The gap and the menu stay outside its hit area.
 
-Choosing a commit action starts one suggestion. The Git package provides a default prompt in its settings and a bounded description of the working changes. The Server calls `ctx.model.generateText` with the quick slot. Require the signed `model.generate` capability and an active grant. Main resolves the host quick model with the standard default fallback, performs a cancellable text-only utility request and returns text without exposing provider identity or secrets. No background calls, Agent turns, tool calls or automatic retries. A denied grant, absent model or failed request leaves manual editing available. Ignore late output after an edit, dismissal, checkout change or revocation. Generation never commits or pushes. Confirming runs the reviewed operation once.
+Choosing a commit action starts one suggestion. The Git package provides a default prompt in its settings and a bounded description of the working changes. The Server calls `ctx.model.generateText` with the quick slot. Require the signed `model.generate` capability and an active grant. Main resolves the host quick model with the standard default fallback, performs a cancellable text-only utility request and returns text without exposing provider identity or secrets. No background calls, Agent turns, tool calls or automatic retries. A denied grant, absent model or failed request leaves manual editing available. Ignore late output after an edit, dismissal, checkout change or revocation. Generation never commits or pushes. Confirming runs the reviewed operation once. The prompt includes relative paths, change kinds and counts. File contents and absolute paths stay local.
 
 ### Host models
 
@@ -141,32 +139,27 @@ Allow one in-flight generation per activation. Accept only the designated slots 
 
 ## Compatibility and migration
 
-1. Separate dispatch from page selection. Keep existing page bindings and GitHub behavior with one dispatch path (AC1–AC3).
-2. Add local field events, validated submission and asynchronous feedback to both live and fallback forms where applicable (AC4–AC6).
-3. Deliver mounted demand through the shared reader and verify query counts before moving file reads (AC7–AC8).
-4. Add the permissioned host model API and migrate the [native Git summary](../../implemented/architecture/2026-12-28-git-official-package.md) with its quick actions (AC9–AC14). Retire the separate blocks and file selection contracts once the packaged interaction is verified.
-
-Ship matching host and SDK contracts under the [existing compatibility policy](../../implemented/architecture/2026-12-29-official-plugin-online-updates.md). Check support before loading a new package. Do not infer capabilities from an unreleased working-tree version or add a second compatibility dispatcher. Keep existing click-only views, route bindings, chat documents and saved selections valid.
+Ship matching host and SDK contracts under the [existing compatibility policy](2026-12-29-official-plugin-online-updates.md). Check support before loading a new package. Do not infer capabilities from an unreleased working-tree version or add a second compatibility dispatcher. Keep existing click-only views, route bindings, chat documents and saved selections valid.
 
 Branch selection, project settings, worktree provisioning, cloning and the native diff viewer retain their existing controls. Publish a new extension schema before distributing a package declaring model access. Existing packages remain valid without that grant.
 
-## Acceptance criteria
-
-- AC1 — A plugin with no packaged page, panel or page reader runs a bound command and opens a native diff. A page action without a panel still fails publication. (verification: unit)
-- AC2 — A wrong window, generation, account, scope, instance, revision, slot, revoked grant or changed target produces no effect, including revocation during preparation. A forged Worker message cannot dispatch a command. (verification: unit)
-- AC3 — Selecting GitHub PR 42 opens that PR. A later selection wins over a delayed earlier one. A command and a native diff neither open a guest nor overwrite the remembered PR. (verification: Electron)
-- AC4 — Rapid typing, Chinese composition and multi-selection across delayed frames preserve the final value and focus. Local edits cause zero Server requests. A stale handler, a mixed button or a relabeled action has no effect. (verification: renderer)
-- AC5 — Submission includes untouched checked defaults and explicit clears, excludes filters and unrelated fields, and rejects altered choices or missing required values. A chat form still submits only its message. (verification: renderer)
-- AC6 — Double activation, refresh during execution, Worker crash, approval expiry and remount never repeat a write. After completion the fallback accepts a new deliberate action. A failed read leaves stale controls inert, and a late outcome cannot update a replacement form. (verification: renderer)
-- AC7 — Badge-only sessions issue zero status and file queries. Adding a summary reads each needed projection once. Duplicate subscribers add no reads. Closing it during a read prevents late results or later invalidations from restoring its data or bindings. (verification: unit)
-- AC8 — With two windows observing the same checkout, one write refreshes the affected checkout once per active view without waking another checkout or discarding unsent edits. A change during initial loading is observed. Clearing cache preserves durable review links. (verification: Electron)
-- AC9 — An installed Git package shows one localized `git-changes` at the saved position without Worker or page access. The row displays the comparison and totals, supports keyboard navigation and respects visibility. No file picker, second actions block or inline editor appears. (verification: packaged artifact)
-- AC10 — Hover and focus show a breakdown that sums to the displayed comparison, including tests, documentation and other files. Activation opens that scope. Commit and Commit and push each generate one editable suggestion for working changes, without writing. Confirmation writes all local changes once. Cancellation, a blank message and a stale checkout produce no commit. (verification: Electron)
-- AC11 — A rejected commit preserves the message. A failed push after commit reports the revision and offers only push for retry. No ambiguous write is automatically replayed. (verification: Electron)
-- AC12 — Compare native and packaged Overview at the same narrow width in English and Chinese. Large lists and long paths do not expand the document or require selection paging. (verification: packaged artifact)
-- AC13 — A scoped quick request uses the configured prompt and quick model or its default fallback. Denial, deactivation, cancellation and provider failure expose no credentials and cannot overwrite manual edits. A badge, hover, standalone push and normal refresh issue zero model calls. (verification: unit)
-- AC14 — Default text uses only default chat. Images require a separate grant, use only the painting model and return usable image data. Missing grants or models, revocation followed by a new grant, malformed output and excessive output cannot disclose data or trigger a different model. (verification: unit)
-
-## Risks
+## Consequences
 
 A comparison can include already committed history. Keep it distinct from the local context sent for a suggestion. Minimize submitted metadata, keep generation explicit, and let the user review the final message. Never infer that an interrupted write failed.
+
+## Verification
+
+- AC1 — `SurfaceCommands.test.ts` runs a command and opens a registered diff without a panel. `SurfacePublication.test.ts` rejects an unbacked route.
+- AC2 — `SurfaceCommands.test.ts` and `SurfacePublication.test.ts` reject foreign owners, stale revisions, mismatched slots, changed identity and revoked permission during preparation. `PluginSurfaceWorker.test.tsx` rejects forged frames.
+- AC3 — The packaged Electron trial opens PR 42 and restores it after a reorder. `SurfacePublication.test.ts` verifies latest selection wins. The Git trial opens a native diff and commits without a page.
+- AC4 — `PluginSurfaceWorker.test.tsx` exercises delayed typing, composition, multi-selection, focus, stale handlers, relabeling and mixed effects. Edits issue no Server calls.
+- AC5 — The renderer and main tests cover defaults, explicit clears, required fields, size limits, unrelated inputs and forged choices. GenUI renderer and chat tests keep message submission independent.
+- AC6 — `PluginSurfaceWorker.test.tsx` checks double clicks, pending refresh, crash, revocation, remount, stale feedback and overlapping recovery reads. A failed read blocks the next action until recovery.
+- AC7 — `PluginSurface.test.tsx` and `refs.test.ts` check demand changes, duplicate mounts and removal during a read. A badge starts zero Git projections. Concurrent summaries share one status and one file read.
+- AC8 — Two packaged windows observe a commit. The second retains its unsent text. Query tests cover invalidation during the initial read, isolation between checkouts and retention of review links after cache clearing.
+- AC9 — The packaged trial verifies a single localized row with saved order and visibility. No Worker or WebView is required.
+- AC10 — Pointer and keyboard checks cover the breakdown, menu boundary and native diff. Electron and `useCommitDialog.test.tsx` exercise editable suggestions, cancellation and stale reviews. `refs.test.ts` separates the comparison from the local commit.
+- AC11 — An isolated repository rejects a commit and retains the draft. A later push failure reports the committed revision. Retrying just the push transfers that revision to a local remote.
+- AC12 — English and Chinese captures use a 280 px popover. A trial with 1,200 long paths verifies all four categories, prompt truncation and one confirmed commit containing every local change.
+- AC13 — `PluginRegistryService.test.ts`, `refs.test.ts` and dialog tests cover model selection, grants, cancellation and edits. The packaged trial counts one request per draft and none on hover or push retry.
+- AC14 — Model grant tests check default chat, the separate image grant, the painting model, malformed and oversized responses, and revocation during generation.

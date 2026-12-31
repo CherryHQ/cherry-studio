@@ -2,7 +2,7 @@ import { Puzzle } from 'lucide-react'
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { assertValidPluginId } from '@cherrystudio/plugin-sdk'
+import { assertValidPluginId, type VcsCommitReview } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, ScrollArea } from '@cherrystudio/ui'
 import { GenUiIcon } from '@cherrystudio/ui/gen-ui'
@@ -29,10 +29,17 @@ import { createPluginIconComponent } from './PluginIcon'
 import { PluginPage } from './PluginPage'
 import { SurfaceBadge, SurfaceContent, useSurfaceSetup, useSurfaceScope } from './PluginSurface'
 import { addVersionControls } from './versionControl/addVersionControls'
+import { useCommitDialog } from './versionControl/useCommitDialog'
 import { VcsSettingsCard } from './versionControl/VcsSettingsCard'
 import { WorkspaceSource } from './WorkspaceSource'
 
-function useSurfaceAction(views: SurfaceViews, scope: AgentSessionScope, panelId?: string, diffSource?: string) {
+function useSurfaceAction(
+  views: SurfaceViews,
+  scope: AgentSessionScope,
+  panelId?: string,
+  diffSource?: string,
+  openCommit?: (review: VcsCommitReview) => void
+) {
   const { openRightPanel, openDiffReview } = useAgentSessionActions()
   const source = useSurfaceScope(scope, views.pluginId)
   const active = useRef<typeof source | undefined>(undefined)
@@ -60,6 +67,10 @@ function useSurfaceAction(views: SurfaceViews, scope: AgentSessionScope, panelId
         views.current(source)?.owner.instance === gesture.instance &&
         views.current(source)?.revision === gesture.revision
       ) {
+        if (result.request.type === 'openCommitDialog') {
+          openCommit?.(result.request)
+          return
+        }
         const { scopeId, filePath } = result.request
         openDiffReview({ kind: 'scope', scopeId, filePath })
       }
@@ -95,7 +106,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       labels[key] = text
       return key
     }
-    for (const entry of [badge, summary, header, workspace, vcs?.header, vcs?.summary, vcs?.clone]) {
+    for (const entry of [badge, summary, header, workspace, vcs?.clone]) {
       if (entry) entry.labelKey = literal(entry.labelKey)
     }
     for (const entry of [panel, settings, setup, ...launchpad]) {
@@ -175,10 +186,21 @@ export function createSurfaceModule(pluginId: string, generation: number, source
       order: summary.order,
       defaultVisible: summary.defaultVisible,
       ...artwork(summary),
-      component: function Summary({ scope, renderSection }) {
-        const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
-        return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
-      }
+      component: vcs?.diff
+        ? function VersionControlSummary({ scope, renderSection }) {
+            const { openDialog, dialog } = useCommitDialog(scope)
+            const open = useSurfaceAction(views, scope, panelId, vcs.diff?.id, openDialog)
+            return (
+              <>
+                <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+                {dialog}
+              </>
+            )
+          }
+        : function Summary({ scope, renderSection }) {
+            const open = useSurfaceAction(views, scope, panelId, vcs?.diff?.id)
+            return <SurfaceContent scope={scope} views={views} renderSection={renderSection} open={open} />
+          }
     })
   if (header) {
     const { icon: Icon } = artwork(header)
@@ -272,7 +294,7 @@ export function createSurfaceModule(pluginId: string, generation: number, source
     },
     i18n: { resources: publication.declaration.i18n },
     extensions,
-    usesWindowApi: Boolean(vcs?.branch || vcs?.header || vcs?.summary || vcs?.diff || vcs?.statusTitleKey),
+    usesWindowApi: Boolean(vcs?.branch || vcs?.diff || vcs?.statusTitleKey),
     views
   }
 }

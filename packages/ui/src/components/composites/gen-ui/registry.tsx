@@ -44,6 +44,7 @@ import {
 } from '@cherrystudio/ui/components/primitives/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@cherrystudio/ui/components/primitives/tabs'
 import { Input as TextareaInput } from '@cherrystudio/ui/components/primitives/textarea'
+import { NormalTooltip } from '@cherrystudio/ui/components/primitives/tooltip'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
 import { Chart } from '../chart'
@@ -709,6 +710,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
             {content}
           </DropdownMenuItem>
         )
+      const hint = props.actionRef && form.actionHint?.actionRef === props.actionRef ? form.actionHint : undefined
       const button = (
         <Button
           type="button"
@@ -723,15 +725,21 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               'min-h-6 px-0 py-1 hover:bg-resource-list-row-hover focus-visible:bg-resource-list-row-hover'
           )}
           aria-label={props.composed ? props.label : undefined}
-          title={props.composed && props.align === 'start' ? props.label : undefined}
+          title={!hint && props.composed && props.align === 'start' ? props.label : undefined}
           size={props.size === 'sm' ? 'sm' : 'default'}
           variant={BUTTON_VARIANT[props.variant]}
           disabled={disabled}
-          aria-describedby={showMissingFieldHint ? hintId : undefined}
+          {...(showMissingFieldHint && { 'aria-describedby': hintId })}
           onClick={run ? () => run() : undefined}>
           {content}
         </Button>
       )
+      if (hint && !disabled)
+        return (
+          <NormalTooltip disableHoverableContent content={hint.content}>
+            {button}
+          </NormalTooltip>
+        )
       if (!showMissingFieldHint) return button
 
       return (

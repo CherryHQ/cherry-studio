@@ -108,11 +108,11 @@ A browser Worker separates scheduling and DOM access. [Worker APIs](https://deve
 
 `createSurfaceModule` registers host components in `agentSessionDetailsSlot` and `agentSessionHeaderSlot`. `SurfaceContent` starts a dedicated Web Worker when the interactive contribution mounts. The host keeps the title, count and collapse control. Badges, fixed shortcuts and ordinary documents start no Worker.
 
-The server produces both fallback and display props from one set of facts. Only send bounded, serializable view data and the references available to that slot. Keep stable object IDs separate from expiring references. Use the existing `plugin.surface.read` and `plugin.surface.select` paths for business data and navigation. Do not add an arbitrary RPC method dispatcher, a local HTTP server or a background Worker for every session.
+The server produces both fallback and display props from one set of facts. Only send bounded, serializable view data and the references available to that slot. Keep stable object IDs separate from expiring references. Use the existing `plugin.surface.read` and `plugin.surface.invoke` paths for reads and bound actions. Do not add an arbitrary RPC method dispatcher, a local HTTP server or a background Worker for every session.
 
 ## Compatibility and migration
 
-[Plugin slot interactions](../../proposed/architecture/2026-12-31-plugin-slot-interactions.md) proposes a separate delivery rule for edits while a frame is pending and a distinction between commands and navigation. Until verified, only local clicks and page selections are supported. Worker approval, mount isolation, frame checks and fallback remain in force.
+[Plugin slot interactions](2026-12-31-plugin-slot-interactions.md) keeps the latest edit per field until the next matching handler appears. Clicks expire with their frame. The host validates command, native and page bindings independently of Worker approval.
 
 `pnpm plugin:schemas <directory>` generates the same extension schema for static and interactive packages. Both use host SDK 1.0.0. Invalid packages, including those declaring `native.ui`, fail admission. A compatible host without separate Worker approval serves the validated fallback.
 

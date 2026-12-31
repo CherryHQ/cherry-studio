@@ -122,6 +122,7 @@ async function installPackage({ api, open }, name, archive) {
     await button(from, 'Download').click()
     await expect(dialog.getByText(pluginId, { exact: true })).toBeVisible()
     await expect(dialog.getByText('agent.context.provide', { exact: true })).toBeVisible()
+    if (name === 'Git') await expect(dialog.getByText('model.generate', { exact: true })).toBeVisible()
     expect(requests()).toEqual([...earlier, archive])
     expect(await installed()).toBeUndefined()
     return dialog
@@ -773,7 +774,9 @@ async function restore({ api, open }, sessionId) {
   console.log('Restart, reordered reviews, correct target and disable passed')
 }
 
-async function gitControls({ api, data, open }, sessionId) {
+async function gitControls({ api, data, open, page }, sessionId, model) {
+  await page.evaluate(() => window.api.preference.set('feature.quick_assistant.model_id', 'trial-review::trial-chat'))
+  const drafts = () => model.wireRequests.filter((r) => JSON.stringify(r.body).includes('Local changes')).length
   const workspacePath = join(root, 'widgets')
   const git = (...args) =>
     execFileSync('git', args, {
@@ -830,27 +833,47 @@ async function gitControls({ api, data, open }, sessionId) {
   await button(choices, 'Cancel').click()
   await expect(choices).toHaveCount(0)
   assert.equal(git('branch', '--show-current'), 'topic')
-  await button(p, 'Overview').click()
-  await expect(p.getByTestId('vcs-quick-actions').first()).toBeVisible()
-  await snap(p, 'git-changes')
-  const { scopeId, files } = await changes('working')
+  const { id: scopeId } = (await changes('scopes', { sessionId, history: false })).find(
+    (item) => item.labelKey === 'changes.scope.working'
+  )
+  const files = await changes('summary', { scopeId })
   const added = files.find((file) => file.path === filePath)
   assert.ok(added)
   const working = await changes('fileDiff', { filePath, scopeId, kind: added.kind })
   assert.ok(working.patch.includes('+Local edit'))
   await changes('stage', { paths: [filePath] })
   assert.equal(git('diff', '--cached', '--name-only'), filePath)
-  await button(p.getByTestId('vcs-quick-actions').first(), 'Commit').click()
-  const dialog = p.getByRole('dialog', { name: 'Commit changes' })
-  await dialog.getByPlaceholder('Commit message').fill('Save trial edit')
-  await snap(p, 'git-commit')
+  await button(p, 'Overview').click()
+  const actionsMenu = p.getByRole('button', { name: 'Git actions', exact: true }).first()
+  const row = p.getByRole('button', { name: /^Changes (vs |Working tree)/ }).first()
+  await expect(actionsMenu).toBeVisible()
+  await expect(row).toContainText('+1')
+  await p.bringToFront()
+  await actionsMenu.focus()
+  await p.keyboard.press('Shift+Tab')
+  const breakdown = p.getByRole('tooltip').filter({ hasText: 'Total' }).first()
+  await expect(row).toBeFocused()
+  await expect(breakdown).toBeVisible()
+  await snap(p, 'git-changes')
+  await actionsMenu.focus()
+  await expect(breakdown).toHaveCount(0)
+  assert.equal(drafts(), 0)
   const before = git('rev-parse', 'HEAD')
+  await actionsMenu.click()
+  await p.getByRole('menuitem', { name: 'Commit', exact: true }).click()
+  const dialog = p.getByRole('dialog', { name: 'Commit changes' })
+  await expect(dialog.getByRole('textbox')).toHaveValue('Save local changes')
+  assert.equal(drafts(), 1)
+  assert.equal(git('rev-parse', 'HEAD'), before)
+  await dialog.getByRole('textbox').fill('Save trial edit')
+  await snap(p, 'git-commit')
   await button(dialog, 'Commit').click()
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => git('log', '-1', '--format=%s')).toBe('Save trial edit')
   const sha = git('rev-parse', 'HEAD')
   assert.equal(git('rev-parse', 'HEAD^'), before)
   assert.equal(git('show', 'HEAD:' + filePath), 'Local edit')
+  assert.equal(drafts(), 1)
   const commit = (await changes('scopes', { history: true, sessionId })).find(
     (entry) => entry.kind === 'snapshot' && sha.startsWith(entry.values.sha)
   )
@@ -890,7 +913,7 @@ async function gitControls({ api, data, open }, sessionId) {
   writeFileSync(marker, 'Keep local changes', { flag: 'wx' })
   await api('plugin.set_enabled', { pluginId: 'cherry.git', enabled: false })
   await expect(picker).toHaveCount(0)
-  await expect(p.getByTestId('vcs-quick-actions')).toHaveCount(0)
+  await expect(actionsMenu).toHaveCount(0)
   console.log('Restored unchanged turn, checkout, working and committed diffs, and worktree creation passed')
   return { session, tree, marker }
 }
@@ -918,6 +941,7 @@ async function preserveCheckout({ api, data }, { session, tree, marker }) {
 }
 
 async function verifyWorkflow(model) {
+  model.addFixture({ match: { userMessage: /Local changes/ }, response: { content: 'Save local changes' } })
   model.addFixture({
     match: { userMessage: /Review the edge case/ },
     response: {
@@ -953,7 +977,7 @@ async function verifyWorkflow(model) {
       expect(await gitState(host.api)).toMatchObject({ runtimeState: 'active', builtin: false })
       expect(requests()).toEqual([...beforeRestart, 'catalog.json'])
       await restore(host, sessionId)
-      return gitControls(host, sessionId)
+      return gitControls(host, sessionId, model)
     })
   } finally {
     renameSync(catalog + '.offline', catalog)
