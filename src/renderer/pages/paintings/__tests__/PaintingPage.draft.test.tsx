@@ -1,9 +1,10 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { mockUseInfiniteFlatItems, mockUseQuery } from '@test-mocks/renderer/useDataApi'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
@@ -12,6 +13,7 @@ import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent, openRoute } from '@rend
 import { dictationService } from '@renderer/services/voice'
 import { type AbsoluteFilePath, FILE_TYPE } from '@shared/types/file'
 
+vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 vi.mock('@renderer/components/composer/ComposerSurface', () => ({
   default: (props: ComposerSurfaceProps) => (
     <div>
@@ -36,8 +38,13 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => ({
         attach image
       </button>
       <output aria-label="attached images">{props.filesCount}</output>
+      {props.renderLeftControls?.({} as never, undefined)}
     </div>
   )
+}))
+vi.mock('@renderer/components/composer/ComposerToolbarControls', () => ({
+  ComposerToolbarControls: (props: { renderContextControls: (state: { iconOnly: boolean }) => ReactNode }) =>
+    props.renderContextControls({ iconOnly: false })
 }))
 vi.mock('../components/PaintingStrip', () => ({ default: () => null }))
 
@@ -61,20 +68,39 @@ function Tab() {
   )
 }
 
+const catalog = (...providerIds: string[]) => {
+  const data = {
+    '/providers': providerIds.map((id) => ({ id, name: id, isEnabled: true, apiKeys: [], settings: {} })),
+    '/models': providerIds.map((providerId) => ({
+      id: `${providerId}::${providerId}-image`,
+      providerId,
+      apiModelId: `${providerId}-image`,
+      name: `${providerId} image`,
+      capabilities: ['image-generation'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      isEnabled: true,
+      isHidden: false
+    }))
+  }
+  mockUseQuery.mockImplementation((path) => ({
+    data: data[path as keyof typeof data] as never,
+    isLoading: false,
+    isRefreshing: false,
+    error: undefined,
+    refetch: async () => undefined,
+    mutate: async () => undefined
+  }))
+}
+
 describe('PaintingPage draft', () => {
   beforeEach(async () => {
     MockCacheUtils.resetMocks()
+    MockUsePreferenceUtils.resetMocks()
     await i18n.changeLanguage('en-US')
     const historyItems: never[] = []
     mockUseInfiniteFlatItems.mockReturnValue(historyItems)
-    mockUseQuery.mockImplementation((path) => ({
-      data: (path === '/providers' || path === '/models' ? [] : undefined) as never,
-      isLoading: false,
-      isRefreshing: false,
-      error: undefined,
-      refetch: async () => undefined,
-      mutate: async () => undefined
-    }))
+    catalog()
   })
 
   it.each([
@@ -103,5 +129,23 @@ describe('PaintingPage draft', () => {
 
     expect(screen.getByLabelText('prompt')).toHaveValue('A lighthouse at dusk')
     expect(screen.getByLabelText('attached images')).toHaveTextContent('1')
+  })
+
+  it('keeps the shown model with its reference image when another provider becomes the first choice', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.paintings.default_provider', 'removed')
+    catalog('openai')
+    const user = userEvent.setup()
+    render(<Tab />)
+    await user.type(screen.getByLabelText('prompt'), 'Dusk')
+    await user.click(screen.getByRole('button', { name: 'attach image' }))
+    expect(screen.getByRole('button', { name: /openai image/ })).toBeInTheDocument()
+
+    act(() => openRoute('/settings/provider'))
+    catalog('gemini', 'openai')
+    act(() => openRoute('/app/paintings'))
+
+    expect(screen.getByLabelText('attached images')).toHaveTextContent('1')
+    expect(screen.getByRole('button', { name: /openai image/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /gemini image/ })).not.toBeInTheDocument()
   })
 })

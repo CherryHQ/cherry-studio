@@ -240,7 +240,7 @@ export interface CachePaintingDraft {
   params?: Record<string, unknown>
   requestTimeoutMs?: number
   maskDataUrl?: string
-  /** Set together, and only once the draft has a model; without one it follows the current defaults. */
+  /** Set together: the pair the composer showed. Without one the draft follows the current defaults. */
   providerId?: string
   model?: string
   attachments: CacheComposerAttachment[]

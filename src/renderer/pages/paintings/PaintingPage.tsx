@@ -34,7 +34,8 @@ const PaintingPage: FC = () => {
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
 
-  const { currentPainting, setCurrentPainting, restoredAttachments, setAttachments } = usePaintingDraft(draftDefaults)
+  const { currentPainting, setCurrentPainting, restoredAttachments, setAttachments, shownModelRef } =
+    usePaintingDraft(draftDefaults)
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -81,6 +82,7 @@ const PaintingPage: FC = () => {
     const fallback = modelCatalog.currentModelOptions.find((option) => option.isEnabled !== false)?.value
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
+  shownModelRef.current = composerPainting.model
 
   const outputModel = useMemo(() => {
     if (currentPainting.files.length === 0) return undefined
