@@ -285,6 +285,28 @@ describe('HtmlArtifactView', () => {
     expect(iframe.nextElementSibling).toBeNull()
   })
 
+  it('keeps a hidden preview out of source-view image export', async () => {
+    // Export prepares every marked descendant before the outer visibility filter, so a preview left
+    // mounted behind the source view would abort the whole capture with its restricted-iframe failure.
+    const user = userEvent.setup()
+    render(
+      <HtmlArtifactView
+        html='<iframe src="https://example.invalid/x" height="450"></iframe>'
+        title="Preview"
+        kind="fragment"
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'html_artifacts.code' }))
+
+    const preview = screen.getByTestId('adaptive-html-preview')
+    expect(preview).not.toHaveAttribute('data-image-capture-content')
+
+    const event = new ImageCaptureEvent()
+    preview.dispatchEvent(event)
+    expect(event.preparations).toHaveLength(0)
+    expect(captureScrollableIframeAsDataUrl).not.toHaveBeenCalled()
+  })
+
   it('offsets the full snapshot to the scrolled viewport inside the existing zoom layer', async () => {
     vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
     render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)

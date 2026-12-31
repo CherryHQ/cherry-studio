@@ -249,12 +249,15 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   html,
   title,
   zoom,
-  onHeightChange
+  onHeightChange,
+  captureActive = true
 }: {
   html: string
   title: string
   zoom: number
   onHeightChange: (height: number) => void
+  /** False while the preview surface is hidden behind the source view, so export never rasterizes it. */
+  captureActive?: boolean
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -366,9 +369,11 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
   }, [html, isScrollActiveRef, onHeightChange, scrollRuntime, zoomScale])
 
   // Image export: the clone pipeline can't see the iframe's styled document, so swap in a snapshot.
+  // A hidden preview must not join the capture: export prepares every marked descendant before the
+  // outer visibility filter, so its restricted-iframe rejection would abort an unrelated export.
   useEffect(() => {
     const viewport = viewportRef.current
-    if (!viewport) return
+    if (!viewport || !captureActive) return
 
     const prepare = async () => {
       const iframe = iframeRef.current
@@ -409,12 +414,12 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
     }
     viewport.addEventListener(ImageCaptureEvent.type, onPrepare)
     return () => viewport.removeEventListener(ImageCaptureEvent.type, onPrepare)
-  }, [])
+  }, [captureActive])
 
   return (
     <div
       ref={viewportRef}
-      data-image-capture-content=""
+      data-image-capture-content={captureActive ? '' : undefined}
       data-testid="adaptive-html-preview"
       className="relative h-full w-full overflow-hidden">
       <div
@@ -627,7 +632,13 @@ const HtmlArtifactViewContent = memo(function HtmlArtifactViewContent({
                   // Not paced: the webview may only ever load the exact bytes the user consented to.
                   <InteractiveHtmlPreview html={html} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
                 ) : (
-                  <AdaptiveHtmlPreview html={previewHtml} title={title} zoom={zoom} onHeightChange={setPreviewHeight} />
+                  <AdaptiveHtmlPreview
+                    html={previewHtml}
+                    title={title}
+                    zoom={zoom}
+                    onHeightChange={setPreviewHeight}
+                    captureActive={!showCode}
+                  />
                 )}
               </div>
             )}
