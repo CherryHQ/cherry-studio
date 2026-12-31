@@ -249,42 +249,43 @@ afterEach(() => {
 })
 
 describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
-  it('opens all four catalogs from Get Extensions and follows the active route', async () => {
+  it('switches views for each category and recalls them independently', async () => {
     const user = userEvent.setup()
     mocks.pathname = '/app/marketplace'
     mocks.search = { mcpView: 'sources', mcpProvider: 'bailian' }
     const { rerender } = render(<ExtensionsLayout />)
 
     const sidebar = within(screen.getByRole('complementary', { name: 'Extensions' }))
-    expect(sidebar.getAllByRole('group')).toEqual([
-      sidebar.getByRole('group', { name: 'Get Extensions' }),
-      sidebar.getByRole('group', { name: 'My Extensions' }),
-      sidebar.getByRole('group', { name: 'Sources and Import' })
-    ])
-    const menu = within(screen.getByRole('group', { name: 'Get Extensions' }))
-    expect(menu.queryByRole('button', { name: 'Discover' })).not.toBeInTheDocument()
-    expect(menu.getByRole('button', { name: 'MCP' })).toHaveAttribute('aria-current', 'page')
-    expect(menu.getAllByRole('button').slice(1)).toHaveLength(4)
-    const sources = within(screen.getByRole('group', { name: 'Sources and Import' }))
-    expect(sources.getAllByRole('button')).toEqual([
-      sources.getByRole('button', { name: 'Subscription Sources' }),
-      sources.getByRole('button', { name: 'Local Import' })
-    ])
+    const category = (name: RegExp) => sidebar.getByRole('button', { name })
+    expect(category(/^MCP 2$/)).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('radio', { name: 'Get More' })).toBeChecked()
 
-    for (const [name, search] of [
-      ['Skill', {}],
-      ['Agent', { type: 'agent' }],
-      ['Plugins', { type: 'plugin' }]
-    ] as const) {
-      await user.click(menu.getByRole('button', { name }))
-      expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search })
-    }
+    await user.click(screen.getByRole('radio', { name: 'Installed' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/mcp' })
+    mocks.pathname = '/app/marketplace/mcp'
+    mocks.search = {}
+    rerender(<ExtensionsLayout />)
+    expect(category(/^MCP 2$/)).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('radio', { name: 'Installed' })).toBeChecked()
 
+    await user.click(category(/^Plugins 2$/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/plugins' })
+    mocks.pathname = '/app/marketplace/plugins'
+    rerender(<ExtensionsLayout />)
+    await user.click(screen.getByRole('radio', { name: 'Get More' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search: { type: 'plugin' } })
+    mocks.pathname = '/app/marketplace'
     mocks.search = { type: 'plugin' }
     rerender(<ExtensionsLayout />)
-    expect(menu.getByRole('button', { name: 'Plugins' })).toHaveAttribute('aria-current', 'page')
-    await user.click(menu.getByRole('button', { name: 'MCP' }))
-    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search: { mcpView: 'curated' } })
+    expect(category(/^Plugins 2$/)).toHaveAttribute('aria-current', 'page')
+
+    await user.click(category(/^MCP 2$/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/mcp' })
+    mocks.pathname = '/app/marketplace/mcp'
+    mocks.search = {}
+    rerender(<ExtensionsLayout />)
+    await user.click(category(/^Plugins 2$/))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace', search: { type: 'plugin' } })
   })
 
   it('shows extension counts and navigates subviews without Recent Installs', async () => {
@@ -292,7 +293,6 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     render(<ExtensionsLayout />)
 
     const nav = screen.getByRole('complementary', { name: 'Extensions' })
-    expect(within(nav).getByText('Get Extensions')).toBeVisible()
     expect(within(nav).getByRole('button', { name: 'Extensions settings' })).toBeVisible()
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
@@ -315,6 +315,17 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
 
     await user.click(within(nav).getByRole('button', { name: /^Skills\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/skills' })
+  })
+
+  it('keeps agent templates and saved agents available under the same entry', async () => {
+    const user = userEvent.setup()
+    mocks.pathname = '/app/marketplace'
+    mocks.search = { type: 'agent' }
+    render(<ExtensionsLayout />)
+
+    expect(screen.getByRole('radio', { name: 'Templates' })).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: 'My Agents' }))
+    expect(mocks.navigate).toHaveBeenLastCalledWith({ to: '/app/marketplace/agents' })
   })
 
   it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {

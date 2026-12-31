@@ -5,21 +5,24 @@ import { openMcpServers } from '../helpers/settings'
 
 export async function marketplaceNavigation(page: Page): Promise<void> {
   const marketplace = await openMarketplace(page)
-  const catalogs = page.getByRole('group', { name: 'Get Extensions', exact: true })
-  const skill = catalogs.getByRole('button', { name: 'Skill', exact: true })
+  const navigation = marketplace.getByRole('complementary', { name: 'Extensions', exact: true })
+  const skill = navigation.getByRole('button', { name: /^Skills \d+$/ })
   await skill.click()
+  await marketplace.getByRole('radio', { name: 'Get More', exact: true }).click()
   await expect(skill).toHaveAttribute('aria-current', 'page')
   await marketplace.getByRole('button', { name: /^Skill source: / }).click()
   await expect(page.getByRole('menuitem', { name: 'Add subscription source', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
 
-  const agent = catalogs.getByRole('button', { name: 'Agent', exact: true })
+  const agent = navigation.getByRole('button', { name: /^Agents \d+$/ })
   await agent.click()
+  await marketplace.getByRole('radio', { name: 'Templates', exact: true }).click()
   await expect(agent).toHaveAttribute('aria-current', 'page')
   await expect(marketplace.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
 
-  const mcp = catalogs.getByRole('button', { name: 'MCP', exact: true })
+  const mcp = navigation.getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP \d+$/ })
   await mcp.click()
+  await marketplace.getByRole('radio', { name: 'Get More', exact: true }).click()
   await expect(mcp).toHaveAttribute('aria-current', 'page')
   await expect(marketplace.getByRole('button', { name: 'More sources', exact: true })).toBeVisible()
   const content = marketplace.getByRole('main')
@@ -32,5 +35,8 @@ export async function marketplaceNavigation(page: Page): Promise<void> {
   await search.clear()
   await expect(marketplace.getByText('@cherry/filesystem', { exact: true })).toBeVisible()
   await openMcpServers(page)
+  await expect(marketplace.getByRole('radio', { name: 'Installed', exact: true })).toBeChecked()
+  await agent.click()
+  await expect(marketplace.getByRole('radio', { name: 'Templates', exact: true })).toBeChecked()
   await selectSidebarApp(page, 'Chat')
 }

@@ -13,7 +13,7 @@ export const extensionsSearchSections: readonly SettingsSearchSection[] = [
     entries: [
       {
         anchorId: 'extensions-discover',
-        titleKey: 'extensions.get_extensions',
+        titleKey: 'extensions.title',
         route: '/app/marketplace',
         aliases: ['extensions', 'marketplace', 'discover', '扩展', '扩展中心', '市场', '发现']
       },

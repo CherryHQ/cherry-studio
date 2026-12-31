@@ -66,10 +66,7 @@ async function checkArtwork(image, file, build = 'build') {
 
 async function discover(page, name, metadata = 'metadata.json') {
   const before = requests()
-  await page
-    .getByRole('group', { name: 'Get Extensions' })
-    .getByRole('button', { name: 'Plugins', exact: true })
-    .click()
+  await selectPluginView(page, 'Get More')
   const card = page.getByRole('article', { name, exact: true })
   await expect(card.getByText('Official', { exact: true })).toBeVisible()
   await expect(card.getByText(/\d+\.\d+\.\d+/)).toBeVisible()
@@ -94,12 +91,17 @@ async function discover(page, name, metadata = 'metadata.json') {
   return card
 }
 
+function pluginsEntry(page) {
+  return page.getByRole('complementary', { name: 'Extensions' }).getByRole('button', { name: /^Plugins\s+\d+$/ })
+}
+
+async function selectPluginView(page, name) {
+  await pluginsEntry(page).click()
+  await page.getByRole('radio', { name, exact: true }).click()
+}
+
 async function openInstalledPlugins(page) {
-  await page
-    .getByRole('complementary', { name: 'Extensions' })
-    .getByRole('group', { name: 'My Extensions' })
-    .getByRole('button', { name: /^Plugins\b/ })
-    .click()
+  await selectPluginView(page, 'Installed')
 }
 
 async function installPackage({ api, open }, name, archive) {
@@ -108,9 +110,7 @@ async function installPackage({ api, open }, name, archive) {
   const prefix = name === 'Git' ? 'git-' : ''
   const settings = await open(prefix + 'install', '/app/marketplace')
   await settings.bringToFront()
-  await expect(
-    settings.getByRole('group', { name: 'Get Extensions' }).getByRole('button', { name: 'Plugins', exact: true })
-  ).toBeVisible()
+  await expect(pluginsEntry(settings)).toBeVisible()
   expect(await installed()).toBeUndefined()
   await snap(settings, prefix + 'discover')
   const offer = await discover(settings, name)
@@ -246,7 +246,7 @@ async function launch(run) {
                 .first()
                 .isVisible()) ||
                 (url.startsWith('/app/agents?') && (await button(p, 'Overview').isVisible())) ||
-                (url === '/app/marketplace' && (await p.getByRole('group', { name: 'Get Extensions' }).isVisible())) ||
+                (url === '/app/marketplace' && (await pluginsEntry(p).isVisible())) ||
                 (url === '/app/marketplace/plugins' &&
                   ((await button(p, 'Back to Plugins').isVisible()) ||
                     (await button(p, 'Install Plugin').isVisible()))) ||

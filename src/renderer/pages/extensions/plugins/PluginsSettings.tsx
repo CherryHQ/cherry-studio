@@ -255,7 +255,10 @@ export function PluginsSettings({ registry = uiPluginRegistry }: PluginsSettings
     [togglePlugin]
   )
 
-  const truePlugins = useMemo(() => catalog.filter(isTruePlugin), [catalog])
+  const truePlugins = useMemo(
+    () => catalog.filter(isTruePlugin).sort((left, right) => Number(left.builtin) - Number(right.builtin)),
+    [catalog]
+  )
   const pluginIds = useMemo(() => truePlugins.map((item) => item.id), [truePlugins])
   const localeVersion = usePluginsI18nVersion(pluginIds)
   const builtinBadgeLabel = t('settings.plugins.builtinBadge')

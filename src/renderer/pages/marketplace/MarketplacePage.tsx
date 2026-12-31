@@ -48,7 +48,7 @@ export default function MarketplacePage() {
     setLocalSourceId(next)
     void navigate({
       to: '/app/marketplace',
-      search: next ? { type: 'skill', source: next } : {},
+      search: { type: 'skill', source: next ?? 'curated' },
       replace: true
     })
   }

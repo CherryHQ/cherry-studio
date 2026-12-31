@@ -1,9 +1,9 @@
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { Bot, Puzzle, Rss, ScanSearch, ToolCase } from 'lucide-react'
-import type { CSSProperties, MouseEvent } from 'react'
+import { type CSSProperties, type MouseEvent, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, MenuDivider, MenuList, ScrollArea } from '@cherrystudio/ui'
+import { Badge, MenuDivider, MenuList, ScrollArea, SegmentedControl } from '@cherrystudio/ui'
 import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import { McpLogo } from '@renderer/components/icons/SvgIcon'
 import {
@@ -24,12 +24,15 @@ import { ExtensionsSettingsPopover } from './ExtensionsSettingsPopover'
 
 import './extensions-layout.css'
 
-const MARKETPLACE_ENTRIES = [
-  { type: 'skill', label: 'marketplace.type.skill', icon: ToolCase },
-  { type: 'mcp', label: 'marketplace.type.mcp', icon: McpLogo },
-  { type: 'plugin', label: 'settings.plugins.title', icon: Puzzle },
-  { type: 'agent', label: 'marketplace.type.agent', icon: Bot }
+const RESOURCE_ENTRIES = [
+  { type: 'skill', label: 'settings.skills.title', icon: ToolCase, path: '/app/marketplace/skills' },
+  { type: 'mcp', label: 'settings.mcp.shortTitle', icon: McpLogo, path: '/app/marketplace/mcp' },
+  { type: 'plugin', label: 'settings.plugins.title', icon: Puzzle, path: '/app/marketplace/plugins' },
+  { type: 'agent', label: 'agent.sidebar_title', icon: Bot, path: '/app/marketplace/agents' }
 ] as const
+
+type ResourceEntry = (typeof RESOURCE_ENTRIES)[number]
+type ResourceView = 'installed' | 'catalog'
 
 function ExtensionsShell() {
   const { t } = useTranslation()
@@ -39,21 +42,34 @@ function ExtensionsShell() {
   const { counts } = useExtensionsContext()
 
   const { agents } = useAgents({ includeDisabledLocal: true })
-  const activeCatalog =
-    pathname === EXTENSIONS_ROUTE_PREFIX || pathname === EXTENSIONS_ROUTE_PREFIX + '/'
-      ? getMarketplaceResourceType(search)
-      : undefined
-  const isPluginsActive = pathname.startsWith('/app/marketplace/plugins')
-  const isSkillsActive = pathname.startsWith('/app/marketplace/skills')
-  const isMcpActive = pathname.startsWith('/app/marketplace/mcp')
+  const installedCounts = { skill: counts.skills, mcp: counts.mcp, plugin: counts.plugins, agent: agents.length }
+  const lastView = useRef<Partial<Record<MarketplaceResourceType, ResourceView>>>({})
+  const pagePath = pathname.replace(/\/$/, '')
+  const isCatalog = pagePath === EXTENSIONS_ROUTE_PREFIX
+  const catalogType = isCatalog ? getMarketplaceResourceType(search) : undefined
+  const activeEntry = RESOURCE_ENTRIES.find((entry) =>
+    isCatalog ? entry.type === catalogType : pagePath === entry.path || pagePath.startsWith(entry.path + '/')
+  )
+  const activeType = activeEntry?.type
+  const activeView: ResourceView = isCatalog ? 'catalog' : 'installed'
+  const isResourceOverview = isCatalog || pagePath === activeEntry?.path
   const isSourcesActive = pathname.startsWith('/app/marketplace/sources')
   const isScanActive = pathname.startsWith('/app/marketplace/scan')
 
-  const openCatalog = (type: MarketplaceResourceType) => {
-    if (activeCatalog === type) return
+  useEffect(() => {
+    if (activeType) lastView.current[activeType] = activeView
+  }, [activeType, activeView])
+
+  const openResource = (entry: ResourceEntry, view: ResourceView) => {
+    if (isResourceOverview && activeEntry === entry && activeView === view) return
+    if (view === 'installed') {
+      void navigate({ to: entry.path })
+      return
+    }
+    const { type } = entry
     void navigate({
       to: '/app/marketplace',
-      search: type === 'mcp' ? { mcpView: 'curated' } : type === 'skill' ? {} : { type }
+      search: type === 'mcp' ? { mcpView: 'curated' } : { type }
     })
   }
 
@@ -87,55 +103,27 @@ function ExtensionsShell() {
         className="flex min-h-0 w-(--settings-width) min-w-(--settings-width) flex-col border-r-[0.5px] border-border">
         <ScrollArea className="min-h-0 flex-1 select-none">
           <MenuList className={settingsSubmenuListClassName}>
-            <MenuList role="group" aria-label={t('extensions.get_extensions')}>
+            <MenuList role="group" aria-label={t('extensions.title')}>
               <div className={cn(settingsSubmenuSectionTitleClassName, 'flex items-center justify-between gap-2')}>
-                <span>{t('extensions.get_extensions')}</span>
+                <span>{t('extensions.title')}</span>
                 <ExtensionsSettingsPopover />
               </div>
-              {MARKETPLACE_ENTRIES.map(({ type, label, icon: Icon }) => (
-                <SettingsSubmenuItem
-                  key={type}
-                  icon={<Icon className="text-muted-foreground" aria-hidden />}
-                  label={t(label)}
-                  active={activeCatalog === type}
-                  aria-current={activeCatalog === type ? 'page' : undefined}
-                  onClick={() => openCatalog(type)}
-                />
-              ))}
-            </MenuList>
-
-            <MenuDivider className={settingsSubmenuDividerClassName} />
-            <MenuList role="group" aria-label={t('extensions.my_extensions')} className="pt-2">
-              <div className={settingsSubmenuSectionTitleClassName}>{t('extensions.my_extensions')}</div>
-
-              <SettingsSubmenuItem
-                icon={<ToolCase />}
-                label={t('settings.skills.title')}
-                suffix={countBadge(counts.skills)}
-                active={isSkillsActive}
-                onClick={() => void navigate({ to: '/app/marketplace/skills' })}
-              />
-              <SettingsSubmenuItem
-                icon={<McpLogo className="text-muted-foreground" aria-hidden />}
-                label={t('settings.mcp.shortTitle')}
-                suffix={countBadge(counts.mcp)}
-                active={isMcpActive}
-                onClick={() => void navigate({ to: '/app/marketplace/mcp' })}
-              />
-              <SettingsSubmenuItem
-                icon={<Puzzle />}
-                label={t('settings.plugins.title')}
-                suffix={countBadge(counts.plugins)}
-                active={isPluginsActive}
-                onClick={() => void navigate({ to: '/app/marketplace/plugins' })}
-              />
-              <SettingsSubmenuItem
-                icon={<Bot />}
-                label={t('agent.sidebar_title')}
-                suffix={countBadge(agents.length)}
-                active={pathname.startsWith('/app/marketplace/agents')}
-                onClick={() => void navigate({ to: '/app/marketplace/agents' })}
-              />
+              {RESOURCE_ENTRIES.map((entry) => {
+                const { type, label, icon: Icon } = entry
+                const active = activeEntry === entry
+                const installedCount = installedCounts[type]
+                return (
+                  <SettingsSubmenuItem
+                    key={type}
+                    icon={<Icon className="text-muted-foreground" aria-hidden />}
+                    label={t(label)}
+                    suffix={countBadge(installedCount)}
+                    active={active}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => openResource(entry, lastView.current[type] ?? 'installed')}
+                  />
+                )
+              })}
             </MenuList>
 
             <MenuDivider className={settingsSubmenuDividerClassName} />
@@ -161,6 +149,27 @@ function ExtensionsShell() {
       <div
         data-ui="extensions.content"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden dark:[--settings-group-background:color-mix(in_srgb,var(--foreground)_3.5%,transparent)]">
+        {activeEntry && isResourceOverview && (
+          <div className="flex shrink-0 justify-center px-4 pt-4">
+            <SegmentedControl<ResourceView>
+              aria-label={t(activeEntry.label)}
+              value={activeView}
+              size="sm"
+              className="rounded-full [&_[data-slot=segmented-control-indicator]]:rounded-full [&_[role=radio]]:rounded-full"
+              options={[
+                {
+                  value: 'installed',
+                  label: t(activeType === 'agent' ? 'extensions.view.my_agents' : 'extensions.view.installed')
+                },
+                {
+                  value: 'catalog',
+                  label: t(activeType === 'agent' ? 'extensions.view.templates' : 'extensions.view.get_more')
+                }
+              ]}
+              onValueChange={(view) => openResource(activeEntry, view)}
+            />
+          </div>
+        )}
         <Outlet />
       </div>
     </div>

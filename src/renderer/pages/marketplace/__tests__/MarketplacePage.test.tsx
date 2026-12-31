@@ -53,17 +53,24 @@ beforeEach(async () => {
   )
 })
 
-async function renderMarketplace() {
+async function renderMarketplace(initialUrl = '/app/marketplace?type=skill') {
   const root = createRootRoute()
   const marketplace = createRoute({
     getParentRoute: () => root,
     path: '/app/marketplace',
     validateSearch: MarketplaceRoute.options.validateSearch,
+    beforeLoad: (context) =>
+      (MarketplaceRoute.options.beforeLoad as (context: { search: MarketplaceSearchParams }) => void)(context),
     component: MarketplaceRoute.options.component
   })
+  const installedSkills = createRoute({
+    getParentRoute: () => root,
+    path: '/app/marketplace/skills',
+    component: () => <h1>Installed skills</h1>
+  })
   const router = createRouter({
-    routeTree: root.addChildren([marketplace]),
-    history: createMemoryHistory({ initialEntries: ['/app/marketplace'] })
+    routeTree: root.addChildren([marketplace, installedSkills]),
+    history: createMemoryHistory({ initialEntries: [initialUrl] })
   })
   await router.load()
   render(
@@ -74,11 +81,24 @@ async function renderMarketplace() {
   return router
 }
 
-function openCatalog(router: Awaited<ReturnType<typeof renderMarketplace>>, search: MarketplaceSearchParams = {}) {
+function openCatalog(
+  router: Awaited<ReturnType<typeof renderMarketplace>>,
+  search: MarketplaceSearchParams = { type: 'skill' }
+) {
   return act(async () => {
     await router.navigate({ to: '/app/marketplace', search })
   })
 }
+
+it('opens installed skills from the Extensions root and preserves explicitly linked catalogs', async () => {
+  const router = await renderMarketplace('/app/marketplace')
+  expect(await screen.findByRole('heading', { name: 'Installed skills' })).toBeVisible()
+
+  await openCatalog(router, { source: 'curated' })
+  expect(screen.getByRole('button', { name: 'Skill source: Picks' })).toBeVisible()
+  await openCatalog(router, { mcpView: 'sources' })
+  expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
+})
 
 it('shows a standalone plugin manifest without an official badge, download action or catalog access', async () => {
   const user = userEvent.setup()
@@ -420,7 +440,7 @@ it('ranks curated skill categories, folds small ones into Other, and filters by 
   await user.click(localized.getByRole('button', { name: '产品与规划' }))
   expect(screen.getByRole('button', { name: /Roadmap helper Read files/ })).toBeVisible()
   expect(screen.queryByRole('button', { name: /Website helper Read files/ })).not.toBeInTheDocument()
-  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  await waitFor(() => expect(router.state.location.search).toEqual({ type: 'skill', source: 'curated' }))
 })
 afterEach(() => {
   cleanup()
@@ -431,19 +451,7 @@ afterEach(() => {
 
 it('keeps resource and MCP source choices in sync with the route when reopened', async () => {
   const user = userEvent.setup()
-  const root = createRootRoute()
-  const marketplace = createRoute({
-    getParentRoute: () => root,
-    path: '/app/marketplace',
-    validateSearch: MarketplaceRoute.options.validateSearch,
-    component: MarketplaceRoute.options.component
-  })
-  const router = createRouter({
-    routeTree: root.addChildren([marketplace]),
-    history: createMemoryHistory({ initialEntries: ['/app/marketplace?mcpView=sources'] })
-  })
-  await router.load()
-  render(<RouterProvider router={router} />)
+  const router = await renderMarketplace('/app/marketplace?mcpView=sources')
   expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
   await user.click(screen.getByRole('button', { name: 'Picks' }))
@@ -456,6 +464,6 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   await openCatalog(router, { type: 'skill', source: 'skills.sh' })
   await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
   await user.click(screen.getByRole('menuitemradio', { name: 'Picks' }))
-  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  await waitFor(() => expect(router.state.location.search).toEqual({ type: 'skill', source: 'curated' }))
   expect(screen.getByRole('button', { name: 'Skill source: Picks' })).toBeVisible()
 })

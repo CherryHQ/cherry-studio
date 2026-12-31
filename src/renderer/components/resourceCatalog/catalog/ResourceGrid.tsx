@@ -59,7 +59,7 @@ const logger = loggerService.withContext('ResourceGrid')
 
 const GRID_GAP_PX = 12
 const RESOURCE_CARD_ROW_ESTIMATE_PX = 92
-const SKILL_LIST_ROW_ESTIMATE_PX = 64
+const SETTINGS_LIST_ROW_ESTIMATE_PX = 64
 
 interface Props {
   resources: ResourceItem[]
@@ -395,9 +395,9 @@ export const ResourceGrid: FC<Props> = ({
     ) : (
       <Button
         variant="default"
-        size={isSettings ? 'default' : 'sm'}
+        size="sm"
         onClick={() => onCreate(activeResourceType)}
-        className="shrink-0">
+        className={cn('shrink-0', isSettings && 'h-8')}>
         <Plus size={isSettings ? 16 : 12} className="lucide-custom" />
         <span>{t('library.create_menu.create', { type: t(RESOURCE_TYPE_META[activeResourceType].labelKey) })}</span>
       </Button>
@@ -676,33 +676,35 @@ function ResourceGridLoadingState({
   variant: NonNullable<Props['variant']>
 }) {
   const count = Math.max(columnCount, 1) * 4
-  const isSkillList = variant === 'settings' && resourceType === 'skill'
+  const isSettingsList = variant === 'settings'
 
   return (
     <div
-      className={cn('grid', !isSkillList && 'gap-3')}
+      className={cn('grid', !isSettingsList && 'gap-3')}
       data-testid="resource-grid-loading"
       style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}>
       {Array.from({ length: count }, (_, index) => (
         <div
           key={index}
           className={cn(
-            !isSkillList &&
+            !isSettingsList &&
               'rounded-lg border border-border-subtle bg-[var(--resource-card-background,var(--card))] p-3.5'
           )}
           style={
-            resourceType === 'skill' && !isSkillList
+            resourceType === 'skill' && !isSettingsList
               ? { backgroundColor: 'var(--settings-group-background, var(--card))' }
               : undefined
           }>
-          <div className={cn('flex items-center gap-3', isSkillList && 'py-1')}>
-            {!isSkillList && <Skeleton className="size-10 rounded-lg" />}
+          <div className={cn('flex items-center gap-3', isSettingsList && 'py-1')}>
+            {(!isSettingsList || resourceType === 'agent') && (
+              <Skeleton className={cn('shrink-0 rounded-lg', isSettingsList ? 'size-8' : 'size-10')} />
+            )}
             <div className="min-w-0 flex-1 space-y-2">
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-3 w-full" />
             </div>
           </div>
-          {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
+          {isSettingsList && <SettingDivider className={settingsFlatDividerClassName} />}
         </div>
       ))}
     </div>
@@ -736,7 +738,7 @@ function VirtualizedResourceGrid({
   onLaunchSkill,
   onManagePlugin
 }: VirtualizedResourceGridProps) {
-  const isSkillList = variant === 'settings' && columnCount === 1 && resources[0]?.type === 'skill'
+  const isSettingsList = variant === 'settings'
   const rows = useMemo(() => {
     const nextRows: ResourceItem[][] = []
     for (let i = 0; i < resources.length; i += columnCount) {
@@ -748,7 +750,7 @@ function VirtualizedResourceGrid({
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => (isSkillList ? SKILL_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
+    estimateSize: () => (isSettingsList ? SETTINGS_LIST_ROW_ESTIMATE_PX : RESOURCE_CARD_ROW_ESTIMATE_PX + GRID_GAP_PX),
     overscan: 4
   })
 
@@ -761,7 +763,7 @@ function VirtualizedResourceGrid({
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
-            className={cn('grid', !isSkillList && 'gap-3 pb-3')}
+            className={cn('grid', !isSettingsList && 'gap-3 pb-3')}
             style={{
               position: 'absolute',
               top: 0,
@@ -784,13 +786,13 @@ function VirtualizedResourceGrid({
                 onManagePlugin={onManagePlugin}
               />
             ))}
-            {isSkillList && <SettingDivider className={settingsFlatDividerClassName} />}
+            {isSettingsList && <SettingDivider className={settingsFlatDividerClassName} />}
           </div>
         )
       })}
     </div>
   )
-  return isSkillList ? (
+  return isSettingsList ? (
     <SettingGroup variant="plain" className="mt-0 border-t-0 pt-0">
       {grid}
     </SettingGroup>
