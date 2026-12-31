@@ -40,6 +40,12 @@ describe('places of the captions', () => {
     expect(widenBox(BOX, 1000, SCREEN, held)).toEqual({ ...BOX, width: 1000, x })
   })
 
+  it('keeps centred captions centred through any number of small steps', () => {
+    let box = boxAtSpot('bottom_center', BOX, SCREEN)
+    for (let width = 801; width <= 1001; width += 25) box = widenBox(box, width, SCREEN, 'center')
+    expect(spotOf(box, SCREEN)).toBe('bottom_center')
+  })
+
   it('moves wider captions back onto the display', () => {
     expect(widenBox({ ...BOX, x: 2500 }, 1800, SCREEN, 'left')).toMatchObject({ x: 1560, width: 1800 })
   })

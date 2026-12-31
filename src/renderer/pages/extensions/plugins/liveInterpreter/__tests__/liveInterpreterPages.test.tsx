@@ -345,6 +345,34 @@ describe('captions', () => {
     expect(places().at(-1)).toEqual({ box: { x: 16, y: 724, width: 994, height: 160 }, width: 69 })
   })
 
+  it('counts every key press, also while an earlier one is still being saved', async () => {
+    const answers: (() => void)[] = []
+    openAt(CAPTIONS)
+    const width = await screen.findByRole('slider', { name: 'Width' })
+    captionIpc.answer('ai.interpretation.caption_window.set_place', (input) => {
+      const { box, width } = input as PlaceChange
+      const place = { ...USUAL_PLACE, anchor: box!, width, moved: true }
+      return new Promise((resolve) => answers.push(() => resolve(place)))
+    })
+    width.focus()
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    // The main process tells every window about the first change after the second one was made.
+    const [first] = places()
+    await act(async () =>
+      captionIpc.emit('ai.interpretation.caption_window.place_changed', {
+        ...USUAL_PLACE,
+        anchor: first.box!,
+        width: first.width,
+        moved: true
+      })
+    )
+    await userEvent.keyboard('{ArrowRight}')
+    expect(places().map(({ width }) => width)).toEqual([65, 66, 67])
+    await act(async () => answers.forEach((answer) => answer()))
+    expect(width).toHaveAttribute('aria-valuetext', '67%')
+    expect(chosenSpot()).toBe('Bottom center')
+  })
+
   it('follows captions that were dragged on the screen itself', async () => {
     openAt(CAPTIONS)
     await captions()

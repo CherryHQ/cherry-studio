@@ -46,7 +46,8 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
 
   return (
     <div
-      className="relative"
+      // Windows have fonts of their own, and the captions look the same in each.
+      className="relative font-sans"
       style={{
         height: metrics.height,
         paddingLeft: speakers.size ? metrics.labelWidth : 0,
