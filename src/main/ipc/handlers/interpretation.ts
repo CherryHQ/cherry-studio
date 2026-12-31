@@ -1,0 +1,30 @@
+import { application } from '@application'
+import { interpretationIpcError } from '@main/ai/interpretation/InterpretationRuntimeError'
+import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
+import type { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
+import type { IpcHandlersFor } from '@shared/ipc/types'
+
+async function callInterpretation<T>(operation: (service: InterpretationSessionService) => T | Promise<T>): Promise<T> {
+  try {
+    return await operation(application.get('InterpretationSessionService'))
+  } catch (error) {
+    throw interpretationIpcError(error)
+  }
+}
+
+export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequestSchemas> = {
+  'ai.interpretation.engine.list': () => callInterpretation((service) => service.listEngines()),
+  'ai.interpretation.session.start': (input) => callInterpretation((service) => service.start(input)),
+  'ai.interpretation.session.set_directions': ({ sessionId, directions }) =>
+    callInterpretation((service) => service.setDirections(sessionId, directions)),
+  'ai.interpretation.session.pause': ({ sessionId }) => callInterpretation((service) => service.pause(sessionId)),
+  'ai.interpretation.session.resume': ({ sessionId }) => callInterpretation((service) => service.resume(sessionId)),
+  'ai.interpretation.session.stop': ({ sessionId }) => callInterpretation((service) => service.stop(sessionId)),
+  'ai.interpretation.session.get_snapshot': () => callInterpretation((service) => service.getSnapshot()),
+  'ai.interpretation.caption_window.set_layout': async (layout, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').setLayout(senderId, layout),
+  'ai.interpretation.caption_window.drag': async (step, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').drag(senderId, step),
+  'ai.interpretation.caption_window.move_by': async (offset, { senderId }) =>
+    application.get('InterpretationCaptionWindowService').moveBy(senderId, offset)
+}

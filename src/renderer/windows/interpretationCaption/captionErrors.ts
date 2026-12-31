@@ -1,0 +1,22 @@
+import { interpretationErrorCodes, type InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+
+export const ERROR_KEYS = {
+  busy: 'interpretation.error.busy',
+  invalid_request: 'interpretation.error.engine_failed',
+  engine_not_found: 'interpretation.error.engine_not_found',
+  model_required: 'interpretation.error.model_required',
+  key_required: 'interpretation.error.key_required',
+  unsupported: 'interpretation.error.unsupported',
+  language_unsupported: 'interpretation.error.language_unsupported',
+  connection_lost: 'interpretation.error.connection_lost',
+  engine_failed: 'interpretation.error.engine_failed',
+  service_stopped: 'interpretation.error.service_stopped'
+} as const satisfies Record<InterpretationErrorReason, string>
+
+/** Why the main process refused a command. */
+export function refusalReason(error: unknown): InterpretationErrorReason {
+  const reasons = Object.keys(interpretationErrorCodes) as InterpretationErrorReason[]
+  const code = error instanceof IpcError ? error.code : undefined
+  return reasons.find((reason) => interpretationErrorCodes[reason] === code) ?? 'engine_failed'
+}

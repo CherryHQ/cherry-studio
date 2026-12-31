@@ -1,0 +1,59 @@
+import type {
+  CaptionSegment,
+  InterpretationDirection,
+  InterpretationEngineInfo,
+  InterpretationGap,
+  InterpretationListeningState
+} from '@shared/ai/interpretation'
+import type { SpeechPcmChunk } from '@shared/ai/voice'
+import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+
+export type InterpretationEngineEvent =
+  | { readonly type: 'segment'; readonly segment: CaptionSegment }
+  /** Report the gap before the connection returns. Reconnecting is the engine's own job. */
+  | { readonly type: 'connection'; readonly connected: boolean }
+  | { readonly type: 'gap'; readonly gap: InterpretationGap }
+  /** Only for an engine that detects speech itself. Host detection uses `reportListening`. */
+  | { readonly type: 'listening'; readonly listening: InterpretationListeningState }
+  /** The engine cannot continue. The session ends and the engine's signal aborts. */
+  | { readonly type: 'failed'; readonly reason: InterpretationErrorReason }
+
+export interface InterpretationEngineRequest {
+  readonly directions: readonly InterpretationDirection[]
+  /** Session time when this run begins. Above zero when the engine is restarted to change direction. */
+  readonly startMs: number
+  /** Aborts when the run ends for any reason. Release everything at once; later events are ignored. */
+  readonly signal: AbortSignal
+  readonly emit: (event: InterpretationEngineEvent) => void
+}
+
+/** Controls of a started engine. The service never overlaps calls, except `write`. */
+export interface InterpretationEngineRun {
+  /**
+   * Mono 16 kHz audio. `startFrame / 16` is the session time in milliseconds that segments and gaps refer to.
+   * The audio is continuous, silence included. `startFrame` only jumps forward where sound was lost, which is
+   * reported as a gap, or while the microphone was opening.
+   * Called while running or reconnecting. Must not block: the engine owns any buffering.
+   */
+  write(chunk: SpeechPcmChunk): void
+  /** No audio follows. Finish the open segment, then resolve. */
+  pause(): Promise<void>
+  resume(): Promise<void>
+  /** Settle the last segment, then resolve. While disconnected, report the gap so far first. */
+  stop(): Promise<void>
+  /**
+   * Settle the open segment, use the new directions from there on, then resolve. Audio keeps arriving meanwhile.
+   * Leave it out if the engine cannot switch: the service then stops this run and starts the engine again.
+   */
+  setDirections?(directions: readonly InterpretationDirection[]): Promise<void>
+}
+
+/** `Omit` alone would merge the local and cloud variants. */
+type WithoutId<T> = T extends unknown ? Omit<T, 'id'> : never
+
+export interface InterpretationEngine {
+  readonly id: string
+  getInfo(): Promise<WithoutId<InterpretationEngineInfo>>
+  /** Resolves when the engine can take audio. */
+  start(request: InterpretationEngineRequest): Promise<InterpretationEngineRun>
+}

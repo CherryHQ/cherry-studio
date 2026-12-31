@@ -18,6 +18,7 @@ sources:
 - **工具审批（`src/main/ai/toolApproval/`）**：主进程是审批决策的唯一权威；渲染进程通过 IPC 提交决策并回读权威状态。
 - **提供商与端点解析（`src/main/ai/provider/`）**：预设注册表提供商拥有主机事实；`Provider.endpointConfigs[ep].adapterFamily` 拥有 SDK 方言选择；用户提供商记录拥有连接增量覆盖；助手拥有单次请求模型选择。
 - **本地模型（`@ref src/main/ai/localModel/LocalModelService.ts#LocalModelService`）**：拥有本地 embedding、OCR、脱敏、ASR、TTS 与 LLM 模型包目录、经校验的获取/安装流程，以及独立工具进程推理生命周期。
+- **同声传译（[`src/main/ai/interpretation/`](../../../../src/main/ai/interpretation/README.md)）**：`InterpretationSessionService` 拥有唯一的传译会话、会话字幕以及引擎边界；`VoiceSessionService` 拥有音频预留，使传译不与听写和朗读同时进行。
 
 ## 领域模型
 

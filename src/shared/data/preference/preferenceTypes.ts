@@ -93,6 +93,10 @@ export enum SelectionFilterMode {
   Blacklist = 'blacklist'
 }
 
+export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'original'
+/** Colours only. Size, lines and opacity are separate choices. */
+export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
+
 export const SELECTION_ACTION_RUNNERS = ['default', 'assistant', 'agent'] as const
 export type SelectionActionRunner = (typeof SELECTION_ACTION_RUNNERS)[number]
 export const SELECTION_ACTION_RUNNER = {

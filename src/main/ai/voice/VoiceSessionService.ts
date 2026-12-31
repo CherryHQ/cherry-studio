@@ -5,7 +5,15 @@ import { session as electronSession } from 'electron'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import {
+  BaseService,
+  DependsOn,
+  type Disposable,
+  Injectable,
+  Phase,
+  ServicePhase,
+  toDisposable
+} from '@main/core/lifecycle'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { WindowType } from '@main/core/window/types'
 import { MediaKind } from '@main/services/mediaProtocol'
@@ -121,6 +129,7 @@ export class VoiceSessionService extends BaseService {
   private readonly sessions = new Map<string, Session>()
   private active?: ActiveOperation
   private lease?: Session
+  private audioReserved = false
   private sleepHold?: Disposable
   private powerEpoch = 0
   private revision = 0
@@ -911,6 +920,7 @@ export class VoiceSessionService extends BaseService {
   ): Session {
     this.requireAdmission()
     this.requireOwner(owner)
+    if (this.audioReserved) throw new VoiceRuntimeError('busy')
     const existing = this.sessions.get(id)
     if (existing) {
       this.assertOwner(existing, owner)
@@ -955,6 +965,30 @@ export class VoiceSessionService extends BaseService {
     session.attach()
     this.sessions.set(id, session)
     return session
+  }
+
+  /**
+   * Holds audio for a capture that this service does not own, such as live interpretation.
+   * Stops speech, refuses while any other voice session exists, and blocks new ones until disposed.
+   */
+  async reserveAudio(): Promise<Disposable> {
+    this.requireAdmission()
+    const sessions = [...this.sessions.values()]
+    if (this.audioReserved || sessions.some(({ kind }) => kind !== 'playback')) throw new VoiceRuntimeError('busy')
+    this.audioReserved = true
+    const reservation = toDisposable(() => {
+      this.audioReserved = false
+    })
+    try {
+      for (const session of sessions) {
+        if (this.lease === session && !session.closed) this.sendCommand(session, 'stop')
+        await this.closeSession(session, true)
+      }
+      return reservation
+    } catch (error) {
+      reservation.dispose()
+      throw error
+    }
   }
 
   private acquireLease(session: Session): void {

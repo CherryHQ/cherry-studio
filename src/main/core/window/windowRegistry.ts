@@ -643,6 +643,56 @@ export const WINDOW_TYPE_REGISTRY: Partial<Record<WindowType, WindowTypeMetadata
     }
   },
 
+  // Live interpretation captions. InterpretationCaptionWindowService owns when it opens and where it is.
+  [WindowType.InterpretationCaption]: {
+    type: WindowType.InterpretationCaption,
+    lifecycle: 'singleton',
+    htmlPath: 'windows/interpretationCaption/index.html',
+    // The window appears while someone works in another application, so it is shown without focus.
+    showMode: 'manual',
+    windowOptions: {
+      width: 800,
+      height: 200,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      autoHideMenuBar: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false, // [macOS] must be false, as for the toolbar
+      hasShadow: false,
+      thickFrame: false,
+      roundedCorners: false,
+      // Unlike the toolbar it stays focusable everywhere: its controls have to work from the keyboard.
+      platformOverrides: {
+        mac: {
+          type: 'panel',
+          hiddenInMissionControl: true,
+          acceptFirstMouse: true
+        },
+        win: { type: 'toolbar' },
+        linux: { type: 'toolbar' }
+      },
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+        devTools: isDev
+      }
+    },
+    behavior: {
+      alwaysOnTop: { level: 'screen-saver' },
+      // Same as the toolbar: visible over full-screen apps without transforming the process type.
+      visibleOnAllWorkspaces: { enabled: true, visibleOnFullScreen: true, skipTransformProcessType: true },
+      macShowInDock: false
+    },
+    quirks: {
+      reapplyAlwaysOnTop: true
+    }
+  },
+
   // Full-display capture overlay — one instance per display, opened and dismissed together.
   // Pooled because a session creates N windows at once and users re-trigger it repeatedly.
   [WindowType.Screenshot]: {
