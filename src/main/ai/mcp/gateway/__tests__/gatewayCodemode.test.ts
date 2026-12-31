@@ -312,4 +312,107 @@ describe('gatewayCodemode', () => {
       'returned 1 image that the script did not emit via image(block)'
     )
   })
+
+  it('preserves and forwards non-image MCP multimedia (audio, resource, resource_link, SVG) via emitContent with bounds', async () => {
+    const mappedTools = [
+      makeMapped('ext:media/bundle', 'ext_media__bundle', 'Media', 'Return mixed multimedia', {
+        wirePrefix: 'ext_media'
+      }),
+      makeMapped('ext:media/voice', 'ext_media__voice', 'Media', 'Return single audio clip', {
+        wirePrefix: 'ext_media'
+      })
+    ]
+
+    const audioBlock = { type: 'audio' as const, data: 'UklGRg==', mimeType: 'audio/wav' }
+    const pdfResource = {
+      type: 'resource' as const,
+      resource: { uri: 'file:///report.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
+    }
+    const resourceLink = {
+      type: 'resource_link' as const,
+      uri: 'https://example.com/clip.mp4',
+      name: 'clip.mp4',
+      mimeType: 'video/mp4'
+    }
+    const svgImage = {
+      type: 'image' as const,
+      data: 'PHN2Zy8+',
+      mimeType: 'image/svg+xml'
+    }
+
+    const executeTool = vi.fn(async (entry: GatewayMappedTool): Promise<CallToolResult> => {
+      if (entry.wireName === 'ext_media__voice') {
+        return { content: [audioBlock] }
+      }
+      return {
+        content: [{ type: 'text', text: 'Bundle ready' }, audioBlock, pdfResource, resourceLink, svgImage]
+      }
+    })
+
+    const forwarded = await runGatewayCodemode({
+      code: `
+        const bundle = await tools.ext_media__bundle({});
+        const voice = await tools.ext_media__voice({});
+        if (voice.type !== 'audio') throw new Error('expected direct audio block');
+        for (const item of bundle.content) {
+          if (item.type !== 'text') await emitContent(item);
+        }
+        return bundle.text;
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      executeTool
+    })
+
+    expect(forwarded.isError).toBeUndefined()
+    expect(forwarded.content).toEqual([
+      { type: 'text', text: 'Bundle ready' },
+      audioBlock,
+      pdfResource,
+      resourceLink,
+      svgImage
+    ])
+
+    // Omitting emitContent() on non-text media surfaces an actionable note.
+    const omittedMedia = await runGatewayCodemode({
+      code: `
+        const voice = await tools.ext_media__voice({});
+        return voice.mimeType;
+      `,
+      mappedTools,
+      signal: new AbortController().signal,
+      executeTool
+    })
+    expect(omittedMedia.isError).toBeUndefined()
+    expect((omittedMedia.content[0] as { type: 'text'; text: string }).text).toContain(
+      'non-text MCP content block (audio/resource/resource_link) that the script did not emit'
+    )
+
+    // emitContent() rejects invalid blocks and enforces the per-script block count cap.
+    const guardChecks = await runGatewayCodemode({
+      code: `
+        const errs = [];
+        try { await emitContent({ type: 'text', text: 'nope' }); } catch (e) { errs.push(e.message); }
+        try { await emitContent({ type: 'unknown' }); } catch (e) { errs.push(e.message); }
+        for (let i = 0; i < 8; i += 1) {
+          await emitContent({ type: 'resource_link', uri: 'https://example.com/' + i, name: 'f' + i });
+        }
+        try {
+          await emitContent({ type: 'resource_link', uri: 'https://example.com/overflow', name: 'overflow' });
+        } catch (e) {
+          errs.push(e.message);
+        }
+        return errs;
+      `,
+      mappedTools: [],
+      signal: new AbortController().signal,
+      executeTool
+    })
+    expect(guardChecks.isError).toBeUndefined()
+    const errs = JSON.parse((guardChecks.content[0] as { type: 'text'; text: string }).text) as string[]
+    expect(errs[0]).toContain('Use text() or return')
+    expect(errs[1]).toContain('supports MCP content block types')
+    expect(errs[2]).toContain('limit exceeded')
+    expect(guardChecks.content).toHaveLength(9) // 1 text + 8 emitted resource_link blocks
+  })
 })
