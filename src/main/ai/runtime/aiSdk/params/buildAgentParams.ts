@@ -3,6 +3,7 @@ import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'a
 import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
+import { withoutChatStreamUsage } from '@cherrystudio/model-runtime/retry'
 import { type AiPlugin, definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
@@ -100,7 +101,6 @@ import {
 import { createToolCallLimitStopCondition } from '../loop/toolLoopTermination'
 import type { AgentLoopHooks, AgentOptions } from '../loop/types'
 import { observeChatBodyPlugin } from '../retry/chatBodyRetry'
-import { withoutChatStreamUsage } from '../retry/chatStreamOptionsRetry'
 import { assembleSystemPrompt } from './assembleSystemPrompt'
 import { buildTelemetry } from './buildTelemetry'
 import { resolveCapabilities } from './capabilities'

@@ -3,12 +3,11 @@ import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { generateText, type LanguageModelMiddleware, streamText } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { ENDPOINT_TYPE } from '@shared/data/types/model'
-
 import {
   createDeepseekResponsesReasoningReplayPlugin,
   deepseekResponsesReasoningReplayFeature
-} from '../deepseekResponsesReasoningReplay'
+} from '@cherrystudio/model-runtime/runtime'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 async function getMiddleware(providerOptionsKey?: string): Promise<LanguageModelMiddleware> {
   const plugin = createDeepseekResponsesReasoningReplayPlugin(providerOptionsKey)

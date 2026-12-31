@@ -2,9 +2,8 @@ import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3Stream
 import { type LanguageModelMiddleware, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { openrouterReasoningFeature } from '@cherrystudio/model-runtime/runtime'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
-
-import { openrouterReasoningFeature } from '../openrouterReasoning'
 
 const PROMPT: LanguageModelV3CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'Question' }] }]
 

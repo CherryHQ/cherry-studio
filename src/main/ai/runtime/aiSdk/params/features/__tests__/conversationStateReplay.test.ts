@@ -6,6 +6,8 @@ import { createOllama } from 'ollama-ai-provider-v2'
 import { expect, it } from 'vitest'
 
 import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
+import { createConversationStateReplayFeature } from '@cherrystudio/model-runtime/runtime'
+import { runWithResponsesStoreObserver } from '@main/ai/utils/responsesSseNormalizer'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 
@@ -15,7 +17,8 @@ import { dropEmptyContentParts } from '../../../../../streamManager/persistence/
 import { withReasoningTimingMetadata } from '../../../../../streamManager/withReasoningTimingMetadata'
 import { withResponsesSseNormalizer } from '../../../../../utils/responsesSseNormalizer'
 import type { RequestScope } from '../../scope'
-import { conversationStateReplayFeature } from '../conversationStateReplay'
+
+const conversationStateReplayFeature = createConversationStateReplayFeature({ runWithResponsesStoreObserver })
 
 const origin = 'https://origin.invalid/v1'
 const other = 'https://other.invalid/v1'

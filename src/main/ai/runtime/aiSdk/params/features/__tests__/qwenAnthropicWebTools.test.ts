@@ -3,11 +3,12 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { generateText, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { createQwenAnthropicWebToolsMiddleware } from '@cherrystudio/model-runtime/middlewares'
 import { generateText as aiCoreGenerateText } from '@cherrystudio/model-runtime/runtime'
 import { providerToolPlugin } from '@cherrystudio/model-runtime/runtime'
+import { qwenAnthropicWebToolsFeature } from '@cherrystudio/model-runtime/runtime'
 
 import type { RequestScope } from '../../scope'
-import { createQwenAnthropicWebToolsMiddleware, qwenAnthropicWebToolsFeature } from '../qwenAnthropicWebTools'
 
 const marker = 'x-anthropic-billing-header: cc_entrypoint=cli;'
 

@@ -4,6 +4,7 @@ import type { LanguageModelMiddleware } from 'ai'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { gatewayUsageNormalizeFeature } from '@cherrystudio/model-runtime/runtime'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
@@ -17,7 +18,6 @@ import {
 } from '@data/services/AiUsageRecordService'
 import { generateOrderKeyBetween } from '@data/services/utils/orderKey'
 import { createLanguageUsageMiddleware } from '@main/ai/hooks/billingHook'
-import { gatewayUsageNormalizeFeature } from '@main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize'
 import { createAiUsageCaptureContext, createAiUsagePricingSnapshot } from '@main/ai/utils/usageCapture'
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({

@@ -2,7 +2,7 @@ import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { createStripReasoningReplayMiddleware } from '../stripReasoningReplay'
+import { createStripReasoningReplayMiddleware } from '@cherrystudio/model-runtime/middlewares'
 
 describe('strip middleware', () => {
   it('removes reasoning parts from assistant messages only', async () => {

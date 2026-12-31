@@ -2,7 +2,7 @@ import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { gatewayUsageNormalizeFeature } from '../gatewayUsageNormalize'
+import { gatewayUsageNormalizeFeature } from '@cherrystudio/model-runtime/runtime'
 
 async function getGatewayUsageNormalizeMiddleware(): Promise<LanguageModelMiddleware> {
   const [plugin] = gatewayUsageNormalizeFeature.contributeModelAdapters!({} as never)

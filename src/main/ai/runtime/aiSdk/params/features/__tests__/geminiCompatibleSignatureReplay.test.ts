@@ -4,13 +4,13 @@ import { wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
 import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
+import { conversationStateReplayFeature } from '@cherrystudio/model-runtime/runtime'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../../__tests__/fixtures'
 import { captureWithFetch } from '../../../../../provider/custom/__tests__/boundary/captureRequest'
 import type { RequestScope } from '../../scope'
-import { conversationStateReplayFeature } from '../conversationStateReplay'
 
 const origin = 'https://origin.invalid/v1'
 const models = ['gemini-3-flash-preview', 'gemini-4-argon'] as const

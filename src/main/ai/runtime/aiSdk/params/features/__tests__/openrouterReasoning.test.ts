@@ -5,6 +5,7 @@ import { generateText, readUIMessageStream, streamText, type ModelMessage, wrapL
 import { expect, it } from 'vitest'
 
 import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
+import { conversationStateReplayFeature, openrouterReasoningFeature } from '@cherrystudio/model-runtime/runtime'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -14,8 +15,6 @@ import { toModelMessages } from '../../../../../messages/messageRules'
 import { PersistenceListener } from '../../../../../streamManager/listeners/PersistenceListener'
 import { TemporaryChatBackend } from '../../../../../streamManager/persistence/backends/TemporaryChatBackend'
 import type { RequestScope } from '../../scope'
-import { conversationStateReplayFeature } from '../conversationStateReplay'
-import { openrouterReasoningFeature } from '../openrouterReasoning'
 
 const encryptedReasoningSse = readFileSync(
   new URL('./fixtures/openrouterEncryptedReasoning.sse', import.meta.url),

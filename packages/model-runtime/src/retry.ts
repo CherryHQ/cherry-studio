@@ -2,6 +2,8 @@ export { chatStreamOptionsRetry, withoutChatStreamUsage } from './retry/chatStre
 export {
   type ChatBudgetAttempt,
   type ChatBudgetStore,
+  type ChatRepair,
+  createChatBodyRetryController,
   createChatTokenFieldController,
   createNoopChatBudgetStore,
   createSingleFlightChatBudgetStore

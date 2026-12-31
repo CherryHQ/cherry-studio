@@ -4,11 +4,11 @@ import type { LanguageModelMiddleware } from 'ai'
 import { streamText, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { createAnchoredReasoningExtraction } from '@cherrystudio/model-runtime/middlewares'
+import { reasoningExtractionFeature } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { createOllamaWithImageModel } from '../../../../../provider/custom/ollama/ollamaProvider'
-import { reasoningExtractionFeature } from '../reasoningExtraction'
-import { createAnchoredReasoningExtraction } from '../reasoningExtractionMiddleware'
 
 const PROMPT: LanguageModelV3CallOptions['prompt'] = [
   { role: 'user', content: [{ type: 'text', text: 'Explain the answer' }] }

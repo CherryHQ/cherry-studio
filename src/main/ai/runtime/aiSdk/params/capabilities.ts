@@ -15,6 +15,7 @@ export interface ResolvedCapabilities {
   enableReasoning: boolean
   enableGenerateImage: boolean
   isSupportedToolUse: boolean
+  streamOutput?: boolean
   webSearchPluginConfig?: AppWebSearchPluginConfig
 }
 

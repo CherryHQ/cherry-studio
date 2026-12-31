@@ -2,7 +2,7 @@ import type { LanguageModelV3StreamPart, LanguageModelV3Usage } from '@ai-sdk/pr
 import type { LanguageModelMiddleware } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { gatewayUsageNormalizeFeature } from '@main/ai/runtime/aiSdk/params/features/gatewayUsageNormalize'
+import { gatewayUsageNormalizeFeature } from '@cherrystudio/model-runtime/runtime'
 
 const recordInvocation = vi.fn()
 

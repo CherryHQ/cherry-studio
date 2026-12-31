@@ -2,16 +2,15 @@ import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock'
 import type { LanguageModelV3CallOptions, LanguageModelV3FunctionTool, LanguageModelV3Message } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 
-import type { Assistant } from '@shared/data/types/assistant'
-import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
-import type { Provider } from '@shared/data/types/provider'
-
-import { transformAnthropicCacheParams } from '../anthropicCache'
 import {
   bedrockAnthropicCacheFeature,
   supportsBedrockOneHourCache,
-  transformBedrockCacheParams
-} from '../bedrockAnthropicCache'
+  transformBedrockCacheParams,
+  transformProviderAnthropicCacheParams as transformAnthropicCacheParams
+} from '@cherrystudio/model-runtime/runtime'
+import type { Assistant } from '@shared/data/types/assistant'
+import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 function makeProvider(cacheControl?: Provider['settings']['cacheControl']): Provider {
   return { id: 'aws-bedrock', settings: cacheControl === undefined ? {} : { cacheControl } } as Provider

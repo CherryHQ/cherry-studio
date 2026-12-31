@@ -3,8 +3,9 @@ import type { LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-
 import { wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { createProviderGrokReasoningReplayMiddleware as createGrokReasoningReplayMiddleware } from '@cherrystudio/model-runtime/runtime'
+
 import { rewriteGrokCliResponsesBody } from '../../../../../provider/grokCli'
-import { createGrokReasoningReplayMiddleware } from '../grokReasoningReplay'
 
 const reasoning = { type: 'reasoning', id: 'rs_1', summary: [], encrypted_content: 'opaque' }
 const prompt: LanguageModelV3CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }]

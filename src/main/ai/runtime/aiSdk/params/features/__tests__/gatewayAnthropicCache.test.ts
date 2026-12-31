@@ -3,11 +3,11 @@ import type { LanguageModelMiddleware } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import type { AiPlugin, AiRequestContext } from '@cherrystudio/model-runtime/runtime'
+import { gatewayAnthropicCacheFeature } from '@cherrystudio/model-runtime/runtime'
 import type { Provider } from '@shared/data/types/provider'
 
 import { collectFromFeatures } from '../../collectFromFeatures'
 import type { RequestScope } from '../../scope'
-import { gatewayAnthropicCacheFeature } from '../gatewayUsageNormalize'
 
 function makeProvider(cacheControl?: Provider['settings']['cacheControl']): Provider {
   return {

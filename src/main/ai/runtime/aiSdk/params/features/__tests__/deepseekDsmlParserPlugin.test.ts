@@ -13,7 +13,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
-import { createDeepseekDsmlParserPlugin } from '../deepseekDsmlParserPlugin'
+import { createDeepseekDsmlParserPlugin } from '@cherrystudio/model-runtime/runtime'
 
 async function getMiddleware(): Promise<LanguageModelMiddleware> {
   const plugin = createDeepseekDsmlParserPlugin()

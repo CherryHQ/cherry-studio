@@ -1,57 +1,47 @@
 /**
  * Internal request features — one bundle per concern. Order matters because
- * AI SDK plugin order is significant. Mirrors the prior `PluginBuilder.buildPlugins`
- * decision tree, now expressed as `RequestFeature.applies` gates.
+ * AI SDK plugin order is significant.
  *
- * Attachments (pdf/office/image/audio/video) are routed in `prepareChatMessages`
- * (`messages/attachmentRouting.ts`) — native inline or extracted text, with
- * `tools/adapters/aiSdk/builtin/ReadFileTool.ts` (`read_file`) paging the
- * overflow — so there is no
- * document-conversion middleware here.
+ * Portable wire/protocol features live in `@cherrystudio/model-runtime/runtime`
+ * (`wireFeatures.ts`); this file interleaves them with Desktop-only host features
+ * (devtools, contextBuild, privacyRedaction, cherryInImageCompression,
+ * toolSchemaCompatibility notifications, openaiVideo, steerYield, inLoopCompaction).
  */
 
+import {
+  createPortablePostRedactionWireFeatures,
+  createPortablePreContextWireFeatures
+} from '@cherrystudio/model-runtime/runtime'
+import { loggerService } from '@logger'
+import { runWithResponsesStoreObserver } from '@main/ai/utils/responsesSseNormalizer'
+import { VOLATILE_PROMPT_VARIABLES } from '@shared/ai/promptVariables'
+
 import type { RequestFeature } from '../feature'
-import { anthropicCacheFeature } from './anthropicCache'
-import { anthropicHeadersFeature } from './anthropicHeaders'
-import { anthropicThinkingBindingFeature } from './anthropicThinkingBinding'
-import { bedrockAnthropicCacheFeature } from './bedrockAnthropicCache'
+import type { RequestScope } from '../scope'
 import { cherryInImageCompressionFeature } from './cherryInImageCompression'
 import { contextBuildFeature } from './contextBuild'
-import { conversationStateReplayFeature } from './conversationStateReplay'
-import { deepseekDsmlParserFeature } from './deepseekDsmlParserPlugin'
-import { deepseekResponsesReasoningReplayFeature } from './deepseekResponsesReasoningReplay'
-import { deepseekResponsesToolOrderFeature } from './deepseekResponsesToolOrder'
 import { devtoolsFeature } from './devtools'
-import { flattenTextContentFeature } from './flattenTextContent'
-import { gatewayAnthropicCacheFeature, gatewayUsageNormalizeFeature } from './gatewayUsageNormalize'
-import { grokReasoningReplayFeature } from './grokReasoningReplay'
 import { inLoopCompactionFeature } from './inLoopCompaction'
-import { noThinkFeature } from './noThink'
 import { openaiVideoFeature } from './openaiVideo'
-import { openrouterReasoningFeature } from './openrouterReasoning'
 import { privacyRedactionFeature } from './privacyRedaction'
-import { providerUrlContextFeature } from './providerUrlContext'
-import { providerWebSearchFeature } from './providerWebSearch'
-import { qwenAnthropicWebToolsFeature } from './qwenAnthropicWebTools'
-import { qwenEnableThinkingFeature } from './qwenEnableThinking'
-import { qwenThinkingFeature } from './qwenThinking'
-import { reasoningExtractionFeature } from './reasoningExtraction'
 import { simulateStreamingFeature } from './simulateStreaming'
 import { steerYieldFeature } from './steerYield'
-import { stripReasoningReplayFeature } from './stripReasoningReplay'
 import { terminalToolFailureFeature } from './terminalToolFailure'
 import { toolSchemaCompatibilityFeature } from './toolSchemaCompatibility'
 
+const portablePreContext = createPortablePreContextWireFeatures<RequestScope>({
+  dsmlLogger: loggerService.withContext('deepseekDsmlParser'),
+  runWithResponsesStoreObserver
+})
+
+const portablePostRedaction = createPortablePostRedactionWireFeatures<RequestScope>({
+  noThinkLogger: loggerService.withContext('noThinkPlugin'),
+  volatilePromptVariables: VOLATILE_PROMPT_VARIABLES
+})
+
 export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   devtoolsFeature,
-  gatewayUsageNormalizeFeature,
-  // DeepSeek-only: re-extract DSML-markup tool calls from text before reasoning extraction.
-  deepseekDsmlParserFeature,
-  // DeepSeek-only: tag replayed reasoning so the Responses serializer passes it back (#18150).
-  deepseekResponsesReasoningReplayFeature,
-  grokReasoningReplayFeature,
-  conversationStateReplayFeature,
-  reasoningExtractionFeature,
+  ...portablePreContext,
   simulateStreamingFeature,
   // Must precede anthropic-cache: middleware array order = transformParams
   // order, and truncation has to rewrite tool results BEFORE cache markers
@@ -61,28 +51,12 @@ export const INTERNAL_FEATURES: readonly RequestFeature[] = [
   // Redact readable prompt content before cache markers or text flattening run.
   privacyRedactionFeature,
   cherryInImageCompressionFeature,
-  deepseekResponsesToolOrderFeature,
-  anthropicCacheFeature,
-  // Bedrock drops the `anthropic` markers above and reads message-level cache points instead.
-  bedrockAnthropicCacheFeature,
-  // Vercel AI Gateway drops the `anthropic` markers above and caches on its own option instead.
-  gatewayAnthropicCacheFeature,
-  anthropicHeadersFeature,
-  // Chat Completions gateways reject content-part arrays where a string is expected.
-  flattenTextContentFeature,
-  anthropicThinkingBindingFeature,
+  ...portablePostRedaction.beforeToolSchema,
   // Provider compatibility: strip unsupported schema keywords, then apply Gemini-specific tool filtering.
   toolSchemaCompatibilityFeature,
-  openrouterReasoningFeature,
-  noThinkFeature,
-  qwenThinkingFeature,
-  qwenEnableThinkingFeature,
-  // The HuggingFace router rejects reasoning input items — strip them on replay.
-  stripReasoningReplayFeature,
-  providerWebSearchFeature,
-  providerUrlContextFeature,
+  ...portablePostRedaction.afterToolSchema,
   openaiVideoFeature,
-  qwenAnthropicWebToolsFeature,
+  ...portablePostRedaction.afterVideo,
   // Stop when a trusted local tool cannot succeed without an external change.
   terminalToolFailureFeature,
   // Stop condition only (no plugins/hooks) — yields a chat turn when a steer is queued.

@@ -30,8 +30,8 @@ vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof ModelRuntime>()
   return {
     ...actual,
-    createExecutor: (...args: Parameters<typeof actual.createExecutor>) => {
-      if (useRealCreateExecutor) return actual.createExecutor(...args)
+    createExecutor: (...args: unknown[]) => {
+      if (useRealCreateExecutor) return (actual.createExecutor as (...args: unknown[]) => unknown)(...args)
       return Promise.resolve(mockCreateAgent()).then((mocked: any) => ({
         streamText: mocked.stream,
         generateText: mocked.generate

@@ -1,10 +1,11 @@
 import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 
+import { createFlattenTextContentMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { flattenTextContentFeature } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import type { RequestScope } from '../../scope'
-import { createFlattenTextContentMiddleware, flattenTextContentFeature } from '../flattenTextContent'
 
 const run = async (prompt: LanguageModelV3Prompt) => {
   const middleware = createFlattenTextContentMiddleware()
