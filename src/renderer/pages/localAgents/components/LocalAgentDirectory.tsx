@@ -710,6 +710,7 @@ export function LocalAgentDirectory({
                   : undefined,
               onNavigate: navigateToSelection,
               onCancelNavigation: cancelNavigation,
+              onAdvancedDirtyChange: setAdvancedDirty,
               preset: entry?.preset,
               agent: entry?.agent,
               detection: entry?.preset && detections.get(entry.preset.id),
@@ -743,6 +744,7 @@ export function LocalAgentDetails({
   pendingSelection,
   onNavigate,
   onCancelNavigation,
+  onAdvancedDirtyChange,
   preset,
   agent,
   detection,
@@ -760,6 +762,7 @@ export function LocalAgentDetails({
   pendingSelection?: string
   onNavigate: () => void
   onCancelNavigation: () => void
+  onAdvancedDirtyChange?: (dirty: boolean) => void
   preset?: LocalAgentPreset
   agent?: AgentEntity
   detection?: LocalAgentDetection
@@ -1624,7 +1627,7 @@ export function LocalAgentDetails({
           restoring={archived}
           busyAction={installing ? 'install' : busyAction}
           pendingSelection={pendingSelection}
-          onDirtyChange={setAdvancedDirty}
+          onDirtyChange={onAdvancedDirtyChange}
           feedback={feedback}
           onClose={closeEditor}
           onCancelNavigation={onCancelNavigation}
