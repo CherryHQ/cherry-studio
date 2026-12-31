@@ -1498,7 +1498,7 @@ export function Topics({
         if (assistantIconType === 'none') return undefined
 
         return (
-          <span className="text-muted-foreground flex size-6 items-center justify-center rounded-full bg-background-subtle">
+          <span className="flex size-6 items-center justify-center rounded-full bg-background-subtle text-muted-foreground">
             <Unlink aria-hidden="true" />
           </span>
         )
@@ -2118,7 +2118,7 @@ export function Topics({
         </SessionHoverPreviewGroup>
 
         {historyLoading && visibleFilteredTopics.length > 0 && (
-          <div className="text-foreground-tertiary shrink-0 px-3 py-2 text-center text-[11px]">
+          <div className="shrink-0 px-3 py-2 text-center text-[11px] text-foreground-tertiary">
             {t('common.loading')}
           </div>
         )}

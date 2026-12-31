@@ -1,13 +1,11 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import {
-  parseCommunityManifest,
-  parseOfficialManifest
-} from '../../src/main/features/plugins/package/official/manifest'
+import { parseCommunityManifest, parseOfficialManifest } from '@cherrystudio/agent-plugin-format/manifest'
+
+import { validateProject } from '../../packages/plugin-cli/src/project'
 import { packageDirectory, verifyPackage } from './package'
 import { generateSchemas } from './schemas'
-import { checkListing } from './target'
 
 async function run([command, ...args]: string[]) {
   const channel = args[0] === '--community' ? 'community' : 'official'
@@ -35,9 +33,10 @@ async function run([command, ...args]: string[]) {
     }
   } else {
     const parse = channel === 'community' ? parseCommunityManifest : parseOfficialManifest
-    const directory = statSync(path).isDirectory()
-    const { pluginId, version } = parse(readFileSync(directory ? join(path, 'plugin.json') : path))
-    if (directory) checkListing(path, version)
+    const {
+      manifest: { pluginId, version },
+      directory
+    } = validateProject(path, parse)
     console.log(`Valid ${directory ? 'plugin listing' : 'manifest'} for ${pluginId}@${version}`)
   }
 }

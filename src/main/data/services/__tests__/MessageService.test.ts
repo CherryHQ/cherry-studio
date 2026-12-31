@@ -683,6 +683,40 @@ describe('MessageService', () => {
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-user')?.updatedAt).toBe(400)
       expect(invalidatedRows.find((row) => row.id === 'm-a1-child-assistant')?.updatedAt).toBe(500)
     })
+
+    it('updates turnOptions when provided and preserves existing turnOptions when omitted', async () => {
+      await seedMultiModelTree()
+      const initialTurnOptions = { reasoningEffort: 'low' as const, serviceTier: 'flex' as const, fastMode: true }
+      const nextTurnOptions = { reasoningEffort: 'high' as const, serviceTier: 'standard' as const, fastMode: false }
+      dbh.db
+        .update(messageTable)
+        .set({
+          data: {
+            parts: [{ type: 'data-error', data: { message: 'failed' } }],
+            modelSelection: 'explicit',
+            turnOptions: initialTurnOptions
+          },
+          status: 'error'
+        })
+        .where(eq(messageTable.id, 'm-a1'))
+        .run()
+
+      const preserved = messageService.resetAssistantForRetry('m-a1')
+      expect(preserved.data).toMatchObject({ modelSelection: 'explicit', turnOptions: initialTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: initialTurnOptions
+      })
+
+      dbh.db.update(messageTable).set({ status: 'error' }).where(eq(messageTable.id, 'm-a1')).run()
+
+      const overridden = messageService.resetAssistantForRetry('m-a1', { turnOptions: nextTurnOptions })
+      expect(overridden.data).toMatchObject({ modelSelection: 'explicit', turnOptions: nextTurnOptions })
+      expect(messageService.getById('m-a1').data).toMatchObject({
+        modelSelection: 'explicit',
+        turnOptions: nextTurnOptions
+      })
+    })
   })
 
   describe('findPendingAssistantMessageIds', () => {
@@ -2147,6 +2181,31 @@ describe('MessageService', () => {
       expect(ids.has('side-child')).toBe(false)
       expect(ids.size).toBe(pathLength + 1)
     })
+  })
+
+  it('keeps a saved edit when an inline translation finishes or is removed', async () => {
+    const fileId = '019606a0-0000-7000-8000-00000000fa08'
+    await seedTopicWithRoot('topic-translation')
+    await seedFileEntry(fileId)
+    const data = partsWithPersistedToolOutput(fileId)
+    const { id } = messageService.create('topic-translation', { role: 'assistant', status: 'success', data })
+    const translation = { content: 'Translated', targetLanguage: 'en-us' }
+    messageService.update(id, { translation: { ...translation, content: '' } })
+    const parts = messageService.getById(id).data.parts!
+    const edited = { type: 'text' as const, text: 'Edited' }
+    messageService.update(id, { data: { parts: [edited, ...parts.slice(1)] } })
+
+    const route = messageHandlers['/messages/:id']
+    const reply = await route.PATCH({ params: { id }, query: undefined, body: { translation } })
+    const translated = { type: 'data-translation', data: translation }
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1], translated])
+    expect(reply).toMatchObject({
+      data: { parts: [edited, { output: { $deferredToolResult: { messageId: id } } }, translated] }
+    })
+
+    await route.PATCH({ params: { id }, query: undefined, body: { translation: null } })
+    expect(messageService.getById(id).data.parts).toEqual([edited, data.parts![1]])
+    expect(dbh.db.select().from(chatMessageFileRefTable).all()).toMatchObject([{ sourceId: id, fileEntryId: fileId }])
   })
 
   describe('update — parent validation', () => {

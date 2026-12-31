@@ -2855,6 +2855,8 @@
   "library.assistant_catalog.preview_description": "Tổng quan",
   "library.assistant_catalog.preview_prompt": "Lời nhắc",
   "library.assistant_catalog.title": "Thư viện Trợ lý",
+  "library.config.agent.field.auto_compact_pct.help": "Nén cuộc trò chuyện khi mức sử dụng ngữ cảnh đạt tỷ lệ phần trăm này của cửa sổ tự động nén, cửa sổ này nhỏ hơn cửa sổ đầy đủ của mô hình. Giá trị thấp hơn sẽ nén sớm hơn; tối đa là 80. CLAUDE_AUTOCOMPACT_PCT_OVERRIDE được đặt rõ ràng trong biến môi trường sẽ được ưu tiên.",
+  "library.config.agent.field.auto_compact_pct.label": "Ngưỡng tự động nén (%)",
   "library.config.agent.field.bootstrap_disabled.hint": "Không bao giờ hiển thị phần thiết lập cá nhân hóa ban đầu cho Agent này. Tắt tùy chọn này sẽ khôi phục quy tắc thông thường: chỉ ngừng hiển thị thiết lập sau khi đã hoàn tất hoặc từ chối.",
   "library.config.agent.field.bootstrap_disabled.label": "Tắt lời nhắc thiết lập",
   "library.config.agent.field.description.hint": "Giúp xác định mục đích của Agent này",

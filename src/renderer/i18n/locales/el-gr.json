@@ -2855,6 +2855,8 @@
   "library.assistant_catalog.preview_description": "Επισκόπηση",
   "library.assistant_catalog.preview_prompt": "Προτροπή",
   "library.assistant_catalog.title": "Βιβλιοθήκη Βοηθού",
+  "library.config.agent.field.auto_compact_pct.help": "Συμπίεση της συνομιλίας όταν η χρήση του πλαισίου φτάσει σε αυτό το ποσοστό του παραθύρου αυτόματης συμπίεσης, που είναι μικρότερο από το πλήρες παράθυρο του μοντέλου. Χαμηλότερες τιμές συμπιέζουν νωρίτερα· το μέγιστο είναι 80. Η ρητά ορισμένη τιμή CLAUDE_AUTOCOMPACT_PCT_OVERRIDE στις μεταβλητές περιβάλλοντος έχει προτεραιότητα.",
+  "library.config.agent.field.auto_compact_pct.label": "Εκκίνηση αυτόματης συμπίεσης (%)",
   "library.config.agent.field.bootstrap_disabled.hint": "Να μην εμφανίζεται ποτέ η αρχική ρύθμιση εξατομίκευσης για αυτόν τον Agent. Αν απενεργοποιήσετε αυτή την επιλογή, επανέρχεται ο κανονικός κανόνας: η ρύθμιση σταματά να εμφανίζεται μόνο αφού ολοκληρωθεί ή απορριφθεί.",
   "library.config.agent.field.bootstrap_disabled.label": "Απενεργοποίηση προτροπής ρύθμισης",
   "library.config.agent.field.description.hint": "Βοηθά στον εντοπισμό του σκοπού αυτού του πράκτορα",

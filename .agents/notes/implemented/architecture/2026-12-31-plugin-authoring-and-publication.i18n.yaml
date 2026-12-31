@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-31-plugin-authoring-and-publication.md
+2026-12-31-plugin-authoring-and-publication.md: 23ee000b1e4301d007221e0042779a1c737281c2
+2026-12-31-plugin-authoring-and-publication.zh.md: 9825e9d5dc1d9d79e0531e33da5ea92b760bddc8

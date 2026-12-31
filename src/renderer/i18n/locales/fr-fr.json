@@ -2855,6 +2855,8 @@
   "library.assistant_catalog.preview_description": "Aperçu",
   "library.assistant_catalog.preview_prompt": "Invite",
   "library.assistant_catalog.title": "Bibliothèque d'assistants",
+  "library.config.agent.field.auto_compact_pct.help": "Compacte la conversation lorsque l'utilisation du contexte atteint ce pourcentage de la fenêtre d'auto-compactage, plus petite que la fenêtre complète du modèle. Les valeurs basses compactent plus tôt ; le maximum est 80. Une valeur CLAUDE_AUTOCOMPACT_PCT_OVERRIDE définie explicitement dans les variables d'environnement prévaut.",
+  "library.config.agent.field.auto_compact_pct.label": "Seuil de compactage automatique (%)",
   "library.config.agent.field.bootstrap_disabled.hint": "Ne jamais afficher la configuration initiale de personnalisation pour cet agent. Désactiver cette option rétablit la règle habituelle : la configuration cesse de s’afficher uniquement après avoir été terminée ou refusée.",
   "library.config.agent.field.bootstrap_disabled.label": "Désactiver l’invite de configuration",
   "library.config.agent.field.description.hint": "Permet d’identifier l’usage de cet agent",

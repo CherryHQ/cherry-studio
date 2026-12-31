@@ -73,15 +73,15 @@ export function ResultCard({
           <OverflowTitle title={title}>
             <span className="truncate">{title}</span>
           </OverflowTitle>
-          {tag ? <span className="shrink-0 font-normal text-foreground-tertiary text-xs">{tag}</span> : null}
+          {tag ? <span className="shrink-0 text-xs font-normal text-foreground-tertiary">{tag}</span> : null}
           {badge}
         </ItemTitle>
         {description ? (
-          <ItemDescription className="line-clamp-1 text-wrap text-[13px] leading-5">{description}</ItemDescription>
+          <ItemDescription className="line-clamp-1 text-[13px] leading-5 text-wrap">{description}</ItemDescription>
         ) : null}
         {meta ? (
           <OverflowTitle title={meta}>
-            <div className="truncate text-foreground-tertiary text-xs leading-4">{meta}</div>
+            <div className="truncate text-xs leading-4 text-foreground-tertiary">{meta}</div>
           </OverflowTitle>
         ) : null}
       </ItemContent>
@@ -105,7 +105,7 @@ export function ResultCard({
               data-result-primary
               aria-label={primary.label}
               onClick={primary.onClick}
-              className="size-8 rounded-full transition-colors focus-visible:bg-foreground focus-visible:text-background group-hover/result:bg-foreground group-hover/result:text-background">
+              className="size-8 rounded-full transition-colors group-hover/result:bg-foreground group-hover/result:text-background focus-visible:bg-foreground focus-visible:text-background">
               <ArrowRight className="size-4 transition-transform group-hover/result:translate-x-0.5 motion-reduce:transition-none" />
             </Button>
           </Tooltip>
