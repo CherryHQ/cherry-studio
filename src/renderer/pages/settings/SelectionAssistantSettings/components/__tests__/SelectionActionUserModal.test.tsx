@@ -36,6 +36,7 @@ vi.mock('../SelectionActionIconPicker', async () => {
         <div>
           <output data-testid="saved-icon">{value}</output>
           <button
+            type="button"
             onClick={() =>
               onRoll?.(
                 new Promise<string | null>((resolve) => {
@@ -48,8 +49,12 @@ vi.mock('../SelectionActionIconPicker', async () => {
             }>
             start slow roll
           </button>
-          <button onClick={() => onChange('heart-pulse')}>pick heart-pulse</button>
-          <button onClick={() => onChange('')}>use default icon</button>
+          <button type="button" onClick={() => onChange('heart-pulse')}>
+            pick heart-pulse
+          </button>
+          <button type="button" onClick={() => onChange('')}>
+            use default icon
+          </button>
         </div>
       )
     }
