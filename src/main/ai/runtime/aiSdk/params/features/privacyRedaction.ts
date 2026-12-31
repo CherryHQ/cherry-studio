@@ -7,7 +7,7 @@ import type {
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
-import { definePlugin } from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { redactionAuditService, type RecordRedactionHitInput } from '@data/services/RedactionAuditService'
 import { loggerService } from '@logger'
 import { hasAnthropicThinkingCredential } from '@main/ai/messages/anthropicThinking'

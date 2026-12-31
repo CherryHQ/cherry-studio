@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createDeepseekResponsesReasoningReplayMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isDeepSeekModel } from '@shared/utils/model'
 

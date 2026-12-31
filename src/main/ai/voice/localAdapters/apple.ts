@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import type { SpeechModelV3, TranscriptionModelV3 } from '@ai-sdk/provider'
 
-import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/ai-core'
+import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/model-runtime/runtime'
 import { SystemSpeechError } from '@cherrystudio/system-speech/contracts'
 import { loggerService } from '@logger'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'

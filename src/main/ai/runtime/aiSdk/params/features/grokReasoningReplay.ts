@@ -1,7 +1,7 @@
 import type { LanguageModelMiddleware } from 'ai'
 
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createGrokReasoningReplayMiddleware as createPortableGrokReasoningReplayMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { getRawModelId } from '@shared/utils/model'

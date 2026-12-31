@@ -1,8 +1,8 @@
 ---
 description: Detailed reference for conversation list sorting, Agent mode controls, next-prompt suggestions, and ordinary persisted chat context budgets and overflow recovery
 sources:
-  - packages/aiCore/src/contextOverflow.ts
-  - packages/aiCore/src/core/context
+  - packages/model-runtime/src/errors/contextOverflow.ts
+  - src/main/ai/context
   - src/renderer/components/chat
   - src/renderer/components/composer
   - src/renderer/pages/agents/messages

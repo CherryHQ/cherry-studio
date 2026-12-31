@@ -23,15 +23,15 @@ import { net } from 'electron'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import { createCherryIn } from '@cherrystudio/model-runtime/providers'
 import {
-  createAgent,
   generateText as aiCoreGenerateText,
   resolveLanguageModel,
   streamText
-} from '@cherrystudio/ai-core'
-import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+} from '@cherrystudio/model-runtime/runtime'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import { createAgent } from '@main/ai/runtime/aiSdk/createAgent'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'

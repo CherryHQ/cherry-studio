@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { SpeechModelV3 } from '@ai-sdk/provider'
 
 import { application } from '@application'
-import type { SpeechOptions } from '@cherrystudio/ai-core'
+import type { SpeechOptions } from '@cherrystudio/model-runtime/runtime'
 import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { regionService } from '@main/services/RegionService'

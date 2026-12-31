@@ -13,7 +13,7 @@
 
 import { devToolsMiddleware } from '@ai-sdk/devtools'
 
-import { definePlugin } from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { isDev } from '@main/core/platform'
 
 import type { RequestFeature } from '../feature'

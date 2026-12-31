@@ -37,7 +37,7 @@ describe('createDesktopModelRuntime', () => {
 
   it('dispatches standard requests via Electron net.fetch and longRunning requests via undici Agent', async () => {
     const netSpy = vi.mocked(net.fetch).mockResolvedValueOnce(new Response('via-net'))
-    const globalSpy = vi.fn(async () => new Response('via-undici'))
+    const globalSpy = vi.fn<typeof globalThis.fetch>(async () => new Response('via-undici'))
     vi.stubGlobal('fetch', globalSpy)
 
     const dummyRoute = {

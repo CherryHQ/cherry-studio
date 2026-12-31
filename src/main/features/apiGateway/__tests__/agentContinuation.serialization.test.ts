@@ -2,7 +2,7 @@ import type { MessageCreateParams } from '@anthropic-ai/sdk/resources/messages'
 import { generateText } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { createCherryIn } from '@cherrystudio/model-runtime'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 
 import { AnthropicMessageConverter } from '../adapters/converters/AnthropicMessageConverter'

@@ -2,7 +2,7 @@ import type { LanguageModelV3StreamPart, LanguageModelV3Usage } from '@ai-sdk/pr
 import type { LanguageModelMiddleware } from 'ai'
 import { isPlainObject } from 'es-toolkit'
 
-import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
+import { type AiPlugin, definePlugin } from '@cherrystudio/model-runtime/runtime'
 import {
   type AiUsageCaptureContext,
   aiUsageRecordService,

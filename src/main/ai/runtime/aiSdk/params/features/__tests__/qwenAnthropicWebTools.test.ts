@@ -3,8 +3,8 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { generateText, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { generateText as aiCoreGenerateText } from '@cherrystudio/ai-core'
-import { providerToolPlugin } from '@cherrystudio/ai-core/built-in/plugins'
+import { generateText as aiCoreGenerateText } from '@cherrystudio/model-runtime/runtime'
+import { providerToolPlugin } from '@cherrystudio/model-runtime/runtime'
 
 import type { RequestScope } from '../../scope'
 import { createQwenAnthropicWebToolsMiddleware, qwenAnthropicWebToolsFeature } from '../qwenAnthropicWebTools'

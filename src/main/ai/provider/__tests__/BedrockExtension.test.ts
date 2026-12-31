@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { coreExtensions, type ProviderExtensionConfig } from '@cherrystudio/ai-core/provider'
+import { coreExtensions, type ProviderExtensionConfig } from '@cherrystudio/model-runtime/runtime'
 import { readProviderRegistry } from '@cherrystudio/provider-registry/node'
 
 import { extensions } from '../extensions'

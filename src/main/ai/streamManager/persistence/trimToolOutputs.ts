@@ -22,8 +22,8 @@
 
 import { getToolName, isToolUIPart } from 'ai'
 
-import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { computeHeadTailExcerpt } from '@main/ai/context'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import {
   externalizeToolOutputMediaInParts,

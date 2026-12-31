@@ -4,7 +4,7 @@ import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import { APICallError } from 'ai'
 import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 
-import { definePlugin } from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 

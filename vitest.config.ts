@@ -117,30 +117,12 @@ export default defineConfig({
           }
         }
       },
-      // aiCore 包单元测试配置
-      {
-        extends: 'packages/aiCore/vitest.config.ts',
-        test: {
-          name: 'aiCore',
-          environment: 'node',
-          // Extending the package config bypasses root config inheritance.
-          maxWorkers,
-          include: [
-            'packages/aiCore/**/*.{test,spec}.{ts,tsx}',
-            'packages/aiCore/**/__tests__/**/*.{test,spec}.{ts,tsx}'
-          ],
-          benchmark: {
-            include: ['packages/aiCore/**/*.bench.{ts,tsx}', 'packages/aiCore/**/__tests__/**/*.bench.{ts,tsx}']
-          }
-        }
-      },
       // shared 包单元测试配置
       {
         extends: true,
         resolve: {
           alias: {
             '@shared': resolve('src/shared'),
-            '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
             '@cherrystudio/model-runtime/host': resolve('packages/model-runtime/src/host.ts'),
             '@cherrystudio/model-runtime/errors': resolve('packages/model-runtime/src/errors.ts'),
             '@cherrystudio/model-runtime/usage': resolve('packages/model-runtime/src/usage.ts'),
@@ -178,7 +160,6 @@ export default defineConfig({
         resolve: {
           alias: {
             '@shared': resolve('src/shared'),
-            '@cherrystudio/ai-core/contextOverflow': resolve('packages/aiCore/src/contextOverflow.ts'),
             '@cherrystudio/model-runtime/errors': resolve('packages/model-runtime/src/errors.ts'),
             '@cherrystudio/model-runtime/types': resolve('packages/model-runtime/src/types.ts'),
             '@cherrystudio/model-runtime/route': resolve('packages/model-runtime/src/route.ts'),
@@ -336,7 +317,6 @@ export default defineConfig({
         ['agent-runtime-codex', 'tests'],
         ['agent-runtime-cursor', 'tests'],
         ['agent-runtime-claude-code', 'tests'],
-        ['ai-sdk-provider', 'src'],
         ['cherry-avatar', 'src'],
         ['remote-protocol', 'tests'],
         ['remote-transport', 'tests'],

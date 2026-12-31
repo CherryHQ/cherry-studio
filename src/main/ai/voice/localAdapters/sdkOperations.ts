@@ -1,7 +1,12 @@
 import type { SpeechModelV3, TranscriptionModelV3 } from '@ai-sdk/provider'
 import { NoTranscriptGeneratedError } from 'ai'
 
-import { generateSpeech, transcribe, type SpeechOptions, type TranscriptionOptions } from '@cherrystudio/ai-core'
+import {
+  generateSpeech,
+  transcribe,
+  type SpeechOptions,
+  type TranscriptionOptions
+} from '@cherrystudio/model-runtime/runtime'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 
 import type { SpeechOperation, TranscriptRevision, TranscriptionOperation } from '../executionTypes'

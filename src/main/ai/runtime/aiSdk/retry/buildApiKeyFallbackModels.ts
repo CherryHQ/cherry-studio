@@ -1,4 +1,4 @@
-import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
+import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/model-runtime/runtime'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { providerService } from '@main/data/services/ProviderService'
 import type { CompactionSink } from '@shared/ai/compaction'

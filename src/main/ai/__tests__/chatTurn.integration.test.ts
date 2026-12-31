@@ -37,10 +37,14 @@ vi.mock('@application', () => ({
   application: { get: (name: string) => fakeApplicationGet(name) }
 }))
 
-vi.mock('@cherrystudio/ai-core', () => ({
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   resolveLanguageModel: (...args: unknown[]) => resolveLanguageModel(...args),
-  createAgent: (...args: unknown[]) => mockCreateAgent(...args),
   definePlugin: (plugin: unknown) => plugin
+}))
+
+vi.mock('@main/ai/runtime/aiSdk/createAgent', () => ({
+  createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
 vi.mock('@main/data/services/ProviderService', () => ({

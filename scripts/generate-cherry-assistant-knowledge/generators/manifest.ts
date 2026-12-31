@@ -3,10 +3,7 @@ import * as path from 'node:path'
 
 import { Node, type ObjectLiteralExpression, Project, SyntaxKind } from 'ts-morph'
 
-import {
-  COMPRESSION_MAX_OUTPUT_TOKENS,
-  COMPRESSION_MIN_OUTPUT_TOKENS
-} from '../../../packages/aiCore/src/core/context/middleware'
+import { COMPRESSION_MAX_OUTPUT_TOKENS, COMPRESSION_MIN_OUTPUT_TOKENS } from '../../../src/main/ai/context/middleware'
 import { appLanguageOptions } from '../../../src/renderer/i18n/languages'
 import { DEFAULT_CONTEXT_SETTINGS, MIN_TRUNCATE_THRESHOLD } from '../../../src/shared/data/types/contextSettings'
 import { McpServerInstallSourceSchema, McpServerTypeSchema } from '../../../src/shared/data/types/mcpServer'

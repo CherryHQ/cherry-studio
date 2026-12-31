@@ -4,7 +4,7 @@ import { createVertexMaas } from '@ai-sdk/google-vertex/maas'
 import { generateText, type LanguageModelMiddleware, wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import { makeModel } from '@main/ai/__tests__/fixtures'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { captureWithFetch } from '@main/ai/provider/custom/__tests__/boundary/captureRequest'

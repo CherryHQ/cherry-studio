@@ -8,7 +8,7 @@ import type {
 } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 
-import { definePlugin } from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { type AttachmentImageCompressionMode, compressImagePayload } from '@main/ai/messages/fileProcessor'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'

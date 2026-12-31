@@ -2,7 +2,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, InvalidResponseDataError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as AiCore from '@cherrystudio/ai-core'
+import type * as AiCore from '@cherrystudio/model-runtime/runtime'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import type { SingleStepTextParams } from '../runSingleStepText'
@@ -17,10 +17,13 @@ const TEST_USAGE = {
   outputTokenDetails: {}
 }
 
-vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
-  ...(await importOriginal<typeof AiCore>()),
-  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
+vi.mock('@main/ai/runtime/aiSdk/createAgent', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
+}))
+
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof AiCore>()),
+  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args)
 }))
 
 function baseParams(overrides: Partial<SingleStepTextParams> = {}): SingleStepTextParams {

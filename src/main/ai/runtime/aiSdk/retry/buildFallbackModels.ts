@@ -18,7 +18,7 @@
 import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
 import { wrapLanguageModel } from 'ai'
 
-import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/ai-core'
+import { type AiPlugin, resolveLanguageModel } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import type { ServingCredentialReceipt } from '@main/ai/provider/credential'
 import { needsPlainToolReasoning } from '@main/ai/replay/routePolicy'

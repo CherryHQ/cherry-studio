@@ -3,7 +3,7 @@ import type { LanguageModelV3CallOptions, SharedV3ProviderOptions } from '@ai-sd
 import { wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 

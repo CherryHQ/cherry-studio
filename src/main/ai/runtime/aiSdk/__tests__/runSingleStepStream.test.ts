@@ -2,7 +2,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, InvalidResponseDataError, RetryError, type Tool } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type * as AiCore from '@cherrystudio/ai-core'
+import type * as AiCore from '@cherrystudio/model-runtime/runtime'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { MissingFinishReasonError } from '../failureFacts'
@@ -11,10 +11,13 @@ import type { SingleStepStreamParams } from '../runSingleStepStream'
 const mockCreateExecutor = vi.fn()
 const mockCreateAgent = vi.fn()
 
-vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
-  ...(await importOriginal<typeof AiCore>()),
-  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
+vi.mock('@main/ai/runtime/aiSdk/createAgent', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
+}))
+
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<typeof AiCore>()),
+  createExecutor: (...args: unknown[]) => mockCreateExecutor(...args)
 }))
 
 function baseParams(overrides: Partial<SingleStepStreamParams> = {}): SingleStepStreamParams {

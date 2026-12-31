@@ -1,4 +1,9 @@
-import type { SpeechOptions, SpeechResult, TranscriptionOptions, TranscriptionResult } from '@cherrystudio/ai-core'
+import type {
+  SpeechOptions,
+  SpeechResult,
+  TranscriptionOptions,
+  TranscriptionResult
+} from '@cherrystudio/model-runtime/runtime'
 import type { LocalSpeechModelId, LocalTranscriptionModelId } from '@shared/ai/localVoice'
 import type {
   SpeechTextEvent,

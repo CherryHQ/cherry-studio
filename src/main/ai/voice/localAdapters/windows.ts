@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import type { SpeechModelV3, TranscriptionModelV3 } from '@ai-sdk/provider'
 
-import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/ai-core'
+import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/model-runtime/runtime'
 import { LOCAL_VOICE_MODELS, VoiceModelSupport } from '@shared/ai/localVoice'
 import {
   DEFAULT_SPEECH_SPEED,

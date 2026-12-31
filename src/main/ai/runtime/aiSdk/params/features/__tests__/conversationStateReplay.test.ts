@@ -5,7 +5,7 @@ import { generateText, type ModelMessage, readUIMessageStream, streamText, wrapL
 import { createOllama } from 'ollama-ai-provider-v2'
 import { expect, it } from 'vitest'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 

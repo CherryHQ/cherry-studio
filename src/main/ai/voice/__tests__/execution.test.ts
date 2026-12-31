@@ -27,7 +27,7 @@ vi.mock('../localAdapters', async () => {
   }
 })
 
-import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/ai-core'
+import type { SpeechOptions, TranscriptionOptions } from '@cherrystudio/model-runtime/runtime'
 import type { LocalSpeechModelId, LocalTranscriptionModelId } from '@shared/ai/localVoice'
 import { SpeechInputKind, SpeechOutputKind, TranscriptionInputKind, TranscriptionOutputKind } from '@shared/ai/voice'
 

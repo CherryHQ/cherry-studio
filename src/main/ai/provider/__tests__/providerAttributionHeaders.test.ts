@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createExecutor } from '@cherrystudio/ai-core'
+import { createExecutor } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 

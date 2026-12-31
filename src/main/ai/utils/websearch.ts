@@ -1,4 +1,4 @@
-import type { WebSearchToolConfigMap } from '@cherrystudio/ai-core/provider'
+import type { WebSearchToolConfigMap } from '@cherrystudio/model-runtime/runtime'
 import {
   buildProviderBuiltinWebSearchConfig as buildPortableProviderBuiltinWebSearchConfig,
   type CherryWebSearchConfig,

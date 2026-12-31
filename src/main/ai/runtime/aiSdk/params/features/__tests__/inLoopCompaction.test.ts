@@ -2,12 +2,12 @@ import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { APICallError, type ModelMessage, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
-import type * as AiCore from '@cherrystudio/ai-core'
+import type * as AiContext from '@main/ai/context'
 import type * as TextTokenizer from '@main/ai/tokens/textTokenizer'
 
 const compactModelMessages = vi.fn()
-vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
-  ...(await importOriginal<typeof AiCore>()),
+vi.mock('@main/ai/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof AiContext>()),
   compactModelMessages: (...args: unknown[]) => compactModelMessages(...args)
 }))
 vi.mock('@shared/ai/agentSessionTopic', () => ({

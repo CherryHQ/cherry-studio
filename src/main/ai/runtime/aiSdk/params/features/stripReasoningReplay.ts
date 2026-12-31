@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createStripReasoningReplayMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { matchesPreset } from '@shared/utils/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 

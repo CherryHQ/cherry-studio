@@ -4,7 +4,7 @@ import { generateText, type UIMessage } from 'ai'
 import sharp from 'sharp'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { resolveLanguageModel } from '@cherrystudio/model-runtime/runtime'
 import { prepareChatMessages } from '@main/ai/messages/attachmentRouting'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { modelService } from '@main/data/services/ModelService'

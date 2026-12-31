@@ -1,9 +1,9 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import {
   createOmitSignedGeminiWhitespaceMiddleware,
   createReplayMiddleware,
   geminiCompatibleToolSignatures
 } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { hasSignedGeminiWhitespace } from '@main/ai/messages/geminiTextSignature'
 import { isGeminiCompatibleChat, resolveReplayContract } from '@main/ai/replay/contracts'
 import { getReplayEndpoint } from '@main/ai/replay/routePolicy'

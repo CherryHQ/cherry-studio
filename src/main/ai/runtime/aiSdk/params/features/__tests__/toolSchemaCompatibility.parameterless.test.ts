@@ -8,7 +8,7 @@ import { asSchema, generateText, jsonSchema, tool, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { createCherryIn } from '@cherrystudio/model-runtime'
 import { createAihubmix } from '@main/ai/provider/custom/aihubmix/aihubmixProvider'
 import { createMcpInputSchema } from '@main/ai/tools/adapters/aiSdk/mcpSchema'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'

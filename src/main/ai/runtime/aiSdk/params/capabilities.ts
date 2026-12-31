@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { extensionRegistry } from '@cherrystudio/ai-core/provider'
+import { extensionRegistry } from '@cherrystudio/model-runtime/runtime'
 import { resolvePortableCapabilities } from '@cherrystudio/model-runtime/runtime'
 import type { Assistant } from '@shared/data/types/assistant'
 import type { Model } from '@shared/data/types/model'

@@ -11,12 +11,12 @@
  * the payload is loosely validated at the route and parsed defensively here.
  */
 
-import type { GoogleLanguageModelOptions } from '@ai-sdk/google'
 import { UnsupportedFunctionalityError, type JSONSchema7 as JsonSchemaLike } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
 import type { DynamicToolUIPart, FileUIPart, ReasoningUIPart, TextUIPart, ToolSet } from 'ai'
 import { jsonSchema, Output, tool } from 'ai'
 
+import type { GoogleLanguageModelOptions } from '@cherrystudio/model-runtime/runtime'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'

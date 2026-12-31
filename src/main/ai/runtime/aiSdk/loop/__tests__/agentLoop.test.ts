@@ -4,7 +4,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import type * as AiCore from '@cherrystudio/ai-core'
+import type * as ModelRuntime from '@cherrystudio/model-runtime/runtime'
 import {
   clearOutboundMediaVariantCacheForTest,
   hardOutboundPayloadCapFor,
@@ -17,19 +17,30 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
+import type * as CreateAgentModule from '../../createAgent'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
 import { createToolCallLimitStopCondition, trackSteerYieldStopCondition } from '../toolLoopTermination'
 import type { AgentLoopParams } from '../types'
 
 const mockCreateAgent = vi.fn()
+let useRealCreateExecutor = false
 
-vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
-  ...(await importOriginal<typeof AiCore>()),
-  createExecutor: async () => {
-    const mocked = await mockCreateAgent()
-    return { streamText: mocked.stream, generateText: mocked.generate }
-  },
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof ModelRuntime>()
+  return {
+    ...actual,
+    createExecutor: (...args: Parameters<typeof actual.createExecutor>) => {
+      if (useRealCreateExecutor) return actual.createExecutor(...args)
+      return Promise.resolve(mockCreateAgent()).then((mocked: any) => ({
+        streamText: mocked.stream,
+        generateText: mocked.generate
+      })) as any
+    }
+  }
+})
+
+vi.mock('../../createAgent', () => ({
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
@@ -72,8 +83,15 @@ describe('Agent', () => {
   })
 
   it('fails streaming with the original adaptive-budget diagnostic and no completion when fallback is disabled', async () => {
-    const actual = await vi.importActual<typeof AiCore>('@cherrystudio/ai-core')
-    mockCreateAgent.mockImplementationOnce(actual.createAgent)
+    const actual = await vi.importActual<typeof CreateAgentModule>('../../createAgent')
+    mockCreateAgent.mockImplementationOnce(async (...args: Parameters<typeof actual.createAgent>) => {
+      useRealCreateExecutor = true
+      try {
+        return await actual.createAgent(...args)
+      } finally {
+        useRealCreateExecutor = false
+      }
+    })
     const innerFetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}))
     const wrapped = createCustomParamsFetch(
       innerFetch,

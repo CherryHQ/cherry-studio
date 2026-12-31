@@ -8,8 +8,8 @@ import type {
   ToolSet
 } from 'ai'
 
-import type { AiPlugin } from '@cherrystudio/ai-core'
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import type { AiPlugin } from '@cherrystudio/model-runtime/runtime'
+import type { StringKeys } from '@cherrystudio/model-runtime/runtime'
 import type {
   AgentLoopHooks,
   ErrorContext,

@@ -1,8 +1,8 @@
 ---
 description: Chat domain contract — shared renderer modules, conversation sorting, composer modes, ordinary-chat context invariants, and navigation
 sources:
-  - packages/aiCore/src/contextOverflow.ts
-  - packages/aiCore/src/core/context
+  - packages/model-runtime/src/errors/contextOverflow.ts
+  - src/main/ai/context
   - src/renderer/components/chat
   - src/renderer/components/composer
   - src/renderer/services/ComposerDraftService.ts

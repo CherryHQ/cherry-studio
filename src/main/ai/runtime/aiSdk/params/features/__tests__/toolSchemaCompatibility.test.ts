@@ -11,7 +11,7 @@ import { asSchema, generateText, jsonSchema, streamText, tool, wrapLanguageModel
 import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { createCherryIn } from '@cherrystudio/model-runtime'
 import { createAihubmix } from '@main/ai/provider/custom/aihubmix/aihubmixProvider'
 import { createNewApi } from '@main/ai/provider/custom/newapiProvider'
 import { createMcpInputSchema } from '@main/ai/tools/adapters/aiSdk/mcpSchema'

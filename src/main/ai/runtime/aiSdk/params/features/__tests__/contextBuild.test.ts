@@ -14,8 +14,8 @@ import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createContextMiddleware } from '@cherrystudio/ai-core'
 import { MIN_IN_FLIGHT_TRUNCATE_THRESHOLD } from '@main/ai/constants'
+import { createContextMiddleware } from '@main/ai/context'
 import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 
 import type { RequestScope } from '../../scope'

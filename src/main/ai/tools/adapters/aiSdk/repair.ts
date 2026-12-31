@@ -10,9 +10,9 @@ import {
 } from 'ai'
 import { and, createRetryableModel, finishReason, result } from 'ai-retry/language-model'
 
-import { type AiPlugin, createExecutor } from '@cherrystudio/ai-core'
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
 import { isGenUiToolName, repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
+import { type AiPlugin, createExecutor } from '@cherrystudio/model-runtime/runtime'
+import type { StringKeys } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { hasSchemaResourceId, resolveLocalPointer } from '@main/ai/utils/toolSchema'
 

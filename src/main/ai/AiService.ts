@@ -21,6 +21,7 @@ import { isPlainObject } from 'es-toolkit'
 import type { Metadata } from 'sharp'
 
 import { application } from '@application'
+import type { TokenUsageSource } from '@cherrystudio/analytics-client'
 import {
   type AiPlugin,
   embedMany as aiCoreEmbedMany,
@@ -28,8 +29,7 @@ import {
   rerank as aiCoreRerank,
   type RuntimeProviderCallEvent,
   type RuntimeProviderCallHandler
-} from '@cherrystudio/ai-core'
-import type { TokenUsageSource } from '@cherrystudio/analytics-client'
+} from '@cherrystudio/model-runtime/runtime'
 import { endpointImpliedCapability, type ParamValues } from '@cherrystudio/provider-registry'
 import {
   type AiUsageCaptureContext,

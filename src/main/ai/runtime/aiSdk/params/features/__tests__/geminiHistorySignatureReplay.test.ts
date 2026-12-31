@@ -8,8 +8,8 @@ import {
 } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
-import { createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { createCherryIn } from '@cherrystudio/model-runtime/providers'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE, type UniqueModelId } from '@shared/data/types/model'
 

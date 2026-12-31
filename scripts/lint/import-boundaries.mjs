@@ -361,8 +361,14 @@ const BAN_PI_INTERNALS = {
   regex: '(?:^|/)agent-runtime-pi-durable/(?:src|tests)(?:/|$)',
   message: 'Main consumes Pi behavior through @cherrystudio/agent-runtime-pi-durable.'
 }
+// Ban direct @ai-sdk/* vendor imports in src/main/ production code.
+const BAN_DIRECT_AI_SDK_VENDOR_IN_MAIN = {
+  group: ['@ai-sdk/*', '@ai-sdk/*/**', '!@ai-sdk/provider', '!@ai-sdk/provider-utils', '!@ai-sdk/devtools'],
+  message:
+    'Main process must not import @ai-sdk/* vendor adapters directly. Route through @cherrystudio/model-runtime (or @cherrystudio/model-runtime/providers-cloud).'
+}
 const mainTestImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
-const mainImportPatterns = [...mainTestImportPatterns, BAN_PI_INTERNALS]
+const mainImportPatterns = [...mainTestImportPatterns, BAN_PI_INTERNALS, BAN_DIRECT_AI_SDK_VENDOR_IN_MAIN]
 const utilityImportPatterns = [
   BAN_PI_INTERNALS,
   BAN_WEB_SEARCH_INTERNALS,

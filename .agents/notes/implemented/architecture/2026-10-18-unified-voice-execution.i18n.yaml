@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-18-unified-voice-execution.md
-2026-10-18-unified-voice-execution.md: ebe441377d06d9c52f7ea328ea54b74e548ebed6
-2026-10-18-unified-voice-execution.zh.md: 77accb5839bfef577b7f72a960f55ee2da5855be
+2026-10-18-unified-voice-execution.md: aab443fefbba2c3fcc1f97490245e4d713498ea8
+2026-10-18-unified-voice-execution.zh.md: dabfd1cad913d2aa9c1b5838234fb8559edfac81

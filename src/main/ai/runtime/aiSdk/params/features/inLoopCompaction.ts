@@ -23,23 +23,23 @@
 import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { LanguageModelUsage, ModelMessage } from 'ai'
 
-import {
-  compactHistory,
-  compactModelMessages,
-  createCompressionAdapter,
-  definePlugin,
-  fromAISDK,
-  getContextTokens,
-  groupIntoTurns,
-  resolveCompressionOutputTokens,
-  toAISDK
-} from '@cherrystudio/ai-core'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
+import { getContextTokens } from '@cherrystudio/model-runtime/usage'
 import { loggerService } from '@logger'
 import {
   COMPACTION_INPUT_SAFETY_RATIO,
   COMPACTION_MIN_INPUT_BUDGET,
   CONTEXT_COMPACT_KEEP_BUDGET_OF_TRIGGER
 } from '@main/ai/constants'
+import {
+  compactHistory,
+  compactModelMessages,
+  createCompressionAdapter,
+  fromAISDK,
+  groupIntoTurns,
+  resolveCompressionOutputTokens,
+  toAISDK
+} from '@main/ai/context'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'

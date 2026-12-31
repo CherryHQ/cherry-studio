@@ -3,7 +3,7 @@ import { InvalidToolInputError, jsonSchema, NoSuchToolError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import type { createExecutor as CreateExecutor } from '@cherrystudio/ai-core'
+import type { createExecutor as CreateExecutor } from '@cherrystudio/model-runtime/runtime'
 import { KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 
 const { createExecutor, generateText } = vi.hoisted(() => {
@@ -11,7 +11,10 @@ const { createExecutor, generateText } = vi.hoisted(() => {
   return { createExecutor: vi.fn(async () => ({ generateText })), generateText }
 })
 
-vi.mock('@cherrystudio/ai-core', () => ({ createExecutor }))
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createExecutor
+}))
 
 import { createMcpInputSchema } from '../mcpSchema'
 import { createAiRepair } from '../repair'
@@ -358,7 +361,9 @@ describe('createAiRepair', () => {
     ['oneOf', oneOfSchema, { other: 1 }, { apple: 1 }, { other: 1 }, 'json_object'],
     ['$ref #/propertyNames', selfRefSchema, { key: 'BAD' }, { key: 'hello' }, { key: 'BAD' }, 'json_object']
   ])('runs OpenRouter wire-level repair for %s', async (_name, schema, initial, valid, invalid, expectedType) => {
-    const actualAiCore = await vi.importActual<{ createExecutor: typeof CreateExecutor }>('@cherrystudio/ai-core')
+    const actualAiCore = await vi.importActual<{ createExecutor: typeof CreateExecutor }>(
+      '@cherrystudio/model-runtime/runtime'
+    )
     const resJson = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
     const msg = (message: Record<string, unknown>, finish_reason: string) =>

@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createNoThinkMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { matchesPreset } from '@shared/utils/provider'
 

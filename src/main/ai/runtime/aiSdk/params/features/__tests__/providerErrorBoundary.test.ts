@@ -1,7 +1,7 @@
 import { APICallError, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
+import { coreExtensions, ExtensionRegistry } from '@cherrystudio/model-runtime/runtime'
 import { serializeError } from '@main/ai/utils/serializeError'
 
 import { normalizeProviderError, providerErrorBoundaryMiddleware } from '../providerErrorBoundary'

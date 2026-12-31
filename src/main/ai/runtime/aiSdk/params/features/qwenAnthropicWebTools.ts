@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
-import { definePlugin, type StreamTextParams, type StreamTextResult } from '@cherrystudio/ai-core'
 import { createQwenAnthropicWebToolsMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin, type StreamTextParams, type StreamTextResult } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { matchesPreset } from '@shared/utils/provider'
 

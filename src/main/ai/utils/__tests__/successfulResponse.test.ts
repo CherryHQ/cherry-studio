@@ -11,7 +11,7 @@ import {
 } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
-import type * as AiCore from '@cherrystudio/ai-core'
+import type * as AiCore from '@cherrystudio/model-runtime/runtime'
 import { Agent } from '@main/ai/runtime/aiSdk/Agent'
 import { runSingleStepText } from '@main/ai/runtime/aiSdk/runSingleStepText'
 import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
@@ -27,9 +27,12 @@ import { serializeError } from '../serializeError'
 
 const createAgentMock = vi.hoisted(() => vi.fn())
 const createExecutorMock = vi.hoisted(() => vi.fn())
-vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
+vi.mock('@main/ai/runtime/aiSdk/createAgent', () => ({
+  createAgent: createAgentMock
+}))
+
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
-  createAgent: createAgentMock,
   createExecutor: createExecutorMock
 }))
 

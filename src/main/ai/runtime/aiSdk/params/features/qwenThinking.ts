@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createQwenThinkingMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { isQwen35to39Model, isSupportedThinkingTokenQwenModel } from '@shared/utils/model'
 import { isOllamaProvider, isSupportEnableThinkingProvider } from '@shared/utils/provider'
 

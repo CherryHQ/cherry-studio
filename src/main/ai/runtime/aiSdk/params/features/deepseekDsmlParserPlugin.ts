@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { createDeepseekDsmlParserMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { isDeepSeekModel } from '@shared/utils/model'
 

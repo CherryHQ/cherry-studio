@@ -1,6 +1,6 @@
 import { estimateTokenCount } from 'tokenx'
 
-import { ContextPrompts } from '@cherrystudio/ai-core'
+import { ContextPrompts } from '@main/ai/context'
 
 import type { TokenDialect } from '../../tokens/dialect'
 import { imageTokensFor, mediaTokensFor } from '../../tokens/profiles'

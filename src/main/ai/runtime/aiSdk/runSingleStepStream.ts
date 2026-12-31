@@ -1,7 +1,7 @@
 import type { ModelMessage, TextStreamPart, ToolSet } from 'ai'
 
-import { createExecutor } from '@cherrystudio/ai-core'
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import { createExecutor } from '@cherrystudio/model-runtime/runtime'
+import type { StringKeys } from '@cherrystudio/model-runtime/runtime'
 import { runPortableSingleStepStream, type SingleStepExecutorStreamResult } from '@cherrystudio/model-runtime/runtime'
 import { logAiFailure } from '@main/ai/errorReporting'
 

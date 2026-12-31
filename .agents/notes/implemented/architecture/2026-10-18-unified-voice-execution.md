@@ -101,7 +101,7 @@ The first streaming implementation uses the existing Qwen3-TTS. ASR adds continu
 | `SpeechPlaybackService` | Waits for a complete media URL and plays it through `HTMLAudioElement` | Support finite media and PCM under the same coordinator |
 | `DictationService` | Collects a complete recording with `MediaRecorder` and inserts text after recognition | Add PCM capture and revision previews; continue final insertion through `VoiceTargetManager` |
 
-The existing [aiCore voice APIs](../../../../packages/aiCore/src/core/runtime/voice.ts) wrap complete results. [Model definitions](../../../../src/main/ai/voice/voiceModelTypes.ts) and [playback state](../../../../src/main/ai/voice/playbackState.ts) are the immediate boundaries for this evolution.
+The existing [model-runtime voice APIs](../../../../packages/model-runtime/src/runtime/executor/voice.ts) wrap complete results. [Model definitions](../../../../src/main/ai/voice/voiceModelTypes.ts) and [playback state](../../../../src/main/ai/voice/playbackState.ts) are the immediate boundaries for this evolution.
 
 ### Service dependencies and lifecycle
 

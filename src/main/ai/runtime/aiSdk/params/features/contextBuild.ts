@@ -1,5 +1,5 @@
 /**
- * Context-build feature: wires the aiCore context middleware into the AI SDK
+ * Context-build feature: wires the context middleware into the AI SDK
  * plugin chain. The role is "build / shape the context the model sees on
  * each call".
  *
@@ -22,14 +22,16 @@
  * Ordering invariant: registered before anthropicCacheFeature so truncation
  * happens before cache markers are placed (see internalFeatures.ts).
  */
-import type { ContextMiddlewareOptions, TruncateOptions } from '@cherrystudio/ai-core'
-import { createContextMiddleware, definePlugin, fromAISDK, groupIntoTurns, toAISDK } from '@cherrystudio/ai-core'
+
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import {
   APPROX_CHARS_PER_TOKEN,
   IN_FLIGHT_TOOL_OUTPUT_WINDOW_RATIO,
   MIN_IN_FLIGHT_TRUNCATE_THRESHOLD
 } from '@main/ai/constants'
+import type { ContextMiddlewareOptions, TruncateOptions } from '@main/ai/context'
+import { createContextMiddleware, fromAISDK, groupIntoTurns, toAISDK } from '@main/ai/context'
 import { resolveContextWindow } from '@main/ai/contextBuild/resolveContextWindow'
 import { resolveInputRoom } from '@main/ai/contextBuild/resolveInputRoom'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'

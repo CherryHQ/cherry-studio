@@ -3,7 +3,8 @@ description: Endpoint resolution chain from provider.endpointConfigs and adapter
 sources:
   - src/main/ai/provider/endpoint.ts
   - src/main/ai/provider/config.ts
-  - packages/aiCore/src/core/providers/core/initialization.ts
+  - packages/model-runtime/src/route/resolveRoute.ts
+  - packages/model-runtime/src/runtime/extensions/ExtensionRegistry.ts
 ---
 
 # Provider Resolution

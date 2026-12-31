@@ -33,7 +33,6 @@ export const testProjects = [
   'main',
   'preload',
   'renderer',
-  'aiCore',
   'ui',
   'file-preview',
   'shared',
@@ -49,7 +48,6 @@ export const testProjects = [
   'agent-runtime-codex',
   'agent-runtime-cursor',
   'agent-runtime-claude-code',
-  'ai-sdk-provider',
   'cherry-avatar',
   'remote-protocol',
   'remote-transport',
@@ -72,10 +70,6 @@ export const checkTasks = {
     group: 'repository',
     args: ['--filter', '@cherrystudio/model-runtime', 'check:boundaries']
   },
-  'model-runtime-migration': {
-    group: 'repository',
-    args: ['--filter', '@cherrystudio/model-runtime', 'check:migration']
-  },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
   'css-compositor': {
     group: 'repository',
@@ -92,7 +86,6 @@ export const checkTasks = {
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
   'types-node': { group: 'types', args: ['typecheck:node'] },
   'types-web': { group: 'types', args: ['typecheck:web'] },
-  'types-aicore': { group: 'types', args: ['--filter', '@cherrystudio/ai-core', 'typecheck'] },
   'types-e2e': { group: 'types', args: ['typecheck:e2e'] },
   'types-agent-runtime-codex': { group: 'types', args: ['--filter', '@cherrystudio/agent-runtime-codex', 'typecheck'] },
   'types-agent-runtime-cursor': {
@@ -145,7 +138,6 @@ const consumers = {
   main: ['main', 'preload'],
   renderer: ['renderer'],
   shared: testProjects,
-  aiCore: ['aiCore', 'main', 'preload', 'renderer'],
   'agent-runtime': [
     'agent-runtime',
     'agent-runtime-pi',
@@ -163,13 +155,12 @@ const consumers = {
   'agent-runtime-codex': ['agent-runtime-codex', 'shared', 'renderer', 'main'],
   'agent-runtime-cursor': ['agent-runtime-cursor', 'main'],
   'agent-runtime-claude-code': ['agent-runtime-claude-code'],
-  'ai-sdk-provider': ['ai-sdk-provider', 'aiCore', 'main', 'preload', 'renderer'],
   'cherry-avatar': ['cherry-avatar', 'shared', 'main', 'renderer'],
   ui: ['ui', 'file-preview', 'renderer'],
   'file-preview': ['file-preview', 'renderer'],
   'provider-registry': ['provider-registry', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'web-search': ['web-search', 'shared', 'main', 'preload', 'renderer'],
-  'model-runtime': ['model-runtime', 'aiCore', 'main', 'preload'],
+  'model-runtime': ['model-runtime', 'main', 'preload'],
   'extension-table-plus': ['renderer'],
   'remote-protocol': ['remote-protocol', 'remote-transport', 'shared', 'scripts', 'main', 'preload', 'renderer'],
   'remote-transport': ['remote-transport', 'main', 'preload', 'renderer'],
@@ -276,16 +267,12 @@ export function createPlan(files, fullReason) {
       add('css-compositor', file)
     }
     const affected = scope === 'preload' ? ['main', 'preload', 'renderer'] : consumers[scope]
-    if (
-      affected.includes('main') &&
-      !/^packages\/(?:aiCore|ai-sdk-provider|model-runtime|web-search)\/src\/.*\.tsx?$/.test(file)
-    )
+    if (affected.includes('main') && !/^packages\/(?:model-runtime|web-search)\/src\/.*\.tsx?$/.test(file))
       platform = true
     for (const project of affected) projects.add(project)
     if (affected.some((project) => ['main', 'shared', 'scripts', 'provider-registry'].includes(project)))
       add('types-node', file)
     if (affected.includes('renderer')) add('types-web', file)
-    if (affected.includes('aiCore')) add('types-aicore', file)
     if (affected.includes('agent-runtime-pi-durable')) add('types-agent-runtime-pi-durable', file)
     if (affected.includes('agent-runtime-claude-code')) add('types-agent-runtime-claude-code', file)
     if (scope === 'agent-runtime-codex') add('types-agent-runtime-codex', file)
@@ -305,7 +292,6 @@ export function createPlan(files, fullReason) {
     if (affected.includes('web-search')) add('types-web-search', file)
     if (affected.includes('model-runtime')) {
       add('model-runtime-boundaries', file)
-      add('model-runtime-migration', file)
       add('types-model-runtime', file)
     }
     if (affected.includes('file-preview')) add('types-file-preview', file)

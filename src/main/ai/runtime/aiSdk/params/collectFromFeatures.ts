@@ -1,6 +1,6 @@
 import type { StopCondition, ToolSet } from 'ai'
 
-import type { AiPlugin } from '@cherrystudio/ai-core'
+import type { AiPlugin } from '@cherrystudio/model-runtime/runtime'
 import { collectFromFeatures as collectPortableFromFeatures } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 

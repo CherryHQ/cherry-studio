@@ -13,7 +13,8 @@ import { DEFAULT_CONTEXT_SETTINGS } from '@shared/data/types/contextSettings'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-vi.mock('@cherrystudio/ai-core/built-in/plugins', () => ({
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   providerToolPlugin: vi.fn((kind: string) => ({ name: `provider-tool-${kind}` }))
 }))
 

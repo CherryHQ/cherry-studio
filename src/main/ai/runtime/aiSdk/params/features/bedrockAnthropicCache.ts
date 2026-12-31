@@ -8,11 +8,11 @@
  * @see https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
  */
 
-import { definePlugin } from '@cherrystudio/ai-core'
 import {
   createBedrockAnthropicCacheMiddleware,
   transformBedrockCacheParams
 } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { stripBedrockDottedVendorPrefix, VENDOR_PATTERNS } from '@cherrystudio/provider-registry'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'

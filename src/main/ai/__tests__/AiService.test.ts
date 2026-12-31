@@ -29,7 +29,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 
-import type * as AiCoreModule from '@cherrystudio/ai-core'
+import type * as AiCoreModule from '@cherrystudio/model-runtime/runtime'
 import { ImageResponseContractError } from '@main/ai/imageResponseContractError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -203,8 +203,12 @@ vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
   }
 })
 
-vi.mock('@cherrystudio/ai-core', () => ({
-  createAgent: (...args: unknown[]) => mockCreateAgent(...args),
+vi.mock('@main/ai/runtime/aiSdk/createAgent', () => ({
+  createAgent: (...args: unknown[]) => mockCreateAgent(...args)
+}))
+
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createExecutor: (...args: unknown[]) => mockCreateExecutor(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
@@ -1646,7 +1650,7 @@ describe('AiService', () => {
           wireTap: () => Response.json({ data: [{ b64_json: base64 }] })
         })
         onTestFinished(() => server.close())
-        const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+        const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/model-runtime/runtime')
         mockGenerateImage.mockImplementation(core.generateImage)
         const { customFetch } = await import('../utils/customFetch')
         const transport = await vi.importActual<typeof CustomFetchModule>('../utils/customFetch')
@@ -2792,7 +2796,7 @@ describe('AiService', () => {
           })
       })
       onTestFinished(() => server.close())
-      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/ai-core')
+      const core = await vi.importActual<typeof AiCoreModule>('@cherrystudio/model-runtime/runtime')
       mockGenerateImage.mockImplementation(core.generateImage)
       const { generate, resolveTransport } = setupImageModel('gemini-nano-banana-3', 'google-vertex')
       resolveTransport.mockResolvedValue({
@@ -4812,7 +4816,7 @@ describe('AiService tool approval', () => {
 
     beforeEach(async () => {
       // Keep the existing service/HTTP harness, but load AiService against real ai-core.
-      vi.doUnmock('@cherrystudio/ai-core')
+      vi.doUnmock('@cherrystudio/model-runtime/runtime')
       vi.resetModules()
       const { AiService: RealAiService } = await import('../AiService')
       const { BaseService: RealBaseService } = await import('@main/core/lifecycle/BaseService')

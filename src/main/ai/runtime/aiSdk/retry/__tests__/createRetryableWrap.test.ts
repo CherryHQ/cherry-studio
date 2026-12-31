@@ -6,7 +6,7 @@ import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, RetryError, wrapLanguageModel } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
-import { resolveLanguageModel } from '@cherrystudio/ai-core'
+import { resolveLanguageModel } from '@cherrystudio/model-runtime/runtime'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 

@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { genUiInputSchema, readGenUi } from '@cherrystudio/gen-ui-protocol'
 
-vi.mock('@cherrystudio/ai-core', () => ({
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   createExecutor: async () => ({ generateText: async () => ({ output: undefined }) })
 }))
 import { createGenUiToolEntry } from '../builtin/GenUiTool'

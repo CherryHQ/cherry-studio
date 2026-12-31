@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeModel, makeProvider } from '../../../../__tests__/fixtures'
 
 const resolveLanguageModel = vi.fn()
-vi.mock('@cherrystudio/ai-core', () => ({
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   resolveLanguageModel: (...args: unknown[]) => resolveLanguageModel(...args)
 }))
 

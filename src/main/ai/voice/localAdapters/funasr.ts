@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { TranscriptionModelV3 } from '@ai-sdk/provider'
 
 import { application } from '@application'
-import type { TranscriptionOptions } from '@cherrystudio/ai-core'
+import type { TranscriptionOptions } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { resolveDownloadSourcePreference } from '@main/ai/localModel'
 import { UtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'

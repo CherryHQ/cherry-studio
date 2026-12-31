@@ -1,8 +1,8 @@
 import { APICallError, type LanguageModelMiddleware } from 'ai'
 
-import { definePlugin } from '@cherrystudio/ai-core'
 import { isContextOverflowError } from '@cherrystudio/model-runtime/errors'
 import { createProviderErrorBoundaryMiddleware } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import {
   getSafeProviderErrorMessage,
   hasQuotaExhaustedErrorCodeHeader,

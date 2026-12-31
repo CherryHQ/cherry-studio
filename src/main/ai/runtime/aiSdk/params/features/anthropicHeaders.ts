@@ -3,7 +3,12 @@
  * beta flags via `providerOptions.bedrock.anthropicBeta`).
  */
 
-import { type AiPlugin, definePlugin, type StreamTextParams, type StreamTextResult } from '@cherrystudio/ai-core'
+import {
+  type AiPlugin,
+  definePlugin,
+  type StreamTextParams,
+  type StreamTextResult
+} from '@cherrystudio/model-runtime/runtime'
 import { mergeAnthropicBetaHeader } from '@cherrystudio/model-runtime/wire'
 import type { Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'

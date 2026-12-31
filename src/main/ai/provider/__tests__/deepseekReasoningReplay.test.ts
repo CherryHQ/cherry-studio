@@ -1,7 +1,7 @@
 import { generateText, type ModelMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
+import { coreExtensions, ExtensionRegistry } from '@cherrystudio/model-runtime/runtime'
 
 async function captureRequestBody(modelId: string, messages: ModelMessage[]) {
   let body: { messages: Array<Record<string, unknown>> } | undefined

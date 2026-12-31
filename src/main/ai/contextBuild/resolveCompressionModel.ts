@@ -10,7 +10,7 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider'
 import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai'
 
-import { createExecutor } from '@cherrystudio/ai-core'
+import { createExecutor } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { buildConversationHeaders } from '@main/ai/provider/conversationHeader'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'

@@ -3,7 +3,7 @@ import { createVertex } from '@ai-sdk/google-vertex'
 import { generateText, streamText } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import { getContextTokens } from '@cherrystudio/ai-core'
+import { getContextTokens } from '@cherrystudio/model-runtime/usage'
 
 function createContinuedModel(streaming: boolean, namespace: 'google' | 'vertex') {
   const requests: Record<string, any>[] = []

@@ -3,7 +3,7 @@ import { stepCountIs, type StopCondition, type ToolSet, type UIMessage } from 'a
 import { isPlainObject, omit } from 'es-toolkit'
 
 import { application } from '@application'
-import { type AiPlugin, definePlugin } from '@cherrystudio/ai-core'
+import { type AiPlugin, definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
 import { resolveRequestedMaxOutputTokens } from '@main/ai/contextBuild/resolveOutputReservation'

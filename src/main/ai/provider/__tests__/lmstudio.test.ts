@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createExecutor } from '@cherrystudio/ai-core'
+import { createExecutor } from '@cherrystudio/model-runtime/runtime'
 import * as transport from '@main/ai/utils/customFetch'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'

@@ -22,11 +22,6 @@
     "experimentalDecorators": true,
     "useDefineForClassFields": true,
     "paths": {
-      "@cherrystudio/ai-core": ["./packages/aiCore/src/index.ts"],
-      "@cherrystudio/ai-core/*": ["./packages/aiCore/src/*"],
-      "@cherrystudio/ai-core/built-in/plugins": ["./packages/aiCore/src/core/plugins/built-in/index.ts"],
-      "@cherrystudio/ai-core/provider": ["./packages/aiCore/src/core/providers/index.ts"],
-      "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src/index.ts"],
       "@cherrystudio/cherry-avatar": ["./packages/cherry-avatar/src/index.ts"],
       "@cherrystudio/model-runtime": ["./packages/model-runtime/src/index.ts"],
       "@cherrystudio/model-runtime/host": ["./packages/model-runtime/src/host.ts"],
@@ -97,15 +92,13 @@
     },
     "tsBuildInfoFile": ".tsbuildinfo/tsconfig.web.tsbuildinfo"
   },
-  "exclude": ["packages/aiCore/src/**/__tests__/**"],
+  "exclude": ["packages/model-runtime/src/**/__tests__/**"],
   "include": [
     "local/src/renderer/**/*",
     "src/renderer/**/*",
     "src/preload/*.d.ts",
     "tests/__mocks__/**/*",
     "tests/helpers/renderer/**/*",
-    "packages/aiCore/src/**/*",
-    "packages/ai-sdk-provider/**/*",
     "packages/cherry-avatar/src/**/*",
     "packages/extension-table-plus/**/*",
     "packages/provider-registry/**/*",

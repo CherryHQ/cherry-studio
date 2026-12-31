@@ -13,7 +13,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { extensionRegistry, type ToolCapability } from '@cherrystudio/ai-core/provider'
+import { extensionRegistry, type ToolCapability } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'

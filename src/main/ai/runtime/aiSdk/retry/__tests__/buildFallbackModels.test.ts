@@ -19,7 +19,8 @@ vi.mock('@main/data/services/ModelService', () => ({
 }))
 
 const resolveLanguageModel = vi.fn()
-vi.mock('@cherrystudio/ai-core', () => ({
+vi.mock('@cherrystudio/model-runtime/runtime', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   resolveLanguageModel: (...a: unknown[]) => resolveLanguageModel(...a)
 }))
 

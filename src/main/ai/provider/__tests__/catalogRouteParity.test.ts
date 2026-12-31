@@ -52,7 +52,6 @@ describe('Catalog routing differential parity (legacy main config.ts vs model-ru
 
     for (const preset of registry.providers) {
       if (
-        preset.authType === 'iam-gcp' ||
         preset.id.includes('vertex') ||
         Object.values(preset.endpointConfigs ?? {}).some(
           (cfg) => cfg?.adapterFamily === 'google-vertex' || cfg?.adapterFamily === 'google-vertex-anthropic'
@@ -70,7 +69,6 @@ describe('Catalog routing differential parity (legacy main config.ts vs model-ru
       const provider = makeProvider({
         id: preset.id,
         presetProviderId: preset.presetProviderId ?? preset.id,
-        authType: preset.authType,
         defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
         endpointConfigs: preset.endpointConfigs
       })
@@ -142,7 +140,6 @@ describe('Catalog routing differential parity (legacy main config.ts vs model-ru
 
     for (const preset of multiEndpointProviders) {
       if (
-        preset.authType === 'iam-gcp' ||
         preset.id.includes('vertex') ||
         Object.values(preset.endpointConfigs ?? {}).some(
           (cfg) => cfg?.adapterFamily === 'google-vertex' || cfg?.adapterFamily === 'google-vertex-anthropic'
@@ -160,7 +157,6 @@ describe('Catalog routing differential parity (legacy main config.ts vs model-ru
       const provider = makeProvider({
         id: preset.id,
         presetProviderId: preset.presetProviderId ?? preset.id,
-        authType: preset.authType,
         defaultChatEndpoint: preset.defaultChatEndpoint ?? undefined,
         endpointConfigs: preset.endpointConfigs
       })

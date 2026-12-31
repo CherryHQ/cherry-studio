@@ -3,7 +3,7 @@ import { generateText, readUIMessageStream, stepCountIs, streamText, tool, wrapL
 import { expect, it } from 'vitest'
 import * as z from 'zod'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { makeModel } from '../../../../../__tests__/fixtures'

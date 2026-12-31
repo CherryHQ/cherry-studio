@@ -6,9 +6,12 @@ import type { LanguageModelV3 } from '@ai-sdk/provider'
 import type { ToolLoopAgentSettings, ToolSet } from 'ai'
 import { ToolLoopAgent } from 'ai'
 
-import type { AiPlugin } from '../plugins'
-import type { CoreProviderSettingsMap, StringKeys } from '../providers/types'
-import { createExecutor } from '../runtime'
+import {
+  type AiPlugin,
+  type CoreProviderSettingsMap,
+  createExecutor,
+  type StringKeys
+} from '@cherrystudio/model-runtime/runtime'
 
 export type CreateAgentOptions<
   TSettingsMap extends Record<string, any> = CoreProviderSettingsMap,

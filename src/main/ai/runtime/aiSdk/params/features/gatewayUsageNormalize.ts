@@ -1,8 +1,8 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import {
   createGatewayAnthropicCacheMiddleware,
   gatewayUsageNormalizeMiddleware
 } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { resolveAnthropicCacheSettings, usesGatewayAutoCaching } from '@shared/ai/anthropicCache'
 import type { Provider } from '@shared/data/types/provider'
 

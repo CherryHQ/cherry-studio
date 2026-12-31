@@ -1,3 +1,5 @@
+export { type GoogleLanguageModelOptions } from '@ai-sdk/google'
+export { openai as openaiRuntimeProvider, type OpenAIProviderSettings } from '@ai-sdk/openai'
 export { extractProviderCostWithCurrency } from './runtime/billingCost'
 export {
   type ResolvedCapabilities,

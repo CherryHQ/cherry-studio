@@ -3,8 +3,8 @@ import { wrapLanguageModel } from 'ai'
 import type { LanguageModelMiddleware } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AiPlugin, AiRequestContext } from '@cherrystudio/ai-core'
-import { PluginManager } from '@cherrystudio/ai-core/core/plugins/manager'
+import type { AiPlugin, AiRequestContext } from '@cherrystudio/model-runtime/runtime'
+import { PluginManager } from '@cherrystudio/model-runtime/runtime'
 import { collectFromFeatures } from '@main/ai/runtime/aiSdk/params/collectFromFeatures'
 import {
   gatewayAnthropicCacheFeature,

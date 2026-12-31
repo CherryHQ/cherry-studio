@@ -2,7 +2,7 @@ import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { LanguageModelMiddleware } from 'ai'
 import { describe, expect, it } from 'vitest'
 
-import type { AiPlugin, AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiPlugin, AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import type { Provider } from '@shared/data/types/provider'
 
 import { collectFromFeatures } from '../../collectFromFeatures'

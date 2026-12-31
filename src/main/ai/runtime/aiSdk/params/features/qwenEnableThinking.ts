@@ -1,5 +1,5 @@
-import { definePlugin } from '@cherrystudio/ai-core'
 import { applyQwenEnableThinkingProviderOptions } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { isQwenModel } from '@shared/utils/model'
 import { isSupportEnableThinkingProvider } from '@shared/utils/provider'
 

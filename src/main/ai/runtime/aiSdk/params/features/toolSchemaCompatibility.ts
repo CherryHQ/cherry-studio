@@ -1,9 +1,9 @@
 import { application } from '@application'
-import { definePlugin } from '@cherrystudio/ai-core'
 import {
   createToolSchemaCompatibilityMiddleware,
   type ToolSchemaCompatibilityOptions
 } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'

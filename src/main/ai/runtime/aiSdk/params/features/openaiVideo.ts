@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 
-import { openai, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import {
   InvalidArgumentError,
   type LanguageModelV3FilePart,
@@ -20,7 +19,11 @@ import {
 import type { LanguageModelMiddleware } from 'ai'
 import * as z from 'zod'
 
-import { definePlugin } from '@cherrystudio/ai-core'
+import {
+  definePlugin,
+  openaiRuntimeProvider as openai,
+  type OpenAIProviderSettings
+} from '@cherrystudio/model-runtime/runtime'
 import { openAIResponsesAudioRejection } from '@shared/ai/nativeAudio'
 
 import type { RequestFeature } from '../feature'

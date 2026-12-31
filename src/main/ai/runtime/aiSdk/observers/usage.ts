@@ -23,7 +23,7 @@
 
 import type { LanguageModelUsage } from 'ai'
 
-import { getContextTokens } from '@cherrystudio/ai-core'
+import { getContextTokens } from '@cherrystudio/model-runtime/usage'
 import type { MessageStats } from '@shared/data/types/message'
 
 import type { Agent } from '../Agent'

@@ -259,7 +259,6 @@ export default defineConfig({
       },
       files: [
         'src/renderer/**/*.{ts,tsx}',
-        'packages/aiCore/**',
         'packages/model-runtime/src/**',
         'packages/extension-table-plus/**',
         'packages/file-preview/src/**',
@@ -314,12 +313,6 @@ export default defineConfig({
         node: true
       },
       files: ['src/preload/**']
-    },
-    {
-      files: ['packages/ai-sdk-provider/**'],
-      globals: {
-        fetch: 'readonly'
-      }
     }
   ],
   plugins: ['unicorn', 'typescript', 'oxc', 'import', 'react'],

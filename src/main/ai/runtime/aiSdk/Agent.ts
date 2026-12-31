@@ -13,8 +13,7 @@ import {
   type UIMessageChunk
 } from 'ai'
 
-import { createAgent, createExecutor } from '@cherrystudio/ai-core'
-import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import { createExecutor, type StringKeys } from '@cherrystudio/model-runtime/runtime'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { isAbortError } from '@main/utils/error'
 
@@ -25,6 +24,7 @@ import { fitModelMessagesToHardBodyLimit } from '../../messages/outboundMediaBud
 import type { AppProviderSettingsMap } from '../../types'
 import { getTerminalModelError } from '../../utils/retryError'
 import { serializeError } from '../../utils/serializeError'
+import { createAgent } from './createAgent'
 import { classifyAiSdkFailure, isMissingFinishReason, MissingFinishReasonError } from './failureFacts'
 import { logger, safeCall, wrapForwardedHook, wrapToolsWithExecutionHooks } from './loop/hookRunner'
 import {

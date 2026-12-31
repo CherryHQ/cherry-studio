@@ -101,7 +101,7 @@ MLX ASR 源码支持不代表已有兼容的分发产物。原生 ASR、Windows 
 | `SpeechPlaybackService` | 等待完整媒体 URL，使用 `HTMLAudioElement` 播放 | 在同一协调器下容纳有限媒体与 PCM 两种输出 |
 | `DictationService` | `MediaRecorder` 收集完整录音，识别完成后插入文本 | 增加 PCM 采集和修订预览，最终插入继续使用 `VoiceTargetManager` |
 
-现有 [aiCore 语音接口](../../../../packages/aiCore/src/core/runtime/voice.ts) 是完整结果包装；[模型定义](../../../../src/main/ai/voice/voiceModelTypes.ts) 和 [播放状态](../../../../src/main/ai/voice/playbackState.ts) 是本次演进的直接边界。
+现有 [model-runtime 语音接口](../../../../packages/model-runtime/src/runtime/executor/voice.ts) 是完整结果包装；[模型定义](../../../../src/main/ai/voice/voiceModelTypes.ts) 和 [播放状态](../../../../src/main/ai/voice/playbackState.ts) 是本次演进的直接边界。
 
 ### 服务依赖与生命周期
 

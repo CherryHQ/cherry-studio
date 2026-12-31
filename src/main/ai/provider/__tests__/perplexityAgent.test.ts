@@ -3,7 +3,7 @@ import { generateText, streamText } from 'ai'
 import { net } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { extensionRegistry } from '@cherrystudio/ai-core/provider'
+import { extensionRegistry } from '@cherrystudio/model-runtime/runtime'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'

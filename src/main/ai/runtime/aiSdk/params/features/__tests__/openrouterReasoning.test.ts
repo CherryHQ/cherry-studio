@@ -4,7 +4,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { generateText, readUIMessageStream, streamText, type ModelMessage, wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
-import type { AiRequestContext } from '@cherrystudio/ai-core'
+import type { AiRequestContext } from '@cherrystudio/model-runtime/runtime'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'

@@ -1,4 +1,4 @@
-import type { AiPlugin } from '@cherrystudio/ai-core'
+import type { AiPlugin } from '@cherrystudio/model-runtime/runtime'
 import type { RequestFeature as PortableRequestFeature } from '@cherrystudio/model-runtime/runtime'
 
 import type { AgentLoopHooks } from '../loop/types'

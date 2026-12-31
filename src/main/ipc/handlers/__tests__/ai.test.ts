@@ -1,7 +1,7 @@
 import { APICallError, RetryError } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
+import { generateImage as aiCoreGenerateImage } from '@cherrystudio/model-runtime/runtime'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'

@@ -83,8 +83,7 @@ jobs:
           echo '```bash' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/web-search@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/provider-registry@snapshot' >> $GITHUB_STEP_SUMMARY
-          echo 'pnpm add @cherrystudio/ai-core@snapshot' >> $GITHUB_STEP_SUMMARY
-          echo 'pnpm add @cherrystudio/ai-sdk-provider@snapshot' >> $GITHUB_STEP_SUMMARY
+          echo 'pnpm add @cherrystudio/model-runtime@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/extension-table-plus@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/file-preview@snapshot' >> $GITHUB_STEP_SUMMARY
           echo 'pnpm add @cherrystudio/remote-protocol@snapshot' >> $GITHUB_STEP_SUMMARY

@@ -10,12 +10,12 @@
 
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 
-import { definePlugin } from '@cherrystudio/ai-core'
 import {
   type AnthropicCacheOptions,
   createAnthropicCacheMiddleware,
   transformAnthropicCacheParams as transformPortableAnthropicCacheParams
 } from '@cherrystudio/model-runtime/middlewares'
+import { definePlugin } from '@cherrystudio/model-runtime/runtime'
 import { resolveAnthropicCacheSettings } from '@shared/ai/anthropicCache'
 import { VOLATILE_PROMPT_VARIABLES } from '@shared/ai/promptVariables'
 import type { Assistant } from '@shared/data/types/assistant'

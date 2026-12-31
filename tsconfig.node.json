@@ -43,12 +43,6 @@
       "@renderer/*": ["./src/renderer/*"],
       "@modelcontextprotocol/sdk/*": ["./node_modules/@modelcontextprotocol/sdk/dist/esm/*"],
       "@shared/*": ["./src/shared/*"],
-      "@cherrystudio/ai-core": ["./packages/aiCore/src"],
-      "@cherrystudio/ai-core/*": ["./packages/aiCore/src/*"],
-      "@cherrystudio/ai-core/provider": ["./packages/aiCore/src/core/providers"],
-      "@cherrystudio/ai-core/built-in/plugins": ["./packages/aiCore/src/core/plugins/built-in"],
-      "@cherrystudio/ai-sdk-provider": ["./packages/ai-sdk-provider/src"],
-      "@cherrystudio/ai-sdk-provider/*": ["./packages/ai-sdk-provider/src/*"],
       "@cherrystudio/cherry-avatar": ["./packages/cherry-avatar/src/index.ts"],
       "@cherrystudio/model-runtime": ["./packages/model-runtime/src/index.ts"],
       "@cherrystudio/model-runtime/host": ["./packages/model-runtime/src/host.ts"],
@@ -101,8 +95,6 @@
     "src/main/env.d.ts",
     "src/preload/**/*",
     "packages/provider-registry/**/*",
-    "packages/aiCore/src/**/*",
-    "packages/ai-sdk-provider/src/**/*",
     "packages/cherry-avatar/src/**/*",
     "packages/model-runtime/src/**/*",
     "src/shared/**/*",
@@ -117,10 +109,5 @@
     "plugins/*/src/contract/**/*",
     "plugins/*/src/server/**/*"
   ],
-  "exclude": [
-    "packages/aiCore/src/**/__tests__",
-    "packages/aiCore/test_utils",
-    "packages/model-runtime/src/**/__tests__",
-    "tests/helpers/renderer/**/*"
-  ]
+  "exclude": ["packages/model-runtime/src/**/__tests__", "tests/helpers/renderer/**/*"]
 }

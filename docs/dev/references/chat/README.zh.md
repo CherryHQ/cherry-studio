@@ -1,8 +1,8 @@
 ---
 description: 聊天领域契约 — 渲染进程共享模块、会话排序、输入框模式、普通聊天上下文不变量与导航
 sources:
-  - packages/aiCore/src/contextOverflow.ts
-  - packages/aiCore/src/core/context
+  - packages/model-runtime/src/errors/contextOverflow.ts
+  - src/main/ai/context
   - src/renderer/components/chat
   - src/renderer/components/composer
   - src/renderer/services/ComposerDraftService.ts

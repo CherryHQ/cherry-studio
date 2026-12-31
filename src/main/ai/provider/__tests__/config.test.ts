@@ -10,7 +10,8 @@ import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceServi
 import { net } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type CherryInProviderSettings, createCherryIn } from '@cherrystudio/ai-sdk-provider'
+import { type CherryInProviderSettings } from '@cherrystudio/model-runtime'
+import { createCherryIn } from '@cherrystudio/model-runtime/providers'
 import { readProviderRegistry, RegistryLoader } from '@cherrystudio/provider-registry/node'
 import { mergePresetModel } from '@data/services/ProviderRegistryService'
 import type * as CherryCloudProviderModule from '@main/ai/provider/cherryCloud'

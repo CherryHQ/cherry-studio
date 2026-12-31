@@ -2,7 +2,7 @@ import { simulateStreamingMiddleware, type UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import type { AiPlugin } from '@cherrystudio/ai-core'
+import type { AiPlugin } from '@cherrystudio/model-runtime/runtime'
 
 import { Agent } from '../../Agent'
 import { createRetryableWrap } from '../../retry/createRetryableWrap'
