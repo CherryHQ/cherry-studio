@@ -38,11 +38,6 @@ vi.mock('../codexLaunch', () => ({
   })
 }))
 
-vi.mock('../../../mcp/localAgentBrowserBridge', () => ({
-  LOCAL_AGENT_AUTOMATION_SERVER_NAME: 'cherry-automation',
-  acquireLocalAgentBrowserLease: async () => undefined
-}))
-
 describe('CodexSessionHost subagent projection', () => {
   it('emits clickable subagent task events with title and subagentType instead of model in description', async () => {
     let emitSessionEvent: ((event: CodexSessionEvent) => void) | undefined

@@ -31,9 +31,10 @@ This will:
 > **Note**: CI will check that PRs modifying packages include a changeset.
 
 Run `pnpm changeset:check` to validate pending changesets. Entries must name an
-existing workspace package that is neither `private: true` nor listed in
-`config.json`'s `ignore` setting. A `workspace:*` dependency does not make a package
-private, and public packages can include a changeset for their first release.
+existing workspace package outside the `ignore` list. Official plugins are the
+only private workspaces that accept release notes. A `workspace:*` dependency
+does not make a package private. Public packages can include a changeset for
+their first release.
 
 Run `pnpm changeset:check --base origin/main` (or your stack's base branch) to also
 reject entries for packages with no changed files in this change scope. This
@@ -43,6 +44,33 @@ changesets inherited from the base remain valid. PR CI supplies its target branc
 as the base; the release workflow checks package eligibility without a PR scope.
 Empty changesets (`pnpm changeset add --empty`) remain valid when no package
 release is needed.
+
+### Official plugins
+
+Include a plugin changeset in every PR that changes the plugin's runtime code
+under `src/` or its `vite.config.ts`. Tests or documentation alone need none.
+The interactive picker omits private workspaces. Write a new file such as
+`.changeset/github-review-layout.md` using the name from the plugin's
+`package.json` (`@cherrystudio/plugin-github` for GitHub or
+`@cherrystudio/plugin-vcs` for Git). Choose `patch`, `minor` or `major` and
+include both languages. Use separate files for public packages.
+
+```md
+---
+'@cherrystudio/plugin-github': patch
+---
+
+<!--LANG:en-->
+Keep the review draft when refreshing a pull request.
+<!--LANG:zh-CN-->
+刷新拉取请求时保留评审草稿。
+<!--LANG:END-->
+```
+
+The version PR updates each selected plugin's workspace version, `plugin.json`
+and both release histories. Merging it triggers the
+[official archive and catalog workflow](../docs/dev/references/plugin/publishing.md#release-order).
+The ordinary npm job continues to skip private workspaces.
 
 ### Versioning and publishing
 
@@ -62,6 +90,8 @@ See `config.json` for the changeset configuration:
 | Package | Description |
 | --- | --- |
 | `@cherrystudio/web-search` | Portable web-search protocols and optional content utilities |
+| `@cherrystudio/plugin-cli` | Standalone plugin scaffolding, packaging and author releases |
+| `@cherrystudio/plugin-sdk` | Server, Worker and isolated page APIs for plugin authors |
 | `@cherrystudio/provider-registry` | Cross-platform provider/model catalogs, schemas, and lookup |
 | `@cherrystudio/ai-core` | Unified AI Provider Interface |
 | `@cherrystudio/ai-sdk-provider` | AI SDK provider bundle with CherryIN routing |

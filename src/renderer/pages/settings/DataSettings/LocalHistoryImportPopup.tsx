@@ -532,7 +532,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                                             : problem(diagnostic.code)
                                         )}
                                       </p>
-                                      <p className="break-all text-xs text-muted-foreground">
+                                      <p className="text-xs break-all text-muted-foreground">
                                         {diagnostic.path}
                                         {diagnostic.line !== undefined &&
                                           ' · ' + t('history_import.line', { line: diagnostic.line })}
@@ -670,7 +670,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                   {!cannotImport(item) &&
                     item.diagnostics.some((d) => d.code === 'directory_required' && d.severity === 'error') && (
                       <div className="flex items-center gap-3">
-                        <span className="min-w-0 flex-1 break-all text-sm text-muted-foreground">
+                        <span className="min-w-0 flex-1 text-sm break-all text-muted-foreground">
                           {selections.find((s) => s.ref === item.ref)?.directory ??
                             item.directory ??
                             item.originalDirectory}
@@ -704,7 +704,7 @@ export function LocalHistoryImportDialog({ source, open, resolve }: Props) {
                     <OverflowTitle title={result.title}>
                       <p className="truncate font-medium">{result.title}</p>
                     </OverflowTitle>
-                    <p className="whitespace-pre-line text-sm leading-6 text-error">
+                    <p className="text-sm leading-6 whitespace-pre-line text-error">
                       {result.initialization === 'failed'
                         ? t('history_import.retry_history')
                         : result.problemCodes.length

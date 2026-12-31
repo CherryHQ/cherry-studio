@@ -152,7 +152,7 @@ function createFakeWindow() {
     isFullScreen: vi.fn(() => false),
     restore: vi.fn(),
     isVisible: vi.fn(() => true),
-    webContents: new EventEmitter()
+    webContents: Object.assign(new EventEmitter(), { zoomFactor: 1 })
   }
 }
 
@@ -1147,6 +1147,18 @@ describe('ScreenshotOverlayService', () => {
   })
 
   describe('overlay reveal', () => {
+    it.each([0.8, 1.2])('restores display coordinates after the pooled overlay was zoomed to %s', async (zoom) => {
+      singleDisplaySetup()
+      await service.startCapture()
+      service.dismiss()
+      const overlay = fakeWindow('overlay-0-0')
+      overlay.webContents.zoomFactor = zoom
+
+      await service.startCapture()
+
+      expect(fakeWindow('overlay-0-0').webContents.zoomFactor).toBe(1)
+    })
+
     it('passes initData through open() so a recycled window receives the new capture', async () => {
       singleDisplaySetup()
 

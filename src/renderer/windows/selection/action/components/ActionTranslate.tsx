@@ -308,7 +308,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     () => (
       <div className="flex flex-col gap-2">
         <div className="flex min-w-[180px] cursor-default flex-col gap-1.5 py-1">
-          <span className="text-muted-foreground text-xs">{t('translate.preferred_target')}</span>
+          <span className="text-xs text-muted-foreground">{t('translate.preferred_target')}</span>
           <LanguageSelect
             value={targetLanguage.langCode}
             className="w-full [&>div]:w-full"
@@ -323,7 +323,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
           />
         </div>
         <div className="flex min-w-[180px] cursor-default flex-col gap-1.5 py-1">
-          <span className="text-muted-foreground text-xs">{t('translate.alter_language')}</span>
+          <span className="text-xs text-muted-foreground">{t('translate.alter_language')}</span>
           <LanguageSelect
             value={alterLanguage.langCode}
             className="w-full [&>div]:w-full"
@@ -360,7 +360,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
         <div className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-1">
           <div className="flex min-w-0 shrink items-center gap-1.5">
             {/* Detected language display (read-only) */}
-            <div className="flex min-w-0 items-center whitespace-nowrap rounded bg-muted px-2 py-1 text-muted-foreground text-xs">
+            <div className="flex min-w-0 items-center rounded bg-muted px-2 py-1 text-xs whitespace-nowrap text-muted-foreground">
               {isDetecting ? (
                 <span className="min-w-0 truncate">{t('translate.detecting')}</span>
               ) : (
@@ -380,7 +380,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
             {/* Target language selector */}
             <LanguageSelect
               value={actualTargetLanguage.langCode}
-              className="min-w-[100px] max-w-[160px]"
+              className="max-w-[160px] min-w-[100px]"
               listHeight={160}
               size="small"
               optionFilterProp="label"
@@ -421,7 +421,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
             <button
               type="button"
               onClick={() => setShowOriginal(!showOriginal)}
-              className="flex cursor-pointer items-center justify-between whitespace-nowrap py-1 text-muted-foreground text-xs transition-colors hover:text-foreground">
+              className="flex cursor-pointer items-center justify-between py-1 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground">
               <span>
                 {showOriginal ? t('selection.action.window.original_hide') : t('selection.action.window.original_show')}
               </span>
@@ -430,7 +430,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
           </div>
         </div>
         {showOriginal && (
-          <div className="mt-2 w-full whitespace-pre-wrap break-words rounded bg-muted p-2 text-muted-foreground text-xs">
+          <div className="mt-2 w-full rounded bg-muted p-2 text-xs break-words whitespace-pre-wrap text-muted-foreground">
             {action.selectedText}{' '}
             <div className="flex justify-end">
               <CopyButton
@@ -442,7 +442,7 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
             </div>
           </div>
         )}
-        <div className="mt-4 w-full min-w-0 max-w-full whitespace-pre-wrap break-words">
+        <div className="mt-4 w-full max-w-full min-w-0 break-words whitespace-pre-wrap">
           {(isDetecting || isPreparing) && <StreamWait />}
           {content && (
             <Suspense fallback={<StreamWait />}>

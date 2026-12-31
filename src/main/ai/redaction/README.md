@@ -22,7 +22,7 @@ The audit service owns display previews and encryption in [redactionPreview.ts](
 
 ## L3 Local Model Runtime
 
-Optional L3 NER uses the `astrlink-guard-int8` bundle (`QuantumNous/astrlink-guard`, Apache-2.0) managed through `LocalModelService` and executed in a dedicated `utilityProcess` by `RedactionInferenceService` (`src/main/ai/localModel/capabilities/redaction/RedactionInferenceService.ts`). It enforces a 150 ms caller latency deadline (without killing a warming-up worker) and a 3-failure / 30 s circuit breaker, degrading to L1+L2 in `fail-open` mode.
+Optional L3 NER uses the `astrlink-guard-int8` bundle (`QuantumNous/astrlink-guard`, Apache-2.0) managed through `LocalModelService` and executed in a dedicated `utilityProcess` by `RedactionInferenceService` (`src/main/ai/localModel/capabilities/redaction/RedactionInferenceService.ts`) with a 10-minute idle lifetime and background warmup when enabled. It prioritizes recent `user` text before `assistant`/`tool` and `system`/`instructions`, skips inputs past 6,000 characters or 6 windows per item without tripping the circuit breaker, enforces a cooperative worker budget inside the 150 ms caller latency deadline, and applies a 3-failure / 30 s circuit breaker while degrading to L1+L2 in `fail-open` mode.
 
 ## Invariants
 

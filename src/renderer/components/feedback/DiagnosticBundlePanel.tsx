@@ -222,14 +222,14 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
         ) : null}
         {status === 'saved' && savedResult ? (
           <div className="space-y-4">
-            <div className="border-success-border bg-success-subtle flex gap-3 rounded-xl border p-4">
+            <div className="flex gap-3 rounded-xl border border-success-border bg-success-subtle p-4">
               <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" />
               <div className="min-w-0 space-y-1">
-                <p className="text-success-subtle-foreground font-medium">
+                <p className="font-medium text-success-subtle-foreground">
                   {t('settings.about.diagnostics.success.title')}
                 </p>
                 <p className="text-sm break-all">{savedResult.fileName}</p>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-xs text-muted-foreground">
                   {t('settings.about.diagnostics.success.summary', {
                     included: savedResult.includedFileCount,
                     omitted: savedResult.omittedFileCount,
@@ -241,7 +241,7 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
             {hasSavedWarnings && (
               <Alert type="warning" showIcon description={t('settings.about.diagnostics.warning')} />
             )}
-            <p className="text-muted-foreground text-sm">{t('settings.about.diagnostics.success.local_only')}</p>
+            <p className="text-sm text-muted-foreground">{t('settings.about.diagnostics.success.local_only')}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -302,11 +302,11 @@ const DiagnosticBundlePanel: FC<DiagnosticBundlePanelProps> = ({
               <DialogTitle ref={confirmationHeadingRef} tabIndex={-1} className="text-base">
                 {t('settings.about.diagnostics.privacy.title')}
               </DialogTitle>
-              <p className="text-muted-foreground text-sm leading-6">
+              <p className="text-sm leading-6 text-muted-foreground">
                 {t('settings.about.diagnostics.privacy.description')}
               </p>
             </div>
-            <p className="text-muted-foreground text-sm leading-6">
+            <p className="text-sm leading-6 text-muted-foreground">
               {t('settings.about.diagnostics.limit', {
                 size: formatFileSize(sourceSelection.inspectResult?.sourceLimitBytes ?? 50 * 1024 * 1024)
               })}

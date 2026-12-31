@@ -38,6 +38,7 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { matchKeywordsInString } from '@renderer/utils/match'
 import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/utils/mcpTransfer'
+import { getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
@@ -66,6 +67,16 @@ const McpServersList: FC = () => {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const extensionsCtx = useOptionalExtensionsContext()
+  const pluginServerNames = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const plugin of extensionsCtx?.pluginsCatalog ?? []) {
+      if (!plugin.official) continue
+      for (const server of plugin.mcpServers) {
+        if (server.installedServerId) names.set(server.installedServerId, getPluginMcpDisplayName(plugin, server, t))
+      }
+    }
+    return names
+  }, [extensionsCtx?.pluginsCatalog, t])
   const search: { protocolInstallRequestId?: string } = useSearch({ strict: false })
   const [isAddModalVisible, setIsAddModalVisible] = useState(false)
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
@@ -159,10 +170,10 @@ const McpServersList: FC = () => {
 
       if (keywords.length === 0) return true
 
-      const searchTarget = `${server.name} ${server.description} ${server.tags?.join(' ')} ${server.provider ?? ''}`
+      const searchTarget = `${pluginServerNames.get(server.id) ?? ''} ${server.name} ${server.description} ${server.tags?.join(' ')} ${server.provider ?? ''}`
       return matchKeywordsInString(keywords, searchTarget)
     })
-  }, [deferredSearchText, filter, mcpServers])
+  }, [deferredSearchText, filter, mcpServers, pluginServerNames])
 
   const { primaryServers, pluginServers } = useMemo(() => {
     const primary: McpServer[] = []
@@ -405,6 +416,7 @@ const McpServersList: FC = () => {
                   <McpServerCard
                     key={server.id}
                     server={server}
+                    displayName={pluginServerNames.get(server.id)}
                     onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
                   />
                 ))}

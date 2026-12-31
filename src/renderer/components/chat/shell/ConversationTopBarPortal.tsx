@@ -43,8 +43,8 @@ export function ConversationTopBarPortalHost({ children, className }: { children
         minimalHome
           ? '[&_button:not(.text-warning)]:text-foreground'
           : '[&_button:not(.text-warning)]:text-muted-foreground',
-        '[&_button:not(.text-warning):hover]:text-foreground [&_button:not(.text-warning):focus-visible]:text-foreground [&_button:not(.text-warning)[data-state=open]]:text-foreground',
-        '[&_button_.truncate]:text-inherit [&_button_.lucide]:text-current',
+        '[&_button:not(.text-warning):focus-visible]:text-foreground [&_button:not(.text-warning):hover]:text-foreground [&_button:not(.text-warning)[data-state=open]]:text-foreground',
+        '[&_button_.lucide]:text-current [&_button_.truncate]:text-inherit',
         minimalHome && 'ml-0 gap-1 [&_button]:rounded-full',
         className
       )}>

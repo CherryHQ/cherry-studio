@@ -8,10 +8,12 @@ import { LOCAL_MODEL_BUNDLES } from '../../installation/modelBundles'
 import { runtimeReady } from '../../installation/modelResources'
 import { type RedactionInferenceContract, redactionInferenceProcess } from '../../runtime/inferenceProcess'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
-import type { RedactionNerEntity } from './protocol'
+import type { RedactionDetectResult } from './protocol'
 
 const DEFAULT_TIMEOUT_MS = 150
 const MIN_HARD_KILL_TIMEOUT_MS = 3_000
+const WARMUP_TIMEOUT_MS = 10_000
+const WORKER_BUDGET_MARGIN_MS = 20
 const CIRCUIT_FAILURE_THRESHOLD = 3
 const CIRCUIT_COOLDOWN_MS = 30_000
 
@@ -36,9 +38,40 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
   private consecutiveFailures = 0
   private circuitOpenUntil = 0
   private hostCircuitOpen = false
+  private warmupPromise: Promise<void> | null = null
 
   constructor() {
     super(redactionInferenceProcess, 'redaction')
+  }
+
+  protected onReady(): void {
+    const preferences = application.get('PreferenceService')
+    const maybeWarmup = () => {
+      const settings = preferences.get('feature.redaction.settings')
+      if (settings?.enabled && settings.layers?.localModel && this.isModelReady()) {
+        void this.warmup()
+      }
+    }
+    maybeWarmup()
+    this.registerDisposable(preferences.subscribeChange('feature.redaction.settings', maybeWarmup))
+  }
+
+  async warmup(): Promise<void> {
+    if (this.hostCircuitOpen || this.isCircuitOpen() || !this.isModelReady()) return
+    if (this.warmupPromise) return this.warmupPromise
+    const promise = this.run(
+      LOCAL_REDACTION_BUNDLE_ID,
+      'detect',
+      () => ({ modelDir: this.resolveModelDir(), texts: [] }),
+      { signal: AbortSignal.timeout(WARMUP_TIMEOUT_MS) }
+    )
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.warmupPromise = null
+      })
+    this.warmupPromise = promise
+    return promise
   }
 
   isModelReady(): boolean {
@@ -87,14 +120,18 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
   async detectEntities(
     texts: string[],
     options: { timeoutMs?: number; signal?: AbortSignal } = {}
-  ): Promise<RedactionNerEntity[][]> {
-    if (texts.length === 0) return []
+  ): Promise<RedactionDetectResult> {
+    if (texts.length === 0) return { entitiesByText: [], skippedIndices: [], timedOut: false }
     if (this.hostCircuitOpen) throw this.hostUnavailable()
     if (this.isCircuitOpen()) {
       throw new RedactionInferenceUnavailableError('circuit_open', 'Local redaction model circuit breaker is open')
     }
 
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const budgetMs =
+      timeoutMs > WORKER_BUDGET_MARGIN_MS + 5
+        ? timeoutMs - WORKER_BUDGET_MARGIN_MS
+        : Math.max(1, Math.floor(timeoutMs * 0.8))
     const hardTimeoutMs = Math.max(timeoutMs * 10, MIN_HARD_KILL_TIMEOUT_MS)
     const hardSignal = options.signal
       ? AbortSignal.any([options.signal, AbortSignal.timeout(hardTimeoutMs)])
@@ -112,7 +149,7 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     const runPromise = this.run(
       LOCAL_REDACTION_BUNDLE_ID,
       'detect',
-      () => ({ modelDir: this.resolveModelDir(), texts }),
+      () => ({ modelDir: this.resolveModelDir(), texts, budgetMs }),
       { signal: hardSignal }
     )
 
@@ -120,7 +157,11 @@ export class RedactionInferenceService extends InferenceServiceBase<RedactionInf
     try {
       const result = await Promise.race([runPromise, deadlinePromise])
       this.recordSuccess()
-      return result.entitiesByText
+      return {
+        entitiesByText: result.entitiesByText,
+        skippedIndices: result.skippedIndices ?? [],
+        timedOut: result.timedOut ?? false
+      }
     } catch (error) {
       if (isUtilityProcessError(error) && (error.code === 'PROCESS_CIRCUIT_OPEN' || error.circuitOpen)) {
         this.hostCircuitOpen = true
