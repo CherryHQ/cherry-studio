@@ -31,6 +31,7 @@ import { toCreateAssistantDtoFromCatalogPreset } from '@renderer/hooks/useAssist
 import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutRightPaneOpen'
 import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest'
 import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
+import { useConversationCycleShortcuts } from '@renderer/hooks/useConversationCycleShortcuts'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
@@ -356,6 +357,12 @@ const HomePage: FC = () => {
     },
     [clearLocate, closeSurface, setActiveTopic]
   )
+  useConversationCycleShortcuts({
+    conversations: allTopics,
+    activeId: visibleTopic?.id ?? activeTopicId,
+    isComplete: assistantTopicsSource.isFullyLoaded,
+    onSelect: (topic) => setActiveTopicAndCloseResourceView(mapApiTopicToRendererTopic(topic))
+  })
   const openProfileTopic = useCallback(
     (topicId: string) => {
       const topic = rendererTopics.find((item) => item.id === topicId)

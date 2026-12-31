@@ -117,13 +117,15 @@ These modules are pure shared code importing neither Electron nor React.
 
 Each built-in keybinding resolves its `shortcut.<commandId>` Preference and falls back to its declared default; platform-specific defaults and `additionalBindings` come from the command definition. Settings lists configured bindings and treats `editable: false` rules as fixed. A keyboard-only `when` condition does not hide a configured shortcut from settings or its label from a menu; platform support, command enablement, and user shortcut enable switches still apply.
 
+A rule may set `yieldSharedDefaultTo` so a named command wins their shared shipped shortcut; rebinds and other collisions are unaffected.
+
 ## Dispatch flows
 
 ### Renderer keyboard
 
 `keydown` → event path's nearest registered focus scope → scoped context and shortcut normalization → matching command and scoped handler → that same handler.
 
-The renderer matches built-in and plugin bindings in registration order. A built-in binding takes priority when its effective shortcut matches and the scope has an enabled handler; a disabled or remapped binding leaves the key available to later candidates. If the selected handler rejects the event, the renderer leaves it untouched.
+The renderer matches built-in and plugin bindings in registration order. A built-in binding takes priority when its effective shortcut matches and the scope has an enabled handler; a disabled or remapped binding leaves the key available to later candidates. A rejected event is left untouched.
 
 Sibling scopes never compete by registration order. A scope owning a command without an enabled handler blocks fallback to an ancestor registration. Inactive or detached scopes cannot execute; unclaimed commands may resolve through parent scopes to the window root.
 

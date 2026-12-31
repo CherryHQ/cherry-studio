@@ -34,6 +34,7 @@ import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useCurrentTab, useCurrentTabId, useTabs } from '@renderer/hooks/tab'
 import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutRightPaneOpen'
 import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest'
+import { useConversationCycleShortcuts } from '@renderer/hooks/useConversationCycleShortcuts'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
@@ -890,6 +891,12 @@ const AgentPage = () => {
     },
     [clearLocate, closeHistoryRecords, reenterAgentRoute, selectSession]
   )
+  useConversationCycleShortcuts({
+    conversations: agentSessions,
+    activeId: visibleSession?.id ?? activeSessionId,
+    isComplete: agentSessionsSource.isFullyLoaded,
+    onSelect: (session) => setActiveSessionAndClearTransient(session.id, session)
+  })
   const handleResourceSessionSelect = useCallback(
     (sessionId: string, session: AgentSessionEntity) => {
       closeHistoryRecords()

@@ -24,7 +24,12 @@ vi.mock('@data/hooks/usePreference', () => ({
   useMultiplePreferences: () => [preferenceValues, vi.fn()]
 }))
 
-import { type CommandHandler, useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
+import {
+  type CommandHandler,
+  useCommandContextKey,
+  useCommandHandler,
+  useCommandRuntime
+} from '@renderer/hooks/command'
 
 import { CommandContextKeyProvider } from '../CommandContextKeyProvider'
 import { CommandProvider } from '../CommandProvider'
@@ -85,6 +90,50 @@ describe('CommandProvider', () => {
     expect(preventDefault).toHaveBeenCalledOnce()
   })
 
+  it('cycles conversations on default shortcuts outside the composer without consuming them inside it', () => {
+    const next = vi.fn()
+    const prev = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="chat.conversation.next" onExecute={next} />
+        <RegisteredCommand command="chat.conversation.prev" onExecute={prev} />
+        <div contentEditable="true" data-testid="composer" />
+      </>
+    )
+    const nextKey = { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true, cancelable: true }
+    const prevKey = { ...nextKey, key: 'p', code: 'KeyP' }
+
+    expect(fireEvent.keyDown(screen.getByTestId('composer'), nextKey)).toBe(true)
+    expect(fireEvent.keyDown(screen.getByTestId('composer'), prevKey)).toBe(true)
+    expect(next).not.toHaveBeenCalled()
+    expect(prev).not.toHaveBeenCalled()
+
+    expect(dispatchShortcut(nextKey)).toHaveBeenCalledOnce()
+    expect(dispatchShortcut(prevKey)).toHaveBeenCalledOnce()
+    expect(next).toHaveBeenCalledOnce()
+    expect(prev).toHaveBeenCalledOnce()
+  })
+
+  it('dispatches a saved conversation rebind and never restores an explicitly cleared default', () => {
+    preferenceValues['chat.conversation.next'] = { binding: ['CommandOrControl', 'Shift', 'N'], enabled: true }
+    preferenceValues['chat.conversation.prev'] = { binding: [], enabled: true }
+    const next = vi.fn()
+    const prev = vi.fn()
+    renderProvider(
+      <>
+        <RegisteredCommand command="chat.conversation.next" onExecute={next} />
+        <RegisteredCommand command="chat.conversation.prev" onExecute={prev} />
+      </>
+    )
+
+    expect(dispatchShortcut({ altKey: true })).not.toHaveBeenCalled()
+    expect(dispatchShortcut({ key: 'p', code: 'KeyP', altKey: true })).not.toHaveBeenCalled()
+    expect(next).not.toHaveBeenCalled()
+    expect(prev).not.toHaveBeenCalled()
+    expect(dispatchShortcut({ shiftKey: true })).toHaveBeenCalledOnce()
+    expect(next).toHaveBeenCalledOnce()
+  })
+
   it('checks only matching handlers and gives remapped built-ins priority over contributed shortcuts', () => {
     const command = 'plugin.fixture.create'
     const plugin = vi.fn()
@@ -123,6 +172,50 @@ describe('CommandProvider', () => {
       unregister()
     }
   })
+
+  it.each([
+    ['j', 'KeyJ', 'chat.message.focus_next', 'agent.workbench.open_terminal'],
+    ['k', 'KeyK', 'chat.message.focus_prev', 'chat.context.toggle_new']
+  ] as const)(
+    'routes shared %s defaults and lets a rebound command execute in the transcript',
+    (key, code, turn, other) => {
+      const navigate = vi.fn()
+      const runOther = vi.fn()
+      function Transcript({ active }: { active: boolean }) {
+        useCommandContextKey('chat.messages.focused', active)
+        useCommandContextKey('agent.workbench.active', true)
+        return (
+          <>
+            <RegisteredCommand command={turn} onExecute={navigate} />
+            <RegisteredCommand command={other} onExecute={runOther} />
+          </>
+        )
+      }
+      const provider = (active: boolean) => (
+        <CommandContextKeyProvider>
+          <CommandProvider>
+            <Transcript active={active} />
+          </CommandProvider>
+        </CommandContextKeyProvider>
+      )
+      const view = render(provider(true))
+
+      expect(dispatchShortcut({ key, code })).toHaveBeenCalledOnce()
+      expect(navigate).toHaveBeenCalledOnce()
+      expect(runOther).not.toHaveBeenCalled()
+
+      view.rerender(provider(false))
+      expect(dispatchShortcut({ key, code })).toHaveBeenCalledOnce()
+      expect(runOther).toHaveBeenCalledOnce()
+
+      preferenceValues[other] = { binding: ['CommandOrControl', 'Shift', key.toUpperCase()], enabled: true }
+      view.rerender(provider(true))
+      expect(dispatchShortcut({ key, code, shiftKey: true })).toHaveBeenCalledOnce()
+      expect(runOther).toHaveBeenCalledTimes(2)
+      expect(dispatchShortcut({ key, code })).toHaveBeenCalledOnce()
+      expect(navigate).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it('does not intercept command shortcuts without an active handler', () => {
     renderProvider(null)
