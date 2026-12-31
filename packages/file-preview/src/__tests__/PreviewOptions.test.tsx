@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -82,7 +82,8 @@ describe('host preview options', () => {
   it('scales the page up to fill a pane wider than the paper', async () => {
     render(<Preview source={createSource()} options={{ docx: { initialZoom: 'fit-width' } }} />)
     await screen.findByText('Landscape page')
-    expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%')
+    // The fit is measured after paint, so the page is in the document before its zoom settles.
+    await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(1200)
     expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('120%')
@@ -117,7 +118,8 @@ describe('host preview options', () => {
     const options: PreviewOptions = { bottomInset: 'content', docx: { initialZoom: 'fit-width' } }
     const view = render(<Preview source={source} options={options} />)
     await screen.findByText('Landscape page')
-    expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%')
+    // The fit is measured after paint, so the page is in the document before its zoom settles.
+    await waitFor(() => expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('38%'))
 
     resize(780)
     expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('78%')
