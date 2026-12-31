@@ -8,12 +8,12 @@ English | [中文](2026-12-30-live-interpretation-session.zh.md)
 
 Cherry Studio can transcribe a short dictation and read text aloud, but it cannot follow a conversation and show it in another language while people speak. That needs a session that outlives one utterance, belongs to no single input, and carries two texts for every sentence.
 
-A caption window, microphone capture, settings and real engines will be built separately. Without an agreed session contract, each would invent its own states and caption format, and local and cloud engines would need different consumers.
+A caption window, microphone capture, settings and real engines are separate pieces of work. Without an agreed session contract, each would invent its own states and caption format, and local and cloud engines would need different consumers.
 
 ## Current behavior and evidence
 
 - `VoiceSessionService` owns dictation and read-aloud. A session belongs to one window, ends with one result, and is closed when that window navigates away.
-- Dictation is capped at five minutes in three places: the recording and input-frame limits in `src/shared/ipc/schemas/voice.ts`, `VoiceInputStream`, and the transcription deadline in `VoiceSessionService`.
+- Dictation is capped at five minutes by the recording and input-frame limits in `src/shared/ipc/schemas/voice.ts` and by `VoiceInputStream`. `VoiceSessionService` also ends a transcription after seven minutes.
 - `TranscriptRevision` already describes one changing transcript: a `revision` number, the full `text`, the `provisionalStart` offset and `final`. It has no translation, speaker or time.
 - Dictation stops read-aloud and refuses a second dictation. That rule lives inside `VoiceSessionService`, so a capture owned elsewhere cannot take part in it.
 - The [unified voice execution decision](../../implemented/architecture/2026-10-18-unified-voice-execution.md) keeps window ownership, admission and execution of voice sessions in that service. This note leaves those rules in place and adds one way to reserve audio from outside.
@@ -54,6 +54,7 @@ A segment's text maps directly to a `TranscriptRevision`: `settled` is `text` be
 - An engine that has ended or been aborted cannot change the transcript.
 - Dictation, read-aloud and interpretation never run together. A paused interpretation still counts as running.
 - The service sets no limit on session length.
+- The computer is kept awake from the start of a session to its end, except while the session is paused.
 - Logs contain no caption text.
 
 ## Lifecycle, failure, and recovery
