@@ -220,7 +220,7 @@ export async function openThread(
       )
       return
     } catch (error) {
-      if (isMissingThread(error, restore.threadId) || isModelProviderMismatch(error)) {
+      if (isUnavailableThread(error, restore.threadId) || isModelProviderMismatch(error)) {
         if (restore.kind === 'required')
           throw new CodexRestoreError('Codex could not restore the original conversation')
         options.signal.throwIfAborted()
@@ -234,10 +234,12 @@ export class CodexThreadReloadRequired extends Error {}
 
 export class CodexRestoreError extends Error {}
 
-function isMissingThread(error: unknown, threadId: string) {
+function isUnavailableThread(error: unknown, threadId: string) {
   if (!(error instanceof CodexRequestError) || error.code !== -32600) return false
-  const missing = 'no rollout found for thread id ' + threadId
-  return error.message === missing || error.message === 'resume failed: ' + missing
+  const message = error.message.replace(/^resume failed: /, '')
+  return (
+    message === 'no rollout found for thread id ' + threadId || message.startsWith(`session ${threadId} is archived.`)
+  )
 }
 
 function isModelProviderMismatch(error: unknown) {
