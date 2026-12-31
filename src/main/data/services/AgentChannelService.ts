@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { and, eq, inArray } from 'drizzle-orm'
 
 import { application } from '@application'
@@ -12,6 +14,8 @@ import {
 } from '@data/db/schemas/agentChannel'
 import type { DbOrTx } from '@data/db/types'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
+import { maskSecret } from '@data/vault/vaultMask'
+import { type TransformVaultCredentials, channelSecrets } from '@data/vault/vaultMigration'
 import { loggerService } from '@logger'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
@@ -31,6 +35,7 @@ import {
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ChannelConfig, ChannelType } from '@shared/data/types/channel'
+import { channelField } from '@shared/utils/vault'
 
 const logger = loggerService.withContext('ChannelService')
 
@@ -70,13 +75,43 @@ type CreateChannelInput =
       permissionMode?: AgentPermissionMode | null
     }
 
+function mapChannelCredentials(
+  config: Record<string, unknown>,
+  visit: (key: string, value: string) => string | undefined
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      channelSecrets.has(key) && typeof value === 'string' ? visit(key, value) : value
+    ])
+  )
+}
+
 export class AgentChannelService {
-  private rowToEntity(row: ChannelRow): AgentChannelEntity {
+  transformVaultCredentialsTx(tx: DbOrTx, transform: TransformVaultCredentials) {
+    for (const row of tx.select().from(channelsTable).all()) {
+      const field = transform('channels', [row.id])
+      const config = mapChannelCredentials(row.config, (key, value) => field([key], 'channel.config', value))
+      if (JSON.stringify(config) !== JSON.stringify(row.config)) {
+        tx.update(channelsTable).set({ config }).where(eq(channelsTable.id, row.id)).run()
+      }
+    }
+  }
+
+  private rowToEntity(
+    row: ChannelRow,
+    tx: DbOrTx = application.get('DbService').getDb(),
+    runtime = false
+  ): AgentChannelEntity {
     const clean = nullsToUndefined(row)
     return {
       ...clean,
       type: row.type,
-      config: normalizeChannelConfig(row.config) as AgentChannelEntity['config'],
+      config: mapChannelCredentials(normalizeChannelConfig(row.config), (key, value) =>
+        runtime
+          ? application.get('VaultService').getSecretTx(tx, channelField(row.id, key), value)
+          : maskSecret(value, application.get('VaultService').getMaskedHintTx(tx, channelField(row.id, key)))
+      ) as AgentChannelEntity['config'],
       workspace: row.workspace,
       permissionMode: (row.permissionMode ?? undefined) as AgentChannelEntity['permissionMode'],
       createdAt: timestampToISO(row.createdAt),
@@ -94,31 +129,47 @@ export class AgentChannelService {
   createChannelTx(tx: DbOrTx, data: CreateChannelInput): AgentChannelEntity {
     const isActive = data.isActive ?? true
 
+    const id = randomUUID()
+    const config = validateChannelConfig(data.type, data.config, isActive)
     const insertData: InsertChannelRow = {
+      id,
       type: data.type,
       name: data.name,
       agentId: data.agentId,
       workspace: data.workspace,
-      config: validateChannelConfig(data.type, data.config, isActive),
+      config: mapChannelCredentials(config, (key, value) =>
+        application.get('VaultService').setSecretTx(tx, channelField(id, key), value)
+      ),
       isActive,
       permissionMode: data.permissionMode
     }
     assertPermissionModeSupported(tx, data.agentId, data.permissionMode)
 
-    this.validateStreamBot(tx, data.type, insertData.config, isActive)
+    this.validateStreamBot(tx, data.type, config, isActive)
     const [row] = tx.insert(channelsTable).values(insertData).returning().all()
     if (!row) {
       throw DataApiErrorFactory.invalidOperation('create channel', 'database insert returned no row')
     }
 
     logger.info('Channel created', { channelId: row.id, type: data.type })
-    return this.rowToEntity(row)
+    return this.rowToEntity(row, tx)
+  }
+
+  getChannelTx(tx: DbOrTx, id: string): AgentChannelEntity | null {
+    const result = tx.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
+    return result[0] ? this.rowToEntity(result[0], tx) : null
   }
 
   getChannel(id: string): AgentChannelEntity | null {
-    const database = application.get('DbService').getDb()
-    const result = database.select().from(channelsTable).where(eq(channelsTable.id, id)).limit(1).all()
-    return result[0] ? this.rowToEntity(result[0]) : null
+    return this.getChannelTx(application.get('DbService').getDb(), id)
+  }
+
+  getChannelWithSecrets(id: string): AgentChannelEntity | null {
+    const vault = application.getExisting('VaultService')
+    if (vault && !vault.canAccessSecrets) vault.assertWritable()
+    const db = application.get('DbService').getDb()
+    const row = db.select().from(channelsTable).where(eq(channelsTable.id, id)).get()
+    return row ? this.rowToEntity(row, db, true) : null
   }
 
   findBySessionId(sessionId: string): AgentChannelEntity | null {
@@ -127,10 +178,21 @@ export class AgentChannelService {
       .select({ channel: channelsTable })
       .from(channelSessionsTable)
       .innerJoin(channelsTable, eq(channelSessionsTable.channelId, channelsTable.id))
-      .where(eq(channelSessionsTable.sessionId, sessionId))
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
       .limit(1)
       .all()
     return result[0] ? this.rowToEntity(result[0].channel) : null
+  }
+
+  /** Deactivate active channel session bindings for a reassigned session and return affected channel IDs. */
+  deactivateSessionTx(tx: DbOrTx, sessionId: string): string[] {
+    const rows = tx
+      .update(channelSessionsTable)
+      .set({ isActive: false })
+      .where(and(eq(channelSessionsTable.sessionId, sessionId), eq(channelSessionsTable.isActive, true)))
+      .returning({ channelId: channelSessionsTable.channelId })
+      .all()
+    return [...new Set(rows.map((row) => row.channelId))]
   }
 
   getActiveSessionId(channelId: string, conversationId: string): string | null {
@@ -248,16 +310,38 @@ export class AgentChannelService {
       if (!existing) return null
 
       const isActive = updates.isActive ?? existing.isActive
-      const config = validateChannelConfig(
-        existing.type,
-        configPatch !== undefined
-          ? { ...normalizeChannelConfig(existing.config), ...configPatch }
-          : updates.config !== undefined
-            ? updates.config
-            : existing.config,
-        isActive
-      )
-      this.validateStreamBot(tx, existing.type, config, isActive, id)
+      const credentialsChanged = configPatch !== undefined || updates.config !== undefined
+      let config = existing.config
+      if (credentialsChanged) {
+        const previous = normalizeChannelConfig(existing.config)
+        const patch = normalizeChannelConfig(configPatch ?? updates.config)
+        const draft = configPatch !== undefined ? { ...previous, ...patch } : patch
+        for (const key of channelSecrets) {
+          if (!Object.hasOwn(patch, key)) {
+            if (configPatch === undefined && previous[key])
+              application.get('VaultService').deleteSecretTx(tx, channelField(id, key))
+            continue
+          }
+          const value = patch[key]
+          if (value !== null && typeof value !== 'string') continue
+          const old = typeof previous[key] === 'string' ? previous[key] : undefined
+          draft[key] = application.get('VaultService').setSecretTx(tx, channelField(id, key), value, old) ?? ''
+        }
+        config = draft
+      }
+      if (credentialsChanged || updates.isActive === true) {
+        const resolved = mapChannelCredentials(config, (key, value) =>
+          application.get('VaultService').getSecretTx(tx, channelField(id, key), value)
+        )
+        const validated = validateChannelConfig(existing.type, resolved, isActive)
+        this.validateStreamBot(tx, existing.type, validated, isActive, id)
+        config = Object.fromEntries(
+          Object.entries(validated).map(([key, value]) => [
+            key,
+            channelSecrets.has(key) ? (config[key] ?? value) : value
+          ])
+        )
+      }
       const agentId = updates.agentId !== undefined ? updates.agentId : existing.agentId
       if (updates.permissionMode !== undefined) {
         assertPermissionModeSupported(tx, agentId, updates.permissionMode)
@@ -265,12 +349,7 @@ export class AgentChannelService {
         // Rebinding adopts the new Agent; an override its runtime cannot run falls back to that Agent's own mode.
         fields.permissionMode = null
       }
-      const normalizedUpdates = {
-        ...fields,
-        ...(configPatch !== undefined || updates.config !== undefined || updates.isActive !== undefined
-          ? { config }
-          : {})
-      }
+      const normalizedUpdates = { ...fields, config }
       const updated = tx
         .update(channelsTable)
         .set(normalizedUpdates)
@@ -291,8 +370,11 @@ export class AgentChannelService {
   }
 
   deleteChannel(id: string): boolean {
-    const database = application.get('DbService').getDb()
-    const result = database.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
+    const result = application.get('DbService').withWriteTx((tx) => {
+      const rows = tx.delete(channelsTable).where(eq(channelsTable.id, id)).returning().all()
+      if (rows.length) application.get('VaultService').deleteSecretScopeTx(tx, 'channels', [id])
+      return rows
+    })
     if (result.length > 0) {
       logger.info('Channel deleted', { channelId: id })
       notifyDataApiDataChange([{ endpoint: '/agent-sessions', kind: 'projection' }])
@@ -361,13 +443,12 @@ export class AgentChannelService {
     logger.info('Channel task subscriptions cleared', { channelId })
   }
 
-  getSubscribedChannelIdsByTaskIds(taskIds: readonly string[]): Map<string, string[]> {
+  getSubscribedChannelIdsByTaskIdsTx(tx: DbOrTx, taskIds: readonly string[]): Map<string, string[]> {
     const result = new Map<string, string[]>()
     const uniqueIds = [...new Set(taskIds)]
     if (uniqueIds.length === 0) return result
-    const database = application.get('DbService').getDb()
     for (let i = 0; i < uniqueIds.length; i += 500) {
-      const rows = database
+      const rows = tx
         .select({
           taskId: channelTaskSubscriptionsTable.taskId,
           channelId: channelTaskSubscriptionsTable.channelId
@@ -382,6 +463,10 @@ export class AgentChannelService {
       }
     }
     return result
+  }
+
+  getSubscribedChannelIdsByTaskIds(taskIds: readonly string[]): Map<string, string[]> {
+    return this.getSubscribedChannelIdsByTaskIdsTx(application.get('DbService').getDb(), taskIds)
   }
 
   getSubscribedChannels(taskId: string): AgentChannelEntity[] {

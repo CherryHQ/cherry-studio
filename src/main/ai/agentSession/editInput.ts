@@ -6,6 +6,8 @@ import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { ChannelContextPartDataSchema, readCherryMeta } from '@shared/data/types/uiParts'
 
+const EDIT_METADATA_PART_TYPES = new Set(['data-knowledge-scope', 'data-handoff', 'data-agent-session-fork'])
+
 export async function validateEditedInput(parts: CherryMessagePart[]): Promise<void> {
   if (!parts.some((part) => part.type === 'file' || (part.type === 'text' && part.text.trim())))
     throw new AgentSessionEditError('input_unsupported')
@@ -24,6 +26,7 @@ export async function validateEditedInput(parts: CherryMessagePart[]): Promise<v
         throw new AgentSessionEditError('input_unsupported')
       continue
     }
+    if (EDIT_METADATA_PART_TYPES.has(part.type)) continue
     if (part.type !== 'file' || !part.url) throw new AgentSessionEditError('input_unsupported')
     try {
       const id = readCherryMeta(part)?.fileEntryId

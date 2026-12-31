@@ -42,7 +42,7 @@ export function GitHubPrReviewPopover({
     if (hasStaleComments) return
     const ok = await onSubmitReview(event, draft.summary, draft.comments)
     if (ok) {
-      reviewDraftStore.clear(prKey)
+      reviewDraftStore.clearSubmitted(prKey, draft)
       onOpenChange(false)
     }
   }

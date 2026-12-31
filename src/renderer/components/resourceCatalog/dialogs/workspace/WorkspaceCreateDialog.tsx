@@ -2,14 +2,6 @@ import { Folder, FolderOpen, FolderPlus, GitBranch, TriangleAlert } from 'lucide
 import { type ComponentType, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import type {
-  AgentWorkspaceSourceDraft,
-  AgentWorkspaceSourcePrepared,
-  AgentWorkspaceSourceProps
-} from '@cherrystudio/plugin-sdk/ui/agent'
-import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
   Dialog,
@@ -30,6 +22,7 @@ import { loggerService } from '@logger'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import { WorkspaceIconPicker } from '@renderer/components/resourceCatalog/WorkspaceIconPicker'
 import { useInvalidateCache, useMutation } from '@renderer/data/hooks/useDataApi'
+import { PluginScopeProvider } from '@renderer/hooks/plugins/pluginScope'
 import { ipcApi } from '@renderer/ipc'
 import {
   uiPluginRegistry,
@@ -42,7 +35,14 @@ import {
   workspaceCreationTaskService,
   type WorkspaceCreationTaskService
 } from '@renderer/services/WorkspaceCreationTaskService'
+import {
+  type AgentWorkspaceSourceDraft,
+  type AgentWorkspaceSourcePrepared,
+  type AgentWorkspaceSourceProps,
+  agentWorkspaceSourceSlot
+} from '@renderer/utils/agentPluginSlots'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import {
   type AgentWorkspaceEntity,
   isValidWorkspaceFolderName,
@@ -51,6 +51,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { isAgentWorkspaceAlreadyExistsError, isAgentWorkspaceGitUnavailableError } from '@shared/ipc/errors/ai'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { FILE_NAME_MAX_LENGTH } from '@shared/utils/file'
 
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const HOST_EMPTY_SOURCE_KEY = 'host:empty'
@@ -107,12 +108,11 @@ export function WorkspaceCreateDialog({
   const registrySnapshot = useUiPluginRegistrySnapshot(registry)
   const pluginSources = useMemo(() => {
     registrySnapshot.version
-    return [...registry.getExtensions(agentWorkspaceSourceSlot)].sort(
-      (a, b) => (a.contribution.order ?? 0) - (b.contribution.order ?? 0)
-    )
+    return registry.getExtensions(agentWorkspaceSourceSlot)
   }, [registry, registrySnapshot.version])
 
   const initGitSwitchId = useId()
+  const nameErrorId = useId()
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
   const [visitedSources, setVisitedSources] = useState<ReadonlySet<string>>(() => new Set())
   const [openSeq, setOpenSeq] = useState(0)
@@ -377,13 +377,17 @@ export function WorkspaceCreateDialog({
   }
 
   const trimmedNameInput = name.trim()
-  const emptyNameInvalid =
-    activeSourceKey === HOST_EMPTY_SOURCE_KEY &&
-    trimmedNameInput.length > 0 &&
-    !isValidWorkspaceFolderName(trimmedNameInput)
+  let emptyNameError: string | null = null
+  if (activeSourceKey === HOST_EMPTY_SOURCE_KEY && trimmedNameInput) {
+    if (!isValidWorkspaceFolderName(trimmedNameInput)) {
+      emptyNameError = t('agent.workspace.create.empty.invalid_name')
+    } else if (trimmedNameInput.length > FILE_NAME_MAX_LENGTH) {
+      emptyNameError = t('agent.workspace.create.empty.name_too_long', { max: FILE_NAME_MAX_LENGTH })
+    }
+  }
 
   const emptyTargetPreview =
-    activeSourceKey === HOST_EMPTY_SOURCE_KEY && emptyParentDir && trimmedNameInput && !emptyNameInvalid
+    activeSourceKey === HOST_EMPTY_SOURCE_KEY && emptyParentDir && trimmedNameInput && !emptyNameError
       ? joinChildPath(emptyParentDir, trimmedNameInput)
       : null
 
@@ -391,7 +395,7 @@ export function WorkspaceCreateDialog({
     activeSourceKey === HOST_LOCAL_SOURCE_KEY
       ? Boolean(localFolderPath)
       : activeSourceKey === HOST_EMPTY_SOURCE_KEY
-        ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameInvalid)
+        ? Boolean(emptyParentDir && trimmedNameInput && !emptyNameError)
         : Boolean(activePluginEntry && activePluginDraft?.canSubmit)
 
   const handleSubmit = async () => {
@@ -469,7 +473,7 @@ export function WorkspaceCreateDialog({
       }
 
       if (activeSourceKey === HOST_EMPTY_SOURCE_KEY) {
-        if (!emptyParentDir || !trimmedNameInput || emptyNameInvalid) return
+        if (!emptyParentDir || !trimmedNameInput || emptyNameError) return
         enteredRegistering = true
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null
@@ -652,7 +656,7 @@ export function WorkspaceCreateDialog({
           {/* Right form pane: shared identity row + active source fields */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-0.5 py-0.5 sm:border-l sm:border-border-subtle sm:pl-5">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="workspace-create-name" className="text-foreground text-xs font-medium">
+              <Label htmlFor="workspace-create-name" className="text-xs font-medium text-foreground">
                 {t('agent.workspace.create.name_label')}
               </Label>
               <div className="flex items-center gap-2">
@@ -667,6 +671,8 @@ export function WorkspaceCreateDialog({
                 />
                 <Input
                   id="workspace-create-name"
+                  aria-invalid={emptyNameError ? true : undefined}
+                  aria-describedby={emptyNameError ? nameErrorId : undefined}
                   value={name}
                   disabled={submitting}
                   placeholder={t('agent.workspace.create.name_placeholder')}
@@ -716,7 +722,7 @@ export function WorkspaceCreateDialog({
 
             <TabsContent value={HOST_EMPTY_SOURCE_KEY} className="m-0 flex flex-col gap-3">
               <div className="flex flex-col gap-1.5">
-                <Label className="text-foreground text-xs font-medium">
+                <Label className="text-xs font-medium text-foreground">
                   {t('agent.workspace.create.empty.location_label')}
                 </Label>
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-background-subtle px-3 py-2.5">
@@ -751,10 +757,10 @@ export function WorkspaceCreateDialog({
                 <div className="flex min-w-0 items-center gap-2.5">
                   <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <Label htmlFor={initGitSwitchId} className="text-foreground text-xs font-medium leading-4">
+                    <Label htmlFor={initGitSwitchId} className="text-xs leading-4 font-medium text-foreground">
                       {t('agent.workspace.create.empty.init_git_label')}
                     </Label>
-                    <span className="text-muted-foreground text-xs leading-4">
+                    <span className="text-xs leading-4 text-muted-foreground">
                       {gitAvailable === false
                         ? t('agent.workspace.create.empty.git_unavailable')
                         : t('agent.workspace.create.empty.init_git_description')}
@@ -774,11 +780,13 @@ export function WorkspaceCreateDialog({
                 />
               </div>
 
-              {emptyNameInvalid ? (
-                <p className="text-xs text-destructive">{t('agent.workspace.create.empty.invalid_name')}</p>
+              {emptyNameError ? (
+                <p id={nameErrorId} className="text-xs text-destructive">
+                  {emptyNameError}
+                </p>
               ) : emptyTargetPreview ? (
                 <div
-                  className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs"
+                  className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
                   title={emptyTargetPreview}>
                   <FolderPlus className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 truncate font-mono">{emptyTargetPreview}</span>
@@ -814,7 +822,7 @@ export function WorkspaceCreateDialog({
             {errorMsg ? (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs">
+                className="flex items-start gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
                 <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 break-words">{errorMsg}</span>
               </div>

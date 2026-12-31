@@ -74,10 +74,8 @@ export function withIdleTimeout<T>(
     }
   })
 
-  // `idle` is exposed so a consumer can extend the timer for a legitimate long
-  // no-chunk wait (e.g. a tool awaiting human approval): call `idle.reset(boundMs)`
-  // to rearm with a longer bound; the next pulled chunk's `idle.reset()` above
-  // restores the default. Don't `idle.cleanup()` to pause indefinitely — a renderer
-  // that never responds would leave the stream + subprocess hanging until app quit.
+  // `idle` lets a consumer override the bound for a legitimate long wait (e.g. human tool approval).
+  // `idle.reset(null)` is reserved for the user-opted "no timeout while waiting for approval" mode;
+  // the next chunk or an explicit `idle.reset()` restores the finite stream timeout.
   return { stream, idle }
 }

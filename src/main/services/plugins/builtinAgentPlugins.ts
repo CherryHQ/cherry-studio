@@ -157,9 +157,7 @@ function toBuiltinPreset(id: string): BuiltinPluginPreset {
         : []
   return {
     id,
-    enabled: preference
-      ? application.get('PreferenceService').get(preference) === true
-      : id !== 'builtin.github' && id !== 'builtin.vcs',
+    enabled: preference ? application.get('PreferenceService').get(preference) === true : true,
     syncEnabled: Boolean(preference),
     skills,
     servers: plugin?.mcpServers.map(({ key, name }) => ({ key, name })) ?? []
@@ -193,6 +191,7 @@ export function builtinToolAccess(server: string, name: string) {
   return {
     enabled,
     autoApprove: settings.autoApprove,
+    alwaysAsk: preset.alwaysAsk,
     interactiveOnly: preset.interactiveOnly,
     readOnly: preset.readOnly
   }

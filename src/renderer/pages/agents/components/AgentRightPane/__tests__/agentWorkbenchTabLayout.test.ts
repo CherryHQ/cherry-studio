@@ -173,4 +173,43 @@ describe('agentWorkbenchTabLayout', () => {
     state = closeWorkbenchGroup(state, 'right')
     expect(state.openByGroup).toEqual({ right: false, bottom: false })
   })
+
+  it('restores cached maximized group and conversation selection only when that group is open', () => {
+    const saved = {
+      rightKeys: ['changes'],
+      bottomKeys: ['terminal:t1'],
+      rightActiveKey: 'changes',
+      bottomActiveKey: 'terminal:t1',
+      rightOpen: true,
+      bottomOpen: false
+    }
+
+    const restoredRight = createInitialWorkbenchDockState(saved, {
+      maximizedGroup: 'right',
+      conversationSelected: true
+    })
+    expect(restoredRight.maximizedGroup).toBe('right')
+    expect(restoredRight.conversationSelected).toBe(true)
+    expect(restoredRight.lastFocusedGroup).toBe('right')
+
+    const ignoredClosedBottom = createInitialWorkbenchDockState(saved, {
+      maximizedGroup: 'bottom',
+      conversationSelected: true
+    })
+    expect(ignoredClosedBottom.maximizedGroup).toBeNull()
+    expect(ignoredClosedBottom.conversationSelected).toBe(false)
+
+    // Losing maximization clears conversationSelected across layout reducers.
+    const afterNewTab = openWorkbenchNewTab(restoredRight, 'right')
+    expect(afterNewTab.maximizedGroup).toBeNull()
+    expect(afterNewTab.conversationSelected).toBe(false)
+
+    const afterCloseGroup = closeWorkbenchGroup(restoredRight, 'right')
+    expect(afterCloseGroup.maximizedGroup).toBeNull()
+    expect(afterCloseGroup.conversationSelected).toBe(false)
+
+    const afterReconcileEmpty = reconcileWorkbenchDockTabs(restoredRight, [])
+    expect(afterReconcileEmpty.maximizedGroup).toBeNull()
+    expect(afterReconcileEmpty.conversationSelected).toBe(false)
+  })
 })

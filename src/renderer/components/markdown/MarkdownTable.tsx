@@ -22,6 +22,7 @@ function cellText(node: Node): string {
   if (node.nodeType === 3) return node.textContent ?? ''
   if (node.nodeType !== 1) return ''
   const element = node as Element
+  if (element.classList.contains('markdown-link-favicon')) return ''
   const tag = element.tagName
   if (tag === 'BR') return '\n'
   if (tag === 'IMG') {
@@ -42,12 +43,35 @@ function cellText(node: Node): string {
   return text
 }
 
-function extractTableDataFromElement(table: HTMLTableElement) {
-  const headers = Array.from(table.querySelectorAll('thead th, thead td')).map((cell) => cellText(cell).trim())
-  const rows = Array.from(table.querySelectorAll('tbody tr')).map((row) =>
-    Array.from(row.querySelectorAll('th, td')).map((cell) => cellText(cell).trim())
-  )
-  return { headers, rows }
+const MAX_EXCEL_COLUMNS = 16384
+
+function extractTableDataFromElement(table: HTMLTableElement): string[][] {
+  const occupiedUntil: number[] = []
+  const rows = Array.from(table.rows)
+  if (rows.some((row) => row.cells.length > MAX_EXCEL_COLUMNS)) return []
+
+  const data: string[][] = []
+  for (const row of rows) {
+    const index = row.sectionRowIndex
+    // Row spans stop at the section boundary, including rowspan="0" (all remaining rows).
+    if (index === 0) occupiedUntil.length = 0
+
+    const values: string[] = []
+    let start = 0
+    for (const cell of row.cells) {
+      while (occupiedUntil[start] > index) start++
+      const next = start + cell.colSpan
+      if (next > MAX_EXCEL_COLUMNS) {
+        return rows.map((sourceRow) => Array.from(sourceRow.cells, (sourceCell) => cellText(sourceCell).trim()))
+      }
+      // XLSX skips holes, so only source cells need values even for very large spans.
+      values[start] = cellText(cell).trim()
+      const end = cell.rowSpan === 0 ? Infinity : index + cell.rowSpan
+      for (; start < next; start++) occupiedUntil[start] = end
+    }
+    data.push(values)
+  }
+  return data
 }
 
 /**
@@ -91,8 +115,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
       return
     }
 
-    const { headers, rows } = extractTableDataFromElement(tableRef.current)
-    const data = headers.length > 0 ? [headers, ...rows] : rows
+    const data = extractTableDataFromElement(tableRef.current)
 
     if (data.length === 0) {
       actions?.notifyError?.(t('message.error.table.invalid'))
@@ -128,11 +151,11 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
         </table>
       </div>
       {(canCopyTable || canExportExcel) && (
-        <div className="table-toolbar absolute top-2 right-2 z-10 flex transform-[translateZ(0)] gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out will-change-[opacity]">
+        <div className="table-toolbar absolute top-2 right-2 z-10 flex gap-1 rounded-lg border border-border-subtle bg-popover p-1 opacity-0 shadow-md transition-opacity duration-200 ease-in-out">
           {canCopyTable && (
             <button
               type="button"
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-[color,background-color,box-shadow,opacity] duration-200 ease-in-out select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
               aria-label={t('common.copy')}
               onClick={handleCopyTable}>
               {copied ? <Check size={14} color="var(--primary)" /> : <CopyIcon size={14} />}
@@ -142,7 +165,7 @@ const MarkdownTable: React.FC<Props> = ({ children, node }) => {
             <Tooltip content={t('common.export.excel')} delay={800}>
               <button
                 type="button"
-                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-all duration-200 ease-in-out will-change-[background-color,opacity] select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
+                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground opacity-100 transition-[color,background-color,box-shadow,opacity] duration-200 ease-in-out select-none hover:bg-accent hover:text-foreground hover:shadow-xs"
                 aria-label={t('common.export.excel')}
                 onClick={handleExportExcel}>
                 <FileSpreadsheet size={14} />

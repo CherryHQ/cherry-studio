@@ -127,4 +127,33 @@ describe('disposable attachment presentation', () => {
     expect(vi.getTimerCount()).toBe(0)
     await service._doStop()
   })
+  it('does not propagate commandId to higher sequences or let an in-flight command clear a newer selection', async () => {
+    const service = new AttachmentPresenceService()
+    const first = service.connection()
+    service.present(owner, auth, first, input)
+    const seq1 = service.submitting(owner, input.selectionId, 'cmd-1')
+    expect(seq1).toBe('1')
+
+    // Reconnect rebroadcast of the same sequence keeps command correlation intact.
+    const second = service.connection()
+    expect(service.present(owner, auth, second, input).accepted).toBe(true)
+
+    // Editing the draft advances sequence to '2'; prior command correlation must not carry over.
+    const updatedInput = {
+      ...input,
+      sequence: '2',
+      items: [{ ...input.items[0], attachmentId: 'attachment-2', filename: 'updated.txt' }]
+    }
+    expect(service.present(owner, auth, second, updatedInput).accepted).toBe(true)
+
+    // Late submitting/clear calls for cmd-1 (whether sequence-fenced or replay commandId-matched) leave sequence 2 intact.
+    expect(service.submitting(owner, input.selectionId, 'cmd-1', seq1)).toBeUndefined()
+    service.clear(owner, input.selectionId, 'cmd-1', seq1)
+    service.clear(owner, input.selectionId, 'cmd-1')
+
+    const listed = await service.list('session')
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ selectionId: input.selectionId, sequence: '2' })
+    expect(listed[0].items[0]).toMatchObject({ attachmentId: 'attachment-2', filename: 'updated.txt' })
+  })
 })

@@ -3,7 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 
 import { useLatest } from '@renderer/hooks/useLatest'
 import { ipcApi } from '@renderer/ipc'
-import { messageProjectionService, streamDispatchService } from '@renderer/services/aiTransport'
+import {
+  getStreamBlockedMessage,
+  messageProjectionService,
+  streamDispatchService
+} from '@renderer/services/aiTransport'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
 
 export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
@@ -13,8 +17,16 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
   const dispatch = useCallback(
     async (request: AiStreamOpenRequest) => {
       const result = await streamDispatchService.dispatch(topicId, request)
-      if (currentOwner.current !== owner || result.ok) return
-      errorHandler.current?.(result.error)
+      if (currentOwner.current !== owner) return false
+      if (!result.ok) {
+        errorHandler.current?.(result.error)
+        return false
+      }
+      if (result.ack.mode === 'blocked') {
+        errorHandler.current?.(new Error(getStreamBlockedMessage(result.ack)))
+        return false
+      }
+      return true
     },
     [owner, topicId, errorHandler, currentOwner]
   )
@@ -25,7 +37,7 @@ export function useStreamCommands(topicId: string, onError?: (error: Error) => v
         ...(message?.files ?? []),
         ...(message ? [{ type: 'text' as const, text: message.text }] : [])
       ]
-      await dispatch({
+      return dispatch({
         trigger: 'submit-message',
         topicId,
         userMessageParts: parts,

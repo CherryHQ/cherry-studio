@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
+import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
 vi.mock('@renderer/ipc', () => ({
@@ -22,7 +23,7 @@ import { importService } from '../ImportService'
  * importer's message-tree conversion. Two conversations to prove topics are
  * created independently and message chains don't bleed across them.
  */
-function chatgptExport() {
+function chatgptExport(secondTitle = 'Solo') {
   const conv = (title: string, turns: Array<[role: 'user' | 'assistant', text: string]>) => {
     const mapping: Record<string, any> = { root: { id: 'root', children: ['n0'] } }
     let prev = 'root'
@@ -54,7 +55,7 @@ function chatgptExport() {
       ['user', 'Hi'],
       ['assistant', 'Hello!']
     ]),
-    conv('Solo', [['user', 'Just me']])
+    conv(secondTitle, [['user', 'Just me']])
   ])
 }
 
@@ -127,6 +128,29 @@ describe('importService.importConversations', () => {
     // a topic created by an earlier call rather than a fixed path.
     const messagePaths = new Set(messageCalls.map((c) => c.path))
     expect(messagePaths.size).toBe(2)
+  })
+
+  it.each(['claude', 'chatgpt'])('keeps the entire %s import when one topic name exceeds the limit', async (source) => {
+    const names: (string | undefined)[] = []
+    vi.mocked(dataApiService.post).mockImplementation(async (path, options) => {
+      if (path === '/topics') names.push(CreateTopicSchema.parse(options?.body).name)
+      return { id: crypto.randomUUID() }
+    })
+    const prefix = 'a'.repeat(254)
+    const longName = `${prefix}📅 Follow-up`
+    const claude = ['Greeting', ''].map((name, index) => ({
+      uuid: `conversation-${index}`,
+      name,
+      summary: longName,
+      created_at: '2026-01-01T00:00:00Z',
+      chat_messages: [{ uuid: `message-${index}`, sender: 'human', text: 'Plan the next meeting' }]
+    }))
+
+    const file = source === 'chatgpt' ? chatgptExport(longName) : JSON.stringify(claude)
+    const result = await importService.importConversations(file, source)
+
+    expect(result).toMatchObject({ success: true, topicsCount: 2, messagesCount: source === 'chatgpt' ? 3 : 2 })
+    expect(names).toEqual(['Greeting', prefix])
   })
 
   it('persists Claude thinking and anonymous tool calls as AI SDK message parts', async () => {

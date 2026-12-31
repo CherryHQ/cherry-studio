@@ -31,7 +31,13 @@ const parseBashOutput = (output?: BashOutputToolOutput): ParsedBashOutput | null
     // Wrapping fragments must not discard plain text next to a literal XML tag.
     if (xmlStr !== output) {
       const nodes = Array.from(xmlDoc.documentElement.childNodes)
-      if (nodes.some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) return null
+      if (
+        nodes.some(
+          (node) =>
+            (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) && node.textContent?.trim()
+        )
+      )
+        return null
     }
 
     const getElementText = (tagName: string): string | undefined => {

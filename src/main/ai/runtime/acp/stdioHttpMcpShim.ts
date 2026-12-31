@@ -54,7 +54,15 @@ const relay = async (parsed, body, controller) => {
     Accept: 'application/json, text/event-stream'
   };
   if (sessionId) headers['MCP-Session-Id'] = sessionId;
-  if (protocolVersion && parsed.method !== 'initialize') headers['MCP-Protocol-Version'] = protocolVersion;
+  // Modern clients start with server/discover and carry the version on each request.
+  const requestVersion = parsed.params?._meta?.['io.modelcontextprotocol/protocolVersion'];
+  if (typeof requestVersion === 'string' && parsed.id !== undefined && typeof parsed.method === 'string') {
+    headers['MCP-Protocol-Version'] = requestVersion;
+    headers['Mcp-Method'] = parsed.method;
+    if (parsed.method === 'tools/call' && typeof parsed.params.name === 'string') headers['Mcp-Name'] = parsed.params.name;
+  } else if (protocolVersion && parsed.method !== 'initialize') {
+    headers['MCP-Protocol-Version'] = protocolVersion;
+  }
   try {
     const res = await fetch(url, { method: 'POST', headers, body, signal: controller && controller.signal });
     const nextSessionId = res.headers.get('mcp-session-id');

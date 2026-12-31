@@ -1,5 +1,5 @@
 import { ChevronDown, FolderOpen, X } from 'lucide-react'
-import { type FC, useId, useState } from 'react'
+import { type FC, type KeyboardEvent, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -50,10 +50,50 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
 }) => {
   const { t } = useTranslation()
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [focusedCell, setFocusedCell] = useState({ path: '', column: 0 })
+  const historyRef = useRef<HTMLDivElement>(null)
+  const folderButtonRef = useRef<HTMLButtonElement>(null)
   const directoryId = useId()
   const terminalId = useId()
   const showTerminals = (isMac || isWin) && terminals.length > 0
   const effectiveTerminal = selectedTerminal ?? ''
+
+  const focusHistoryCell = (row: number, column: number) => {
+    const button = historyRef.current?.querySelectorAll<HTMLButtonElement>('button')[row * 2 + column]
+    button?.focus({ preventScroll: true })
+    button?.scrollIntoView?.({ block: 'nearest' })
+  }
+
+  const handleHistoryKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    let row = directoryHistory.indexOf(focusedCell.path)
+    let column = focusedCell.column
+    switch (event.key) {
+      case 'ArrowDown':
+        row = Math.min(row + 1, directoryHistory.length - 1)
+        break
+      case 'ArrowUp':
+        row = Math.max(row - 1, 0)
+        break
+      case 'ArrowRight':
+        column = 1
+        break
+      case 'ArrowLeft':
+        column = 0
+        break
+      case 'Home':
+        row = 0
+        column = 0
+        break
+      case 'End':
+        row = directoryHistory.length - 1
+        column = 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    focusHistoryCell(row, column)
+  }
 
   return (
     <div className="space-y-3">
@@ -62,7 +102,7 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
           {t('code.working_directory')}
         </label>
         <div className="flex w-full items-center">
-          <Popover open={historyOpen && directoryHistory.length > 0} onOpenChange={setHistoryOpen}>
+          <Popover open={historyOpen && !disabled && directoryHistory.length > 0} onOpenChange={setHistoryOpen}>
             <PopoverAnchor asChild>
               <InputGroup>
                 <InputGroupInput
@@ -76,7 +116,16 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                   <InputGroupAddon align="inline-end">
                     <Tooltip content={t('code.directory_history')}>
                       <PopoverTrigger asChild>
-                        <InputGroupButton size="icon-xs" aria-label={t('code.directory_history')} disabled={disabled}>
+                        <InputGroupButton
+                          size="icon-xs"
+                          aria-label={t('code.directory_history')}
+                          disabled={disabled}
+                          onKeyDown={(event) => {
+                            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                              event.preventDefault()
+                              setHistoryOpen(true)
+                            }
+                          }}>
                           <ChevronDown size={16} />
                         </InputGroupButton>
                       </PopoverTrigger>
@@ -85,37 +134,75 @@ export const TerminalConfigPanel: FC<TerminalConfigPanelProps> = ({
                 )}
               </InputGroup>
             </PopoverAnchor>
-            <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-1">
-              <ScrollArea className="max-h-60" aria-label={t('code.directory_history')}>
-                {directoryHistory.map((path) => (
-                  <div key={path} className="flex min-w-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      className="min-w-0 flex-1 justify-start font-normal"
-                      aria-pressed={directory === path}
-                      onClick={() => {
-                        onSelectDirectory?.(path)
-                        setHistoryOpen(false)
-                      }}>
-                      <OverflowTooltip content={path} asChild>
-                        <span className="min-w-0 flex-1 truncate text-left">{path}</span>
-                      </OverflowTooltip>
-                    </Button>
-                    <Tooltip content={t('code.directory_history.remove')}>
+            <PopoverContent
+              align="start"
+              className="w-(--radix-popover-trigger-width) p-1"
+              aria-label={t('code.directory_history')}
+              onOpenAutoFocus={(event) => {
+                event.preventDefault()
+                focusHistoryCell(Math.max(directoryHistory.indexOf(directory ?? ''), 0), 0)
+              }}
+              onCloseAutoFocus={(event) => {
+                if (directoryHistory.length === 0) {
+                  event.preventDefault()
+                  folderButtonRef.current?.focus()
+                }
+              }}>
+              <ScrollArea
+                className="max-h-60"
+                contentProps={{ className: 'p-[3px]' }}
+                viewportProps={{
+                  ref: historyRef,
+                  role: 'grid',
+                  'aria-label': t('code.directory_history'),
+                  onKeyDown: handleHistoryKeyDown
+                }}>
+                {directoryHistory.map((path, index) => (
+                  <div key={path} role="row" className="flex min-w-0 items-center gap-1">
+                    <div role="gridcell" className="min-w-0 flex-1">
                       <Button
                         variant="ghost"
-                        size="icon-sm"
-                        aria-label={`${t('code.directory_history.remove')} ${path}`}
-                        onClick={() => onRemoveDirectory?.(path)}>
-                        <X size={14} />
+                        className="w-full min-w-0 justify-start font-normal"
+                        aria-pressed={directory === path}
+                        tabIndex={focusedCell.path === path && focusedCell.column === 0 ? 0 : -1}
+                        onFocus={() => setFocusedCell({ path, column: 0 })}
+                        onClick={() => {
+                          onSelectDirectory?.(path)
+                          setHistoryOpen(false)
+                        }}>
+                        <OverflowTooltip content={path} asChild>
+                          <span className="min-w-0 flex-1 truncate text-left">{path}</span>
+                        </OverflowTooltip>
                       </Button>
-                    </Tooltip>
+                    </div>
+                    <div role="gridcell">
+                      <Tooltip content={t('code.directory_history.remove')}>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`${t('code.directory_history.remove')} ${path}`}
+                          tabIndex={focusedCell.path === path && focusedCell.column === 1 ? 0 : -1}
+                          onFocus={() => setFocusedCell({ path, column: 1 })}
+                          onClick={() => {
+                            const nextRow = index + 1 < directoryHistory.length ? index + 1 : index - 1
+                            if (nextRow >= 0) focusHistoryCell(nextRow, 1)
+                            onRemoveDirectory?.(path)
+                          }}>
+                          <X size={14} />
+                        </Button>
+                      </Tooltip>
+                    </div>
                   </div>
                 ))}
               </ScrollArea>
             </PopoverContent>
           </Popover>
-          <Button variant="default" onClick={onSelectFolder} className="ml-2 h-9 shrink-0" disabled={disabled}>
+          <Button
+            ref={folderButtonRef}
+            variant="default"
+            onClick={onSelectFolder}
+            className="ml-2 h-9 shrink-0"
+            disabled={disabled}>
             <FolderOpen size={16} />
             {t('code.select_folder')}
           </Button>

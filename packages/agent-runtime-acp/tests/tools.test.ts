@@ -150,6 +150,36 @@ describe('@cherrystudio/agent-runtime-acp/tools', () => {
     })
   })
 
+  it('preserves explicit recommended flags on AskUserQuestion options across camelCase and snake_case', () => {
+    const extracted = extractAcpAskUserQuestion({
+      name: 'AskUserQuestion',
+      title: 'AskUserQuestion',
+      status: 'in_progress',
+      rawInput: {
+        questions: [
+          {
+            id: 'q1',
+            question: 'Choose runtime',
+            header: 'Runtime',
+            options: [
+              { label: 'Node', recommended: true },
+              { label: 'Bun', isRecommended: true },
+              { label: 'Deno', is_recommended: true },
+              { label: 'Other', recommended: false }
+            ]
+          }
+        ]
+      }
+    })
+
+    expect(extracted?.questions[0]?.options).toEqual([
+      { label: 'Node', recommended: true },
+      { label: 'Bun', recommended: true },
+      { label: 'Deno', recommended: true },
+      { label: 'Other' }
+    ])
+  })
+
   it('projects session-linked ACP tools directly into subagent and preserves linkedSessionIds & initialTitle', () => {
     const state = {
       title: 'Explore architecture',

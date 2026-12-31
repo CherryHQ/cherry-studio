@@ -18,7 +18,7 @@ describe('HookRegistry', () => {
     }
     hooks.tap('fixture.optional', 1, policy, fail, 'pass')
     expect(await hooks.runPolicy(policy, 'input')).toBeUndefined()
-    hooks.tap('fixture.required', 1, policy, fail, 'deny')
+    hooks.tap('fixture.required', 1, policy, fail)
     expect(await hooks.runPolicy(policy, 'input')).toEqual({
       action: 'deny',
       reason: expect.stringContaining('fixture.required')
@@ -51,6 +51,10 @@ describe('HookRegistry', () => {
       ...patch
     }))
     expect(transformed).toEqual({ path: '/workspace/sub', count: 1 })
+    hooks.tap('fixture.required', 1, onBefore, async () => {
+      throw new Error('failed')
+    })
+    await expect(hooks.runTransform(onBefore, transformed, (cur) => cur)).rejects.toThrow('fixture.required')
 
     hooks.tap('fixture.alpha', 1, onProvide, async () => 'context:alpha')
     hooks.tap('fixture.beta', 1, onProvide, async () => null)
@@ -63,6 +67,21 @@ describe('HookRegistry', () => {
     const decision = await hooks.runPolicy(onGate, { op: 'delete' })
     expect(decision).toEqual({ action: 'deny', reason: 'blocked' })
     expect(secondPolicy).not.toHaveBeenCalled()
+  })
+
+  it('drops an in-flight patch and skips the next tap when both are disposed during a transform', async () => {
+    const hooks = new HookRegistry(() => new AbortController().signal)
+    const token = defineTransformHook<string, string>('fixture.label')
+    const pending = Promise.withResolvers<string>()
+    const next = vi.fn(async () => 'obsolete')
+    const first = hooks.tap('fixture.first', 1, token, () => pending.promise)
+    const second = hooks.tap('fixture.second', 1, token, next)
+    const result = hooks.runTransform(token, 'original', (_, patch) => patch)
+    first.dispose()
+    second.dispose()
+    pending.resolve('obsolete')
+    await expect(result).resolves.toBe('original')
+    expect(next).not.toHaveBeenCalled()
   })
 
   it('reports only onTimeout when a timed-out collector handler rejects on abort', async () => {

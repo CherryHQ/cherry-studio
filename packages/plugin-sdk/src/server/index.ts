@@ -1,12 +1,23 @@
+import type { McpServerFactory } from '@modelcontextprotocol/server'
 import { ORPCError } from '@orpc/client'
-import { type AnyContractRouter, eventIterator, oc } from '@orpc/contract'
+import {
+  type AnyContractProcedure,
+  type AnyContractRouter,
+  type InferSchemaOutput,
+  eventIterator,
+  isContractProcedure,
+  oc,
+  type as rpcType
+} from '@orpc/contract'
 import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
+import type { QueryClient } from '@tanstack/query-core'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
 import type { ServerPluginApi } from '../api'
 import {
   defineEvent,
+  defineEvents,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -14,13 +25,43 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventEmitOptions,
+  type PluginEventMeta,
+  type PluginEventSource,
   type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
+import type { PluginCache } from './cache'
+import type { SurfaceProvider } from './surfaces'
 
-export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
+export { call, defineEvent, defineEvents, defineProvider, eventIterator, implement, oc, rpcType, ORPCError, os }
+export type {
+  AnyContractRouter,
+  AnyRouter,
+  PluginEventEmitOptions,
+  PluginEventMeta,
+  PluginEventSource,
+  PluginEventToken,
+  ProviderToken
+}
+export { CancelledError, type QueryClient, QueryObserver } from '@tanstack/query-core'
+export type { PluginCache, PluginCacheNamespace, PluginCacheNamespaceOptions } from './cache'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfaceEventTarget,
+  PageWindowAction,
+  SurfacePageAction,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceReader,
+  SurfaceScope,
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
+} from './surfaces'
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -76,13 +117,6 @@ export interface ServerPluginLogger {
   info(msg: string, meta?: Record<string, unknown>): void
   warn(msg: string, meta?: Record<string, unknown>): void
   error(msg: string, err?: unknown, meta?: Record<string, unknown>): void
-}
-
-export interface PluginCacheHandle {
-  get<T>(key: string): T | undefined
-  set<T>(key: string, value: T, opts?: { ttlMs?: number }): void
-  delete(key: string): void
-  clear(): void
 }
 
 /**
@@ -182,8 +216,10 @@ export interface ServerPluginContext {
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
-  readonly memoryCache: PluginCacheHandle
-  readonly persistCache: PluginCacheHandle
+  /** Share current reads from local or remote sources within this activation. Observe live views and invalidate after writes. */
+  readonly query: QueryClient
+  /** Explicit disposable values such as turn snapshots. Use query for loads, storage for durable state and secrets for credentials. */
+  readonly cache: PluginCache
   readonly storage: PluginStorageHandle
   readonly secrets: PluginSecretsHandle
   readonly paths: {
@@ -193,26 +229,41 @@ export interface ServerPluginContext {
     readonly data: string
     /** Directory for user-owned files/checkouts managed via explicit domain release flows; never auto-purged. */
     readonly userAssets: string
+    /** Shared checkout root when the host has assigned this provider responsibility for repository clones. */
+    readonly repositories?: string
+    /** Earlier worktree root for managing existing environments only. */
+    readonly legacyWorktrees?: string
   }
   readonly system: {
-    /** Trusted built-ins only. The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
+    /** The user's login-shell environment, with Cherry-bundled tool directories appended to `PATH`. */
     shellEnv(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>
     /** Absolute path of an executable on that `PATH` (or a Windows common install location), or `null`. */
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
     emit<TPayload>(
-      event: string | PluginEventToken<TPayload>,
+      event: PluginEventToken<TPayload>,
+      payload: NoInfer<TPayload>,
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
+    ): void
+    emit<TPayload = unknown>(
+      event: string,
       payload: TPayload,
-      scope?: Readonly<Record<string, string>>
+      scope?: Readonly<Record<string, string>>,
+      options?: PluginEventEmitOptions
     ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(
       token: HookToken<TInput, TOutput, TMode>,
-      handler: HookHandler<TInput, TOutput>
+      handler: HookHandler<TInput, TOutput>,
+      options?: { readonly onError?: HookOnErrorMode }
     ): Disposable
   }
+  /** Register during official package setup. The key preserves mounts across releases. */
+  registerMcpServer(key: string, factory: McpServerFactory): Disposable
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]
@@ -221,7 +272,6 @@ export interface ServerPluginContext {
 
 export interface ServerPluginModule {
   readonly execution?: ExecutionProfile
-  readonly hooks?: readonly { readonly id: string; readonly onError: HookOnErrorMode }[]
   readonly id: string
   readonly version?: string
   readonly setup?: (
@@ -239,7 +289,7 @@ export function defineServerPlugin(mod: ServerPluginModule): ServerPluginModule 
   return approved
 }
 
-export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
+function resolveMember(router: unknown, path: readonly string[]) {
   if (path.length === 0) return undefined
   let current: unknown = router
   for (const segment of path) {
@@ -249,7 +299,39 @@ export function resolveRouterProcedure(router: unknown, path: readonly string[])
     }
     current = (current as Record<string, unknown>)[segment]
   }
+  return current
+}
+
+export function resolveRouterProcedure(router: unknown, path: readonly string[]) {
+  const current = resolveMember(router, path)
   return isProcedure(current) ? current : undefined
+}
+
+/** A method and its validated input stay correlated when narrowing by method. */
+export type PageCall<C extends AnyContractRouter, Prefix extends string = ''> = {
+  [K in keyof C & string]: C[K] extends AnyContractProcedure
+    ? { method: `${Prefix}${K}`; input: InferSchemaOutput<C[K]['~orpc']['inputSchema']> }
+    : C[K] extends AnyContractRouter
+      ? PageCall<C[K], `${Prefix}${K}.`>
+      : never
+}[keyof C & string]
+
+/** Validate before preparing a preview. A page is allowed to ask only for procedures in its own contract. */
+export async function parsePageCall<C extends AnyContractRouter>(contract: C, request: unknown): Promise<PageCall<C>> {
+  if (
+    !request ||
+    typeof request !== 'object' ||
+    !('method' in request) ||
+    typeof request.method !== 'string' ||
+    !('input' in request) ||
+    Object.keys(request).length !== 2
+  )
+    throw new Error('Invalid page request')
+  const procedure = resolveMember(contract, request.method.split('.'))
+  if (!isContractProcedure(procedure) || !procedure['~orpc'].inputSchema) throw new Error('Unknown page method')
+  const result = await procedure['~orpc'].inputSchema['~standard'].validate(request.input)
+  if (result.issues) throw new Error('Invalid page input')
+  return { method: request.method, input: result.value } as PageCall<C>
 }
 
 function normalizeServerError(err: unknown, signal: AbortSignal): PluginError {

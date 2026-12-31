@@ -20,6 +20,9 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
+import { providerService } from '@data/services/ProviderService'
+import { reserveLocalBranchTx } from '@main/ai/agentSession/localContext'
+import { resolveTargetAgentRuntime } from '@main/ai/agentSession/sessionTransition'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -33,6 +36,7 @@ import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage, MessageSnapshot } from '@shared/data/types/message'
 import { parseUniqueModelId, type ServiceTierSelection, type UniqueModelId } from '@shared/data/types/model'
+import { getKnowledgeBaseIdsFromParts, stripContextHandoffPart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { restoreStoredChannelContext } from '../../../utils/channelContextParts'
@@ -43,6 +47,7 @@ import {
 } from '../../agentSession/persistence/AgentSessionMessageWriter'
 import { applyTurnInputAttributes, startAiChildTurnSpan } from '../../observability'
 import { runtimeDriverRegistry } from '../../runtime/registry'
+import { AiStreamAdmissionError } from '../admission'
 import type { StreamListener } from '../types'
 import type { ChatContextProvider, DispatchContext, PreparedDispatch } from './ChatContextProvider'
 import type { MainDispatchRequest } from './dispatch'
@@ -210,6 +215,15 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (!driver) {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Unsupported agent runtime type: ${agent.type}`)
     }
+    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
+    // Pi's gateway rejects disabled selections. Check before accepting the draft or replacing history.
+    if (agent.type === 'pi-durable' && providerModel) {
+      const { providerId, modelId } = providerModel
+      if (!providerService.getByProviderId(providerId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_PROVIDER_DISABLED')
+      if (!modelService.getByKey(providerId, modelId).isEnabled)
+        throw new AiStreamAdmissionError('AGENT_MODEL_DISABLED')
+    }
     const parentMessageId = agentSessionMessageService.captureHead(sessionId)
     await driver.validateSession(session, { useAgentDefaultModel })
 
@@ -231,7 +245,6 @@ export class AgentChatContextProvider implements ChatContextProvider {
 
     const uniqueModelId: ExecutionId = providerUniqueModelId ?? `runtime:${agent.id}`
     const localRuntime = agent.localRuntime
-    const providerModel = providerUniqueModelId ? parseUniqueModelId(providerUniqueModelId) : undefined
     const modelName =
       providerUniqueModelId && providerModel
         ? providerUniqueModelId === agent.model
@@ -283,7 +296,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? uuidv7(),
+      userMessageId: deliveryMessage?.id ?? req.userMessageId ?? uuidv7(),
       // Hidden channel metadata is host-owned and this layer TRUSTS its main-process callers:
       // channel facades (ChannelMessageHandler via startAgentSessionRun) and the durable delivery
       // message legitimately carry data-channel-context. Renderer-submitted parts are stripped at
@@ -461,17 +474,23 @@ export class AgentChatContextProvider implements ChatContextProvider {
       if (ctx?.hasLiveStream) throw new AgentSessionEditError('busy')
       runtime.assertSessionEditable(validated.sessionId)
       await validateEditedInput(validated.userMessageParts)
+      validated.userMessageParts = stripContextHandoffPart(validated.userMessageParts)
       validated.shouldAutoNameInitialTurn = false
+      const editAgent = validated.agentType === 'claude-code' ? agentService.getAgent(validated.agentId) : undefined
+      const claudeConfigDir = editAgent
+        ? ((await resolveTargetAgentRuntime(validated.sessionId, editAgent, { headless: validated.headless }))
+            ?.claudeConfigDir ?? null)
+        : undefined
       const persisted = await runtime.editSession(
         validated.sessionId,
         req.editTarget,
-        (tx, nativeSessionId, nativeContextId, sourceBackendId, storedUserParts) => {
+        (tx, nativeSessionId, nativeContextId, sourceBackendId, nativeEdit, storedUserParts) => {
           validated.parentMessageId = getAgentSessionHead(tx, validated.sessionId)!
           const result = this.persistDispatchTx(
             tx,
             {
               ...validated,
-              userMessageParts: restoreStoredChannelContext(validated.userMessageParts, storedUserParts)
+              userMessageParts: restoreStoredChannelContext(validated.userMessageParts, storedUserParts ?? [])
             },
             {
               id: validated.agentId,
@@ -488,7 +507,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               validated.sessionId,
               validated.userMessageId,
               nativeSessionId,
-              sourceBackendId
+              sourceBackendId,
+              nativeEdit ? undefined : claudeConfigDir
             )
           else if (validated.agentType === 'pi-durable')
             reserved = reserveDurableBranchTx(
@@ -498,6 +518,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
               nativeSessionId,
               nativeContextId
             )
+          else if (validated.agentType === 'local')
+            reserved = reserveLocalBranchTx(tx, validated.sessionId, validated.agentId, validated.userMessageId)
           if (reserved?.id) {
             agentSessionMessageService.stampMessageContextTx(
               tx,
@@ -509,13 +531,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
           return result
         }
       )
-      this.notifyReservedMessages(persisted)
+      this.notifyReservedMessages(persisted, { historyReplaced: true })
       return this.activateDispatch(persisted, subscriber)
     }
 
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
+
+    if (req.verifyExecution && !req.verifyExecution()) {
+      throw DataApiErrorFactory.conflict('Execution is no longer active')
+    }
 
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
@@ -525,6 +551,44 @@ export class AgentChatContextProvider implements ChatContextProvider {
     ) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
+      }
+      if (req.expectedTurnId !== undefined) {
+        const activeTurnId = (
+          runtime as { getActiveSteerableTurnId?: (sessionId: string) => string | undefined }
+        ).getActiveSteerableTurnId?.(validated.sessionId)
+        if (activeTurnId !== req.expectedTurnId) {
+          throw DataApiErrorFactory.conflict('Execution is no longer active')
+        }
+      }
+      if (req.requireNativeSteer) {
+        const steerRuntime = runtime as {
+          canAcceptNativeSteer?: (
+            sessionId: string,
+            candidate: {
+              reasoningEffort?: ReasoningEffortOption
+              serviceTier?: ServiceTierSelection
+              fastMode?: boolean
+              knowledgeBaseIds?: readonly string[]
+              headless?: boolean
+            }
+          ) => boolean
+          canSteerFollowups?: (sessionId: string) => boolean
+        }
+        const allowed =
+          typeof steerRuntime.canAcceptNativeSteer === 'function'
+            ? steerRuntime.canAcceptNativeSteer(validated.sessionId, {
+                reasoningEffort: validated.reasoningEffort,
+                serviceTier: validated.serviceTier,
+                fastMode: validated.fastMode === true,
+                knowledgeBaseIds: getKnowledgeBaseIdsFromParts(validated.userMessageParts) ?? [],
+                headless: validated.headless
+              })
+            : typeof steerRuntime.canSteerFollowups === 'function'
+              ? steerRuntime.canSteerFollowups(validated.sessionId)
+              : true
+        if (!allowed) {
+          throw DataApiErrorFactory.conflict('Active execution does not support steering')
+        }
       }
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
@@ -571,6 +635,10 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
 
+    if (req.requireBusy || req.requireNativeSteer || req.expectedTurnId !== undefined) {
+      throw DataApiErrorFactory.conflict('Agent session is not running')
+    }
+
     const persisted = application.get('DbService').withWriteTx((tx) => {
       ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
@@ -581,17 +649,27 @@ export class AgentChatContextProvider implements ChatContextProvider {
     return this.activateDispatch(persisted, subscriber)
   }
 
-  private notifyReservedMessages({
-    validated,
-    savedMessages
-  }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+  private notifyReservedMessages(
+    { validated, savedMessages }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>,
+    options?: { historyReplaced?: boolean }
+  ): void {
     notifyDataApiDataChange([
       {
         endpoint: '/agent-sessions/:sessionId/messages',
         kind: 'membership',
         routeParams: { sessionId: validated.sessionId },
         ...(validated.resendUnsent ? {} : { entityIds: savedMessages.map(({ id }) => id) })
-      }
+      },
+      ...(options?.historyReplaced
+        ? [
+            { endpoint: '/agent-sessions/:sessionId' as const, entityIds: [validated.sessionId] },
+            {
+              endpoint: '/agent-sessions/:sessionId/context-usage' as const,
+              routeParams: { sessionId: validated.sessionId }
+            },
+            { endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId: validated.sessionId } }
+          ]
+        : [])
     ])
   }
 }

@@ -98,7 +98,15 @@ export default defineConfig({
       {
         extends: true,
         resolve: {
-          alias: rendererConfig.resolve.alias
+          alias: {
+            '@cherrystudio/plugin-sdk/gen-ui': resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts'),
+            '@cherrystudio/plugin-sdk/server/agent': resolve(
+              __dirname,
+              'packages/plugin-sdk/src/server/agent/index.ts'
+            ),
+            '@cherrystudio/plugin-sdk/server': resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts'),
+            ...rendererConfig.resolve.alias
+          }
         },
         test: {
           name: 'scripts',
@@ -249,6 +257,10 @@ export default defineConfig({
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/hostImports.ts')
             },
             {
+              find: /^@cherrystudio\/plugin-sdk\/gen-ui(?:\/jsx(?:-dev)?-runtime)?$/,
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/genUi.ts')
+            },
+            {
               find: '@cherrystudio/plugin-sdk/server/agent',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/agent/index.ts')
             },
@@ -257,16 +269,12 @@ export default defineConfig({
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/server/index.ts')
             },
             {
-              find: '@cherrystudio/plugin-sdk/ui/agent',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/agent/index.ts')
+              find: '@cherrystudio/plugin-sdk/page/react',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/page/react.ts')
             },
             {
-              find: '@cherrystudio/plugin-sdk/ui',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
-            },
-            {
-              find: '@cherrystudio/plugin-sdk/host',
-              replacement: resolve(__dirname, 'packages/plugin-sdk/src/host/index.ts')
+              find: '@cherrystudio/plugin-sdk/page',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/page/index.ts')
             },
             {
               find: '@cherrystudio/plugin-sdk/api',
@@ -286,7 +294,8 @@ export default defineConfig({
             'packages/plugin-cli/tests/**/*.test.ts',
             'plugins/*/tests/**/*.test.ts',
             'plugins/*/src/server/**/__tests__/**/*.test.ts',
-            'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}'
+            'plugins/*/src/ui/**/__tests__/**/*.test.{ts,tsx}',
+            'plugins/*/src/worker/**/__tests__/**/*.test.{ts,tsx}'
           ]
         }
       },

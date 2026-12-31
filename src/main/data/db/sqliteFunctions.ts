@@ -28,9 +28,10 @@ export function registerSqliteFunctions(sqlite: Database.Database): void {
 
   // SQLite's built-in lower() only converts ASCII letters.
   sqlite.function('unicode_lower', { deterministic: true }, (text: string) => text.toLowerCase())
-  sqlite.function('search_regexp', { deterministic: true }, (pattern: string, text: string) =>
-    Number(getCachedRegexp(pattern).test(stripMarkdownFormatting(text)))
-  )
+  sqlite.function('search_regexp', { deterministic: true }, (pattern: string, text: string) => {
+    const regex = getCachedRegexp(pattern)
+    return Number(regex.test(text) || regex.test(stripMarkdownFormatting(text)))
+  })
   sqlite.function('browser_url_search_text', { deterministic: true }, (value: string) => {
     if (!/[%+]|xn--/.test(value)) return ''
     const url = URL.parse(value)
@@ -39,7 +40,13 @@ export function registerSqliteFunctions(sqlite: Database.Database): void {
     const base = format(url, { unicode: true, search: false, fragment: false })
     return decodeUrlText(base + url.search.replaceAll('+', ' ') + url.hash).toLowerCase()
   })
-  sqlite.function('knowledge_item_name', { deterministic: true }, (type: string, data: string) =>
-    getKnowledgeItemDisplayTitle({ type, data: JSON.parse(data) } as KnowledgeItemTitleSource).toLowerCase()
-  )
+  sqlite.function('knowledge_item_name', { deterministic: true }, (type: string, data: string) => {
+    try {
+      const parsed: unknown = JSON.parse(data)
+      if (!parsed || typeof parsed !== 'object') return ''
+      return getKnowledgeItemDisplayTitle({ type, data: parsed } as KnowledgeItemTitleSource).toLowerCase()
+    } catch {
+      return ''
+    }
+  })
 }

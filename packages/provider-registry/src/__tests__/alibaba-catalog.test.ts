@@ -16,6 +16,14 @@ const loader = new RegistryLoader({
 })
 
 describe('Alibaba Qwen catalog', () => {
+  it('recognizes the SiliconFlow Qwen3 VL reranker without classifying its chat sibling as a reranker', () => {
+    expect(loader.findModel('Qwen/Qwen3-VL-Reranker-8B')).toMatchObject({
+      id: 'qwen3-vl-reranker-8b',
+      capabilities: ['rerank']
+    })
+    expect(loader.findModel('Qwen/Qwen3-VL-8B-Instruct')?.capabilities).not.toContain('rerank')
+  })
+
   it.each(['qwen-image-3.0-pro', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'])(
     'resolves the Token Plan generation transport for %s from the shipped catalog',
     (apiModelId) => {

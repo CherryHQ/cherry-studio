@@ -104,11 +104,13 @@ export const terminalSearchProjection = z.object({
 })
 export const terminalViewLayout = z.object({
   revision,
-  sourceRevision: revision,
   geometryEpoch: revision,
-  spans: z
-    .array(z.object({ sourceStart: revision, count: z.number().int().min(1).max(128), targetStart: revision }))
-    .max(128)
+  rows: z.number().int().min(1).max(128),
+  offset: revision,
+  anchor: z.object({ source: revision, target: z.number().int().min(0).max(127) }).nullable(),
+  leadingRows: z.number().int().min(0).max(127),
+  hiddenHeader: z.string().min(1).max(128).nullable(),
+  expandedBlocks: z.array(z.string().min(1).max(128)).max(256)
 })
 export const terminalViewAction = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('focus'), focused: z.boolean() }),
@@ -140,6 +142,10 @@ export const terminalViewAction = z.discriminatedUnion('kind', [
     geometryEpoch: revision
   })
 ])
+/** `terminal.view.changed` fires at most once per frame read; the next read asks for the next one. */
+export type TerminalEventSchemas = {
+  'terminal.view.changed': { viewId: string }
+}
 export const terminalRequestSchemas = {
   'terminal.cleanup.status': defineRoute({
     input: z.object({}).strict(),
@@ -170,8 +176,24 @@ export const terminalRequestSchemas = {
     input: z
       .object({
         sessionId: z.string().min(1).max(512),
-        shell: z.enum(['default', 'bash', 'powershell']),
+        shell: z.enum(['default', 'posix', 'bash', 'powershell']),
         operationId: z.uuid()
+      })
+      .strict(),
+    output: z.custom<TerminalReceipt>()
+  }),
+  'terminal.run_command': defineRoute({
+    input: z
+      .object({
+        ref,
+        command: z
+          .string()
+          .min(1)
+          .max(32 * 1024)
+          .refine((value) => !value.includes('\0'), 'NUL is not allowed')
+          .refine((value) => new TextEncoder().encode(value).byteLength <= 32 * 1024, 'Command exceeds byte limit'),
+        operationId: z.uuid(),
+        waitForPromptMs: z.number().int().min(0).max(30_000).optional()
       })
       .strict(),
     output: z.custom<TerminalReceipt>()

@@ -44,6 +44,8 @@ export const terminalHandlers: IpcHandlersFor<typeof terminalRequestSchemas> = {
     owner(senderId)
     return application.get('AgentLifecycleService').createUserTerminal({ sessionId, shell, operationId })
   },
+  'terminal.run_command': async ({ ref, command, operationId, waitForPromptMs }, { senderId }) =>
+    service().runUserCommand(resourceRef(ref), owner(senderId), { command, operationId, waitForPromptMs }),
   'terminal.read': async ({ ref, cursor }, { senderId }) => {
     owner(senderId)
     return service().readText(resourceRef(ref), cursor)

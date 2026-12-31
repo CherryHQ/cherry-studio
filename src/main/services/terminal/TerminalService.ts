@@ -14,7 +14,13 @@ import { findExecutableInEnv, autoDiscoverGitBash } from '@main/utils/commandRes
 import { getRawShellEnv } from '@main/utils/shellEnv'
 import type { terminalViewAction } from '@shared/ipc/schemas/terminal'
 import type { WindowId } from '@shared/ipc/types'
-import type { TerminalViewFrame, GhosttyTheme, TerminalResourceView, TerminalViewLayout } from '@shared/types/terminal'
+import {
+  isIdleUserTerminal,
+  type TerminalViewFrame,
+  type GhosttyTheme,
+  type TerminalResourceView,
+  type TerminalViewLayout
+} from '@shared/types/terminal'
 
 import {
   terminalConversationId,
@@ -178,7 +184,14 @@ export class TerminalService extends BaseService {
   readonly onConversationClosed = this.closedConversations.event
   private readonly views = new Map<
     string,
-    { owner: WindowId; ref: TerminalResourceRef; pending: boolean; lastOperation: number; offset: number }
+    {
+      owner: WindowId
+      ref: TerminalResourceRef
+      pending: boolean
+      lastOperation: number
+      offset: number
+      notify: boolean
+    }
   >()
   private readonly controllingViews = new Map<TerminalResourceId, string>()
   private readonly windows = new Set<WindowId>()
@@ -352,7 +365,7 @@ export class TerminalService extends BaseService {
   async createUserTerminal(
     conversationId: string,
     cwd: string,
-    shell: 'default' | 'bash' | 'powershell',
+    shell: 'default' | 'posix' | 'bash' | 'powershell',
     replayKey: string,
     workspaceRevision: number,
     prepare: () => Promise<void>
@@ -381,12 +394,22 @@ export class TerminalService extends BaseService {
       })
       lease.workspaceRevision = workspaceRevision
       const env = await getRawShellEnv()
+      const defaultShell =
+        env.SHELL ||
+        process.env.SHELL ||
+        (process.platform === 'win32' ? 'powershell' : process.platform === 'darwin' ? 'zsh' : 'bash')
+      const defaultShellName = path
+        .basename(defaultShell)
+        .replace(/\.exe$/i, '')
+        .toLowerCase()
       const requested =
         shell === 'default'
-          ? env.SHELL ||
-            process.env.SHELL ||
-            (process.platform === 'win32' ? 'powershell' : process.platform === 'darwin' ? 'zsh' : 'bash')
-          : shell
+          ? defaultShell
+          : shell === 'posix'
+            ? defaultShellName === 'bash' || defaultShellName === 'zsh'
+              ? defaultShell
+              : 'bash'
+            : shell
       const file =
         requested === 'bash'
           ? process.platform === 'win32'
@@ -431,6 +454,16 @@ export class TerminalService extends BaseService {
     }
   }
 
+  private changed(conversationId: TerminalConversationId, resourceId?: TerminalResourceId): void {
+    this.changes.fire(conversationId)
+    for (const [viewId, view] of this.views) {
+      if (!view.notify || view.ref.host.conversationId !== conversationId) continue
+      if (resourceId && view.ref.id !== resourceId) continue
+      view.notify = false
+      application.get('IpcApiService').send(view.owner, 'terminal.view.changed', { viewId })
+    }
+  }
+
   private conversation(value: string): Conversation {
     const id = terminalConversationId.parse(value)
     let conversation = this.conversations.get(id)
@@ -467,6 +500,7 @@ export class TerminalService extends BaseService {
         ? previous
         : { contextId: input.contextId, bindingId: input.bindingId, revision: this.nextContextRevision++ }
     conversation.contexts.set(context.contextId, context)
+    if (context !== previous) this.changed(conversation.id)
     if (conversation.host && conversation.host.phase !== 'closing' && conversation.host.phase !== 'lost') {
       const host = conversation.host
       await host.ready
@@ -528,6 +562,7 @@ export class TerminalService extends BaseService {
     if (!conversation || !this.valid(conversation, lease)) return
     const nextRevision = this.nextContextRevision++
     conversation.contexts.set(lease.context.contextId, { ...lease.context, revision: nextRevision })
+    this.changed(conversation.id)
     const host = conversation.host
     if (host && host.phase !== 'closing' && host.phase !== 'lost') {
       await host.ready
@@ -678,7 +713,7 @@ export class TerminalService extends BaseService {
       if (receipt.kind === 'rejected' && (!dispatched || receipt.reason !== 'outcome_unknown'))
         conversation.executions.delete(id)
       completion.resolve(receipt)
-      this.changes.fire(conversation.id)
+      this.changed(conversation.id, id)
     })
     return completion.promise
   }
@@ -1012,7 +1047,7 @@ export class TerminalService extends BaseService {
       })
     }
     const id = randomUUID()
-    this.views.set(id, { owner, ref, pending: false, lastOperation: 0, offset: 0 })
+    this.views.set(id, { owner, ref, pending: false, lastOperation: 0, offset: 0, notify: false })
     return id
   }
 
@@ -1044,6 +1079,8 @@ export class TerminalService extends BaseService {
     const view = this.ownedView(viewId, owner)
     if (view.pending) throw new Error('Terminal view request is already pending')
     view.pending = true
+    // Asked for before the Host takes its snapshot, so a change during this read still reaches the window.
+    if (rowStart === 0) view.notify = true
     try {
       const conversation = this.conversations.get(view.ref.host.conversationId)
       const execution = conversation?.executions.get(view.ref.id)
@@ -1155,6 +1192,101 @@ export class TerminalService extends BaseService {
     return this.viewCommand(viewId, owner, { ...action, ...common })
   }
 
+  async runUserCommand(
+    ref: TerminalResourceRef,
+    owner: WindowId,
+    input: { command: string; operationId: string; waitForPromptMs?: number }
+  ): Promise<TerminalReceipt> {
+    if (!input.command || input.command.includes('\0') || Buffer.byteLength(input.command) > 32 * 1024) {
+      return { kind: 'rejected', reason: 'unsupported' }
+    }
+    const deadline = Date.now() + (input.waitForPromptMs ?? 0)
+    const tracked = this.conversations.get(ref.host.conversationId)?.executions.get(ref.id)
+    const counted = tracked?.ref.host.generation === ref.host.generation ? tracked : undefined
+    if (counted) counted.activeWaits++
+    let attempt = 0
+    try {
+      while (true) {
+        const controller = this.controllingViews.get(ref.id)
+        if (controller && this.views.get(controller)?.owner !== owner) {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        const conversation = this.conversations.get(ref.host.conversationId)
+        const execution = conversation?.executions.get(ref.id)
+        if (!conversation || !execution?.state || execution.ref.host.generation !== ref.host.generation) {
+          return { kind: 'rejected', reason: 'stale_generation' }
+        }
+        if (!this.liveHost(ref)) {
+          return { kind: 'rejected', reason: 'stale_generation' }
+        }
+        const state = snapshotTerminalResource(execution.state)
+        if (state.kind !== 'pty' || state.shell === 'other') {
+          return { kind: 'rejected', reason: 'unsupported' }
+        }
+        if (state.cleanup !== 'none' || (state.process.kind !== 'starting' && state.process.kind !== 'running')) {
+          return { kind: 'rejected', reason: 'closing' }
+        }
+        if (state.control.kind !== 'user') {
+          return { kind: 'rejected', reason: 'stale_control' }
+        }
+        if (state.editor?.kind === 'dirty') {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        let retriedOnSameRevision = false
+        if (isIdleUserTerminal(state) && state.shellFacts?.kind === 'prompt' && state.editor?.kind === 'empty') {
+          const attemptedRevision = state.revision
+          const receipt = await this.mutate(
+            ref,
+            {
+              kind: 'shell-command',
+              id: ref.id,
+              actor: { kind: 'user' },
+              controlRevision: state.controlRevision,
+              promptRevision: state.shellFacts.revision,
+              draftRevision: state.editor.revision,
+              commandId: `user:${input.operationId}`,
+              data: input.command
+            },
+            attempt === 0 ? `run-user:${input.operationId}` : `run-user:${input.operationId}:${attempt}`
+          )
+          if (receipt.kind === 'resource') return receipt
+          if (
+            receipt.kind !== 'rejected' ||
+            (receipt.reason !== 'stale_control' && receipt.reason !== 'busy') ||
+            Date.now() >= deadline
+          ) {
+            return receipt
+          }
+          attempt++
+          // Re-check immediately if state already moved while the mutation was in flight.
+          if (execution.state && execution.state.revision !== attemptedRevision) continue
+          retriedOnSameRevision = true
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) {
+          return { kind: 'rejected', reason: 'busy' }
+        }
+        const waitMs = retriedOnSameRevision ? Math.min(remaining, 100) : remaining
+        await new Promise<void>((resolve) => {
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            clearTimeout(timer)
+            subscription.dispose()
+            resolve()
+          }
+          const timer = setTimeout(finish, waitMs)
+          const subscription = this.onDidChange((id) => {
+            if (id === ref.host.conversationId) finish()
+          })
+        })
+      }
+    } finally {
+      if (counted) counted.activeWaits--
+    }
+  }
+
   private liveHost(ref: TerminalResourceRef): Host | null {
     const host = this.conversations.get(ref.host.conversationId)?.host
     if (
@@ -1229,7 +1361,10 @@ export class TerminalService extends BaseService {
   async closeView(viewId: string, owner: WindowId): Promise<void> {
     const view = this.ownedView(viewId, owner)
     this.views.delete(viewId)
-    if (this.controllingViews.get(view.ref.id) === viewId) this.controllingViews.delete(view.ref.id)
+    if (this.controllingViews.get(view.ref.id) === viewId) {
+      this.controllingViews.delete(view.ref.id)
+      this.changed(view.ref.host.conversationId, view.ref.id)
+    }
     const host = this.liveHost(view.ref)
     if (host) await host.instance.request('detachView', { ...view.ref, viewId })
     this.evictCompletedOutputs()
@@ -1341,7 +1476,7 @@ export class TerminalService extends BaseService {
           this.updateUsage(execution)
           if (execution.state) this.resourceStates.fire(execution.state)
         }
-        this.changes.fire(conversation.id)
+        this.changed(conversation.id, receipt.resource.id)
       }
       return receipt
     } finally {
@@ -1494,7 +1629,7 @@ export class TerminalService extends BaseService {
                 this.markOutputCompleteIfReady(execution)
               }
             }
-            this.changes.fire(conversation.id)
+            this.changed(conversation.id, id)
           }
           if (host.phase === 'ready') throw new Error('Terminal observation ended unexpectedly')
         } catch (error) {
@@ -1542,7 +1677,7 @@ export class TerminalService extends BaseService {
       if (execution.state) this.resourceStates.fire(execution.state)
     }
     logger.error('Terminal Host observation lost', { error, host: host.identity })
-    this.changes.fire(conversation.id)
+    this.changed(conversation.id)
     host.retirement = this.retire(conversation, host, true)
   }
 
@@ -1580,7 +1715,7 @@ export class TerminalService extends BaseService {
         this.markOutputCompleteIfReady(execution)
         this.resourceStates.fire(execution.state)
       }
-      this.changes.fire(conversation.id)
+      this.changed(conversation.id)
     } catch (error) {
       logger.warn('Could not confirm cleanup before terminal Host retirement', { error, host: host.identity })
     }

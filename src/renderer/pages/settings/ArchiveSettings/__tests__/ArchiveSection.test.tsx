@@ -60,6 +60,7 @@ describe('ArchiveSection selection and batch actions', () => {
     const user = userEvent.setup()
     const item = {
       ...first,
+      deletedAt: Date.now(),
       icon: media ? <svg /> : undefined,
       parentName: 'Parent assistant',
       categoryLabel: 'Topics'
@@ -70,8 +71,11 @@ describe('ArchiveSection selection and batch actions', () => {
     expect(screen.getByRole('list')).toHaveClass('@container/archive-list')
     const row = screen.getByRole('listitem')
     expect(row).toHaveClass('@max-[14rem]/archive-list:grid')
-    expect(row.querySelector('[data-slot="item-description"]')).toHaveClass('@max-[14rem]/archive-list:line-clamp-2')
-    expect(screen.getByTitle(item.parentName)).toHaveClass('@max-[14rem]/archive-list:whitespace-normal')
+    const owner = screen.getByTitle(item.parentName)
+    expect(owner).toHaveClass('@max-[14rem]/archive-list:whitespace-normal')
+    const clampedDetails = owner.closest('[class~="@max-[14rem]/archive-list:line-clamp-2"]')
+    expect(clampedDetails).toBeInTheDocument()
+    expect(clampedDetails).not.toContainElement(screen.getByText(/30 days left/))
     await user.click(screen.getByTitle(item.name))
     await user.click(screen.getByRole('button', { name: 'Restore' }))
     expect(props.onRestore).toHaveBeenCalledWith(item)

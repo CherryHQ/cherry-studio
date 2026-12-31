@@ -2,6 +2,7 @@ import { use, useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { extractSubagentAvatarIdentity } from '@renderer/components/Avatar/SubagentAvatar'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { useToolChanges } from '@renderer/hooks/agent/useToolChanges'
 import { loadRecordedEdits } from '@renderer/services/agentDiff'
@@ -22,6 +23,7 @@ import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transpor
 import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
+import { formatPlaceholderElapsed, usePlaceholderElapsedMs } from '../../blocks/PlaceholderBlock'
 import { CompactLivePreviewContext } from '../../hooks/useMessageDisclosureState'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -54,6 +56,18 @@ import {
   resolveCanonicalToolPresentation
 } from './toolRendererRegistry'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
+
+function BashElapsedTime() {
+  const { t } = useTranslation()
+  // Reattachment restarts observation because native execution timestamps are unavailable here.
+  const [observedAt] = useState(() => new Date().toISOString())
+  const elapsedMs = usePlaceholderElapsedMs(observedAt)
+  return (
+    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      {formatPlaceholderElapsed(elapsedMs, t)}
+    </span>
+  )
+}
 
 function RecordedEditBody({ output, filePath }: { output: unknown; filePath: string }) {
   const { t } = useTranslation()
@@ -194,12 +208,16 @@ export function AgentToolCallCard({
   const displayStatus = status === 'invoking' && canonicalTool?.status === 'pending' ? 'pending' : status
   const openToolFlow =
     openFlowOnClick && actions?.openAgentToolFlow && toolCallId
-      ? () =>
+      ? () => {
+          const { agentId, role } = extractSubagentAvatarIdentity(input, canonicalTool)
           actions.openAgentToolFlow?.({
             toolCallId,
             toolName,
-            title: getAgentToolFlowTitle(toolName, input, canonicalTool)
+            title: getAgentToolFlowTitle(toolName, input, canonicalTool),
+            ...(agentId ? { agentId } : {}),
+            ...(role ? { role } : {})
           })
+        }
       : undefined
   if (openToolFlow) {
     const title = getAgentToolFlowTitle(toolName, input, canonicalTool) ?? t('agent.right_pane.info.subagents')
@@ -373,16 +391,30 @@ export function AgentToolCallCard({
 
   const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
   const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
+  const hasBackgroundTaskId = shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId
   const statusIndicator =
     background && !hasError ? (
       <span className="shrink-0 text-xs">{t('message.tools.agent_background')}</span>
-    ) : canonicalTool?.turnEnded ||
-      (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
-      <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
+    ) : canonicalTool?.turnEnded || hasBackgroundTaskId ? (
+      <span className="text-xs text-muted-foreground">{t('local_agents.tool_result_unknown')}</span>
     ) : shell && phase === 'running' ? (
       <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
     ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
       <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+    ) : null
+  const showBashElapsed =
+    presentation.key === AgentToolsType.Bash &&
+    status === 'invoking' &&
+    !hasError &&
+    !background &&
+    !canonicalTool?.turnEnded &&
+    !hasBackgroundTaskId
+  const statusCluster =
+    statusIndicator || showBashElapsed ? (
+      <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+        {statusIndicator}
+        {showBashElapsed && <BashElapsedTime key={toolCallId} />}
+      </div>
     ) : null
 
   const compactPreview = use(CompactLivePreviewContext)
@@ -428,7 +460,7 @@ export function AgentToolCallCard({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <div className="min-w-0">{presentation.header}</div>
-            {!presentation.headerLink && statusIndicator}
+            {!presentation.headerLink && statusCluster}
           </div>
         </div>
       }

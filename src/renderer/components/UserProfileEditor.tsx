@@ -154,6 +154,9 @@ export function UserProfileEditor() {
                 align="center"
                 sideOffset={6}
                 className="w-40"
+                onEscapeKeyDown={() => {
+                  emojiPickerOpenRequested.current = false
+                }}
                 onCloseAutoFocus={(event) => {
                   // A cached picker can focus its search field before the closing menu releases focus.
                   if (emojiPickerOpenRequested.current) {

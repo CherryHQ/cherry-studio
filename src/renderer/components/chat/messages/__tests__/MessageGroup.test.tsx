@@ -1600,6 +1600,30 @@ describe('MessageGroup', () => {
     }
   )
 
+  it.each([428, 690])('offers the full report task name only when clipped at %i px', (width) => {
+    const taskName = 'Operations Review · '.repeat(5) + 'Pacific'
+    using clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get')
+    using scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
+    clientWidth.mockReturnValue(width)
+    scrollWidth.mockReturnValue(690)
+    const scheduledRun = { taskId: 'task-1', taskName, runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      ...createMessage('report', 0, 'vertical'),
+      role: 'user' as const,
+      presentation: 'marker' as const,
+      scheduledRunReport: scheduledRun
+    }
+    render(
+      <MessageGroup
+        messages={[message]}
+        partsByMessageId={{ report: [createScheduledRunReportPart({ ...scheduledRun, report: 'Review complete' })] }}
+      />
+    )
+
+    const label = within(screen.getByTestId('scheduled-run-report-marker')).getByText(taskName)
+    expect(label.getAttribute('title')).toBe(width < 690 ? taskName : null)
+  })
+
   // Catches a forked copy of a report, which has no delivery, falling back to showing the report text.
   it('renders a forked copy of a scheduled run report collapsed and expands on click', () => {
     mocks.settings.mockReturnValue({
