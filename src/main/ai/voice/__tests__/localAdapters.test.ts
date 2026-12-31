@@ -69,7 +69,7 @@ describe('device-scoped voice catalog and request policy', () => {
     ])
 
     expect(Object.fromEntries(verdicts)).toEqual({
-      [APPLE_ASR_MODEL_ID]: { suitable: false, reasons: ['segment-only'] },
+      [APPLE_ASR_MODEL_ID]: { suitable: true },
       [WINDOWS_ASR_MODEL_ID]: { suitable: false, reasons: [VoiceModelSupport.UnsupportedPlatform, 'segment-only'] },
       [FUNASR_MODEL_ID]: { suitable: false, reasons: ['segment-only'] },
       [QWEN3_ASR_MODEL_ID]: { suitable: false, reasons: ['session-too-long'] },

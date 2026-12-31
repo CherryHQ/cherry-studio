@@ -87,10 +87,12 @@ const VERSIONS: Version[] = [
 ]
 
 describe('X-ASR while speaking', () => {
-  const operation = xAsrTranscriptionDefinition.transcriptionOperations.find(
-    ({ input, output }) => input === TranscriptionInputKind.PcmStream && output === TranscriptionOutputKind.Revisions
-  ) as Extract<
-    (typeof xAsrTranscriptionDefinition.transcriptionOperations)[number],
+  const operation = xAsrTranscriptionDefinition
+    .transcriptionOperations({ platform: 'darwin' })
+    .find(
+      ({ input, output }) => input === TranscriptionInputKind.PcmStream && output === TranscriptionOutputKind.Revisions
+    ) as Extract<
+    ReturnType<typeof xAsrTranscriptionDefinition.transcriptionOperations>[number],
     { input: typeof TranscriptionInputKind.PcmStream }
   >
 

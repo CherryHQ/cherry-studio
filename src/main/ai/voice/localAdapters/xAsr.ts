@@ -204,7 +204,7 @@ export const xAsrTranscriptionDefinition: TranscriptionModelDefinition = {
   }),
   status: (_options, signal) => getLocalAsrStatus(X_ASR_BUNDLE_ID, signal),
   locales: async () => ({ supported: [], installed: [] }),
-  transcriptionOperations: [completeTranscriptionOperation(createXAsrTranscriptionModel), liveTranscription],
+  transcriptionOperations: () => [completeTranscriptionOperation(createXAsrTranscriptionModel), liveTranscription],
   download: () =>
     application
       .get('LocalModelService')
