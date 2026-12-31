@@ -34,7 +34,7 @@ export default function ApiKeyCheckResults({
                 {t('settings.models.check.provider_auth')}
               </div>
               {result.kind === 'failed' ? (
-                <p className="mt-2 whitespace-pre-wrap break-words text-error text-xs">
+                <p className="mt-2 text-xs break-words whitespace-pre-wrap text-error">
                   {healthCheckErrorToDisplayString(result.error)}
                 </p>
               ) : null}
@@ -56,8 +56,8 @@ export default function ApiKeyCheckResults({
                 <CircleX className="size-4 shrink-0 text-error" />
               )}
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-sm">{label}</div>
-                <div className="truncate font-mono text-muted-foreground text-xs">{maskApiKey(currentEntry.key)}</div>
+                <div className="truncate text-sm font-medium">{label}</div>
+                <div className="truncate font-mono text-xs text-muted-foreground">{maskApiKey(currentEntry.key)}</div>
               </div>
               <div className="text-right text-xs">
                 <div className={passed ? 'text-success' : 'text-error'}>
@@ -81,7 +81,7 @@ export default function ApiKeyCheckResults({
               ) : null}
             </div>
             {result.kind === 'failed' ? (
-              <p className="mt-2 whitespace-pre-wrap break-words border-border-subtle border-t pt-2 text-error text-xs">
+              <p className="mt-2 border-t border-border-subtle pt-2 text-xs break-words whitespace-pre-wrap text-error">
                 {healthCheckErrorToDisplayString(result.error)}
               </p>
             ) : null}
