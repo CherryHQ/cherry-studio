@@ -10,6 +10,8 @@ The Worker rules in [update delivery](../../proposed/architecture/2026-12-31-off
 
 The [first-release contract](../simplification/2026-12-28-official-plugin-contract-v1.md) merges Worker declarations into the official extension.
 
+[Structured plugin surface rows and placement-decoupled named Workers](2027-01-01-plugin-surface-rows-and-named-workers.md) extends packaging and routing with `workers.protocol = 2` named views, `contributionId` isolation, and host `PLACEMENT_POLICIES` while keeping v1 signed packages, verified-official admission, and resource caps intact.
+
 ## Problem
 
 In the session overview, a user shows only failed checks. A refresh replaces PR 42 with PR 17. Keep the filter, open 17 on a fresh click and discard a late click on 42. Another window should still show all reviews. The plugin author wants to compose this interaction in React while Cherry owns the actual buttons, theme and focus.

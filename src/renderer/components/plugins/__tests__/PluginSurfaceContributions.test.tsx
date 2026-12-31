@@ -555,4 +555,204 @@ describe('contributionId routing, placement policies, settings.section & Worker 
     app.unmount()
     host.releaseInstallations()
   })
+
+  it('runs a workers.protocol = 2 GitHub plugin alongside a protocol = 1 official fixture on the same host (AC9)', async () => {
+    const host = new UiPluginRegistry()
+    const v2Publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.github',
+      generation: 1,
+      declaration: {
+        panel: { id: 'github-pr', titleKey: 'PRs' },
+        summary: { id: 'github-pr-summary', viewId: 'pr-review-list', labelKey: 'Pull Requests' }
+      },
+      workers: {
+        protocol: 2,
+        digest,
+        views: [{ id: 'pr-review-list', source: 'github-v2-worker' }]
+      }
+    }
+    const v1Publication = {
+      kind: 'surfaces',
+      pluginId: 'cherry.legacy',
+      generation: 1,
+      declaration: {
+        panel: { id: 'legacy-panel', titleKey: 'Legacy' },
+        summary: { id: 'legacy-list', labelKey: 'Legacy Items' }
+      },
+      workers: {
+        protocol: 1,
+        digest,
+        summary: { id: 'legacy-list', source: 'legacy-v1-worker' }
+      }
+    }
+    let githubRev = 0
+    let legacyRev = 0
+    request.mockImplementation(async (method: string, body?: { pluginId?: string }) => {
+      if (method === 'plugin.ui_manifest') {
+        return body?.pluginId === 'cherry.github' ? v2Publication : v1Publication
+      }
+      if (method === 'plugin.surface.read') {
+        if (body?.pluginId === 'cherry.github') {
+          const revision = ++githubRev
+          return {
+            revision,
+            bindings: [
+              { kind: 'page', slot: 'summary', ref: 'pr-42' },
+              { kind: 'page', slot: 'summary', ref: 'pr-43' }
+            ],
+            summary: {
+              elements: [
+                { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } },
+                { id: 'pr-43', type: 'Button', props: { label: 'PR #43 Static', actionRef: 'pr-43' } }
+              ]
+            },
+            viewProps: {
+              summary: {
+                items: [
+                  { id: 'pr-42', openRef: 'pr-42', label: 'PR #42 Static', failed: true },
+                  { id: 'pr-43', openRef: 'pr-43', label: 'PR #43 Static', failed: false }
+                ],
+                showAll: 'All',
+                showFailed: 'Failed only',
+                resetFilter: 'Reset',
+                showLess: 'Less',
+                empty: 'None'
+              }
+            }
+          } satisfies OutputFor<'plugin.surface.read'>
+        }
+        const revision = ++legacyRev
+        return {
+          revision,
+          bindings: [{ kind: 'page', slot: 'summary', ref: 'legacy-1' }],
+          summary: {
+            elements: [{ id: 'legacy-1', type: 'Button', props: { label: 'Legacy Static', actionRef: 'legacy-1' } }]
+          },
+          viewProps: { summary: { count: revision } }
+        } satisfies OutputFor<'plugin.surface.read'>
+      }
+      return undefined
+    })
+
+    await host.sync(
+      { id: 'cherry.github', generation: 1, revision: 1, runtimeState: 'active', installState: 'installed-enabled' },
+      false,
+      loadSurfaces
+    )
+    await host.sync(
+      { id: 'cherry.legacy', generation: 1, revision: 1, runtimeState: 'active', installState: 'installed-enabled' },
+      false,
+      loadSurfaces
+    )
+
+    const overviewExts = host.getExtensions(agentSessionDetailsSlot)
+    expect(overviewExts).toHaveLength(2)
+    const First = overviewExts[0].contribution.component
+    const Second = overviewExts[1].contribution.component
+
+    const app = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel: vi.fn() }}>
+        <First scope={scope} />
+        <Second scope={scope} />
+      </AgentSessionPluginProvider>
+    )
+    await app.findByRole('button', { name: 'PR #42 Static' })
+    await app.findByRole('button', { name: 'PR #43 Static' })
+    await app.findByRole('button', { name: 'Legacy Static' })
+    expect(workers).toHaveLength(2)
+    const [githubWorker, legacyWorker] = workers
+    const githubMountId = githubWorker.latest.mountId
+    const legacyMountId = legacyWorker.latest.mountId
+
+    githubWorker.emit({
+      mountId: githubMountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'filter', eventId: 1 }],
+      elements: [
+        { id: 'filter', type: 'Button', props: { label: 'Failed only' } },
+        { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } },
+        { id: 'pr-43', type: 'Button', props: { label: 'PR #43 Static', actionRef: 'pr-43' } }
+      ]
+    })
+    legacyWorker.emit({
+      mountId: legacyMountId,
+      revision: 1,
+      frame: 1,
+      events: [{ id: 'legacy-toggle', eventId: 1 }],
+      elements: [
+        { id: 'legacy-toggle', type: 'Button', props: { label: 'Legacy Live' } },
+        { id: 'legacy-1', type: 'Button', props: { label: 'Legacy Static', actionRef: 'legacy-1' } }
+      ]
+    })
+
+    // Click the GitHub filter button and verify click dispatch reaches only the v2 Worker.
+    fireEvent.click(app.getByRole('button', { name: 'Failed only' }))
+    expect(githubWorker.latest).toMatchObject({
+      kind: 'click',
+      mountId: githubMountId,
+      revision: 1,
+      frame: 1,
+      eventId: 1
+    })
+    expect(legacyWorker.postMessage.mock.calls.some(([msg]) => msg.kind === 'click')).toBe(false)
+
+    githubWorker.emit({
+      mountId: githubMountId,
+      revision: 1,
+      frame: 2,
+      events: [{ id: 'filter', eventId: 2 }],
+      elements: [
+        { id: 'filter', type: 'Button', props: { label: 'Reset' } },
+        { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } }
+      ]
+    })
+    expect(app.getByRole('button', { name: 'Reset' })).toBeTruthy()
+    expect(app.queryByRole('button', { name: 'PR #43 Static' })).toBeNull()
+    expect(app.getByText('Legacy Live')).toBeTruthy()
+
+    // Refresh both snapshots; both Workers preserve mountId while GitHub keeps its filter and legacy stays unfiltered.
+    await act(async () => {
+      host.notifyStorageCleared('cherry.github', 'cache', 2)
+      host.notifyStorageCleared('cherry.legacy', 'cache', 2)
+    })
+    await waitFor(() => {
+      expect(githubWorker.latest).toMatchObject({ kind: 'render', mountId: githubMountId, revision: 2 })
+      expect(legacyWorker.latest).toMatchObject({ kind: 'render', mountId: legacyMountId, revision: 2 })
+    })
+    githubWorker.emit({
+      mountId: githubMountId,
+      revision: 2,
+      frame: 3,
+      events: [{ id: 'filter', eventId: 3 }],
+      elements: [
+        { id: 'filter', type: 'Button', props: { label: 'Reset' } },
+        { id: 'pr-42', type: 'Button', props: { label: 'PR #42 Static', actionRef: 'pr-42' } }
+      ]
+    })
+    legacyWorker.emit({
+      mountId: legacyMountId,
+      revision: 2,
+      frame: 2,
+      events: [{ id: 'legacy-toggle', eventId: 2 }],
+      elements: [
+        { id: 'legacy-toggle', type: 'Button', props: { label: 'Legacy Live' } },
+        { id: 'legacy-1', type: 'Button', props: { label: 'Legacy Static', actionRef: 'legacy-1' } }
+      ]
+    })
+    expect(app.getByRole('button', { name: 'Reset' })).toBeTruthy()
+    expect(app.queryByRole('button', { name: 'PR #43 Static' })).toBeNull()
+    expect(app.getByText('Legacy Live')).toBeTruthy()
+
+    // Crashing the v2 Worker restores v2 static fallback while the v1 official fixture stays live.
+    githubWorker.crash()
+    expect(app.queryByRole('button', { name: 'Reset' })).toBeNull()
+    expect(app.getByRole('button', { name: 'PR #42 Static' })).toBeTruthy()
+    expect(app.getByRole('button', { name: 'PR #43 Static' })).toBeTruthy()
+    expect(app.getByText('Legacy Live')).toBeTruthy()
+
+    app.unmount()
+    host.releaseInstallations()
+  })
 })

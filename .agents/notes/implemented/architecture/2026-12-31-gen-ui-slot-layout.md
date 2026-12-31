@@ -4,6 +4,8 @@ Status: implemented
 
 English | [中文](2026-12-31-gen-ui-slot-layout.zh.md)
 
+For host-rendered Overview rows (`summaryRow`) and placement-decoupled named Workers, see [Structured plugin surface rows and placement-decoupled named Workers](2027-01-01-plugin-surface-rows-and-named-workers.md).
+
 ## Problem
 
 A user narrows the session sidebar, opens Overview and inspects a change. The branch name must fit its badge. The comparison base can shorten, but the user still needs the totals and the menu. Opening that menu must reveal the full action labels. A plugin author should be able to compose these views in TSX without knowing the width of the sidebar or the font metrics on the user's machine.

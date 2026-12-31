@@ -55,6 +55,11 @@ if (mode === '--static') {
   delete extension.workers
   extension.hostAccess = extension.hostAccess.filter((key) => key !== 'ui.worker')
   rmSync(join(githubBuild, 'com.cherryai.studio/workers'), { recursive: true })
+  const serverPath = join(githubBuild, extension.native.server)
+  const serverSource = readFileSync(serverPath, 'utf8')
+  const viewBinding = 'viewId: reviewListView.id'
+  assert.equal(serverSource.split(viewBinding).length, 2)
+  writeFileSync(serverPath, serverSource.replace(viewBinding, 'viewId: void 0'))
   writeFileSync(githubManifest, JSON.stringify(manifest, null, 2) + '\n')
 }
 cpSync(githubManifest, join(folder, 'plugin.json'))
@@ -91,7 +96,12 @@ if (mode === '--updates') {
     writeFileSync(entry, next)
     const page = join(build, 'com.cherryai.studio/apps/index.html')
     writeFileSync(page, readFileSync(page, 'utf8').replace('<head>', '<head><title>GitHub ' + version + '</title>'))
-    appendFileSync(join(build, extension.workers.summary.entry), '\nglobalThis.trialVersion = "' + version + '"\n')
+    const workerEntry =
+      extension.workers.protocol === 2
+        ? extension.workers.views.find((view) => view.id === 'pr-review-list')?.entry
+        : extension.workers.summary?.entry
+    assert.ok(workerEntry, 'Missing trial worker entry')
+    appendFileSync(join(build, workerEntry), '\nglobalThis.trialVersion = "' + version + '"\n')
     cli('cli', 'pack', build, join(folder, version))
     append(version, 'catalog-' + version)
   }
