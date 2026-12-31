@@ -645,16 +645,19 @@ function moveFile(from, to, id) {
 }
 
 /** Runs one step per file, keeps the record, and stops at the first failure that is not about a single file. */
-function moveAll(command, journal, indexes, moveOne) {
+function moveAll(command, plan, journal, indexes, moveOne) {
   const skipped = []
   for (const index of indexes) {
+    const wasCutOff = journal.last.get(index)?.step === 'start'
     journal.write({ command, file: index, step: 'start' })
     try {
       moveOne(index)
       journal.write({ command, file: index, step: 'done' })
     } catch (error) {
       const code = codeOf(error)
-      journal.write({ command, file: index, step: 'skip', code })
+      // A cut-off move stays open in the record until its new place can be looked at. `undo` would miss it otherwise.
+      if (!wasCutOff || isInNewPlace(plan, plan.files[index]) !== null)
+        journal.write({ command, file: index, step: 'skip', code })
       if (!SKIPPABLE.has(code)) return { skipped, stopped: code }
       skipped.push([index, code])
     }
@@ -1074,7 +1077,7 @@ function apply({ plan: id }) {
   const waiting = fileStates(current, journal).flatMap(({ state, unfinished }, index) =>
     state === 'moved' && !unfinished ? [] : [index]
   )
-  const { skipped, stopped } = moveAll('apply', journal, waiting, (index) => {
+  const { skipped, stopped } = moveAll('apply', current, journal, waiting, (index) => {
     const file = current.files[index]
     if (isDownloading(file.from, names)) throw new Stop('still_downloading')
     if (file.to !== null) ensureSubfolder(current.folder, file.to, journal)
@@ -1159,7 +1162,7 @@ function undo({ plan: id }) {
   const isAway = ({ state }) => state === 'moved' || state === 'unclear'
   const moved = fileStates(current, journal).flatMap((entry, index) => (isAway(entry) ? [index] : []))
   if (!moved.length) throw new Stop('nothing_to_undo')
-  const { skipped, stopped } = moveAll('undo', journal, moved.toReversed(), (index) => {
+  const { skipped, stopped } = moveAll('undo', current, journal, moved.toReversed(), (index) => {
     const file = current.files[index]
     // Without this, a link that took the place of the subfolder would lead to files somewhere else.
     if (file.to !== null && lstatOrNull(path.join(current.folder, file.to))?.isDirectory() === false)

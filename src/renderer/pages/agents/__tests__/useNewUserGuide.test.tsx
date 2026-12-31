@@ -277,6 +277,25 @@ describe('useNewUserGuide', () => {
       expect(phases).toEqual(['ended'])
     })
 
+    // Catches the answer of one conversation that is sent to the one the user opened meanwhile.
+    it('sends "leave it for now" to no other conversation', async () => {
+      const user = userEvent.setup()
+      const request = ipc.request.getMockImplementation()!
+      let finish = () => {}
+      const held = new Promise<void>((resolve) => (finish = resolve))
+      ipc.request.mockImplementation(async (route, input) => {
+        if (route === 'ai.agent.guide.choose') await held
+        return request(route, input)
+      })
+      const { rerender } = render(<Conversation />)
+      await user.click(await choice('leave'))
+      rerender(<Conversation sessionId="session-2" />)
+      await act(async () => finish())
+      await waitFor(() => expect(view.phase).toBe('ended'))
+      await act(async () => {})
+      expect(sendMessage).not.toHaveBeenCalled()
+    })
+
     it('only focuses the composer for "let me change it"', async () => {
       const user = userEvent.setup()
       const focus = vi.fn()

@@ -62,9 +62,11 @@ export function useNewUserGuide({
   /** IDs known when a line was asked for. A preset line outside of them is still being typed. */
   const [knownIds, setKnownIds] = useState<ReadonlySet<string>>()
   const messagesRef = useRef(messages)
+  const openSessionIdRef = useRef(sessionId)
   useLayoutEffect(() => {
     messagesRef.current = messages
-  }, [messages])
+    openSessionIdRef.current = sessionId
+  }, [messages, sessionId])
   const isChoosingRef = useRef(false)
 
   const refresh = useCallback(async () => {
@@ -160,7 +162,8 @@ export function useNewUserGuide({
           await sendMessage({ text: label })
           return false
         case 'leave':
-          if (await answer('leave')) await sendMessage({ text: label })
+          // `sendMessage` goes to the open conversation, which can be another one by now.
+          if ((await answer('leave')) && openSessionIdRef.current === sessionId) await sendMessage({ text: label })
           return false
         default: {
           cacheService.setCasual(prefilledKeyOf(sessionId), true)
