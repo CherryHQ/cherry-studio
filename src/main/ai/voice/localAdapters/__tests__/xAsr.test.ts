@@ -39,6 +39,7 @@ function recognizer(versions: Version[], failure?: Error) {
     })
     completed.catch(() => undefined)
     const live: LiveRecognition = {
+      updates: (async function* () {})(),
       segments: {
         async *[Symbol.asyncIterator]() {
           for (const [revision, [index, final, ...texts]] of versions.entries()) {

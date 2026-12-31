@@ -1,5 +1,12 @@
 export { AsrInferenceService, type LiveRecognition } from './capabilities/asr/AsrInferenceService'
-export type { AsrSegment, AsrTranscribeSource, RecognitionSegment, RecognizedWord } from './capabilities/asr/protocol'
+export type {
+  AsrSegment,
+  AsrTranscribeSource,
+  RecognitionSegment,
+  RecognitionUpdate,
+  RecognizedWord,
+  SpeechDetection
+} from './capabilities/asr/protocol'
 export { speechSeparator } from './capabilities/asr/recognizedText'
 export { EmbeddingInferenceService } from './capabilities/embedding/EmbeddingInferenceService'
 export { LOCAL_EMBEDDING_MAX_INPUT_TOKENS, LOCAL_EMBEDDING_MAX_OVERLAP_TOKENS } from './capabilities/embedding/limits'
