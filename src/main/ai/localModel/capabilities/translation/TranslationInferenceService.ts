@@ -1,6 +1,7 @@
 import { application } from '@application'
 import { Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
+import { isUtilityProcessError } from '@main/core/utilityProcess/UtilityProcessError'
 import { LOCAL_TRANSLATION_MODELS, type TranslationDirection, translationLanguage } from '@shared/ai/localTranslation'
 import { VoiceModelSupport } from '@shared/ai/localVoice'
 import { checkTranslationModel, type TranslationSuitability } from '@shared/ai/modelSuitability'
@@ -107,7 +108,7 @@ async function planLoad(weightBytes: number, signal: AbortSignal): Promise<LlmLo
 @Injectable('TranslationInferenceService')
 @ServicePhase(Phase.WhenReady)
 export class TranslationInferenceService extends InferenceServiceBase<LlmInferenceContract> {
-  private session?: Pick<TranslationSession, 'close'>
+  private session?: Pick<TranslationSession, 'close'> & { readonly modelId: LocalModelBundleId }
 
   constructor() {
     super(translationInferenceProcess, 'translation')
@@ -117,6 +118,15 @@ export class TranslationInferenceService extends InferenceServiceBase<LlmInferen
     const closed = this.session?.close()
     await super.onStop()
     await closed
+  }
+
+  /** An open session uses its model through silence. */
+  override isInUse(modelId: LocalModelBundleId): boolean {
+    return this.session?.modelId === modelId || super.isInUse(modelId)
+  }
+
+  hasOpenSession(): boolean {
+    return this.session !== undefined
   }
 
   /** Says whether a model can translate in this direction on this computer, but not whether it is installed. */
@@ -155,7 +165,7 @@ export class TranslationInferenceService extends InferenceServiceBase<LlmInferen
       if (result.finishReason.unified === 'length') throw new TranslationError('text_too_long')
       return messageText({ role: 'assistant', content: result.content.filter((part) => part.type === 'text') }).trim()
     }
-    this.session = { close }
+    this.session = { modelId, close }
     signal?.addEventListener('abort', close, { once: true })
     try {
       await this.call(modelId, 'load', { prompt: [] }, controller.signal)
@@ -190,6 +200,8 @@ export class TranslationInferenceService extends InferenceServiceBase<LlmInferen
     } catch (error) {
       signal.throwIfAborted()
       if (refusal instanceof TranslationError) throw refusal
+      // The model is being deleted.
+      if (isUtilityProcessError(error, 'PROCESS_BLOCKED')) throw new TranslationError('not_installed')
       if (error instanceof Error && 'code' in error && error.code === LLM_CONTEXT_OVERFLOW)
         throw new TranslationError('text_too_long')
       throw error

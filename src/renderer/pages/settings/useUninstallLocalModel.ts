@@ -4,7 +4,14 @@ import { useTranslation } from 'react-i18next'
 import { removeLocalModel } from '@renderer/hooks/useLocalModel'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import type { LocalModelBundleId, LocalModelRemovalBlocker } from '@shared/data/presets/localModel'
+
+const BLOCKER_KEYS: Record<LocalModelRemovalBlocker, string> = {
+  knowledge_base: 'settings.dependencies.localModels.notice.inUse',
+  recognition: 'settings.dependencies.localModels.notice.inUseByRecognition',
+  translation: 'settings.dependencies.localModels.notice.inUseByTranslation',
+  chat: 'settings.dependencies.localModels.notice.inUseByChat'
+}
 
 export function useUninstallLocalModel(id: LocalModelBundleId, name: string) {
   const { t } = useTranslation()
@@ -22,9 +29,9 @@ export function useUninstallLocalModel(id: LocalModelBundleId, name: string) {
     setRemoving(true)
     try {
       await options?.beforeRemove?.()
-      const { removed } = await removeLocalModel(id)
-      if (!removed) toast.error(t('settings.dependencies.localModels.notice.inUse'))
-      return removed
+      const result = await removeLocalModel(id)
+      if (!result.removed) toast.error(t(BLOCKER_KEYS[result.reason]))
+      return result.removed
     } catch {
       toast.error(t('settings.dependencies.localModels.notice.removeFailed'))
       return false

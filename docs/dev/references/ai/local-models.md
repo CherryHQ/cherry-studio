@@ -407,10 +407,23 @@ updates and runtime collection follow deletion. The guard is released even on fa
 
 Removing a bundle has two independent questions, and they are answered in different places:
 
-- **Is the bundle itself still in use?** A task-specific concern — the embedding
-  model checks whether any knowledge base still references it, and refuses if so. This
-  guard belongs with the task, not with the generic installation layer.
+- **Is the bundle itself still in use?** A task-specific concern, so the guard belongs with
+  the task, not with the generic installation layer. `remove()` then returns `removed: false` and
+  a `reason`, which settings shows:
+
+  | Task | Refused while | `reason` |
+  | --- | --- | --- |
+  | Embedding | a knowledge base refers to the model | `knowledge_base` |
+  | Speech recognition | audio is being recognised, or waits for its turn | `recognition` |
+  | Translation | a session is open, also through silence | `translation` |
+  | Chat | the model is answering, or an answer waits for its turn | `chat` |
+
+  A model that is only loaded can be deleted, and so can one that is being loaded. OCR, redaction
+  and speech synthesis have no guard. Deleting their model stops the work.
 - **Is a shared artifact still needed?** Installed and pending bundles can both retain a shared runtime.
+
+`InferenceServiceBase.acquireRemovalGuard(bundleId)` refuses while work with the model is running or
+queued. Otherwise it turns new work away until the caller releases it.
 
 `removeModelThen(bundleId, after)` blocks new and queued requests for that model. It stops
 and awaits the worker only when that model is resident, before deleting open weight files.
@@ -433,6 +446,9 @@ Concurrent installers share a transfer. Each caller then checks the steps its ow
 still needs. Failure of an optional group can be retried on the next attempt. A failing
 progress listener cannot interrupt another subscriber. Only the last waiter cancels
 a transfer and waits for its staging cleanup.
+
+`updateSharedRuntime('llama-server')` fails with `localModelErrorCodes.RUNTIME_IN_USE` while a
+translation session is open, because the update replaces the files that the session runs from.
 
 Removing installed binaries preserves the runtime staging directory. Startup sweeps each
 runtime once, retaining validated partial downloads and clearing stale extraction files.

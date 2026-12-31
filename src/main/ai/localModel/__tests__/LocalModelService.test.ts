@@ -4,7 +4,7 @@ import os from 'node:os'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { afterAll, beforeEach, describe, expect, it, type TestContext, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest'
 
 import { LocalModelReleaseSchema } from '@cherrystudio/provider-registry'
 import { bundledLocalModels } from '@cherrystudio/provider-registry/data'
@@ -97,6 +97,9 @@ const { terminateAsrRuntime, terminateOcrRuntime } = vi.hoisted(() => ({
   terminateOcrRuntime: vi.fn(async (after: () => Promise<unknown>) => after())
 }))
 
+const usage = vi.hoisted(() => ({ models: new Set<string>(), translating: false, release: vi.fn() }))
+const acquireRemovalGuardUnlessUsed = (id: string) => (usage.models.has(id) ? undefined : usage.release)
+
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   const result = mockApplicationFactory()
@@ -106,14 +109,25 @@ vi.mock('@application', async () => {
     if (name === 'EmbeddingInferenceService')
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateEmbeddingRuntime(after) }
     if (name === 'AsrInferenceService')
-      return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateAsrRuntime(after) }
+      return {
+        acquireRemovalGuard: acquireRemovalGuardUnlessUsed,
+        removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateAsrRuntime(after)
+      }
     if (name === 'OcrInferenceService')
       return { removeModelThen: (_id: string, after: () => Promise<unknown>) => terminateOcrRuntime(after) }
     if (name === 'LlmInferenceService')
       return {
         getResidentPlan: residentPlan,
+        residency: () => null,
+        acquireRemovalGuard: acquireRemovalGuardUnlessUsed,
         removeModelThen: (_id: string, after: () => Promise<unknown>) => after(),
         replaceModelThen: (_id: string, _signal: AbortSignal, commit: () => Promise<void>) => commit()
+      }
+    if (name === 'TranslationInferenceService')
+      return {
+        hasOpenSession: () => usage.translating,
+        acquireRemovalGuard: acquireRemovalGuardUnlessUsed,
+        removeModelThen: (_id: string, after: () => Promise<unknown>) => after()
       }
     return originalGet(name)
   })
@@ -1247,11 +1261,47 @@ describe('installation coordination', () => {
     expect(localModelService.refreshStatus(OCR)).toEqual({ status: 'error', errorCode: 'incomplete_cache' })
   })
 
+  it.each([
+    ['x-asr-zh-en-960ms-int8', 'recognition'],
+    ['hy-mt3-1.8b-q4_k_m', 'translation'],
+    ['lfm2.5-1.2b-q4_k_m', 'chat']
+  ])('keeps %s while it is in use and says why, then deletes it', async (id, reason) => {
+    getInstallation.mockImplementation((key) => (key === id ? chatCandidates().get(id) : undefined))
+    usage.models.add(id)
+    try {
+      await expect(localModelService.remove(id)).resolves.toEqual({ removed: false, reason })
+      expect(fs.promises.rm).not.toHaveBeenCalled()
+    } finally {
+      usage.models.clear()
+    }
+    await expect(localModelService.remove(id)).resolves.toEqual({ removed: true })
+    expect(fs.promises.rm).toHaveBeenCalledWith('/install', expect.anything())
+    expect(usage.release).toHaveBeenCalledOnce()
+  })
+
+  it('does not update the server under an open translation session', async () => {
+    const preference = vi.fn(async () => 'global' as never)
+    const supported = vi.spyOn(runtimeArtifacts, 'isArtifactSupported').mockReturnValue(true)
+    onTestFinished(() => supported.mockRestore())
+    usage.translating = true
+    try {
+      await expect(localModelService.updateSharedRuntime('llama-server', preference)).rejects.toMatchObject({
+        code: 'LOCAL_MODEL_RUNTIME_IN_USE'
+      })
+      expect(syncRuntimeVersion).not.toHaveBeenCalled()
+      await localModelService.updateSharedRuntime('sherpa-onnx', preference)
+    } finally {
+      usage.translating = false
+    }
+    await localModelService.updateSharedRuntime('llama-server', preference)
+    expect(syncRuntimeVersion.mock.calls.map(([id]: string[]) => id)).toEqual(['sherpa-onnx', 'llama-server'])
+  })
+
   it('leaves a referenced embedding model and its download alone', async () => {
     const preference = vi.fn(() => new Promise<never>(() => {}))
     const download = localModelService.download(EMBEDDING, preference)
     await vi.waitFor(() => expect(preference).toHaveBeenCalledOnce())
-    await expect(localModelService.remove(EMBEDDING)).resolves.toEqual({ removed: false })
+    await expect(localModelService.remove(EMBEDDING)).resolves.toEqual({ removed: false, reason: 'knowledge_base' })
     expect(terminateEmbeddingRuntime).not.toHaveBeenCalled()
     expect(fs.promises.rm).not.toHaveBeenCalled()
     expect(localModelService.refreshStatus(EMBEDDING).status).toBe('downloading')

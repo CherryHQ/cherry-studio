@@ -452,6 +452,30 @@ it('keeps the foreground turn running while a title completes and a manual load 
   expect(service.residency()).toMatchObject({ id: MODEL_A, state: 'loaded', session })
 })
 
+it('is in use while it answers, but not while a model is only being loaded', async () => {
+  const answered = Promise.withResolvers<void>()
+  clientRequestMock.mockImplementationOnce(async () => {
+    await answered.promise
+    return result
+  })
+  // Chat runs llama-server requests side by side, outside the queue.
+  const answer = service.generate(MODEL_A, { prompt: [] }, {})
+  await vi.waitFor(() => expect(clientRequestMock).toHaveBeenCalledOnce())
+  expect(service.isInUse(MODEL_A)).toBe(true)
+  expect(service.isInUse(MODEL_B)).toBe(false)
+  answered.resolve()
+  await answer
+  expect(service.isInUse(MODEL_A)).toBe(false)
+
+  const loaded = Promise.withResolvers<object>()
+  clientRequestMock.mockReturnValueOnce(loaded.promise)
+  const load = service.load(MODEL_A)
+  await vi.waitFor(() => expect(clientRequestMock).toHaveBeenCalledTimes(2))
+  expect(service.isInUse(MODEL_A)).toBe(false)
+  loaded.resolve({ engine: 'llama-server' })
+  await load
+})
+
 it('drains generation before explicit offload with keep-alive enabled', async () => {
   const started = Promise.withResolvers<void>()
   const done = Promise.withResolvers<void>()

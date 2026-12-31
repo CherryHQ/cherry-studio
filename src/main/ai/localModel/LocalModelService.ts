@@ -14,9 +14,12 @@ import { DEFAULT_LOCAL_MODEL_BUNDLE_BY_TASK, LOCAL_INFERENCE_RUNTIMES } from '@s
 import type {
   LocalModelBundleId,
   LocalModelDownloadResult,
+  LocalModelRemoval,
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
 import { LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY, LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
+import { IpcError } from '@shared/ipc/errors/IpcError'
+import { localModelErrorCodes } from '@shared/ipc/errors/localModel'
 
 import { sampleGpu } from './acquisition/gpuHardware'
 import { availableLlamaAccelerators, detectLlamaAcceleration } from './acquisition/llamaAcceleration'
@@ -152,7 +155,7 @@ interface DownloadOperation {
 
 type ModelOperation =
   | DownloadOperation
-  | { phase: 'removing'; target: ModelBundle; promise: Promise<{ removed: boolean }> }
+  | { phase: 'removing'; target: ModelBundle; promise: Promise<LocalModelRemoval> }
 
 @Injectable('LocalModelService')
 @DependsOn(['LlmInferenceService'])
@@ -657,7 +660,7 @@ export class LocalModelService extends BaseService {
     }
   }
 
-  async remove(id: LocalModelBundleId): Promise<{ removed: boolean }> {
+  async remove(id: LocalModelBundleId): Promise<LocalModelRemoval> {
     const current = this.operations.get(id)
     if (current?.phase === 'removing') return current.promise
     const bundle =
@@ -670,10 +673,10 @@ export class LocalModelService extends BaseService {
       return { removed: true }
     }
     const hooks = taskHooksFor(bundle.task, id)
-    const releaseGuard = hooks.acquireRemovalGuard?.()
-    if (hooks.acquireRemovalGuard && !releaseGuard) return { removed: false }
+    const releaseGuard = hooks.removalGuard?.acquire()
+    if (hooks.removalGuard && !releaseGuard) return { removed: false, reason: hooks.removalGuard.blocker }
     const promise = Promise.resolve()
-      .then(async () => {
+      .then(async (): Promise<LocalModelRemoval> => {
         if (current) await this.cancelDownload(current)
         await this.bundleSweeps.get(id)
         await hooks.terminateRuntimeThen(() => localModelStorageService.removeBundle(bundle))
@@ -774,6 +777,8 @@ export class LocalModelService extends BaseService {
     if (this.state === LifecycleState.Stopping || this.isStopped || this.isDestroyed) return
     const artifact = getSharedArtifact(id)
     if (!isArtifactSupported(artifact)) throw new Error(`Unsupported runtime: ${id}`)
+    if (id === 'llama-server' && application.get('TranslationInferenceService').hasOpenSession())
+      throw new IpcError(localModelErrorCodes.RUNTIME_IN_USE, 'A translation session uses this runtime')
     const preferred = id === 'llama-server' ? await detectLlamaAcceleration() : undefined
     const plans = runtimeArtifactManager.plan([id], preferred)
     try {
