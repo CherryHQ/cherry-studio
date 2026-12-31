@@ -59,7 +59,7 @@ describe('InterpretationSpeechDetectionService', () => {
     await enter('running')
     const first = connected
     expect(first).toBeDefined()
-    expect(create.mock.calls).toEqual([[{ threshold: 0.2 }]])
+    expect(create.mock.calls).toEqual([[{ threshold: 0.2, endThreshold: 0.15 }]])
 
     await enter('stopped')
     expect(connected).toBeUndefined()
