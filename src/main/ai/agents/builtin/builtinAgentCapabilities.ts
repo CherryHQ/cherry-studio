@@ -240,7 +240,7 @@ export function resolveAutomationAccess(
   const isLocalRuntime = agent.type === 'local'
   const localBrowserAllowed =
     !isLocalRuntime ||
-    (Boolean(agent.localRuntime) && resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsBrowserMcp)
+    (Boolean(agent.localRuntime) && resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp)
   return {
     browser:
       local &&

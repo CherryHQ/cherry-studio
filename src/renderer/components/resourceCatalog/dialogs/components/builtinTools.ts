@@ -4,7 +4,6 @@ import {
   AGENT_RUNTIME_CAPABILITIES,
   resolveEffectiveLocalRuntimeCapabilities
 } from '@shared/ai/agentRuntimeCapabilities'
-import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import {
   BUILTIN_PLUGIN_TOOL_CATALOG,
   BUILTIN_PLUGIN_TOOL_GROUPS,
@@ -52,9 +51,7 @@ export function getAgentBuiltinTools(
 
   const groups: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_GROUPS.filter((group) => {
     if (agentType !== 'local') return true
-    if (group.id === COMPUTER_USE_TOOL_GROUP) return false
-    if (group.id === BROWSER_TOOL_GROUP && localCaps && !localCaps.supportsBrowserMcp) return false
-    return true
+    return group.id !== COMPUTER_USE_TOOL_GROUP
   }).map((group) => ({ ...group }))
   const pluginTools: AgentBuiltinToolRow[] = BUILTIN_PLUGIN_TOOL_CATALOG.filter((entry) => {
     if (!hasKnowledgeScope && entry.requiresKnowledgeScope) return false

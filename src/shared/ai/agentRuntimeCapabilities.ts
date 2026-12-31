@@ -124,7 +124,6 @@ export const AGENT_RUNTIME_CAPABILITIES = {
 
 export interface EffectiveLocalRuntimeCapabilities {
   supportsSessionMcp: boolean
-  supportsBrowserMcp: boolean
   supportsTurnEnvVars: boolean
   skillMountMode: CliSkillMountMode
 }
@@ -137,7 +136,6 @@ export function resolveEffectiveLocalRuntimeCapabilities(
   const supportsSessionMcp = preset?.supportsSessionMcp !== false
   return {
     supportsSessionMcp,
-    supportsBrowserMcp: supportsSessionMcp,
     supportsTurnEnvVars: preset?.supportsTurnEnvVars !== false,
     skillMountMode: preset?.skillMount?.mode ?? (supportsSessionMcp ? 'mcp-gateway' : 'none')
   }

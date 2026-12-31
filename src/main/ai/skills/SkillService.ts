@@ -134,7 +134,7 @@ export class SkillService {
         effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
       }
       const localCaps = resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime)
-      if (!localCaps.supportsBrowserMcp) {
+      if (!localCaps.supportsSessionMcp) {
         if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
           effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
         }

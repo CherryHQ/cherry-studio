@@ -44,7 +44,7 @@
 - **运行时生命周期一等化**：`local_runtime` 独占 `enabled`、`deleted_at`、`name`、`default_model` 与 `current_provider_id`。关闭运行时仅设置 `local_runtime.enabled = false`、停止活跃连接与 WebUI 并暂停绑定智能体的定时任务，不会软删任何 `agent` 行或归档会话。
 - **稳定运行时 ID 与快照隔离**：修改启动配置轮换 `agent_provider` 时仅更新 `local_runtime.current_provider_id`。`local_runtime.id` 保持不变，无需重写兄弟 `agent_provider_binding` 行，同时 `agent_session_context.local_provider_id` 仍能准确识别启动目标切换并触发全新上下文交接。
 - **本地智能体完全平等（无 `local_profile`）**：所有 `type = 'local'` 智能体拥有一致的数据结构、生命周期、头像定制能力（未设置自定义头像时通过 `usesLocalRuntimeDefaultAvatar` 回退到 `LocalAgentIcon`）、编辑控件与 Cherry 内置工具资格。删除或归档任一本地智能体均不影响其 `local_runtime`、凭据或兄弟智能体。
-- **按黑名单开关内置工具并保持零网关短路**：所有支持 `supportsSessionMcp` 的本地智能体均可按需开关 `browser`（支持 `supportsBrowserMcp` 时）、`workspace`、`schedules`、`gen-ui` 与 `knowledge`（关联/选中时）。全部关闭后 `hasPotentialTools()` 返回 `false`，空白会话依然不建网关并保持 ACP `without-mcp` 进程复用。
+- **按黑名单开关内置工具并保持零网关短路**：所有支持 `supportsSessionMcp` 的本地智能体均可按需开关 `browser`、`workspace`、`schedules`、`gen-ui` 与 `knowledge`（关联/选中时）。全部关闭后 `hasPotentialTools()` 返回 `false`，空白会话依然不建网关并保持 ACP `without-mcp` 进程复用。
 - **引用完整性与自动清理**：`agent_provider_binding.runtime_id` 采用 `ON DELETE RESTRICT`。删除自定义 ACP 运行时时，若无绑定智能体则立即硬删除；若存在绑定则软删并停用，待最后一个引用智能体被永久删除时由 `pruneUnreferencedTx` 自动清理该软删运行时与无引用 `agent_provider` 快照。
 
 ## 生命周期、故障与恢复

@@ -89,7 +89,7 @@ export function filterWizardSkillsForAgent<
     if (!effectiveDisabledTools.includes(COMPUTER_USE_TOOL_GROUP)) {
       effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
     }
-    if (localRuntime != null && !resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsBrowserMcp) {
+    if (localRuntime != null && !resolveEffectiveLocalRuntimeCapabilities(localRuntime).supportsSessionMcp) {
       if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
         effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
       }
