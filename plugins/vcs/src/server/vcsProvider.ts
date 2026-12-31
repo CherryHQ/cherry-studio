@@ -83,6 +83,13 @@ function groupPorcelainByPath(entries: readonly PorcelainEntry[]): Map<string, P
   return byPath
 }
 
+function hasAncestorIn(file: string, paths: ReadonlySet<string>): boolean {
+  for (let end = file.indexOf('/'); end !== -1; end = file.indexOf('/', end + 1)) {
+    if (paths.has(file.slice(0, end))) return true
+  }
+  return false
+}
+
 async function hasHead(git: Git, cwd: string, signal?: AbortSignal): Promise<boolean> {
   return git.succeeds(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd, signal })
 }
@@ -952,6 +959,17 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       }
       const untracked = untrackedToTrack.join('\0') + '\0'
       if (untrackedToTrack.length > 0) {
+        // Intent-to-add can evict tracked ancestors or descendants before the commit fails.
+        const deleted = new Set(entries.filter((entry) => entry.worktree === 'D').map((entry) => entry.path))
+        const added = new Set(untrackedToTrack)
+        if (
+          untrackedToTrack.some((file) => hasAncestorIn(file, deleted)) ||
+          [...deleted].some((file) => hasAncestorIn(file, added))
+        ) {
+          throw new PluginError(PluginErrorCode.CONFLICT, 'Stage file and directory replacements before committing', {
+            outcome: 'response-received'
+          })
+        }
         await git.run(['--literal-pathspecs', 'add', '-N', ...pathspec], { cwd: root, signal, input: untracked })
       }
 

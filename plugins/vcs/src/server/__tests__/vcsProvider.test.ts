@@ -833,6 +833,44 @@ describe('createGitVcsProvider', () => {
     ])
   })
 
+  it('keeps a conflicting directory in the index when a file replaces it', async () => {
+    await mkdir(path.join(repo, 'docs'))
+    await writeFile(path.join(repo, 'docs', 'guide'), 'original')
+    sh(repo, 'add', 'docs')
+    sh(repo, 'commit', '-m', 'add guide')
+    await rename(path.join(repo, 'docs'), path.join(tmp, 'saved-docs'))
+    await writeFile(path.join(repo, 'docs'), 'replacement')
+    await expect(provider.commit(repo, { message: 'replace', paths: ['docs'] })).rejects.toMatchObject({
+      code: 'CONFLICT'
+    })
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('')
+  })
+
+  it.each(['child', 'guide/sub/child'])(
+    'keeps a.txt/%s replacements unstaged across commit and push retries',
+    async (child) => {
+      const head = sh(repo, 'rev-parse', 'HEAD')
+      await rm(path.join(repo, 'a.txt'))
+      const replacement = path.join(repo, 'a.txt', child)
+      await mkdir(path.dirname(replacement), { recursive: true })
+      await writeFile(replacement, 'replacement')
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const files = await provider.getDiffSummary(repo, { kind: 'working' })
+        const revision = reviewRevision(repo, await provider.getStatus(repo), files)
+        await expect(
+          executeAction(
+            provider,
+            { workspacePath: repo, actionId: 'commit-push', target: 'main', message: 'replace file', revision },
+            new AbortController().signal
+          )
+        ).rejects.toMatchObject({ code: 'CONFLICT' })
+        expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('')
+        expect(sh(repo, 'rev-parse', 'HEAD')).toBe(head)
+        expect(sh(remote, 'rev-parse', 'main')).toBe(head)
+      }
+    }
+  )
+
   it.each(['commit', 'commit-push'])(
     'includes the unstaged source deletion and other staged files in a reviewed rename on %s',
     async (actionId) => {
