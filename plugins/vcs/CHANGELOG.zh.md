@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | 中文
 
+## 1.2.3
+
+- 复用 `@cherrystudio/plugin-sdk` 中的共享 `WorkspaceProgress` 类型作为 `CloneProgressUpdate`。
+
 ## 1.2.2
 
 - 默认对比目标分支优先使用工作树切出基准分支和远端默认分支（`origin/<default>`），仅在离线或本地默认分支严格领先远端时回退到本地默认分支；同时支持外部插件提供非手动目标分支提示，且不覆盖用户手动选择。
