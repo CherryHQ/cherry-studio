@@ -15,6 +15,7 @@
 import { type InferToolInput, type InferToolOutput, tool } from 'ai'
 import * as z from 'zod'
 
+import { hasHumanApproval } from '@main/ai/toolApproval/chatGate'
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema, kbManageOutputSchema } from '@shared/ai/builtinTools'
 
 import {
@@ -38,8 +39,13 @@ const kbManageTool = tool({
   inputSchema: kbManageInputSchema,
   outputSchema: knowledgeManageResultSchema,
   execute: async (input, options) => {
-    const { request } = getToolCallContext(options)
-    return manageKnowledge(input, request.knowledgeBaseIds ?? [])
+    const { request, toolCallId } = getToolCallContext(options)
+    // Synthesis provenance distinguishes approval flavors: the chatGate wrapper records a
+    // consumed user approval for this call id before execute runs; an automatic execution never
+    // records one, so its synthesis omits the §5.2 human verification record.
+    return manageKnowledge(input, request.knowledgeBaseIds ?? [], {
+      humanApproved: hasHumanApproval(request, toolCallId)
+    })
   },
   toModelOutput: ({ output }) => knowledgeManageModelOutput(output)
 })

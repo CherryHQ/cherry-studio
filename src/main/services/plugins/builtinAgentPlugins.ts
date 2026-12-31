@@ -1,5 +1,6 @@
 import { application } from '@application'
 import type { BuiltinPluginPreset, BuiltinPluginSkillPreset } from '@data/services/PluginService'
+import { KB_MANAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { buildCitationInstructions, buildSynthesisFileBackInstructions } from './builtin/citationInstructions'
@@ -93,10 +94,17 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
       }
     }
   }
-  // Request-local: true only when kb_search itself was citable for this build — the
-  // file-back discipline quotes kb_search concept ids, so it must not ride kb_read-only
-  // or web-only citation sections (assembleSystemPrompt keeps those tool-scope clean).
-  let knowledgeSearchCitable = false
+  // Request-local: the file-back discipline quotes kb_search concept ids, so it must not ride
+  // kb_read-only or web-only citation sections (assembleSystemPrompt keeps those tool-scope
+  // clean). Both tool references resolve through the same availability mechanism as the rest of
+  // the section: the discipline only advertises a write tool the session can actually call,
+  // spelled in the runtime's call form (PR #31408 review finding 5).
+  let knowledgeSearchRef: string | undefined
+  const knowledgeManageRef = context.citableTools
+    ? context.citableTools.includes(KB_MANAGE_TOOL_NAME)
+      ? KB_MANAGE_TOOL_NAME
+      : undefined
+    : context.referenceTool?.(knowledgeMcp.name, KB_MANAGE_TOOL_NAME)
   const lookups = citationSources.flatMap((mcp) => {
     if (mcp === knowledgeMcp && !context.includeKnowledgeCitations && !context.citableTools) return []
     const cited = mcp.citations
@@ -107,13 +115,17 @@ export function builtinMcpGuidanceWithServers(context: GuidanceContext) {
           : context.referenceTool?.(mcp.name, name)
       }))
       .filter((entry) => entry.cited)
-    if (mcp === knowledgeMcp && cited.some((entry) => entry.name === 'kb_search')) knowledgeSearchCitable = true
+    if (mcp === knowledgeMcp) {
+      const search = cited.find((entry) => entry.name === KB_SEARCH_TOOL_NAME)
+      if (search) knowledgeSearchRef = String(search.cited)
+    }
     return cited.length ? [cited.map((entry) => String(entry.cited)).join(' / ')] : []
   })
   const citations = buildCitationInstructions(lookups)
-  // Synthesis file-back rides the same knowledge-availability condition as its kb_manage write.
-  const citationsText =
-    citations && knowledgeSearchCitable ? `${citations}\n\n${buildSynthesisFileBackInstructions()}` : citations
+  const synthesis = knowledgeSearchRef
+    ? buildSynthesisFileBackInstructions(knowledgeSearchRef, knowledgeManageRef)
+    : undefined
+  const citationsText = citations && synthesis ? `${citations}\n\n${synthesis}` : citations
   if (citationsText) {
     const server =
       context.webSearchEnabled ||

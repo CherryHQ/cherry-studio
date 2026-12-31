@@ -30,25 +30,49 @@ describe('citationSection', () => {
   })
 })
 
-describe('synthesis file-back guidance (issue #31382)', () => {
-  const onlyKnowledge = citationSection.bind(null, (server: string, name: string) =>
-    name === 'kb_search' ? `<${server}/${name}>` : undefined
-  )
+describe('synthesis file-back guidance (issue #31408 review)', () => {
+  const knowledge = (tools: readonly string[]) => (server: string, name: string) =>
+    tools.includes(name) ? `<${server}/${name}>` : undefined
 
-  it('rides the citation section when a knowledge tool is citable', () => {
-    const prompt = onlyKnowledge(true)
+  // The save offer names a write tool — it must appear only when that tool is actually reachable,
+  // and spelled in the runtime's call form (a bare `kb_manage` matches nothing a qualified-MCP
+  // session can call, and no write form at all matches a read-only session).
+  it('offers the save in the resolved kb_manage call form when the write tool is reachable', () => {
+    const prompt = citationSection(knowledge(['kb_search', 'kb_manage']), true)
 
-    expect(prompt).toContain('Synthesis file-back')
-    expect(prompt).toContain('kb_manage')
+    expect(prompt).toContain('Synthesis')
+    expect(prompt).toContain('<knowledge/kb_manage>')
+  })
+
+  // Read-only sessions keep the writing discipline (confidence, contradictions, plain sentences)
+  // but must never be told to call a tool they do not have.
+  it('keeps the text discipline and drops the save offer when kb_manage is unreachable', () => {
+    const prompt = citationSection(knowledge(['kb_search']), true)
+
+    expect(prompt).toContain('Synthesis')
     expect(prompt).toContain('single source')
     expect(prompt).toContain('contradiction')
     expect(prompt).toContain('plain sentence')
+    expect(prompt).not.toContain('kb_manage')
   })
 
   it('stays out of web-only sessions', () => {
     const prompt = citationSection((server, name) => (name === 'web_search' ? `<${server}/${name}>` : undefined), false)
 
     expect(prompt).toContain('<web-search/web_search>')
-    expect(prompt).not.toContain('Synthesis file-back')
+    expect(prompt).not.toContain('Synthesis')
+  })
+
+  // Codemode sessions get bare tool names: the offer follows the citable set, not the citation list.
+  it('uses bare names and follows the citable set in the codemode form', () => {
+    const section = (tools: readonly string[]) =>
+      builtinMcpGuidance({ citableTools: tools, includeKnowledgeCitations: true }).find(
+        ([key]) => key === 'citations'
+      )?.[2]
+
+    expect(section(['kb_search', 'kb_read', 'kb_manage'])).toContain(' kb_manage ')
+    const readOnly = section(['kb_search', 'kb_read'])
+    expect(readOnly).toContain('single source')
+    expect(readOnly).not.toContain('kb_manage')
   })
 })

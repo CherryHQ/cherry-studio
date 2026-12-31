@@ -359,15 +359,18 @@ export const UrlItemDataSchema = KnowledgeItemSharedSchema.extend({
  * Synthesis file-back provenance (OKF v0.2 §5.1 sources / §5.2 generated+verified).
  *
  * `resource` strings are final at approval time: the tool layer resolves concept
- * references (same-base bundle-relative `/<concept>.md`, cross-base
- * `kb://<baseId>/<concept>.md`) before the item is stored, so the snapshot writer
- * serializes these entries verbatim and readers never re-resolve anything.
+ * references (same-base bundle-relative `/<material path>`, cross-base
+ * `kb://<baseId>/<material path>`) before the item is stored, keeping the exact
+ * path kb_search reported, so the snapshot writer serializes these entries
+ * verbatim and readers never re-resolve anything.
  */
 export const KnowledgeSynthesisSourceSchema = z.strictObject({
   resource: z
     .string()
     .min(1)
-    .describe('Bundle-relative path ("/<concept>.md") or cross-base kb URI ("kb://<baseId>/<concept>.md").'),
+    .describe(
+      'Bundle-relative material path ("/docs/a.md", exactly the path the search reported) or cross-base kb URI ("kb://<baseId>/<path>").'
+    ),
   title: z.string().trim().min(1).optional().describe('Display label of the referenced material.')
 })
 export type KnowledgeSynthesisSource = z.infer<typeof KnowledgeSynthesisSourceSchema>
@@ -381,7 +384,12 @@ export type KnowledgeSynthesisTrust = z.infer<typeof KnowledgeSynthesisTrustSche
 export const KnowledgeSynthesisMetaSchema = z.strictObject({
   sources: z.array(KnowledgeSynthesisSourceSchema).min(1).describe('Materials the synthesis derives from (§5.1).'),
   generated: KnowledgeSynthesisTrustSchema.describe('What produced the content and when (§5.2).'),
-  verified: KnowledgeSynthesisTrustSchema.describe('Who confirmed the content and when (§5.2).')
+  // Optional by design (PR #31408 review): `human:` carries a human-reviewed trust
+  // classification, so it is recorded only when the runtime actually consumed a user
+  // approval — an automatic execution writes `generated` alone.
+  verified: KnowledgeSynthesisTrustSchema.optional().describe(
+    'Who confirmed the content and when (§5.2); absent when no human approval was evidenced.'
+  )
 })
 export type KnowledgeSynthesisMeta = z.infer<typeof KnowledgeSynthesisMetaSchema>
 

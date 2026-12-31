@@ -18,6 +18,28 @@ const responses = new WeakMap<object, Map<string, Answer>>()
 const spent = new Set<string>()
 const MAX_SPENT_APPROVALS = 10_000
 
+// Calls whose execution consumed a real user approval response, keyed by request context.
+// Consumers (e.g. the kb_manage synthesis writer) use this to distinguish "a human approved
+// this exact call" from "settings let the tool run by itself" — a per-request set, GC'd with
+// the request, never shared across requests.
+const humanApprovedCalls = new WeakMap<object, Set<string>>()
+
+function recordHumanApproval(context: unknown, toolCallId: string | undefined): void {
+  if (!context || typeof context !== 'object' || !toolCallId) return
+  let calls = humanApprovedCalls.get(context)
+  if (!calls) {
+    calls = new Set()
+    humanApprovedCalls.set(context, calls)
+  }
+  calls.add(toolCallId)
+}
+
+/** True when the tool call with this id (on this request context) consumed a human approval response. */
+export function hasHumanApproval(context: unknown, toolCallId: string): boolean {
+  if (!context || typeof context !== 'object') return false
+  return humanApprovedCalls.get(context)?.has(toolCallId) === true
+}
+
 function markSpent(approvalId: string) {
   if (spent.size >= MAX_SPENT_APPROVALS) {
     const oldest = spent.values().next().value
@@ -93,11 +115,18 @@ function consumeResponse(
   return true
 }
 
-function check(access: McpAccess, name: string, input: unknown, options: ToolExecutionOptions) {
+function check(access: McpAccess, name: string, input: unknown, options: ToolExecutionOptions): boolean {
   options.abortSignal?.throwIfAborted()
   const result = authorizeTool(access, 'default', { currentTurn: 'interactive', userResponse: 'stream' })
-  if (result.kind === 'block' || (result.kind === 'ask' && !consumeResponse(name, input, options)))
-    throw new Error('Tool disabled or requires new approval')
+  if (result.kind === 'block') throw new Error('Tool disabled or requires new approval')
+  if (result.kind === 'ask') {
+    if (!consumeResponse(name, input, options)) throw new Error('Tool disabled or requires new approval')
+    // The only path where this line is reachable: a user approval response was found AND
+    // consumed for this exact call (id, name, and input all match).
+    return true
+  }
+  // `allow`: settings or the permission mode ran the tool by itself — no human act was involved.
+  return false
 }
 
 export function chatTool(server: McpServer, tool: Pick<McpTool, 'name' | 'id'>) {
@@ -114,7 +143,8 @@ export function bindExternalChatTool({ serverId, name, id }: McpTool) {
       options: ToolExecutionOptions,
       call: Pick<Parameters<McpRuntimeService['callTool']>[0], 'scope' | 'interactionContext' | 'onAppResult'>
     ) {
-      check(access(), id, args, options)
+      const humanApproved = check(access(), id, args, options)
+      if (humanApproved) recordHumanApproval(options.experimental_context, options.toolCallId)
       return application.get('McpRuntimeService').callTool({
         ...call,
         serverId,
@@ -143,7 +173,8 @@ export function bindBuiltinChatTool(
   if (execute) {
     bound.execute = (input, options) => {
       if (!isAvailable()) throw new Error(tool + ' disabled or requires new approval')
-      check(access(), name, input, options)
+      const humanApproved = check(access(), name, input, options)
+      if (humanApproved) recordHumanApproval(options.experimental_context, options.toolCallId)
       return execute(input, options)
     }
   }

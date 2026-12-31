@@ -19,8 +19,8 @@ The knowledge base is retrieval-only: an answer that combines several documents 
 
 - **Synthesis note** — a note the agent wrote into a base after combining two or more knowledge results, approved by the user in the same turn. Still an ordinary knowledge item; the distinction lives in its snapshot frontmatter.
 - **Concept reference** — what the model passes on `kb_manage add`: `{conceptId, baseId?, title?}`, ids taken verbatim from a kb_search hit. It is an input shape, not a stored one.
-- **Resolved source** (`resource` string) — the final reference persisted at approval time: `/​<concept>.md` for same-base material, `kb://<baseId>/<concept>.md` for another base. `kb://` is a Cherry-owned scheme; only Cherry consumers resolve it.
-- **Trust records** — `generated` (what produced the content, when) and `verified` (who confirmed it, when). Approval happens synchronously at the `kb_manage` gate, so both timestamps are stamped at that moment and carried untouched to the writer.
+- **Resolved source** (`resource` string) — the final reference persisted at approval time: `/​<material path>` for same-base material, `kb://<baseId>/<material path>` for another base, each carrying the exact path the kb_search hit reported. `kb://` is a Cherry-owned scheme; only Cherry consumers resolve it.
+- **Trust records** — `generated` (what produced the content, when) and `verified` (who confirmed it, when). `generated` is always stamped at the approval moment; `verified` (`human:owner`) requires approval evidence — proof from the approval layer that a user approval was actually consumed for this call — because `kb_manage` can be configured to run automatically, and an automatic execution has no human review to record.
 - **Snapshot writer** — `buildNoteSnapshotFile` + `serializeOkfFrontmatter`, the only place frontmatter bytes are produced.
 
 ## Ownership and boundaries
@@ -36,17 +36,19 @@ The knowledge base is retrieval-only: an answer that combines several documents 
 ## Invariants
 
 - A note add without `sources` produces byte-identical snapshots to before this change; URL captures are untouched.
-- Every persisted `sources` entry carries a `resource`; same-base entries are bundle-relative and cross-base entries are `kb://` URIs, both ending in `.md` — consumers get one resolution rule.
-- `conceptId` never contains `/`, `\` or `..` — a reference cannot escape the base it names.
+- Every persisted `sources` entry carries a `resource`; same-base entries are bundle-relative and cross-base entries are `kb://` URIs, each spelling the material path exactly as search reported it — no extension is added, so `report.txt` and `report.txt.md` keep distinct identities.
+- A persisted `conceptId` is a canonical base-relative POSIX path: it passes `KnowledgeRelativePathSchema`, equals its own resolved-segment spelling (no `a/../b`, `./a`, empty segments), and contains no `\` — a reference cannot escape the base it names and cannot alias another document.
+- `verified` appears only when the runtime consumed a human approval for this exact call; an automatic execution persists `generated` alone.
 - Strip(serialized + body) returns the body byte-for-byte, whatever the new field values contain.
-- The synthesis prompt section appears only when knowledge tools are citable for the session, and never in web-only sessions.
+- The synthesis prompt section appears only when kb_search is citable for the session, never in web-only sessions; the save-offer paragraph (naming the write tool) appears only when `kb_manage` is reachable, spelled in the runtime's call form.
 
 ## Lifecycle, failure, and recovery
 
 | Event | Result | Recovery |
 | --- | --- | --- |
 | User declines the file-back offer | Nothing is written | Ask again on a later answer |
-| `sources` empty / entry missing `conceptId` / `conceptId` unsafe | The add is rejected with a steer message; nothing is written | Correct the ids from the kb_search output and retry |
+| `sources` empty / entry missing `conceptId` / `conceptId` unsafe (escape, non-canonical, backslash) | The add is rejected with a steer message; nothing is written | Correct the ids from the kb_search output and retry |
+| Synthesis add executed automatically (`kb_manage` set to auto-approve) | The synthesis is written with `generated` only — no `verified` record | Switch the tool back to prompt approval to earn the human record |
 | Item stored but indexing later fails | Standard item lifecycle applies (`failed` status, retry) — the row already carries the resolved metadata | Re-index; capture reuses the stored metadata |
 | Refresh (`reacquire`) of a synthesis item | Snapshot rewritten with the same `sources`/`generated`/`verified` and a new capture `timestamp` | None needed |
 | An older build reads a Synthesis snapshot | Unknown frontmatter keys and the new type value are tolerated per OKF §11; the body strips back cleanly | None needed |
@@ -54,7 +56,7 @@ The knowledge base is retrieval-only: an answer that combines several documents 
 ## Falsifiable assumptions and revisit conditions
 
 - **Provenance belongs in the note item data, not a side table.** Revisit if synthesis metadata grows beyond what a snapshot should embed (e.g. per-claim footnotes).
-- **A fixed verifier identity (`human:owner`) is enough.** The desktop app has no account system; the approval gate is the actual authorization. Revisit if multi-user sync arrives.
+- **A fixed verifier identity (`human:owner`) is enough when a human approved.** The desktop app has no account system; the approval gate is the actual authorization — but the record is written only on evidence that an approval response was consumed (chatGate), so auto-approved executions omit it. Revisit if multi-user sync arrives or the evidence channel extends to other runtimes.
 - **`kb://` is safe to ship at v1.** Declared in the ticket as Cherry-owned; if maintainers prefer, resolution degrades to same-base-only by deleting one branch.
 - **Prompt-level discipline is the right v1 carrier for the file-back offer.** No new tool or UI affordance. Revisit with the data-source list marking deferred as follow-up.
 
@@ -69,9 +71,9 @@ The knowledge base is retrieval-only: an answer that combines several documents 
 ## Proposal
 
 1. Extend the OKF frontmatter with optional `sources` / `generated` / `verified` keys, encoded as single-line JSON (flow style) so `strip` stays unchanged and round-tripping holds for any quoted value.
-2. Let the kb_manage add surface accept optional `sources` concept references; the tool core validates them, resolves each to a final `resource` (`/<concept>.md` same-base, `kb://<baseId>/<concept>.md` cross-base), stamps `generated`/`verified` with the approval-moment time, and stores the metadata on the note item.
+2. Let the kb_manage add surface accept optional `sources` concept references on both the batch entry and the top-level single-note form (the prompt teaches the single-note form; a schema that declares `sources` only for batches strips it at parse time); the tool core validates them against the knowledge path rules, resolves each to a final `resource` (`/<material path>` same-base, `kb://<baseId>/<material path>` cross-base, verbatim), stamps `generated` with the approval-moment time, adds `verified` only when the approval layer proved a human approval, and stores the metadata on the note item.
 3. When that metadata is present, the snapshot writer emits `type: "Synthesis"` with the provenance keys; plain notes and URL captures keep their exact current bytes. Refresh reuses the stored metadata.
-4. Add a Synthesis file-back section to the citation guidance, present only when knowledge tools are citable: offer to save after 2+ combined results, write via `kb_manage` with `sources` only after approval, mark single-source conclusions as low confidence at first mention, state contradictions at the merge point, and phrase cross-source connections as plain sentences.
+4. Add a Synthesis file-back section to the citation guidance, present only when kb_search is citable: the write-tool save offer (resolved through the runtime's availability and naming mechanism, so each session sees its own call form) appears only when `kb_manage` is reachable, and the writing discipline — offer to save after 2+ combined results, mark single-source conclusions as low confidence at first mention, state contradictions at the merge point, and phrase cross-source connections as plain sentences — carries into read-only sessions without naming a tool they cannot call.
 
 ## Compatibility and migration
 
@@ -81,10 +83,10 @@ No schema migration: `synthesis` is an optional key inside existing note item da
 
 - AC1 — Serializing synthesis fields and stripping the block returns the body byte-for-byte, including values containing `---`, quotes and newlines (verification: unit)
 - AC2 — A note add without `sources` and a URL capture produce byte-identical snapshots to the previous behavior (verification: unit)
-- AC3 — An approved synthesis add persists `type: "Synthesis"` with per-entry `resource` values: `/x.md` for same-base, `kb://base/x.md` for cross-base, `.md` appended when absent (verification: unit)
-- AC4 — `generated` and `verified` carry the approval-moment ISO timestamps with actors `cherry-agent` and `human:owner` (verification: unit)
-- AC5 — Invalid `sources` payloads (empty list, missing `conceptId`, `/`, `\` or `..` in `conceptId`) return steer messages naming `sources` and write nothing (verification: unit)
-- AC6 — The assembled agent prompt includes the file-back discipline exactly when a knowledge tool is citable, and never in web-only sessions (verification: unit)
+- AC3 — An approved synthesis add persists `type: "Synthesis"` with per-entry `resource` values carrying the search-reported path verbatim: `/docs/a.md` for same-base (directory imports included), `kb://base/report.txt` for cross-base; `report.txt` and `report.txt.md` stay distinct (verification: unit)
+- AC4 — `generated` carries the approval-moment ISO timestamp with actor `cherry-agent`; `verified` with `human:owner` is written only when the runtime proved a human approval was consumed for this call, and a single-note (top-level) `sources` call survives the tool schema into the synthesis write (verification: unit)
+- AC5 — Invalid `sources` payloads (empty list, missing `conceptId`, climbing/absolute/non-canonical/backslash paths, path separators in `baseId`, top-level `sources` mixed with `items`) return steer messages naming `sources` and write nothing (verification: unit)
+- AC6 — The assembled agent prompt includes the file-back discipline exactly when kb_search is citable and never in web-only sessions; the save offer naming the write tool appears only when `kb_manage` is reachable, in the runtime's call form (verification: unit)
 
 ## Risks
 

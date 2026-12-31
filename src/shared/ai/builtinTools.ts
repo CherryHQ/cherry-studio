@@ -347,7 +347,8 @@ export const kbManageSynthesisSourceSchema = z.object({
     .trim()
     .min(1)
     .describe(
-      'The concept id a kb_search hit carried for the contributing document (a plain name, no path separators).'
+      'The concept id a kb_search hit carried for the contributing document — pass it exactly as reported ' +
+        '(a base-relative path; directory-imported documents carry folders, imported files keep their extension).'
     ),
   title: z.string().trim().min(1).optional().describe('Optional display label recorded with the source entry.')
 })
@@ -451,6 +452,17 @@ export const kbManageInputSchema = z.object({
     .min(1)
     .optional()
     .describe('For action="add", type="note": the plain-text note content to index.'),
+  // Mirrors kbManageAddItemSchema.sources: the single-source form must carry provenance too — the
+  // prompt teaches this form, and a schema that strips `sources` here silently downgrades an
+  // approved synthesis to a plain note.
+  sources: z
+    .array(kbManageSynthesisSourceSchema)
+    .optional()
+    .describe(
+      'For action="add", type="note" without `items`: the knowledge results the analysis combines. ' +
+        'Presence marks the note as a Synthesis page and records §5.1 provenance in the snapshot; ' +
+        'list every contributing result by its exact kb_search ids.'
+    ),
   title: z
     .string()
     .trim()
