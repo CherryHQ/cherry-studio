@@ -6,6 +6,8 @@ export const ERROR_KEYS = {
   invalid_request: 'interpretation.error.engine_failed',
   engine_not_found: 'interpretation.error.engine_not_found',
   model_required: 'interpretation.error.model_required',
+  model_installing: 'interpretation.error.model_installing',
+  insufficient_memory: 'interpretation.error.insufficient_memory',
   key_required: 'interpretation.error.key_required',
   unsupported: 'interpretation.error.unsupported',
   language_unsupported: 'interpretation.error.language_unsupported',
