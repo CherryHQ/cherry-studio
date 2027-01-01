@@ -1,12 +1,24 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
 import { AgentSessionMetricsBar } from '../AgentSessionMetricsBar'
+
+const buildMetrics = vi.hoisted(() => vi.fn())
+vi.mock('../../sessionMetrics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../sessionMetrics')>()
+  return {
+    ...actual,
+    buildAgentSessionMetrics: (...args: Parameters<typeof actual.buildAgentSessionMetrics>) => {
+      buildMetrics()
+      return actual.buildAgentSessionMetrics(...args)
+    }
+  }
+})
 
 const messages = [
   {
@@ -19,6 +31,7 @@ const messages = [
 
 describe('AgentSessionMetricsBar', () => {
   beforeEach(() => {
+    buildMetrics.mockClear()
     MockUsePreferenceUtils.resetMocks()
     MockUsePreferenceUtils.setPreferenceValue('agent.session.show_metrics_bar', true)
   })
@@ -142,5 +155,13 @@ describe('AgentSessionMetricsBar', () => {
     render(<AgentSessionMetricsBar messages={messages} partsByMessageId={{}} />)
 
     expect(screen.getByRole('button')).toHaveAttribute('title', zhCn['agent.session.metrics.scope'])
+  })
+
+  it('does not aggregate the transcript while the bar is hidden', () => {
+    MockUsePreferenceUtils.setPreferenceValue('agent.session.show_metrics_bar', false)
+    const { rerender } = render(<AgentSessionMetricsBar messages={messages} partsByMessageId={{}} />)
+    expect(screen.queryByTestId('agent-session-metrics-bar')).not.toBeInTheDocument()
+    rerender(<AgentSessionMetricsBar messages={[...messages]} partsByMessageId={{}} />)
+    expect(buildMetrics).not.toHaveBeenCalled()
   })
 })

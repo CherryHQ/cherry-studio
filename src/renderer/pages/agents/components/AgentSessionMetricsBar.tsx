@@ -20,7 +20,13 @@ export function AgentSessionMetricsBar({ messages, partsByMessageId, partial = f
   const { t, i18n } = useTranslation()
   const [showMetricsBar] = usePreference('agent.session.show_metrics_bar')
   const [expanded, setExpanded] = useState(false)
-  const metrics = useMemo(() => buildAgentSessionMetrics(messages, partsByMessageId), [messages, partsByMessageId])
+  // The caller hands over new collections whenever history changes, so the visibility gate has to live
+  // inside the memo: aggregating first and discarding the result would traverse the transcript on every
+  // update while the bar is hidden.
+  const metrics = useMemo(
+    () => (showMetricsBar ? buildAgentSessionMetrics(messages, partsByMessageId) : null),
+    [showMetricsBar, messages, partsByMessageId]
+  )
 
   const compactFormatter = useMemo(
     () => new Intl.NumberFormat(i18n.resolvedLanguage, { notation: 'compact', maximumFractionDigits: 1 }),
@@ -37,7 +43,7 @@ export function AgentSessionMetricsBar({ messages, partsByMessageId, partial = f
     [i18n.resolvedLanguage]
   )
 
-  if (!showMetricsBar || messages.length === 0) return null
+  if (!showMetricsBar || !metrics || messages.length === 0) return null
 
   const unavailable = t('chat.message.token_details.unavailable')
   // While older history is unloaded the sums are lower bounds, so mark them as such.
