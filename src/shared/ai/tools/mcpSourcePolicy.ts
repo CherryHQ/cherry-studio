@@ -41,7 +41,10 @@ export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return hasRestriction(server, tool, 'autoApprove')
+  if (hasRestriction(server, tool, 'autoApprove')) return true
+  // Only a choice saved under the exact name releases a tool that the plugin market wants confirmed.
+  if (server.toolSettings?.[tool.name]?.autoApprove !== undefined) return false
+  return Boolean(server.confirmTools?.some((name) => name === '*' || name === tool.name))
 }
 
 export function resolveMcpSourceToolSettings(server: McpServer, tool: McpPolicyTool) {

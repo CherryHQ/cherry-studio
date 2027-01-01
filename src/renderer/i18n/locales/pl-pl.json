@@ -3647,6 +3647,7 @@
   "marketplace.plugin.calls_many": "{{formatted}} wywołań",
   "marketplace.plugin.calls_one": "{{formatted}} wywołanie",
   "marketplace.plugin.calls_other": "{{formatted}} wywołania",
+  "marketplace.plugin.connects_to": "Łączy się z {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Wyłącz",
   "marketplace.plugin.enable": "Włącz",

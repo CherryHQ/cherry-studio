@@ -8,6 +8,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, assert, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
+import { PRESET_PLUGIN_MARKETPLACE_ITEMS } from '@shared/data/presets/pluginMarketplace'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
@@ -596,6 +597,7 @@ describe('Official plugin discovery', () => {
     const installed = { ...mocks.pluginsCatalog[0], id: release.pluginId, version: release.base.version, display: {} }
     const replies: Record<string, unknown> = {
       'plugin.catalog': [installed],
+      'plugin.marketplace.list': PRESET_PLUGIN_MARKETPLACE_ITEMS,
       'plugin.official.list': [release],
       'plugin.official.preview_update': preview,
       'plugin.official.confirm_update': result
@@ -702,7 +704,11 @@ describe('Official plugin discovery', () => {
       incompatible: { cherry: '>=2.4.0 <3', sdk: '^2.0.0' }
     }
     const installed = { ...mocks.pluginsCatalog[0], id: git.pluginId, version: git.base.version, display: {} }
-    const replies: Record<string, unknown> = { 'plugin.catalog': [installed], 'plugin.official.list': [git, github] }
+    const replies: Record<string, unknown> = {
+      'plugin.catalog': [installed],
+      'plugin.marketplace.list': PRESET_PLUGIN_MARKETPLACE_ITEMS,
+      'plugin.official.list': [git, github]
+    }
     mocks.ipcRequest.mockImplementation(async (route: string) => replies[route] ?? [])
     renderPlugins(true)
 
@@ -771,16 +777,22 @@ describe('Official plugin discovery', () => {
     const consent = { previewId: 'review', capabilityDigest: 'd'.repeat(64) }
     const calls = () => mocks.ipcRequest.mock.calls.filter(([route]) => route.startsWith('plugin.official.'))
     expect(calls()).toHaveLength(0)
-    mocks.ipcRequest.mockRejectedValueOnce(new Error('offline'))
+    const answers: Record<string, unknown[]> = { 'plugin.official.list': [new Error('offline')] }
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.marketplace.list') return PRESET_PLUGIN_MARKETPLACE_ITEMS
+      const next = answers[route]?.shift() ?? []
+      if (next instanceof Error) throw next
+      return next
+    })
     renderPlugins()
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the official catalog')
-    mocks.ipcRequest.mockResolvedValueOnce([available, { ...target, tarballLength: 2048 }, update])
+    answers['plugin.official.list'].push([available, { ...target, tarballLength: 2048 }, update])
     await user.click(screen.getByRole('button', { name: 'Retry' }))
     const add = await screen.findByRole('button', { name: 'Install: GitHub' })
     expect(add).toBeEnabled()
     expect(calls().map(([name]) => name)).toEqual(['plugin.official.list', 'plugin.official.list'])
     const preview = { ...target, ...consent, displayName: 'GitHub', hostAccess: ['agent.context.provide'] }
-    mocks.ipcRequest.mockResolvedValueOnce(preview)
+    answers['plugin.official.preview'] = [preview]
     await user.click(add)
     expect(await screen.findByText('agent.context.provide')).toBeVisible()
     expect(screen.getByRole('dialog')).toHaveTextContent('GitHub')
@@ -789,9 +801,8 @@ describe('Official plugin discovery', () => {
     expect(calls().at(-1)).toEqual(['plugin.official.preview', target])
     expect(screen.getByText(/stays disabled/)).toBeVisible()
     expect(mocks.navigate).not.toHaveBeenCalled()
-    mocks.ipcRequest
-      .mockResolvedValueOnce({ id: target.pluginId, installState: 'installed-disabled' })
-      .mockResolvedValueOnce([available, { ...target, tarballLength: 2048, managed: true }, update])
+    answers['plugin.official.confirm'] = [{ id: target.pluginId, installState: 'installed-disabled' }]
+    answers['plugin.official.list'].push([available, { ...target, tarballLength: 2048, managed: true }, update])
     await user.click(screen.getByRole('button', { name: 'Install' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(calls()).toContainEqual(['plugin.official.confirm', consent])
@@ -806,7 +817,12 @@ describe('Official plugin discovery', () => {
       const target = { pluginId: 'cherry.github', version: '1.0.0' }
       const pending = Promise.withResolvers<unknown>()
       const preview = { ...target, previewId: 'dropped', capabilityDigest: 'a'.repeat(64), hostAccess: [] }
-      mocks.ipcRequest.mockResolvedValueOnce([{ ...target, tarballLength: 128 }]).mockReturnValueOnce(pending.promise)
+      const replies: Record<string, unknown> = {
+        'plugin.marketplace.list': PRESET_PLUGIN_MARKETPLACE_ITEMS,
+        'plugin.official.list': [{ ...target, tarballLength: 128 }],
+        'plugin.official.preview': pending.promise
+      }
+      mocks.ipcRequest.mockImplementation(async (route: string) => replies[route] ?? [])
       renderPlugins()
       const add = await screen.findByRole('button', { name: 'Install: GitHub' })
       await waitFor(() => expect(add).toBeEnabled())

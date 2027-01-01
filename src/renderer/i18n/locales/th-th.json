@@ -3601,6 +3601,7 @@
   "marketplace.plugin.calls_hint": "นับจากผู้ใช้ที่ยินยอมให้เก็บข้อมูล สูงสุด 100 ครั้งต่อคนต่อวัน",
   "marketplace.plugin.calls_one": "{{formatted}} ครั้ง",
   "marketplace.plugin.calls_other": "{{formatted}} ครั้ง",
+  "marketplace.plugin.connects_to": "เชื่อมต่อกับ {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "ปิดใช้งาน",
   "marketplace.plugin.enable": "เปิดใช้งาน",

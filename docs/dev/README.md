@@ -51,7 +51,7 @@
 | [Browser Use — Gap Analysis & Design](./references/ai/browser-use-design.md) | Browser automation design, ownership boundaries, capability gaps, and delivery roadmap |
 | [Browser Use — Implementation Plan](./references/ai/browser-use-implementation.md) | Browser session engine implementation, MCP contracts, and stacked delivery plan |
 | [Chat Attachments](./references/ai/chat-attachments.md) | Per-attachment routing to native file parts or capped extracted text, with read_file paging for truncated overflow |
-| [AI Code Layout, Turn Flow, and MCP Compatibility](./references/ai/code-layout-and-mcp.md) | Complete src/main/ai directory layout, chat-turn execution sequence, and MCP runtime compatibility notes |
+| [AI Code Layout, Turn Flow, and MCP Compatibility](./references/ai/code-layout-and-mcp.md) | Complete src/main/ai directory layout, chat-turn execution sequence, plugin market catalog, and MCP runtime compatibility notes |
 | [Core Architecture](./references/ai/core-architecture.md) | End-to-end chat turn flow from renderer IPC transport through AiStreamManager and Agent loop to persistence |
 | [Execution Overlay](./references/ai/execution-overlay.md) | Shared root and child message projections, bounded attachment recovery, and root overlay handoff |
 | [Image-Generation Parameterized Architecture](./references/ai/image-generation-parameters.md) | Data-driven image-generation params — registry supports to form fields, canonical bag to vendor wire via WireProfile |

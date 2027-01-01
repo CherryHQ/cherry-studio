@@ -3601,6 +3601,7 @@
   "marketplace.plugin.calls_hint": "統計自同意資料收集的使用者，每人每天最多計 100 次",
   "marketplace.plugin.calls_one": "{{formatted}} 次",
   "marketplace.plugin.calls_other": "{{formatted}} 次",
+  "marketplace.plugin.connects_to": "連線到 {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "停用",
   "marketplace.plugin.enable": "啟用",

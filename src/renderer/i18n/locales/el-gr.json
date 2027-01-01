@@ -3601,6 +3601,7 @@
   "marketplace.plugin.calls_hint": "Από χρήστες που συμφώνησαν στη συλλογή δεδομένων· έως 100 ανά άτομο την ημέρα",
   "marketplace.plugin.calls_one": "{{formatted}} κλήση",
   "marketplace.plugin.calls_other": "{{formatted}} κλήσεις",
+  "marketplace.plugin.connects_to": "Συνδέεται στο {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Απενεργοποίηση",
   "marketplace.plugin.enable": "Ενεργοποίηση",

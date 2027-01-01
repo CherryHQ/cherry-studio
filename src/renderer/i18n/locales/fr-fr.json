@@ -3602,6 +3602,7 @@
   "marketplace.plugin.calls_many": "{{formatted}} appels",
   "marketplace.plugin.calls_one": "{{formatted}} appel",
   "marketplace.plugin.calls_other": "{{formatted}} appels",
+  "marketplace.plugin.connects_to": "Se connecte à {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Désactiver",
   "marketplace.plugin.enable": "Activer",

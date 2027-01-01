@@ -1,7 +1,8 @@
 ---
-description: Complete src/main/ai directory layout, chat-turn execution sequence, and MCP runtime compatibility notes
+description: Complete src/main/ai directory layout, chat-turn execution sequence, plugin market catalog, and MCP runtime compatibility notes
 sources:
   - src/main/ai
+  - src/main/features/plugins/marketplace
   - src/renderer/services/aiTransport
 ---
 
@@ -61,6 +62,12 @@ src/main/ai/
 6. Executions publish `CherryUIMessage` projections via either `chunks` (`pipeStreamLoop`) or native `messages` (`pipeMessageStream`). See [Stream Manager](./stream-manager.md).
 7. On terminal (`done` / `error` / `aborted` / `paused-for-approval`), `PersistenceListener` writes the final message through its `PersistenceBackend`.
 8. Renderer reads persisted rows through `useQuery('/topics/:topicId/messages')` and disposes its overlay.
+
+## Plugin market catalog
+
+[PluginMarketplaceService](../../../../src/main/features/plugins/marketplace/PluginMarketplaceService.ts) reads the hosted catalog (`GET /api/plugins`) and keeps the last complete result in main's persistent cache. An entry must be a remote server on a public HTTPS host, a preset in the app or an official plugin ID. Main drops every other entry and validates stored entries again on each read. Without a stored catalog it serves the [built-in entries](../../../../src/shared/data/presets/pluginMarketplace.ts).
+
+The renderer reads entries with `plugin.marketplace.list` and installs one by ID with `plugin.marketplace.install`, so it never supplies a server address. A remote entry becomes an ordinary `mcp_server` row with a `marketplace_id`. A preset row matches its entry by name. For the tools an entry wants confirmed, see [Tool approval](./tool-approval.md).
 
 ## MCP runtime compatibility
 

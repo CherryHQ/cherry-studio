@@ -2,7 +2,13 @@ import * as z from 'zod'
 
 import type { PluginEventMeta } from '@cherrystudio/protocol/plugin/event'
 import type { PageWindowAction } from '@cherrystudio/protocol/plugin/surfaces'
-import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import {
+  ComponentChangeSchema,
+  McpComponentAccessSchema,
+  type McpServer,
+  McpServerTypeSchema
+} from '@shared/data/types/mcpServer'
+import type { PluginMarketplaceItem } from '@shared/types/pluginMarketplace'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
   pageActionPreviewLimit,
@@ -428,6 +434,20 @@ export const pluginRequestSchemas = {
       })
       .strict(),
     output: pluginClearResultSchema
+  }),
+  /** Plugin market entries. `refresh` requests the hosted catalog first and rejects when that fails. */
+  'plugin.marketplace.list': defineRoute({
+    input: z.strictObject({ refresh: z.boolean() }),
+    output: z.custom<PluginMarketplaceItem[]>()
+  }),
+  /** Installs a `remote` or `builtin` entry by ID. `values` are keyed by `pluginParamId`. */
+  'plugin.marketplace.install': defineRoute({
+    input: z.strictObject({
+      id: z.string().min(1).max(128),
+      name: z.string().min(1).max(128).optional(),
+      values: z.record(z.string().max(256), z.string().max(8192))
+    }),
+    output: z.custom<McpServer>()
   }),
   'plugin.official.list': defineRoute({ input: officialBrowse.optional(), output: z.array(officialRelease) }),
   'plugin.official.preview': defineRoute({ input: officialTarget, output: officialPreview }),

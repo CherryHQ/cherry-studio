@@ -8,16 +8,17 @@ import type { PluginMarketplaceItem } from '@shared/types/pluginMarketplace'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 import { buildPluginMarketEntries, orderPluginItems, selectPluginEntries } from '../pluginCatalog'
-import { buildServerConfig, paramId } from '../usePluginInstaller'
 
 const t = ((key: string) => key) as unknown as TFunction
 const item = (id: string, over: Partial<PluginMarketplaceItem> = {}): PluginMarketplaceItem => ({
   id,
   name: { zh: id, en: id },
   description: { zh: `${id} 说明`, en: null },
+  icon: null,
   category: 'dev-data',
   docUrl: null,
   install: { kind: 'builtin', name: BuiltinMcpServerNames.fetch, auth: 'none', params: [] },
+  confirmTools: [],
   pinnedRank: null,
   calls7d: null,
   ...over
@@ -87,25 +88,19 @@ describe('plugin market entries', () => {
     expect(entries.find(({ id }) => id === 'fetch')?.server).toBeUndefined()
   })
 
+  it('links a remote entry to the server installed from it, also when it replaces a preset', () => {
+    const install = { kind: 'remote', type: 'sse', url: 'https://mcp.example.com', auth: 'none', params: [] } as const
+    const items = [item('maps', { install }), item('flomo', { install }), item('other', { install })]
+    const maps = { ...server('Renamed', true, 'manual'), marketplaceId: 'maps' }
+    const flomo = server(BuiltinMcpServerNames.flomo, true)
+    const entries = build({ items, servers: [server('other', true, 'manual'), maps, flomo] })
+    expect(entries.map((entry) => entry.server?.id)).toEqual([maps.id, flomo.id, undefined])
+  })
+
   it('shows Chinese when an entry has no English text and searches both languages', () => {
     const entries = build({ items: [item('notes', { name: { zh: '笔记', en: null } }), item('other')] })
     expect(entries[0]).toMatchObject({ name: '笔记', summary: 'notes 说明' })
     expect(select(entries, '笔记')).toEqual(['notes'])
     expect(select(entries, 'NOTES')).toEqual(['notes'])
-  })
-})
-
-describe('buildServerConfig', () => {
-  const key = { in: 'env', key: 'KEY', label: 'Key' } as const
-  const host = { in: 'args', key: '0', label: 'Host' } as const
-
-  it('sends typed values to the environment and to their argument position', () => {
-    const values = { [paramId(key)]: ' secret ', [paramId(host)]: 'https://example.org/v1' }
-    expect(buildServerConfig([key, host], values)).toEqual({ env: { KEY: 'secret' }, args: ['https://example.org/v1'] })
-  })
-
-  it('clears the placeholder of a blank variable and leaves the arguments alone', () => {
-    expect(buildServerConfig([key, host], { [paramId(key)]: '  ' })).toEqual({ env: {} })
-    expect(buildServerConfig([], {})).toEqual({})
   })
 })

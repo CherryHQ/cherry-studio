@@ -3601,6 +3601,7 @@
   "marketplace.plugin.calls_hint": "Từ người dùng đồng ý thu thập dữ liệu, tối đa 100 lượt mỗi người mỗi ngày",
   "marketplace.plugin.calls_one": "{{formatted}} lượt",
   "marketplace.plugin.calls_other": "{{formatted}} lượt",
+  "marketplace.plugin.connects_to": "Kết nối với {{host}}",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Tắt",
   "marketplace.plugin.enable": "Bật",

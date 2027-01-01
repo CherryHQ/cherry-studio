@@ -3601,6 +3601,7 @@
   "marketplace.plugin.calls_hint": "Veri toplamayı kabul eden kullanıcılardan; kişi başına günde en fazla 100",
   "marketplace.plugin.calls_one": "{{formatted}} çağrı",
   "marketplace.plugin.calls_other": "{{formatted}} çağrı",
+  "marketplace.plugin.connects_to": "{{host}} adresine bağlanır",
   "marketplace.plugin.desktop": "Cherry Studio",
   "marketplace.plugin.disable": "Devre dışı bırak",
   "marketplace.plugin.enable": "Etkinleştir",

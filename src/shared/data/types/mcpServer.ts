@@ -179,6 +179,10 @@ export const McpServerSchema = z.strictObject({
   sourcePluginId: z.string().optional(),
   /** Whether the owning plugin is enabled; omitted for standalone servers. */
   sourcePluginEnabled: z.boolean().optional(),
+  /** Plugin market entry this server was installed from; written by main only. */
+  marketplaceId: z.string().optional(),
+  /** Raw tool names the plugin market wants confirmed, `*` for all; written by main only. */
+  confirmTools: z.array(z.string()).optional(),
   /** Whether the server is trusted */
   isTrusted: z.boolean().optional(),
   /** Timestamp when trusted */

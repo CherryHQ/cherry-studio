@@ -8,7 +8,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 
-import { and, asc, eq, getTableColumns, inArray, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, isNotNull, or, type SQL, sql } from 'drizzle-orm'
 import { isEqual, omit } from 'es-toolkit/compat'
 
 import { application } from '@application'
@@ -34,7 +34,9 @@ import type {
   UpdateMcpServerDto
 } from '@shared/data/api/schemas/mcpServers'
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
+import { isPluginMarketplaceServer } from '@shared/data/presets/pluginMarketplace'
 import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
+import type { PluginMarketplaceItem } from '@shared/types/pluginMarketplace'
 import { isHostedMcpServer } from '@shared/utils/mcp'
 import { maskMcpUrl, mcpField } from '@shared/utils/vault'
 import { MASKED_VAULT_SECRET } from '@shared/utils/vault'
@@ -54,6 +56,7 @@ const hasValidJsonConfig = sql`(
   and (${mcpServerTable.headers} is null or (typeof(${mcpServerTable.headers}) = 'text' and instr(cast(${mcpServerTable.headers} as blob), x'00') = 0 and json_valid(${mcpServerTable.headers})))
   and (${mcpServerTable.oauth} is null or (typeof(${mcpServerTable.oauth}) = 'text' and instr(cast(${mcpServerTable.oauth} as blob), x'00') = 0 and json_valid(${mcpServerTable.oauth})))
   and (${mcpServerTable.skillPermissions} is null or (typeof(${mcpServerTable.skillPermissions}) = 'text' and instr(cast(${mcpServerTable.skillPermissions} as blob), x'00') = 0 and json_valid(${mcpServerTable.skillPermissions})))
+  and (${mcpServerTable.confirmTools} is null or (typeof(${mcpServerTable.confirmTools}) = 'text' and instr(cast(${mcpServerTable.confirmTools} as blob), x'00') = 0 and json_valid(${mcpServerTable.confirmTools})))
 )`
 
 // Project the user's choice through the package gate. Orphaned managed rows must stay inactive.
@@ -241,12 +244,17 @@ export interface PluginProjectedMcpServerInput {
 
 function sanitizeClientServerDto<T extends Record<string, unknown>>(
   dto: T
-): Omit<T, 'sourcePluginId' | 'sourcePluginEnabled'> {
+): Omit<T, 'sourcePluginId' | 'sourcePluginEnabled' | 'marketplaceId' | 'confirmTools'> {
   const copy = { ...dto }
   delete copy.sourcePluginEnabled
   delete copy.sourcePluginId
+  delete copy.marketplaceId
+  delete copy.confirmTools
   return copy
 }
+
+/** Null when the plugin market requires nothing, so servers it never touched look the same. */
+const storedConfirmTools = (tools: readonly string[]) => (tools.length ? [...tools] : null)
 
 const pathValue = (env: Record<string, string> | undefined) =>
   Object.entries(env ?? {})
@@ -578,13 +586,18 @@ export class McpServerService {
     return application.get('DbService').withWriteTx((tx) => this.insertTx(tx, dto))
   }
 
-  private insertTx(tx: DbOrTx, dto: CreateMcpServerDto) {
+  private insertTx(
+    tx: DbOrTx,
+    dto: CreateMcpServerDto,
+    market: Pick<typeof mcpServerTable.$inferInsert, 'marketplaceId' | 'confirmTools'> = {}
+  ) {
     const { toolSettings, ...values } = sanitizeClientServerDto(dto)
     const id = randomUUID()
     const row = tx
       .insert(mcpServerTable)
       .values({
         ...storeMcpFields(tx, id, values),
+        ...market,
         id,
         isSession: false,
         sortOrder: values.sortOrder ?? 0,
@@ -618,6 +631,113 @@ export class McpServerService {
 
       return this.insertTx(tx, { ...preset, toolSettings: undefined, isActive: activate || preset.isActive })
     })
+  }
+
+  /** Adds a remote plugin market entry. An entry that is already installed keeps its server and settings. */
+  installMarketplaceServer(item: PluginMarketplaceItem, dto: CreateMcpServerDto): McpServer {
+    this.validateName(dto.name)
+    return application.get('DbService').withWriteTx((tx) => {
+      const existing = tx
+        .select({ id: mcpServerTable.id })
+        .from(mcpServerTable)
+        .where(and(eq(mcpServerTable.marketplaceId, item.id), eq(mcpServerTable.isSession, false)))
+        .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
+        .get()
+      if (existing) return this.readById(tx, existing.id)
+      return this.insertTx(tx, dto, {
+        marketplaceId: item.id,
+        confirmTools: storedConfirmTools(item.confirmTools)
+      })
+    })
+  }
+
+  /**
+   * Turns on the preset behind a plugin market entry and turns off its other editions.
+   * Returns the edition now in use and the servers that were turned off.
+   */
+  installMarketplacePreset(
+    item: PluginMarketplaceItem,
+    name: string,
+    { env, args }: Pick<CreateMcpServerDto, 'env' | 'args'>
+  ): { server: McpServer; stoppedIds: string[] } {
+    const preset = PRESET_MCP_SERVERS.find((candidate) => candidate.name === name)
+    if (!preset) throw DataApiErrorFactory.notFound('McpServerPreset', name)
+    const result = application.get('DbService').withWriteTx((tx) => {
+      const rows = tx
+        .select()
+        .from(mcpServerTable)
+        .where(and(eq(mcpServerTable.installSource, 'builtin'), eq(mcpServerTable.isSession, false)))
+        .orderBy(asc(mcpServerTable.createdAt), asc(mcpServerTable.id))
+        .all()
+        .filter((row) => isPluginMarketplaceServer(item, row))
+      const existing = rows.find((row) => row.name === name)
+      const market = { confirmTools: storedConfirmTools(item.confirmTools) }
+      let id = existing?.id
+      if (existing) {
+        // Settings left blank keep what the installed server already uses.
+        const fields = { ...(env && Object.keys(env).length > 0 && { env }), ...(args && { args }) }
+        tx.update(mcpServerTable)
+          .set({ ...storeMcpFields(tx, existing.id, fields, existing), ...market, isActive: true })
+          .where(eq(mcpServerTable.id, existing.id))
+          .run()
+      } else {
+        id = this.insertTx(
+          tx,
+          { ...preset, env: env ?? preset.env, args: args ?? preset.args, toolSettings: undefined, isActive: true },
+          market
+        ).id
+      }
+      const stoppedIds = rows.filter((row) => row.id !== id && row.isActive).map((row) => row.id)
+      if (stoppedIds.length)
+        tx.update(mcpServerTable).set({ isActive: false }).where(inArray(mcpServerTable.id, stoppedIds)).run()
+      return { server: this.readById(tx, id!), stoppedIds, updatedIds: existing ? [existing.id] : [] }
+    })
+    this.notifyAvailabilityChanged([...result.updatedIds, ...result.stoppedIds], 'updated', undefined, true)
+    return { server: result.server, stoppedIds: result.stoppedIds }
+  }
+
+  /**
+   * Applies the confirmation lists of a fresh catalog to the servers installed from it. A server
+   * whose entry is gone keeps its list, and choices the user made per tool are never touched.
+   */
+  syncMarketplaceConfirmTools(items: readonly PluginMarketplaceItem[]): void {
+    const changedIds = application.get('DbService').withWriteTx((tx) =>
+      this.listMarketplaceRowsTx(tx).flatMap((row) => {
+        const item = items.find((candidate) => isPluginMarketplaceServer(candidate, row))
+        if (!item || isEqual(row.confirmTools ?? [], item.confirmTools)) return []
+        tx.update(mcpServerTable)
+          // Like the user's own tool choices, a new list does not count as an edit of the server.
+          .set({ confirmTools: storedConfirmTools(item.confirmTools), updatedAt: row.updatedAt })
+          .where(eq(mcpServerTable.id, row.id))
+          .run()
+        return [row.id]
+      })
+    )
+    this.notifyAvailabilityChanged(changedIds, 'updated')
+  }
+
+  hasMarketplaceServers(): boolean {
+    return this.listMarketplaceRowsTx(this.db).length > 0
+  }
+
+  private listMarketplaceRowsTx(tx: DbOrTx) {
+    return tx
+      .select({
+        id: mcpServerTable.id,
+        name: mcpServerTable.name,
+        installSource: mcpServerTable.installSource,
+        marketplaceId: mcpServerTable.marketplaceId,
+        confirmTools: mcpServerTable.confirmTools,
+        updatedAt: mcpServerTable.updatedAt
+      })
+      .from(mcpServerTable)
+      .where(
+        and(
+          eq(mcpServerTable.isSession, false),
+          or(isNotNull(mcpServerTable.marketplaceId), eq(mcpServerTable.installSource, 'builtin'))
+        )
+      )
+      .all()
   }
 
   createMany(dtos: CreateMcpServerDto[]): McpServer[] {
