@@ -1,4 +1,8 @@
-import type { InterpretationDirection, InterpretationEngineInfo } from '@shared/ai/interpretation'
+import type {
+  InterpretationDirection,
+  InterpretationEngineInfo,
+  InterpretationSessionState
+} from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
@@ -80,4 +84,10 @@ export function withLanguage(
   const other = side === 'first' ? 'second' : 'first'
   const next = { ...pair, [side]: language, ...(pair[other] === language && { [other]: pair[side] }) }
   return next.twoWay && engine && !canInterpret(engine, directionsOf(next)) ? { ...next, twoWay: false } : next
+}
+
+type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' | 'stopped' | 'failed' }>
+
+export function isActive(state: InterpretationSessionState): state is ActiveState {
+  return state.phase !== 'idle' && state.phase !== 'stopped' && state.phase !== 'failed'
 }

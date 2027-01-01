@@ -461,4 +461,26 @@ describe('core sidebar shortcut providers', () => {
       registration.dispose()
     }
   })
+
+  it('runs the action of a built-in plugin from the sidebar without opening a tab', async () => {
+    const run = vi.fn()
+    const shortcutProvider = provider('core.plugin-page')
+    const target = createSidebarShortcutTarget('core.plugin-page', 'fixture.action/start')
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.action',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, { id: 'start', titleKey: 'start', icon: () => <svg />, run })
+        }
+      })
+    )
+    try {
+      expect((await shortcutProvider.resolveMany([target])).size).toBe(1)
+      await shortcutProvider.activate(target, gateway)
+      expect(run).toHaveBeenCalledOnce()
+      expect(openWorkspace).not.toHaveBeenCalled()
+    } finally {
+      registration.dispose()
+    }
+  })
 })

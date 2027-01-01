@@ -35,6 +35,8 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
     callInterpretation((service) => service.clearTranscript(sessionId)),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
+  'ai.interpretation.caption_window.open_session': () =>
+    application.get('InterpretationCaptionWindowService').openSession(),
   'ai.interpretation.caption_window.get_place': async () =>
     application.get('InterpretationCaptionWindowService').getPlace(),
   'ai.interpretation.caption_window.set_place': (place) =>

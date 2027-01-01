@@ -46,7 +46,8 @@ export function PluginAppPage({
     routePrefix: buildPluginPageUrl(pluginId, pageId)
   })
 
-  if (!entry) {
+  const Component = entry?.contribution.component
+  if (!entry || !Component) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
         {t('sidebar.resource_unavailable')}
@@ -54,7 +55,6 @@ export function PluginAppPage({
     )
   }
 
-  const Component = entry.contribution.component
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <ErrorBoundary key={`${entry.pluginId}:${entry.contribution.id}`} fallbackComponent={PluginPageErrorFallback}>

@@ -75,6 +75,8 @@ export const interpretationRequestSchemas = {
   }),
   /** Opens the system's own page for microphone permission. */
   'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  /** Starts with the saved engine and languages, or brings the captions of the active session to the front. */
+  'ai.interpretation.caption_window.open_session': defineRoute({ input: z.void(), output: z.void() }),
   /** For any window that lets people choose the place, with or without a session. */
   'ai.interpretation.caption_window.get_place': defineRoute({ input: z.void(), output: z.custom<CaptionPlace>() }),
   /** Moves an open caption window at once. The result is the place inside the display. */

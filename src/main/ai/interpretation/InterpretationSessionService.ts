@@ -298,7 +298,7 @@ export class InterpretationSessionService extends BaseService {
     else await this.startSaved()
   }
 
-  /** For shortcuts and the tray: starts with the saved engine and languages, or opens the page that says why not. */
+  /** For shortcuts, the tray and the icon: starts with the saved engine and languages, or opens the page that says why not. */
   async startSaved(): Promise<void> {
     const preferences = application.get('PreferenceService')
     try {
@@ -307,6 +307,8 @@ export class InterpretationSessionService extends BaseService {
       const directions = directionsOf(preferences.get('feature.interpretation.languages'))
       await this.start({ engineId: engine.id, directions })
     } catch (error) {
+      // Pressed twice: the first start is still under way.
+      if (this.admitting || this.session) return
       logger.warn('A session could not start outside the plugin page', error as Error)
       // The page says what is missing.
       openRouteInMainWindow(`/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`)
