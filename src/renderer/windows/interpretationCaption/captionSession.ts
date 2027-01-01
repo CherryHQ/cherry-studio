@@ -6,18 +6,34 @@ import type { InterpretationGap, InterpretationSessionEvent, InterpretationSnaps
 
 const logger = loggerService.withContext('InterpretationCaption')
 
+/** A shorter gap costs a word or two, and a notice about it takes longer to read. */
+const MIN_TOLD_GAP_MS = 1_000
+
 /** The session as this window knows it. Moments are `performance.now()` values of this window. */
 export interface CaptionSession extends InterpretationSnapshot {
   /** When `clock` was received. */
   readonly clockAt: number
   /** Since when voice detection has heard no speech. */
   readonly quietSince?: number
-  readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
+  /** The last gap that is long enough to tell, and the session time at which it was known. */
+  readonly lastGap?: { readonly gap: InterpretationGap; readonly atMs: number }
 }
+
+/** The session time at a moment of this window. Pauses are left out. */
+export const elapsedAt = ({ clock, clockAt }: Pick<CaptionSession, 'clock' | 'clockAt'>, now: number) =>
+  clock.elapsedMs + (clock.running ? Math.max(0, now - clockAt) : 0)
+
+const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'
-  return { ...snapshot, clockAt: now, ...(quiet && { quietSince: now }) }
+  const gap = snapshot.gaps.findLast(isToldGap)
+  return {
+    ...snapshot,
+    clockAt: now,
+    ...(quiet && { quietSince: now }),
+    ...(gap && { lastGap: { gap, atMs: gap.toMs } })
+  }
 }
 
 /** Events that the snapshot already contains change nothing. */
@@ -55,7 +71,11 @@ export function applyCaptionEvent(
         quietSince: event.listening === 'speech' ? undefined : (session.quietSince ?? now)
       }
     case 'gap':
-      return { ...next, gaps: [...session.gaps, event.gap], lastGap: { gap: event.gap, at: now } }
+      return {
+        ...next,
+        gaps: [...session.gaps, event.gap],
+        ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, atMs: elapsedAt(session, now) } })
+      }
   }
 }
 
