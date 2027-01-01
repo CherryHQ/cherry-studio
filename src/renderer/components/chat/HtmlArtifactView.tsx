@@ -392,7 +392,8 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
 
     const prepare = async (
       omittedPlaceholderText = 'HTML preview omitted: contains embedded content that cannot be exported as an image.',
-      onOmitted?: (reason?: RestrictedCaptureRejectionReason) => void
+      onOmitted?: (reason: RestrictedCaptureRejectionReason) => void,
+      captureFailedMessage = 'Failed to capture HTML preview image'
     ) => {
       const iframe = iframeRef.current
       if (!iframe) return () => {}
@@ -402,9 +403,193 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
       const scrollTop = frameWindow?.scrollY ?? 0
       const documentWidth = Math.max(
         frameDocument?.body?.scrollWidth ?? 0,
-        frameDocument?.documentElement.scrollWidth ?? 0,
+        frameDocument?.documentElement?.scrollWidth ?? 0,
         iframe.clientWidth
       )
+
+      const extractInertFallbackText = (doc: Document | null, win: Window | null): string => {
+        const body = doc?.body
+        if (!body) return ''
+
+        const MAX_FALLBACK_TEXT_LENGTH = 8000
+        const SKIPPED_TAGS = new Set([
+          'script',
+          'style',
+          'noscript',
+          'template',
+          'iframe',
+          'frame',
+          'frameset',
+          'object',
+          'embed',
+          'svg',
+          'math',
+          'head',
+          'title'
+        ])
+        const BLOCK_TAGS = new Set([
+          'p',
+          'div',
+          'h1',
+          'h2',
+          'h3',
+          'h4',
+          'h5',
+          'h6',
+          'li',
+          'tr',
+          'section',
+          'article',
+          'main',
+          'blockquote',
+          'pre',
+          'header',
+          'footer',
+          'dd',
+          'dt',
+          'figcaption',
+          'caption',
+          'hr',
+          'table',
+          'ul',
+          'ol',
+          'dl',
+          'figure',
+          'nav',
+          'aside',
+          'thead',
+          'tbody',
+          'tfoot'
+        ])
+        const CELL_TAGS = new Set(['td', 'th'])
+
+        const isHiddenElement = (el: Element): boolean => {
+          if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') {
+            return true
+          }
+          let computedStyle: CSSStyleDeclaration | null = null
+          try {
+            computedStyle = win?.getComputedStyle?.(el) ?? null
+          } catch {
+            computedStyle = null
+          }
+          if (computedStyle) {
+            return (
+              computedStyle.display === 'none' ||
+              computedStyle.visibility === 'hidden' ||
+              computedStyle.visibility === 'collapse'
+            )
+          }
+          const inlineStyle = (el as { style?: CSSStyleDeclaration }).style
+          return (
+            inlineStyle?.display === 'none' ||
+            inlineStyle?.visibility === 'hidden' ||
+            inlineStyle?.visibility === 'collapse'
+          )
+        }
+
+        if (body.shadowRoot || isHiddenElement(body)) return ''
+
+        let output = ''
+        let truncated = false
+
+        const trimLineTrailingWhitespace = () => {
+          output = output.replace(/[ \t]+$/, '')
+        }
+
+        const pushNewline = (allowBlankLine = false) => {
+          trimLineTrailingWhitespace()
+          if (!output) return
+          if (output.endsWith('\n\n')) return
+          if (!allowBlankLine && output.endsWith('\n')) return
+          output += '\n'
+        }
+
+        const pushTab = () => {
+          output = output.replace(/ +$/, '')
+          if (!output || output.endsWith('\n') || output.endsWith('\t')) return
+          output += '\t'
+        }
+
+        const appendText = (rawText: string, preserveWhitespace: boolean) => {
+          if (!rawText || truncated) return
+          let text: string
+          if (preserveWhitespace) {
+            text = rawText.replace(/\r\n?/g, '\n')
+          } else {
+            text = rawText.replace(/\s+/g, ' ')
+            if (text === ' ') {
+              if (!output || output.endsWith('\n') || output.endsWith('\t') || output.endsWith(' ')) {
+                return
+              }
+            } else if (text.startsWith(' ')) {
+              if (!output || output.endsWith('\n') || output.endsWith('\t') || output.endsWith(' ')) {
+                text = text.slice(1)
+              }
+            }
+          }
+          if (!text) return
+          if (output.length + text.length > MAX_FALLBACK_TEXT_LENGTH) {
+            if (text.trim().length === 0) return
+            output += text.slice(0, MAX_FALLBACK_TEXT_LENGTH - output.length)
+            truncated = true
+            return
+          }
+          output += text
+        }
+
+        const walk = (node: Node, preserveWhitespace: boolean) => {
+          if (truncated) return
+          if (node.nodeType === 3) {
+            appendText(node.nodeValue ?? '', preserveWhitespace)
+            return
+          }
+          if (node.nodeType !== 1) return
+
+          const el = node as Element
+          const tag = (el.localName || el.nodeName || '').toLowerCase()
+          if (SKIPPED_TAGS.has(tag) || el.shadowRoot || isHiddenElement(el)) {
+            return
+          }
+
+          if (tag === 'br') {
+            pushNewline(true)
+            return
+          }
+
+          const isBlock = BLOCK_TAGS.has(tag)
+          const isCell = CELL_TAGS.has(tag)
+          const nextPreserveWhitespace = preserveWhitespace || tag === 'pre'
+
+          if (isBlock) pushNewline(false)
+
+          const children = el.childNodes
+          for (let i = 0; i < children.length; i += 1) {
+            walk(children[i], nextPreserveWhitespace)
+            if (truncated) return
+          }
+
+          if (isCell) {
+            pushTab()
+          } else if (isBlock) {
+            pushNewline(false)
+          }
+        }
+
+        const bodyChildren = body.childNodes
+        for (let i = 0; i < bodyChildren.length; i += 1) {
+          walk(bodyChildren[i], false)
+          if (truncated) break
+        }
+
+        const normalized = output
+          .replace(/[ \t]+\n/g, '\n')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim()
+        if (!normalized) return ''
+        return truncated ? `${normalized}…` : normalized
+      }
+
       let rejectionReason: RestrictedCaptureRejectionReason | undefined
       const dataUrl = await captureScrollableIframeAsDataUrl(iframeRef, {
         restrictToLocalResources: true,
@@ -413,6 +598,13 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
         }
       })
       if (!dataUrl) {
+        if (!rejectionReason) {
+          throw new Error(captureFailedMessage)
+        }
+
+        // Extract inert plain text before hiding the iframe so computed visibility stays accurate.
+        const fallbackText = extractInertFallbackText(frameDocument, frameWindow)
+
         // Never expose the live iframe to the outer clone or retry without restrictions.
         const previousDisplay = iframe.style.display
         const hadArtifactAttr = iframe.hasAttribute('data-html-artifact')
@@ -422,22 +614,54 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
         const notice = document.createElement('div')
         notice.setAttribute('data-testid', 'html-artifact-capture-omitted')
         notice.setAttribute('data-html-artifact-omitted', '')
-        notice.textContent = omittedPlaceholderText
         notice.style.display = 'flex'
-        notice.style.alignItems = 'center'
-        notice.style.justifyContent = 'center'
         notice.style.boxSizing = 'border-box'
         notice.style.width = '100%'
         notice.style.height = '100%'
         notice.style.minHeight = '72px'
         notice.style.padding = '12px 16px'
         notice.style.borderRadius = '8px'
-        notice.style.border = '1px dashed var(--border, #d4d4d8)'
-        notice.style.backgroundColor = 'var(--background-subtle, #f4f4f5)'
-        notice.style.color = 'var(--muted-foreground, #71717a)'
+        // HtmlPreviewFrame mounts on a fixed bg-white canvas; use opaque light-surface
+        // colors so dark-mode CSS vars stay legible in exported PNGs.
+        notice.style.border = '1px dashed #cbd5e1'
+        notice.style.backgroundColor = '#f8fafc'
+        notice.style.color = '#52525b'
         notice.style.fontSize = '13px'
         notice.style.lineHeight = '1.5'
-        notice.style.textAlign = 'center'
+
+        if (fallbackText.length > 0) {
+          notice.style.flexDirection = 'column'
+          notice.style.alignItems = 'stretch'
+          notice.style.justifyContent = 'flex-start'
+          notice.style.gap = '10px'
+          notice.style.textAlign = 'left'
+
+          const noticeHeader = document.createElement('div')
+          noticeHeader.setAttribute('data-testid', 'html-artifact-capture-omitted-notice')
+          noticeHeader.textContent = omittedPlaceholderText
+          noticeHeader.style.flexShrink = '0'
+          noticeHeader.style.fontSize = '12px'
+          noticeHeader.style.lineHeight = '1.4'
+          noticeHeader.style.paddingBottom = '8px'
+          noticeHeader.style.borderBottom = '1px solid #cbd5e1'
+          noticeHeader.style.color = '#52525b'
+
+          const fallbackContent = document.createElement('div')
+          fallbackContent.setAttribute('data-testid', 'html-artifact-capture-fallback-text')
+          fallbackContent.textContent = fallbackText
+          fallbackContent.style.whiteSpace = 'pre-wrap'
+          fallbackContent.style.wordBreak = 'break-word'
+          fallbackContent.style.textAlign = 'left'
+          fallbackContent.style.color = '#18181b'
+
+          notice.append(noticeHeader, fallbackContent)
+        } else {
+          notice.style.alignItems = 'center'
+          notice.style.justifyContent = 'center'
+          notice.style.textAlign = 'center'
+          notice.textContent = omittedPlaceholderText
+        }
+
         iframe.after(notice)
         onOmitted?.(rejectionReason)
 
@@ -468,9 +692,18 @@ const AdaptiveHtmlPreview = memo(function AdaptiveHtmlPreview({
     const onPrepare = (event: Event) => {
       if (event instanceof ImageCaptureEvent) {
         event.preparations.push(
-          prepare(t('html_artifacts.capture.omitted_placeholder'), () => {
-            event.warnings.push(t('html_artifacts.capture.partial_export_warning'))
-          })
+          prepare(
+            t('html_artifacts.capture.omitted_placeholder'),
+            (reason) => {
+              switch (reason) {
+                case 'nested-frame-or-shadow-root':
+                case 'remote-pseudo-element':
+                  event.warnings.push(t('html_artifacts.capture.partial_export_warning'))
+                  break
+              }
+            },
+            t('html_artifacts.capture.failed')
+          )
         )
       }
     }

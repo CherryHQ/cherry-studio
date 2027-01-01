@@ -34,19 +34,22 @@ window.probe=async(root,iframe,forceFailure,filterHidden)=>{
 const iframeRef={current:iframe};
 ${preparation}
 let restore;
+let omittedReason;
 const original=iframe.contentWindow.requestAnimationFrame;
 if(forceFailure) iframe.contentWindow.requestAnimationFrame=()=>{throw new Error('forced capture failure')};
 try {
-restore=await prepare();
+restore=await prepare(undefined,(reason)=>{omittedReason=reason});
 const iframeHidden=iframe.style.display==='none';
 const iframeMarkedArtifact=iframe.hasAttribute('data-html-artifact');
 const placeholderCount=root.querySelectorAll('[data-html-artifact-omitted]').length;
+const noticeText=root.querySelector('[data-testid="html-artifact-capture-omitted-notice"]')?.textContent??'';
+const fallbackText=root.querySelector('[data-testid="html-artifact-capture-fallback-text"]')?.textContent??'';
 const snapshotCount=root.querySelectorAll(':scope > img').length;
 const HTML_ARTIFACT_ATTRIBUTE='data-html-artifact';
 const simpleOptions={${simpleFilter}};
 const canvas=await library.toCanvas(root,{fontEmbedCSS:'',...(filterHidden?{filter:n=>!(n instanceof HTMLElement)||getComputedStyle(n).display!=='none'}:simpleOptions)});
-return {ok:true,png:canvas.toDataURL(),iframeHidden,iframeMarkedArtifact,placeholderCount,snapshotCount};
-}catch(e){return {ok:false,error:String(e)}}finally{restore?.();iframe.contentWindow.requestAnimationFrame=original;}
+return {ok:true,png:canvas.toDataURL(),iframeHidden,iframeMarkedArtifact,placeholderCount,noticeText,fallbackText,omittedReason,snapshotCount};
+}catch(e){return {ok:false,error:String(e),omittedReason}}finally{restore?.();iframe.contentWindow.requestAnimationFrame=original;}
 };`,
     resolveDir: repo,
     loader: 'ts'
@@ -68,6 +71,7 @@ async function main() {
       'xlink',
       'forced failure',
       'nested srcdoc',
+      'nested srcdoc with report text',
       'same-origin iframe',
       'shadow',
       'pseudo content',
@@ -102,6 +106,7 @@ async function main() {
               xlink: `<svg width="10" height="10" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="${remote}"/></svg>`,
               'forced failure': `<svg><image href="${remote}"/></svg>`,
               'nested srcdoc': `<iframe srcdoc="&lt;img src='${remote}'&gt;"></iframe>`,
+              'nested srcdoc with report text': `<div><style>.secret-style{color:red}</style><script>window.secretScript=1</script><p>Quarterly report summary</p><p style="display:none">Hidden draft</p><p aria-hidden="true">Aria hidden</p><iframe srcdoc="&lt;img src='${remote}'&gt;Card"></iframe></div>`,
               'same-origin iframe': '<iframe></iframe>',
               shadow: '<div id="host"></div>',
               'pseudo content': `<style>div::before{content:url('${remote}')}</style><div>hello</div>`,
@@ -127,10 +132,10 @@ async function main() {
             const doc = document.querySelector('iframe').contentDocument
             if (name === 'shadow')
               doc.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML =
-                '<svg><image href="https://example.com/shadow-resource"/></svg>'
+                '<p>Shadow secret</p><svg><image href="https://example.com/shadow-resource"/></svg>'
             if (name === 'same-origin iframe')
               doc.querySelector('iframe').contentDocument.body.innerHTML =
-                '<svg><image href="https://example.com/nested-resource"/></svg>'
+                '<p>Nested frame secret</p><svg><image href="https://example.com/nested-resource"/></svg>'
           },
           { name }
         )
@@ -160,21 +165,65 @@ async function main() {
           'video poster remote',
           'safe content'
         ].includes(name)
-        assert.equal(result.ok, true, `${name}: ${result.error}`)
-        assert.equal(result.iframeHidden, true, `${name}: live iframe must be hidden during outer capture`)
-        if (safe) {
+        const restrictedReasons = {
+          'nested srcdoc': 'nested-frame-or-shadow-root',
+          'nested srcdoc with report text': 'nested-frame-or-shadow-root',
+          'same-origin iframe': 'nested-frame-or-shadow-root',
+          shadow: 'nested-frame-or-shadow-root',
+          'pseudo content': 'remote-pseudo-element',
+          'pseudo background': 'remote-pseudo-element'
+        }
+        const expectedRestrictedReason = restrictedReasons[name]
+        if (name === 'forced failure') {
+          assert.equal(result.ok, false, `${name}: generic failure must reject capture instead of omitting`)
+          assert.equal(result.omittedReason, undefined, `${name}: generic failure must not report a restricted reason`)
+          assert.match(result.error, /Failed to capture HTML preview image/i, `${name}: unexpected generic error`)
+          assert.doesNotMatch(
+            result.error,
+            /embedded content/i,
+            `${name}: generic failure must not be diagnosed as unsupported embedded content`
+          )
+        } else if (safe) {
+          assert.equal(result.ok, true, `${name}: ${result.error}`)
+          assert.equal(result.iframeHidden, true, `${name}: live iframe must be hidden during outer capture`)
           assert.equal(result.snapshotCount, 1, `${name}: expected snapshot img`)
           assert.equal(result.placeholderCount, 0, `${name}: unexpected omission placeholder`)
+          assert.equal(result.omittedReason, undefined, `${name}: safe case must not report omission reason`)
         } else {
+          assert.ok(expectedRestrictedReason, `${name}: unexpected test case category`)
+          assert.equal(result.ok, true, `${name}: ${result.error}`)
+          assert.equal(result.iframeHidden, true, `${name}: live iframe must be hidden during outer capture`)
           assert.equal(result.snapshotCount, 0, `${name}: unsafe case must not produce snapshot img`)
           assert.equal(result.placeholderCount, 1, `${name}: unsafe case must show omission placeholder`)
           assert.equal(result.iframeMarkedArtifact, true, `${name}: unsafe iframe must carry data-html-artifact`)
+          assert.equal(result.omittedReason, expectedRestrictedReason, `${name}: unexpected restricted reason`)
+          if (name === 'nested srcdoc with report text') {
+            assert.match(result.noticeText, /omitted/i, `${name}: missing omission notice`)
+            assert.ok(
+              result.fallbackText.includes('Quarterly report summary'),
+              `${name}: expected ordinary report text in inert fallback`
+            )
+            assert.ok(!result.fallbackText.includes('Card'), `${name}: nested iframe text leaked into fallback`)
+            assert.ok(!result.fallbackText.includes('Hidden draft'), `${name}: hidden text leaked into fallback`)
+            assert.ok(!result.fallbackText.includes('Aria hidden'), `${name}: aria-hidden text leaked into fallback`)
+            assert.ok(!result.fallbackText.includes('secret-style'), `${name}: style text leaked into fallback`)
+            assert.ok(!result.fallbackText.includes('secretScript'), `${name}: script text leaked into fallback`)
+          } else if (name === 'nested srcdoc' || name === 'same-origin iframe' || name === 'shadow') {
+            assert.equal(result.fallbackText, '', `${name}: unexpected fallback text`)
+          } else if (name === 'pseudo content' || name === 'pseudo background') {
+            assert.equal(result.fallbackText, 'hello', `${name}: expected inert light-DOM text`)
+          }
         }
         assert.equal(await page.locator('iframe').evaluate((el) => el.style.display), '')
         assert.equal(await page.locator('iframe').evaluate((el) => el.hasAttribute('data-html-artifact')), false)
         assert.equal(await page.locator('[data-html-artifact-omitted]').count(), 0)
         assert.equal(await page.locator('#root > img').count(), 0)
-        fs.writeFileSync(path.join(tmp, `${name}-${filterHidden}.png`), Buffer.from(result.png.split(',')[1], 'base64'))
+        if (result.ok && result.png) {
+          fs.writeFileSync(
+            path.join(tmp, `${name}-${filterHidden}.png`),
+            Buffer.from(result.png.split(',')[1], 'base64')
+          )
+        }
         console.log(`PASS ${name}, outer filter=${filterHidden}`)
         await page.close()
       }

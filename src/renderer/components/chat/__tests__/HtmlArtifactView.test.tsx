@@ -324,6 +324,147 @@ describe('HtmlArtifactView', () => {
     expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
   })
 
+  it('preserves inert ordinary report text when a standalone rejected fragment contains a nested srcdoc iframe', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockImplementationOnce(async (_ref, options) => {
+      options?.onRestrictedRejection?.('nested-frame-or-shadow-root')
+      return undefined
+    })
+    render(
+      <HtmlArtifactView
+        html='<div><p>Quarterly report summary</p><iframe srcdoc="<p>Card</p>"></iframe></div>'
+        title="Report Card"
+        kind="fragment"
+      />
+    )
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    const frameDocument = iframe.contentDocument
+    if (!frameDocument) throw new Error('Expected iframe document')
+
+    frameDocument.body.innerHTML = `
+      <div>
+        <style>.secret { color: red; }</style>
+        <script>window.secretScript = true</script>
+        <noscript>No script fallback</noscript>
+        <template><p>Template secret</p></template>
+        <h1>Q4 Report</h1>
+        <p>Quarterly report summary with <strong>18% growth</strong>.<br>Second line</p>
+        <table>
+          <tr><th>Metric</th><th>Value</th></tr>
+          <tr><td>Revenue</td><td>$1.2M</td></tr>
+        </table>
+        <p>&lt;img src="https://example.invalid/leak.png" onerror="alert(1)"&gt;</p>
+        <p hidden>Hidden attribute note</p>
+        <p aria-hidden="true">Aria hidden note</p>
+        <p style="display: none">Display none note</p>
+        <p style="visibility: hidden">Visibility hidden note</p>
+        <svg><text>SVG text</text></svg>
+        <div id="shadow-host">Shadow light text</div>
+        <iframe srcdoc="<p>Card</p>">Nested iframe fallback</iframe>
+      </div>
+    `
+    const shadowHost = frameDocument.querySelector('#shadow-host')
+    if (shadowHost?.attachShadow) {
+      shadowHost.attachShadow({ mode: 'open' }).innerHTML = '<p>Shadow secret</p>'
+    }
+    const nestedIframe = frameDocument.querySelector('iframe')
+    if (nestedIframe?.contentDocument?.body) {
+      nestedIframe.contentDocument.body.innerHTML = '<p>Card</p>'
+    }
+
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    expect(event.preparations).toHaveLength(1)
+    const restore = await event.preparations[0]
+
+    expect(iframe.style.display).toBe('none')
+    expect(iframe).toHaveAttribute('data-html-artifact', '')
+
+    const omittedContainer = screen.getByTestId('html-artifact-capture-omitted')
+    expect(omittedContainer).toBeInTheDocument()
+    expect(screen.getByTestId('html-artifact-capture-omitted-notice')).toHaveTextContent(
+      'html_artifacts.capture.omitted_placeholder'
+    )
+
+    const fallbackText = screen.getByTestId('html-artifact-capture-fallback-text')
+    expect(fallbackText.textContent).toContain('Q4 Report')
+    expect(fallbackText.textContent).toContain('Quarterly report summary with 18% growth.')
+    expect(fallbackText.textContent).toContain('Second line')
+    expect(fallbackText.textContent).toContain('Metric\tValue')
+    expect(fallbackText.textContent).toContain('Revenue\t$1.2M')
+    expect(fallbackText.textContent).toContain('<img src="https://example.invalid/leak.png" onerror="alert(1)">')
+    expect(omittedContainer.querySelector('img, iframe, script, style, svg')).toBeNull()
+
+    for (const excluded of [
+      'Card',
+      'Nested iframe fallback',
+      'Shadow secret',
+      'Shadow light text',
+      'secretScript',
+      'color: red',
+      'No script fallback',
+      'Template secret',
+      'Hidden attribute note',
+      'Aria hidden note',
+      'Display none note',
+      'Visibility hidden note',
+      'SVG text'
+    ]) {
+      expect(fallbackText.textContent).not.toContain(excluded)
+    }
+
+    expect(event.warnings).toEqual(['html_artifacts.capture.partial_export_warning'])
+
+    await restore()
+    expect(iframe.style.display).toBe('')
+    expect(iframe).not.toHaveAttribute('data-html-artifact')
+    expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
+    expect(screen.queryByTestId('html-artifact-capture-fallback-text')).toBeNull()
+  })
+
+  it('rejects with generic capture failure without omission placeholder when capture fails without a restricted rejection reason', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce(undefined)
+    render(<HtmlArtifactView html="<div><p>Quarterly report summary</p></div>" title="Report Card" kind="fragment" />)
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    if (iframe.contentDocument?.body) {
+      iframe.contentDocument.body.innerHTML = '<div><p>Quarterly report summary</p></div>'
+    }
+
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    expect(event.preparations).toHaveLength(1)
+
+    await expect(event.preparations[0]).rejects.toThrow('html_artifacts.capture.failed')
+    expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
+    expect(screen.queryByTestId('html-artifact-capture-fallback-text')).toBeNull()
+    expect(event.warnings).toEqual([])
+    expect(iframe.style.display).toBe('')
+    expect(iframe).not.toHaveAttribute('data-html-artifact')
+  })
+
+  it('caps inert fallback text length and surfaces warning on remote pseudo-element rejection', async () => {
+    vi.mocked(captureScrollableIframeAsDataUrl).mockImplementationOnce(async (_ref, options) => {
+      options?.onRestrictedRejection?.('remote-pseudo-element')
+      return undefined
+    })
+    render(<HtmlArtifactView html="<p>Long report</p>" title="Long Report" kind="fragment" />)
+    const iframe = screen.getByTestId<HTMLIFrameElement>('html-preview-frame')
+    if (iframe.contentDocument?.body) {
+      iframe.contentDocument.body.innerHTML = `<p>${'A'.repeat(8100)}</p>`
+    }
+
+    const event = new ImageCaptureEvent()
+    screen.getByTestId('adaptive-html-preview').dispatchEvent(event)
+    const restore = await event.preparations[0]
+
+    const fallback = screen.getByTestId('html-artifact-capture-fallback-text')
+    expect(fallback.textContent).toHaveLength(8001)
+    expect(fallback.textContent?.endsWith('…')).toBe(true)
+    expect(event.warnings).toEqual(['html_artifacts.capture.partial_export_warning'])
+
+    await restore()
+    expect(screen.queryByTestId('html-artifact-capture-omitted')).toBeNull()
+  })
+
   it('restores the iframe after a successful snapshot preparation', async () => {
     vi.mocked(captureScrollableIframeAsDataUrl).mockResolvedValueOnce('data:image/png;base64,AAAA')
     render(<HtmlArtifactView html="<main>Page</main>" title="Preview" />)
