@@ -108,6 +108,8 @@ owns the rules. Each session has a folder named by its ID, outside everything th
   it. A kept session that only leaves the memory is not named.
 - What is made from a transcript lies beside it, in `directoryOf(sessionId)`. Never create that folder: it is missing
   when the transcript is not kept or was deleted, and then nothing may be stored.
+- The last gap of a session can become known a moment after its end. The service stores it at once (`onLateGap`) and
+  sends `transcript.changed` again, so what was read right after the end may lack it.
 - `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
   `transcript.retry` tries again; so does the service, once a minute. `useTranscriptKeeping` turns it, together with
   the preference, into what the closing card and the transcript page say.

@@ -67,6 +67,8 @@ export class InterpretationTranscriptService extends BaseService {
   protected override onInit(): void {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.onStateChanged((state) => this.follow(state)))
+    // At once, because the next session replaces what is in memory.
+    this.registerDisposable(sessions.onLateGap(() => this.save()))
     this.registerDisposable(sessions.onTextDropped((sessionId) => this.leaveMemory(sessionId)))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(KEEP, (keep) => {

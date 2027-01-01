@@ -134,6 +134,9 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onTextDropped = new Emitter<string>()
   /** For the main process, once per session: its text is gone, cleared or replaced by the next session. */
   readonly onTextDropped: Event<string> = this._onTextDropped.event
+  private readonly _onLateGap = new Emitter<string>()
+  /** For the main process: a gap of this session became known only after it had ended. */
+  readonly onLateGap: Event<string> = this._onLateGap.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -162,6 +165,7 @@ export class InterpretationSessionService extends BaseService {
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
     this._onTextDropped.dispose()
+    this._onLateGap.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -382,6 +386,7 @@ export class InterpretationSessionService extends BaseService {
   reportGap(sessionId: string, gap: InterpretationGap): boolean {
     if (!this.isLatest(sessionId) || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
     this.addGap({ id: sessionId }, gap)
+    if (!this.session) this._onLateGap.fire(sessionId)
     return true
   }
 
