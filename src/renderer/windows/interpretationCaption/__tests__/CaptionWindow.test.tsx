@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -12,7 +13,7 @@ import {
   storedPreferences
 } from '@renderer/components/interpretation/__tests__/captionFixtures'
 import i18n from '@renderer/i18n/resolver'
-import type { CaptionSpeaker, InterpretationSnapshot } from '@shared/ai/interpretation'
+import type { CaptionSpeaker, InterpretationSnapshot, SpokenTranslationState } from '@shared/ai/interpretation'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -98,7 +99,11 @@ describe('CaptionWindow', () => {
   async function open(opened: InterpretationSnapshot) {
     sequence = opened.sequence
     captionIpc.answer('ai.interpretation.session.get_snapshot', () => opened)
-    const view = render(<CaptionWindow />)
+    const view = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CaptionWindow />
+      </SWRConfig>
+    )
     await waitFor(() => expect(captionIpc.requestsTo('ai.interpretation.caption_window.set_layout')).not.toEqual([]))
     // Lets the answer to that request arrive.
     await act(async () => {})
@@ -108,6 +113,8 @@ describe('CaptionWindow', () => {
     act(async () =>
       captionIpc.emit('ai.interpretation.session_event', { sequence: ++sequence, sessionId: SESSION, ...event })
     )
+  const sendSpoken = (state: SpokenTranslationState) =>
+    act(async () => captionIpc.emit('ai.interpretation.spoken.state_changed', state))
   const groups = () => screen.getAllByRole('listitem').map((item) => item.textContent)
   const status = () => screen.getByRole('status').textContent
 
@@ -287,6 +294,55 @@ describe('CaptionWindow', () => {
       unmount()
       await open(snapshot('running', { segments, gaps: [gap], clock: clock(6_000 + ms) }))
       expect(status()).toBe(text)
+    })
+
+    describe('while a translation is read aloud', () => {
+      const SIGN = 'Reading the translation. The microphone is silent until it ends.'
+      const sign = () => screen.queryByText(SIGN)
+      const reading = { sessionId: SESSION, segmentId: 'a', fromMs: 2_000, microphoneSilent: true }
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      const clock = { elapsedMs: 2_000, running: true }
+
+      it('says that the microphone is silent until the echo is over, and leaves the announcement to the voice', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        await open(snapshot('running', { segments, clock }))
+        expect(sign()).not.toBeInTheDocument()
+        await sendSpoken({ reading })
+        await act(() => vi.advanceTimersByTimeAsync(3_000))
+        expect(sign()).toBeVisible()
+        expect(status()).toBe('')
+
+        await sendSpoken({ reading: { ...reading, toMs: 5_500 } })
+        expect(sign()).toBeVisible()
+        await act(() => vi.advanceTimersByTimeAsync(700))
+        expect(sign()).not.toBeInTheDocument()
+      })
+
+      it.each([
+        ['the microphone keeps listening', { ...reading, microphoneSilent: false }],
+        ['another session was read', { ...reading, sessionId: 'another' }]
+      ])('says nothing when %s', async (_name, other) => {
+        await open(snapshot('running', { segments, clock }))
+        await sendSpoken({ reading: other })
+        expect(sign()).not.toBeInTheDocument()
+        expect(screen.queryByText(/microphone/i)).not.toBeInTheDocument()
+      })
+
+      it('does not call the silence a fault, but still tells what is missing', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true })
+        await open(snapshot('running', { segments, clock }))
+        await send({ type: 'listening', listening: 'no-signal' })
+        await act(() => vi.advanceTimersByTimeAsync(11_000))
+        expect(status()).toContain('No sound is coming in.')
+        await sendSpoken({ reading: { ...reading, fromMs: 13_000 } })
+        expect(sign()).toBeVisible()
+        expect(status()).toBe('')
+
+        await send({ type: 'gap', gap: { fromMs: 2_000, toMs: 5_000, reason: 'reading-aloud' } })
+        expect(status()).toBe(
+          'The microphone was silent while a translation was read. 3 s of someone in the room are missing.'
+        )
+      })
     })
 
     it('keeps telling about a gap when a negligible one follows', async () => {
@@ -687,6 +743,7 @@ describe('CaptionWindow', () => {
         'Stop',
         'Languages',
         'Text to show',
+        'Read translations aloud',
         'Text style',
         'Transcript'
       ]
@@ -734,6 +791,13 @@ describe('CaptionWindow', () => {
         await send({ type: 'state', state: stateOf('running', { engine: CLOUD }), clock: CLOCK })
         expect(screen.getByText(SENT, read)).toBeInTheDocument()
         expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
+      })
+
+      it('explains the crossed-out cloud, which has no room for words in a narrow window', async () => {
+        const { user } = await openWithTimers(snapshot('paused', { state: { reason: 'user', engine: CLOUD } }))
+        await user.hover(screen.getByText(NOT_SENT, read))
+        await act(() => vi.advanceTimersByTimeAsync(1_000))
+        expect(screen.getByRole('tooltip')).toHaveTextContent(NOT_SENT)
       })
 
       it('calls a demo a demo, because it hears no audio', async () => {
@@ -791,6 +855,34 @@ describe('CaptionWindow', () => {
       await userEvent.click(button('Stop'))
       expect(captionIpc.requestsTo('ai.interpretation.session.pause')).toEqual([{ sessionId: SESSION }])
       expect(captionIpc.requestsTo('ai.interpretation.session.stop')).toEqual([{ sessionId: SESSION }])
+    })
+
+    it('turns reading aloud on and off while the session goes on', async () => {
+      await open(snapshot('running'))
+      const voice = () => button('Read translations aloud')
+      for (const enabled of [true, false]) {
+        expect(voice()).toHaveAttribute('aria-pressed', String(!enabled))
+        await userEvent.click(voice())
+        expect(voice()).toHaveAttribute('aria-pressed', String(enabled))
+        expect(storedPreferences.values['feature.interpretation.spoken.enabled']).toBe(enabled)
+      }
+      expect(captionIpc.requestsTo('ai.interpretation.session.stop')).toEqual([])
+    })
+
+    it.each([
+      [false, {}, 'The voice is off'],
+      [false, { problem: { reason: 'output-unavailable' } }, 'The voice is off'],
+      [true, {}, 'The voice is on'],
+      [true, { waitingForPause: true }, 'The voice is waiting for a pause'],
+      [true, { problem: { reason: 'output-unavailable' } }, 'The chosen output is not connected'],
+      [true, { problem: { reason: 'hears-own-sound' } }, 'Nothing is read aloud']
+    ] as const)('says whether the voice is heard (on: %s, state: %j)', async (enabled, state, text) => {
+      storedPreferences.values = { 'feature.interpretation.spoken.enabled': enabled }
+      captionIpc.answer('ai.interpretation.spoken.get_state', () => state)
+      const { user } = await openWithTimers(snapshot('running'))
+      await user.hover(button('Read translations aloud'))
+      await act(() => vi.advanceTimersByTimeAsync(600))
+      expect(screen.getByRole('tooltip')).toHaveTextContent(text)
     })
 
     it('moves between its buttons with the arrow keys and leaves the window where it is', async () => {

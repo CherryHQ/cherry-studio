@@ -2,7 +2,8 @@ import type { CaptionSession } from '@renderer/components/interpretation/caption
 import type {
   InterpretationGap,
   InterpretationListeningState,
-  InterpretationPauseReason
+  InterpretationPauseReason,
+  SpokenReading
 } from '@shared/ai/interpretation'
 
 /** People pause to think; only a longer silence is worth a word. */
@@ -12,7 +13,7 @@ const GAP_NOTICE_MS = 6_000
 
 /** One line beside the captions about what the session is doing. */
 export type CaptionNotice =
-  | { readonly type: 'starting' | 'switching' | 'reconnecting' | 'stopping' | 'listening' }
+  | { readonly type: 'starting' | 'switching' | 'reconnecting' | 'stopping' | 'listening' | 'reading' }
   | { readonly type: 'quiet'; readonly heard: Exclude<InterpretationListeningState, 'speech'> }
   | { readonly type: 'paused'; readonly reason: InterpretationPauseReason }
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
@@ -21,7 +22,8 @@ export type CaptionNotice =
 export function captionNotice(
   { state, clock, clockAt, listening, quietSince, lastGap }: CaptionSession,
   hasCaptions: boolean,
-  now: number
+  now: number,
+  reading?: SpokenReading
 ): { readonly notice?: CaptionNotice; readonly changesAt?: number } {
   switch (state.phase) {
     case 'starting':
@@ -35,6 +37,13 @@ export function captionNotice(
       if (lastGap) {
         const toldAt = clockAt + lastGap.atMs + GAP_NOTICE_MS - clock.elapsedMs
         if (now < toldAt) return { notice: { type: 'gap', gap: lastGap.gap }, changesAt: toldAt }
+      }
+      // The microphone is silent on purpose, so what was heard of it says nothing now.
+      if (reading?.microphoneSilent && reading.sessionId === state.sessionId) {
+        const heardAgainAt = reading.toMs === undefined ? undefined : clockAt + reading.toMs - clock.elapsedMs
+        if (heardAgainAt === undefined || now < heardAgainAt) {
+          return { notice: { type: 'reading' }, changesAt: heardAgainAt }
+        }
       }
       const quietAt = quietSince === undefined ? undefined : quietSince + QUIET_MS
       if (quietAt !== undefined && now >= quietAt && listening && listening !== 'speech') {

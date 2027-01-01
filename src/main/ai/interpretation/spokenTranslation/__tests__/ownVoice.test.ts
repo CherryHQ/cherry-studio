@@ -175,8 +175,8 @@ describe('the own voice', () => {
     await finishReading()
     await listen(1_500)
 
-    const { fromMs, toMs } = spoken.getState().reading!
-    expect([fromMs, toMs]).toEqual([2_000, 4_500])
+    const { fromMs, toMs, microphoneSilent } = spoken.getState().reading!
+    expect([fromMs, toMs, microphoneSilent]).toEqual([2_000, 4_500, true])
     expect(heardByEngine()).toEqual([
       [0, 2_000],
       [4_500, 5_500]
@@ -193,6 +193,7 @@ describe('the own voice', () => {
     expect(playing()).toBeTruthy()
     await listen(1_000)
     expect(heardByEngine()).toEqual([[0, 1_500]])
+    expect(spoken.getState().reading?.microphoneSilent).toBe(false)
   })
 
   it('is taken out of sound that the window delivers long after it was captured', async () => {
@@ -223,6 +224,60 @@ describe('the own voice', () => {
     expect(windows.sent).toHaveLength(1)
     expect(made().at(-1)).toBe('newest')
     expect(spoken.getState().reading).toMatchObject({ segmentId: 'newest' })
+  })
+
+  it('says that it waits once nobody has paused for about four seconds, until it reads', async () => {
+    await start()
+    await listen(1_000, { speech: true })
+    await say('old')
+    await listen(3_500, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+    await listen(1_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    await listen(5_000, { speech: true })
+    await say('newest', 9_000)
+    // Someone goes on while the newest sentence takes the place of the old one.
+    voices.preparationMs = 500
+    await listen(1_000)
+    await listen(1_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    await listen(2_000)
+    expect(spoken.getState()).toEqual({ reading: expect.objectContaining({ segmentId: 'newest' }) })
+    expect(windows.states.filter(({ waitingForPause }) => waitingForPause)).toHaveLength(1)
+    await finishReading()
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+    await say('next', 20_000)
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+  })
+
+  it('does not say that it waits while it reads to people who talk', async () => {
+    voices.durationMs = 8_000
+    await start()
+    await listen(1_000, { speech: true })
+    await say('one')
+    await listen(1_000)
+    expect(playing()).toBeTruthy()
+    await listen(6_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBeUndefined()
+  })
+
+  it.each([
+    ['reading is turned off', () => setPreference('feature.interpretation.spoken.enabled', false)],
+    [
+      'the output is marked as headphones',
+      () => setPreference('feature.interpretation.spoken.headphones', ['speakers'])
+    ],
+    ['the session is paused', () => sessions.pause(sessionId)]
+  ])('no longer says that it waits when %s', async (_case, change) => {
+    await start()
+    await say('one')
+    await listen(5_000, { speech: true })
+    expect(spoken.getState().waitingForPause).toBe(true)
+    change()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(spoken.getState().waitingForPause).toBeUndefined()
   })
 
   it('listens for a second between two sentences, so that someone gets a word in', async () => {
@@ -347,11 +402,47 @@ describe('the own voice', () => {
       await start()
       await keepCalling(2_000)
       for (let sentence = 1; sentence <= 5; sentence++) {
-        await say(`${sentence}`, sentence * 4_000)
-        await keepCalling(4_000)
+        await say(`${sentence}`, sentence * 6_000)
+        await keepCalling(6_000)
       }
       await keepCalling(4_000)
       expect(read()).toEqual(['1', '2', '3', '4', '5'])
+      expect(windows.states.filter(({ waitingForPause }) => waitingForPause)).toEqual([])
+    })
+
+    it('hears the room for three seconds between two sentences of such a call', async () => {
+      await start()
+      await keepCalling(2_000)
+      await say('one', 1_000)
+      await say('two', 1_500)
+      await keepCalling(20_000)
+      expect(read()).toEqual(['one', 'two'])
+      const [, between] = heardByEngine()
+      expect(between[1] - between[0]).toBeGreaterThanOrEqual(3_000)
+      expect(between[1] - between[0]).toBeLessThanOrEqual(3_000 + 2 * CHUNK_MS)
+    })
+
+    it('goes on after a second between two sentences when nobody speaks', async () => {
+      await start()
+      await keepCalling(2_000)
+      await say('one', 1_000)
+      await say('two', 1_500)
+      await keepCalling(6_000)
+      await finishReading()
+      await listen(1_400)
+      expect(read()).toEqual(['one'])
+      await listen(200)
+      expect(read()).toEqual(['one', 'two'])
+    })
+
+    it('tells the windows that it hears both, until the session ends', async () => {
+      await start()
+      expect(spoken.getState().hearsRoomAndCall).toBe(true)
+      await say('one')
+      await listen(1_500)
+      expect(spoken.getState()).toMatchObject({ reading: { segmentId: 'one' }, hearsRoomAndCall: true })
+      await sessions.stop(sessionId)
+      expect(windows.states.at(-1)).not.toHaveProperty('hearsRoomAndCall')
     })
 
     it('goes on with the newest sentence of such a call when the oldest waits for more than eight seconds', async () => {

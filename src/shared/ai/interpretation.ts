@@ -107,7 +107,13 @@ export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
   /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
-  readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost' | 'not-recognized' | 'not-translated'
+  readonly reason:
+    | 'connection-lost'
+    | 'direction-change'
+    | 'audio-lost'
+    | 'not-recognized'
+    | 'not-translated'
+    | 'reading-aloud'
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */
@@ -184,6 +190,8 @@ export interface SpokenReading {
   readonly fromMs: number
   /** When its echo is over. Absent while it is being read. */
   readonly toMs?: number
+  /** Whether the session gets silence instead of the microphone in that time. */
+  readonly microphoneSilent: boolean
 }
 
 /** Why translations are not read aloud at the moment. */
@@ -199,6 +207,16 @@ export interface SpokenTranslationState {
   /** The latest one of the current session or of the one that ended last. */
   readonly reading?: SpokenReading
   readonly problem?: SpokenTranslationProblem
+  /**
+   * Set once a sentence has waited for some seconds because people speak without a pause. Reading it now would silence
+   * the microphone. Never set with headphones, and no problem.
+   */
+  readonly waitingForPause?: true
+  /**
+   * The session listens to the microphone and to system sound, such as to a call. Through loudspeakers, readings then
+   * keep the microphone silent for much of the time.
+   */
+  readonly hearsRoomAndCall?: true
 }
 
 export interface SpokenVoiceOption {

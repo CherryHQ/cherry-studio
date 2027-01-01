@@ -21,7 +21,8 @@ const GAP_LABELS = {
   'direction-change': 'interpretation.caption.notice.gap_direction_change',
   'audio-lost': 'interpretation.caption.notice.gap_audio_lost',
   'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
-  'not-translated': 'interpretation.caption.notice.gap_not_translated'
+  'not-translated': 'interpretation.caption.notice.gap_not_translated',
+  'reading-aloud': 'interpretation.caption.notice.gap_reading_aloud'
 } as const satisfies Record<InterpretationGap['reason'], string>
 
 export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {

@@ -149,7 +149,10 @@ windows receive, captions included.
   carries a WAV file, or null for silence at once. The sound never leaves the application for another program, so that
   a capture of system sound can leave it out.
 - `getState()` and `spoken.state_changed` say what is being read. `reading.fromMs` and `toMs` are session time, like
-  the captions, and `toMs` is absent while it may still be heard.
+  the captions, and `toMs` is absent while it may still be heard. `reading.microphoneSilent` says whether the session
+  gets silence from the microphone until then. The caption window shows that as a note, never as a fault.
+  `waitingForPause` says that a sentence has waited for some seconds because people speak without a pause. The button
+  in the caption toolbar shows it, and it is no problem either.
 - The plugin's page for spoken translation edits `feature.interpretation.spoken.*`. `spoken.list_voices` gives it the
   installed voices of a language, and the one that reads without a choice.
 - The microphone is silent while it can hear a reading. `connectOwnVoice` of `InterpretationMicrophoneService` puts
@@ -158,7 +161,9 @@ windows receive, captions included.
 - A second source joins through `getSources`. Say `ownSoundLeftOut: true` only if its capture is known to leave out
   Cherry Studio. Otherwise nothing is read in that session.
 - Beside system sound, a reading waits for a pause only until the oldest sentence is four seconds old. Speech is
-  detected in the mix, and a call may never pause.
+  detected in the mix, and a call may never pause. Between two readings the microphone stays open for three seconds,
+  so that people in the room are heard as well. `hearsRoomAndCall` in the state says that a session listens to both,
+  and the plugin's page then recommends headphones.
 - An engine that returns speech itself would supply its sound where `synthesize` does now. Everything after that stays.
 
 ## Add an engine
