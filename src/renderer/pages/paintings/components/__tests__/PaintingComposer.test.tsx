@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { useEffect, useRef } from 'react'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import type { ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import type { ComposerSurfaceActions, ComposerSurfaceProps } from '@renderer/components/composer/ComposerSurface'
+import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import type { FileEntry } from '@shared/data/types/file'
 import type { EndpointType } from '@shared/data/types/model'
@@ -27,6 +31,8 @@ const mockIsEditImageModel = vi.hoisted(() => vi.fn(() => false))
 // last-generated `painting.inputFiles`.
 const composerState = vi.hoisted(() => ({
   files: [] as ComposerAttachment[],
+  vertexLoaded: true,
+  filteredEndpoint: undefined as EndpointType | undefined,
   vertexEndpoint: 'google-generate-content' as EndpointType
 }))
 
@@ -45,12 +51,31 @@ const imageGenerationSupportWithFields = {
 
 // Stand in for the Tiptap surface: expose the text + send wiring the variant drives.
 vi.mock('@renderer/components/composer/ComposerSurface', () => ({
-  default: (props: ComposerSurfaceProps) => {
+  default: function ComposerSurfaceStandIn(props: ComposerSurfaceProps) {
     captured.surfaceProps = props
+    const input = useRef<HTMLTextAreaElement>(null)
+    const { onActionsChange } = props
+    useEffect(() => {
+      onActionsChange?.({ focus: () => input.current?.focus() } as ComposerSurfaceActions)
+    }, [onActionsChange])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface, so dictation can only start for a target that exists.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
     return (
       <div>
+        {props.queueContent}
         {props.topContent}
         <textarea
+          ref={input}
           aria-label="prompt"
           value={props.text}
           disabled={props.sendDisabled && false}
@@ -107,11 +132,13 @@ vi.mock('@renderer/components/composer/variants/shared/composerTokens', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/usePreference', () => ({
-  usePreference: (key: string) => [key === 'chat.message.font_size' ? 14 : false]
+  usePreference: (key: string) => [
+    key === 'chat.message.font_size' ? 14 : key === 'feature.voice.recognition.model_id' ? null : false
+  ]
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
-  useModels: () => ({
+  useModels: vi.fn((query?: { providerId?: string }) => ({
     models: [
       { providerId: 'openai', apiModelId: 'gpt-image-1', name: 'GPT Image', type: ['image_gen'] },
       { providerId: 'gemini', apiModelId: 'gemini-nano-banana-3', name: 'Nano Banana 3', type: ['image_gen'] },
@@ -120,10 +147,14 @@ vi.mock('@renderer/hooks/useModel', () => ({
         apiModelId: 'gemini-nano-banana-3',
         name: 'Nano Banana 3',
         type: ['image_gen'],
-        endpointTypes: [composerState.vertexEndpoint]
+        endpointTypes: [
+          query?.providerId && composerState.filteredEndpoint
+            ? composerState.filteredEndpoint
+            : composerState.vertexEndpoint
+        ]
       }
-    ]
-  })
+    ].filter((model) => composerState.vertexLoaded || model.providerId !== 'vertexai')
+  }))
 }))
 
 vi.mock('@shared/utils/model', () => ({ isEditImageModel: mockIsEditImageModel }))
@@ -206,7 +237,9 @@ const renderComposer = (props: Partial<React.ComponentProps<typeof PaintingCompo
     onGenerateRandomSeed: vi.fn(),
     ...props
   }
-  const view = render(<PaintingComposer {...(handlers as React.ComponentProps<typeof PaintingComposer>)} />)
+  const view = render(<PaintingComposer {...(handlers as React.ComponentProps<typeof PaintingComposer>)} />, {
+    wrapper: QuickPanelProvider
+  })
   return {
     onPromptChange,
     onGenerate,
@@ -259,6 +292,47 @@ describe('PaintingComposer', () => {
     mockMaterializeInputs.mockResolvedValue({ entries: [], complete: true })
     mockIsEditImageModel.mockReset()
     mockIsEditImageModel.mockReturnValue(false)
+  })
+
+  describe('after dictation failed', () => {
+    beforeEach(() => {
+      const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+        phase: 'failed',
+        error: 'locale_limit_reached',
+        elapsedMs: 0,
+        recoveryAvailable: false
+      })
+      return () => snapshot.mockRestore()
+    })
+
+    it('shows the reason above the prompt and retries into the painting that is open now', async () => {
+      const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+        result: Promise.resolve(),
+        stop: async () => {},
+        cancel: async () => {}
+      })
+      onTestFinished(() => start.mockRestore())
+      const { rerenderPainting } = renderComposer()
+      expect(screen.getByRole('status')).toHaveTextContent('settings.voice.status.locale_limit_reached')
+      rerenderPainting(makePainting({ id: 'p2' }))
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'common.retry' }))
+
+      expect(start).toHaveBeenCalledOnce()
+      expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'p2' })
+      expect(screen.getByLabelText('prompt')).toHaveFocus()
+    })
+
+    it('dismisses the notice and returns to the prompt', async () => {
+      const discard = vi.spyOn(dictationService, 'discard').mockResolvedValue()
+      onTestFinished(() => discard.mockRestore())
+      renderComposer()
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'settings.voice.action.discard' }))
+
+      expect(discard).toHaveBeenCalledOnce()
+      expect(screen.getByLabelText('prompt')).toHaveFocus()
+    })
   })
 
   it('keeps the prompt as plain text', () => {
@@ -602,6 +676,7 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
   const maskDataUrl = 'data:image/png;base64,TUFTSw=='
 
   beforeEach(() => {
+    composerState.filteredEndpoint = undefined
     mockComputeImageNaturalSize.mockReset()
     mockComputeImageNaturalSize.mockResolvedValue(null)
     captured.surfaceProps = undefined
@@ -773,13 +848,19 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
     expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
   })
 
-  function renderVertexComposer(endpoint: EndpointType, compatibleEndpoint?: EndpointType) {
+  function renderVertexComposer(endpoint: EndpointType, compatibleEndpoint?: EndpointType, mask?: string) {
     composerState.vertexEndpoint = endpoint
-    composerState.files = [imageAttachment('base')]
+    composerState.files = composerState.vertexLoaded ? [imageAttachment('base')] : []
     const onConfigChange = vi.fn()
-    renderComposer({
+    const painting = makePainting({
+      providerId: 'vertexai',
+      model: 'gemini-nano-banana-3',
+      prompt: 'edit',
+      maskDataUrl: mask
+    })
+    const { rerenderPainting } = renderComposer({
       onConfigChange,
-      painting: makePainting({ providerId: 'vertexai', model: 'gemini-nano-banana-3' }),
+      painting,
       provider: {
         id: 'vertexai',
         name: 'VertexAI',
@@ -800,8 +881,60 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
         }
       }
     })
-    return onConfigChange
+    return { onConfigChange, painting, rerenderPainting }
   }
+
+  it('clears the hidden mask and keeps Send enabled when the same model refreshes to Vertex', () => {
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'openai-image-generation',
+      'openai-image-generation',
+      maskDataUrl
+    )
+    expect(screen.getByRole('button', { name: 'paintings.mask.active' })).toBeInTheDocument()
+    expect(onConfigChange).not.toHaveBeenCalled()
+
+    composerState.vertexEndpoint = 'google-generate-content'
+    rerenderPainting(painting)
+    expect(screen.queryByRole('button', { name: /paintings.mask/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'send' })).toBeEnabled()
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl: undefined })
+  })
+
+  it('keeps mask editing hidden when only the provider-filtered refresh succeeds', () => {
+    const { painting, rerenderPainting } = renderVertexComposer('google-generate-content', 'openai-image-generation')
+    composerState.filteredEndpoint = 'openai-image-generation'
+    rerenderPainting(painting)
+
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+  })
+
+  it('can apply a new mask after the same model refreshes back from Vertex', () => {
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'google-generate-content',
+      'openai-image-edit'
+    )
+    expect(screen.queryByRole('button', { name: 'paintings.mask.edit' })).not.toBeInTheDocument()
+    composerState.vertexEndpoint = 'openai-image-edit'
+    rerenderPainting(painting)
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.mask.edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply mask' }))
+    expect(onConfigChange).toHaveBeenCalledWith({ maskDataUrl })
+  })
+
+  it('preserves a compatible mask while the model and reference image load under a Vertex default', () => {
+    composerState.vertexLoaded = false
+    const { painting, rerenderPainting, onConfigChange } = renderVertexComposer(
+      'openai-image-edit',
+      'openai-image-edit',
+      maskDataUrl
+    )
+    composerState.vertexLoaded = true
+    rerenderPainting(painting)
+    composerState.files = [imageAttachment('base')]
+    rerenderPainting(painting)
+    expect(onConfigChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'paintings.mask.active' })).toBeInTheDocument()
+  })
 
   it('hides the mask entry where the provider adapter rejects masks', () => {
     renderVertexComposer('google-generate-content')
@@ -818,7 +951,7 @@ describe('PaintingComposer Nano Banana 3 controls', () => {
   it.each(['openai-image-generation', 'openai-image-edit'] as const)(
     'opens and applies a mask on %s under a Vertex default',
     (endpoint) => {
-      const onConfigChange = renderVertexComposer(endpoint, endpoint)
+      const { onConfigChange } = renderVertexComposer(endpoint, endpoint)
       const gallery = screen.getByTestId('painting-image-gallery')
       const maskButton = screen.getByRole('button', { name: 'paintings.mask.edit' })
       expect(gallery).toContainElement(maskButton)

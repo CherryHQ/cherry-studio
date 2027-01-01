@@ -48,7 +48,7 @@ describe('SeedRunner', () => {
     runner.runAll([seeder])
 
     expect(seeder.run).toHaveBeenCalledTimes(1)
-    expect(seeder.run).toHaveBeenCalledWith(dbh.db)
+    expect(seeder.run).toHaveBeenCalledWith(dbh.db, undefined)
 
     const [journal] = await dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:test-seed'))
     expect(journal?.value).toMatchObject({ version: '1.0' })
@@ -68,7 +68,7 @@ describe('SeedRunner', () => {
     expect(seeder.run).not.toHaveBeenCalled()
   })
 
-  it('should re-run seed and update journal when version changed', async () => {
+  it('should re-run seed with the version applied before and update journal when version changed', async () => {
     await dbh.db.insert(appStateTable).values({
       key: 'seed:test-seed',
       value: { version: '0.9' }
@@ -79,6 +79,7 @@ describe('SeedRunner', () => {
     runner.runAll([seeder])
 
     expect(seeder.run).toHaveBeenCalledTimes(1)
+    expect(seeder.run).toHaveBeenCalledWith(dbh.db, '0.9')
     const [journal] = await dbh.db.select().from(appStateTable).where(eq(appStateTable.key, 'seed:test-seed'))
     expect(journal?.value).toMatchObject({ version: '1.0' })
   })
@@ -188,6 +189,68 @@ describe('SeedRunner', () => {
 
     const assistants = await dbh.db.select().from(assistantTable)
     expect(assistants).toHaveLength(1)
+  })
+
+  describe('sidebar shortcuts', () => {
+    const appShortcut = (resourceId: string) => ({
+      type: 'shortcut',
+      id: `sidebar-shortcut:core.app:${resourceId}`,
+      target: { kind: 'resource', locator: { providerId: 'core.app', resourceId } }
+    })
+    const readSidebar = () =>
+      dbh.db.select().from(preferenceTable).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).get()?.value
+
+    it('pins only the core apps on a fresh installation', () => {
+      new SeedRunner(dbh.db).runAll(seeders)
+      new SeedRunner(dbh.db).runAll(seeders)
+
+      expect(readSidebar()).toEqual(['agents', 'assistants', 'translate', 'paintings', 'marketplace'].map(appShortcut))
+    })
+
+    it('removes only the Mobile shortcut from an upgraded sidebar, once', () => {
+      const kept = ['notes', 'scheduled_tasks', 'knowledge', 'marketplace', 'agents'].map(appShortcut)
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db
+        .insert(preferenceTable)
+        .values({
+          scope: 'default',
+          key: 'ui.sidebar_shortcut',
+          value: [...kept.slice(0, 2), appShortcut('phone_remote'), ...kept.slice(2)]
+        })
+        .run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(kept)
+
+      // A later re-pin survives restarts because the removal is journaled.
+      const repinned = [...kept, appShortcut('phone_remote')]
+      dbh.db
+        .update(preferenceTable)
+        .set({ value: repinned })
+        .where(eq(preferenceTable.key, 'ui.sidebar_shortcut'))
+        .run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(repinned)
+    })
+
+    it('appends only Extensions once to an upgraded sidebar that never had it', () => {
+      const stored = [appShortcut('notes'), appShortcut('agents')]
+      dbh.db
+        .insert(appStateTable)
+        .values({ key: BOOTSTRAP_MARKER_KEY, value: { completedAt: 1 } })
+        .run()
+      dbh.db.insert(preferenceTable).values({ scope: 'default', key: 'ui.sidebar_shortcut', value: stored }).run()
+
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual([...stored, appShortcut('marketplace')])
+
+      dbh.db.update(preferenceTable).set({ value: stored }).where(eq(preferenceTable.key, 'ui.sidebar_shortcut')).run()
+      new SeedRunner(dbh.db).runAll(seeders)
+      expect(readSidebar()).toEqual(stored)
+    })
   })
 
   it('seeds a fresh database before DbService is available', () => {

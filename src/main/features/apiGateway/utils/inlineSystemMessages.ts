@@ -84,9 +84,9 @@ function midConversationSystemUnsupported(): Error & { status: number } {
 }
 
 /**
- * Place inline system messages for the resolved target.
- *
- * @throws a 400 naming the beta when the client negotiated it, so it downgrades itself.
+ * @quirk claude-code-inline-system-reminder: mid-turn system steers break cached prefix or 400
+ * @why Non-beta Claude Code steers must stay post-assistant as labeled user content on fallback adapters
+ * @revisit All target adapters accept mid-conversation system roles without hoisting
  */
 export function positionInlineSystemMessages(
   messages: CherryUIMessage[],

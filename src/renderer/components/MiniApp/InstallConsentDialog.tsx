@@ -11,11 +11,11 @@ import {
   DialogContent,
   DialogFooter,
   DialogHeader,
-  DialogTitle,
-  Tooltip
+  DialogTitle
 } from '@cherrystudio/ui'
 import { PermissionChecklist } from '@renderer/components/MiniApp/PermissionChecklist'
 import { UpdateReviewCard } from '@renderer/components/MiniApp/UpdateReviewCard'
+import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import type { InstallDecision, InstallPreview } from '@renderer/hooks/useMiniAppInstallPreview'
 import { resolveLocalizedText } from '@shared/types/miniAppManifest'
 
@@ -110,14 +110,14 @@ export const InstallConsentDialog: FC<{
             )}
             {/* Both lines truncate; hover shows the whole thing — a 64-char name or a 120-char id is legal. */}
             <div className="min-w-0">
-              <Tooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
-                <div className="truncate font-semibold text-base">{name}</div>
-              </Tooltip>
-              <Tooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
-                <div className="truncate text-muted-foreground text-xs">
+              <OverflowTooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
+                <div className="truncate text-base font-semibold">{name}</div>
+              </OverflowTooltip>
+              <OverflowTooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
+                <div className="truncate text-xs text-muted-foreground">
                   {t('miniApp.install.version', { version: preview.manifest.version })} · {preview.manifest.id}
                 </div>
-              </Tooltip>
+              </OverflowTooltip>
             </div>
           </div>
           {/* Right under the identity, in warning colours: "already installed" is the first thing to know. */}
@@ -160,8 +160,8 @@ export const InstallConsentDialog: FC<{
           ) : (
             <section className="flex flex-col gap-2">
               <div className="flex flex-col gap-0.5">
-                <h3 className="font-medium text-sm">{t('miniApp.install.permissions_title')}</h3>
-                <p className="text-muted-foreground text-xs">{t('miniApp.install.permissions_hint')}</p>
+                <h3 className="text-sm font-medium">{t('miniApp.install.permissions_title')}</h3>
+                <p className="text-xs text-muted-foreground">{t('miniApp.install.permissions_hint')}</p>
               </div>
               {/* One list, Android-style: required leaves are ticked and fixed, optional ones the user's to untick. */}
               <PermissionChecklist
@@ -196,7 +196,7 @@ export const InstallConsentDialog: FC<{
                 <span>{t('miniApp.install.clear_data')}</span>
               </ControlRow>
               {relation === 'downgrade' && !clearData && (
-                <p className="text-warning-subtle-foreground text-xs">
+                <p className="text-xs text-warning-subtle-foreground">
                   {t('miniApp.install.downgrade_keep_data_warning', { installed: installed.version })}
                 </p>
               )}

@@ -12,16 +12,19 @@ import {
   CloseConversationTabsContext,
   findClosableConversationTabIds,
   type OpenTabOptions,
+  subscribeCloseConversationTabs,
   TabsContext,
   type TabsContextValue,
   useConversationNavigationOwner
 } from '@renderer/hooks/tab'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { TabLruManager } from '@renderer/services/TabLruManager'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { getDefaultRouteTitle, isPageTitledRoute, isTopLevelRoute } from '@renderer/utils/routeTitle'
 import type { Tab, TabSavedState } from '@shared/data/cache/cacheValueTypes'
 
+import { getSidebarLayout } from '../Sidebar'
 import { type PinnedTabFeedbackEpisode, pinnedTabFeedbackService } from './PinnedTabFeedbackService'
 
 const logger = loggerService.withContext('TabsProvider')
@@ -70,10 +73,8 @@ function isTransientMiniAppTab(tab: Tab): boolean {
 }
 
 /**
- * Reconcile persisted pinned tabs against routes that have since been removed or relocated: drop
- * `/app/library` pins outright, and redirect `/app/openclaw` pins to `/app/code` (deduping so the
- * redirect never produces a second Code pin). `changed` is true when anything was dropped or
- * rewritten, signalling the caller to write the reconciled list back to the persistent cache.
+ * Reconcile persisted pins with removed or relocated routes. A change signals that the
+ * caller should write the reconciled list back to the persistent cache.
  */
 export function migratePinnedTabs(pinnedTabs: Tab[]): { tabs: Tab[]; changed: boolean } {
   let hasCodePin = pinnedTabs.some((tab) => routePathOfTab(tab) === CODE_ROUTE_PATH)
@@ -188,11 +189,10 @@ function computeInitialSession(params: {
   includePinnedTabs: boolean
   initialDefaultTab: Tab | null
   pinnedTabs: Tab[]
-  persistedNormalTabs: Tab[]
+  restorableNormalTabs: Tab[]
   persistedActiveTabId: string
 }): InitialSession {
-  const { includePinnedTabs, initialDefaultTab, pinnedTabs, persistedNormalTabs, persistedActiveTabId } = params
-  const restorableNormalTabs = persistedNormalTabs.filter((tab) => !isTransientMiniAppTab(tab))
+  const { includePinnedTabs, initialDefaultTab, pinnedTabs, restorableNormalTabs, persistedActiveTabId } = params
 
   const freshSession: InitialSession = {
     normalTabs:
@@ -252,12 +252,14 @@ export function TabsProvider({
   // Route-derived tab titles are localized, so recompute them on language change.
   const { i18n } = useTranslation()
   const language = i18n.language
+  const isMinimal = useMinimalModePreference()
 
   // Pinned tabs - persistent storage. The setter natively supports functional
   // updates resolved against the latest persisted value, so callers can use
   // `setPinnedTabs(prev => ...)` directly (no manual ref mirroring needed).
   const [pinnedTabs, persistPinnedTabs] = usePersistCache('ui.tab.pinned_tabs')
   const readPinnedTabs = usePersistCacheReader('ui.tab.pinned_tabs')
+  const readSidebarWidth = usePersistCacheReader('ui.sidebar.width')
 
   // Whether a tab's `isPinned` should route it into the persistent pinned list. The main
   // window surfaces pinned tabs, so it follows the flag. A detached sub-window passes
@@ -279,10 +281,11 @@ export function TabsProvider({
   // have to be reworked (e.g. re-seed when the hydrated value arrives) before that change lands.
   const initialSessionRef = useRef<InitialSession | null>(null)
   if (!initialSessionRef.current) {
-    const restorableNormals = (persistedNormalTabs ?? []).filter((tab) => !isTransientMiniAppTab(tab))
+    const restorableNormalTabs = (persistedNormalTabs ?? []).filter((tab) => !isTransientMiniAppTab(tab))
+
     const initialPins =
       includePinnedTabs && !pinnedTabFeedbackService.episode.closed
-        ? repairPinnedTabs(pinnedTabs, restorableNormals).tabs
+        ? repairPinnedTabs(pinnedTabs, restorableNormalTabs).tabs
         : []
     initialSessionRef.current = computeInitialSession({
       includePinnedTabs,
@@ -290,7 +293,7 @@ export function TabsProvider({
       // Check the active-pinned tab against the migrated set that actually renders, not the raw
       // persisted pins — a pin dropped/redirected by migratePinnedTabs must not resolve as active.
       pinnedTabs: initialPins,
-      persistedNormalTabs: persistedNormalTabs ?? [],
+      restorableNormalTabs,
       persistedActiveTabId: persistedActiveTabId ?? ''
     })
   }
@@ -486,6 +489,29 @@ export function TabsProvider({
       }
     },
     [setPinnedTabs, storesPinned]
+  )
+
+  const replaceActiveRoute = useCallback<TabsContextValue['replaceActiveRoute']>(
+    (url, options) => {
+      if (!includePinnedTabs || isMinimal || getSidebarLayout(readSidebarWidth()) === 'hidden') return
+      if (!url.startsWith('/') || url.startsWith('//')) return
+      const tab = projectedTabsRef.current.find((item) => item.id === activeTabIdRef.current)
+      if (!tab || tab.type !== 'route') return
+      if (tab.url === url) return tab.id
+      if (tab.isPinned) return
+
+      updateTab(tab.id, {
+        url,
+        title: options?.title || getDefaultRouteTitle(url),
+        icon: options?.icon,
+        iconFallback: undefined,
+        metadata: options?.metadata,
+        savedState: undefined,
+        lastAccessTime: Date.now()
+      })
+      return tab.id
+    },
+    [includePinnedTabs, isMinimal, readSidebarWidth, updateTab]
   )
 
   const setActiveTab = useCallback(
@@ -723,7 +749,8 @@ export function TabsProvider({
   // Listen for tab attach requests (from Main Process)
   useIpcOn('tab.attached', (tabData) => attachTab(tabData))
 
-  useConversationNavigationOwner({ tabs, activeTabId, openTab, setActiveTab })
+  useConversationNavigationOwner({ tabs, activeTabId, openTab, replaceActiveRoute, setActiveTab })
+  useEffect(() => subscribeCloseConversationTabs(closeConversationTabs), [closeConversationTabs])
 
   /**
    * Get the currently active tab
@@ -746,6 +773,7 @@ export function TabsProvider({
 
     // High-level Tab operations
     openTab,
+    replaceActiveRoute,
 
     // Pin operations
     pinTab,

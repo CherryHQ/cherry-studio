@@ -3,7 +3,7 @@ import { isToolUIPart } from 'ai'
 import { getCanonicalToolDisplayTitle, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { ToolCallView } from '@renderer/components/chat/messages/tools/model/toolCallView'
-import { AgentToolsType } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
+import { isAskUserQuestionToolName } from '@renderer/components/chat/messages/tools/shared/agentToolTypes'
 import { getPartParentToolCallId } from '@renderer/components/chat/messages/tools/toolParentMetadata'
 import { APPROVAL_REQUESTED } from '@renderer/components/chat/messages/tools/toolResponse'
 import type { MessageToolApprovalMatch } from '@renderer/components/chat/messages/types'
@@ -155,7 +155,7 @@ export function findNextPendingPermissionRequest(
           : undefined
       const hasExplicitPermissionOptions =
         Array.isArray(cherryMeta?.approval?.options) && cherryMeta.approval.options.length > 0
-      if (!approvalId || (toolName === AgentToolsType.AskUserQuestion && !hasExplicitPermissionOptions)) continue
+      if (!approvalId || (isAskUserQuestionToolName(toolName) && !hasExplicitPermissionOptions)) continue
       const toolCall = projectToolCall(part)
       if (!toolCall) continue
 

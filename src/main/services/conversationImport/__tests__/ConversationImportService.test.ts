@@ -5,6 +5,7 @@ import path from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 
 import { setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import Database from 'better-sqlite3'
 import { eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +23,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { getImportedHistoryState } from '@data/services/importedSessionHistory'
-import { agentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { BaseService } from '@main/core/lifecycle'
 
 import { ConversationImportService } from '../ConversationImportService'
@@ -36,11 +37,14 @@ describe('local history atomic import', () => {
   const dbh = setupTestDatabase()
   let root: string
   let service: ConversationImportService
+  let agentWorkspaceStorageService: AgentWorkspaceStorageService
   beforeEach(async () => {
     root = await mkdtemp(path.join(tmpdir(), 'cherry-history-db-'))
     await mkdir(path.join(root, 'source'))
     vi.mocked(application.getPath).mockImplementation((key, filename) => path.join(root, key, filename ?? ''))
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     service = new ConversationImportService()
     dbh.db
       .insert(agentTable)
@@ -55,6 +59,7 @@ describe('local history atomic import', () => {
     service.cancel('window')
     service.cancel('other-window')
     vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
     await rm(root, { recursive: true, force: true })
   })
   async function source(id = 'source', timestamps = ['2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'], cwd?: string) {
@@ -91,6 +96,21 @@ describe('local history atomic import', () => {
     )
     return { ...result, scan }
   }
+  it('allows retry after an interrupted Claude Code transcript is completed', async () => {
+    const file = await source()
+    const complete = await readFile(file, 'utf8')
+    await writeFile(file, complete.slice(0, -1))
+    const partial = await preview()
+    const { ref } = partial.items[0]
+    expect((await service.commit('window', partial.previewId, [ref]))[0].status).toBe('failed')
+    expect(counts()).toEqual([0, 0, 0, 0])
+
+    await writeFile(file, complete)
+    const repaired = await service.preview('window', partial.scan.scanId, 'pi', [{ ref }])
+    const [result] = await service.commit('window', repaired.previewId, [ref])
+    expect(result.status).toBe('imported')
+    expect(agentSessionMessageService.listSessionMessages(result.sessionId!).items).toHaveLength(2)
+  })
   it('rejects conflicting Claude copies before importing any version', async () => {
     const file = await source()
     await writeFile(
@@ -345,6 +365,7 @@ describe('local history atomic import', () => {
     )
     expect(counts()).toEqual(before)
     expect(prepared.items.every((item) => item.diagnostics.length === 0)).toBe(true)
+    await writeFile(path.join(sourceRoot, 'session_index.jsonl'), JSON.stringify({ id: 'other', thread_name: 'Other' }))
     const outcomes = await service.commit(
       'window',
       prepared.previewId,

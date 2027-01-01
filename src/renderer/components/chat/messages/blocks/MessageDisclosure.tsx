@@ -16,8 +16,12 @@ export interface MessageDisclosureContextValue {
 
 const MessageDisclosureContext = createContext<MessageDisclosureContextValue | null>(null)
 
+export function useOptionalMessageDisclosure() {
+  return use(MessageDisclosureContext)
+}
+
 export function useMessageDisclosure(): MessageDisclosureContextValue {
-  const context = use(MessageDisclosureContext)
+  const context = useOptionalMessageDisclosure()
   if (!context) {
     throw new Error('useMessageDisclosure must be used within MessageDisclosure.Root')
   }
@@ -66,10 +70,7 @@ function Root({
           if (expanded === undefined) setUncontrolledExpanded(next)
           onExpandedChange?.(next)
         },
-        {
-          enterReadingMode: next,
-          ...(settleAfterMs !== undefined && { settleAfterMs })
-        }
+        { settleAfterMs }
       )
     },
     [expanded, onExpandedChange, setUncontrolledExpanded, settleAfterMs, withScrollAnchor]
@@ -86,7 +87,7 @@ function Root({
 
   return (
     <MessageDisclosureContext value={value}>
-      <div ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
+      <div data-expands-down ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
         {children}
       </div>
     </MessageDisclosureContext>
@@ -101,7 +102,7 @@ interface HeaderProps {
 
 function Header({ id, className, children }: HeaderProps) {
   return (
-    <div id={id} className={cn('flex max-w-full items-center gap-1.5', className)}>
+    <div id={id} className={cn('flex max-w-full items-center gap-1.5 select-none', className)}>
       {children}
     </div>
   )
@@ -113,10 +114,12 @@ interface TriggerProps {
   'data-testid'?: string
   chevron?: 'always' | 'hover' | 'none'
   expandable?: boolean
+  ref?: React.Ref<HTMLButtonElement>
   children: React.ReactNode
 }
 
 function Trigger({
+  ref,
   className,
   'aria-labelledby': ariaLabelledBy,
   'data-testid': testId,
@@ -128,6 +131,7 @@ function Trigger({
 
   return (
     <button
+      ref={ref}
       type="button"
       aria-labelledby={ariaLabelledBy}
       aria-expanded={expandable ? isExpanded : undefined}
@@ -136,7 +140,7 @@ function Trigger({
       data-testid={testId}
       onClick={expandable ? toggle : undefined}
       className={cn(
-        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
+        'group/disclosure-trigger flex min-h-7 max-w-full min-w-0 flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
         expandable && 'cursor-pointer hover:text-foreground',
         className
       )}>

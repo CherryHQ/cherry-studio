@@ -40,6 +40,7 @@ vi.mock('ws', () => {
 })
 
 import { createSlackAdapter } from '../slack/SlackAdapter'
+import { connectWithRuntime } from './connectWithRuntime'
 
 // Helper to build a mock Response
 function mockJsonResponse(data: unknown, ok = true, status = 200): Response {
@@ -151,6 +152,54 @@ describe('SlackAdapter', () => {
 
   // ─── Connection Lifecycle ─────────────────────────────────
 
+  it.each([
+    ['auth.test', 'invalid_auth'],
+    ['auth.test', 'not_allowed_token_type'],
+    ['apps.connections.open', 'not_allowed_token_type']
+  ])('stops before opening a socket when %s rejects the token with %s', async (method, error) => {
+    vi.useFakeTimers()
+    if (method === 'apps.connections.open') {
+      mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, user_id: BOT_USER_ID }))
+    }
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: false, error }))
+    const runtime = await connectWithRuntime(createAdapter())
+    runtime.retryNow()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mockNetFetch).toHaveBeenCalledTimes(method === 'auth.test' ? 1 : 2)
+    expect(mockWsInstances).toHaveLength(0)
+  })
+
+  it('includes bot identity lookup in the handshake deadline', async () => {
+    vi.useFakeTimers()
+    const identity = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(identity.promise)
+    const connecting = connectWithRuntime(createAdapter())
+    await vi.advanceTimersByTimeAsync(29_000)
+    identity.resolve(mockJsonResponse({ ok: true, user_id: BOT_USER_ID }))
+    await connecting
+    const first = mockWsInstances[0]
+    first.emit('open')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(first.close).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(mockWsInstances).toHaveLength(2)
+  })
+
+  it('replaces an open socket that never receives hello', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    await connectWithRuntime(adapter)
+    const stalled = mockWsInstances[0]
+    stalled.emit('open')
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(stalled.close).toHaveBeenCalledOnce()
+    expect(mockWsInstances).toHaveLength(2)
+    stalled.emit('message', Buffer.from(JSON.stringify({ type: 'hello' })))
+    expect(adapter.connected).toBe(false)
+    simulateHello()
+    expect(adapter.connected).toBe(true)
+  })
+
   it('connect() calls auth.test and apps.connections.open, then opens WebSocket', async () => {
     await connectAdapter()
 
@@ -246,21 +295,24 @@ describe('SlackAdapter', () => {
 
   // ─── Incoming Messages ────────────────────────────────────
 
-  it('emits message event for incoming text messages', async () => {
+  it.each(['Hello agent', '/new-project demo', '/whoami-info'])('forwards %s as a message', async (text) => {
     const adapter = await connectAdapter()
     const messageSpy = vi.fn()
+    const commandSpy = vi.fn()
     adapter.on('message', messageSpy)
+    adapter.on('command', commandSpy)
 
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'Hello agent' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text })
 
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
 
+    expect(commandSpy).not.toHaveBeenCalled()
     expect(messageSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         chatId: 'C0ALLOWED',
         userId: USER1_ID,
         userName: 'Test User',
-        text: 'Hello agent'
+        text
       })
     )
   })
@@ -274,7 +326,7 @@ describe('SlackAdapter', () => {
     })
   })
 
-  it('strips bot mentions from incoming text', async () => {
+  it.each(['Hello agent', '<@U02OWNER1>', '<@U02OWNER1> /new'])('keeps %s after the bot mention', async (text) => {
     const adapter = await connectAdapter()
     const messageSpy = vi.fn()
     adapter.on('message', messageSpy)
@@ -282,11 +334,11 @@ describe('SlackAdapter', () => {
     simulateMessageEvent({
       channel: 'C0ALLOWED',
       user: USER1_ID,
-      text: `<@${BOT_USER_ID}> Hello agent`
+      text: `<@${BOT_USER_ID}> ${text}`
     })
 
     await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
-    expect(messageSpy).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hello agent' }))
+    expect(messageSpy).toHaveBeenCalledWith(expect.objectContaining({ text }))
   })
 
   it('ignores messages with subtypes (edits, deletes, etc.)', async () => {
@@ -429,6 +481,55 @@ describe('SlackAdapter', () => {
     expect(messageSpy).not.toHaveBeenCalled()
   })
 
+  it('isolates Slack threads while keeping text commands in the originating conversation', async () => {
+    const adapter = await connectAdapter()
+    const message = vi.fn()
+    const command = vi.fn()
+    adapter.on('message', message)
+    adapter.on('command', command)
+    const channel = 'C0ALLOWED'
+    const event = { channel, user: USER1_ID, thread_ts: '1700000000.000120' }
+    simulateMessageEvent({ ...event, ts: '1700000002.000100', text: 'Check A' }, 'a')
+    simulateMessageEvent({ ...event, thread_ts: '1700000001.000120', ts: '1700000003.000100', text: 'Check B' }, 'b')
+    simulateMessageEvent({ ...event, ts: '1700000004.000100', text: '/new' }, 'reset')
+    await vi.waitFor(() => expect(command).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(message).toHaveBeenCalledTimes(2))
+    const first = message.mock.calls.find(([m]) => m.text === 'Check A')?.[0]
+    const second = message.mock.calls.find(([m]) => m.text === 'Check B')?.[0]
+    expect(first).toMatchObject({ chatId: channel, messageId: event.thread_ts, replyInThread: true })
+    expect(first.conversationId).toBeTruthy()
+    expect(second.conversationId).toBeTruthy()
+    expect(second.conversationId).not.toBe(first.conversationId)
+    expect(command.mock.calls[0][0]).toMatchObject({
+      conversationId: first.conversationId,
+      messageId: event.thread_ts,
+      replyInThread: true
+    })
+  })
+
+  it('keeps concurrent Slack threads separate through draft edits and continuation chunks', async () => {
+    vi.useFakeTimers()
+    const adapter = createAdapter()
+    const a = { replyInThread: true, replyToMessageId: '1700000000.000120' }
+    const b = { replyInThread: true, replyToMessageId: '1700000001.000120' }
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: 'draft-a' }))
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ ok: true, ts: 'draft-b' }))
+    await adapter.onTextUpdate('C0ALLOWED', 'Preview A', a)
+    await adapter.onTextUpdate('C0ALLOWED', 'Preview B', b)
+    await adapter.onStreamComplete('C0ALLOWED', 'Final B', b)
+    const done = adapter.onStreamComplete('C0ALLOWED', 'a'.repeat(4000) + 'end', a)
+    await vi.runAllTimersAsync()
+    await done
+    const requests = (method: string) =>
+      mockNetFetch.mock.calls.filter(([url]) => url.endsWith(method)).map(([, init]) => JSON.parse(init.body))
+    expect(requests('chat.postMessage').map((body) => body.thread_ts)).toEqual([
+      a.replyToMessageId,
+      b.replyToMessageId,
+      a.replyToMessageId
+    ])
+    expect(requests('chat.update').map((body) => body.ts)).toEqual(['draft-b', 'draft-a'])
+  })
+
   // ─── Slash Commands (from text) ───────────────────────────
 
   it('emits command event for /new text message', async () => {
@@ -444,7 +545,53 @@ describe('SlackAdapter', () => {
     )
   })
 
+  it.each([
+    ['/new', 'new'],
+    ['/new with arguments', 'new'],
+    ['/new@cherrybot', 'new'],
+    ['/whoami?', 'whoami']
+  ])('extracts the %s text slash command', async (text, expectedCommand) => {
+    const adapter = await connectAdapter()
+    const commandSpy = vi.fn()
+    const messageSpy = vi.fn()
+    adapter.on('command', commandSpy)
+    adapter.on('message', messageSpy)
+
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text })
+
+    if (expectedCommand === 'whoami') {
+      await vi.waitFor(() =>
+        expect(mockNetFetch.mock.calls.some(([url]) => String(url).includes('chat.postMessage'))).toBe(true)
+      )
+      expect(commandSpy).not.toHaveBeenCalled()
+    } else {
+      await vi.waitFor(() => expect(commandSpy).toHaveBeenCalledTimes(1))
+      expect(commandSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ chatId: 'C0ALLOWED', userId: USER1_ID, command: expectedCommand })
+      )
+    }
+    expect(messageSpy).not.toHaveBeenCalled()
+  })
+
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
+
+  it('keeps inbound order while acknowledging slash commands immediately', async () => {
+    const adapter = await connectAdapter()
+    const order: string[] = []
+    adapter.on('message', () => order.push('message'))
+    adapter.on('command', () => order.push('new'))
+    const reaction = Promise.withResolvers<Response>()
+    mockNetFetch.mockReturnValueOnce(reaction.promise)
+
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: 'first' })
+    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: '' }, 'env-skipped')
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    simulateSlashCommand({ command: '/new', channel_id: 'C0ALLOWED', user_id: USER1_ID })
+    expect(mockWsInstance!.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-cmd-1' }))
+    reaction.resolve(mockJsonResponse({ ok: true }))
+    await vi.waitFor(() => expect(order).toHaveLength(2))
+    expect(order).toEqual(['message', 'new'])
+  })
 
   it('emits command event for slash_commands envelope', async () => {
     const adapter = await connectAdapter()
@@ -540,7 +687,7 @@ describe('SlackAdapter', () => {
 
     // Verify the download used Bearer auth
     const fileFetchCall = mockNetFetch.mock.calls.find((c: unknown[]) => (c[0] as string).includes('files.slack.com'))
-    expect(fileFetchCall![1]).toEqual({ headers: { Authorization: 'Bearer xoxb-test-token' } })
+    expect(fileFetchCall![1]).toEqual({ redirect: 'error', headers: { Authorization: 'Bearer xoxb-test-token' } })
   })
 
   // ─── Streaming ────────────────────────────────────────────
@@ -694,7 +841,7 @@ describe('SlackAdapter', () => {
     it('ignores late close events from a retired socket after disconnect envelope', async () => {
       const adapter = createAdapter()
       try {
-        await adapter.connect()
+        await connectWithRuntime(adapter)
         const ws1 = mockWsInstances[0]
         ws1.close.mockImplementation(() => {
           ws1.readyState = 2
@@ -732,7 +879,7 @@ describe('SlackAdapter', () => {
     it('schedules only one reconnect when disconnect envelope closes the socket synchronously', async () => {
       const adapter = createAdapter()
       try {
-        await adapter.connect()
+        await connectWithRuntime(adapter)
         const ws1 = mockWsInstances[0]
         ws1.close.mockImplementation((code?: number, reason?: string) => {
           ws1.readyState = 3
@@ -764,7 +911,7 @@ describe('SlackAdapter', () => {
     it('clears pingTimer on socket close and prevents duplicate ping intervals on repeated or stale open', async () => {
       const adapter = createAdapter()
       try {
-        await adapter.connect()
+        await connectWithRuntime(adapter)
         const ws1 = mockWsInstances[0]
         ws1.emit('open')
         ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
@@ -796,7 +943,7 @@ describe('SlackAdapter', () => {
     it('ignores stale message and disconnect envelopes from a retired socket', async () => {
       const adapter = createAdapter()
       try {
-        await adapter.connect()
+        await connectWithRuntime(adapter)
         const ws1 = mockWsInstances[0]
         ws1.emit('open')
         ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
@@ -843,34 +990,30 @@ describe('SlackAdapter', () => {
     it('deduplicates overlapping reconnects and cancels in-flight reconnect on disconnect()', async () => {
       const adapter = createAdapter()
       try {
-        await adapter.connect()
+        await connectWithRuntime(adapter)
         const ws1 = mockWsInstances[0]
         ws1.emit('open')
         ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello', type: 'hello' })))
 
-        let rejectOpen!: (error: Error) => void
-        const baseFetch = mockNetFetch.getMockImplementation()!
-        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
-          if (typeof url === 'string' && url.includes('apps.connections.open')) {
-            return new Promise((_resolve, reject) => {
-              rejectOpen = reject
-            })
-          }
-          return baseFetch(url, init)
-        })
+        const opening = Promise.withResolvers<Response>()
+        mockNetFetch.mockClear().mockReturnValueOnce(opening.promise)
 
         ws1.readyState = 3
         ws1.emit('close', 1006, Buffer.from('drop'))
         ws1.emit('close', 1006, Buffer.from('drop'))
 
         await vi.advanceTimersByTimeAsync(1_000)
-        expect(vi.getTimerCount()).toBe(0)
-
         const logSpy = vi.fn()
         adapter.on('log', logSpy)
         await adapter.disconnect()
-        rejectOpen(new Error('network error'))
-        await vi.advanceTimersByTimeAsync(0)
+        opening.reject(new Error('network error'))
+        await vi.advanceTimersByTimeAsync(60_000)
+
+        expect(mockNetFetch).toHaveBeenCalledOnce()
+        expect(mockNetFetch).toHaveBeenCalledWith(
+          expect.stringContaining('apps.connections.open'),
+          expect.objectContaining({ signal: expect.objectContaining({ aborted: true }) })
+        )
 
         expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
         expect(vi.getTimerCount()).toBe(0)
@@ -878,6 +1021,403 @@ describe('SlackAdapter', () => {
       } finally {
         await adapter.disconnect()
       }
+    })
+
+    it('aborts the in-flight apps.connections.open fetch on disconnect() and abortConnect()', async () => {
+      const adapter1 = createAdapter()
+      try {
+        await connectWithRuntime(adapter1)
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-1', type: 'hello' })))
+
+        let capturedSignal: AbortSignal | undefined
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            capturedSignal = init?.signal ?? undefined
+            return new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                'abort',
+                () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+                { once: true }
+              )
+            })
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+        await vi.advanceTimersByTimeAsync(1_000)
+
+        expect(capturedSignal).toBeInstanceOf(AbortSignal)
+        expect(capturedSignal!.aborted).toBe(false)
+
+        const logSpy = vi.fn()
+        adapter1.on('log', logSpy)
+        await adapter1.disconnect()
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(capturedSignal!.aborted).toBe(true)
+        expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+        expect(vi.getTimerCount()).toBe(0)
+        expect(mockWsInstances).toHaveLength(1)
+      } finally {
+        await adapter1.disconnect()
+      }
+
+      mockNetFetch.mockImplementation((url: string) => {
+        if (typeof url === 'string') {
+          if (url.includes('auth.test')) {
+            return Promise.resolve(mockJsonResponse({ ok: true, user_id: BOT_USER_ID }))
+          }
+          if (url.includes('apps.connections.open')) {
+            return Promise.resolve(mockJsonResponse({ ok: true, url: 'wss://slack.test/ws' }))
+          }
+        }
+        return Promise.resolve(mockJsonResponse({ ok: true }))
+      })
+
+      const startWsCount = mockWsInstances.length
+      const adapter2 = createAdapter({ channelId: 'ch-slack-2' })
+      try {
+        await connectWithRuntime(adapter2)
+        const ws2 = mockWsInstances[startWsCount]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+
+        let capturedSignal: AbortSignal | undefined
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            capturedSignal = init?.signal ?? undefined
+            return new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener(
+                'abort',
+                () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+                { once: true }
+              )
+            })
+          }
+          return baseFetch(url, init)
+        })
+
+        ws2.readyState = 3
+        ws2.emit('close', 1006, Buffer.from('drop'))
+        await vi.advanceTimersByTimeAsync(1_000)
+
+        expect(capturedSignal).toBeInstanceOf(AbortSignal)
+        expect(capturedSignal!.aborted).toBe(false)
+
+        const logSpy = vi.fn()
+        adapter2.on('log', logSpy)
+        adapter2.abortConnect()
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(capturedSignal!.aborted).toBe(true)
+        expect(logSpy).not.toHaveBeenCalledWith(expect.objectContaining({ level: 'error' }))
+        expect(vi.getTimerCount()).toBe(0)
+        expect(mockWsInstances).toHaveLength(startWsCount + 1)
+      } finally {
+        await adapter2.disconnect()
+      }
+    })
+
+    it('allows a fresh connect() after disconnect() while an earlier reconnect fetch is still unsettled', async () => {
+      const adapter = createAdapter()
+      try {
+        await adapter.connect()
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-1', type: 'hello' })))
+
+        let reconnectCalls = 0
+        let staleSignal: AbortSignal | undefined
+        let resolveStale!: (value: Response) => void
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            reconnectCalls++
+            if (reconnectCalls === 1) {
+              staleSignal = init?.signal ?? undefined
+              return new Promise<Response>((resolve) => {
+                resolveStale = resolve
+              })
+            }
+            return Promise.resolve(mockJsonResponse({ ok: true, url: 'wss://slack.test/ws-fresh' }))
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+        void adapter.reconnect()
+        await vi.advanceTimersByTimeAsync(0)
+
+        await adapter.disconnect()
+        await adapter.connect()
+
+        expect(staleSignal?.aborted).toBe(true)
+        expect(mockWsInstances).toHaveLength(2)
+
+        const ws2 = mockWsInstances[1]
+        ws2.emit('open')
+        ws2.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-2', type: 'hello' })))
+        expect(adapter.connected).toBe(true)
+
+        resolveStale(mockJsonResponse({ ok: true, url: 'wss://slack.test/ws-stale' }))
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(mockWsInstances).toHaveLength(2)
+        expect(ws2.close).not.toHaveBeenCalled()
+        expect(adapter.connected).toBe(true)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('keeps slow backoff if a retry brought forward by network recovery closes before hello', async () => {
+      const adapter = createAdapter()
+      try {
+        const runtime = await connectWithRuntime(adapter)
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-1', type: 'hello' })))
+
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            return Promise.resolve(mockJsonResponse({ ok: false }, false, 500))
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+
+        await vi.advanceTimersByTimeAsync(60 * 60_000)
+        mockNetFetch.mockImplementation(baseFetch)
+        runtime.retryNow()
+        await runtime.flush()
+        expect(mockWsInstances).toHaveLength(2)
+
+        const ws2 = mockWsInstances[1]
+        ws2.readyState = 3
+        ws2.emit('close', 1006, Buffer.from('drop-before-hello'))
+        await vi.advanceTimersByTimeAsync(10 * 60_000 - 1)
+        expect(mockWsInstances).toHaveLength(2)
+        await vi.advanceTimersToNextTimerAsync()
+        expect(mockWsInstances).toHaveLength(3)
+        simulateHello()
+        expect(adapter.connected).toBe(true)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+
+    it('stops reconnecting immediately when apps.connections.open returns a fatal auth error', async () => {
+      const adapter = createAdapter()
+      try {
+        await connectWithRuntime(adapter)
+        const ws1 = mockWsInstances[0]
+        ws1.emit('open')
+        ws1.emit('message', Buffer.from(JSON.stringify({ envelope_id: 'env-hello-1', type: 'hello' })))
+
+        const baseFetch = mockNetFetch.getMockImplementation()!
+        mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+          if (typeof url === 'string' && url.includes('apps.connections.open')) {
+            return Promise.resolve(mockJsonResponse({ ok: false, error: 'invalid_auth' }))
+          }
+          return baseFetch(url, init)
+        })
+
+        ws1.readyState = 3
+        ws1.emit('close', 1006, Buffer.from('drop'))
+
+        mockNetFetch.mockClear()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(mockNetFetch).toHaveBeenCalledOnce()
+        expect(mockWsInstances).toHaveLength(1)
+        expect(adapter.connected).toBe(false)
+      } finally {
+        await adapter.disconnect()
+      }
+    })
+  })
+
+  describe('file download hardening and retry deduplication', () => {
+    it('refuses to send bot token to non-Slack or insecure file download URLs', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      const rejected = [
+        { url_private: 'https://attacker.example/steal.png' },
+        { url_private: 'http://files.slack.com/downgrade.pdf', mimetype: 'application/pdf' },
+        { url_private: 'blob:https://files.slack.com/file' },
+        { url_private: 'https://app.slack.com/file' },
+        { url_private: 'https://cdn.slack-edge.com/file' },
+        { url_private: 'https://files.slack.com:8443/file' },
+        { url_private: 'https://files.slack.com/remote', is_external: true },
+        { url_private: 'https://files.slack.com/external', mode: 'external' }
+      ]
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'check attachments',
+        subtype: 'file_share',
+        files: rejected.map((file) => ({ id: 'F', name: 'test.png', size: 128, mimetype: 'image/png', ...file }))
+      })
+
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+      const calledUrls = mockNetFetch.mock.calls.map(([url]) => String(url))
+      for (const file of rejected) expect(calledUrls).not.toContain(file.url_private)
+      expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
+      expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+    })
+
+    it('drops an image-only event when Slack returns a sign-in page', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+      const url = 'https://files.slack.com/unknown.png'
+      const response = new Response('<html>Sign in</html>', { headers: { 'content-type': 'text/html' } })
+      const baseFetch = mockNetFetch.getMockImplementation()!
+      mockNetFetch.mockImplementation((input: string, init?: RequestInit) =>
+        input === url ? Promise.resolve(response) : baseFetch(input, init)
+      )
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: '',
+        subtype: 'file_share',
+        files: [{ id: 'F', name: 'unknown.png', mimetype: 'image/png', size: 1, url_private: url }]
+      })
+      await vi.waitFor(() => expect(response.bodyUsed).toBe(true))
+      expect(messageSpy).not.toHaveBeenCalled()
+    })
+
+    it('rejects HTTP 200 HTML login pages for images and non-HTML files and cancels unread streams', async () => {
+      const adapter = await connectAdapter()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      let imageCancelled = false
+      let fileCancelled = false
+      const makeHtmlResponse = (onCancel: () => void) =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('<html>Sign in to Slack</html>'))
+            },
+            cancel() {
+              onCancel()
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+        )
+
+      const baseFetch = mockNetFetch.getMockImplementation()!
+      mockNetFetch.mockImplementation((url: string, init?: RequestInit) => {
+        if (url === 'https://files.slack.com/photo.png') {
+          return Promise.resolve(makeHtmlResponse(() => (imageCancelled = true)))
+        }
+        if (url === 'https://files.slack.com/report.pdf') {
+          return Promise.resolve(makeHtmlResponse(() => (fileCancelled = true)))
+        }
+        return baseFetch(url, init)
+      })
+
+      simulateMessageEvent({
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'check html rejection',
+        subtype: 'file_share',
+        files: [
+          {
+            id: 'F1',
+            name: 'photo.png',
+            mimetype: 'image/png',
+            size: 128,
+            url_private: 'https://files.slack.com/photo.png'
+          },
+          {
+            id: 'F2',
+            name: 'report.pdf',
+            mimetype: 'application/pdf',
+            size: 128,
+            url_private: 'https://files.slack.com/report.pdf'
+          }
+        ]
+      })
+
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+      expect(messageSpy.mock.calls[0][0].images).toBeUndefined()
+      expect(messageSpy.mock.calls[0][0].files).toBeUndefined()
+      for (const name of ['photo.png', 'report.pdf']) {
+        expect(mockNetFetch).toHaveBeenCalledWith(
+          `https://files.slack.com/${name}`,
+          expect.objectContaining({ redirect: 'error' })
+        )
+      }
+      expect(imageCancelled).toBe(true)
+      expect(fileCancelled).toBe(true)
+    })
+
+    it('deduplicates Socket Mode redeliveries across reconnects while acknowledging them', async () => {
+      vi.useFakeTimers()
+      const adapter = createAdapter()
+      await connectWithRuntime(adapter)
+      mockWsInstance!.emit('open')
+      simulateHello()
+      const messageSpy = vi.fn()
+      adapter.on('message', messageSpy)
+
+      const baseEvent = {
+        type: 'message',
+        channel: 'C0ALLOWED',
+        user: USER1_ID,
+        text: 'Run once',
+        ts: '9999.0001'
+      }
+
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(JSON.stringify({ envelope_id: 'env-retry-1', type: 'events_api', payload: { event: baseEvent } }))
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(messageSpy).toHaveBeenCalledOnce()
+      mockWsInstance!.emit('close', 1006, Buffer.from('drop'))
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(mockWsInstances).toHaveLength(2)
+      mockWsInstance!.emit('open')
+      simulateHello()
+      await vi.waitFor(() => expect(messageSpy).toHaveBeenCalledTimes(1))
+
+      // Duplicate envelope_id redelivery
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(JSON.stringify({ envelope_id: 'env-retry-1', type: 'events_api', payload: { event: baseEvent } }))
+      )
+      // Slack Socket Mode retry_attempt redelivery with a new envelope_id
+      mockWsInstance!.emit(
+        'message',
+        Buffer.from(
+          JSON.stringify({
+            envelope_id: 'env-retry-2',
+            type: 'events_api',
+            retry_attempt: 1,
+            retry_reason: 'timeout',
+            payload: { event: baseEvent }
+          })
+        )
+      )
+
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(messageSpy).toHaveBeenCalledTimes(1)
+      expect(mockWsInstance!.send).toHaveBeenCalledWith(JSON.stringify({ envelope_id: 'env-retry-2' }))
     })
   })
 })

@@ -1,0 +1,3 @@
+# Exclude frozen sealed Agent Notes from default ripgrep and Coding Agent searches.
+# Use `rg --no-ignore` or `.agents/notes/archived/manifest.json` for historical forensics.
+/.agents/notes/archived/

@@ -4,6 +4,7 @@
 
 import * as z from 'zod'
 
+import { PersistedAgentSessionContextUsageSchema } from '@shared/ai/agentSessionContextUsage'
 import { AgentSessionImportMetadataSchema } from '@shared/data/types/conversationImport'
 import { GroupIdSchema } from '@shared/data/types/group'
 import { UniqueModelIdSchema } from '@shared/data/types/model'
@@ -41,16 +42,22 @@ export const AgentSessionEntitySchema = z.strictObject({
   name: SessionNameEntitySchema,
   isNameManuallyEdited: z.boolean(),
   description: z.string().optional(),
+  /** List-only classification. `scheduled` means linked to tasks but bound by none, and takes precedence over a channel association. */
+  linkedSource: z.enum(['scheduled', 'channel']).optional(),
   importMetadata: AgentSessionImportMetadataSchema.nullable().optional(),
   workspaceId: z.string(),
   workspace: AgentWorkspaceEntitySchema,
   environmentId: z.string().nullable().optional(),
   environment: AgentWorkspaceEnvironmentEntitySchema.nullable().optional(),
+  /** Last confirmed harness context-usage snapshot (included on `GET /agent-sessions/:sessionId`). */
+  contextUsage: PersistedAgentSessionContextUsageSchema.nullable().optional(),
   /** Container-level OTel trace id — one trace tree per session. */
   traceId: TraceIdSchema.optional(),
   orderKey: z.string(),
   /** Last real conversation activity timestamp. */
   lastActivityAt: z.iso.datetime(),
+  /** Explicit user completion timestamp; null/missing means the session is active. */
+  completedAt: z.iso.datetime().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Read-only soft-delete timestamp, present only for trashed sessions. */
@@ -81,7 +88,8 @@ export const UpdateAgentSessionSchema = z.strictObject({
   isNameManuallyEdited: z.boolean().optional(),
   description: z.string().optional(),
   groupId: GroupIdSchema.nullable().optional(),
-  model: UniqueModelIdSchema.nullable().optional()
+  model: UniqueModelIdSchema.nullable().optional(),
+  completed: z.boolean().optional()
 })
 
 export type UpdateAgentSessionDto = z.infer<typeof UpdateAgentSessionSchema>
@@ -93,13 +101,7 @@ export const MoveAgentSessionSchema = z.strictObject({
 })
 export type MoveAgentSessionDto = z.infer<typeof MoveAgentSessionSchema>
 
-/**
- * Body for `PUT /agent-sessions/:sessionId/workspace`. Replacing a session's
- * workspace creates/deletes the backing system workspace row and is only
- * allowed before any message exists, so it lives on a dedicated sub-resource
- * rather than the generic PATCH (see api-design-guidelines: complex
- * side-effects / resource creation → dedicated endpoint).
- */
+/** Workspace replacement is an IPC command limited to empty conversations. */
 export const SetAgentSessionWorkspaceSchema = AgentSessionWorkspaceSourceSchema
 export type SetAgentSessionWorkspaceDto = AgentSessionWorkspaceSource
 
@@ -118,12 +120,6 @@ export const ListAgentSessionsQuerySchema = z.strictObject({
 })
 export type ListAgentSessionsQueryParams = z.input<typeof ListAgentSessionsQuerySchema>
 export type ListAgentSessionsQuery = z.output<typeof ListAgentSessionsQuerySchema>
-
-/** Ordinary conversation entry can reject task-owned sessions without restricting task history reads. */
-export const GetAgentSessionQuerySchema = z.strictObject({
-  excludeTaskSessions: z.boolean().optional()
-})
-export type GetAgentSessionQuery = z.infer<typeof GetAgentSessionQuerySchema>
 
 /** Optional owner scope for `GET /agent-sessions/latest`; omitted means global latest. */
 export const LatestAgentSessionQuerySchema = z.strictObject({
@@ -190,7 +186,6 @@ export type AgentSessionSchemas = {
   '/agent-sessions/:sessionId': {
     GET: {
       params: { sessionId: string }
-      query?: GetAgentSessionQuery
       response: AgentSessionEntity
     }
     PATCH: {
@@ -205,23 +200,6 @@ export type AgentSessionSchemas = {
     POST: {
       params: { sessionId: string }
       body: MoveAgentSessionDto
-      response: AgentSessionEntity
-    }
-  }
-
-  '/agent-sessions/:sessionId/workspace': {
-    /**
-     * Replace the session's workspace. Only permitted while the session has no
-     * messages — once a conversation has started the binding is permanent
-     * (NOT_FOUND if the session is missing, INVALID_OPERATION if it already has
-     * messages).
-     *
-     * Side effects: switching away from a system workspace deletes that backing
-     * row; switching to `{ type: 'system' }` creates a fresh system workspace.
-     */
-    PUT: {
-      params: { sessionId: string }
-      body: SetAgentSessionWorkspaceDto
       response: AgentSessionEntity
     }
   }

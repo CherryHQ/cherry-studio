@@ -8,17 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
+import { registerSchedules } from '@main/ai/mcp/servers/registerSchedules'
 import { JobManager } from '@main/core/job/JobManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
-
-import { registerAutonomyTools } from '../cherryAutonomyTools'
 
 vi.mock('@main/ai/agents/runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
@@ -30,12 +30,12 @@ const FUTURE_TIME = Date.now() + 3_600_000
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
-async function createTools(agentId = AGENT_ID, channelIds: string[] = []) {
+async function createTools(agentId = AGENT_ID, channelIds: string[] = [], sessionId = 'cron-session') {
   const client = await connectMcpTestClient(() => {
-    const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-    registerAutonomyTools(server, {
+    const server = new McpServer({ name: 'schedules', version: '1.0.0' })
+    registerSchedules(server, {
       agentId,
-      sessionId: 'cron-session',
+      sessionId,
       workspaceSource: { type: 'system' },
       workspacePath: '/tmp/cherry-cron-test',
       trustedNotifyChannels: channelIds.map((id) => ({ id, type: 'telegram' })),
@@ -121,10 +121,55 @@ describe('cron tool persisted task contract', () => {
     })
   }
 
-  it('advertises update and reuse_session to the Agent', async () => {
+  it.each([
+    ['add', { timeoutMinutes: 15 }, 'timeoutMinutes'],
+    ['update', { prompt: 'v2'.repeat(1536) }, 'prompt'],
+    ['update', { prompt: 'v2'.repeat(4096), message: 'Valid new instructions' }, 'prompt'],
+    ['update', { timeoutMinutes: 15, timeout_minutes: 20 }, 'timeoutMinutes']
+  ])('rejects unknown keys on %s without changing saved tasks (%s)', async (action, patch, invalidKey) => {
+    const task = createTask()
+    const before = dbh.db.select().from(jobScheduleTable).all()
+    const args =
+      action === 'add'
+        ? { action, name: 'new-task', message: 'New instructions', every: '1h', ...patch }
+        : { action, id: task.id, ...patch }
+    const result = await (await createTools()).call('cron', args)
+
+    expect.soft(result.isError, resultText(result)).toBe(true)
+    expect.soft(resultText(result)).toContain(invalidKey)
+    expect(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
+  })
+
+  it('persists message and timeout_minutes on add and update with large instructions', async () => {
+    const { call } = await createTools()
+    const added = await call('cron', {
+      action: 'add',
+      name: 'new-task',
+      message: 'v1'.repeat(1536),
+      every: '1h',
+      timeout_minutes: 15
+    })
+    expect(added.isError, resultText(added)).not.toBe(true)
+    const list = await call('cron', { action: 'list' })
+    const task = JSON.parse(resultText(list)).find((item: { name: string }) => item.name === 'new-task')
+    expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({
+      prompt: 'v1'.repeat(1536),
+      timeoutMinutes: 15
+    })
+
+    const message = 'v2'.repeat(4096)
+    const updated = await call('cron', { action: 'update', id: task.id, message, timeout_minutes: 20 })
+    expect(updated.isError, resultText(updated)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, task.id)).toMatchObject({ prompt: message, timeoutMinutes: 20 })
+    expect(resultText(updated)).toContain(message)
+  })
+
+  it('advertises update, pause, resume, runs and reuse_session to the Agent', async () => {
     const { tools } = await (await createTools()).listTools()
     const schema = tools.find((tool) => tool.name === 'cron')!.inputSchema
-    expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove'] })
+    expect(schema.properties?.action).toMatchObject({
+      enum: ['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']
+    })
     expect(schema.properties?.reuse_session).toMatchObject({ type: 'boolean' })
   })
 
@@ -141,7 +186,7 @@ describe('cron tool persisted task contract', () => {
     ]) {
       const result = await call('cron', args)
       expect.soft(result.isError, args.action).toBe(true)
-      expect.soft(resultText(result)).toContain('cannot create, update, or remove scheduled tasks')
+      expect.soft(resultText(result)).toContain('cannot create, update, pause, resume, or remove scheduled tasks')
       expect.soft(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
     }
     const list = await call('cron', { action: 'list' })
@@ -209,8 +254,106 @@ describe('cron tool persisted task contract', () => {
     })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.listTasks(AGENT_ID).tasks).toMatchObject([
-      { name: 'reuse-option', prompt: 'Run report', reuseSession: reuseSession === true }
+      { name: 'reuse-option', prompt: 'Run report', reuseSession: reuseSession !== false }
     ])
+  })
+
+  // #21190: a task the Agent creates from a conversation reports back to that conversation, by default.
+  it('binds the calling conversation on add, also when another task binds it', async () => {
+    const texts = new Map<string, string>()
+    const add = async (sessionId: string, name: string, reuse?: boolean) => {
+      const result = await (
+        await createTools(AGENT_ID, [], sessionId)
+      ).call('cron', { action: 'add', name, message: 'Run report', every: '1h', reuse_session: reuse })
+      expect(result.isError, resultText(result)).not.toBe(true)
+      texts.set(name, resultText(result))
+      return agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === name)!
+    }
+    const conversation = agentSessionService.create({
+      agentId: AGENT_ID,
+      name: 'Planning',
+      workspace: { type: 'system' }
+    })
+
+    expect(await add(conversation.id, 'first')).toMatchObject({ reuseSession: true, reuseSessionId: conversation.id })
+    expect(await add(conversation.id, 'second', true)).toMatchObject({
+      reuseSession: true,
+      reuseSessionId: conversation.id
+    })
+    expect(texts.get('first')).not.toContain('Note:')
+    expect(texts.get('second')).not.toContain('Note:')
+    expect(agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === 'first')?.reuseSessionId).toBe(
+      conversation.id
+    )
+  })
+
+  // The Agent offers "send the results here"; turning reuse on must bind this conversation, not just flip the flag.
+  it('binds the calling conversation when update asks for results, also when another task binds it', async () => {
+    const conversation = (name: string) =>
+      agentSessionService.create({ agentId: AGENT_ID, name, workspace: { type: 'system' } })
+    const update = async (sessionId: string, id: string) => {
+      const result = await (
+        await createTools(AGENT_ID, [], sessionId)
+      ).call('cron', { action: 'update', id, reuse_session: true })
+      expect(result.isError, resultText(result)).not.toBe(true)
+      return { task: agentTaskService.getTask(AGENT_ID, id), text: resultText(result) }
+    }
+    const task = createTask()
+    const first = conversation('Digest')
+    const second = conversation('Moved digest')
+    const busy = conversation('Vitamins')
+    await (
+      await createTools(AGENT_ID, [], busy.id)
+    ).call('cron', {
+      action: 'add',
+      name: 'vitamins',
+      message: 'Remind me',
+      every: '1d'
+    })
+
+    const bound = await update(first.id, task.id)
+    expect(bound.task?.reuseSessionId).toBe(first.id)
+    expect(bound.text).not.toContain('Note:')
+    expect((await update(second.id, task.id)).task?.reuseSessionId).toBe(second.id)
+
+    const shared = await update(busy.id, task.id)
+    expect(shared.task?.reuseSessionId).toBe(busy.id)
+    expect(shared.text).not.toContain('Note:')
+  })
+
+  it("binds a conversation the Agent names, also one another task binds, but never another Agent's", async () => {
+    const conversation = (name: string, agentId = AGENT_ID) =>
+      agentSessionService.create({ agentId, name, workspace: { type: 'system' } })
+    const tools = await createTools()
+    const call = (args: Record<string, unknown>) => tools.call('cron', args)
+    const target = conversation('Digest')
+    const moved = conversation('Moved digest')
+
+    const added = await call({
+      action: 'add',
+      name: 'digest',
+      message: 'Summarize',
+      every: '1d',
+      session_id: target.id
+    })
+    expect(resultText(added)).not.toContain('Note:')
+    const task = agentTaskService.listTasks(AGENT_ID).tasks.find((item) => item.name === 'digest')!
+    expect(task).toMatchObject({ reuseSession: true, reuseSessionId: target.id })
+
+    await call({ action: 'update', id: task.id, session_id: moved.id })
+    expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBe(moved.id)
+
+    const foreign = await call({ action: 'update', id: task.id, session_id: conversation('Theirs', OTHER_AGENT_ID).id })
+    expect(foreign.isError).toBe(true)
+    expect(resultText(foreign)).toContain('Conversation not found')
+    const other = createTask({ name: 'other', channelIds: [] })
+    const shared = await call({ action: 'update', id: other.id, session_id: moved.id })
+    expect(shared.isError, resultText(shared)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, other.id)?.reuseSessionId).toBe(moved.id)
+    expect((await call({ action: 'update', id: task.id, session_id: target.id, reuse_session: false })).isError).toBe(
+      true
+    )
+    expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBe(moved.id)
   })
 
   it('can toggle reuse without replacing the task or changing its prompt', async () => {
@@ -261,6 +404,86 @@ describe('cron tool persisted task contract', () => {
     const result = await (await createTools()).call('cron', { action: 'update', id: task.id, timeout_minutes: null })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.getTask(AGENT_ID, task.id)?.timeoutMinutes).toBe(0)
+  })
+
+  // AC14: catches an Agent reading another Agent's runs, or a paused job that hides why it paused.
+  it("lets an Agent read its own job's runs and pause reason, and nothing of another Agent's", async () => {
+    const task = createTask()
+    jobScheduleService.update(task.id, {
+      enabled: false,
+      metadata: writeCircuitBreakerPaused(jobScheduleService.getById(task.id)!.metadata, true)
+    })
+    const run = { taskId: task.id, agentId: AGENT_ID, trigger: 'schedule' as const }
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        { ...run, id: 'failed-run', status: 'failed', reason: 'Model quota exhausted', scheduledAt: 3000 },
+        { ...run, id: 'missed-run', trigger: 'missed', status: 'missed', missedCount: 3, scheduledAt: 2000 },
+        { ...run, id: 'before-move', agentId: OTHER_AGENT_ID, status: 'completed', scheduledAt: 1000 }
+      ])
+      .run()
+    const owner = await createTools()
+    const read = async (args: Record<string, unknown>) => JSON.parse(resultText(await owner.call('cron', args)))
+
+    expect(await read({ action: 'list' })).toMatchObject([
+      { id: task.id, status: 'paused', pauseReason: 'circuit-breaker' }
+    ])
+    expect(await read({ action: 'runs', id: task.id })).toMatchObject({
+      runs: [
+        { id: 'failed-run', status: 'failed', reason: 'Model quota exhausted' },
+        { id: 'missed-run', status: 'missed', missedCount: 3 }
+      ],
+      next_cursor: null
+    })
+    expect((await read({ action: 'runs', id: task.id, status: ['missed'] })).runs).toMatchObject([{ id: 'missed-run' }])
+    const foreign = await (await createTools(OTHER_AGENT_ID)).call('cron', { action: 'runs', id: task.id })
+    expect(foreign.isError).toBe(true)
+    expect(resultText(foreign)).toContain('not found')
+  })
+
+  it("pauses and resumes the Agent's own job in place, and not another Agent's", async () => {
+    const task = createTask()
+    const owner = await createTools()
+    const list = async () => JSON.parse(resultText(await owner.call('cron', { action: 'list' })))
+
+    expect(resultText(await owner.call('cron', { action: 'pause', id: task.id }))).toMatch(/^Job paused:/)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(false)
+    expect(await list()).toMatchObject([{ id: task.id, status: 'paused', pauseReason: 'user' }])
+
+    const foreign = await createTools(OTHER_AGENT_ID)
+    const foreignResume = await foreign.call('cron', { action: 'resume', id: task.id })
+    expect(foreignResume.isError).toBe(true)
+    expect(resultText(foreignResume)).toContain('not found')
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(false)
+
+    expect(resultText(await owner.call('cron', { action: 'resume', id: task.id }))).toMatch(/^Job resumed:/)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
+    expect(await list()).toMatchObject([{ id: task.id, status: 'active', prompt: task.prompt }])
+
+    const foreignPause = await foreign.call('cron', { action: 'pause', id: task.id })
+    expect(foreignPause.isError).toBe(true)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
+  })
+
+  it('refuses to resume a job that has no schedule left to resume', async () => {
+    const missed = createTask()
+    jobScheduleService.update(missed.id, {
+      enabled: false,
+      metadata: { ...jobScheduleService.getById(missed.id)!.metadata, missed: { reason: 'agent_archived', at: 1 } }
+    })
+    const completed = createTask({ name: 'one-time', trigger: { kind: 'once', at: FUTURE_TIME } })
+    jobScheduleService.update(completed.id, { enabled: false, trigger: { kind: 'once', at: 1000 } })
+    jobScheduleService.markFired(completed.id, 2000, null)
+    const { call } = await createTools()
+
+    const resumeMissed = await call('cron', { action: 'resume', id: missed.id })
+    expect(resumeMissed.isError).toBe(true)
+    expect(resultText(resumeMissed)).toContain('Give it a new schedule with update')
+    const resumeCompleted = await call('cron', { action: 'resume', id: completed.id })
+    expect(resumeCompleted.isError).toBe(true)
+    expect(resultText(resumeCompleted)).toContain('cannot resume')
+    expect(jobScheduleService.getById(missed.id)?.enabled).toBe(false)
+    expect(jobScheduleService.getById(completed.id)?.enabled).toBe(false)
   })
 
   it('rejects foreign task ids without changing the task', async () => {

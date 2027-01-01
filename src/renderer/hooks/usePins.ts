@@ -19,7 +19,7 @@ export interface UsePinsResult {
   isLoading: boolean
   /** Background revalidation state. */
   isRefreshing: boolean
-  /** Any in-flight pin/unpin write. */
+  /** Any in-flight pin, unpin or reorder write. */
   isMutating: boolean
   /** Most recent read/write error, if any. */
   error: Error | undefined
@@ -74,7 +74,11 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
           : (['/pins'] as const),
     [entityType]
   )
-  const { trigger: reorderPinTrigger } = useMutation('PATCH', '/pins/:id/order', {
+  const {
+    trigger: reorderPinTrigger,
+    isLoading: isReorderingPin,
+    error: reorderError
+  } = useMutation('PATCH', '/pins/:id/order', {
     refresh: [...reorderRefreshKeys]
   })
   const toggleInFlightRef = useRef(false)
@@ -85,8 +89,8 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
   )
   const pinnedIds = useMemo(() => pins.map((pin) => pin.entityId), [pins])
   const pinIdByEntityId = useMemo(() => new Map(pins.map((pin) => [pin.entityId, pin.id] as const)), [pins])
-  const isMutating = isCreatingPin || isDeletingPin
-  const error = queryError ?? createError ?? deleteError
+  const isMutating = isCreatingPin || isDeletingPin || isReorderingPin
+  const error = queryError ?? createError ?? deleteError ?? reorderError
 
   useEffect(() => {
     if (enabled && queryError) {
@@ -104,7 +108,7 @@ export function usePins(entityType: EntityType, options: UsePinsOptions = {}): U
   const reorderPin = useCallback(
     async (entityId: string, anchor: OrderRequest) => {
       const pinId = pinIdByEntityIdRef.current.get(entityId)
-      if (!pinId) return
+      if (!stateRef.current.enabled || !pinId) return
       await reorderPinTrigger({ params: { id: pinId }, body: anchor })
     },
     [reorderPinTrigger]

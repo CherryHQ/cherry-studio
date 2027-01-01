@@ -161,15 +161,17 @@ describe('useActiveSession', () => {
 
   it('does not serve an initial session after the canonical query reports not found', () => {
     const initialSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: undefined,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() =>
-      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId, initialSession })
-    )
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -177,13 +179,17 @@ describe('useActiveSession', () => {
 
   it('does not serve cached query data after the canonical query reports not found', () => {
     const cachedSession = createSession({ id: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: cachedSession, isLoading: false })
+
+    const { result, rerender } = renderHook(() =>
+      useActiveSession({ activeSessionId: 'session-1', setActiveSessionId })
+    )
     MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
       data: cachedSession,
       error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
       isLoading: false
     })
-
-    const { result } = renderHook(() => useActiveSession({ activeSessionId: 'session-1', setActiveSessionId }))
+    rerender()
 
     expect(result.current.session).toBeUndefined()
     expect(result.current.sessionSource).toBe('none')
@@ -191,11 +197,7 @@ describe('useActiveSession', () => {
 
   it('does not serve an explicitly pending session after the canonical query reports not found', () => {
     const pendingSession = createSession({ id: 'session-1', name: 'Pending Session' })
-    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
-      data: undefined,
-      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
-      isLoading: false
-    })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', { data: undefined, isLoading: true })
 
     const { result, rerender } = renderHook(
       ({ activeSessionId }) => useActiveSession({ activeSessionId, setActiveSessionId }),
@@ -203,6 +205,12 @@ describe('useActiveSession', () => {
     )
 
     act(() => result.current.setActiveSession(pendingSession))
+    rerender({ activeSessionId: 'session-1' })
+    MockUseDataApiUtils.mockQueryResult('/agent-sessions/:sessionId', {
+      data: undefined,
+      error: DataApiErrorFactory.notFound('Agent session', 'session-1'),
+      isLoading: false
+    })
     rerender({ activeSessionId: 'session-1' })
 
     expect(result.current.session).toBeUndefined()
@@ -831,27 +839,18 @@ describe('useUpdateSession', () => {
 
   it('refreshes workspaces through the dedicated workspace mutation', async () => {
     const mockResult = createSession()
-    const setWorkspaceTrigger = vi.fn().mockResolvedValue(mockResult)
-    MockUseDataApiUtils.mockMutationWithTrigger('PUT', '/agent-sessions/:sessionId/workspace', setWorkspaceTrigger)
-
+    mockIpcRequest.mockResolvedValueOnce(mockResult)
     const { result } = renderHook(() => useUpdateSession())
     const updated = await act(async () =>
       result.current.setSessionWorkspace('session-1', { type: 'user', workspaceId: 'workspace-1' })
     )
 
-    expect(setWorkspaceTrigger).toHaveBeenCalledWith({
-      params: { sessionId: 'session-1' },
-      body: { type: 'user', workspaceId: 'workspace-1' }
+    expect(mockIpcRequest).toHaveBeenCalledWith('ai.agent.session.workspace.set', {
+      sessionId: 'session-1',
+      workspace: { type: 'user', workspaceId: 'workspace-1' }
     })
     expect(updated).toBe(mockResult)
-
-    const workspaceMutationCall = mockUseMutation.mock.calls.find(
-      ([method, path]) => method === 'PUT' && path === '/agent-sessions/:sessionId/workspace'
-    )
-    const refresh = workspaceMutationCall?.[2]?.refresh as unknown as (context: {
-      args: { params: { sessionId: string } }
-    }) => string[]
-    expect(refresh({ args: { params: { sessionId: 'session-1' } } })).toEqual([
+    expect(mockUseInvalidateCache.mock.results.at(-1)?.value).toHaveBeenCalledWith([
       '/agent-sessions',
       '/agent-sessions/session-1',
       '/agent-workspaces'

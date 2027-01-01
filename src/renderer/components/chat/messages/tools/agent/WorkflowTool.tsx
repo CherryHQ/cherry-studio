@@ -2,8 +2,9 @@ import { Check } from 'lucide-react'
 import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button } from '@cherrystudio/ui'
 import CopyIcon from '@renderer/components/icons/CopyIcon'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
@@ -19,9 +20,9 @@ function WorkflowDetail({ label, value }: { label: string; value: string | undef
   return (
     <div className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-2 text-xs">
       <span className="text-muted-foreground">{label}</span>
-      <span className="selectable truncate font-mono text-foreground" title={value}>
-        {value}
-      </span>
+      <OverflowTitle title={value}>
+        <span className="selectable truncate font-mono text-foreground">{value}</span>
+      </OverflowTitle>
     </div>
   )
 }
@@ -45,7 +46,7 @@ function WorkflowHeader({ input, output }: ToolRendererProps<typeof AgentToolsTy
 
 function WorkflowBody({ input, output }: ToolRendererProps<typeof AgentToolsType.Workflow>) {
   const { t } = useTranslation()
-  const actions = useOptionalMessageListActions()
+  const actions = useOptionalMessageListActions('tool')
   const [copied, setCopied] = useTemporaryValue(false)
   const isStreaming = useIsStreaming()
   const result = output && typeof output !== 'string' ? output : undefined
@@ -65,16 +66,14 @@ function WorkflowBody({ input, output }: ToolRendererProps<typeof AgentToolsType
           <div className="mb-1 flex min-h-7 items-center justify-between gap-2">
             <span className="text-xs font-medium text-muted-foreground">{t('message.tools.workflow.script')}</span>
             {actions?.copyText ? (
-              <Tooltip content={copied ? t('common.copied') : t('common.copy')}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={copied ? t('common.copied') : t('common.copy')}
-                  onClick={copyScript}>
-                  {copied ? <Check size={14} className="text-primary" /> : <CopyIcon size={14} />}
-                </Button>
-              </Tooltip>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={copied ? t('common.copied') : t('common.copy')}
+                onClick={copyScript}>
+                {copied ? <Check size={14} className="text-primary" /> : <CopyIcon size={14} />}
+              </Button>
             ) : null}
           </div>
           <Suspense

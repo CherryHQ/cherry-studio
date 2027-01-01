@@ -1,3 +1,4 @@
+import { escapeRegExp } from 'es-toolkit'
 import { estimateTokenCount } from 'tokenx'
 
 import type { KnowledgeChunkStrategy } from '@shared/data/types/knowledge'
@@ -68,7 +69,7 @@ const BREAK_PATTERNS: Array<{ pattern: RegExp; score: number }> = [
   { pattern: /\n#{6}(?!#)/g, score: 50 }, // h6
   { pattern: /\n```/g, score: 80 }, // code-block boundary
   { pattern: /\n(?:---|\*\*\*|___)\s*\n/g, score: 60 }, // horizontal rule
-  { pattern: /\n\n+/g, score: 20 }, // paragraph boundary
+  { pattern: /\r?\n(?:\r?\n)+/g, score: 20 }, // paragraph boundary
   { pattern: /\n[-*]\s/g, score: 5 }, // unordered list item
   { pattern: /\n\d+\.\s/g, score: 5 }, // ordered list item
   { pattern: /\n/g, score: 1 } // bare newline
@@ -216,10 +217,10 @@ function addLiteralBreaks(
   if (!separator) {
     return
   }
-  let index = text.indexOf(separator)
-  while (index !== -1) {
-    consider(index + separator.length, score)
-    index = text.indexOf(separator, index + separator.length)
+  // Text keeps its source line endings, so a `\n` in the separator must also match CRLF.
+  const pattern = new RegExp(escapeRegExp(separator).replace(/(?<!\r)\n/g, '\r?\n'), 'g')
+  for (const match of text.matchAll(pattern)) {
+    consider(match.index + match[0].length, score)
   }
 }
 
@@ -227,7 +228,7 @@ function addLiteralBreaks(
 function findCodeFences(text: string): CodeFenceRegion[] {
   const regions: CodeFenceRegion[] = []
   let open: number | null = null
-  for (const match of text.matchAll(/\n```/g)) {
+  for (const match of text.matchAll(/(?:^|\n)```/g)) {
     if (open === null) {
       open = match.index
     } else {

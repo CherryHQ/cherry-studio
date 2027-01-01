@@ -1,5 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 interface ListboxNavigationOption {
   value: string
@@ -33,12 +33,14 @@ export const useListboxKeyboardNavigation = <T extends ListboxNavigationOption>(
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : options.findIndex((option) => !option.disabled))
   }, [open, options, value])
 
-  useEffect(() => {
-    if (activeIndex < 0) return
+  const revealActiveOption = useCallback(() => {
+    if (!open || !options[activeIndex]) return
 
     const activeOption = listRef.current?.querySelector<HTMLElement>(`[data-listbox-option-index="${activeIndex}"]`)
     activeOption?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeIndex])
+  }, [activeIndex, open, options])
+
+  useEffect(revealActiveOption, [revealActiveOption])
 
   const step = (from: number, direction: 1 | -1) => {
     for (let count = 0, index = from; count < options.length; count += 1) {
@@ -63,15 +65,15 @@ export const useListboxKeyboardNavigation = <T extends ListboxNavigationOption>(
         setActiveIndex((index) => step(index < 0 ? options.length : index, -1))
         return
       case 'Home':
+      case 'End': {
         if (options.length === 0) return
         event.preventDefault()
-        setActiveIndex(step(-1, 1))
+        const index = event.key === 'Home' ? step(-1, 1) : step(0, -1)
+        // The user may have scrolled the active row out of view without changing the index.
+        if (index === activeIndex) revealActiveOption()
+        else setActiveIndex(index)
         return
-      case 'End':
-        if (options.length === 0) return
-        event.preventDefault()
-        setActiveIndex(step(0, -1))
-        return
+      }
       case 'Enter': {
         if (event.target instanceof HTMLElement && event.target.closest('button')) return
         const option = options[activeIndex]

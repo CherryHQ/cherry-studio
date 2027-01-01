@@ -19,6 +19,7 @@ import {
   useComposerToolLauncherVersion,
   useComposerToolState
 } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerDraftToken } from '@renderer/components/composer/tokens'
 import { getComposerToolConfig } from '@renderer/components/composer/tools/registry'
 import {
@@ -29,9 +30,11 @@ import {
 } from '@renderer/components/composer/variants/shared/ComposerControlScaffolding'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
 import { fileToComposerToken } from '@renderer/components/composer/variants/shared/composerTokens'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useModels } from '@renderer/hooks/useModel'
+import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import {
   isNanoBanana3ModelId,
   isNanoBanana3Upscale8kTier,
@@ -151,6 +154,9 @@ function paramsSummary(
 
 export interface PaintingComposerProps {
   painting: PaintingData
+  /** Reference images to start with, for a draft that is being restored. */
+  initialAttachments?: ComposerAttachment[]
+  onAttachmentsChange?: (attachments: ComposerAttachment[]) => void
   /**
    * The selected provider's runtime row. Drives provider-scoped capabilities
    * (endpoint families) the model id alone cannot answer.
@@ -212,9 +218,9 @@ const PaintingParamsButton: FC<{
           aria-label={summary ? `${t('common.settings')}: ${summary}` : t('common.settings')}>
           <Settings2 className="size-4" />
           {summary && !iconOnly && (
-            <span className="max-w-55 truncate" title={summary}>
-              {summary}
-            </span>
+            <OverflowTitle title={summary}>
+              <span className="max-w-55 truncate">{summary}</span>
+            </OverflowTitle>
           )}
         </Button>
       </PopoverTrigger>
@@ -242,6 +248,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   painting,
   provider,
   disabled,
+  onAttachmentsChange,
   onFocusTargetChange,
   generating,
   submitting,
@@ -256,9 +263,11 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
 }) => {
   const { t } = useTranslation()
   const { files, isExpanded } = useComposerToolState()
+  useEffect(() => onAttachmentsChange?.(files), [files, onAttachmentsChange])
   const [presetsOpen, setPresetsOpen] = useState(false)
   const presetInputAdapter = useRef<QuickPanelInputAdapter | undefined>(undefined)
   const surfaceActions = useRef<ComposerSurfaceActions | null>(null)
+  const voiceTargetId = `composer:painting:${painting.id}`
   const restorePresetFocus = useRef(false)
   useEffect(() => {
     if (presetsOpen || !restorePresetFocus.current) return
@@ -361,7 +370,8 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   const maskBaseUrl = firstImage?.path
     ? toSafeFileUrl(firstImage.path, firstImage.ext.replace(/^\./, '').toLowerCase() || null)
     : undefined
-  const maskEditable = !upscaleActive && !!maskBaseUrl && supportsMaskedEditing(painting.model, provider, model)
+  const maskSupported = supportsMaskedEditing(painting.model, provider, model)
+  const maskEditable = !upscaleActive && !!maskBaseUrl && maskSupported
   const hasMask = !!painting.maskDataUrl
   const isSvgOutput =
     typeof painting.params?.outputFormat === 'string' && painting.params.outputFormat.toLowerCase() === 'svg'
@@ -377,14 +387,16 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
   }, [firstImageId, hasMask, onConfigChange])
   useEffect(() => {
     if (!maskEditable) setMaskEditorOpen(false)
-  }, [maskEditable])
+    // A model still loading may override a mask-incompatible provider default.
+    if (hasMask && provider && model && !maskSupported) onConfigChange({ maskDataUrl: undefined })
+  }, [maskEditable, hasMask, provider, model, maskSupported, onConfigChange])
 
   // `unknown` while the model is still resolving from the async catalog; `accept`
   // once it resolves to an edit-capable model, `reject` otherwise. Drives the
   // draft-clear on a model switch (see usePaintingComposerInputFiles CLEAR).
   const inputCapability: InputCapability = !model ? 'unknown' : couldAddImageFile ? 'accept' : 'reject'
 
-  const { materializeInputs } = usePaintingComposerInputFiles({
+  const { materializeInputs, restoringInputs } = usePaintingComposerInputFiles({
     paintingId: painting.id,
     inputFiles: painting.inputFiles ?? [],
     files,
@@ -418,7 +430,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         onActionsChange={(actions) => {
           surfaceActions.current = actions
         }}
-        voiceTarget={{ targetId: `composer:painting:${painting.id}`, sourceEntityId: painting.id }}
+        voiceTarget={{ targetId: voiceTargetId, sourceEntityId: painting.id }}
         text={text}
         onTextChange={handleTextChange}
         tokens={tokens}
@@ -434,10 +446,14 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
             />
           ) : undefined
         }
+        queueContent={
+          <DictationFailureNotice targetId={voiceTargetId} focusInput={() => surfaceActions.current?.focus()} />
+        }
         placeholder={placeholder}
         sendDisabled={
           generating ||
           submitting ||
+          restoringInputs ||
           !model ||
           (text.trim().length === 0 && files.length === 0) ||
           missingRequiredImage ||
@@ -503,7 +519,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
                   onConfigChange={onConfigChange}
                   onGenerateRandomSeed={onGenerateRandomSeed}
                 />
-                <Tooltip content={t('settings.prompts.title')}>
+                <Tooltip content={t('settings.prompts.title')} isOpen={iconOnly ? undefined : false}>
                   <Button
                     ref={(element) => {
                       if (element) presetInputAdapter.current = inputAdapter
@@ -567,7 +583,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
  */
 const PaintingComposer: FC<PaintingComposerProps> = (props) => {
   const { painting } = props
-  const { models } = useModels(painting.providerId ? { providerId: painting.providerId } : undefined)
+  const { models } = useModels()
   const model = useMemo(
     () =>
       painting.model
@@ -586,7 +602,7 @@ const PaintingComposer: FC<PaintingComposerProps> = (props) => {
     // because the removed writeback kept `painting.inputFiles === files`.
     <ComposerToolRuntimeProvider
       key={painting.id}
-      initialState={{ files: [], couldAddImageFile, extensions: PAINTING_IMAGE_EXTS }}
+      initialState={{ files: props.initialAttachments ?? [], couldAddImageFile, extensions: PAINTING_IMAGE_EXTS }}
       actions={{ addNewTopic: () => {}, onTextChange: () => {} }}>
       <PaintingComposerInner {...props} model={model} couldAddImageFile={couldAddImageFile} />
     </ComposerToolRuntimeProvider>

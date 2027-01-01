@@ -79,7 +79,7 @@ Code Mode can combine authorized tools through code without adding account or sy
 Tool operations appear in the response's process details. Preparing content, waiting for approval, or asking you to continue in a system app does not mean the action is complete.
 
 * **Reading succeeded:** check the source and query range before relying on the summary. An empty result does not always mean no records exist.
-* **A file was created:** open its file card or find it under Files in the sidebar. A code block or a sentence saying “created” does not establish that a file was saved.
+* **A file was created:** open its file card or find it under **More → Files**. A code block or a sentence saying “created” does not establish that a file was saved.
 * **An external change succeeded:** check the tool result and, when needed, the target calendar, document, or task.
 * **Only part succeeded:** identify completed actions and finish only what remains.
 

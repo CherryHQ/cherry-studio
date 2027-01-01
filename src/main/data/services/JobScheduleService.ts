@@ -1,4 +1,5 @@
-import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, type SQL, sql } from 'drizzle-orm'
+import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -20,6 +21,20 @@ import {
 } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('JobScheduleService')
+const SQLITE_INARRAY_CHUNK = 500
+
+type JobScheduleUpdateSet = Omit<Partial<InsertJobScheduleRow>, 'updatedAt'> & {
+  updatedAt?: number | SQL<number> | typeof jobScheduleTable.updatedAt
+}
+
+/**
+ * Monotonically advance `job_schedule.updatedAt` (at least +1 ms when the row is
+ * already at or ahead of wall-clock `now`) so same-millisecond writes and
+ * out-of-row conversation touches can never regress optimistic concurrency tokens.
+ */
+function monotonicUpdatedAt(now = Date.now()): SQL<number> {
+  return sql<number>`CASE WHEN ${jobScheduleTable.updatedAt} >= ${now} THEN ${jobScheduleTable.updatedAt} + 1 ELSE ${now} END`
+}
 
 export interface JobScheduleListFilter {
   type?: string
@@ -195,7 +210,7 @@ export class JobScheduleService {
   }
 
   updateTx(tx: DbOrTx, id: string, patch: UpdateJobScheduleDto): JobScheduleSnapshot | null {
-    const updateData: Partial<InsertJobScheduleRow> = { updatedAt: Date.now() }
+    const updateData: JobScheduleUpdateSet = { updatedAt: monotonicUpdatedAt() }
     if (patch.name !== undefined) updateData.name = patch.name ?? ''
     if (patch.trigger !== undefined) {
       updateData.trigger = patch.trigger
@@ -232,9 +247,24 @@ export class JobScheduleService {
   }
 
   setEnabledTx(tx: DbOrTx, id: string, enabled: boolean): boolean {
-    const updateData: Partial<InsertJobScheduleRow> = { enabled, updatedAt: Date.now() }
+    const updateData: JobScheduleUpdateSet = { enabled, updatedAt: monotonicUpdatedAt() }
     if (!enabled) updateData.nextRun = null
     const result = tx.update(jobScheduleTable).set(updateData).where(eq(jobScheduleTable.id, id)).run()
+    return result.changes > 0
+  }
+
+  /**
+   * Transactional metadata checkpoint write for schedule owners (e.g. externally
+   * driven triggers). `silent: true` updates only `metadata` without bumping
+   * `updatedAt` or logging on high-frequency cursor/occurrence checkpoints.
+   */
+  setMetadataTx(tx: DbOrTx, id: string, metadata: Record<string, unknown>, opts?: { silent?: boolean }): boolean {
+    // Explicit column self-assignment suppresses Drizzle's `$onUpdate(() => Date.now())`,
+    // keeping silent checkpoints from regressing a monotonically advanced `updatedAt`.
+    const patch: JobScheduleUpdateSet = opts?.silent
+      ? { metadata, updatedAt: jobScheduleTable.updatedAt }
+      : { metadata, updatedAt: monotonicUpdatedAt() }
+    const result = tx.update(jobScheduleTable).set(patch).where(eq(jobScheduleTable.id, id)).run()
     return result.changes > 0
   }
 
@@ -263,7 +293,7 @@ export class JobScheduleService {
    */
   markFiredTx(tx: DbOrTx, id: string, lastRun: number, nextRun: number | null): void {
     tx.update(jobScheduleTable)
-      .set({ lastRun, nextRun, updatedAt: Date.now() })
+      .set({ lastRun, nextRun, updatedAt: monotonicUpdatedAt() })
       .where(eq(jobScheduleTable.id, id))
       .run()
   }
@@ -273,7 +303,10 @@ export class JobScheduleService {
   }
 
   setNextRunTx(tx: DbOrTx, id: string, nextRun: number | null): void {
-    tx.update(jobScheduleTable).set({ nextRun, updatedAt: Date.now() }).where(eq(jobScheduleTable.id, id)).run()
+    tx.update(jobScheduleTable)
+      .set({ nextRun, updatedAt: monotonicUpdatedAt() })
+      .where(eq(jobScheduleTable.id, id))
+      .run()
   }
 
   setNextRun(id: string, nextRun: number | null): void {
@@ -281,11 +314,29 @@ export class JobScheduleService {
   }
 
   setLastRunTx(tx: DbOrTx, id: string, lastRun: number): void {
-    tx.update(jobScheduleTable).set({ lastRun, updatedAt: Date.now() }).where(eq(jobScheduleTable.id, id)).run()
+    tx.update(jobScheduleTable)
+      .set({ lastRun, updatedAt: monotonicUpdatedAt() })
+      .where(eq(jobScheduleTable.id, id))
+      .run()
   }
 
   setLastRun(id: string, lastRun: number): void {
     this.setLastRunTx(application.get('DbService').getDb(), id, lastRun)
+  }
+
+  /**
+   * Monotonically advance `updatedAt` (at least +1 ms) when an out-of-row relation projected
+   * onto a schedule changes (such as binding or unbinding a sticky conversation) so optimistic
+   * concurrency tokens detect the change even within the same millisecond.
+   */
+  touchUpdatedAtTx(tx: DbOrTx, ids: readonly string[], now = Date.now()): void {
+    const uniqueIds = [...new Set(ids)]
+    for (const idChunk of chunk(uniqueIds, SQLITE_INARRAY_CHUNK)) {
+      tx.update(jobScheduleTable)
+        .set({ updatedAt: monotonicUpdatedAt(now) })
+        .where(inArray(jobScheduleTable.id, idChunk))
+        .run()
+    }
   }
 
   // ---------------- Row → Entity ----------------

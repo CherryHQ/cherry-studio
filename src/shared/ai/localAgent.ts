@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { RuntimeEffortControl, RuntimeModelOption } from '@cherrystudio/agent-runtime'
 import type { PermissionModeApplication, PermissionModeChoice } from '@cherrystudio/agent-runtime/cli'
-import { type AgentPermissionMode } from '@shared/data/api/schemas/agents'
+import { type AgentEntity, type AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import {
   getLocalAgentPreset,
   LOCAL_AGENT_PRESETS,
@@ -27,6 +27,52 @@ export {
   type LocalCliAgentPreset,
   type LocalRuntimeCapabilities
 } from '@shared/data/presets/localAgents'
+
+export function isSelectableAgent(agent: Pick<AgentEntity, 'type' | 'localRuntime'>): boolean {
+  if (agent.type !== 'local') return true
+  const runtime = agent.localRuntime
+  return (
+    !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
+  )
+}
+
+export type LocalAgentIdentityLike = {
+  type?: AgentEntity['type']
+  configuration?: Pick<NonNullable<AgentEntity['configuration']>, 'local_profile'> | null
+  localRuntime?: unknown
+}
+
+/** True for user-created Agent profiles backed by a shared local runtime provider. */
+export function isCustomLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile === true
+}
+
+/** True for the built-in singleton entry representing a local CLI/runtime itself. */
+export function isBaseLocalAgent(agent: LocalAgentIdentityLike | null | undefined): boolean {
+  return (agent?.type === 'local' || Boolean(agent?.localRuntime)) && agent?.configuration?.local_profile !== true
+}
+
+/** Locate the base runtime Agent entry that owns a local runtime binding (by providerId, falling back to presetId). */
+export function resolveBaseLocalRuntimeAgent<
+  T extends LocalAgentIdentityLike & {
+    id: string
+    localRuntime?: { providerId?: string; presetId?: string } | null
+  }
+>(agents: readonly T[], localRuntime: { providerId?: string; presetId?: string } | null | undefined): T | undefined {
+  if (!localRuntime) return undefined
+  if (localRuntime.providerId) {
+    const byProvider = agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.providerId === localRuntime.providerId
+    )
+    if (byProvider) return byProvider
+  }
+  if (localRuntime.presetId) {
+    return agents.find(
+      (candidate) => isBaseLocalAgent(candidate) && candidate.localRuntime?.presetId === localRuntime.presetId
+    )
+  }
+  return undefined
+}
 
 export function getLocalAgentPresetByCliTool(tool: string): LocalAgentPreset | undefined {
   return LOCAL_AGENT_PRESETS.find(
@@ -197,6 +243,7 @@ export const LocalAgentModelCatalogSchema = z.object({
     z.object({
       id: z.string().min(1),
       name: z.string(),
+      resolvedModel: z.string().min(1).optional(),
       description: z.string().optional(),
       _meta: z.record(z.string(), z.unknown()).optional(),
       registryModel: ModelSchema.pick({ capabilities: true, inputModalities: true })
@@ -204,6 +251,7 @@ export const LocalAgentModelCatalogSchema = z.object({
         .optional(),
       effort: z
         .object({
+          id: z.string().min(1).optional(),
           options: z.array(z.object({ value: z.string(), name: z.string(), description: z.string().optional() })),
           defaultValue: z.string().optional()
         })
@@ -316,6 +364,7 @@ export type LocalAgentSessionView = {
 } & (
   | {
       info: LocalAgentSessionInfo
+      cachedInfo?: never
       connecting?: never
       permissionUnavailable?: never
       idleMode?: never
@@ -324,6 +373,7 @@ export type LocalAgentSessionView = {
     }
   | {
       info: null
+      cachedInfo?: LocalAgentSessionInfo
       connecting?: true
       permissionUnavailable?: true
       idleMode?: LocalAgentSelection
@@ -349,6 +399,8 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
+      'incompatible_runtime',
       'failed',
       'not_detected',
       'stopping'

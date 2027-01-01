@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -14,7 +14,7 @@ import { DEV_PROFILE_ROOT } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { WindowType } from '@main/core/window/types'
-import { openSettingsInMainWindow } from '@main/services/mainWindowNavigation'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import type { ProtocolMcpInstallRequest } from '@shared/data/types/mcpProtocolInstall'
 import type { McpServer } from '@shared/data/types/mcpServer'
 
@@ -25,7 +25,7 @@ import { handleProvidersProtocolUrl } from './handlers/providersImport'
 export const CHERRY_STUDIO_PROTOCOL = 'cherrystudio'
 
 const DESKTOP_FILE_NAME = 'cherrystudio-url-handler.desktop'
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 const logger = loggerService.withContext('ProtocolService')
 
 @Injectable('ProtocolService')
@@ -256,7 +256,7 @@ export class ProtocolService extends BaseService {
     const requestId = randomUUID()
     this.pendingMcpInstallRequests.push({ requestId, servers })
     logger.debug('Prepared MCP protocol install preview', { count: servers.length })
-    openSettingsInMainWindow(`/settings/mcp/servers?protocolInstallRequestId=${requestId}`)
+    openRouteInMainWindow(`/app/marketplace/mcp?protocolInstallRequestId=${requestId}`)
   }
 
   private handleArgvForUrl(args: string[]) {
@@ -269,23 +269,22 @@ export class ProtocolService extends BaseService {
    * This allows the OS to open cherrystudio:// URLs with this App.
    */
   private async setupAppImageDeepLink(): Promise<void> {
-    // Only run on Linux and when packaged as an AppImage
-    if (DEV_PROFILE_ROOT || !isLinux || !process.env.APPIMAGE) {
+    // The desktop entry outlives the temporary mount containing Electron's executable.
+    const appPath = process.env.APPIMAGE
+    if (DEV_PROFILE_ROOT || !isLinux || !appPath) {
+      return
+    }
+    if (!path.posix.isAbsolute(appPath) || /[\r\n]/.test(appPath)) {
+      logger.error('Invalid AppImage path for the desktop entry.')
       return
     }
 
     logger.debug('AppImage environment detected on Linux, setting up deep link.')
 
     try {
-      const appPath = application.getPath('app.exe_file')
-      if (!appPath) {
-        logger.error('Could not determine App path.')
-        return
-      }
-
       const desktopFileContent = `[Desktop Entry]
 Name=Cherry Studio
-Exec=${escapePathForExec(appPath)} %U
+Exec=${escapeDesktopExecArg(appPath)} %U
 Terminal=false
 Type=Application
 MimeType=x-scheme-handler/${CHERRY_STUDIO_PROTOCOL};
@@ -298,9 +297,9 @@ NoDisplay=true
       logger.debug(`Created/Updated desktop file: ${desktopFilePath}`)
 
       try {
-        const { stdout, stderr } = await execAsync(
-          `update-desktop-database ${escapePathForExec(application.getPath('feature.protocol.desktop_entries'))}`
-        )
+        const { stdout, stderr } = await execFileAsync('update-desktop-database', [
+          application.getPath('feature.protocol.desktop_entries')
+        ])
         if (stderr) {
           logger.warn(`update-desktop-database stderr: ${stderr}`)
         }
@@ -316,9 +315,10 @@ NoDisplay=true
 }
 
 /**
- * Escapes a path for safe use within the Exec field of a .desktop file
- * and for shell commands.
+ * Escapes an executable path for the `Exec` key per the freedesktop Desktop Entry Specification:
+ * quote the command argument, then escape the desktop-entry string itself.
  */
-function escapePathForExec(filePath: string): string {
-  return `'${filePath.replace(/'/g, "'\\''")}'`
+function escapeDesktopExecArg(filePath: string): string {
+  const escaped = filePath.replace(/[\\"`$]/g, '\\$&').replaceAll('%', '%%')
+  return `"${escaped}"`.replaceAll('\\', '\\\\')
 }

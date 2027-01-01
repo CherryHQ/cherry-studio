@@ -4,12 +4,14 @@ import {
   type ReactNode,
   memo,
   Suspense,
+  use,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { HtmlArtifactPopupHost } from '@renderer/components/chat/HtmlArtifactPopupHost'
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
@@ -17,6 +19,7 @@ import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/Chat
 import MultiSelectActionPopup from '@renderer/components/chat/messages/MultiSelectActionPopup'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
+import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { removeSpecialCharactersForFileName } from '@renderer/utils/file'
@@ -50,11 +53,18 @@ import {
   useMessageListUi,
   useMessageRenderConfig
 } from './MessageListProvider'
+import { ScheduledRunNavigationContext } from './ScheduledRunNavigationContext'
 import { CHAT_CAPTURE_BACKDROP_VARIABLE, defaultMessageRenderConfig, type MessageListItem } from './types'
-import { dispatchLocateMessage } from './utils/dispatchLocateMessage'
+import {
+  dispatchLocateMessage,
+  highlightLocatedMessage,
+  LOCATE_HIGHLIGHT_DURATION_MS,
+  LOCATE_HIGHLIGHT_DELAY_MS
+} from './utils/dispatchLocateMessage'
 import { getLatestAssistantGroupKey, getMessageGroupKey, withHistoricalProcessGroups } from './utils/messageGroupKey'
 import { shouldUseWideLayoutForMessageGroup } from './utils/messageGroupLayout'
 import { getDirectAssistantModelsByUserId, shareDirectAssistantModelsByUserId } from './utils/messageListItem'
+import { getScheduledRunReport } from './utils/scheduledRunReport'
 import { createStableAnchorMessagesCache, stableAnchorMessages } from './utils/stableAnchorMessages'
 import { stableGroupedMessages } from './utils/stableGroupedMessages'
 
@@ -72,6 +82,11 @@ const RAIL_GUTTER_FADE_PX = 120
 const AFTER_MESSAGES = { key: 'after-messages' } as const
 const EMPTY_LIVE_MESSAGE_IDS: readonly string[] = []
 const EMPTY_PARTS_BY_MESSAGE_ID: Record<string, CherryMessagePart[]> = {}
+
+/** Accepted deliveries are queued in main until the target Session is idle. */
+function isQueuedSessionDeliveryMessage(message: MessageListItem): boolean {
+  return message.role === 'user' && message.delivery?.status === 'accepted'
+}
 
 interface ActiveMessageOutline {
   messageId: string
@@ -121,6 +136,10 @@ type MessageGroupLayerProps = ComponentProps<typeof MessageGroup> & {
   sidePaddingPx: number
   messageEndInsetPx: number
   messageHead?: ReactNode
+  messageFooter?: {
+    messageId: string
+    content: ReactNode
+  }
 }
 
 function MessageGroupLayer({
@@ -131,11 +150,11 @@ function MessageGroupLayer({
   sidePaddingPx,
   messageEndInsetPx,
   messageHead,
+  messageFooter,
   messages,
   partsByMessageId,
   ...messageGroupProps
 }: MessageGroupLayerProps) {
-  void isLive
   return (
     <PartsProvider value={partsByMessageId ?? null}>
       <NarrowLayout
@@ -148,7 +167,13 @@ function MessageGroupLayer({
           paddingRight: sidePaddingPx + messageEndInsetPx + railGutterPx
         }}>
         {messageHead}
-        <MessageGroup key={groupKey} {...messageGroupProps} messages={messages} partsByMessageId={partsByMessageId} />
+        <MessageGroup
+          key={groupKey}
+          {...messageGroupProps}
+          messages={messages}
+          partsByMessageId={partsByMessageId}
+          messageFooter={messageFooter}
+        />
       </NarrowLayout>
     </PartsProvider>
   )
@@ -189,16 +214,22 @@ const MessageLayer = memo(MessageGroupLayer, (previous, next) => {
     previous.isLatestAssistantGroup === next.isLatestAssistantGroup &&
     previous.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     previous.messageTail === next.messageTail &&
-    previous.messageHead === next.messageHead
+    previous.messageHead === next.messageHead &&
+    previous.aiDisclaimer === next.aiDisclaimer &&
+    previous.messageFooter?.messageId === next.messageFooter?.messageId &&
+    previous.messageFooter?.content === next.messageFooter?.content
   )
 })
 
 interface MessageListProps {
   enableSearch?: boolean
+  showAiDisclaimer?: boolean
   scrollPositionKey?: string
 }
 
-const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListProps) => {
+const MessageList = ({ enableSearch = false, showAiDisclaimer = false, scrollPositionKey }: MessageListProps) => {
+  const { t } = useTranslation()
+  const edition = useAppEdition()
   const data = useMessageListData()
   const actions = useMessageListActions()
   const meta = useMessageListMeta()
@@ -211,14 +242,27 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
   // message column; this component both writes it (via the resize observer
   // below) and renders from it.
   const { setForceWideLayout, railGutterPx, setRailGutterPx, sidePaddingPx, messageEndInsetPx } = useChatLayoutMode()
-  const { topic, beforeList, afterMessages, messageHead, messageTail, hasOlder = false, messageNavigation } = data
+  const {
+    topic,
+    beforeList,
+    afterMessages,
+    messageHead,
+    messageTail,
+    messageFooters,
+    hasOlder = false,
+    messageNavigation
+  } = data
   const historicalProcessCache = useRef(new WeakMap<MessageListItem, MessageListItem>())
-  const messages = useMemo(
+  const hydratedMessages = useMemo(
     () => withHistoricalProcessGroups(data.messages, partsByMessageId, historicalProcessCache.current),
     [data.messages, partsByMessageId]
   )
+  const messages = useMemo(
+    () => hydratedMessages.filter((message) => !isQueuedSessionDeliveryMessage(message)),
+    [hydratedMessages]
+  )
   const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const { setTimeoutTimer } = useTimer()
+  const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const isMultiSelectMode = selection?.isMultiSelectMode ?? false
   const selectedMessageIds = selection?.selectedMessageIds ?? []
   const [activeOutline, setActiveOutline] = useState<ActiveMessageOutline | null>(null)
@@ -284,7 +328,11 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
         : [],
     [groupedMessages, latestAssistantGroupKey]
   )
-  const shouldKeepLatestAssistantGroupMounted = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const isLatestAssistantGroupProcessing = useAnyMessageListItemProcessing(latestAssistantGroupMessages)
+  const aiDisclaimer =
+    showAiDisclaimer && edition === 'cn' && !isLatestAssistantGroupProcessing
+      ? t('chat.input.ai_disclaimer')
+      : undefined
   const streamingLayers = data.streamingLayers
   const liveMessageIds = streamingLayers?.liveMessageIds ?? EMPTY_LIVE_MESSAGE_IDS
   const liveMessageIdSet = useMemo(() => new Set(liveMessageIds), [liveMessageIds])
@@ -332,13 +380,43 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
     return () => setForceWideLayout(false)
   }, [setForceWideLayout, useWideMessageLayout])
 
-  const registerMessageElement = useCallback((id: string, element: HTMLElement | null) => {
-    if (element) {
-      messageElements.current.set(id, element)
-    } else {
-      messageElements.current.delete(id)
+  const reportHighlight = useRef<{
+    ids: string[]
+    startedAt: number
+    cleanups: Map<string, () => void>
+  } | null>(null)
+  const cancelReportHighlight = useCallback(() => {
+    clearTimeoutTimer('scheduled-report-highlight')
+    clearTimeoutTimer('scheduled-report-end')
+    reportHighlight.current?.cleanups.forEach((cleanup) => cleanup())
+    reportHighlight.current = null
+  }, [clearTimeoutTimer])
+  useEffect(() => cancelReportHighlight, [cancelReportHighlight, topic.id])
+
+  const updateReportHighlight = useCallback((id: string, element: HTMLElement | null) => {
+    const active = reportHighlight.current
+    if (!active) return
+    const index = active.ids.indexOf(id)
+    if (index < 0) return
+    active.cleanups.get(id)?.()
+    active.cleanups.delete(id)
+    const elapsed = performance.now() - active.startedAt
+    if (element && elapsed < LOCATE_HIGHLIGHT_DURATION_MS) {
+      active.cleanups.set(id, highlightLocatedMessage(element, index === 0, index === active.ids.length - 1, elapsed))
     }
   }, [])
+
+  const registerMessageElement = useCallback(
+    (id: string, element: HTMLElement | null) => {
+      if (element) {
+        messageElements.current.set(id, element)
+      } else {
+        messageElements.current.delete(id)
+      }
+      updateReportHighlight(id, element)
+    },
+    [updateReportHighlight]
+  )
 
   const getMessageElement = useCallback((id: string) => messageElements.current.get(id) ?? null, [])
 
@@ -354,11 +432,38 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
     messageListRef.current?.scrollToBottom()
   }, [])
 
-  const scrollToMessageById = useCallback((messageId: string) => {
-    const target = messageByIdRef.current.get(messageId)
-    if (!target) return
-    messageListRef.current?.scrollToKey(getMessageGroupKey(target), 'start')
-  }, [])
+  const scheduledNavigation = use(ScheduledRunNavigationContext)
+  const scrollToMessageById = useCallback(
+    (messageId: string) => {
+      const target = messageByIdRef.current.get(messageId)
+      if (!target) return
+      cancelReportHighlight()
+      const key = getMessageGroupKey(target)
+      if (scheduledNavigation && getScheduledRunReport(target)) {
+        setTimeoutTimer(
+          'scheduled-report-highlight',
+          () => {
+            // Determine turn boundaries from data, not the subset mounted by the virtualizer.
+            const ids: string[] = []
+            for (const message of messageByIdRef.current.values()) {
+              if (!ids.length) {
+                if (message.id !== messageId) continue
+              } else if (message.role !== 'assistant' || message.isContextBoundary) break
+              ids.push(message.id)
+            }
+            reportHighlight.current = { ids, startedAt: performance.now(), cleanups: new Map() }
+            for (const id of ids) updateReportHighlight(id, getMessageElement(id))
+            setTimeoutTimer('scheduled-report-end', cancelReportHighlight, LOCATE_HIGHLIGHT_DURATION_MS)
+          },
+          LOCATE_HIGHLIGHT_DELAY_MS
+        )
+        messageListRef.current?.scrollToKey(key, 'start', 'instant')
+      } else {
+        messageListRef.current?.scrollToKey(key, 'start')
+      }
+    },
+    [scheduledNavigation, setTimeoutTimer, cancelReportHighlight, getMessageElement, updateReportHighlight]
+  )
 
   const scrollToOutlineElement = useCallback((element: HTMLElement) => {
     messageListRef.current?.scrollToElement(element)
@@ -462,12 +567,12 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
       return
     }
 
-    const scrollElement = scrollContainerRef.current ?? messageListRef.current?.getScrollElement()
-    if (!scrollElement) return
+    const list = messageListRef.current
+    const scrollElement = scrollContainerRef.current ?? list?.getScrollElement()
+    if (!list || !scrollElement) return
 
     const containerRect = scrollElement.getBoundingClientRect()
-    const scrollRange = scrollElement.scrollHeight - scrollElement.clientHeight
-    const atBottom = scrollElement.scrollTop >= scrollRange - 2
+    const atBottom = list.getDistanceToBottom() <= 2
     // The reading line sits near the viewport top (so a turn jumped to via its
     // tick immediately reads as current); at the very bottom it clamps to the
     // bottom edge so the last turn wins regardless of its height.
@@ -778,10 +883,10 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
 
   const keepMountedKeys = useMemo(() => {
     const keys = new Set<string>()
-    if (shouldKeepLatestAssistantGroupMounted && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
+    if (isLatestAssistantGroupProcessing && latestAssistantGroupKey) keys.add(latestAssistantGroupKey)
     for (const key of leasedGroupKeys) keys.add(key)
     return [...keys]
-  }, [leasedGroupKeys, latestAssistantGroupKey, shouldKeepLatestAssistantGroupMounted])
+  }, [leasedGroupKeys, latestAssistantGroupKey, isLatestAssistantGroupProcessing])
 
   if (data.isInitialLoading && (messages.length === 0 || data.isMessagesStale)) {
     return <MessageListInitialLoading />
@@ -842,6 +947,7 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
             items={listItems}
             getItemKey={(item) => (Array.isArray(item) ? item[0] : item.key)}
             estimateSize={data.estimateSize}
+            fillInitialViewport={renderConfig.presentation === 'simplified'}
             overscan={data.overscan}
             topPadding={topPadding}
             bottomPadding={bottomPadding}
@@ -867,11 +973,22 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 )
               }
               const [key, groupMessages] = item
+              const isLatestAssistantGroup = key === latestAssistantGroupKey
               const groupMessageTail =
                 messageTail && groupMessages.some((message) => message.id === messageTail.messageId)
                   ? messageTail
                   : undefined
               const groupMessageHead = messageHead?.messageId === groupMessages[0]?.id ? messageHead.content : undefined
+              let groupMessageFooter: MessageGroupLayerProps['messageFooter']
+              if (messageFooters?.size) {
+                for (let i = groupMessages.length - 1; i >= 0; i--) {
+                  const candidate = messageFooters.get(groupMessages[i].id)
+                  if (candidate !== undefined) {
+                    groupMessageFooter = { messageId: groupMessages[i].id, content: candidate }
+                    break
+                  }
+                }
+              }
               const props: MessageGroupLayerProps = {
                 groupKey: key,
                 isLive: index >= firstLiveGroupIndex,
@@ -880,10 +997,12 @@ const MessageList = ({ enableSearch = false, scrollPositionKey }: MessageListPro
                 sidePaddingPx,
                 messageEndInsetPx,
                 quoteTopicId: actions.locateMessage ? topic.id : undefined,
-                isLatestAssistantGroup: key === latestAssistantGroupKey,
+                isLatestAssistantGroup,
+                aiDisclaimer: isLatestAssistantGroup ? aiDisclaimer : undefined,
                 directAssistantModelsByUserId,
                 messageTail: groupMessageTail,
                 messageHead: groupMessageHead,
+                messageFooter: groupMessageFooter,
                 messages: groupMessages,
                 partsByMessageId:
                   index < firstLiveGroupIndex && streamingLayers

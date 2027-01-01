@@ -4,7 +4,7 @@ import * as path from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { parsePluginPackage } from '../package/parser'
+import { parsePluginPackage, previewPluginManifest } from '../package/parser'
 
 const tempDirs: string[] = []
 
@@ -25,6 +25,45 @@ afterEach(() => {
     const dir = tempDirs.pop()!
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+it('previews metadata from a standalone manifest without a package, a trusted origin or a compatible runtime', () => {
+  const manifest = {
+    name: 'someone.reader',
+    version: '3.2.0',
+    displayName: 'Reader',
+    author: { name: 'A reader', email: 'private@example.com' },
+    description: 'Read documents',
+    repository: { url: 'https://github.com/example/reader' },
+    license: 'MIT',
+    keywords: ['documents'],
+    homepage: 'javascript:alert(1)',
+    privacyPolicyUrl: 'https://user:pass@example.com',
+    icon: 'file:///no-such-file/icon.svg',
+    extensions: {
+      'com.cherryai.studio': {
+        engines: { cherry: '>=99', sdk: '>=7' },
+        hostAccess: ['future.read'],
+        native: { server: './no-such-module.js' }
+      }
+    }
+  }
+  expect(previewPluginManifest(manifest)).toEqual({
+    name: 'someone.reader',
+    version: '3.2.0',
+    display: {
+      displayName: 'Reader',
+      developerName: 'A reader',
+      shortDescription: 'Read documents',
+      repository: 'https://github.com/example/reader',
+      license: 'MIT',
+      keywords: ['documents']
+    },
+    engines: { cherry: '>=99', sdk: '>=7' },
+    hostAccess: ['future.read']
+  })
+  expect(previewPluginManifest({ name: 'someone.plain' })?.display.displayName).toBe('Someone Plain')
+  expect(previewPluginManifest({ displayName: 'Missing identity' })).toBeUndefined()
 })
 
 describe('parsePluginPackage', () => {
@@ -509,6 +548,21 @@ describe('parsePluginPackage', () => {
     expect(skillsOnlyParsed.skills[0]).toMatchObject({
       id: 'skill-local-abc',
       name: 'solo-skill',
+      relativeDir: '.'
+    })
+  })
+
+  it('uses fallbackName instead of staged directory basename when a root SKILL.md omits frontmatter name', async () => {
+    const stagedRoot = path.join(makeTempDir('plugin-parser-nameless-'), 'package')
+    writeFile(stagedRoot, 'SKILL.md', '---\ndescription: Nameless root skill\n---\n# Skill\n')
+
+    const parsed = await parsePluginPackage(stagedRoot, { fallbackName: 'My Cool Skill' })
+    expect(parsed.manifestSource).toBe('SKILL.md')
+    expect(parsed.id).toBe('my-cool-skill')
+    expect(parsed.display.displayName).toBe('My Cool Skill')
+    expect(parsed.skills[0]).toMatchObject({
+      id: 'my-cool-skill',
+      name: 'My Cool Skill',
       relativeDir: '.'
     })
   })

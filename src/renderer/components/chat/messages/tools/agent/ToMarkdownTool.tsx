@@ -16,7 +16,7 @@ function readSourcePath(input: unknown): string | undefined {
 
 /** The tool answers with a JSON receipt — the converted Markdown stays on disk, out of context. */
 function parseReceipt(output: unknown): { path: string; chars: number } | null {
-  const result = parseCallToolResult(output)
+  const result = parseCallToolResult(output, { allowUnwrappedArray: true })
   if (!result || result.isError) return null
 
   const text = result.content.find((item) => item.type === 'text')?.text
@@ -49,7 +49,7 @@ function ToMarkdownTrailing({ chars }: { chars: number }) {
   const { t } = useTranslation()
 
   return (
-    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+    <span className="shrink-0 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
       {t('message.tools.units.char', { count: chars })}
     </span>
   )

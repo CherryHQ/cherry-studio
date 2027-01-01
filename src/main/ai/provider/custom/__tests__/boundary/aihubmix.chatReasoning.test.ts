@@ -8,10 +8,65 @@
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
 
+import { buildCapabilityProviderOptions } from '@main/ai/utils/options'
+import { ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
+
+import { resolveEffectiveEndpoint, resolveEndpointProviderOptionsKey } from '../../../endpoint'
 import { createAihubmix } from '../../aihubmix/aihubmixProvider'
 import { captureWithFetch } from './captureRequest'
 
 const PROMPT: LanguageModelV3CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }]
+
+describe('AiHubMix Responses through an existing Chat Completions endpoint', () => {
+  it.each(['high', 'none'] as const)(
+    'sends %s to the Responses adapter when the provider has only the chat URL',
+    async (effort) => {
+      const provider = {
+        id: 'aihubmix',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'aihubmix', baseUrl: 'https://aihubmix.com/v1' }
+        }
+      } as Provider
+      const model: Model = {
+        id: 'aihubmix::gpt-5.1',
+        apiModelId: 'gpt-5.1',
+        name: 'GPT-5.1',
+        supportsStreaming: true,
+        isEnabled: true,
+        isHidden: false,
+        providerId: provider.id,
+        capabilities: [MODEL_CAPABILITY.REASONING]
+      }
+      const resolved = resolveEffectiveEndpoint(provider, model)
+      const providerOptions = buildCapabilityProviderOptions(
+        model,
+        provider,
+        { enableReasoning: true, enableWebSearch: false, enableGenerateImage: false },
+        {
+          aiSdkProviderId: 'aihubmix',
+          runtimeProviderId: 'aihubmix',
+          endpointType: resolved.endpointType,
+          providerOptionsKey: resolveEndpointProviderOptionsKey(provider, resolved),
+          reasoning: {
+            kind: effort === 'none' ? 'off' : 'effort',
+            selection: effort,
+            effort,
+            emissions: [{ target: 'reasoning_effort', value: effort }]
+          }
+        }
+      )
+      const req = await captureWithFetch((fetch) =>
+        createAihubmix({ apiKey: 'sk', baseURL: resolved.baseUrl, fetch })
+          .languageModel('gpt-5.1')
+          .doGenerate({ prompt: PROMPT, providerOptions })
+      )
+      expect(req.url).toBe('https://aihubmix.com/v1/responses')
+      expect(req.body).toMatchObject({ model: 'gpt-5.1', reasoning: { effort } })
+    }
+  )
+})
 
 describe('AiHubMix chat boundary — providerOptions.aihubmix reaches the wire', () => {
   it("serializes reasoningEffort 'none' from the aihubmix namespace as reasoning_effort", async () => {

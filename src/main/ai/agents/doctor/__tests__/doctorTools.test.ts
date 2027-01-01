@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   handleRequest: vi.fn(),
   requestWrite: vi.fn(),
   reportBinding: vi.fn(),
-  diagnoseEndpoint: vi.fn()
+  diagnoseEndpoint: vi.fn(),
+  incidentForSession: vi.fn((): unknown => undefined)
 }))
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-userdata-'))
@@ -30,7 +31,7 @@ vi.mock('@application', async () => {
       requestWrite: mocks.requestWrite,
       reportBindingForSession: mocks.reportBinding,
       reportForSession: vi.fn(),
-      incidentForSession: vi.fn()
+      incidentForSession: mocks.incidentForSession
     },
     NetworkService: { diagnoseEndpoint: mocks.diagnoseEndpoint }
   } as never)
@@ -43,13 +44,13 @@ vi.mock('@application', async () => {
   }
 })
 
-import { createDoctorServer } from '@main/ai/mcp/servers/doctor'
+import { createAppServer } from '@main/ai/mcp/servers/appServer'
 
 import { openDoctorReadablePath, resolveDoctorReadablePath } from '../doctorTools'
 import { applyWrite, undoWrite, writeRisk } from '../doctorWrites'
 
 async function connect(): Promise<Client> {
-  return connectMcpTestClient(() => createDoctorServer('session-1'))
+  return connectMcpTestClient(() => createAppServer({ sessionId: 'session-1', hostAppTools: [], doctor: true }))
 }
 
 function text(result: unknown): string {
@@ -61,6 +62,7 @@ beforeEach(() => {
   MockMainPreferenceServiceUtils.resetMocks()
   mocks.requestWrite.mockResolvedValue({ status: 'proposed', proposal: { id: 'p1' } })
   mocks.reportBinding.mockReturnValue({ scope: 'global', reportRunId: 'run-1' })
+  mocks.incidentForSession.mockReturnValue(undefined)
 })
 
 describe('doctor data_api tool', () => {
@@ -284,6 +286,19 @@ describe('doctor doctor_fix tool', () => {
 })
 
 describe('doctor server binding', () => {
+  it('provides failure triage and bounded fix instructions for the app server', async () => {
+    const client = await connect()
+    try {
+      expect(client.getInstructions()).toContain('configChangedSinceError')
+      expect(client.getInstructions()).toContain('mcp__app__doctor_fix')
+      expect(client.getInstructions()).not.toContain('mcp__doctor__')
+      const { tools } = await client.listTools()
+      expect(tools.map((tool) => tool.name)).toContain('doctor_fix')
+      expect(client.getInstructions()).toContain('InvalidToolInputError')
+    } finally {
+      await client.close()
+    }
+  })
   it('refuses read and probe tools outside an active doctor analysis', async () => {
     mocks.reportBinding.mockImplementation(() => {
       throw new Error('This session is not an active doctor analysis')
@@ -353,12 +368,36 @@ describe('doctor session tool', () => {
     }
   })
 
-  it('refuses to read any conversation when the analysis was not opened from a failed message', async () => {
+  it('omits the session tool when the analysis has no conversation', async () => {
     const client = await connect()
-    const result = await client.callTool({ name: 'session', arguments: { action: 'overview' } })
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('not opened from a failed message')
+    const listed = await client.listTools()
+    expect(listed.tools.map((tool) => tool.name)).not.toContain('session')
     await client.close()
+  })
+
+  it('advertises the session tool only when the analysis has a conversation', async () => {
+    const names = async () => {
+      const client = await connect()
+      const listed = await client.listTools()
+      const toolNames = listed.tools.map((tool) => tool.name)
+      await client.close()
+      return toolNames
+    }
+
+    mocks.incidentForSession.mockReturnValue({ topicId: 'topic-1', messageId: 'message-1' })
+    expect(await names()).toContain('session')
+
+    mocks.incidentForSession.mockReturnValue({
+      kind: 'operation',
+      context: {
+        id: 'op-1',
+        occurredAt: '2026-10-14T00:00:00.000Z',
+        source: 'painting',
+        operation: 'painting.generate',
+        message: 'upstream failed'
+      }
+    })
+    expect(await names()).not.toContain('session')
   })
 })
 

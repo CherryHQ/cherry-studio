@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import { projectAgentTimeline } from '../agentTimeline'
 
@@ -239,5 +240,29 @@ it.each([true, false])('places interruption after the latest admitted input of i
     'run:interrupted',
     'queued',
     'other'
+  ])
+})
+
+it('projects a standalone data-scheduled-run-report user message as a timeline marker', () => {
+  const reportMessage: CherryUIMessage = {
+    id: 'report-1',
+    role: 'user',
+    partIds: ['part-1'],
+    parts: [
+      createScheduledRunReportPart({
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z',
+        report: 'Raw report body'
+      })
+    ]
+  }
+
+  const rows = projectAgentTimeline([reportMessage, run], (message) => message)
+
+  expect(rows.map(({ id, kind }) => [id, kind])).toEqual([
+    ['report-1', 'marker'],
+    ['run', 'content']
   ])
 })

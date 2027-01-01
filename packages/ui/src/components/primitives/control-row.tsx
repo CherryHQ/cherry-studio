@@ -39,7 +39,6 @@ const CONTROL_ROW_BASE_CLASS = 'flex items-start gap-2 text-sm [&_[data-slot=lab
 function ControlRow(props: ControlRowProps) {
   if (props.as === 'div') {
     const { as, control, slotClassName, className, children, ...rest } = props
-    void as
     return (
       <div data-slot="control-row" className={cn(CONTROL_ROW_BASE_CLASS, className)} {...rest}>
         <ControlSlot className={slotClassName}>{control}</ControlSlot>
@@ -49,7 +48,6 @@ function ControlRow(props: ControlRowProps) {
   }
 
   const { as, control, slotClassName, className, children, ...rest } = props
-  void as
   return (
     <label
       data-slot="control-row"

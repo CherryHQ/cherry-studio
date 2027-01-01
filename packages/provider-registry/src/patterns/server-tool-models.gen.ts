@@ -24,6 +24,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-fable-5-2',
           'claude-fable-5-2-fast',
           'claude-haiku-4-5',
+          'claude-haiku-5-5',
           'claude-opus-4',
           'claude-opus-4-1',
           'claude-opus-4-5',
@@ -35,10 +36,14 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6',
           'gemini-2-5-flash',
           'gemini-2-5-flash-lite',
           'gemini-2-5-pro',
@@ -142,6 +147,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-fable-5-2',
           'claude-fable-5-2-fast',
           'claude-haiku-4-5',
+          'claude-haiku-5-5',
           'claude-opus-4',
           'claude-opus-4-1',
           'claude-opus-4-5',
@@ -153,10 +159,14 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
           'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6',
           'gemini-2-5-flash',
           'gemini-2-5-flash-image',
           'gemini-2-5-flash-image-preview',
@@ -198,8 +208,15 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
     'web-search': [
       {
         ids: [
+          'claude-fable-5',
+          'claude-fable-5-1',
+          'claude-fable-5-2',
+          'claude-fable-5-2-fast',
           'claude-haiku-4-5',
           'claude-haiku-5-5',
+          'claude-mythos-5',
+          'claude-mythos-5-1',
+          'claude-mythos-5-2',
           'claude-opus-4',
           'claude-opus-4-1',
           'claude-opus-4-5',
@@ -208,20 +225,32 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-7',
           'claude-opus-4-8',
           'claude-opus-4-8-fast',
+          'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
+          'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ],
     'url-context': [
       {
         ids: [
+          'claude-fable-5',
+          'claude-fable-5-1',
+          'claude-fable-5-2',
+          'claude-fable-5-2-fast',
           'claude-haiku-4-5',
           'claude-haiku-5-5',
+          'claude-mythos-5',
+          'claude-mythos-5-1',
+          'claude-mythos-5-2',
           'claude-opus-4',
           'claude-opus-4-1',
           'claude-opus-4-5',
@@ -230,12 +259,17 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-7',
           'claude-opus-4-8',
           'claude-opus-4-8-fast',
+          'claude-opus-5',
           'claude-opus-5-5',
           'claude-opus-5-5-fast',
+          'claude-opus-5-6',
+          'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ]
@@ -496,6 +530,10 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
     'url-context': [
       {
         ids: [
+          'claude-fable-5',
+          'claude-fable-5-1',
+          'claude-fable-5-2',
+          'claude-fable-5-2-fast',
           'claude-haiku-4-5',
           'claude-haiku-5-5',
           'claude-opus-4',
@@ -506,10 +544,17 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-7',
           'claude-opus-4-8',
           'claude-opus-4-8-fast',
+          'claude-opus-5',
+          'claude-opus-5-5',
+          'claude-opus-5-5-fast',
+          'claude-opus-5-6',
+          'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
-          'claude-sonnet-5-5'
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6'
         ]
       }
     ]
@@ -689,11 +734,13 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image',
           'gemini-3-pro-image-preview',
           'gemini-4-argon',
+          'gemini-4-carbon',
           'gemini-4-hydrogen',
           'gemini-4-neon',
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
@@ -728,11 +775,13 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-3-pro-image',
           'gemini-3-pro-image-preview',
           'gemini-4-argon',
+          'gemini-4-carbon',
           'gemini-4-hydrogen',
           'gemini-4-neon',
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-pro-latest'
         ]
       }
@@ -1201,6 +1250,14 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
       }
     ]
   },
+  'qwen-token-plan': {
+    'web-search': [
+      {
+        ids: ['qwen3-6-flash', 'qwen3-6-plus', 'qwen3-7-max', 'qwen3-7-plus', 'qwen3-8-flash', 'qwen3-8-max'],
+        endpointTypes: ['openai-chat-completions', 'openai-responses']
+      }
+    ]
+  },
   qwencloud: {
     'web-search': [
       {
@@ -1251,7 +1308,12 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
     'web-search': [
       {
         ids: [
+          'claude-fable-5',
+          'claude-fable-5-1',
+          'claude-fable-5-2',
+          'claude-fable-5-2-fast',
           'claude-haiku-4-5',
+          'claude-haiku-5-5',
           'claude-opus-4',
           'claude-opus-4-1',
           'claude-opus-4-5',
@@ -1260,9 +1322,17 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'claude-opus-4-7',
           'claude-opus-4-8',
           'claude-opus-4-8-fast',
+          'claude-opus-5',
+          'claude-opus-5-5',
+          'claude-opus-5-5-fast',
+          'claude-opus-5-6',
+          'claude-opus-5-fast',
           'claude-sonnet-4',
           'claude-sonnet-4-5',
           'claude-sonnet-4-6',
+          'claude-sonnet-5',
+          'claude-sonnet-5-5',
+          'claude-sonnet-5-6',
           'gemini-2-5-flash',
           'gemini-2-5-flash-lite',
           'gemini-2-5-pro',
@@ -1331,6 +1401,43 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
           'gemini-pro-latest'
+        ]
+      }
+    ]
+  },
+  zai: {
+    'web-search': [
+      {
+        ids: [
+          'glm-4',
+          'glm-4-1v',
+          'glm-4-5',
+          'glm-4-5-air',
+          'glm-4-5-flash',
+          'glm-4-5v',
+          'glm-4-6',
+          'glm-4-6v',
+          'glm-4-7',
+          'glm-4-7-flash',
+          'glm-4-7-flashx',
+          'glm-4-7-maas',
+          'glm-4-air',
+          'glm-4-airx',
+          'glm-4-flash',
+          'glm-4-flashx',
+          'glm-4-long',
+          'glm-4-plus',
+          'glm-5',
+          'glm-5-1',
+          'glm-5-2',
+          'glm-5-2-fast',
+          'glm-5-3',
+          'glm-5-3-fast',
+          'glm-5-3-flash',
+          'glm-5-3-flashx',
+          'glm-5-4',
+          'glm-5-maas',
+          'glm-5-turbo'
         ]
       }
     ]

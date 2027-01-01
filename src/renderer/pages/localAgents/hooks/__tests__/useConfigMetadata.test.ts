@@ -18,7 +18,8 @@ const entitledIds = vi.hoisted(() => new Set<string>())
 
 vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
   useCherryCloudModelAvailability: () => ({
-    isModelEntitled: (model: Model) => model.providerId !== CHERRY_CLOUD_PROVIDER_ID || entitledIds.has(model.id)
+    isModelGatewayAvailable: (model: Model) =>
+      model.providerId !== CHERRY_CLOUD_PROVIDER_ID || entitledIds.has(model.id)
   })
 }))
 

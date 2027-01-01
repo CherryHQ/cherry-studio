@@ -1,5 +1,6 @@
 import type { FormatCallback, SelectorDefinition } from 'html-to-text'
 import { htmlToText } from 'html-to-text'
+import { Parser } from 'htmlparser2'
 import type { PhrasingContent, RootContent } from 'mdast'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -308,6 +309,26 @@ export function stableReadableTextEnd(input: string): number {
   const last = tree.children.at(-1)
   if (!last) return 0
   const start = last.position?.start.offset ?? 0
+  if (start > 0 && input.includes('<')) {
+    // A blank line can split one HTML container into several Markdown blocks.
+    // Keep its opening block pending so the speech filters see the entire container.
+    let depth = 0
+    let boundary = 0
+    const parser = new Parser({
+      onopentag() {
+        depth++
+      },
+      onclosetag() {
+        depth--
+      }
+    })
+    for (const block of tree.children) {
+      if (block === last) break
+      if (depth === 0) boundary = block.position?.start.offset ?? 0
+      parser.write(blockToHtml(block) + '\n')
+    }
+    if (depth > 0) return boundary
+  }
   if (last.type !== 'paragraph' || last.children.some((node) => node.type !== 'text')) return start
   const tail = input.slice(start)
   if (/[[\]`*_~<>$\\]/u.test(tail)) return start

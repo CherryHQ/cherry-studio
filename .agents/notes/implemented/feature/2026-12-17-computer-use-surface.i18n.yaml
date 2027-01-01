@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-12-17-computer-use-surface.md
+2026-12-17-computer-use-surface.md: 17d8ab3b7082aaec56616cd18b66fc58df755d35
+2026-12-17-computer-use-surface.zh.md: 35965c119ebd4ea9bd32743eb3a45bfc9ee2dee8

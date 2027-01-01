@@ -85,6 +85,9 @@ if (!info || info.sessionId !== sessionId) {
           retracted_message_uuids: entry.retracted_message_uuids,
           isAbortedMidStream: entry.isAbortedMidStream,
           isApiErrorMessage: entry.isApiErrorMessage,
+          ...(entry.isCompactSummary === true && { isCompactSummary: true }),
+          ...(entry.isMeta === true && { isMeta: true }),
+          ...(entry.isVisibleInTranscriptOnly === true && { isVisibleInTranscriptOnly: true }),
           ...(Object.hasOwn(entry, 'parentAgentId') && { parentAgentId: entry.parentAgentId })
         }))
         await sendRecords({ kind: 'entries', subpath: key.subpath }, entries)

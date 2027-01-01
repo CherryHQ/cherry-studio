@@ -60,7 +60,8 @@ vi.mock('@application', () => ({
           ? {
               resolveAgentSessionUsage: mockResolveAgentSessionUsage,
               isInternalRequest: (headers: Headers) => mockIsInternalAgentRequest(headers),
-              getAgentSessionId: (headers: Headers) => headers.get('x-cherry-agent-session-id') ?? undefined
+              getAgentSessionId: (headers: Headers) => headers.get('x-cherry-agent-session-id') ?? undefined,
+              getCredentialScope: () => undefined
             }
           : undefined
     )
@@ -1024,6 +1025,35 @@ describe('processMessage (error & pause)', () => {
       expect(text).not.toContain('private-token')
     }
   )
+
+  it.each([
+    ['public', 'plain text', 'RBAC: access denied', 'permission_error'],
+    ['internal', 'plain text', 'RBAC: access denied', 'permission_error'],
+    ['public', 'JSON', '{"error":{"message":"Key has no access"}}', 'authentication_error']
+  ])('reports a 403 to a %s Anthropic client by who refused it (%s)', async (caller, _body, responseBody, type) => {
+    mockIsInternalAgentRequest.mockReturnValue(caller === 'internal')
+    const pending = processMessage({
+      params: { model: 'openai:gpt-4', stream: true, messages: [] },
+      inputFormat: 'openai',
+      outputFormat: 'anthropic',
+      requestHeaders: new Headers({ authorization: 'Bearer fixture' })
+    })
+    await vi.waitFor(() => expect(captured.listener).toBeDefined())
+    const listener = captured.listener!
+    commit(listener)
+    const response = await pending
+    const upstream = new APICallError({
+      message: 'Forbidden',
+      url: 'https://private.invalid',
+      requestBodyValues: {},
+      statusCode: 403,
+      responseBody
+    })
+    await listener.onError({ status: 'error', error: serializeError(upstream) }, upstream)
+
+    const frames = (await readAll(response.body)).trim().split('\n\n')
+    expect(JSON.parse(frames.at(-1)!.split('data: ')[1])).toMatchObject({ type: 'error', error: { type } })
+  })
 
   it('rejects with a 504 when the stream pauses before semantic commitment', async () => {
     const { response, listener } = await startStreaming()

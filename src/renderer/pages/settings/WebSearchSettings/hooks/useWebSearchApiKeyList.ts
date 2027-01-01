@@ -5,10 +5,10 @@ import { loggerService } from '@logger'
 import { useWebSearchProviders } from '@renderer/hooks/useWebSearch'
 import type { WebSearchProviderId } from '@shared/data/preference/preferenceTypes'
 
+import { removeStoredApiKey } from '../../utils/apiKeys'
 import {
   type ApiKeyValidity,
   normalizeWebSearchApiKeys,
-  removeWebSearchApiKey,
   replaceWebSearchApiKey,
   validateWebSearchApiKey
 } from '../utils/webSearchApiKeys'
@@ -96,7 +96,7 @@ export function useWebSearchApiKeyList(providerId: WebSearchProviderId) {
 
   const removeKey = useCallback(
     async (index: number) => {
-      const nextKeys = removeWebSearchApiKey(keys, index)
+      const nextKeys = await removeStoredApiKey(keys, index, 'chat.web_search.provider_overrides', providerId)
       if (!nextKeys) {
         logger.error('Invalid web search API key index', { index, length: keys.length })
         return
@@ -104,7 +104,7 @@ export function useWebSearchApiKeyList(providerId: WebSearchProviderId) {
 
       await updateKeys(nextKeys)
     },
-    [keys, updateKeys]
+    [keys, updateKeys, providerId]
   )
 
   const updateListItem = useCallback(

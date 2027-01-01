@@ -27,8 +27,7 @@ function makeOptions(
       id: 'aihubmix',
       name: 'AiHubMix',
       apiHost: 'https://aihubmix.com',
-      isEnabled: true,
-      getApiKey: async () => 'sk'
+      isEnabled: true
     },
     signal,
     modelId: 'gpt-image-1',

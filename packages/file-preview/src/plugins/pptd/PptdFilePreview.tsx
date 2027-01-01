@@ -136,7 +136,7 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
         <div className="flex h-full flex-col">
           <div className="flex flex-1 overflow-hidden">
             {view === 'preview' && (
-              <div className="flex w-44 flex-col gap-2 overflow-y-auto border-r border-border p-2">
+              <div className="flex w-44 flex-col gap-2 overflow-y-auto border-r-[0.5px] border-border p-2">
                 {project.pages.map((thumbPage, index) => (
                   <button
                     key={thumbPage.path}
@@ -176,7 +176,7 @@ function PptdFilePreview({ document }: FilePreviewPluginProps) {
               </div>
             )}
           </div>
-          <div className="flex items-center justify-center gap-3 border-t border-border p-2 text-sm">
+          <div className="flex items-center justify-center gap-3 border-t-[0.5px] border-border p-2 text-sm">
             <button type="button" disabled={clampedIndex <= 0} onClick={() => setPageIndex(clampedIndex - 1)}>
               {t('file_preview.pptd.previous_page')}
             </button>

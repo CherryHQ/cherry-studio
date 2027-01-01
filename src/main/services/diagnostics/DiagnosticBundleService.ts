@@ -26,6 +26,8 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { DiagnosticRange } from '@shared/ipc/schemas/diagnostics'
 import type { InputFor, OutputFor, WindowId } from '@shared/ipc/types'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
+import { appErrorContextSchema, projectAppErrorContext } from '@shared/utils/appError'
+import { selectDiagnosticAiAttachment } from '@shared/utils/diagnosticAi'
 import { diagnosticReportUrl, normalizeDiagnosticDescription } from '@shared/utils/diagnostics'
 
 import {
@@ -40,8 +42,11 @@ import {
 import { cherryDiagnosticUploadClient } from './CherryDiagnosticUploadClient'
 import {
   buildScanReport,
+  collectCredentialLogRecords,
   collectErrorLogRecords,
   diagnose,
+  providerCredentialExposedRule,
+  SCAN_RULES,
   SCAN_REPORT_ARCHIVE_NAME,
   serializeScanReport
 } from './scan'
@@ -596,7 +601,8 @@ export class DiagnosticBundleService {
         selectedFiles: selection.selectedFiles,
         sizeOmittedFiles: selection.omittedFiles,
         tempRoot,
-        uploadedAutomatically: false
+        uploadedAutomatically: false,
+        contextView: 'export'
       })
     } finally {
       await removeDir(tempRoot).catch((error) => {
@@ -675,7 +681,8 @@ export class DiagnosticBundleService {
           selectedFiles: selection.selectedFiles,
           sizeOmittedFiles: selection.omittedFiles,
           tempRoot,
-          uploadedAutomatically: true
+          uploadedAutomatically: true,
+          contextView: 'upload'
         })
       } catch {
         throw new IpcError(diagnosticsErrorCodes.BUNDLE_BUILD_FAILED, 'Failed to build diagnostic bundle')
@@ -865,6 +872,7 @@ export class DiagnosticBundleService {
     sizeOmittedFiles,
     tempRoot,
     uploadedAutomatically,
+    contextView,
     incidentAttachment
   }: {
     allChatStats: ChatRecordStats
@@ -880,6 +888,7 @@ export class DiagnosticBundleService {
     sizeOmittedFiles: SourceCandidate[]
     tempRoot: AbsoluteFilePath
     uploadedAutomatically: boolean
+    contextView: 'export' | 'upload'
     incidentAttachment?: IncidentAttachment
   }): Promise<SavedBundle> {
     const staged: StagedSource[] = []
@@ -921,8 +930,7 @@ export class DiagnosticBundleService {
       }
     }
 
-    // Mechanical error scan over the raw error logs. Gated on includeLogs so the
-    // report cannot leak log contents the user opted out of; failure never blocks export.
+    // Scan error logs and credential-shaped values in staged regular logs. Failure never blocks export.
     let scanReportJson: string | undefined
     let scan:
       | { status: 'included'; findingCount: number; truncated: boolean; skippedFileCount: number }
@@ -931,14 +939,20 @@ export class DiagnosticBundleService {
     if (input.includeLogs) {
       try {
         const scanned = await collectErrorLogRecords(application.getPath('app.logs'), range)
-        const findings = diagnose(scanned.records)
+        const credentialScan = await collectCredentialLogRecords(staged)
+        const findings = [
+          ...diagnose(scanned.records, {
+            rules: SCAN_RULES.filter((rule) => rule.id !== providerCredentialExposedRule.id)
+          }),
+          ...diagnose([...scanned.records, ...credentialScan.records], { rules: [providerCredentialExposedRule] })
+        ].sort((a, b) => b.count - a.count || a.ruleId.localeCompare(b.ruleId))
         scanReportJson = serializeScanReport(
           buildScanReport(findings, {
             range,
-            scannedRecordCount: scanned.records.length,
+            scannedRecordCount: scanned.records.length + credentialScan.scannedRecordCount,
             unparsedLineCount: scanned.unparsedLineCount,
             skippedFileCount: scanned.skippedFileCount,
-            truncated: scanned.truncated
+            truncated: scanned.truncated || credentialScan.truncated
           })
         )
         // an incomplete scan must be visible in the manifest: triage should not have to open
@@ -946,7 +960,7 @@ export class DiagnosticBundleService {
         scan = {
           status: 'included',
           findingCount: findings.length,
-          truncated: scanned.truncated,
+          truncated: scanned.truncated || credentialScan.truncated,
           skippedFileCount: scanned.skippedFileCount
         }
       } catch (error) {
@@ -1024,10 +1038,23 @@ export class DiagnosticBundleService {
       warnings
     }
 
+    const parsedContext = appErrorContextSchema.safeParse(input.errorContext)
+    const attachable = selectDiagnosticAiAttachment(input.aiDiagnosis, input.errorContext)
+    // A failed-message analysis may quote the conversation, so it needs the same opt-in as chat records.
+    const aiDiagnosis = attachable?.topicId === undefined || input.includeChatRecords ? attachable : undefined
     const entries = [
       { name: 'diagnostics.json', content: `${JSON.stringify(manifest, null, 2)}\n` },
       ...(incidentAttachment?.exchanges ? [incidentAttachment.exchanges] : []),
-      ...(scanReportJson !== undefined ? [{ name: SCAN_REPORT_ARCHIVE_NAME, content: scanReportJson }] : [])
+      ...(scanReportJson !== undefined ? [{ name: SCAN_REPORT_ARCHIVE_NAME, content: scanReportJson }] : []),
+      ...(parsedContext.success
+        ? [
+            {
+              name: 'error-context.json',
+              content: `${JSON.stringify(projectAppErrorContext(parsedContext.data, contextView), null, 2)}\n`
+            }
+          ]
+        : []),
+      ...(aiDiagnosis ? [{ name: 'ai-diagnosis.json', content: `${JSON.stringify(aiDiagnosis, null, 2)}\n` }] : [])
     ]
     await writeBundleZip(destination, destinationIdentity, entries, staged)
 

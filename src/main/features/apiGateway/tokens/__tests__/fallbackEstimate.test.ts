@@ -27,6 +27,11 @@ describe('boundedBodyTokens', () => {
     expect(count).toBe(dna.length)
   })
 
+  it('prices a mixed-case base64 data URL as media, not text', () => {
+    const url = `DATA:IMAGE/PNG;BASE64,${'A'.repeat(20_000)}`
+    expect(boundedBodyTokens({ image: url }, fake)).toBe(1500)
+  })
+
   it('does not throw or overflow on a pathologically deep object', () => {
     const root: Record<string, unknown> = {}
     let node = root

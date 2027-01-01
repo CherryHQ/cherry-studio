@@ -156,7 +156,7 @@ function BadgedIcon({ badge }: { badge: ReactNode }) {
   return (
     <span className="relative size-5">
       <ScanText className="size-5 text-muted-foreground opacity-50" />
-      <span className="-right-0.5 -bottom-0.5 absolute rounded-full backdrop-blur-lg">{badge}</span>
+      <span className="absolute -right-0.5 -bottom-0.5 rounded-full backdrop-blur-lg">{badge}</span>
     </span>
   )
 }
