@@ -31,7 +31,14 @@ export function groupLocalAgentModels(
           { value: model?.apiModelId, weight: 1, allowAbbreviation: true },
           { value: model?.id, weight: 1, allowAbbreviation: true },
           { value: groupLabel, weight: 2, allowPinyin: true },
-          { value: getProviderSearchAliases(model?.providerId ?? '').join(' '), weight: 2, allowPinyin: true }
+          {
+            value: getProviderSearchAliases({
+              id: model?.providerId ?? '',
+              presetProviderId: model?.presetProviderId
+            }).join(' '),
+            weight: 2,
+            allowPinyin: true
+          }
         ])
       : 0
     if (score === null) continue

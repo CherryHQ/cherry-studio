@@ -73,7 +73,16 @@ describe('provider search', () => {
     expect(matchPresetInstanceSearch('qianwenaiplatform', dashscope)).toBe(true)
     expect(matchPresetInstanceSearch('Qianwen AI platform - CN', dashscope)).toBe(true)
     expect(matchKeywordsInProvider(['dashscope'], dashscope)).toBe(true)
+    expect(matchKeywordsInProvider(['Bai-lian'], dashscope)).toBe(true)
     expect(matchKeywordsInProvider(['openai'], dashscope)).toBe(false)
+    expect(matchPresetInstanceSearch('阿里云百炼', dashscope)).toBe(true)
+    expect(matchPresetInstanceSearch('阿里雲百煉', dashscope)).toBe(true)
+    expect(
+      matchPresetInstanceSearch(
+        '阿里云百炼',
+        presetSource({ id: 'openai', name: 'OpenAI', presetProviderId: 'openai' })
+      )
+    ).toBe(false)
   })
 
   it('matches curated dashscope aliases in simplified, traditional, and English forms', () => {
@@ -126,6 +135,7 @@ describe('provider search', () => {
     expect(matchKeywordsInProvider(['通义千问'], qwencloud)).toBe(true)
     expect(matchKeywordsInProvider(['Qwen Cloud'], qwencloud)).toBe(true)
     expect(matchKeywordsInProvider(['阿里云百炼'], qwencloud)).toBe(false)
+    expect(matchKeywordsInProvider(['百炼'], qwencloud)).toBe(false)
     expect(matchKeywordsInProvider(['千问云'], qwencloud)).toBe(false)
   })
 
@@ -142,11 +152,15 @@ describe('provider search', () => {
     expect(getProviderSearchString(derived)).toContain('dashscope-work My DashScope')
     expect(getProviderSearchString(derived)).toContain('阿里云百炼')
     expect(matchKeywordsInProvider(['dashscopework'], derived)).toBe(true)
+    expect(matchKeywordsInProvider(['mydashscope'], derived)).toBe(true)
     expect(matchKeywordsInProvider(['阿里云百炼'], derived)).toBe(true)
     expect(matchKeywordsInProvider(['dashscopework', 'bailian'], derived, 'Bailian model')).toBe(true)
+    expect(matchKeywordsInProvider(['platformcn'], dashscope)).toBe(true)
 
     const openai = presetSource({ id: 'openai', name: 'OpenAI', presetProviderId: 'openai' })
+    const gemini = presetSource({ id: 'gemini', name: 'Gemini', presetProviderId: 'gemini' })
     expect(matchKeywordsInProvider(['ChatGPT'], openai)).toBe(true)
+    expect(matchKeywordsInProvider(['ChatGPT'], gemini)).toBe(false)
     expect(matchKeywordsInProvider(['gpt4o'], openai, 'GPT-4o')).toBe(true)
   })
 })

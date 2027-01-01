@@ -22,7 +22,7 @@ vi.mock('@cherrystudio/ui', () => ({
 }))
 
 vi.mock('@cherrystudio/ui/icons', () => ({
-  PROVIDER_ICON_META_CATALOG: { dashscope: {}, openai: {}, 'new-api': {}, bailian: {} },
+  PROVIDER_ICON_META_CATALOG: { dashscope: {}, openai: {}, 'new-api': {}, bailian: {}, qwen: {} },
   loadProviderIconCatalog: () => Promise.resolve({})
 }))
 
@@ -61,9 +61,14 @@ describe('ProviderLogoPicker', () => {
     fireEvent.change(search, { target: { value: '阿里云百炼' } })
     expect(screen.getByTestId('avatar-dashscope')).toBeInTheDocument()
     expect(screen.queryByTestId('avatar-bailian')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('avatar-qwen')).not.toBeInTheDocument()
 
     fireEvent.change(search, { target: { value: '百炼' } })
     expect(screen.getByTestId('avatar-dashscope')).toBeInTheDocument()
     expect(screen.queryByTestId('avatar-bailian')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('avatar-qwen')).not.toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'qwen' } })
+    expect(screen.getByTestId('avatar-qwen')).toBeInTheDocument()
   })
 })

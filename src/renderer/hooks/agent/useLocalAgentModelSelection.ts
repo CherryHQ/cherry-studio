@@ -28,6 +28,7 @@ import { isPublicGatewayRoutableModel } from '@shared/utils/model'
 export type LocalAgentModelOption = LocalAgentModelCatalog['models'][number] & {
   group?: string
   providerId?: string
+  presetProviderId?: string
   apiModelId?: string
   source?: 'native' | 'gateway'
   tags?: readonly ModelDisplayTag[]
@@ -128,6 +129,7 @@ export function useLocalAgentModelSelection(
         id: `${GATEWAY_MODEL_PREFIX}${model.id}`,
         name: model.name,
         providerId: model.providerId,
+        presetProviderId: sourceProvider?.presetProviderId,
         apiModelId: model.apiModelId,
         group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
         source: 'gateway' as const,
@@ -146,13 +148,13 @@ export function useLocalAgentModelSelection(
   const value = gatewayModelId ? `${GATEWAY_MODEL_PREFIX}${gatewayModelId}` : nativeModel
   if (value && !options.some((model) => model.id === value)) {
     const providerId = isUniqueModelId(gatewayModelId) ? parseUniqueModelId(gatewayModelId).providerId : undefined
+    const sourceProvider = providerId ? providerById.get(providerId) : undefined
     options.unshift({
       id: value,
       name: (gatewayModelId && models.find((model) => model.id === gatewayModelId)?.name) || nativeModel || value,
       providerId,
-      group: providerId
-        ? getProviderDisplayName(providerById.get(providerId)) || getProviderDisplayNameById(providerId)
-        : undefined,
+      presetProviderId: sourceProvider?.presetProviderId,
+      group: providerId ? getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(providerId) : undefined,
       source: gatewayModelId ? 'gateway' : 'native',
       restriction:
         providerId && isManagedCherryCloudModel(providerId) ? t('settings.doctor.error_category.model') : undefined
