@@ -76,6 +76,11 @@ const V1_V3_OPENAI_IMAGE_PARAM_KEYS = new Set([
 ])
 const V1_V3_OPENAI_IMAGE_ADAPTERS = new Set(['openai', 'azure', 'huggingface'])
 const OPENAI_IMAGE_ENDPOINTS = new Set(['openai-image-generation', 'openai-image-edit'])
+const TOKENHUB_HUNYUAN_MESSAGES_ENDPOINT = '/v1/wand/hunyuan-image/generation'
+const LEGACY_MIN_APP_VERSIONS = {
+  4: '2.1.11',
+  5: '2.2.4'
+}
 
 function usesLegacyOpenAIImageWire(file, entry, catalog) {
   const endpoint = (entry?.endpointTypes ?? catalog.models.get(entry?.modelId)?.endpointTypes)?.[0]
@@ -150,6 +155,21 @@ function projectLegacyImageParams(schemaVersion, file, document, catalog) {
 /** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
 function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, normalization) {
   let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
+  if (schemaVersion <= 5 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
+    const filtered = document.overrides.filter(
+      (offer) =>
+        !(
+          offer.providerId === 'tokenhub' &&
+          Object.values(offer.imageGeneration?.modes ?? {}).some(
+            (mode) => mode?.vendorTransport?.endpoint === TOKENHUB_HUNYUAN_MESSAGES_ENDPOINT
+          )
+        )
+    )
+    if (filtered.length !== document.overrides.length) {
+      document.overrides = filtered
+      changed = true
+    }
+  }
   if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
     const { normalizeModelId, providerOfferCanonicalPriority: canonicalPriority } = normalization
     const groups = Map.groupBy(
@@ -252,7 +272,11 @@ async function publishRegistryCatalog({
     // An older dir keeps the semantic floor it was published with; only the
     // current version tracks REGISTRY_MIN_APP_VERSION.
     const legacyFloor = version === currentVersion ? null : readPublishedMinAppVersion(manifestPath)
-    const floor = legacyFloor ?? (version === 4 && version < currentVersion ? '2.1.11' : minAppVersion)
+    const floor =
+      legacyFloor ??
+      (version < currentVersion && Object.hasOwn(LEGACY_MIN_APP_VERSIONS, version)
+        ? LEGACY_MIN_APP_VERSIONS[version]
+        : minAppVersion)
     const manifest = {
       minAppVersion: floor,
       sourceAppVersion,

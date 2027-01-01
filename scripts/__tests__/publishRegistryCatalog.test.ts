@@ -7,7 +7,11 @@ import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { stampAndSerialize } from '../../packages/provider-registry/scripts/catalogSerialization.mjs'
-import { REGISTRY_MIN_APP_VERSION, REGISTRY_SCHEMA_VERSION } from '../../packages/provider-registry/src/registry-loader'
+import {
+  isCatalogManifestCompatible,
+  REGISTRY_MIN_APP_VERSION,
+  REGISTRY_SCHEMA_VERSION
+} from '../../packages/provider-registry/src/registry-loader'
 import { publishRegistryCatalog } from '../publishRegistryCatalog'
 
 const COMPAT_DIRECTORY = path.resolve(__dirname, '../../packages/provider-registry/compat')
@@ -220,6 +224,94 @@ describe('publishRegistryCatalog', () => {
     })
     expect(hasOffer(4)).toBe(false)
     expect(hasOffer(REGISTRY_SCHEMA_VERSION)).toBe(true)
+  })
+
+  it('publishes the TokenHub hy-image-v3.5 offer only to the compatible v6 catalog stream', async () => {
+    const { destinationDirectory } = makeDirectories()
+    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    const published = await publishRegistryCatalog({
+      ...publishOptions,
+      sourceDirectory,
+      destinationDirectory,
+      currentVersion: REGISTRY_SCHEMA_VERSION,
+      minAppVersion: REGISTRY_MIN_APP_VERSION,
+      sourceAppVersion: REGISTRY_MIN_APP_VERSION
+    })
+
+    expect(REGISTRY_SCHEMA_VERSION).toBe(6)
+    expect(REGISTRY_MIN_APP_VERSION).toBe('2.2.13')
+
+    const v6Manifest = JSON.parse(
+      fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, 'manifest.json'), 'utf8')
+    )
+    expect(v6Manifest).toMatchObject({
+      schemaVersion: 6,
+      minAppVersion: '2.2.13',
+      sourceAppVersion: '2.2.13'
+    })
+    expect(isCatalogManifestCompatible(v6Manifest, '2.2.12')).toBe(false)
+    expect(isCatalogManifestCompatible(v6Manifest, '2.2.13')).toBe(true)
+
+    const v6Catalog = JSON.parse(
+      fs.readFileSync(path.join(destinationDirectory, `v${REGISTRY_SCHEMA_VERSION}`, 'provider-models.json'), 'utf8')
+    )
+    const v6Offer = v6Catalog.overrides.find(
+      (offer: { providerId: string; modelId?: string; apiModelId?: string }) =>
+        offer.providerId === 'tokenhub' && offer.apiModelId === 'hy-image-v3.5'
+    )
+    expect(v6Offer).toMatchObject({
+      providerId: 'tokenhub',
+      modelId: 'hy-image-v3-5',
+      apiModelId: 'hy-image-v3.5',
+      imageGeneration: {
+        modes: {
+          generate: {
+            vendorTransport: { endpoint: '/v1/wand/hunyuan-image/generation', isSync: true }
+          }
+        }
+      }
+    })
+
+    const olderStreams = [1, 2, 3, 4, 5].filter((version) => published.includes(`v${version}`))
+    expect(olderStreams).toEqual(expect.arrayContaining([2, 3, 4, 5]))
+    for (const version of olderStreams) {
+      const { overrides } = JSON.parse(
+        fs.readFileSync(path.join(destinationDirectory, `v${version}`, 'provider-models.json'), 'utf8')
+      )
+      const incompatible = overrides.filter(
+        (offer: {
+          providerId: string
+          apiModelId?: string
+          imageGeneration?: { modes?: Record<string, { vendorTransport?: { endpoint?: string } }> }
+        }) =>
+          offer.providerId === 'tokenhub' &&
+          (offer.apiModelId === 'hy-image-v3.5' ||
+            Object.values(offer.imageGeneration?.modes ?? {}).some(
+              (mode) => mode?.vendorTransport?.endpoint === '/v1/wand/hunyuan-image/generation'
+            ))
+      )
+      expect(incompatible, `v${version} must exclude hy-image-v3.5`).toEqual([])
+
+      const tokenhubApiIds = overrides
+        .filter((offer: { providerId: string }) => offer.providerId === 'tokenhub')
+        .map((offer: { apiModelId?: string }) => offer.apiModelId)
+      expect(tokenhubApiIds).toEqual(expect.arrayContaining(['seedream-image-v5.0-pro', 'vidu-image-q2']))
+    }
+
+    const v5Manifest = JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v5', 'manifest.json'), 'utf8'))
+    expect(v5Manifest).toMatchObject({ schemaVersion: 5, minAppVersion: '2.2.4' })
+    expect(isCatalogManifestCompatible(v5Manifest, '2.2.12')).toBe(false)
+
+    const v5Catalog = JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v5', 'provider-models.json'), 'utf8'))
+    expect(
+      v5Catalog.overrides.some(
+        (offer: { providerId: string; apiModelId?: string }) =>
+          offer.providerId === 'cherryin' && offer.apiModelId === 'qwen/qwen4-max'
+      )
+    ).toBe(true)
+
+    const v4Manifest = JSON.parse(fs.readFileSync(path.join(destinationDirectory, 'v4', 'manifest.json'), 'utf8'))
+    expect(v4Manifest).toMatchObject({ schemaVersion: 4, minAppVersion: '2.1.11' })
   })
 
   it('gives legacy readers the paid canonical offer without losing callable alternatives', async () => {
