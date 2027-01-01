@@ -3,15 +3,18 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Combobox, type ComboboxOption, Select, SelectContent, SelectItem, SelectTrigger } from '@cherrystudio/ui'
+import { usePersistCache } from '@data/hooks/useCache'
 import { cn } from '@renderer/utils/style'
 
 import { isLanguageFound, ownLanguageName, useLanguageName } from './languageNames'
 
 /** More languages than this are searched and not read. */
 const READABLE_LANGUAGES = 10
+const COMMON_LANGUAGES = ['zh', 'en', 'ja', 'ko']
+const MAX_RECENT = 5
 
 interface Props {
-  /** BCP 47 tags. A few are listed in this order, many by their names. */
+  /** BCP 47 tags. A few are listed in this order, many by their names after the recent and common ones. */
   readonly languages: readonly string[]
   readonly value: string
   readonly onChange: (language: string) => void
@@ -29,7 +32,17 @@ interface Props {
 
 /** Chooses one language: from a plain menu if there are a few, and with a search field if there are many. */
 export function LanguageMenu(props: Props) {
-  return props.languages.length > READABLE_LANGUAGES ? <SearchableMenu {...props} /> : <PlainMenu {...props} />
+  const { languages, onChange } = props
+  const [recent, setRecent] = usePersistCache('ui.interpretation.recent_languages')
+  const choose = (language: string) => {
+    setRecent((before) => [language, ...before.filter((tag) => tag !== language)].slice(0, MAX_RECENT))
+    onChange(language)
+  }
+  return languages.length > READABLE_LANGUAGES ? (
+    <SearchableMenu {...props} recent={recent} onChange={choose} />
+  ) : (
+    <PlainMenu {...props} onChange={choose} />
+  )
 }
 
 function PlainMenu(props: Props) {
@@ -51,12 +64,17 @@ function PlainMenu(props: Props) {
   )
 }
 
-function SearchableMenu(props: Props) {
+function SearchableMenu({ recent, ...props }: Props & { readonly recent: readonly string[] }) {
   const { languages, value, onChange, label, size, disabled, className, menuClassName, children } = props
   const { t, i18n } = useTranslation()
   const nameOf = useLanguageName()
   const { compare } = new Intl.Collator(i18n.language)
-  const options = languages.map((tag) => ({ value: tag, label: nameOf(tag) })).sort((a, b) => compare(a.label, b.label))
+  const byName = languages.map((tag) => ({ value: tag, label: nameOf(tag) })).sort((a, b) => compare(a.label, b.label))
+  const first = new Set([...recent, value, ...COMMON_LANGUAGES])
+  const options = [
+    ...[...first].flatMap((tag) => byName.find((option) => option.value === tag) ?? []),
+    ...byName.filter((option) => !first.has(option.value))
+  ]
 
   return (
     <Combobox
