@@ -140,6 +140,10 @@ export async function notesFolderSubtreeDrop(app: RegressionApp, page: Page, tes
     }
     const dragOver = async (name: string, vertical = INSIDE) => {
       const { x, y } = await point(name, vertical)
+      await page.mouse.move(x, y, { steps: 4 })
+      // Blink sends only dragenter when the drag target changes and defers dragover to the next drag event
+      // on the same target, so a second move on the spot is what makes the row receive dragover and paint
+      // its drop indicator.
       await page.mouse.move(x, y)
     }
     /** Presses the source row, starts the drag, runs the steps, and releases the button even when a step fails. */
