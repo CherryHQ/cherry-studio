@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUi from '@cherrystudio/ui'
 import { CherryPluginUiHostProvider } from '@renderer/components/plugins/CherryPluginUiHostProvider'
+import { usePluginTranslation } from '@renderer/hooks/plugins/pluginScope'
 import { OPEN_MAIN_ROUTE_EVENT, type OpenMainRouteEvent } from '@renderer/services/mainWindowNavigation'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { defineUiPlugin, type PluginTopicValuesProps } from '@renderer/utils/pluginUi'
@@ -587,9 +588,10 @@ describe('a plugin that ships with Cherry Studio', () => {
 
   /** Its values live in the renderer, so nothing asks the package for them. */
   function SizeValue({ children }: PluginTopicValuesProps) {
+    const { t } = usePluginTranslation()
     const [size, setSize] = useState(28)
     useEffect(() => void (saveSize.current = setSize), [])
-    return children({ text: { label: `Size ${size}`, ...(size > 40 && { attention: 'Too large to read' }) } })
+    return children({ text: { label: t('size', { size }), ...(size > 40 && { attention: t('too-large') }) } })
   }
 
   let plugin: { dispose(): void }
@@ -598,6 +600,7 @@ describe('a plugin that ships with Cherry Studio', () => {
       defineUiPlugin({
         id: pluginId,
         icon: Type,
+        i18n: { resources: { 'en-us': { size: 'Size {{size}}', 'too-large': 'Too large to read' } } },
         settings: {
           titleKey: 'Reader',
           topics: [
