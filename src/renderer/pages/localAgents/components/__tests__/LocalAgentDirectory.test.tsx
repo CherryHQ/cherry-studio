@@ -1372,6 +1372,12 @@ describe('local agent settings navigation', () => {
     expect(screen.queryByRole('button', { name: 'Claude Code · 更多' })).not.toBeInTheDocument()
     await remove()
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1))
+    expect(confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: `删除 ${runtime.name}？`,
+        content: expect.stringContaining('已有智能体和对话会被保留')
+      })
+    )
     expect(screen.getByRole('heading', { name: runtime.name })).toBeVisible()
     expect(deletions).toEqual([])
 

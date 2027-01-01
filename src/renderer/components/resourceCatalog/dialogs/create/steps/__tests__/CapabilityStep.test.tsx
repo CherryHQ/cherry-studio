@@ -199,6 +199,13 @@ describe('CapabilityStep', () => {
         source: 'builtin',
         isGlobalEnabled: true
       },
+      {
+        id: 'skill-schedules',
+        name: 'Schedules Skill',
+        folderName: 'cherry-schedules',
+        source: 'builtin',
+        isGlobalEnabled: true
+      },
       { id: 'skill-a', name: 'Alpha Skill', source: 'local', isGlobalEnabled: true }
     ] as InstalledSkill[]
 
@@ -230,6 +237,7 @@ describe('CapabilityStep', () => {
     const { rerender } = render(<LocalCapabilityHarness key="enabled" disabledTools={[]} />)
     expect(screen.getByRole('switch', { name: 'Computer Skill' })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Browser Skill' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Schedules Skill' })).toBeInTheDocument()
 
     rerender(<LocalCapabilityHarness key="disabled" disabledTools={['mcp__browser', 'mcp__computer']} />)
     expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
@@ -238,5 +246,6 @@ describe('CapabilityStep', () => {
     rerender(<LocalCapabilityHarness key="openclaw" localPresetId="openclaw" disabledTools={[]} />)
     expect(screen.queryByRole('switch', { name: 'Browser Skill' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'Computer Skill' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch', { name: 'Schedules Skill' })).not.toBeInTheDocument()
   })
 })

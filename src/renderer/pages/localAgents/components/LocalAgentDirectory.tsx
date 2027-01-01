@@ -329,7 +329,8 @@ export function LocalAgentDirectory({
     archivingAgent.current = true
     try {
       const confirmed = await popup.confirm({
-        title: t('local_agents.disable_archive.title', { name: runtime.name }),
+        title: t('local_agents.delete_runtime.title', { name: runtime.name }),
+        content: t('local_agents.delete_runtime.description'),
         okText: t('common.delete'),
         okButtonProps: { danger: true }
       })

@@ -129,15 +129,12 @@ export class SkillService {
     if (!agent) return skills
     const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
     const effectiveDisabledTools = [...(agent.disabledTools ?? [])]
-    if (agent.type === 'local') {
-      if (!effectiveDisabledTools.includes(COMPUTER_USE_TOOL_GROUP)) {
-        effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
-      }
-      const localCaps = resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime)
-      if (!localCaps.supportsSessionMcp) {
-        if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
-          effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
-        }
+    if (
+      agent.type === 'local' &&
+      (!agent.localRuntime || !resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime).supportsSessionMcp)
+    ) {
+      for (const tool of [COMPUTER_USE_TOOL_GROUP, BROWSER_TOOL_GROUP, 'mcp__*']) {
+        if (!effectiveDisabledTools.includes(tool)) effectiveDisabledTools.push(tool)
       }
     }
     return skills.filter((skill) => allowsBuiltinSkill(skill, effectiveDisabledTools, hostTools))

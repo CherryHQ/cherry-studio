@@ -78,7 +78,7 @@ SELECT
 	`provider_updated_at` AS `updated_at`,
 	CASE
 		WHEN `preset_id` IS NOT NULL THEN NULL
-		WHEN `is_base` = 1 THEN `agent_deleted_at`
+		WHEN `is_base` = 1 THEN NULL
 		ELSE `provider_updated_at`
 	END AS `deleted_at`
 FROM ranked

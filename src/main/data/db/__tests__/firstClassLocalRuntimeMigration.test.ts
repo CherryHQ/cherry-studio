@@ -4,6 +4,8 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 
 describe('0074_first_class_local_runtime migration', () => {
@@ -94,7 +96,7 @@ describe('0074_first_class_local_runtime migration', () => {
         current_provider_id: 'prov-custom-archived',
         enabled: 0,
         default_model: '{"kind":"native-default"}',
-        deleted_at: 450
+        deleted_at: null
       },
       {
         id: 'prov-purged-preset',
@@ -209,5 +211,21 @@ describe('0074_first_class_local_runtime migration', () => {
     expect(
       dbh.sqlite.prepare('SELECT encrypted_env, account FROM agent_provider WHERE id = ?').get('prov-agy')
     ).toEqual({ encrypted_env: 'enc-agy', account: '{"methodId":"oauth-personal"}' })
+
+    // Archived custom ACP base migrates as disabled (not deleted) so Settings can recover it
+    // and its restored agent can run again with the preserved executable and credentials.
+    expect(agentProviderService.listRuntimes().map((rt) => rt.id)).toContain('agent-custom-archived-base')
+    expect(agentService.restoreAgent('agent-custom-archived-base')).toMatchObject({
+      id: 'agent-custom-archived-base',
+      deletedAt: undefined
+    })
+    agentService.updateLocalRuntime('agent-custom-archived-base', { settings: { enabled: true } })
+    const recovered = agentService.getAgent('agent-custom-archived-base')
+    expect(recovered?.localRuntime).toMatchObject({
+      runtimeId: 'agent-custom-archived-base',
+      providerId: 'prov-custom-archived',
+      enabled: true,
+      executableOverride: '/usr/local/bin/old-acp'
+    })
   })
 })

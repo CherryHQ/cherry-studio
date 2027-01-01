@@ -2684,5 +2684,95 @@ describe('SkillService', () => {
         ])
       )
     })
+
+    it('keeps cherry-computer and MCP-backed builtin skills on supportsSessionMcp local agents and filters them on opt-out or unsupported runtimes', async () => {
+      const { resolveCustomLocalAgentSkills } = await import('@main/ai/runtime/localAgentSkillMount')
+      const { skillService: singletonSkillService } = await import('../SkillService')
+      const { agentGlobalSkillService } = await import('@data/services/AgentGlobalSkillService')
+      const { agentService } = await import('@data/services/AgentService')
+
+      const sampleSkills = [
+        {
+          id: 'sk-computer',
+          name: 'Computer',
+          folderName: 'cherry-computer',
+          source: 'builtin' as const,
+          isGlobalEnabled: true,
+          isEnabled: true
+        },
+        {
+          id: 'sk-browser',
+          name: 'Browser',
+          folderName: 'cherry-browser',
+          source: 'builtin' as const,
+          isGlobalEnabled: true,
+          isEnabled: true
+        },
+        {
+          id: 'sk-schedules',
+          name: 'Schedules',
+          folderName: 'cherry-schedules',
+          source: 'builtin' as const,
+          isGlobalEnabled: true,
+          isEnabled: true
+        },
+        {
+          id: 'sk-standalone',
+          name: 'Skill Creator',
+          folderName: 'skill-creator',
+          source: 'builtin' as const,
+          isGlobalEnabled: true,
+          isEnabled: true
+        }
+      ] as never
+
+      const listSpy = vi.spyOn(agentGlobalSkillService, 'list').mockReturnValue(sampleSkills)
+      const dirSpy = vi
+        .spyOn(singletonSkillService, 'getInstalledSkillDirectory')
+        .mockImplementation((s) => `/skills/${s.folderName}`)
+      let currentAgent: Record<string, unknown> = {
+        id: 'local-codex',
+        type: 'local',
+        disabledTools: [],
+        configuration: {},
+        localRuntime: { runtimeId: 'rt-1', providerId: 'p-1', presetId: 'codex', enabled: true, args: [], env: {} }
+      }
+      const agentSpy = vi.spyOn(agentService, 'getAgent').mockImplementation(() => currentAgent as never)
+
+      try {
+        // Session-MCP-capable local agent retains cherry-computer through both listSync and runtime attachment.
+        const listed = singletonSkillService.listSync({ agentId: 'local-codex' })
+        expect(listed.map((s) => s.folderName)).toEqual([
+          'cherry-computer',
+          'cherry-browser',
+          'cherry-schedules',
+          'skill-creator'
+        ])
+        const attached = await resolveCustomLocalAgentSkills('local-codex')
+        expect(attached.map((s) => s.folderName)).toContain('cherry-computer')
+
+        // Explicit opt-out via disabledTools removes only cherry-computer.
+        currentAgent = { ...currentAgent, disabledTools: ['mcp__computer'] }
+        expect(singletonSkillService.listSync({ agentId: 'local-codex' }).map((s) => s.folderName)).toEqual([
+          'cherry-browser',
+          'cherry-schedules',
+          'skill-creator'
+        ])
+
+        // Runtime without supportsSessionMcp (OpenClaw) suppresses all MCP-backed builtin skills while keeping standalone skills.
+        currentAgent = {
+          ...currentAgent,
+          disabledTools: [],
+          localRuntime: { runtimeId: 'rt-2', providerId: 'p-2', presetId: 'openclaw', enabled: true, args: [], env: {} }
+        }
+        expect(singletonSkillService.listSync({ agentId: 'local-codex' }).map((s) => s.folderName)).toEqual([
+          'skill-creator'
+        ])
+      } finally {
+        listSpy.mockRestore()
+        dirSpy.mockRestore()
+        agentSpy.mockRestore()
+      }
+    })
   })
 })
