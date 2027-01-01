@@ -59,11 +59,18 @@ interface BadgeCache {
   save(key: string, badge: SurfaceBadgePresentation | undefined): void
 }
 
+interface BadgeReadOrder {
+  active: number
+  started: number
+  lastWrite: Map<string, number>
+}
+
 /** Owned by one plugin activation. Neither targets nor account identities cross the renderer boundary. */
 export class SurfacePublication {
   readonly declaration
   readonly workspace?: WorkspaceChoices
   private readonly views = new Map<string, View>()
+  private readonly badgeReads = new Map<string, BadgeReadOrder>()
   private readonly lifetime = new AbortController()
   private accountLifetime = new AbortController()
   private readonly submitting = new Set<string>()
@@ -169,6 +176,15 @@ export class SurfacePublication {
     signal = AbortSignal.any([signal, this.lifetime.signal, view.controller.signal, request.signal])
     const cache = this.declaration.badge && demand.includes('badge') ? this.badgeCache : undefined
     const cacheEpoch = cache?.epoch()
+    const cacheScope = cache ? JSON.stringify(view.scope) : undefined
+    let badgeOrder: BadgeReadOrder | undefined
+    let badgeRead = 0
+    if (cacheScope !== undefined) {
+      badgeOrder = this.badgeReads.get(cacheScope) ?? { active: 0, started: 0, lastWrite: new Map() }
+      this.badgeReads.set(cacheScope, badgeOrder)
+      badgeOrder.active++
+      badgeRead = ++badgeOrder.started
+    }
     try {
       await this.identify(signal, view)
       signal.throwIfAborted()
@@ -228,7 +244,16 @@ export class SurfacePublication {
           : undefined
       view.bindings = bound
       view.revision = ++this.sequence
-      if (badgeKey && cache && cache.epoch() === cacheEpoch && !reading.badgeUnavailable) {
+      if (
+        badgeKey &&
+        cache &&
+        badgeOrder &&
+        cache.epoch() === cacheEpoch &&
+        !reading.badgeUnavailable &&
+        badgeRead > (badgeOrder.lastWrite.get(badgeKey) ?? 0)
+      ) {
+        // A newer success or deletion wins even when two windows share the same cache key.
+        badgeOrder.lastWrite.set(badgeKey, badgeRead)
         const { label, tone, icon, content } = reading.badge ?? {}
         cache.save(
           badgeKey,
@@ -250,6 +275,7 @@ export class SurfacePublication {
       throw error
     } finally {
       if (view.pending === request) view.pending = undefined
+      if (cacheScope !== undefined && badgeOrder && --badgeOrder.active === 0) this.badgeReads.delete(cacheScope)
     }
   }
 

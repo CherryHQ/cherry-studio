@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-verified-sidebar-badge-cache.md
-2027-01-01-verified-sidebar-badge-cache.md: 264c51cb4469bd345bb6c93ba75ff84bcb577949
-2027-01-01-verified-sidebar-badge-cache.zh.md: 3b86247c4c533ac341f91b1d3ec4b299cd01625a
+2027-01-01-verified-sidebar-badge-cache.md: e593ae63fb0a28f84363ddc96185286c8466122c
+2027-01-01-verified-sidebar-badge-cache.zh.md: 0fadadf69e46359d4357066a6380bcd3aed3d558

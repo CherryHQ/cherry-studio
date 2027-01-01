@@ -12,7 +12,7 @@ Agent session badges briefly disappear when the sidebar recreates its plugin rea
 
 The [surface host](../../../../src/main/services/plugins/SurfacePublication.ts) delivers a read-only preview after a participating provider confirms a stable identity for the current read. The [plugin registry](../../../../src/main/services/plugins/PluginRegistryService.ts) keeps up to 256 badge presentations per plugin for at most 24 hours in its disposable disk cache. Scope and verified identity determine the cache key. Action bindings still come from the current live read.
 
-The [renderer](../../../../src/renderer/services/SurfaceViews.ts) accepts previews for the current request and discards previews on cache clear. The host checks its cache epoch before persisting an in-flight result. GitHub saves by the final verified host and keeps the Create PR entry when an independent PR lookup fails.
+The [renderer](../../../../src/renderer/services/SurfaceViews.ts) accepts previews for the current request and discards previews on cache clear. The host checks its cache epoch and orders successful saves and deletions by read start time across windows sharing a cache key. GitHub waits for the final verified host when a linked worktree can resolve across multiple hosts. Alternate-host authentication runs under the shared query lifetime and failures remain local to their candidate. The Create PR entry stays available when an independent PR lookup fails.
 
 ## Alternatives considered
 
@@ -26,3 +26,4 @@ An initial preview waits for identity verification. A verified preview may show 
 
 - Regression — `PluginRegistryService.test.ts` and `PluginSurface.test.tsx`: Cold restoration, account isolation, cache clear fences, and read-only previews before live actions.
 - Regression — `surfaces.test.ts`: The Create PR entry survives a failed PR lookup, and worktrees save under the final verified GitHub host.
+- Regression — `SurfacePublication.test.ts` and `githubAdapter.test.ts`: Late cross-window reads preserve newer badge writes and deletes. Closing the initiating window or losing an alternate login leaves other valid PR results available.

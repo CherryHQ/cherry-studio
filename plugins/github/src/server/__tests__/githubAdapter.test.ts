@@ -420,6 +420,99 @@ describe('createGhCliGitHubAdapter', () => {
     expect(await workspace.identify()).toBe(before)
   })
 
+  it.each(['initiating read cancels', 'alternate login fails'])(
+    'keeps the valid linked-worktree PR when the %s',
+    async (failure) => {
+      const origin = 'github.com'
+      const alternate = 'tenant.ghe.com'
+      const cancel = failure === 'initiating read cancels'
+      const expectedHost = cancel ? alternate : origin
+      const { provider } = createMockVcs({ branch: 'pr/42-topic' })
+      vi.mocked(provider.detectRepository).mockResolvedValue({
+        root: '/repo',
+        commonDir: '/main/.git',
+        isLinkedWorktree: true,
+        remotes: [
+          { name: 'origin', url: 'https://github.com/CherryHQ/studio.git' },
+          { name: 'mirror', url: 'https://tenant.ghe.com/CherryHQ/studio.git' }
+        ]
+      })
+      vi.mocked(provider.listCommits).mockResolvedValue([
+        { sha: 'oid-42', shortSha: 'oid-42', subject: 'PR head', author: 'dev', authoredAt: 1 }
+      ])
+      const { runner } = createMockGh((args) => {
+        if (args.includes('graphql'))
+          return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [] } } } }) }
+        if (args[0] === 'pr' && args[1] === 'view') {
+          const host = getArgValue(args, '-R')?.startsWith(alternate) ? alternate : origin
+          if (host !== expectedHost) return { stdout: '{}' }
+          return {
+            stdout: JSON.stringify({
+              number: 42,
+              state: 'OPEN',
+              title: 'A valid worktree PR',
+              url: `https://${host}/CherryHQ/studio/pull/42`,
+              headRefName: 'topic',
+              baseRefName: 'main',
+              headRefOid: 'oid-42'
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+      const server = pluginServerFixture()
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, server })
+      const firstController = new AbortController()
+      const onStableHostAuth = vi.fn()
+      const authenticate = (owner: AbortSignal) => async (host: string, querySignal?: AbortSignal) => {
+        const activeSignal = querySignal ?? owner
+        activeSignal.throwIfAborted()
+        if (!cancel && host === alternate) throw new Error('Alternate login unavailable')
+        return { host, username: 'dev', authenticated: true, installed: true, binaryPath: 'gh', version: null }
+      }
+      if (!cancel) {
+        await expect(
+          adapter.getWorkspaceStatus('/repo', { authForHost: authenticate(firstController.signal), onStableHostAuth })
+        ).resolves.toMatchObject({ host: origin, pr: { number: 42 } })
+        expect(onStableHostAuth).not.toHaveBeenCalled()
+        return
+      }
+
+      const started = Promise.withResolvers<void>()
+      const resume = Promise.withResolvers<void>()
+      const run = runner.runGh
+      runner.runGh = async (args, opts) => {
+        if (args.includes('graphql')) {
+          started.resolve()
+          await resume.promise
+        }
+        return run(args, opts)
+      }
+      const first = adapter
+        .getWorkspaceStatus('/repo', {
+          signal: firstController.signal,
+          authForHost: authenticate(firstController.signal),
+          onStableHostAuth
+        })
+        .catch((error: unknown) => error)
+      await started.promise
+      expect(onStableHostAuth).not.toHaveBeenCalled()
+      const other = adapter.getWorkspaceStatus('/repo', { authForHost: authenticate(new AbortController().signal) })
+      await vi.waitFor(() =>
+        expect(
+          server.query
+            .getQueryCache()
+            .getAll()
+            .some((query) => query.getObserversCount() === 2)
+        ).toBe(true)
+      )
+      firstController.abort()
+      resume.resolve()
+      await expect(other).resolves.toMatchObject({ host: alternate, pr: { number: 42 } })
+      expect(await first).toMatchObject({ name: 'AbortError' })
+    }
+  )
+
   it('consumes VcsProvider for Git status and enriches with open PR summary', async () => {
     const { provider } = createMockVcs()
     const { runner, calls } = createMockGh((args) => {

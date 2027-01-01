@@ -223,12 +223,12 @@ export function createReviewSurfaces(
   const logins = new Map<string, { account: string; credential: string }>()
   let generation = 0
   let configuredHost: string | undefined
-  const observe = async (signal: AbortSignal, host?: string) => {
+  const observe = async (signal: AbortSignal | undefined, host?: string) => {
     const status = await adapter.getAuthStatus(signal, true, host)
     if (host && status.host !== host) throw new Error('Wrong GitHub host')
     const account = getGitHubIdentityKey(status)
     const credential = account && (await adapter.getPrArtifactCredential(status.host, signal))
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     if (!host && status.host !== configuredHost) {
       configuredHost = status.host
       logins.clear()
@@ -245,21 +245,14 @@ export function createReviewSurfaces(
     signal: AbortSignal,
     configured: GhAuthStatus,
     reader?: SurfaceReader,
-    onAuth?: (status: GhAuthStatus) => void
+    onStableHostAuth?: (status: GhAuthStatus) => void
   ) => {
-    let initialHost = true
     const status = await adapter.getWorkspaceStatus(path, {
       sessionId,
       signal,
       reader,
-      authForHost: async (host) => {
-        const auth = host === configured.host ? configured : await observe(signal, host)
-        if (initialHost) {
-          initialHost = false
-          onAuth?.(auth)
-        }
-        return auth
-      }
+      authForHost: async (host, authSignal) => (host === configured.host ? configured : observe(authSignal, host)),
+      onStableHostAuth
     })
     const account =
       status.host && status.host !== configured.host

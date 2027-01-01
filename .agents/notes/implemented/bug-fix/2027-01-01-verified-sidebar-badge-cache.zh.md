@@ -12,7 +12,7 @@ Status: implemented
 
 参与缓存的提供方为当前读取确认稳定身份后，[插槽宿主](../../../../src/main/services/plugins/SurfacePublication.ts)才发送只读预览。[插件注册服务](../../../../src/main/services/plugins/PluginRegistryService.ts)在可丢弃的磁盘缓存中为每个插件最多保留 256 条徽标展示数据，最长 24 小时。作用域和已验证身份决定缓存键。操作绑定仍由当前实时读取提供。
 
-[渲染进程](../../../../src/renderer/services/SurfaceViews.ts)只接收当前请求的预览，并在清除缓存时丢弃预览。宿主保存进行中的读取结果前，会校验其缓存代次。GitHub 按最终验证的主机保存快照。独立的拉取请求查询失败时，仍保留「创建 PR」入口。
+[渲染进程](../../../../src/renderer/services/SurfaceViews.ts)只接收当前请求的预览，并在清除缓存时丢弃预览。宿主检查缓存代次，并按读取发起顺序处理共享同一缓存键的窗口中成功的保存与删除。关联工作树可能跨主机匹配时，GitHub 等待最终已验证的主机。备用主机认证遵循共享查询的生命周期，失败只影响对应候选。独立的拉取请求查询失败时，仍保留「创建 PR」入口。
 
 ## 考虑过的备选方案
 
@@ -26,3 +26,4 @@ Status: implemented
 
 - Regression — `PluginRegistryService.test.ts` 和 `PluginSurface.test.tsx`：冷启动恢复、账号隔离、清除缓存隔离，以及实时操作就绪前的只读预览。
 - Regression — `surfaces.test.ts`：拉取请求查询失败时保留「创建 PR」入口，工作树按最终验证的 GitHub 主机保存缓存。
+- Regression — `SurfacePublication.test.ts` 和 `githubAdapter.test.ts`：跨窗口晚到的读取保留更新的徽标写入或删除。关闭发起窗口或备用主机登录失败时，其他有效拉取请求结果仍可用。
