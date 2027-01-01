@@ -8,7 +8,8 @@ import type { InterpretationEngine, InterpretationEngineRequest, InterpretationE
 import { InterpretationRuntimeError } from '../../InterpretationRuntimeError'
 import { CloudEngineRun } from '../CloudEngineRun'
 import { CloudLinkError } from '../cloudLink'
-import { openQwenLink, type QwenService } from './qwenLink'
+import { openQwenLink } from './qwenLink'
+import type { QwenService } from './qwenSocket'
 
 const MODEL = 'qwen3.8-livetranslate-flash-realtime'
 const NAME = 'Qwen LiveTranslate'

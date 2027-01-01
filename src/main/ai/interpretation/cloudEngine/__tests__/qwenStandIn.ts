@@ -1,57 +1,26 @@
-import { once } from 'node:events'
-import { createServer, type IncomingMessage, type Server, STATUS_CODES } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { IncomingMessage } from 'node:http'
 
-import { type WebSocket, WebSocketServer } from 'ws'
+import type { WebSocket } from 'ws'
+
+import { type HttpRefusal, StandInServer } from './standInServer'
 
 const PREFIX = 'conversation.item.input_audio_transcription'
 
-/** How the service turns a connection away: before it exists, or with one of two messages after that. */
-export type Refusal =
-  | { readonly status: number; readonly body?: object }
+/** The service can also turn a connection away with one of two messages after it exists. */
+type MessageRefusal =
   | { readonly error: { readonly code?: string; readonly message?: string } }
   | { readonly closeCode: number; readonly reason: string }
+
+export type Refusal = HttpRefusal | MessageRefusal
 
 /**
  * Speaks the documented protocol of Qwen LiveTranslate on this computer. Tests decide what it hears and says; it
  * only answers by itself where the documentation says so.
  * https://help.aliyun.com/zh/model-studio/live-translator-server-events
  */
-export class QwenStandIn {
-  readonly connections: Connection[] = []
-  /** Turns away every connection while it is set. */
-  refusal?: Refusal
-  /** While true, a new connection does not learn that its settings were accepted. */
-  hesitates = false
-  private constructor(
-    private readonly http: Server,
-    private readonly sockets: WebSocketServer
-  ) {
-    http.on('upgrade', (request, socket, head) => {
-      const refusal = this.refusal
-      if (refusal && 'status' in refusal) {
-        const body = JSON.stringify(refusal.body ?? {})
-        socket.end(
-          `HTTP/1.1 ${refusal.status} ${STATUS_CODES[refusal.status]}\r\n` +
-            `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
-        )
-        return
-      }
-      sockets.handleUpgrade(request, socket, head, (client) => {
-        this.connections.push(new Connection(client, request, refusal, this.hesitates))
-      })
-    })
-  }
-
-  static async open(): Promise<QwenStandIn> {
-    const http = createServer()
-    http.listen(0, '127.0.0.1')
-    await once(http, 'listening')
-    return new QwenStandIn(http, new WebSocketServer({ noServer: true, autoPong: false }))
-  }
-
-  get url(): string {
-    return `ws://127.0.0.1:${(this.http.address() as AddressInfo).port}`
+export class QwenStandIn extends StandInServer<Connection, MessageRefusal> {
+  static open(): Promise<QwenStandIn> {
+    return new QwenStandIn((...connection) => new Connection(...connection)).listen()
   }
 
   /** The latest connection that translates into this language. */
@@ -63,12 +32,6 @@ export class QwenStandIn {
     const connection = this.find(target)
     if (!connection) throw new Error(`No connection into ${target}`)
     return connection
-  }
-
-  async close(): Promise<void> {
-    for (const client of this.sockets.clients) client.terminate()
-    this.http.close()
-    await once(this.http, 'close')
   }
 }
 
@@ -89,7 +52,7 @@ export class Connection {
   constructor(
     private readonly socket: WebSocket,
     request: IncomingMessage,
-    private readonly refusal?: Exclude<Refusal, { status: number }>,
+    private readonly refusal?: MessageRefusal,
     private readonly hesitates = false
   ) {
     this.path = request.url!

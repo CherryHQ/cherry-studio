@@ -17,6 +17,15 @@ export class CloudLinkError extends Error {
 /** `failed` means that the text stays as it is, because the rest will not come. */
 export type TextState = 'open' | 'complete' | 'failed'
 
+/** Together, the texts of all words are the text of the utterance, spaces and marks included. */
+export interface UtteranceWord {
+  readonly text: string
+  readonly startMs: number
+  readonly endMs: number
+  /** The service will not change it any more, nor any word before it. */
+  readonly fixed: boolean
+}
+
 /** One piece of speech by one person. Each update replaces the one before. */
 export interface Utterance {
   /** Unique within its link. */
@@ -31,6 +40,8 @@ export interface Utterance {
   readonly language?: string
   readonly original: string
   readonly originalState: TextState
+  /** Only from a service that recognises and does not translate. Its `translationState` is always `complete`. */
+  readonly words?: readonly UtteranceWord[]
   readonly translation: string
   readonly translationState: TextState
 }
