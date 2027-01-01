@@ -2,10 +2,9 @@ import { useEffect, useRef } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { InterpretationCapture } from '@renderer/services/interpretation'
 import { answerSystemSoundCheck } from '@renderer/services/voice'
 import type { InterpretationCaptureRequest, InterpretationSoundSource } from '@shared/ai/interpretation'
-
-import { InterpretationCapture } from './InterpretationCapture'
 
 const logger = loggerService.withContext('InterpretationCaption')
 
