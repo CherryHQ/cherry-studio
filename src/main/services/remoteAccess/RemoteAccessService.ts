@@ -48,7 +48,7 @@ import { attachSessionSyncBridge } from './sessionSyncBridge'
 
 type P2pUpgrade = {
   association: string
-  parent: MessageStream
+  parent?: MessageStream
   deviceId: string
   peerIdentity: string
   authorization: RemoteAuthorization
@@ -422,8 +422,7 @@ export class RemoteAccessService extends BaseService {
           (error instanceof Error &&
             (error.name === 'UnexpectedPeerError' || error.name === 'InvalidCryptoExchangeError')))
       ) {
-        const parent = this.connections.get(upgrade.parent)
-        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P protocol violation')
+        this.terminateUpgradeParent(upgrade, 1008, 'P2P protocol violation')
       }
       logger.warn('Remote session ended with an error', { address, error: (error as Error).message })
       this.terminate(stream, entry, 1011, 'Remote session failed')
@@ -439,6 +438,20 @@ export class RemoteAccessService extends BaseService {
     }
   }
 
+  private hasActiveP2pCandidate(upgrade: P2pUpgrade): boolean {
+    for (const value of this.connections.values()) {
+      if (value.ingress === 'p2p' && value.upgrade === upgrade) return true
+    }
+    return false
+  }
+
+  private terminateUpgradeParent(upgrade: P2pUpgrade, code: number, reason: string): void {
+    const parentStream = upgrade.parent
+    if (!parentStream) return
+    const parent = this.connections.get(parentStream)
+    if (parent) this.terminate(parentStream, parent, code, reason)
+  }
+
   private release(stream: MessageStream, entry: ConnectionEntry): boolean {
     if (this.connections.get(stream) !== entry) return false
     this.connections.delete(stream)
@@ -452,11 +465,20 @@ export class RemoteAccessService extends BaseService {
     entry.abort.abort()
     entry.remote?.dispose()
     const upgrade = entry.upgrade
-    if (upgrade && upgrade.phase !== 'committed') {
-      upgrade.controller.abort()
-      if (entry.ingress === 'p2p' && upgrade.phase === 'committing') {
-        const parent = this.connections.get(upgrade.parent)
-        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P commit interrupted')
+    if (upgrade) {
+      if (entry.ingress === 'relay') {
+        if (upgrade.parent === stream) upgrade.parent = undefined
+        if (upgrade.phase === 'committed' || (upgrade.phase === 'committing' && this.hasActiveP2pCandidate(upgrade))) {
+          clearTimeout(upgrade.timer)
+          upgrade.negotiation = undefined
+        } else {
+          upgrade.controller.abort()
+        }
+      } else if (upgrade.phase !== 'committed') {
+        upgrade.controller.abort()
+        if (entry.ingress === 'p2p' && upgrade.phase === 'committing') {
+          this.terminateUpgradeParent(upgrade, 1008, 'P2P commit interrupted')
+        }
       }
     }
     return true
@@ -662,7 +684,7 @@ export class RemoteAccessService extends BaseService {
 
   private registerP2pCandidate(upgrade: P2pUpgrade, remote: RemoteConnection): void {
     remote.rpc.addMethod('p2p.commit', p2pMethods['p2p.commit'], ({ association }) => {
-      const parent = this.connections.get(upgrade.parent)
+      const parent = upgrade.parent ? this.connections.get(upgrade.parent) : undefined
       try {
         const parentAuthorization = parent?.remote?.requireAuthentication()
         const candidate = remote.requireAuthentication()
@@ -681,7 +703,7 @@ export class RemoteAccessService extends BaseService {
         upgrade.phase = 'committing'
         return { association }
       } catch (error) {
-        if (parent) this.terminate(upgrade.parent, parent, 1008, 'P2P commit rejected')
+        this.terminateUpgradeParent(upgrade, 1008, 'P2P commit rejected')
         throw error
       }
     })
@@ -698,8 +720,7 @@ export class RemoteAccessService extends BaseService {
     })
     signal.throwIfAborted()
     if (candidate && channel.remoteIdentity !== candidate.peerIdentity) {
-      const parent = this.connections.get(candidate.parent)
-      if (parent) this.terminate(candidate.parent, parent, 1008, 'P2P identity mismatch')
+      this.terminateUpgradeParent(candidate, 1008, 'P2P identity mismatch')
       throw new Error('P2P identity mismatch')
     }
     const write = channel.write.bind(channel)
@@ -729,10 +750,18 @@ export class RemoteAccessService extends BaseService {
           const response = await remote.rpc.receive(input, undefined)
           if (response === null || Array.isArray(response) || !('result' in response))
             throw new P2pSignalError('P2P commit rejected')
-          await remote.send(response)
-          candidate.controller.signal.throwIfAborted()
+          try {
+            await remote.send(response)
+            candidate.controller.signal.throwIfAborted()
+          } catch (error) {
+            candidate.controller.abort()
+            this.terminateUpgradeParent(candidate, 1008, 'P2P commit interrupted')
+            throw error
+          }
           candidate.phase = 'committed'
           clearTimeout(candidate.timer)
+          candidate.parent = undefined
+          candidate.negotiation = undefined
           logger.info('Remote P2P connection committed')
         } else {
           if (!negotiationMethods.has(methodName)) throw new P2pSignalError('Business traffic before P2P commit')
