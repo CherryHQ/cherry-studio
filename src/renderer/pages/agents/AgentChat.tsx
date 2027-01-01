@@ -56,6 +56,7 @@ import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocal
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
+import { useDefaultModel } from '@renderer/hooks/useModel'
 import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
@@ -314,6 +315,9 @@ const AgentChat = ({
   const canReviewDiagnosticReport = isSupportAgent || isAssistantAgent
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
+  // Local CLI agents have no provider model, so a manual handoff falls back to the model the
+  // quick-assistant one-shots use; otherwise the handoff action stays permanently disabled.
+  const { quickModel: handoffFallbackModel } = useDefaultModel()
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
@@ -866,7 +870,7 @@ const AgentChat = ({
           <ConversationHandoff
             key={runtimeSessionId}
             sessionId={runtimeSessionId}
-            modelId={activeModel?.id}
+            modelId={activeModel?.id ?? handoffFallbackModel?.id}
             hasMessages={runtimeUiMessages.length > 0}
             percentage={handoffUsage.percentage}
             onNewTopic={
