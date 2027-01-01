@@ -304,6 +304,7 @@ const Entry = memo(
       <li
         data-entry={entry.key}
         tabIndex={-1}
+        aria-current={marked || undefined}
         className={cn(
           '-mx-2 flex gap-3 rounded-md px-2 text-sm leading-6 outline-none [contain-intrinsic-size:auto_3rem] [content-visibility:auto]',
           marked && 'bg-accent'

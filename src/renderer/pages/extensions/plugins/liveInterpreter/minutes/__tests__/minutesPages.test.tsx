@@ -387,7 +387,9 @@ describe('minutes', () => {
 
     expect(screen.getByRole('tab', { name: 'Transcript' })).toHaveAttribute('aria-selected', 'true')
     const transcript = within(screen.getByRole('region', { name: 'Transcript' }))
-    expect(transcript.getByText('Yes, I will send it on Friday.').closest('li')).toHaveFocus()
+    const sentence = transcript.getByText('Yes, I will send it on Friday.').closest('li')
+    expect(sentence).toHaveFocus()
+    expect(transcript.getAllByRole('listitem').filter((item) => item.ariaCurrent === 'true')).toEqual([sentence])
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
 
     await userEvent.click(await button('Back to the minutes'))
@@ -425,7 +427,8 @@ describe('minutes', () => {
   it('learns of a gap that arrives after the end', async () => {
     await openSession()
     expect(await screen.findByRole('article')).not.toHaveTextContent('Nothing was recorded')
-    transcript = { ...transcript, gaps: [{ fromMs: 50_000, toMs: 59_000, reason: 'audio-lost' }] }
+    const untranslated = { fromMs: 20_000, toMs: 26_000, reason: 'not-translated' as const }
+    transcript = { ...transcript, gaps: [untranslated, { fromMs: 50_000, toMs: 59_000, reason: 'audio-lost' }] }
     await act(async () => captionIpc.emit('ai.interpretation.transcript.changed', undefined))
     await waitFor(() => expect(screen.getByRole('article')).toHaveTextContent('Nothing was recorded at 00:50–00:59'))
   })
