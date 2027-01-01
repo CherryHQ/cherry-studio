@@ -388,6 +388,16 @@ describe('InterpretationTranscriptService', () => {
       expect(atomicWriteFile).toHaveBeenCalledOnce()
     })
 
+    it('waits for the next minute with the labels that come while people still speak', async () => {
+      const id = await begin()
+      say(BYE)
+      sessions.labelSpeaker(id, 'b', 'voice-1')
+      await settle()
+      expect(atomicWriteFile).not.toHaveBeenCalled()
+      await passMinute()
+      expect(atomicWriteFile).toHaveBeenCalledOnce()
+    })
+
     it('can be read only by the account of the user', async () => {
       const id = await meet()
       // Windows has no such modes; there the home folder is private.
