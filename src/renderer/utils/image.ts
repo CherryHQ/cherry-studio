@@ -697,6 +697,23 @@ function isLocalResourceUrl(url: string, baseUrl: string): boolean {
 
 const RESOURCE_ATTRIBUTES = ['src', 'poster', 'data', 'xlink:href'] as const
 
+/**
+ * Lists the candidate URLs of a `srcset`. As in the HTML parser, a URL runs to the next whitespace, so commas inside
+ * data URLs belong to it. Commas that end a URL are left in place: callers only look at its protocol.
+ */
+function parseSrcsetUrls(srcset: string): string[] {
+  const urls: string[] = []
+  let rest = srcset
+  while ((rest = rest.replace(/^[\t\n\f\r ,]+/, ''))) {
+    const [url] = rest.match(/^[^\t\n\f\r ]+/)!
+    urls.push(url)
+    rest = rest.slice(url.length)
+    // Descriptors run to the next comma outside parentheses, unless a comma already closed the candidate.
+    if (!url.endsWith(',')) rest = rest.replace(/^(?:\([^)]*\)?|[^,(]+)*/, '')
+  }
+  return urls
+}
+
 /** True when the element references a resource outside the local-only policy. */
 function hasNonLocalResource(el: Element, baseUrl: string): boolean {
   const tag = el.tagName.toLowerCase()
@@ -707,11 +724,36 @@ function hasNonLocalResource(el: Element, baseUrl: string): boolean {
     if (value && !value.startsWith('#') && !isLocalResourceUrl(value.trim(), baseUrl)) return true
   }
   const srcset = el.getAttribute('srcset')
-  if (srcset) {
-    const candidates = srcset.split(',').map((entry) => entry.trim().split(/\s+/)[0])
-    if (candidates.some((candidate) => candidate && !isLocalResourceUrl(candidate, baseUrl))) return true
-  }
-  return false
+  return srcset !== null && parseSrcsetUrls(srcset).some((url) => !isLocalResourceUrl(url, baseUrl))
+}
+
+/**
+ * html-to-image only embeds an image's `src`, so an image with just a `srcset` fails the whole export. Pins the candidate
+ * the browser rendered as `src`, at its laid-out size (a 2x pick loses its density); returns a restore function.
+ */
+async function pinLocalSrcsetImages(doc: Document, win: Window): Promise<() => void> {
+  const restores: Array<() => void> = []
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]')).filter(
+    (image) => !hasNonLocalResource(image, doc.baseURI)
+  )
+  await Promise.all(
+    images.map(async (image) => {
+      for (const name of ['src', 'srcset', 'style', 'loading']) {
+        const value = image.getAttribute(name)
+        restores.push(() => (value === null ? image.removeAttribute(name) : image.setAttribute(name, value)))
+      }
+      image.loading = 'eager'
+      if (!image.complete) await waitForSwapSettle(image)
+      const { width, height } = win.getComputedStyle(image)
+      const source = image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
+      image.style.width = width
+      image.style.height = height
+      image.removeAttribute('srcset')
+      image.src = source
+      await waitForSwapSettle(image)
+    })
+  )
+  return () => restores.forEach((restore) => restore())
 }
 
 const CSS_URL_PROPERTIES = [
@@ -1269,6 +1311,7 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
+  let restoreSrcsetImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
   let restoreInnerScrollOffsets: (() => void) | undefined
@@ -1287,6 +1330,7 @@ export async function captureScrollableIframe(
 
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
+      restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
       restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
@@ -1359,6 +1403,7 @@ export async function captureScrollableIframe(
     restoreInnerScrollOffsets?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
+    restoreSrcsetImages?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()

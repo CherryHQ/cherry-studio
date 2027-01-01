@@ -166,6 +166,81 @@ describe('captureScrollableIframe restricted capture with the real html-to-image
   })
 })
 
+describe('captureScrollableIframe restricted capture of srcset images with the real html-to-image library', () => {
+  afterEach(() => {
+    document.querySelectorAll('iframe').forEach((iframe) => iframe.remove())
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    restoreImageSurface()
+  })
+
+  const RED = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%3E%3Cpath%20d='M0,0H9V9H0z'/%3E%3C/svg%3E"
+  const BLUE = 'data:image/png;base64,Qk0='
+
+  /** Captures `bodyHtml` and returns the images html-to-image serialized; jsdom never picks a candidate, so pin it. */
+  async function exportedImages(bodyHtml: string, currentSrc: string, headHtml = '') {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const ref = createIframeRef(bodyHtml, headHtml)
+    const doc = ref.current.contentDocument!
+    stubImageSurface(ref.current.contentWindow!)
+    const image = doc.querySelector('img')!
+    Object.defineProperty(image, 'currentSrc', { configurable: true, value: currentSrc })
+    const before = doc.body.innerHTML
+    const setSrc = vi.spyOn(HTMLImageElement.prototype, 'src', 'set')
+    await captureScrollableIframe(ref, { restrictToLocalResources: true })
+    expect(doc.body.innerHTML).toBe(before)
+
+    const prefix = 'data:image/svg+xml;charset=utf-8,'
+    const exported = setSrc.mock.calls.map(([value]) => value).find((value) => value.startsWith(prefix))
+    expect(exported).toBeDefined()
+    const svg = new DOMParser().parseFromString(decodeURIComponent(exported!.slice(prefix.length)), 'image/svg+xml')
+    return { images: Array.from(svg.getElementsByTagName('img')), fetchMock }
+  }
+
+  it.each([
+    ['a single data URL without a descriptor', RED, RED],
+    ['density descriptors without a space after the comma', `${RED} 1x,${BLUE} 2x`, BLUE],
+    ['width descriptors across lines', `\n  ${RED} 100w,\n  ${BLUE} 200w\n`, BLUE],
+    ['a trailing comma', `${RED}, ${BLUE} 2x,`, RED]
+  ])('exports the rendered candidate of a local srcset: %s', async (_, srcset, currentSrc) => {
+    const { images, fetchMock } = await exportedImages(`<img srcset="${srcset}">`, currentSrc)
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([currentSrc])
+    expect(images[0].hasAttribute('srcset')).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('exports a srcset image nested in an SVG foreignObject', async () => {
+    const { images, fetchMock } = await exportedImages(
+      `<svg width="10" height="10"><foreignObject width="10" height="10"><img srcset="${RED} 1x"></foreignObject></svg>`,
+      RED
+    )
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([RED])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not fail the export when the browser rejects every candidate', async () => {
+    const { images, fetchMock } = await exportedImages(`<p>text</p><img srcset="${RED} invalid">`, '')
+    expect(images[0].getAttribute('src')).toMatch(/^data:image\/gif;base64,/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['after a data URL', (remote: string) => `${RED} 1x, ${remote} 2x`],
+    ['after a bare data URL and comma', (remote: string) => `${RED}, ${remote} 2x`],
+    ['after a parenthesized descriptor', (remote: string) => `${RED} x(a, b),${remote} 2x`]
+  ])('still drops an image with a remote candidate %s', async (_, srcset) => {
+    const { images, fetchMock } = await exportedImages(
+      `<img src="${RED}" srcset="${srcset(uniqueRemote())}">`,
+      RED,
+      // Relative leftovers of a mis-split candidate resolve to file: here and would pass as local.
+      '<base href="file:///tmp/">'
+    )
+    expect(images).toEqual([])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('parseCssUrlTokens', () => {
   const urls = (text: string) => parseCssUrlTokens(text).map((token) => token.url)
 

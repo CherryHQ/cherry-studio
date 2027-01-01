@@ -14,6 +14,12 @@ const helper = image.slice(
   image.indexOf('export interface CaptureScrollableIframeOptions'),
   image.indexOf('export const captureScrollableIframeAsBlob')
 )
+const swapSettleStart = image.indexOf('const INLINE_SWAP_SETTLE_TIMEOUT_MS')
+const waitForSwapSettleStart = image.indexOf('const waitForSwapSettle =')
+assert.ok(swapSettleStart > 0 && waitForSwapSettleStart > 0)
+const swapSettle =
+  image.slice(swapSettleStart, image.indexOf('\n', swapSettleStart) + 1) +
+  image.slice(waitForSwapSettleStart, image.indexOf('\n  })\n', waitForSwapSettleStart) + 6)
 const start = view.indexOf('    const prepare = async () => {', view.indexOf('// Image export:'))
 const preparation = view.slice(start, view.indexOf('    const onPrepare', start))
 assert.ok(start > 0 && preparation.includes('restrictToLocalResources: true'))
@@ -31,6 +37,7 @@ esbuild.buildSync({
 const loadHtmlToImage=async()=>library;
 const logger={verbose(){},error(){}};
 const TRANSPARENT_IMAGE_PLACEHOLDER=${JSON.stringify(placeholder)};
+${swapSettle}
 ${helper}
 window.probePopup=async(iframe)=>{
 const iframeRef={current:iframe};
@@ -95,9 +102,10 @@ async function setupScrollPage(
   browser,
   bodyHtml,
   rootStyle = 'width:400px;height:200px',
-  iframeStyle = 'width:400px;height:200px;border:0'
+  iframeStyle = 'width:400px;height:200px;border:0',
+  deviceScaleFactor = 1
 ) {
-  const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 })
+  const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor })
   await page.setContent(
     `<style>body{margin:0}#root{overflow:hidden}</style><main id="root" style="${rootStyle}"><iframe sandbox="allow-same-origin" style="${iframeStyle};display:block"></iframe></main>`
   )
@@ -108,6 +116,53 @@ async function setupScrollPage(
   }, bodyHtml)
   await page.waitForTimeout(120)
   return page
+}
+
+async function runSrcsetCases(browser) {
+  const svg = (color, size) =>
+    `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'%3E%3Cpath fill='${color}' d='M0,0H${size}V${size}H0z'/%3E%3C/svg%3E`.replaceAll(
+      ' ',
+      '%20'
+    )
+  const red = svg('red', 40)
+  const blue = svg('blue', 80) // rendered at 40 CSS px when picked as the 2x candidate
+  const cases = {
+    'src only': `<img src="${red}">`,
+    'srcset without descriptor': `<img srcset="${red}">`,
+    'srcset 1x 2x': `<img srcset="${red} 1x,${blue} 2x">`,
+    'src and srcset 1x 2x': `<img src="${red}" srcset="${red} 1x, ${blue} 2x">`,
+    'srcset widths': `<img sizes="40px" srcset="${red} 40w, ${blue} 80w">`,
+    'srcset 1x 2x lazy': `<img loading="lazy" srcset="${red} 1x, ${blue} 2x">`,
+    'picture source': `<picture><source srcset="${red} 1x, ${blue} 2x"><img src="data:,"></picture>`,
+    'svg foreignObject': `<svg width="100" height="40" style="display:block"><foreignObject width="100" height="40"><img srcset="${red} 1x, ${blue} 2x"></foreignObject></svg>`
+  }
+  for (const deviceScaleFactor of [1, 2])
+    for (const [name, html] of Object.entries(cases)) {
+      const label = `${name} @${deviceScaleFactor}x`
+      const page = await setupScrollPage(browser, html, undefined, undefined, deviceScaleFactor)
+      const live = () => page.evaluate(() => document.querySelector('iframe').contentDocument.body.innerHTML)
+      const pickedBlue = await page.evaluate(() =>
+        document.querySelector('iframe').contentDocument.querySelector('img').currentSrc.includes('blue')
+      )
+      const before = await live()
+      const res = await page.evaluate(() => window.probePopup(document.querySelector('iframe')))
+      assert.equal(res.ok, true, `${label}: export failed: ${res.error}`)
+      savePng(evidenceDir, `srcset-${label.replaceAll(' ', '-')}.png`, res.png)
+      const [inside, outside] = await samplePixels(
+        page,
+        res.png,
+        [
+          [20, 20],
+          [60, 20]
+        ].map((point) => point.map((value) => value * deviceScaleFactor))
+      )
+      const expected = pickedBlue ? isBlue : isRed
+      assert.ok(expected(inside), `${label}: rendered image missing, got rgba(${inside.join(',')})`)
+      assert.deepEqual(outside, [255, 255, 255, 255], `${label}: image exported larger than rendered`)
+      assert.equal(await live(), before, `${label}: capture changed the preview`)
+      console.log(`PASS srcset ${label}: rgba(${inside.join(',')})`)
+      await page.close()
+    }
 }
 
 async function runScrollRegressionCases(browser) {
@@ -473,6 +528,7 @@ async function main() {
         console.log(`PASS ${name}, outer filter=${filterHidden}`)
         await page.close()
       }
+    await runSrcsetCases(browser)
     await runScrollRegressionCases(browser)
     console.log(`Rendered evidence: ${evidenceDir} (security: ${tmp})`)
   } finally {
