@@ -149,11 +149,12 @@ describe('URL crawl jobs with the production item service and migrated SQLite', 
       if (fail) await expect(execute).rejects.toThrow('Root unavailable')
       else await execute
       expect(children.map((child) => service.getById(child.id))).toEqual(before)
+      // An ordinary refresh keeps the owner's vectors: the index job reuses the unchanged chunks, so
+      // nothing is dropped here. Only a forced reindex deletes the crawl owner's materials.
+      expect(deleteMaterialsMock).not.toHaveBeenCalled()
       if (fail) {
-        expect(deleteMaterialsMock).not.toHaveBeenCalled()
         expect(scheduleItemMock).not.toHaveBeenCalled()
       } else {
-        expect(deleteMaterialsMock).toHaveBeenCalledWith([root.id])
         expect(scheduleItemMock).toHaveBeenCalledTimes(1)
       }
     }
