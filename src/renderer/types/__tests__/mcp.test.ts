@@ -2,6 +2,17 @@ import { describe, expect, it } from 'vitest'
 
 import { safeValidateMcpConfig } from '../mcp'
 
+const httpOnlyPresetNames = [
+  '@cherry/kling',
+  '@cherry/kling-cn',
+  '@cherry/hypepaper',
+  '@cherry/supabird',
+  '@cherry/roam',
+  '@cherry/markdownregistry',
+  '@cherry/automatio',
+  '@cherry/brewser'
+]
+
 describe('safeValidateMcpConfig', () => {
   describe.each(['explicit name', 'map key'])('inMemory with %s', (source) => {
     function validate(name: string) {
@@ -9,15 +20,7 @@ describe('safeValidateMcpConfig', () => {
       return safeValidateMcpConfig({ mcpServers: { [name]: server } })
     }
 
-    it.each([
-      '@cherry/kling',
-      '@cherry/kling-cn',
-      '@cherry/hypepaper',
-      '@cherry/supabird',
-      '@cherry/markdownregistry',
-      '@cherry/automatio',
-      '@cherry/brewser'
-    ])('reports the required HTTP transport for %s', (name) => {
+    it.each(httpOnlyPresetNames)('reports the required HTTP transport for %s', (name) => {
       const result = validate(name)
 
       expect(result.success).toBe(false)
@@ -47,15 +50,7 @@ describe('safeValidateMcpConfig', () => {
     })
   })
 
-  it.each([
-    '@cherry/kling',
-    '@cherry/kling-cn',
-    '@cherry/hypepaper',
-    '@cherry/supabird',
-    '@cherry/markdownregistry',
-    '@cherry/automatio',
-    '@cherry/brewser'
-  ])('accepts %s over streamable HTTP', (name) => {
+  it.each(httpOnlyPresetNames)('accepts %s over streamable HTTP', (name) => {
     const server = { name, type: 'streamableHttp', url: 'https://example.org/mcp' }
     expect(safeValidateMcpConfig({ mcpServers: { [name]: server } }).success).toBe(true)
   })
