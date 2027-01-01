@@ -20,9 +20,18 @@ export interface AgentSessionStats {
   readonly inputMeasurementCount: number
   /** Invocations that reported an output measurement; fewer than `invocationCount` makes the total partial. */
   readonly outputMeasurementCount: number
-  /** Completed turns that reported a cache breakdown; fewer than `turnCount` makes the cache figures partial. */
-  readonly cacheCoveredTurnCount: number
-  /** False when some completed turn reported no cache breakdown, so the hit rate is only a sample. */
+  /**
+   * Messages that contributed usage: completed turns plus any message with linked usage records, so a
+   * paused or cancelled turn whose usage still counts is covered too.
+   */
+  readonly usageMessageCount: number
+  /** Of those, the ones reporting both a cache read and a cache write count; fewer makes the cache figures partial. */
+  readonly cacheCoveredMessageCount: number
+  /** Contributing invocations that reported a cache read count; zero means the bucket was never observed. */
+  readonly cacheReadMeasurementCount: number
+  /** Contributing invocations that reported a cache write count; zero means the bucket was never observed. */
+  readonly cacheWriteMeasurementCount: number
+  /** False when some usage-bearing message reported no complete cache breakdown, so the hit rate is only a sample. */
   readonly cacheCoverageComplete: boolean
   /** Cache hit rate in [0, 1]; null when no observable cache tokens exist. */
   readonly cacheHitRate: number | null
@@ -49,7 +58,10 @@ export const EMPTY_AGENT_SESSION_STATS: AgentSessionStats = {
   totalOutputTokens: null,
   inputMeasurementCount: 0,
   outputMeasurementCount: 0,
-  cacheCoveredTurnCount: 0,
+  usageMessageCount: 0,
+  cacheCoveredMessageCount: 0,
+  cacheReadMeasurementCount: 0,
+  cacheWriteMeasurementCount: 0,
   cacheCoverageComplete: false,
   cacheHitRate: null,
   cacheReadTokens: 0,

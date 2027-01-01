@@ -2653,6 +2653,8 @@ export class AiUsageRecordService {
       total_output_tokens: number
       input_measurements: number
       output_measurements: number
+      cache_read_measurements: number
+      cache_write_measurements: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
@@ -2667,6 +2669,8 @@ export class AiUsageRecordService {
         COALESCE(SUM(COALESCE(r.output_tokens, 0)), 0) AS total_output_tokens,
         COALESCE(SUM(CASE WHEN r.input_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS input_measurements,
         COALESCE(SUM(CASE WHEN r.output_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS output_measurements,
+        COALESCE(SUM(CASE WHEN r.cache_read_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS cache_read_measurements,
+        COALESCE(SUM(CASE WHEN r.cache_write_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS cache_write_measurements,
         COALESCE(SUM(COALESCE(r.cache_read_tokens, 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(r.cache_write_tokens, 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(
@@ -2749,6 +2753,8 @@ export class AiUsageRecordService {
       total_output_tokens: number
       input_measurements: number
       output_measurements: number
+      cache_read_measurements: number
+      cache_write_measurements: number
       cache_read_tokens: number
       cache_write_tokens: number
       no_cache_tokens: number
@@ -2763,6 +2769,12 @@ export class AiUsageRecordService {
           CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.outputTokens') IS NOT NULL THEN 1 ELSE 0 END
         ), 0) AS output_measurements,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0)), 0) AS total_output_tokens,
+        COALESCE(SUM(
+          CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL THEN 1 ELSE 0 END
+        ), 0) AS cache_read_measurements,
+        COALESCE(SUM(
+          CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL THEN 1 ELSE 0 END
+        ), 0) AS cache_write_measurements,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') AS INTEGER), 0)), 0) AS cache_read_tokens,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') AS INTEGER), 0)), 0) AS cache_write_tokens,
         COALESCE(SUM(${localTurnUsageNoCacheTokensSql(sql`m.data`, false)}), 0) AS no_cache_tokens
@@ -2801,8 +2813,8 @@ export class AiUsageRecordService {
 
     // Coverage is decided per completed message rather than by comparing invocation and turn totals: a
     // forked or copied turn carries no usage of its own, and one turn can hold several invocations.
-    const coverageRow = db.get<{ covered_turns: number }>(sql`
-      SELECT COALESCE(SUM(covered), 0) AS covered_turns
+    const coverageRow = db.get<{ usage_message_count: number; covered_messages: number }>(sql`
+      SELECT COUNT(*) AS usage_message_count, COALESCE(SUM(covered), 0) AS covered_messages
       FROM (
         SELECT
           CASE
@@ -2818,24 +2830,31 @@ export class AiUsageRecordService {
                   FROM ai_usage_record r
                   WHERE r.message_kind = 'agent-session'
                     AND r.message_id = m.id
-                    AND r.cache_read_tokens IS NULL
-                    AND r.cache_write_tokens IS NULL
+                    AND (r.cache_read_tokens IS NULL OR r.cache_write_tokens IS NULL)
                 ) THEN 0
                 ELSE 1
               END
             WHEN json_valid(m.data)
               AND json_type(m.data, '$.localTurnUsage') = 'object'
               AND COALESCE(json_extract(m.data, '$.localTurnUsage.correlation'), 'unknown') != 'gateway'
-              AND (
-                json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
-                OR json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL
-              ) THEN 1
+              AND json_extract(m.data, '$.localTurnUsage.usage.cacheReadTokens') IS NOT NULL
+              AND json_extract(m.data, '$.localTurnUsage.usage.cacheWriteTokens') IS NOT NULL THEN 1
             ELSE 0
           END AS covered
         FROM agent_session_message m INDEXED BY agent_session_message_session_id_uniq
         WHERE m.session_id = ${sessionId}
           AND m.role = 'assistant'
-          AND m.status = 'success'
+          -- A paused or cancelled turn whose usage records still feed the aggregates counts here too,
+          -- otherwise a recorded-but-uncovered turn would leave the hit rate looking complete.
+          AND (
+            m.status = 'success'
+            OR EXISTS (
+              SELECT 1
+              FROM ai_usage_record r
+              WHERE r.message_kind = 'agent-session'
+                AND r.message_id = m.id
+            )
+          )
       )
     `)
 
@@ -2846,6 +2865,11 @@ export class AiUsageRecordService {
 
     const cacheReadTokens = (providerRow?.cache_read_tokens ?? 0) + (localRow?.cache_read_tokens ?? 0)
     const cacheWriteTokens = (providerRow?.cache_write_tokens ?? 0) + (localRow?.cache_write_tokens ?? 0)
+    // A bucket nobody reported stays unavailable instead of reading as a measured zero.
+    const cacheReadMeasurementCount =
+      (providerRow?.cache_read_measurements ?? 0) + (localRow?.cache_read_measurements ?? 0)
+    const cacheWriteMeasurementCount =
+      (providerRow?.cache_write_measurements ?? 0) + (localRow?.cache_write_measurements ?? 0)
     const noCacheTokens = (providerRow?.no_cache_tokens ?? 0) + (localRow?.no_cache_tokens ?? 0)
     const observableCacheTokens = noCacheTokens + cacheReadTokens + cacheWriteTokens
     const cacheHitRate = observableCacheTokens > 0 ? cacheReadTokens / observableCacheTokens : null
@@ -2855,10 +2879,11 @@ export class AiUsageRecordService {
     const tokensPerSecond =
       measuredOutputTokens > 0 && generationDurationMs > 0 ? measuredOutputTokens / (generationDurationMs / 1000) : null
 
-    // A hit rate is only meaningful when every completed turn reported a cache breakdown, so a turn that
-    // was copied in from a fork keeps the rate suppressed until its own usage exists.
-    const cacheCoveredTurnCount = Math.min(coverageRow?.covered_turns ?? 0, turnCount)
-    const cacheCoverageComplete = turnCount > 0 && cacheCoveredTurnCount >= turnCount
+    // A hit rate is only meaningful when every usage-bearing message reported both buckets, so a turn
+    // copied in from a fork, or a paused turn whose usage still counts, keeps the rate suppressed.
+    const usageMessageCount = coverageRow?.usage_message_count ?? 0
+    const cacheCoveredMessageCount = Math.min(coverageRow?.covered_messages ?? 0, usageMessageCount)
+    const cacheCoverageComplete = usageMessageCount > 0 && cacheCoveredMessageCount >= usageMessageCount
     // A missing measurement stays unavailable instead of becoming an observed zero, and the counts let
     // the reader tell a complete total from a partial one.
     const inputMeasurementCount = (providerRow?.input_measurements ?? 0) + (localRow?.input_measurements ?? 0)
@@ -2881,7 +2906,10 @@ export class AiUsageRecordService {
       totalOutputTokens,
       inputMeasurementCount,
       outputMeasurementCount,
-      cacheCoveredTurnCount,
+      usageMessageCount,
+      cacheCoveredMessageCount,
+      cacheReadMeasurementCount,
+      cacheWriteMeasurementCount,
       cacheCoverageComplete,
       cacheHitRate,
       cacheReadTokens,

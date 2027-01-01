@@ -1316,7 +1316,10 @@ describe('AiUsageRecordService', () => {
     expect(aiUsageRecordService.getAgentSessionStats('session-stats-2')).toMatchObject({
       invocationCount: 0,
       turnCount: 1,
-      cacheCoveredTurnCount: 0,
+      usageMessageCount: 1,
+      cacheCoveredMessageCount: 0,
+      cacheReadMeasurementCount: 0,
+      cacheWriteMeasurementCount: 0,
       cacheCoverageComplete: false,
       cacheHitRate: null,
       tokensPerSecond: null,
@@ -1398,7 +1401,10 @@ describe('AiUsageRecordService', () => {
       totalOutputTokens: 500,
       inputMeasurementCount: 3,
       outputMeasurementCount: 3,
-      cacheCoveredTurnCount: 2,
+      usageMessageCount: 3,
+      cacheCoveredMessageCount: 2,
+      cacheReadMeasurementCount: 3,
+      cacheWriteMeasurementCount: 3,
       cacheCoverageComplete: false,
       cacheHitRate: 0.8,
       cacheReadTokens: 2_400,
@@ -1423,7 +1429,10 @@ describe('AiUsageRecordService', () => {
       totalOutputTokens: 50,
       inputMeasurementCount: 1,
       outputMeasurementCount: 1,
-      cacheCoveredTurnCount: 1,
+      usageMessageCount: 1,
+      cacheCoveredMessageCount: 1,
+      cacheReadMeasurementCount: 1,
+      cacheWriteMeasurementCount: 1,
       cacheCoverageComplete: true,
       cacheHitRate: 0,
       cacheReadTokens: 0,
@@ -1436,6 +1445,79 @@ describe('AiUsageRecordService', () => {
       latestTimeFirstTokenMs: 1_000,
       ttftInvocationCount: 1
     })
+  })
+
+  it('counts recorded usage from a paused turn and an unreported cache bucket as incomplete', () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-stats-3', type: 'user', name: 'Paused Workspace', path: '/tmp/ws-stats-3', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-stats-3',
+        type: 'pi-durable',
+        name: 'Paused Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'session-stats-3',
+        agentId: 'agent-stats-3',
+        name: 'Paused Session',
+        workspaceId: 'ws-stats-3',
+        orderKey: 'a0'
+      })
+      .run()
+
+    const root = '33333333-3333-4333-8333-333333333330'
+    const completed = '33333333-3333-4333-8333-333333333331'
+    const paused = '33333333-3333-4333-8333-333333333332'
+    dbh.db
+      .insert(agentSessionMessageTable)
+      .values([
+        { id: root, sessionId: 'session-stats-3', role: 'root', parentId: null, data: {}, status: 'success' },
+        { id: completed, sessionId: 'session-stats-3', role: 'assistant', parentId: root, data: {}, status: 'success' },
+        // A cancelled turn that still recorded its usage: it feeds the aggregates, so it has to count
+        // towards coverage as well.
+        { id: paused, sessionId: 'session-stats-3', role: 'assistant', parentId: completed, data: {}, status: 'paused' }
+      ])
+      .run()
+
+    aiUsageRecordService.recordInvocations([
+      // The completed turn reports both buckets, a read-only shape like a Qwen response.
+      invocation({
+        requestId: 'paused-req-1',
+        context: context({ messageRef: { kind: 'agent-session', id: completed } }),
+        usage: {
+          inputTokens: 2_200,
+          outputTokens: 45,
+          totalTokens: 2_245,
+          noCacheTokens: 1_100,
+          cacheReadTokens: 1_100
+        },
+        completedAt: 1_000
+      }),
+      // The paused turn reports input with no cache breakdown at all.
+      invocation({
+        requestId: 'paused-req-2',
+        context: context({ messageRef: { kind: 'agent-session', id: paused } }),
+        usage: { inputTokens: 9_000, outputTokens: 10, totalTokens: 9_010 },
+        completedAt: 2_000
+      })
+    ])
+
+    const stats = aiUsageRecordService.getAgentSessionStats('session-stats-3')
+    expect(stats.turnCount).toBe(1)
+    expect(stats.usageMessageCount).toBe(2)
+    expect(stats.cacheCoveredMessageCount).toBe(0)
+    expect(stats.cacheReadMeasurementCount).toBe(1)
+    expect(stats.cacheWriteMeasurementCount).toBe(0)
+    expect(stats.cacheCoverageComplete).toBe(false)
   })
 
   it('scopes getAgentSessionStats queries to session indexes without scanning all agent-session usage records', () => {

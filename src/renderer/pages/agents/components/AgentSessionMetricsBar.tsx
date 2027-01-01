@@ -31,15 +31,16 @@ function metricsFromAggregate(stats: AgentSessionStats): AgentSessionMetrics {
     // no measurement, leaves the sums as lower bounds.
     usageIncomplete:
       stats.invocationCount < stats.turnCount ||
-      stats.cacheCoveredTurnCount < stats.turnCount ||
+      stats.cacheCoveredMessageCount < stats.usageMessageCount ||
       stats.inputMeasurementCount < stats.invocationCount ||
       stats.outputMeasurementCount < stats.invocationCount,
     turns: stats.turnCount,
     toolSteps: stats.toolStepCount,
     ...(stats.totalInputTokens !== null ? { inputTokens: stats.totalInputTokens } : {}),
     ...(stats.totalOutputTokens !== null ? { outputTokens: stats.totalOutputTokens } : {}),
-    cacheReadTokens: stats.cacheReadTokens,
-    cacheWriteTokens: stats.cacheWriteTokens,
+    // A bucket nobody reported renders as unavailable rather than as a measured zero.
+    ...(stats.cacheReadMeasurementCount > 0 ? { cacheReadTokens: stats.cacheReadTokens } : {}),
+    ...(stats.cacheWriteMeasurementCount > 0 ? { cacheWriteTokens: stats.cacheWriteTokens } : {}),
     // A hit rate is only shown when every completed turn reported a cache breakdown.
     ...(stats.cacheCoverageComplete && stats.cacheHitRate !== null ? { cacheHitRate: stats.cacheHitRate } : {}),
     ...(stats.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: stats.avgTimeFirstTokenMs } : {}),
