@@ -939,6 +939,14 @@ class ProviderRegistryService {
     }
   }
 
+  /**
+   * The registry's seeded name for a provider, or undefined when the id is not a
+   * registry preset. Callers use it to tell a renamed provider from the built-in row.
+   */
+  getProviderPresetName(providerId: string, presetProviderId?: string | null): string | undefined {
+    return this.resolveProviderPreset(providerId, presetProviderId)?.name
+  }
+
   getProviderDisplayMetadata(providerId: string, presetProviderId?: string | null): ProviderDisplayMetadata {
     try {
       const provider = this.resolveProviderPreset(providerId, presetProviderId)

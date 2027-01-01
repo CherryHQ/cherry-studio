@@ -31,7 +31,7 @@ import {
   enqueueToolMediaBackfill,
   TOOL_MEDIA_BACKFILL_JOB
 } from '@main/ai/agentSession/tasks/toolMediaBackfillJobHandler'
-import { resolveSnapshotProviderName } from '@main/ai/messages/modelSnapshot'
+import { createModelSnapshot, resolveSnapshotProviderName } from '@main/ai/messages/modelSnapshot'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -6646,12 +6646,12 @@ function reconcileSnapshotModel(
   const { providerId, modelId: rawModelId } = parseUniqueModelId(providerModelId)
   return {
     ...snapshot,
-    model: {
+    model: createModelSnapshot({
       id: rawModelId,
       name: modelName ?? rawModelId,
       provider: providerId,
       providerName: resolveSnapshotProviderName(providerId)
-    }
+    })
   }
 }
 

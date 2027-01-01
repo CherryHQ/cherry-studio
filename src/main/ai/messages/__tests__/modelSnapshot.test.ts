@@ -8,11 +8,16 @@ vi.mock('@main/data/services/ProviderService', () => ({
   providerService
 }))
 
+const registry = vi.hoisted(() => ({ getProviderPresetName: vi.fn() }))
+
+vi.mock('@data/services/dataServiceRegistry', () => ({ getDataService: () => registry }))
+
 const { buildModelSnapshotFromRuntimeModel, resolveSnapshotProviderName } = await import('../modelSnapshot')
 
 describe('modelSnapshot', () => {
   beforeEach(() => {
     providerService.getByProviderId.mockReset()
+    registry.getProviderPresetName.mockReset()
   })
 
   it('freezes the producing provider display name on the model snapshot', () => {
@@ -37,6 +42,23 @@ describe('modelSnapshot', () => {
     providerService.getByProviderId.mockReturnValue({ name: 'Moonshot AI' })
     expect(resolveSnapshotProviderName('moonshot')).toBe('Moonshot CN')
     expect(resolveSnapshotProviderName('moonshot-global')).toBe('Moonshot AI')
+  })
+
+  it('keeps the name a user gave a preset provider', () => {
+    providerService.getByProviderId.mockReturnValue({ name: 'Work Moonshot', presetProviderId: 'moonshot' })
+    registry.getProviderPresetName.mockReturnValue('Moonshot AI')
+
+    expect(resolveSnapshotProviderName('moonshot')).toBe('Work Moonshot')
+  })
+
+  it('labels the seeded MiniMax pair distinctly', () => {
+    providerService.getByProviderId.mockReturnValue({ name: 'MiniMax', presetProviderId: null })
+    registry.getProviderPresetName.mockReturnValue('MiniMax')
+    expect(resolveSnapshotProviderName('minimax')).toBe('MiniMax CN')
+
+    providerService.getByProviderId.mockReturnValue({ name: 'minimax-global', presetProviderId: 'minimax' })
+    registry.getProviderPresetName.mockReturnValue('minimax-global')
+    expect(resolveSnapshotProviderName('minimax-global')).toBe('MiniMax')
   })
 
   it('omits providerName when the provider cannot be resolved', () => {
