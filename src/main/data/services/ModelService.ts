@@ -13,7 +13,6 @@ import { isEqual } from 'es-toolkit/compat'
 import { application } from '@application'
 import type { ModelLookupResult } from '@cherrystudio/provider-registry'
 import { inferReasoningOwnedBy, REASONING_FORMAT_PROFILES } from '@cherrystudio/provider-registry'
-import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import type { InsertUserModelRow, UserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
@@ -23,6 +22,7 @@ import {
   clearDeletedLocalAgentModelsTx,
   clearDeletedModelReferencesTx,
   createModelDeletionReferenceChanges,
+  getUserDefaultModelIds,
   notifyModelsDeleted,
   selectSessionsUsingModelsTx
 } from '@data/services/modelDeletionEffects'
@@ -71,11 +71,11 @@ import type {
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import {
   MODEL_METADATA_FIELDS,
-  type ProviderModelMetadata,
-  type ModelMetadataField
+  type ModelMetadataField,
+  type ProviderModelMetadata
 } from '@shared/data/types/modelMetadata'
-import { projectModelParameterSupport } from '@shared/utils/model'
-import { isOllamaProvider } from '@shared/utils/provider'
+import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
+import { isOllamaProvider, isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 import { getModelMetadataSources, providerMetadataPatch } from './modelMetadata'
 
@@ -124,17 +124,6 @@ function isPresetDeltaField(field: string): field is PresetDeltaField {
   return PRESET_DELTA_FIELD_SET.has(field)
 }
 
-/** Resolve the set of UniqueModelIds currently set as user defaults (chat / quick-assistant / translate). */
-function getUserDefaultModelIds(): Set<string> {
-  const preferenceService = application.get('PreferenceService')
-  const ids = [
-    preferenceService.get('chat.default_model_id'),
-    preferenceService.get('feature.quick_assistant.model_id'),
-    preferenceService.get('feature.translate.model_id')
-  ].filter((id): id is string => typeof id === 'string' && id.length > 0)
-  return new Set(ids)
-}
-
 /** Throw INVALID_OPERATION if the model is currently set as a user default. */
 function assertModelNotUsedAsDefaultModel(uniqueModelId: string, operation: string): void {
   if (getUserDefaultModelIds().has(uniqueModelId)) {
@@ -163,8 +152,12 @@ function assertManagedCherryAiDefaultModelMutationAllowed(
 }
 
 function assertProvidersAvailable(providerIds: Iterable<string>): void {
-  for (const providerId of new Set(providerIds)) {
-    providerService.assertAvailable(providerId)
+  const uniqueIds = [...new Set(providerIds)]
+  if (uniqueIds.length === 0) return
+  const available = providerService.listAvailableProviderIds(uniqueIds)
+  const missing = uniqueIds.find((providerId) => !available.has(providerId))
+  if (missing !== undefined) {
+    throw DataApiErrorFactory.notFound('Provider', missing)
   }
 }
 
@@ -327,6 +320,7 @@ export const UPDATE_MODEL_FIELD_MAP: Array<keyof UpdateModelDto | [keyof UpdateM
   'maxInputTokens',
   'maxOutputTokens',
   'pricing',
+  'customParameters',
   'isEnabled',
   'isHidden',
   'isDeprecated',
@@ -366,6 +360,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     reasoning: null,
     parameters: dto.parameterSupport ?? null,
     pricing: dto.pricing ?? null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -431,6 +426,7 @@ function presetDeltaToNewUserModel(
     reasoning: mergeUserReasoning(null, dto.reasoning),
     parameters: fields.has('parameters') ? (dto.parameterSupport ?? null) : null,
     pricing: fields.has('pricing') ? (dto.pricing ?? null) : null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -468,6 +464,28 @@ function assertCompleteCustomModelRow(row: UserModelRow): asserts row is Complet
   }
 }
 
+function hasExplicitInputModalities(
+  row: Pick<UserModelRow, 'inputModalities' | 'inputModalitiesExplicit' | 'capabilities' | 'presetModelId'>
+): boolean {
+  // Migrated saved Vision/Audio/Video choices can predate the modalities column.
+  // Custom rows store complete user config. Preset capability deltas can also
+  // contain inherited modalities, so they cannot prove saved modality intent.
+  const legacySelection =
+    row.presetModelId === null &&
+    row.inputModalities === null &&
+    row.capabilities?.some(
+      (capability) =>
+        capability === MODEL_CAPABILITY.IMAGE_RECOGNITION ||
+        capability === MODEL_CAPABILITY.AUDIO_RECOGNITION ||
+        capability === MODEL_CAPABILITY.VIDEO_RECOGNITION
+    )
+  return (
+    row.inputModalitiesExplicit ||
+    (row.inputModalities !== null && row.inputModalities.length > 0) ||
+    Boolean(legacySelection)
+  )
+}
+
 function customRowToRuntimeModel(row: UserModelRow): Model {
   assertCompleteCustomModelRow(row)
   const reasoning = row.reasoning ? ReasoningConfigSchema.parse(row.reasoning) : undefined
@@ -494,6 +512,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     userDefaultReasoningEffort: row.reasoning?.defaultEffort,
     parameterSupport: projectModelParameterSupport(row.parameters),
     pricing: row.pricing ?? undefined,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
@@ -505,6 +524,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
 function applyStoredModelState(model: Model, row: UserModelRow): Model {
   return {
     ...model,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     ...(model.reasoning && row.reasoning?.defaultEffort !== undefined
       ? { reasoning: { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort } }
@@ -530,28 +550,6 @@ function createPresetFallback(
   return applyStoredModelState(applyStoredPresetDeltas(baseline, row), row)
 }
 
-function hasExplicitInputModalities(
-  row: Pick<UserModelRow, 'inputModalities' | 'inputModalitiesExplicit' | 'capabilities' | 'presetModelId'>
-): boolean {
-  // Migrated saved Vision/Audio/Video choices can predate the modalities column.
-  // Custom rows store complete user config. Preset capability deltas can also
-  // contain inherited modalities, so they cannot prove saved modality intent.
-  const legacySelection =
-    row.presetModelId === null &&
-    row.inputModalities === null &&
-    row.capabilities?.some(
-      (capability) =>
-        capability === MODEL_CAPABILITY.IMAGE_RECOGNITION ||
-        capability === MODEL_CAPABILITY.AUDIO_RECOGNITION ||
-        capability === MODEL_CAPABILITY.VIDEO_RECOGNITION
-    )
-  return (
-    row.inputModalitiesExplicit ||
-    (row.inputModalities !== null && row.inputModalities.length > 0) ||
-    Boolean(legacySelection)
-  )
-}
-
 function localChatFields(model: LocalLlmModel) {
   return {
     capabilities: localLlmCapabilities(model),
@@ -567,6 +565,57 @@ function localChatFields(model: LocalLlmModel) {
 class ModelService {
   // Rebuilt from committed installations at startup. isEnabled remains the user's preference.
   private availableLocalModels = new Set<string>()
+
+  isLocalChatAvailable(modelId: string): boolean {
+    return this.availableLocalModels.has(modelId)
+  }
+
+  private isAvailable(row: UserModelRow) {
+    return row.providerId !== LOCAL_LLM_PROVIDER_ID || this.isLocalChatAvailable(row.modelId)
+  }
+
+  syncLocalChatModels(models: readonly LocalLlmModel[]): boolean {
+    const next = new Set(models.map((model) => model.bundleId))
+    const changed =
+      models.length > 0 &&
+      application.get('DbService').withWriteTx((tx) => {
+        const scope = eq(userModelTable.providerId, LOCAL_LLM_PROVIDER_ID)
+        const existing = new Map(
+          tx
+            .select()
+            .from(userModelTable)
+            .where(scope)
+            .all()
+            .map((row) => [row.modelId, row])
+        )
+        const missing: NewUserModelInput[] = []
+        let updated = false
+        for (const model of models) {
+          const fields = localChatFields(model)
+          const row = existing.get(model.bundleId)
+          if (!row) {
+            missing.push({
+              id: localLlmUniqueModelId(model.bundleId),
+              providerId: LOCAL_LLM_PROVIDER_ID,
+              modelId: model.bundleId,
+              name: model.name,
+              group: model.group,
+              isEnabled: true,
+              ...fields
+            })
+          } else if (Object.entries(fields).some(([key, value]) => !isEqual(row[key as keyof UserModelRow], value))) {
+            tx.update(userModelTable).set(fields).where(eq(userModelTable.id, row.id)).run()
+            updated = true
+          }
+        }
+        insertManyWithOrderKey(tx, userModelTable, missing, { pkColumn: userModelTable.id, scope })
+        return updated || missing.length > 0
+      })
+    const membershipChanged = !isEqual(this.availableLocalModels, next)
+    this.availableLocalModels = next
+    return changed || membershipChanged
+  }
+
   private getRegistryBaseline(providerContext: ReasoningProviderContext, modelId: string): Model | null {
     const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
       providerRegistryService.resolveModel(providerContext, modelId)
@@ -621,9 +670,16 @@ class ModelService {
       return presetDeltaToNewUserModel(dto, presetModel.id, deltaFields)
     }
 
-    // No preset: a custom model. When the id/capabilities say the model reasons,
-    // infer the controls from the registry heuristics so custom rows are
-    // descriptor-driven like catalog rows (#16598).
+    // No preset: a custom model. Provider-declared intrinsic controls outrank id heuristics,
+    // while top-level `defaultEffort` stays reserved for explicit user overrides below (#24476).
+    if (dto.providerReasoning) {
+      dtoValues.reasoning = {
+        controls: dto.providerReasoning.controls,
+        ...(dto.providerReasoning.thinkingTokenLimits
+          ? { thinkingTokenLimits: dto.providerReasoning.thinkingTokenLimits }
+          : {})
+      }
+    }
     if (dtoValues.reasoning == null) {
       const declaredReasoning = (dtoValues.capabilities ?? []).includes(MODEL_CAPABILITY.REASONING)
       const inferred =
@@ -646,7 +702,8 @@ class ModelService {
   private buildUpdatesTx(
     tx: Pick<DbType, 'select'>,
     existing: UserModelRow,
-    dto: UpdateModelDto
+    dto: UpdateModelDto,
+    providerContexts?: Map<string, ReasoningProviderContext>
   ): Partial<InsertUserModelRow> {
     const updates: Partial<InsertUserModelRow> = {}
     const hasPresetDeltaField = (Object.keys(dto) as (keyof UpdateModelDto)[])
@@ -656,9 +713,9 @@ class ModelService {
     let baseline: Model | null = null
     if (existing.presetModelId && hasPresetDeltaField) {
       try {
-        const context = providerService
-          .getReasoningContextsByProviderIdsTx(tx, [existing.providerId])
-          .get(existing.providerId)
+        const context = providerContexts
+          ? providerContexts.get(existing.providerId)
+          : providerService.getReasoningContextsByProviderIdsTx(tx, [existing.providerId]).get(existing.providerId)
         if (context) baseline = this.getRegistryBaseline(context, existing.modelId)
       } catch (error) {
         logger.warn('Registry baseline lookup failed; preserving model fields as user overrides', {
@@ -714,16 +771,19 @@ class ModelService {
       return { toRemove, presetBackedRemovalIds: new Set() }
     }
 
-    const rows: { id: string; presetModelId: string | null }[] = []
+    const rows: { id: string; modelId: string; presetModelId: string | null; presetProviderId: string | null }[] = []
     for (let i = 0; i < toRemove.length; i += SQLITE_INARRAY_CHUNK) {
       const chunk = toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
       rows.push(
         ...db
           .select({
             id: userModelTable.id,
-            presetModelId: userModelTable.presetModelId
+            modelId: userModelTable.modelId,
+            presetModelId: userModelTable.presetModelId,
+            presetProviderId: userProviderTable.presetProviderId
           })
           .from(userModelTable)
+          .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
           .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
           .all()
       )
@@ -737,7 +797,9 @@ class ModelService {
         managedDefaultIds.add(row.id)
       } else if (row.presetModelId != null && row.presetModelId !== '') {
         presetBackedRemovalIds.add(row.id)
-      } else {
+      } else if (
+        isSupportedOpenRouterChatModel({ id: providerId, presetProviderId: row.presetProviderId }, row.modelId)
+      ) {
         customModelIds.add(row.id)
       }
     }
@@ -804,7 +866,7 @@ class ModelService {
       conditions.push(eq(userModelTable.providerId, query.providerId))
     }
 
-    if (query.enabled !== undefined) {
+    if (query.enabled === true) {
       conditions.push(eq(userModelTable.isEnabled, query.enabled))
     }
 
@@ -817,8 +879,12 @@ class ModelService {
 
     let models = this.enrichRowsFromRegistryTx(
       db,
-      availableProviderIds ? rows.filter((row) => availableProviderIds.has(row.providerId)) : rows
+      rows.filter((row) => this.isAvailable(row) && (!availableProviderIds || availableProviderIds.has(row.providerId)))
     )
+
+    if (query.enabled !== undefined) {
+      models = models.filter((model) => model.isEnabled === query.enabled)
+    }
 
     // Post-filter by capability (JSON array column, can't filter in SQL easily)
     if (query.capability !== undefined) {
@@ -855,13 +921,13 @@ class ModelService {
       tx,
       rows.map((row) => row.providerId)
     )
-    return rows.flatMap((row) => {
+    const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
       if (row.presetModelId) {
         try {
           const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-            providerRegistryService.resolveModel(providerContext, row.modelId)
+            providerRegistryService.resolveModel(providerContext, row.modelId, row.endpointTypes ?? undefined)
           if (providerModel) {
             return {
               row,
@@ -916,7 +982,7 @@ class ModelService {
       }
       try {
         const { providerModel, presetModel, registryOverride, reasoningProfile, serviceTierControl } =
-          providerRegistryService.resolveModel(providerContext, modelId)
+          providerRegistryService.resolveModel(providerContext, modelId, row.endpointTypes ?? undefined)
         if (providerModel) {
           return {
             row,
@@ -940,9 +1006,7 @@ class ModelService {
         if (model.description === undefined && registryModel?.description !== undefined) {
           updates.description = registryModel.description
         }
-        const hasExplicitInputModalities =
-          row.inputModalitiesExplicit || (row.inputModalities !== null && row.inputModalities.length > 0)
-        if (!hasExplicitInputModalities && registryModel?.inputModalities !== undefined) {
+        if (!hasExplicitInputModalities(row) && registryModel?.inputModalities !== undefined) {
           updates.inputModalities = registryModel.inputModalities
         }
         if (model.outputModalities === undefined && registryModel?.outputModalities !== undefined) {
@@ -1004,6 +1068,17 @@ class ModelService {
         return { row, model }
       }
     })
+
+    return models.map(({ row, model }) => {
+      const provider = providerContexts.get(model.providerId)
+      return {
+        row,
+        model:
+          provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
+            ? { ...model, isEnabled: false, supportsChat: false }
+            : model
+      }
+    })
   }
 
   /**
@@ -1015,7 +1090,7 @@ class ModelService {
    */
   findByIdTx(tx: Pick<DbType, 'select'>, id: string): Model | null {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
-    if (!row) return null
+    if (!row || !this.isAvailable(row.model)) return null
 
     return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
   }
@@ -1044,6 +1119,21 @@ class ModelService {
    * The `Tx` suffix and tx-first argument match the service-layer convention
    * for methods that may be composed inside another service's transaction.
    */
+  findByIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, Model> {
+    const result = new Map<string, Model>()
+    const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+    if (ids.length === 0) return result
+
+    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
+    for (const model of this.enrichRowsFromRegistryTx(
+      tx,
+      rows.filter((row) => this.isAvailable(row.model)).map((row) => row.model)
+    )) {
+      result.set(model.id, model)
+    }
+    return result
+  }
+
   getNamesByUniqueIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, string> {
     const result = new Map<string, string>()
     const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
@@ -1075,7 +1165,7 @@ class ModelService {
       .limit(1)
       .all()
 
-    if (!row) {
+    if (!row || !this.isAvailable(row)) {
       throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
     }
 
@@ -1158,42 +1248,6 @@ class ModelService {
     return this.enrichRowsFromRegistryTx(db, rows)
   }
 
-  /** Explicit opt-in refresh or single-field reset. Listing never calls this. */
-  applyProviderMetadata(
-    providerId: string,
-    modelId: string,
-    incoming: ProviderModelMetadata,
-    resetField?: ModelMetadataField
-  ): Model {
-    providerService.assertAvailable(providerId)
-    assertManagedCherryAiDefaultModelMutationAllowed(providerId, modelId, 'refresh model metadata')
-    const db = application.get('DbService').getDb()
-    const result = db.transaction((tx) => {
-      const [existing] = tx
-        .select()
-        .from(userModelTable)
-        .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-        .limit(1)
-        .all()
-      if (!existing) throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
-      if (resetField && existing.providerMetadata?.[resetField] === undefined) {
-        throw DataApiErrorFactory.invalidOperation(
-          'reset provider metadata',
-          'No provider value is available for this field'
-        )
-      }
-      const resolved = this.enrichRowsFromRegistryTx(tx, [existing])[0]
-      const updates = providerMetadataPatch(existing, resetField ? {} : incoming, resolved, resetField)
-      const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
-      return this.enrichRowsFromRegistryTx(tx, [row])[0]
-    })
-    notifyDataApiDataChange([
-      { endpoint: '/models', kind: 'projection' },
-      { endpoint: '/models/:uniqueModelId*', routeParams: { uniqueModelId: result.id } }
-    ])
-    return result
-  }
-
   /**
    * Update an existing model
    */
@@ -1255,34 +1309,49 @@ class ModelService {
     }
 
     const rows = db.transaction((tx) => {
+      const uniqueIds = [...new Set(items.map(({ providerId, modelId }) => createUniqueModelId(providerId, modelId)))]
+      const existingById = new Map<string, UserModelRow>()
+      for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+        const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+        const fetched = tx.select().from(userModelTable).where(inArray(userModelTable.id, chunk)).all()
+        for (const row of fetched) existingById.set(row.id, row)
+      }
+
+      const providerIdsNeedingContext = new Set<string>()
+      for (const { providerId, modelId, patch } of items) {
+        const existing = existingById.get(createUniqueModelId(providerId, modelId))
+        if (
+          existing?.presetModelId &&
+          (Object.keys(patch) as (keyof UpdateModelDto)[]).map(dtoKeyToDbKey).some(isPresetDeltaField)
+        ) {
+          providerIdsNeedingContext.add(providerId)
+        }
+      }
+      const providerContexts =
+        providerIdsNeedingContext.size > 0
+          ? providerService.getReasoningContextsByProviderIdsTx(tx, providerIdsNeedingContext)
+          : new Map<string, ReasoningProviderContext>()
+
       const results: UserModelRow[] = []
 
       for (const { providerId, modelId, patch } of items) {
-        const [existing] = tx
-          .select()
-          .from(userModelTable)
-          .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-          .limit(1)
-          .all()
+        const id = createUniqueModelId(providerId, modelId)
+        const existing = existingById.get(id)
 
-        if (!existing) {
+        if (!existing || existing.providerId !== providerId || existing.modelId !== modelId) {
           throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
         }
 
-        const updates = this.buildUpdatesTx(tx, existing, patch)
+        const updates = this.buildUpdatesTx(tx, existing, patch, providerContexts)
 
         if (Object.keys(updates).length === 0) {
           results.push(existing)
           continue
         }
 
-        const [row] = tx
-          .update(userModelTable)
-          .set(updates)
-          .where(and(eq(userModelTable.providerId, providerId), eq(userModelTable.modelId, modelId)))
-          .returning()
-          .all()
+        const [row] = tx.update(userModelTable).set(updates).where(eq(userModelTable.id, existing.id)).returning().all()
 
+        existingById.set(id, row)
         results.push(row)
       }
 
@@ -1534,71 +1603,6 @@ class ModelService {
       count: ids.length,
       providers: [...new Set([...uniqueItems.values()].map((item) => item.providerId))]
     })
-  }
-
-  private isAvailable(row: UserModelRow) {
-    return row.providerId !== LOCAL_LLM_PROVIDER_ID || this.isLocalChatAvailable(row.modelId)
-  }
-
-  isLocalChatAvailable(modelId: string): boolean {
-    return this.availableLocalModels.has(modelId)
-  }
-
-  syncLocalChatModels(models: readonly LocalLlmModel[]): boolean {
-    const next = new Set(models.map((model) => model.bundleId))
-    const changed =
-      models.length > 0 &&
-      application.get('DbService').withWriteTx((tx) => {
-        const scope = eq(userModelTable.providerId, LOCAL_LLM_PROVIDER_ID)
-        const existing = new Map(
-          tx
-            .select()
-            .from(userModelTable)
-            .where(scope)
-            .all()
-            .map((row) => [row.modelId, row])
-        )
-        const missing: NewUserModelInput[] = []
-        let updated = false
-        for (const model of models) {
-          const fields = localChatFields(model)
-          const row = existing.get(model.bundleId)
-          if (!row) {
-            missing.push({
-              id: localLlmUniqueModelId(model.bundleId),
-              providerId: LOCAL_LLM_PROVIDER_ID,
-              modelId: model.bundleId,
-              name: model.name,
-              group: model.group,
-              isEnabled: true,
-              ...fields
-            })
-          } else if (Object.entries(fields).some(([key, value]) => !isEqual(row[key as keyof UserModelRow], value))) {
-            tx.update(userModelTable).set(fields).where(eq(userModelTable.id, row.id)).run()
-            updated = true
-          }
-        }
-        insertManyWithOrderKey(tx, userModelTable, missing, { pkColumn: userModelTable.id, scope })
-        return updated || missing.length > 0
-      })
-    const membershipChanged = !isEqual(this.availableLocalModels, next)
-    this.availableLocalModels = next
-    return changed || membershipChanged
-  }
-
-  findByIdsTx(tx: Pick<DbType, 'select'>, uniqueIds: (string | null | undefined)[]): Map<string, Model> {
-    const result = new Map<string, Model>()
-    const ids = Array.from(new Set(uniqueIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
-    if (ids.length === 0) return result
-
-    const rows = selectWithProviderIdentity(tx).where(inArray(userModelTable.id, ids)).all()
-    for (const model of this.enrichRowsFromRegistryTx(
-      tx,
-      rows.filter((row) => this.isAvailable(row.model)).map((row) => row.model)
-    )) {
-      result.set(model.id, model)
-    }
-    return result
   }
 }
 
