@@ -505,7 +505,9 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           ? [...children]
               .filter(([child, parent]) => child !== parent && parent === host.context.nativeThreadId)
               .map(([child]) => child)
-          : []
+          : // A restored root admitted into a runtime a sibling kept open: its owned children come from the store,
+            // so their archive writers exist before admission releases work.
+            owner.admissionChildren(host.context.id)
       )
       if ('status' in opened) await connection.close()
       else {

@@ -74,8 +74,11 @@ export class DurableBackend {
   private readonly nativeRoots = new Map<ThreadId, string>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
-  /** Restored roots whose host was rebuilt while the shared runtime still hides them; admitted after their attach. */
-  private readonly pendingAdmissions = new Map<string, ThreadId>()
+  /**
+   * Restored roots whose host was rebuilt while the shared runtime still hides them; admitted after their attach.
+   * `children` is the root's owned conversation tree, what a cold recovery hands `connection.start`.
+   */
+  private readonly pendingAdmissions = new Map<string, { thread: ThreadId; children: ThreadId[] }>()
   private readonly retired = new Set<DurableRoot>()
   private readonly deferredReclaims = new Map<string, TaskId>()
   private readonly desktopSyncStops = new WeakMap<DurableRoot, () => void>()
@@ -349,8 +352,11 @@ export class DurableBackend {
     }
   }
 
-  /** Model bindings pinned by the unfinished tasks of a root's conversation tree (what cold recovery collects). */
-  private async pinnedCheckpoints(root: string, storage: Storage): Promise<ModelRef[]> {
+  /**
+   * Model bindings pinned by the unfinished tasks of a root's conversation tree, and that tree's owned children
+   * (every conversation below the root) — what cold recovery collects for a restored root.
+   */
+  private async ownedTree(root: string, storage: Storage): Promise<{ models: ModelRef[]; children: ThreadId[] }> {
     const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
     const ids = new Set<string>([root])
     const owned: { id: string; owner: string }[] = []
@@ -390,7 +396,10 @@ export class DurableBackend {
         cursor = page.next
       } while (cursor)
     }
-    return found
+    return {
+      models: found,
+      children: [...ids].filter((id) => id !== root).map((id) => runtimeId<'thread'>(id))
+    }
   }
 
   private bind(root: DurableRoot, id: ConversationId) {
@@ -400,10 +409,20 @@ export class DurableBackend {
 
   /** Admit a restored root whose connection has just attached its consumer (sink and observation). */
   async admitPrepared(contextId: string): Promise<void> {
-    const thread = this.pendingAdmissions.get(contextId)
-    if (!thread || !this.runtime) return
+    const pending = this.pendingAdmissions.get(contextId)
+    if (!pending || !this.runtime) return
     this.pendingAdmissions.delete(contextId)
-    await this.runtime.admitRoots?.([thread])
+    const result = await this.runtime.admitRoots?.([pending.thread])
+    if (result && result.status !== 'confirmed') {
+      // Keep the pending admission: the root is still hidden and a later attach may retry it.
+      this.pendingAdmissions.set(contextId, pending)
+      throw new Error(`Durable admission failed: ${result.error.message}`)
+    }
+  }
+
+  /** Owned children a restored root's live admission must hand to `connection.start` (its archive writers). */
+  admissionChildren(contextId: string): ThreadId[] {
+    return this.pendingAdmissions.get(contextId)?.children ?? []
   }
 
   prepare(
@@ -422,13 +441,16 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    let restoreChildren: ThreadId[] | undefined
     const restoring =
       !!context.nativeThreadId && !!this.runtime?.isExcluded?.(runtimeId<'thread'>(context.nativeThreadId))
     if (restoring && this.storage) {
       // A restored root resumes work that survived a crash: use the request and pinned checkpoint models cold
       // recovery restores rather than the current connection input.
       input = await DurableBackend.restoredInput(context, this.storage)
-      checkpoints = await this.pinnedCheckpoints(context.nativeThreadId!, this.storage)
+      const tree = await this.ownedTree(context.nativeThreadId!, this.storage)
+      checkpoints = tree.models
+      restoreChildren = tree.children
     }
     const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
@@ -513,7 +535,8 @@ export class DurableBackend {
         this.nativeRoots.set(thread, context.id)
         // A root whose product host returns (a session restored from trash) is admitted once its connection attached
         // its consumer: admission publishes live work to the scheduler, so it must not run before the attach.
-        if (this.runtime?.isExcluded?.(thread)) this.pendingAdmissions.set(context.id, thread)
+        if (this.runtime?.isExcluded?.(thread))
+          this.pendingAdmissions.set(context.id, { thread, children: restoreChildren ?? [] })
       }
       return host
     } catch (error) {

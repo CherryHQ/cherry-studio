@@ -850,13 +850,9 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       })
     ]
   })
-  /**
-   * Configure the thread and let behavior reconcile it: the same step recovery applies to a hosted root. `admitted`
-   * threads come from `admitRoots`'s owned closure, so a child whose owner registers it here is not skipped yet.
-   */
-  async function reopenThread(thread: ThreadId, admitted = false) {
+  /** Configure one thread with its host binding: the configure half of the reopened lifecycle. */
+  async function configureThread(thread: ThreadId) {
     const id = conversationId(thread)
-    if (!admitted && options.owns && !options.owns(thread)) return
     const facts = await read(thread)
     if (facts.lineage.kind === 'subagent') {
       const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
@@ -865,7 +861,15 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       const change = await options.configureRoot(thread)
       await harness.commit((tx) => configure(tx, id, change), context)
     }
+  }
+  async function openThread(thread: ThreadId) {
     await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
+  }
+  /** The whole reopened lifecycle of one thread, as recovery applies it to a hosted root. */
+  async function reopenThread(thread: ThreadId) {
+    if (options.owns && !options.owns(thread)) return
+    await configureThread(thread)
+    await openThread(thread)
   }
 
   return {
@@ -924,7 +928,10 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     async reopen(threads: readonly ThreadId[]) {
       recovering = true
       try {
-        for (const thread of threads) await reopenThread(thread, true)
+        // Every thread is configured before any reopened lifecycle runs: `onOpen` may seed a job, and such a job must
+        // not run while a later thread's configuration can still fail.
+        for (const thread of threads) await configureThread(thread)
+        for (const thread of threads) await openThread(thread)
       } finally {
         recovering = false
       }

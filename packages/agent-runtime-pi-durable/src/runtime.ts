@@ -516,17 +516,18 @@ const nativeId = (id: string): number | undefined =>
 async function excludedConversations(
   storage: Storage,
   roots: ReadonlySet<ThreadId>
-): Promise<{ ids: Set<ConversationId>; order: ConversationId[] }> {
+): Promise<{ ids: Set<ConversationId>; order: ConversationId[]; parentOf: Map<ConversationId, ConversationId> }> {
   const ids = new Set<ConversationId>()
   const order: ConversationId[] = []
   const queue: ConversationId[] = []
+  const parentOf = new Map<ConversationId, ConversationId>()
   for (const root of roots) {
     const id = Number(root) as ConversationId
     if (ids.has(id)) continue
     ids.add(id)
     queue.push(id)
   }
-  if (!ids.size) return { ids, order }
+  if (!ids.size) return { ids, order, parentOf }
   const owned: { id: ConversationId; owner: ConversationId }[] = []
   let cursor: Cursor | undefined
   do {
@@ -547,10 +548,11 @@ async function excludedConversations(
     for (const child of children.get(id) ?? [])
       if (!ids.has(child)) {
         ids.add(child)
+        parentOf.set(child, id)
         queue.push(child)
       }
   }
-  return { ids, order }
+  return { ids, order, parentOf }
 }
 
 /** Hide an excluded root's tasks and submissions from the native scheduler so opening the store never runs them. */
@@ -947,9 +949,11 @@ export async function createPiDurableRuntime(
               cursor = page.next
             } while (cursor)
             managedChild = !!behavior && !!view.conversation.owner && fold.origins.length > 0
+            // The projection reads the raw storage: the excluded set only hides work from the scheduler, never from
+            // the observer that has to report a restored root's placed input as its own.
             for (const conversationId of [...fold.newestTasks.keys()])
               for (const task of await pages((next) =>
-                committed.scanTasks({ conversationId, kind: ToolTask.definition.name }, 256, next, context)
+                committedStorage.scanTasks({ conversationId, kind: ToolTask.definition.name }, 256, next, context)
               ))
                 fold.addTask(task)
             const activeInputIds = new Map<number, InputId>()
@@ -981,7 +985,12 @@ export async function createPiDurableRuntime(
             const states: InputState[] = []
             const answers: { inputId: InputId; entryId: string }[] = []
             do {
-              const page = await committed.scanSubmissions({ conversationId: conversation.id }, 256, cursor, context)
+              const page = await committedStorage.scanSubmissions(
+                { conversationId: conversation.id },
+                256,
+                cursor,
+                context
+              )
               for (const record of page.items) {
                 if (record.type !== 'input') continue
                 const source =
@@ -1788,9 +1797,11 @@ export async function createPiDurableRuntime(
       const roots = new Set<ThreadId>()
       for (const thread of threads) if (excluded.has(Number(thread) as ConversationId)) roots.add(thread)
       if (!roots.size) return { status: 'confirmed', value: undefined }
+      const { ids: admitted, order, parentOf } = await excludedConversations(committedStorage, roots)
+      // The lifecycle reads the admitted conversations' own work through the harness, so they are visible again while
+      // it runs. A failure below puts them back: the next attempt finds the same hidden state and can retry.
+      for (const id of admitted) excluded.delete(id)
       try {
-        const { ids: admitted, order } = await excludedConversations(committedStorage, roots)
-        for (const id of admitted) excluded.delete(id)
         const scanAdmitted = async () => {
           const records: DurableTaskRecord[] = []
           for (const status of nonterminalTaskStates) {
@@ -1803,27 +1814,54 @@ export async function createPiDurableRuntime(
           }
           return records
         }
+        const liveRecords = await scanAdmitted()
         // The restart boundary is drawn before the reopen: only work that existed when the root was admitted gets
         // `Scheduler.open`'s restart treatment, never jobs the reopened lifecycle creates now.
         const preexisting = new Set<DurableTaskRecord['id']>()
-        for (const record of await scanAdmitted()) preexisting.add(record.id)
-        // Reconcile the admitted roots the way recovery does before any of their native work runs: configure and
-        // `lifecycle.onOpen(thread, { reopened: true })`, parent first so a child's owner is registered before it.
-        if (behavior) await behavior.reopen(order.map((id) => runtimeId<'thread'>(String(id))))
+        for (const record of liveRecords) preexisting.add(record.id)
+        if (behavior) {
+          // Reconcile only the recovery inventory: conversations of the admitted closure with unfinished work
+          // (nonterminal tasks or submissions) and the owners on their way to the root. An archived child's stale
+          // model binding must not strand otherwise recoverable work.
+          const withWork = new Set<ConversationId>()
+          for (const record of liveRecords) withWork.add(record.conversationId)
+          for (const status of ['queued', 'placed'] as const) {
+            let cursor: Cursor | undefined
+            do {
+              const page = await committedStorage.scanSubmissions({ status }, 128, cursor, context)
+              for (const record of page.items)
+                if (admitted.has(record.conversationId)) withWork.add(record.conversationId)
+              cursor = page.next
+            } while (cursor)
+          }
+          for (const root of roots) withWork.add(Number(root) as ConversationId)
+          const reconcile = new Set<ConversationId>()
+          for (const id of withWork)
+            for (
+              let at: ConversationId | undefined = id;
+              at !== undefined && admitted.has(at) && !reconcile.has(at);
+              at = parentOf.get(at)
+            )
+              reconcile.add(at)
+          // Reconcile the admitted roots the way recovery does before any of their native work runs: configure and
+          // `lifecycle.onOpen(thread, { reopened: true })`, parent first so a child's owner is registered before it.
+          await behavior.reopen(order.filter((id) => reconcile.has(id)).map((id) => runtimeId<'thread'>(String(id))))
+        }
         // The scheduler scanned the store at open while these records were hidden from its view. Open the records that
         // survived the restart boundary with the semantics `Scheduler.open` gives a live record: a surviving `running`
         // task returns to pending with its restart counted, and an `abandonOnRestart` task is abort-marked `restart`.
         const records = (await scanAdmitted()).filter((record) => preexisting.has(record.id))
-        if (!records.length) return { status: 'confirmed', value: undefined }
-        await native.commit(async (tx) => {
-          // `setTask` is the write the scheduler's own commit listener expects for a task it has not tracked yet, but it
-          // is not part of the public `Tx` surface.
-          const writer = tx as unknown as { setTask(record: DurableTaskRecord): void }
-          for (const record of records) writer.setTask(reopenedRecord(record))
-        }, context)
+        if (records.length)
+          await native.commit(async (tx) => {
+            // `setTask` is the write the scheduler's own commit listener expects for a task it has not tracked yet, but it
+            // is not part of the public `Tx` surface.
+            const writer = tx as unknown as { setTask(record: DurableTaskRecord): void }
+            for (const record of records) writer.setTask(reopenedRecord(record))
+          }, context)
         native.resume()
         return { status: 'confirmed', value: undefined }
       } catch (cause) {
+        for (const id of admitted) excluded.add(id)
         report(cause)
         return { status: 'unknown', error: error('admit', 'native-error') }
       }
