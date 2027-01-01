@@ -440,6 +440,7 @@ describe('InterpretationMicrophoneService', () => {
     it('fails with its own reason when it is refused, when nobody answers, and where there is no system sound', async () => {
       await start('both', false)
       expect(state()).toMatchObject({ phase: 'failed', reason: 'system_sound_permission' })
+      expect(microphone.getSystemSoundState().permission).toBe('denied')
 
       await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
       await vi.advanceTimersByTimeAsync(75_000)
@@ -629,17 +630,48 @@ describe('InterpretationMicrophoneService', () => {
       expect(ownSound()).toBe('included')
     })
 
-    it('checks once on Windows as well, and starts even if nothing can be opened there', async () => {
-      await microphone._doStop()
-      vi.stubGlobal('process', Object.defineProperties(Object.create(process), { platform: { value: 'win32' } }))
-      BaseService.resetInstances()
-      microphone = new InterpretationMicrophoneService()
-      await microphone._doInit()
-      expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'granted', ownSound: 'unknown' })
-      await start('system', false)
-      expect(checks).toHaveLength(1)
-      expect(state().phase).toBe('running')
-      expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'granted', ownSound: 'unknown' })
+    describe('on Windows, which never asks', () => {
+      const permission = () => microphone.getSystemSoundState().permission
+
+      beforeEach(async () => {
+        await microphone._doStop()
+        vi.stubGlobal('process', Object.defineProperties(Object.create(process), { platform: { value: 'win32' } }))
+        BaseService.resetInstances()
+        microphone = new InterpretationMicrophoneService()
+        await microphone._doInit()
+      })
+
+      it('checks once as well, and starts even if nothing can be opened', async () => {
+        expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'granted', ownSound: 'unknown' })
+        await start('system', false)
+        expect(checks).toHaveLength(1)
+        expect(state().phase).toBe('running')
+        expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'unknown', ownSound: 'unknown' })
+
+        opened('system')
+        expect(permission()).toBe('granted')
+      })
+
+      it('does not go on saying that system sound is allowed after a check on a settings page failed', async () => {
+        const check = async (allowed: boolean) => {
+          const { checkId } = await microphone.beginSystemSoundCheck(OTHER_WINDOW_ID)
+          const answer = { checkId, allowed, ownSoundExcluded: allowed }
+          return microphone.finishSystemSoundCheck(OTHER_WINDOW_ID, answer).permission
+        }
+        expect(await check(false)).toBe('unknown')
+        expect(await check(true)).toBe('granted')
+      })
+
+      it('pauses as for a lost device, instead of blaming a permission, when it cannot be opened', async () => {
+        await start('system')
+        for (let attempt = 0; attempt < 10 && state().phase === 'running'; attempt++) {
+          const captureId = requestOf('system')?.captureId
+          if (captureId) microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'denied' } })
+          await vi.advanceTimersByTimeAsync(500)
+        }
+        expect(state()).toMatchObject({ phase: 'paused', reason: 'system-sound-unavailable' })
+        expect(permission()).toBe('unknown')
+      })
     })
 
     it('applies another choice from the next session on', async () => {
