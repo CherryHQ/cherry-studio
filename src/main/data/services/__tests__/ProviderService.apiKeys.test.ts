@@ -228,6 +228,27 @@ describe('ProviderService API keys', () => {
     expect(after.find((entry) => entry.id === 'key-b')!.revision).toBeUndefined()
   })
 
+  it('rotates the revision when a vault-backed key is replaced through either write path', async () => {
+    await seedProvider()
+    // Go through the service so the stored value is a vault reference, which is the production
+    // shape; a plaintext seed would hide the overwrite-then-read ordering.
+    providerService.addApiKey('openai', 'sk-vault-new', 'Vault')
+    const added = (await readApiKeys()).find((entry) => entry.key === 'sk-vault-new')!
+    expect(added.revision).toEqual(expect.any(String))
+
+    providerService.updateApiKey('openai', added.id, { key: 'sk-vault-edited' })
+    const afterEdit = (await readApiKeys()).find((entry) => entry.id === added.id)!
+    expect(afterEdit.key).toBe('sk-vault-edited')
+    expect(afterEdit.revision).not.toBe(added.revision)
+
+    providerService.replaceApiKeys('openai', [
+      { id: added.id, key: 'sk-vault-replaced', label: 'Vault', isEnabled: true, revision: afterEdit.revision }
+    ])
+    const afterReplace = (await readApiKeys()).find((entry) => entry.id === added.id)!
+    expect(afterReplace.key).toBe('sk-vault-replaced')
+    expect(afterReplace.revision).not.toBe(afterEdit.revision)
+  })
+
   it('preserves independent fields changed by successive API key updates', async () => {
     await seedProvider()
 

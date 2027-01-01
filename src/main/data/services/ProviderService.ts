@@ -274,6 +274,16 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
       }
     })
   )
+  // Snapshot the previous plaintext before any vault write: setSecretTx overwrites the same vault
+  // path, so reading stored.key afterwards would return the replacement and make a changed
+  // credential look unchanged.
+  const previousPlaintext = new Map<string, string>()
+  for (const entry of previous) {
+    previousPlaintext.set(
+      entry.id,
+      application.get('VaultService').getSecretTx(tx, providerApiKey(providerId, entry.id), entry.key)
+    )
+  }
   const result = normalized.map((entry) => {
     const path = providerApiKey(providerId, entry.id)
     const old = prior.get(entry.id)
@@ -287,7 +297,7 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
     // identity, letting evidence for the old credential read as current. Compare the resolved
     // values, which is what "same credential" means once vault references are in play.
     const stored = previousById.get(entry.id)
-    const storedPlaintext = stored ? application.get('VaultService').getSecretTx(tx, path, stored.key) : undefined
+    const storedPlaintext = previousPlaintext.get(entry.id)
     const keepsCredential = Boolean(stored) && storedPlaintext === entry.key
     const revision = keepsCredential ? stored?.revision : uuidv4()
     return { ...entry, key: key!, ...(revision ? { revision } : {}) }
