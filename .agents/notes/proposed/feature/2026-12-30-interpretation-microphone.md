@@ -39,7 +39,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 | Who may open the microphone | `VoiceSessionService` | While audio is reserved, only the window that the reservation's holder names |
 | States, transcript and gaps | `InterpretationSessionService` | Waits for the audio source before it starts the engine |
 | Telling speech from other sound | A shared speech detector in the main process | Listens along to the audio after gain and never holds any of it back; a threshold is chosen by the caller |
-| Device, gain and sensitivity | Preference | Read by the main process, also in the middle of a session |
+| Device and gain | Preference | Read by the main process, also in the middle of a session |
 
 ## Invariants
 
@@ -80,7 +80,6 @@ For example, a session runs on the system default. At 10:00 of session time some
 - **The browser resamples between two device clocks without losing more than it hides.** The two clocks may drift by about a second in three hours, which moves captions but loses nothing. Revisit if the real run shows a larger difference between captured and elapsed time.
 - **A changed default device is announced.** Revisit if a platform changes the default without a `devicechange` event.
 - **The gain that was measured suits other microphones.** Revisit with recordings from laptops and headsets, or if the browser's own gain proves better on the same recordings.
-- **The sensitivity levels only set the listening state.** They were measured on 11 recordings of Mandarin meetings and 50 minutes of noise. Without speech, no level reported speech for longer than 0.6 seconds, and medium and noise-resistant never did. With a room microphone, noise-resistant cut the start of 4.3 out of 100 sentences, where 2 was the target, so no audio may be cut with it. Revisit with recordings in English and with noise that starts right after speech, which were not measured.
 - **Three seconds are enough for a device to return.** Revisit if wireless headsets often need longer.
 
 ## Alternatives considered
@@ -101,7 +100,7 @@ For example, a session runs on the system default. At 10:00 of session time some
 2. Let `InterpretationSessionService` wait for an audio source before it starts the engine. Add the pause reason `microphone-unavailable`, the gap reason `audio-lost` and the error `microphone_permission`.
 3. Let the holder of an audio reservation name one window that may open the microphone. Dictation keeps its own rule.
 4. Capture in the caption window with a worklet that has no time limit and drops what exceeds ten seconds of waiting audio.
-5. Add preferences for the device, which is the system default at first, for automatic gain, which is on at first, and for the sensitivity of speech detection: sensitive at first, for quiet or distant voices; medium; or noise-resistant, for a headset with other people talking nearby.
+5. Add preferences for the device, which is the system default at first, and for automatic gain, which is on at first.
 6. Offer other windows the permission, the device in use, its level, and a way to the system settings.
 7. Define one connection for the speech detector. Derive the listening state from its answer, whether someone speaks, and from the level before gain. Without a detector no listening state is reported.
 8. Say in the composer that audio is in use when a dictation is refused.
@@ -110,7 +109,7 @@ The settings page, the levels of several microphones, system sound, recordings a
 
 ## Compatibility and migration
 
-Three preferences are added with defaults. No stored data changes. Dictation captures as before. Scripted engines, which make up their captions, never open the microphone.
+Two preferences are added with defaults. No stored data changes. Dictation captures as before. Scripted engines, which make up their captions, never open the microphone.
 
 ## Acceptance criteria
 
