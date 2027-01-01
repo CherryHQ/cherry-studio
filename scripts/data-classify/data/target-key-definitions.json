@@ -2224,6 +2224,13 @@
       "defaultValue": null,
       "status": "classified",
       "description": "UniqueModelId of the model that writes the minutes of interpretation sessions. Null for the default model"
+    },
+    {
+      "targetKey": "feature.interpretation.transcript.keep",
+      "type": "PreferenceTypes.InterpretationTranscriptKeeping",
+      "defaultValue": "ask",
+      "status": "classified",
+      "description": "Whether transcripts of interpretation sessions are kept on this computer. Nothing is stored until the user has agreed"
     }
   ]
 }
