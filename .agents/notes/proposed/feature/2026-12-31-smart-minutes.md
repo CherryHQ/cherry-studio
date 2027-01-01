@@ -138,7 +138,7 @@ The answer is one JSON object per line. Text around the objects is ignored. Each
 - A speaker in the text follows the same rule as an owner. A speaker who neither said nor is named in a source makes the point fail.
 - An address or link has to have been said. Otherwise the point fails.
 - The heading of a topic follows the same rules. If it breaks one, the point stays without it.
-- Numbers are compared by value, so `3`, `三` and `three` are equal, and so are `1.5 million` and `150 万`. Number words below ten and the words for today are not checked, because they are part of ordinary phrases. Number words, weekdays and relative dates are read in Chinese, Japanese and English.
+- Numbers are compared by value, so `3`, `三` and `three` are equal, and so are `1.5 million` and `150 万`. A weekday is no number, although `周五` contains one, and a month only supports a month. Number words below ten and the words for today are not checked, because they are part of ordinary phrases. Number words, weekdays and relative dates are read in Chinese, Japanese and English.
 
 Points that fail go back to the model in one further request with the same part of the transcript, because the missing number is often in a sentence that it did not name. Each comes with its reason, for example `Not said in the sources: "300"`. A corrected point passes the same checks.
 
@@ -175,10 +175,10 @@ A run gets the ID of a session, and the service reads the text itself. It takes 
 The [transcripts proposal](https://github.com/CherryHQ/cherry-studio/pull/31604) stores `CaptionSegment` and `InterpretationGap` unchanged, with IDs that never change and a revision that increases when a person corrects a sentence. That is all that writing and checking need. Minutes also depend on three things there:
 
 - **Two different errors** of `read`, for a transcript that does not exist and for one that cannot be read.
-- **An event `onDeleted`** in the main process that names the deleted sessions, so that a request stops and the minutes go with their transcript.
+- **An event `onDeleted`** in the main process that names each session whose text is gone for good, on the disk and in memory, so that a request stops and the minutes go with their transcript.
 - **One folder for each session**, so that kept minutes can lie beside their transcript and are deleted with it.
 
-Until that exists, minutes are written only from the text in memory.
+Until that exists, minutes are written only from the text in memory, and `InterpretationSessionService` names the session whose text it drops in `onTextDropped`: when the text is cleared, when the next session replaces it, and when the plugin is switched off. Once the transcript service exists, it listens to `onTextDropped`, and minutes listen to `onDeleted` alone.
 
 ### Page and settings
 
