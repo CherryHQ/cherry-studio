@@ -236,6 +236,19 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(id)).resolves.toMatchObject({ gaps: [GAP] })
     })
 
+    it('contains the gap that is only known a moment after the end, also when the next session follows at once', async () => {
+      const id = await meet()
+      broadcast.mockClear()
+      sessions.reportGap(id, GAP)
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO], gaps: [GAP] })
+      expect(broadcast).toHaveBeenCalledWith('ai.interpretation.transcript.changed', undefined)
+
+      const next = await meet()
+      sessions.reportGap(next, GAP)
+      await begin()
+      await expect(transcripts.read(next)).resolves.toMatchObject({ gaps: [GAP] })
+    })
+
     it('contains the words that the end cut off, but no session without any', async () => {
       const cutOff = segment('c', 1, ['We should '], { startMs: 5_000 })
       const id = await begin()
