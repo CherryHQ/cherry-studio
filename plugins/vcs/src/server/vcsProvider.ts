@@ -161,13 +161,14 @@ async function listRemotes(
 
   const remotes: VcsRemoteInfo[] = []
   for (const name of ordered) {
-    const rawUrl = config.getLocal(`remote.${name}.url`) ?? ''
+    // Match `git remote get-url` by selecting the first configured fetch URL when multiple exist.
+    const rawUrl = config.getFirstLocal(`remote.${name}.url`) ?? ''
     const resolvedUrl = hasInsteadOf
       ? await git
           .run(['remote', 'get-url', name], { cwd, signal })
           .then((out) => out.trim())
           .catch(() => '')
-      : (config.get(`remote.${name}.url`) ?? '')
+      : (config.getFirst(`remote.${name}.url`) ?? '')
     const effectiveUrl = resolvedUrl || rawUrl
     if (effectiveUrl) {
       remotes.push({
@@ -183,9 +184,13 @@ async function listRemotes(
 function resolveUpstreamFromPorcelain(
   branch: string | null,
   rawUpstream: string | null,
+  hasUpstreamAb: boolean,
+  headOid: string | undefined,
   config: RepoConfigSnapshot
 ): string | null {
   if (!rawUpstream) return null
+  // When HEAD has commits and Git omitted `# branch.ab`, the configured upstream ref no longer exists.
+  if (headOid && !hasUpstreamAb) return null
   if (branch) {
     const bRemote = config.get(`branch.${branch}.remote`)
     const bMerge = config.get(`branch.${branch}.merge`)
@@ -318,7 +323,8 @@ async function resolvePublishRemote(git: Git, cwd: string, branch: string, signa
 
 async function readPushConfig(
   git: Git,
-  root: string,
+  repo: GitRepo,
+  engine: RepoEngine,
   branch: string | null,
   config: RepoConfigSnapshot,
   signal?: AbortSignal
@@ -358,15 +364,22 @@ async function readPushConfig(
   }
 
   if (branchRemote && mergeBranch && mergeBranch !== branch && pushMode !== 'upstream' && pushMode !== 'tracking') {
-    const defaultBranch = await resolveDefaultBranchName(git, root, branch, signal)
+    // Fast path: standard `main`/`master` base tracking never needs subprocess resolution.
+    if (mergeBranch === 'main' || mergeBranch === 'master') {
+      return { pushTarget: null, pushDefaultRemote }
+    }
+    const refsFp = await engine.meta.refsFingerprint(repo.gitDir, branch)
+    const slotKey = `default-branch:${branch}`
+    let defaultBranch = engine.meta.getCachedTargetBranch<string | null>(slotKey, refsFp)
+    if (defaultBranch === undefined) {
+      defaultBranch = await resolveDefaultBranchName(git, repo.root, branch, signal)
+      if (!refsFp.startsWith('missing|')) {
+        engine.meta.setCachedTargetBranch(slotKey, refsFp, defaultBranch)
+      }
+    }
     const defaultBranchName = defaultBranch ? parseTargetBranchRef(defaultBranch).branchName : null
-    if (
-      mergeBranch === defaultBranch ||
-      mergeBranch === defaultBranchName ||
-      mergeBranch === 'main' ||
-      mergeBranch === 'master'
-    ) {
-      // Do not treat `git checkout -b feat origin/main` base tracking as an instruction to push to `main`.
+    if (mergeBranch === defaultBranch || mergeBranch === defaultBranchName) {
+      // Do not treat `git checkout -b feat origin/main` base tracking as an instruction to push to the default branch.
       return { pushTarget: null, pushDefaultRemote }
     }
   }
@@ -547,15 +560,21 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       REPO_PRIORITY.P1,
       async (runSignal) => {
         const [porcelain, config] = await Promise.all([
-          readPorcelainV2Status(git, root, runSignal, { untrackedMode: tracker.preferredUntrackedMode }),
+          readPorcelainV2Status(git, root, runSignal),
           engine.meta.getConfig(repo, runSignal)
         ])
 
         const branch = porcelain.branch
         const headOid = porcelain.headOid
         const entries = porcelain.entries
-        const upstream = resolveUpstreamFromPorcelain(branch, porcelain.rawUpstream, config)
-        const pushConfig = await readPushConfig(git, root, branch, config, runSignal)
+        const upstream = resolveUpstreamFromPorcelain(
+          branch,
+          porcelain.rawUpstream,
+          porcelain.hasUpstreamAb,
+          headOid,
+          config
+        )
+        const pushConfig = await readPushConfig(git, repo, engine, branch, config, runSignal)
         const fetchSource = repo.isLinkedWorktree && branch ? readBranchFetchSourceFromConfig(branch, config) : null
 
         const head: VcsHead = branch

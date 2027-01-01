@@ -112,6 +112,7 @@ export default defineServerPlugin({
         worktreesRoot: defaultWorktreesRoot,
         legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
         logger: ctx.logger,
+        engines,
         getSettings,
         readProjectMode: (workspaceId) => readWorkspaceDefaultMode(ctx.storage, workspaceId),
         writeProjectMode: (workspaceId, mode) => writeWorkspaceDefaultMode(ctx.storage, workspaceId, mode),
@@ -275,14 +276,19 @@ export default defineServerPlugin({
           ),
           switch: osContract.branch.switch.handler(({ input, context }) =>
             mutate(input.workspacePath, async () => {
-              const result = await switchBranch(
-                git,
-                input.workspacePath,
-                input.targetRef,
-                input.targetKind,
-                input.strategy,
-                context.signal
-              )
+              const resolved = await engines.resolve(input.workspacePath, context.signal)
+              const runSwitch = () =>
+                switchBranch(
+                  git,
+                  input.workspacePath,
+                  input.targetRef,
+                  input.targetKind,
+                  input.strategy,
+                  context.signal
+                )
+              const result = resolved
+                ? await resolved.engine.scheduler.runWrite(runSwitch, context.signal)
+                : await runSwitch()
               return {
                 branch: result.branch,
                 labelKey: result.stashed ? 'branch.switch.stashed_success' : 'branch.switch.success'

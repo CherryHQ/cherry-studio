@@ -226,6 +226,8 @@ describe('VCS RepoEngine CLI consolidation and fast metadata reads (AC1–AC4)',
 
     sh(tmp, 'init', '--bare', '-b', 'main', remote)
     sh(tmp, 'init', '-b', 'main', repo)
+    sh(repo, 'config', 'maintenance.auto', 'false')
+    sh(repo, 'config', 'gc.auto', '0')
     await writeFile(path.join(repo, 'a.txt'), 'line1\nline2\n')
     sh(repo, 'add', '.')
     sh(repo, 'commit', '-m', 'init')
@@ -272,13 +274,13 @@ describe('VCS RepoEngine CLI consolidation and fast metadata reads (AC1–AC4)',
 
       // Agent context provider reads branch and detached HEAD with 0 git subprocesses.
       const contextProvider = createGitContextProvider(inst.git, { engines: testEngines })
-      const signal = new AbortController().signal
-      const ctxBranch = await contextProvider({ workspacePath: worktree, sessionId: 's1' }, { signal })
+      const callCtx = { signal: new AbortController().signal, pluginId: 'cherry.git', generation: 1 }
+      const ctxBranch = await contextProvider({ workspacePath: worktree }, callCtx)
       expect(ctxBranch?.content).toContain('Current Git branch: `feat/wt`.')
       expect(ctxBranch?.content).toContain('isolated Git worktree')
 
       sh(worktree, 'checkout', '--detach', 'HEAD')
-      const ctxDetached = await contextProvider({ workspacePath: worktree, sessionId: 's1' }, { signal })
+      const ctxDetached = await contextProvider({ workspacePath: worktree }, callCtx)
       expect(ctxDetached?.content).toMatch(/Detached HEAD at `[0-9a-f]{7}`\./)
       expect(inst.calls).toHaveLength(0)
 
@@ -428,6 +430,121 @@ describe('VCS RepoEngine CLI consolidation and fast metadata reads (AC1–AC4)',
       expect(inst.calls).toHaveLength(0)
     } finally {
       lifetime.abort()
+      testEngines.dispose()
+    }
+  })
+
+  it('revalidates nested repo boundaries, preserves individual untracked paths, isolates worktree config, and guards cancelled merge-base', async () => {
+    const inst = createInstrumentedGit(baseGit)
+    const testEngines = new RepoEngineRegistry(inst.git)
+    const provider = createGitVcsProvider(inst.git, {
+      tempDir: path.join(tmp, 'tmp-regressions'),
+      engines: testEngines
+    })
+
+    try {
+      // 1. Nested repo initialized inside a cached parent subdirectory must not stage files in the parent repo.
+      const parent = path.join(tmp, 'parent-repo')
+      const child = path.join(parent, 'child-dir')
+      await mkdir(child, { recursive: true })
+      sh(parent, 'init', '-b', 'main')
+      sh(parent, 'config', 'user.email', 'test@example.com')
+      sh(parent, 'config', 'user.name', 'Test User')
+      await writeFile(path.join(parent, 'outer.txt'), 'outer\n')
+      sh(parent, 'add', 'outer.txt')
+      sh(parent, 'commit', '-m', 'init parent')
+      await writeFile(path.join(parent, 'outer.txt'), 'outer dirty\n')
+
+      expect((await provider.detectRepository(child))?.root).toBe(parent)
+      sh(child, 'init', '-b', 'main')
+      sh(child, 'config', 'user.email', 'test@example.com')
+      sh(child, 'config', 'user.name', 'Test User')
+      await writeFile(path.join(child, 'inner.txt'), 'inner\n')
+
+      expect((await provider.detectRepository(child))?.root).toBe(child)
+      await provider.stage(child, [])
+      expect(sh(child, 'diff', '--cached', '--name-only').trim()).toBe('inner.txt')
+      expect(sh(parent, 'diff', '--cached', '--name-only').trim()).toBe('')
+
+      // 2. Main checkout `config.worktree` must not leak into linked worktrees without `config.worktree`.
+      const wtRepo = path.join(tmp, 'wt-config-repo')
+      const wtLinked = path.join(tmp, 'wt-config-linked')
+      await mkdir(wtRepo, { recursive: true })
+      sh(wtRepo, 'init', '-b', 'main')
+      sh(wtRepo, 'config', 'user.email', 'test@example.com')
+      sh(wtRepo, 'config', 'user.name', 'Test User')
+      await writeFile(path.join(wtRepo, 'f.txt'), 'v1\n')
+      sh(wtRepo, 'add', '.')
+      sh(wtRepo, 'commit', '-m', 'init')
+      sh(wtRepo, 'config', 'extensions.worktreeConfig', 'true')
+      sh(wtRepo, 'worktree', 'add', '-b', 'feat', wtLinked)
+      sh(wtRepo, 'config', '--worktree', 'remote.pushDefault', 'mainOnly')
+
+      const mainStatus = await provider.getStatus(wtRepo)
+      const linkedStatus = await provider.getStatus(wtLinked)
+      expect(mainStatus.pushDefaultRemote).toBe('mainOnly')
+      expect(linkedStatus.pushDefaultRemote).toBeNull()
+
+      // 3. Multiple remote fetch URLs preserve `git remote get-url` first-URL semantics.
+      sh(wtRepo, 'remote', 'add', 'origin', 'https://a.example/repo.git')
+      sh(wtRepo, 'config', '--add', 'remote.origin.url', 'https://b.example/repo.git')
+      const detected = await provider.detectRepository(wtRepo)
+      expect(detected?.remotes.find((r) => r.name === 'origin')?.url).toBe('https://a.example/repo.git')
+
+      // 4. Deleted upstream tracking ref reports `upstream: null` (preserving Publish action),
+      //    and feature branch tracking `origin/main` keeps warm `getStatus` to 1 CLI call.
+      const bareOrigin = path.join(tmp, 'bare-origin.git')
+      await mkdir(bareOrigin, { recursive: true })
+      sh(bareOrigin, 'init', '--bare', '-b', 'main')
+      const trackRepo = path.join(tmp, 'track-repo')
+      await mkdir(trackRepo, { recursive: true })
+      sh(trackRepo, 'init', '-b', 'main')
+      sh(trackRepo, 'config', 'user.email', 'test@example.com')
+      sh(trackRepo, 'config', 'user.name', 'Test User')
+      await writeFile(path.join(trackRepo, 'a.txt'), 'v1\n')
+      sh(trackRepo, 'add', '.')
+      sh(trackRepo, 'commit', '-m', 'init')
+      sh(trackRepo, 'remote', 'add', 'origin', bareOrigin)
+      sh(trackRepo, 'push', '-u', 'origin', 'main')
+      sh(trackRepo, 'checkout', '-b', 'feat-track', '--track', 'origin/main')
+
+      await provider.getStatus(trackRepo)
+      inst.clear()
+      const trackStatus = await provider.getStatus(trackRepo)
+      expect(trackStatus.upstream).toBe('origin/main')
+      expect(trackStatus.pushTarget).toBeNull()
+      expect(inst.calls).toHaveLength(1)
+
+      sh(trackRepo, 'update-ref', '-d', 'refs/remotes/origin/main')
+      const deletedUpstreamStatus = await provider.getStatus(trackRepo)
+      expect(deletedUpstreamStatus.upstream).toBeNull()
+
+      // 5. Cancelled merge-base read must propagate abort and never poison the cache.
+      const mbRepo = path.join(tmp, 'mb-repo')
+      await mkdir(mbRepo, { recursive: true })
+      sh(mbRepo, 'init', '-b', 'main')
+      sh(mbRepo, 'config', 'user.email', 'test@example.com')
+      sh(mbRepo, 'config', 'user.name', 'Test User')
+      await writeFile(path.join(mbRepo, 'base.txt'), 'base\n')
+      sh(mbRepo, 'add', '.')
+      sh(mbRepo, 'commit', '-m', 'base')
+      const baseOid = sh(mbRepo, 'rev-parse', 'HEAD').trim()
+      sh(mbRepo, 'checkout', '-b', 'feat')
+      sh(mbRepo, 'checkout', 'main')
+      await writeFile(path.join(mbRepo, 'main-only.txt'), 'main\n')
+      sh(mbRepo, 'add', '.')
+      sh(mbRepo, 'commit', '-m', 'main only')
+      sh(mbRepo, 'checkout', 'feat')
+
+      const resolvedMb = (await testEngines.resolve(mbRepo))!
+      const aborted = new AbortController()
+      aborted.abort()
+      await expect(
+        resolvedMb.engine.meta.getMergeBase(resolvedMb.repo, 'main', baseOid, aborted.signal)
+      ).rejects.toThrow()
+      const actualMb = await resolvedMb.engine.meta.getMergeBase(resolvedMb.repo, 'main', baseOid)
+      expect(actualMb).toBe(baseOid)
+    } finally {
       testEngines.dispose()
     }
   })

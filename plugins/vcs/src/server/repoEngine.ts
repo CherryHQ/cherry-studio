@@ -24,7 +24,6 @@ export type RepoPriority = (typeof REPO_PRIORITY)[keyof typeof REPO_PRIORITY]
 export const DEFAULT_MAX_REPO_READS = 2
 export const DEFAULT_MAX_GLOBAL_READS = 4
 const DEFAULT_IDLE_EVICT_MS = 10 * 60 * 1000
-const UNTRACKED_NORMAL_THRESHOLD = 10_000
 
 /** Lowercases Git config section and variable while preserving subsection case. */
 export function normalizeGitConfigKey(key: string): string {
@@ -48,7 +47,9 @@ export interface RepoConfigSnapshot {
   readonly fingerprint: string
   readonly entries: readonly GitConfigEntry[]
   get(key: string): string | null
+  getFirst(key: string): string | null
   getLocal(key: string): string | null
+  getFirstLocal(key: string): string | null
   getAll(key: string): readonly string[]
   getByPrefixAndSuffix(prefix: string, suffix: string, localOnly?: boolean): readonly GitConfigEntry[]
 }
@@ -85,12 +86,16 @@ export function parseGitConfigListZ(stdout: string, scope = 'unknown'): readonly
 }
 
 export function buildRepoConfigSnapshot(fingerprint: string, entries: readonly GitConfigEntry[]): RepoConfigSnapshot {
+  const firstAll = new Map<string, string>()
   const lastAll = new Map<string, string>()
+  const firstLocal = new Map<string, string>()
   const lastLocal = new Map<string, string>()
   const allByKey = new Map<string, string[]>()
   for (const entry of entries) {
+    if (!firstAll.has(entry.key) && entry.value.length > 0) firstAll.set(entry.key, entry.value)
     lastAll.set(entry.key, entry.value)
     if (LOCAL_CONFIG_SCOPES.has(entry.scope) || entry.scope === 'unknown') {
+      if (!firstLocal.has(entry.key) && entry.value.length > 0) firstLocal.set(entry.key, entry.value)
       lastLocal.set(entry.key, entry.value)
     }
     const list = allByKey.get(entry.key)
@@ -105,8 +110,16 @@ export function buildRepoConfigSnapshot(fingerprint: string, entries: readonly G
       const value = lastAll.get(normalizeGitConfigKey(key))
       return value !== undefined && value.length > 0 ? value : null
     },
+    getFirst(key: string): string | null {
+      const value = firstAll.get(normalizeGitConfigKey(key))
+      return value !== undefined && value.length > 0 ? value : null
+    },
     getLocal(key: string): string | null {
       const value = lastLocal.get(normalizeGitConfigKey(key))
+      return value !== undefined && value.length > 0 ? value : null
+    },
+    getFirstLocal(key: string): string | null {
+      const value = firstLocal.get(normalizeGitConfigKey(key))
       return value !== undefined && value.length > 0 ? value : null
     },
     getAll(key: string): readonly string[] {
@@ -130,6 +143,29 @@ async function fileFingerprint(filePath: string): Promise<string> {
   } catch {
     return 'missing'
   }
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
+  if (error instanceof Error && error.name === 'AbortError') return true
+  return false
+}
+
+async function hasNearerDotGit(cwd: string, ancestorRoot: string): Promise<boolean> {
+  const stop = normalizeWorkspaceKeyPath(ancestorRoot)
+  let current = path.resolve(cwd)
+  while (normalizeWorkspaceKeyPath(current) !== stop) {
+    try {
+      await lstat(path.join(current, '.git'))
+      return true
+    } catch {
+      // No `.git` entry at this level; continue walking toward ancestorRoot.
+    }
+    const parent = path.dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return false
 }
 
 function makeAbortError(signal?: AbortSignal): Error {
@@ -516,7 +552,6 @@ export class CheckoutTracker {
   private lastSnapshot: CheckoutStatusSnapshot | null = null
   private lastWorkingSummary: { readonly generationKey: string; readonly files: readonly VcsChangedFile[] } | null =
     null
-  private untrackedMode: 'all' | 'normal' = 'all'
 
   constructor(
     readonly root: string,
@@ -533,10 +568,6 @@ export class CheckoutTracker {
 
   get isActive(): boolean {
     return this.active
-  }
-
-  get preferredUntrackedMode(): 'all' | 'normal' {
-    return this.untrackedMode
   }
 
   setActive(active: boolean): void {
@@ -564,11 +595,6 @@ export class CheckoutTracker {
 
   recordSnapshot(snapshot: CheckoutStatusSnapshot): void {
     this.lastSnapshot = snapshot
-    if (snapshot.untrackedPaths.length > UNTRACKED_NORMAL_THRESHOLD) {
-      this.untrackedMode = 'normal'
-    } else if (snapshot.untrackedPaths.length < UNTRACKED_NORMAL_THRESHOLD / 2) {
-      this.untrackedMode = 'all'
-    }
   }
 
   getSnapshot(maxAgeMs?: number): CheckoutStatusSnapshot | null {
@@ -606,6 +632,7 @@ export interface GitCapabilities {
   readonly supportsConfigShowScope: boolean
   readonly supportsMidx: boolean
   readonly supportsMaintenance: boolean
+  readonly supportsRepackGeometricMidx: boolean
 }
 
 export function parseGitVersion(version: string | null): GitCapabilities {
@@ -615,11 +642,12 @@ export function parseGitVersion(version: string | null): GitCapabilities {
     return {
       version,
       major: 2,
-      minor: 30,
+      minor: 34,
       supportsWorktreePathFormat: true,
       supportsConfigShowScope: true,
       supportsMidx: true,
-      supportsMaintenance: true
+      supportsMaintenance: true,
+      supportsRepackGeometricMidx: true
     }
   }
   const major = Number.parseInt(match[1], 10)
@@ -631,8 +659,9 @@ export function parseGitVersion(version: string | null): GitCapabilities {
     minor,
     supportsWorktreePathFormat: gte(2, 23),
     supportsConfigShowScope: gte(2, 26),
-    supportsMidx: gte(2, 21),
-    supportsMaintenance: gte(2, 30)
+    supportsMidx: gte(2, 20),
+    supportsMaintenance: gte(2, 29),
+    supportsRepackGeometricMidx: gte(2, 34)
   }
 }
 
@@ -656,7 +685,7 @@ export class RepoMetaIndex {
     const xdgHome = process.env.XDG_CONFIG_HOME || path.join(home, '.config')
     const [localFp, worktreeFp, globalFp, xdgFp] = await Promise.all([
       fileFingerprint(path.join(this.commonDir, 'config')),
-      worktreeGitDir !== this.commonDir ? fileFingerprint(path.join(worktreeGitDir, 'config.worktree')) : 'none',
+      fileFingerprint(path.join(worktreeGitDir, 'config.worktree')),
       fileFingerprint(path.join(home, '.gitconfig')),
       fileFingerprint(path.join(xdgHome, 'git', 'config'))
     ])
@@ -701,7 +730,8 @@ export class RepoMetaIndex {
     const fp = await this.configFingerprint(repo.gitDir)
     const parts = fp.split('|')
     const hasWorktreeConfig = parts[1] !== 'none' && parts[1] !== 'missing'
-    const cacheKey = hasWorktreeConfig ? repo.gitDir : this.commonDir
+    // Keep checkouts with `config.worktree` (including main checkout) isolated from shared entries.
+    const cacheKey = hasWorktreeConfig ? `wt:${repo.gitDir}` : '__shared__'
     const normalizedFp = hasWorktreeConfig ? fp : `${parts[0]}|none|${parts[2]}|${parts[3]}`
     const canCache = parts[0] !== 'missing'
     if (canCache) {
@@ -750,11 +780,22 @@ export class RepoMetaIndex {
       if (cached && cached.refsFingerprint === refsFp) return cached.mergeBase
     }
 
-    const mergeBase = await this.git.run(['merge-base', targetRef, 'HEAD'], { cwd: repo.root, signal }).then(
-      (out) => out.trim(),
-      () => targetRef
-    )
-    if (canCache) {
+    let mergeBase: string
+    let cacheable = false
+    try {
+      const out = await this.git.run(['merge-base', targetRef, 'HEAD'], { cwd: repo.root, signal })
+      const trimmed = out.trim()
+      if (trimmed) {
+        mergeBase = trimmed
+        cacheable = true
+      } else {
+        mergeBase = targetRef
+      }
+    } catch (error) {
+      if (isAbortError(error, signal)) throw error
+      mergeBase = targetRef
+    }
+    if (canCache && cacheable) {
       if (this.mergeBaseCache.size >= 64) this.mergeBaseCache.clear()
       this.mergeBaseCache.set(cacheKey, { refsFingerprint: refsFp, mergeBase })
     }
@@ -902,8 +943,11 @@ export class RepoEngineRegistry {
     const cacheKey = cwd
     const cached = this.repoPathCache.get(cacheKey)
     if (cached) {
-      const currentFp = await fileFingerprint(cached.dotGitPath)
-      if (currentFp !== 'missing' && currentFp === cached.dotGitFingerprint) {
+      const [currentFp, nearerExists] = await Promise.all([
+        fileFingerprint(cached.dotGitPath),
+        hasNearerDotGit(cwd, cached.repo.root)
+      ])
+      if (!nearerExists && currentFp !== 'missing' && currentFp === cached.dotGitFingerprint) {
         return cached.repo
       }
       this.repoPathCache.delete(cacheKey)
@@ -946,7 +990,20 @@ export class RepoEngineRegistry {
       for (const engine of this.engines.values()) engine.invalidateCheckout()
       return
     }
+    const normalized = normalizeWorkspaceKeyPath(cwd)
     const cached = this.repoPathCache.get(cwd)
+    for (const [entryKey, entry] of this.repoPathCache) {
+      const entryKeyNorm = normalizeWorkspaceKeyPath(entryKey)
+      const entryRootNorm = normalizeWorkspaceKeyPath(entry.repo.root)
+      if (
+        entryKeyNorm === normalized ||
+        entryRootNorm === normalized ||
+        entryKeyNorm.startsWith(`${normalized}${path.sep}`) ||
+        normalized.startsWith(`${entryRootNorm}${path.sep}`)
+      ) {
+        this.repoPathCache.delete(entryKey)
+      }
+    }
     if (cached) {
       const key = process.platform === 'win32' ? cached.repo.commonDir.toLowerCase() : cached.repo.commonDir
       const engine = this.engines.get(key)
@@ -954,7 +1011,6 @@ export class RepoEngineRegistry {
       return
     }
     // If cwd was not cached directly, invalidate matching engines conservatively.
-    const normalized = normalizeWorkspaceKeyPath(cwd)
     for (const engine of this.engines.values()) {
       engine.invalidateCheckout(normalized)
     }

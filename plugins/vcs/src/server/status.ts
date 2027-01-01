@@ -18,6 +18,8 @@ export interface PorcelainV2Status {
   readonly branch: string | null
   /** Raw `# branch.upstream` header from porcelain v2, or `null` when unset. */
   readonly rawUpstream: string | null
+  /** True when Git emitted `# branch.ab`, confirming the upstream tracking ref resolves. */
+  readonly hasUpstreamAb: boolean
   readonly ahead: number
   readonly behind: number
   readonly entries: readonly PorcelainEntry[]
@@ -73,6 +75,7 @@ export function parsePorcelainV2Status(stdout: string): PorcelainV2Status {
   let headOid: string | undefined
   let branch: string | null = null
   let rawUpstream: string | null = null
+  let hasUpstreamAb = false
   let ahead = 0
   let behind = 0
   const entries: PorcelainEntry[] = []
@@ -95,6 +98,7 @@ export function parsePorcelainV2Status(stdout: string): PorcelainV2Status {
       } else if (field.startsWith('# branch.ab ')) {
         const match = /^\+(\d+)\s+-(\d+)/.exec(field.slice('# branch.ab '.length).trim())
         if (match) {
+          hasUpstreamAb = true
           ahead = Number.parseInt(match[1], 10) || 0
           behind = Number.parseInt(match[2], 10) || 0
         }
@@ -163,7 +167,7 @@ export function parsePorcelainV2Status(stdout: string): PorcelainV2Status {
     }
   }
 
-  return { headOid, branch, rawUpstream, ahead, behind, entries, untrackedPaths }
+  return { headOid, branch, rawUpstream, hasUpstreamAb, ahead, behind, entries, untrackedPaths }
 }
 
 export async function readPorcelainStatus(
