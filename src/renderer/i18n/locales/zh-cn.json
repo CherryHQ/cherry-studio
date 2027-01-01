@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "本地模型还没有下载。",
   "interpretation.error.plugin_disabled": "同声传译已关闭。",
   "interpretation.error.service_stopped": "Cherry Studio 正在关闭。",
+  "interpretation.error.system_sound_permission": "需要录制电脑声音的权限。",
+  "interpretation.error.system_sound_unsupported": "这台电脑不能录制电脑声音。",
   "interpretation.error.unsupported": "这台电脑不能使用这个同传引擎。",
   "interpretation.settings.auto_gain": "自动增益",
   "interpretation.settings.auto_gain_hint": "调高较轻的声音，例如坐得离麦克风较远的人。",

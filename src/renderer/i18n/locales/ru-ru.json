@@ -2758,6 +2758,8 @@
   "interpretation.error.model_required": "Локальная модель ещё не загружена.",
   "interpretation.error.plugin_disabled": "Синхронный перевод выключен.",
   "interpretation.error.service_stopped": "Cherry Studio закрывается.",
+  "interpretation.error.system_sound_permission": "Требуется разрешение на запись звука компьютера.",
+  "interpretation.error.system_sound_unsupported": "На этом компьютере нельзя записывать звук компьютера.",
   "interpretation.error.unsupported": "Этот движок перевода не работает на этом компьютере.",
   "interpretation.settings.auto_gain": "Автоматическое усиление",
   "interpretation.settings.auto_gain_hint": "Усиливает тихие голоса, например тех, кто сидит далеко от микрофона.",

@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "Il modello locale non è ancora stato scaricato.",
   "interpretation.error.plugin_disabled": "L’interpretazione in tempo reale è disattivata.",
   "interpretation.error.service_stopped": "Cherry Studio si sta chiudendo.",
+  "interpretation.error.system_sound_permission": "È richiesta l’autorizzazione a registrare l’audio del computer.",
+  "interpretation.error.system_sound_unsupported": "Su questo computer non è possibile registrare l’audio del computer.",
   "interpretation.error.unsupported": "Questo motore di interpretazione non funziona su questo computer.",
   "interpretation.settings.auto_gain": "Guadagno automatico",
   "interpretation.settings.auto_gain_hint": "Alza le voci deboli, ad esempio di chi siede lontano dal microfono.",

@@ -9,7 +9,8 @@ import type {
   InterpretationModelChoice,
   InterpretationSessionEvent,
   InterpretationSessionState,
-  InterpretationSnapshot
+  InterpretationSnapshot,
+  InterpretationSystemSoundState
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -26,6 +27,7 @@ const session = z.strictObject({ sessionId: z.uuid() })
 const sessionState = z.custom<InterpretationSessionState>()
 const cssPixels = z.number().finite().nonnegative()
 const capture = z.strictObject({ captureId: z.uuid() })
+const check = z.strictObject({ checkId: z.uuid() })
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
 const screenPixels = z.number().int().min(-100_000).max(100_000)
@@ -75,6 +77,22 @@ export const interpretationRequestSchemas = {
   }),
   /** Opens the system's own page for microphone permission. */
   'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.interpretation.system_sound.get_state': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationSystemSoundState>()
+  }),
+  /** Opens the system's own page for the permission. Only macOS has one. */
+  'ai.interpretation.system_sound.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  /**
+   * Lets the calling window open system sound once, to find out whether the system allows it and whether this
+   * application's own sound is left out. Use `checkSystemSound()`
+   * of the renderer. Rejects while audio is in use.
+   */
+  'ai.interpretation.system_sound.begin_check': defineRoute({ input: z.void(), output: check }),
+  'ai.interpretation.system_sound.finish_check': defineRoute({
+    input: check.extend({ allowed: z.boolean(), ownSoundExcluded: z.boolean() }),
+    output: z.custom<InterpretationSystemSoundState>()
+  }),
   /** Starts with the saved engine and languages, or brings the captions of the active session to the front. */
   'ai.interpretation.caption_window.open_session': defineRoute({ input: z.void(), output: z.void() }),
   /** For any window that lets people choose the place, with or without a session. */
@@ -152,6 +170,9 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.microphone.state_changed': InterpretationMicrophoneState
   /** From 0 to 1, before gain, ten times a second while the microphone is on. */
   'ai.interpretation.microphone.level': number
+  'ai.interpretation.system_sound.state_changed': InterpretationSystemSoundState
+  /** From 0 to 1, before gain, ten times a second while system sound is on. */
+  'ai.interpretation.system_sound.level': number
   /** Sent to the caption window. Null when nothing is wanted any more. */
   'ai.interpretation.capture.requested': InterpretationCaptureRequest | null
 }

@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "ยังไม่ได้ดาวน์โหลดโมเดลในเครื่อง",
   "interpretation.error.plugin_disabled": "การล่ามสดปิดอยู่",
   "interpretation.error.service_stopped": "Cherry Studio กำลังปิด",
+  "interpretation.error.system_sound_permission": "ต้องได้รับอนุญาตให้บันทึกเสียงของคอมพิวเตอร์",
+  "interpretation.error.system_sound_unsupported": "บันทึกเสียงของคอมพิวเตอร์บนเครื่องนี้ไม่ได้",
   "interpretation.error.unsupported": "เครื่องมือล่ามนี้ใช้กับคอมพิวเตอร์เครื่องนี้ไม่ได้",
   "interpretation.settings.auto_gain": "ปรับเสียงอัตโนมัติ",
   "interpretation.settings.auto_gain_hint": "เพิ่มเสียงพูดที่เบา เช่น คนที่นั่งไกลจากไมโครโฟน",

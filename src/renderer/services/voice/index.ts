@@ -40,3 +40,4 @@ export {
   subscribeMicrophoneChanges
 } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+export { checkSystemSound } from './systemSound'

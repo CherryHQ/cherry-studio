@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "Das lokale Modell wurde noch nicht heruntergeladen.",
   "interpretation.error.plugin_disabled": "Das Live-Dolmetschen ist ausgeschaltet.",
   "interpretation.error.service_stopped": "Cherry Studio wird beendet.",
+  "interpretation.error.system_sound_permission": "Die Berechtigung zum Aufnehmen des Computertons ist erforderlich.",
+  "interpretation.error.system_sound_unsupported": "Auf diesem Computer kann der Computerton nicht aufgenommen werden.",
   "interpretation.error.unsupported": "Diese Dolmetsch-Engine funktioniert auf diesem Computer nicht.",
   "interpretation.settings.auto_gain": "Automatische Verstärkung",
   "interpretation.settings.auto_gain_hint": "Hebt leise Stimmen an, zum Beispiel von Personen, die weit vom Mikrofon entfernt sitzen.",

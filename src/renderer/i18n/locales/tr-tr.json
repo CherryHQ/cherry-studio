@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "Yerel model henüz indirilmedi.",
   "interpretation.error.plugin_disabled": "Canlı çeviri kapalı.",
   "interpretation.error.service_stopped": "Cherry Studio kapanıyor.",
+  "interpretation.error.system_sound_permission": "Bilgisayarın sesini kaydetme izni gerekiyor.",
+  "interpretation.error.system_sound_unsupported": "Bu bilgisayarda bilgisayarın sesi kaydedilemiyor.",
   "interpretation.error.unsupported": "Bu çeviri motoru bu bilgisayarda çalışmıyor.",
   "interpretation.settings.auto_gain": "Otomatik kazanç",
   "interpretation.settings.auto_gain_hint": "Mikrofondan uzakta oturan kişiler gibi kısık sesleri yükseltir.",

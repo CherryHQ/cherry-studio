@@ -2721,6 +2721,8 @@
   "interpretation.error.model_required": "Modelul local nu a fost descărcat încă.",
   "interpretation.error.plugin_disabled": "Interpretarea în direct este dezactivată.",
   "interpretation.error.service_stopped": "Cherry Studio se închide.",
+  "interpretation.error.system_sound_permission": "Este necesară permisiunea de a înregistra sunetul computerului.",
+  "interpretation.error.system_sound_unsupported": "Sunetul computerului nu poate fi înregistrat pe acest computer.",
   "interpretation.error.unsupported": "Acest motor de interpretare nu funcționează pe acest computer.",
   "interpretation.settings.auto_gain": "Amplificare automată",
   "interpretation.settings.auto_gain_hint": "Amplifică vocile slabe, de exemplu ale persoanelor așezate departe de microfon.",

@@ -2758,6 +2758,8 @@
   "interpretation.error.model_required": "Model lokalny nie został jeszcze pobrany.",
   "interpretation.error.plugin_disabled": "Tłumaczenie na żywo jest wyłączone.",
   "interpretation.error.service_stopped": "Cherry Studio jest zamykane.",
+  "interpretation.error.system_sound_permission": "Wymagane jest uprawnienie do nagrywania dźwięku komputera.",
+  "interpretation.error.system_sound_unsupported": "Na tym komputerze nie można nagrywać dźwięku komputera.",
   "interpretation.error.unsupported": "Ten silnik tłumaczenia nie działa na tym komputerze.",
   "interpretation.settings.auto_gain": "Automatyczne wzmocnienie",
   "interpretation.settings.auto_gain_hint": "Wzmacnia ciche głosy, na przykład osób siedzących daleko od mikrofonu.",

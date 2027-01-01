@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "ローカルモデルがまだダウンロードされていません。",
   "interpretation.error.plugin_disabled": "同時通訳はオフになっています。",
   "interpretation.error.service_stopped": "Cherry Studio を終了しています。",
+  "interpretation.error.system_sound_permission": "コンピューターの音声を録音する権限が必要です。",
+  "interpretation.error.system_sound_unsupported": "このコンピューターでは、コンピューターの音声を録音できません。",
   "interpretation.error.unsupported": "この通訳エンジンはこのコンピューターでは動作しません。",
   "interpretation.settings.auto_gain": "自動ゲイン",
   "interpretation.settings.auto_gain_hint": "マイクから離れた人など、小さな声を大きくします。",

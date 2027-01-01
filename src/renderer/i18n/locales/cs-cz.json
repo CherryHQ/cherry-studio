@@ -2721,6 +2721,8 @@
   "interpretation.error.model_required": "Místní model ještě není stažený.",
   "interpretation.error.plugin_disabled": "Živé tlumočení je vypnuté.",
   "interpretation.error.service_stopped": "Cherry Studio se zavírá.",
+  "interpretation.error.system_sound_permission": "Je vyžadováno oprávnění k nahrávání zvuku počítače.",
+  "interpretation.error.system_sound_unsupported": "Na tomto počítači nelze nahrávat zvuk počítače.",
   "interpretation.error.unsupported": "Tento tlumočnický modul na tomto počítači nefunguje.",
   "interpretation.settings.auto_gain": "Automatické zesílení",
   "interpretation.settings.auto_gain_hint": "Zesílí tiché hlasy, například lidí, kteří sedí daleko od mikrofonu.",

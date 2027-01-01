@@ -2068,6 +2068,13 @@
       "description": "Own colour of the box behind the interpretation captions as #rrggbb, or empty for the colour of the preset"
     },
     {
+      "targetKey": "feature.interpretation.audio_source",
+      "type": "PreferenceTypes.InterpretationAudioSource",
+      "defaultValue": "microphone",
+      "status": "classified",
+      "description": "What live interpretation listens to; read when a session starts"
+    },
+    {
       "targetKey": "feature.interpretation.caption.background_opacity",
       "type": "number",
       "defaultValue": 74,

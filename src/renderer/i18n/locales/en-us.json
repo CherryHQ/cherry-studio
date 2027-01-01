@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "The local model has not been downloaded yet.",
   "interpretation.error.plugin_disabled": "Live interpretation is switched off.",
   "interpretation.error.service_stopped": "Cherry Studio is closing.",
+  "interpretation.error.system_sound_permission": "Permission to record the computer's sound is required.",
+  "interpretation.error.system_sound_unsupported": "The computer's sound cannot be recorded on this computer.",
   "interpretation.error.unsupported": "This interpretation engine does not work on this computer.",
   "interpretation.settings.auto_gain": "Automatic gain",
   "interpretation.settings.auto_gain_hint": "Raises quiet voices, for example of people who sit far from the microphone.",

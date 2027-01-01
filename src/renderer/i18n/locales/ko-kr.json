@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "로컬 모델이 아직 다운로드되지 않았습니다.",
   "interpretation.error.plugin_disabled": "동시통역이 꺼져 있습니다.",
   "interpretation.error.service_stopped": "Cherry Studio를 종료하는 중입니다.",
+  "interpretation.error.system_sound_permission": "컴퓨터 소리를 녹음할 권한이 필요합니다.",
+  "interpretation.error.system_sound_unsupported": "이 컴퓨터에서는 컴퓨터 소리를 녹음할 수 없습니다.",
   "interpretation.error.unsupported": "이 통역 엔진은 이 컴퓨터에서 작동하지 않습니다.",
   "interpretation.settings.auto_gain": "자동 게인",
   "interpretation.settings.auto_gain_hint": "마이크에서 멀리 앉은 사람처럼 작은 목소리를 키웁니다.",

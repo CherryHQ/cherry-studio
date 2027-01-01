@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "Mô hình cục bộ chưa được tải xuống.",
   "interpretation.error.plugin_disabled": "Phiên dịch trực tiếp đang tắt.",
   "interpretation.error.service_stopped": "Cherry Studio đang đóng.",
+  "interpretation.error.system_sound_permission": "Cần có quyền ghi âm thanh của máy tính.",
+  "interpretation.error.system_sound_unsupported": "Không thể ghi âm thanh của máy tính trên máy này.",
   "interpretation.error.unsupported": "Công cụ phiên dịch này không hoạt động trên máy tính này.",
   "interpretation.settings.auto_gain": "Tự động khuếch đại",
   "interpretation.settings.auto_gain_hint": "Tăng các giọng nói nhỏ, ví dụ của người ngồi xa micrô.",

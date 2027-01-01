@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "本機模型尚未下載。",
   "interpretation.error.plugin_disabled": "同步口譯已關閉。",
   "interpretation.error.service_stopped": "Cherry Studio 正在關閉。",
+  "interpretation.error.system_sound_permission": "需要錄製電腦聲音的權限。",
+  "interpretation.error.system_sound_unsupported": "這台電腦無法錄製電腦聲音。",
   "interpretation.error.unsupported": "這台電腦無法使用這個同步口譯引擎。",
   "interpretation.settings.auto_gain": "自動增益",
   "interpretation.settings.auto_gain_hint": "調高較輕的聲音，例如坐得離麥克風較遠的人。",

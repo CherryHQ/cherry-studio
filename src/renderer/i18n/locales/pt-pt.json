@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "O modelo local ainda não foi transferido.",
   "interpretation.error.plugin_disabled": "A interpretação em direto está desativada.",
   "interpretation.error.service_stopped": "O Cherry Studio está a fechar.",
+  "interpretation.error.system_sound_permission": "É necessária permissão para gravar o som do computador.",
+  "interpretation.error.system_sound_unsupported": "Não é possível gravar o som do computador neste computador.",
   "interpretation.error.unsupported": "Este motor de interpretação não funciona neste computador.",
   "interpretation.settings.auto_gain": "Ganho automático",
   "interpretation.settings.auto_gain_hint": "Aumenta as vozes baixas, por exemplo de pessoas sentadas longe do microfone.",

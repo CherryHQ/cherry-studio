@@ -2718,6 +2718,8 @@
   "interpretation.error.model_required": "El modelo local aún no se ha descargado.",
   "interpretation.error.plugin_disabled": "La interpretación en directo está desactivada.",
   "interpretation.error.service_stopped": "Cherry Studio se está cerrando.",
+  "interpretation.error.system_sound_permission": "Se requiere permiso para grabar el sonido del ordenador.",
+  "interpretation.error.system_sound_unsupported": "El sonido del ordenador no se puede grabar en este equipo.",
   "interpretation.error.unsupported": "Este motor de interpretación no funciona en este ordenador.",
   "interpretation.settings.auto_gain": "Ganancia automática",
   "interpretation.settings.auto_gain_hint": "Refuerza las voces bajas, por ejemplo las de personas sentadas lejos del micrófono.",
