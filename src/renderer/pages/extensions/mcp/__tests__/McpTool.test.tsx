@@ -73,6 +73,21 @@ it('keeps tool enablement and auto approval working through the shared table', a
   expect(screen.getByRole('switch', { name: autoApproveLabel })).toBeChecked()
 })
 
+it('lets the user turn off a confirmation that the plugin market asks for', async () => {
+  const user = userEvent.setup()
+  server = { ...server, toolSettings: {}, confirmTools: ['*'] }
+  const view = render(panel())
+  const autoApprove = () => screen.getByRole('switch', { name: 'Auto Approve: search' })
+  expect(autoApprove()).not.toBeChecked()
+  expect(autoApprove()).toBeEnabled()
+  await user.click(autoApprove())
+  view.rerender(panel())
+  expect(autoApprove()).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Reset to default: Auto Approve: search' }))
+  view.rerender(panel())
+  expect(autoApprove()).not.toBeChecked()
+})
+
 it('resets one tool field at a time and shows the saved auto preference while disabled', async () => {
   const user = userEvent.setup()
   const view = render(panel())

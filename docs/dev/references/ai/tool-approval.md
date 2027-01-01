@@ -570,7 +570,8 @@ binding even in Full Access.
 
 A server installed from the plugin market can carry a confirmation list: raw tool
 names, or `*` for all tools. A listed tool asks before every run unless the user
-saved an automatic choice under its exact name. The list lives in
+turned on Auto Approve for it, which saves a choice under its exact name. No catalog
+change edits that choice. The list lives in
 `mcp_server.confirm_tools`, apart from the user's choices in `mcp_tool`, and only
 main writes it. A successful catalog request replaces it for every installed server
 whose entry is still listed. Like other live approval choices, it does not rebuild
