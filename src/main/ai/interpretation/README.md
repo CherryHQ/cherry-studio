@@ -38,9 +38,11 @@ paused still says `user` after the screen locks.
 A `switching` state means the direction is changing. The session, its captions and its sequence carry on, and
 `directions` already holds the new ones. The next state is what the session returns to.
 
-`state.engine` names the engine and, when its `kind` is `cloud`, the `service` that receives the audio. Always
-show which one it is. `providerId` leads to the settings with the key: offer them for the reasons `key_required`,
-`key_invalid` and `provider_unsupported`.
+`state.engine` names the engine and, when its `kind` is `cloud`, the `service` that receives the audio. With a
+`translator`, recognised text goes there as well. Always show both: `receiversText` and `receiverNames` in
+`receivers.ts` put it into words, also when one service gets both or the text stays on this computer. `settingsFor` in
+`captionErrors.ts` knows which settings can solve a reason, those of the recogniser, of the translator or of Cherry's
+translation model.
 
 The snapshot and every `state` event carry a `clock`. While `clock.running`, count on from `elapsedMs` with your
 own timer, starting when you received it. Do not add up the time between events: pauses are already left out.
@@ -72,9 +74,9 @@ does not report the pointer to a window that lets clicks through, so nothing pas
 wide as the transcript while that is open.
 
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
-`captionNotice.ts` decides what is said about the state. `AudioMark` names the service of a cloud engine for as long
-as the session lasts, and the closing card leads to the settings of `engine.providerId` for the reasons in
-`PROVIDER_REASONS`: add a new reason there if these settings can solve it. What the settings page shares with it is in
+`captionNotice.ts` decides what is said about the state. `AudioMark` names who receives audio and text for as
+long as the session lasts, and the closing card leads to the settings from `settingsFor`: add a new reason there if
+settings can solve it. What the settings page shares with it is in
 [`src/renderer/components/interpretation`](../../../renderer/components/interpretation): `captionSession.ts` follows
 the events, and `captionStage.ts` decides which utterances are on the screen and for how long.
 
