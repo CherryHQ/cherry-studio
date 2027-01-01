@@ -2323,7 +2323,9 @@ export class BinaryManager extends BaseService {
       // definition must stay name-only when Retry runs after the backend recovers.
       this.startInstall(name, targetVersion ?? definition.requestedVersion)
       this.setInstallStage(name, 'verifying')
-      this.failInstall(name, error.message)
+      // Keep an explicit target on the failure so Retry still applies it once the backend is back;
+      // a name-only repair passes none and stays inherited, as the diagnostic comment above requires.
+      this.failInstall(name, error.message, targetVersion)
       return Promise.reject(error)
     }
 

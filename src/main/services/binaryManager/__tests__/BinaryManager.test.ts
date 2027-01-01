@@ -4895,6 +4895,19 @@ describe('BinaryManager', () => {
       expect(operations()).not.toHaveProperty('fd.currentVersion')
     })
 
+    it('keeps an explicit update target on the preflight failure so Retry still applies it', async () => {
+      const service = new BinaryManager()
+
+      await expect(service.installByName({ name: 'fd', targetVersion: '0.25.0' })).rejects.toThrow(
+        'Binary backend not available'
+      )
+
+      const failed = MockMainCacheServiceUtils.getCacheValue('feature.binary.install_states')?.fd
+      expect(failed).toMatchObject({ status: 'failed', targetVersion: '0.25.0' })
+      // An inherited marker tells the renderer to drop the target when it builds the Retry request.
+      expect(failed).not.toHaveProperty('targetInherited')
+    })
+
     it('does not track state for a request rejected by validation', async () => {
       const service = new BinaryManager()
       ;(service as any).miseBin = '/mock/mise'
