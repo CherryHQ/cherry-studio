@@ -25582,6 +25582,14 @@
       "name": "Bria 3.2",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -25615,6 +25623,14 @@
       "name": "Bria Remove Background Guided",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.042,
@@ -25648,6 +25664,14 @@
       "name": "Clarity Creative",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.07,
@@ -25681,6 +25705,14 @@
       "name": "Clarity Flux",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.28,
@@ -25735,6 +25767,10 @@
         "cacheRead": {
           "currency": "USD",
           "perMillionTokens": 2.8
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
         },
         "input": {
           "currency": "USD",
@@ -25986,6 +26022,14 @@
       "name": "FIBO 2.0",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -26021,6 +26065,14 @@
       "modelId": "fibo-edit",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -26057,6 +26109,14 @@
       "name": "FIBO Edit 1.5",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -26092,6 +26152,14 @@
       "name": "FLUX 1.1 Pro",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -26132,6 +26200,14 @@
       "modelId": "flux-2-max",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.14,
@@ -26172,6 +26248,14 @@
       "modelId": "flux-2-pro",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.042,
@@ -26256,7 +26340,7 @@
         },
         "output": {
           "currency": "USD",
-          "perMillionTokens": 10.5
+          "perMillionTokens": null
         }
       },
       "providerId": "hips"
@@ -26344,7 +26428,17 @@
           "perMillionTokens": 0.09604
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
     },
     {
       "apiModelId": "glm-5.3",
@@ -26361,6 +26455,10 @@
         "cacheRead": {
           "currency": "USD",
           "perMillionTokens": 0.125
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
         },
         "input": {
           "currency": "USD",
@@ -26388,6 +26486,10 @@
         "cacheRead": {
           "currency": "USD",
           "perMillionTokens": 0.309402
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
         },
         "input": {
           "currency": "USD",
@@ -26529,6 +26631,10 @@
         "cacheRead": {
           "currency": "USD",
           "perMillionTokens": 0.21
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": null
         },
         "input": {
           "currency": "USD",
@@ -26701,7 +26807,17 @@
           "perMillionTokens": 1.176
         }
       },
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
     },
     {
       "apiModelId": "nano-banana-2",
@@ -26790,6 +26906,14 @@
       "name": "Nano Banana 2 Lite",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.0476,
@@ -26850,7 +26974,17 @@
       "modelId": "nano-banana-pro",
       "name": "Nano Banana Pro",
       "outputModalities": ["image"],
-      "providerId": "hips"
+      "providerId": "hips",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": []
+          },
+          "wire": {
+            "disabled": true
+          }
+        }
+      }
     },
     {
       "apiModelId": "nvidia-nemotron-3.5-lightning-30b-a3b",
@@ -26960,6 +27094,14 @@
       "name": "P-Image",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.007,
@@ -27050,6 +27192,14 @@
       "name": "P-Image-Edit",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.014,
@@ -27234,6 +27384,10 @@
         "input": {
           "currency": "USD",
           "perMillionTokens": 0.014
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
         }
       },
       "providerId": "hips"
@@ -27279,6 +27433,14 @@
       "name": "Seedream 4",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -27327,6 +27489,14 @@
       "modelId": "seedream-4-5",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.056,
@@ -27470,6 +27640,14 @@
       "name": "Wan 2.7 Image Edit",
       "outputModalities": ["image"],
       "pricing": {
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": null
+        },
         "perImage": {
           "currency": "USD",
           "price": 0.042,
@@ -64220,5 +64398,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5465af1c7bb24562"
+  "version": "fc2acebeae58e9c5"
 }

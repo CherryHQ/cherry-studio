@@ -1,17 +1,26 @@
+import type { ProviderModelOverride } from '../schemas/provider-models'
 import { defineProvider } from './types'
 
-const usd = (perMillionTokens: number) => ({ currency: 'USD', perMillionTokens }) as const
+const usd = (perMillionTokens: number | null) => ({ currency: 'USD', perMillionTokens }) as const
 
 // HIPS list prices in USD (tokens per million): https://hips.com/api/models
 // An open-weight model shows its Certified pool's price.
-const price = (input: number, cacheRead: number, output: number, cacheWrite?: number) => ({
+// A null rate is unknown or not billed, and replaces the one the maker's own model carries.
+const price = (input: number, cacheRead: number, output: number | null, cacheWrite?: number | null) => ({
   input: usd(input),
   output: usd(output),
   cacheRead: usd(cacheRead),
   ...(cacheWrite !== undefined && { cacheWrite: usd(cacheWrite) })
 })
 // Set only where an image model has one price; one priced by size or by input image has none.
-const perImage = (amount: number) => ({ perImage: { currency: 'USD', price: amount, unit: 'image' } }) as const
+// Without both token rates, even unknown ones, Cherry drops the whole price.
+const perImage = (amount: number) =>
+  ({ input: usd(null), output: usd(null), perImage: { currency: 'USD', price: amount, unit: 'image' } }) as const
+
+// HIPS advertises no reasoning for these models: offer no control and send no reasoning field.
+const noReasoning = {
+  'openai-chat-completions': { support: { controls: [] }, wire: { disabled: true } }
+} satisfies ProviderModelOverride['reasoningContracts']
 
 export default defineProvider({
   id: 'hips',
@@ -105,6 +114,7 @@ export default defineProvider({
       family: 'gemma',
       ownedBy: 'google',
       capabilities: { force: ['function-call', 'image-recognition'] },
+      reasoningContracts: noReasoning,
       inputModalities: ['text', 'image'],
       outputModalities: ['text'],
       limits: { contextWindow: 131072, maxOutputTokens: 32768 },
@@ -116,7 +126,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'structured-output'] },
       inputModalities: ['text'],
       limits: { contextWindow: 1048576, maxOutputTokens: 131072 },
-      pricing: price(1.05, 0.125, 3.36)
+      pricing: price(1.05, 0.125, 3.36, null)
     },
     {
       modelId: 'glm-5-4',
@@ -124,7 +134,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1000000, maxOutputTokens: 131072 },
-      pricing: price(1.666, 0.309402, 5.236)
+      pricing: price(1.666, 0.309402, 5.236, null)
     },
     {
       modelId: 'gpt-oss-120b',
@@ -160,7 +170,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1048576, maxOutputTokens: 1048576 },
-      pricing: price(2.1, 0.21, 10.5)
+      pricing: price(2.1, 0.21, 10.5, null)
     },
     {
       modelId: 'mimo-v2-6-pro',
@@ -190,6 +200,7 @@ export default defineProvider({
       modelId: 'muse-glimmer-30b',
       apiModelId: 'muse-glimmer-30b',
       capabilities: { force: ['function-call', 'image-recognition'] },
+      reasoningContracts: noReasoning,
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 131072, maxOutputTokens: 32768 },
       pricing: price(0.294, 0.0294, 1.176)
@@ -264,7 +275,7 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition', 'structured-output'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 1000000, maxOutputTokens: 128000 },
-      pricing: price(2.8, 2.8, 14)
+      pricing: price(2.8, 2.8, 14, null)
     },
     {
       modelId: 'gemini-carbon-latest',
@@ -296,7 +307,8 @@ export default defineProvider({
       capabilities: { force: ['function-call', 'reasoning', 'image-recognition'] },
       inputModalities: ['text', 'image'],
       limits: { contextWindow: 131072, maxOutputTokens: 65536 },
-      pricing: price(2.1, 2.1, 10.5)
+      // Pictures cost $42 per million and text $10.50; Cherry holds one output rate, so none is claimed.
+      pricing: price(2.1, 2.1, null)
     },
     {
       modelId: 'deepseek-v4-1-flash-1214-uncensored',
@@ -325,7 +337,7 @@ export default defineProvider({
       capabilities: { force: ['embedding'] },
       inputModalities: ['text'],
       limits: { contextWindow: 32768 },
-      pricing: { input: usd(0.014) }
+      pricing: { input: usd(0.014), output: usd(0) }
     },
     {
       modelId: 'bria-3-2',
@@ -514,6 +526,7 @@ export default defineProvider({
       apiModelId: 'nano-banana-pro',
       name: 'Nano Banana Pro',
       capabilities: { force: ['image-generation', 'image-recognition'] },
+      reasoningContracts: noReasoning,
       inputModalities: ['text', 'image'],
       outputModalities: ['image'],
       imageGeneration: {

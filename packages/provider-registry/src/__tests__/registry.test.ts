@@ -130,7 +130,9 @@ describe('portable registry', () => {
 
     for (const override of chat) {
       expect(override.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
-      expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
+      // Its picture and text tokens have two prices, so no output rate is claimed.
+      if (override.apiModelId === 'gemini-nano-banana-3') expect(override.pricing?.output?.perMillionTokens).toBeNull()
+      else expect(override.pricing?.output?.perMillionTokens).toBeGreaterThan(0)
       expect(override.limits?.contextWindow).toBeGreaterThan(0)
       expect(override.capabilities?.force).toContain('function-call')
     }
@@ -153,6 +155,15 @@ describe('portable registry', () => {
     })
     // Priced by size, so no single per-image price is claimed.
     expect(registry.findOverride('hips', 'seedream-5-5')?.pricing).toBeUndefined()
+  })
+
+  it('lets no HIPS offer take over a price from the model maker', () => {
+    const registry = createRegistry(bundledCatalog)
+
+    for (const override of registry.getOverridesForProvider('hips')) {
+      const makerRates = Object.keys(registry.findModel(override.modelId)?.pricing ?? {})
+      expect(Object.keys(override.pricing ?? {})).toEqual(expect.arrayContaining(makerRates))
+    }
   })
 
   it('ships Rapid-MLX as a keyless local provider with all three chat protocols', () => {
