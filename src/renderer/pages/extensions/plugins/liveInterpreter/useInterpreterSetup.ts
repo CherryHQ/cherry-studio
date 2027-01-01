@@ -6,6 +6,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { refusalReason } from '@renderer/components/interpretation/captionErrors'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { ipcApi } from '@renderer/ipc'
 import type { InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
@@ -19,7 +20,7 @@ const logger = loggerService.withContext('LiveInterpreterSettings')
 const ENGINES = 'ai.interpretation.engine.list'
 const MODELS = 'ai.interpretation.engine.list_models'
 
-/** Neither list sends an event, so both are read again when a choice or an installation could change them. */
+/** Neither list sends an event, so both are read again when a choice, an installation or a key could change them. */
 function useEngines() {
   const [recognition] = usePreference('feature.interpretation.local.recognition_model')
   const [translation] = usePreference('feature.interpretation.local.translation_model')
@@ -30,9 +31,13 @@ function useEngines() {
   const installed = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([statuses]) =>
     chosen.map((id) => statuses?.[id]?.status).join()
   )
-  const { data: engines } = useSWR([ENGINES, recognition, translation, installed], () => ipcApi.request(ENGINES), {
-    keepPreviousData: true
-  })
+  // Cloud engines use the address and key of a provider.
+  const { providers } = useProviders()
+  const { data: engines } = useSWR(
+    [ENGINES, recognition, translation, installed, providers],
+    () => ipcApi.request(ENGINES),
+    { keepPreviousData: true }
+  )
   return { engines, models }
 }
 
@@ -88,6 +93,8 @@ export function useInterpreterSession({ engine, pair, savePair }: InterpreterSet
     refusal,
     /** Why the last session broke off. It stays until the next one starts. */
     failure: state?.phase === 'failed' ? state.reason : undefined,
+    /** The engine of that session. Another one may be chosen by now. */
+    failedEngine: state?.phase === 'failed' ? state.engine : undefined,
     /** During a session the languages are its own, which the caption window can change as well. */
     pair: active ? pairOf(active.directions) : pair,
     start: () =>

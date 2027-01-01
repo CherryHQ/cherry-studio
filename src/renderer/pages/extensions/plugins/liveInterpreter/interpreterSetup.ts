@@ -12,6 +12,7 @@ export type SetupProblem =
       | 'model_required'
       | 'model_installing'
       | 'key_required'
+      | 'provider_unsupported'
       | 'unsupported'
       | 'language_unsupported'
     >
@@ -20,6 +21,7 @@ const NOT_READY = {
   'needs-download': 'model_required',
   installing: 'model_installing',
   'needs-key': 'key_required',
+  'unsupported-provider': 'provider_unsupported',
   unsupported: 'unsupported'
 } as const satisfies Record<Exclude<InterpretationEngineInfo['status'], 'ready'>, SetupProblem>
 
@@ -35,6 +37,22 @@ export function canInterpret(
 /** What the engine itself still needs. */
 export function engineProblem({ status }: InterpretationEngineInfo): SetupProblem | undefined {
   return status === 'ready' ? undefined : NOT_READY[status]
+}
+
+type CloudEngine = Extract<InterpretationEngineInfo, { kind: 'cloud' }>
+
+/** A demonstration in the cloud has no provider. */
+const isService = (engine: InterpretationEngineInfo): engine is CloudEngine & { readonly providerId: string } =>
+  engine.kind === 'cloud' && engine.providerId !== undefined
+
+/**
+ * The engines to choose from. A service that runs in two regions has two engines that look alike, so each appears
+ * only once it has a key. If none has one, `services` are the ones to set up.
+ */
+export function engineOffer(engines: readonly InterpretationEngineInfo[], chosenId: string | undefined) {
+  const lacksKey = (engine: InterpretationEngineInfo) => isService(engine) && engine.status === 'needs-key'
+  const offered = engines.filter((engine) => engine.id === chosenId || !lacksKey(engine))
+  return { offered, services: offered.some(isService) ? [] : engines.filter(isService) }
 }
 
 /** Every language it hears or translates into. */

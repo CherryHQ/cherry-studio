@@ -3,13 +3,15 @@ import { ChevronRight, Cloud, Laptop, Play, Square } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, SegmentedControl } from '@cherrystudio/ui'
+import { Button, InfoTooltip, SegmentedControl } from '@cherrystudio/ui'
 import { engineName } from '@renderer/components/interpretation/engineName'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import { LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import { shareScript } from '@shared/ai/languageScripts'
 import { directionsOf } from '@shared/utils/interpretationSetup'
 
+import { ClickableIconTooltip } from '../ClickableIconTooltip'
 import { CaptionPreview } from './CaptionPreview'
 import { canInterpret } from './interpreterSetup'
 import { LanguagePairPicker } from './LanguagePairPicker'
@@ -59,17 +61,22 @@ export function LanguagesPanel({ setup: { engine }, session: { pair, active, cha
         <h2 id={titleId} className="text-sm font-medium">
           {t('interpretation.settings.languages')}
         </h2>
-        <SegmentedControl
-          size="sm"
-          aria-label={t('interpretation.settings.direction')}
-          disabled={disabled}
-          value={pair.twoWay ? 'both' : 'one'}
-          options={[
-            { value: 'both', label: t('interpretation.settings.both_ways'), disabled: !bothWays },
-            { value: 'one', label: t('interpretation.settings.one_way') }
-          ]}
-          onValueChange={(value) => void changePair({ ...pair, twoWay: value === 'both' })}
-        />
+        <div className="flex items-center gap-1.5">
+          {pair.twoWay && shareScript(pair.first, pair.second) && (
+            <ClickableIconTooltip icon={InfoTooltip} content={t('interpretation.settings.same_script_hint')} />
+          )}
+          <SegmentedControl
+            size="sm"
+            aria-label={t('interpretation.settings.direction')}
+            disabled={disabled}
+            value={pair.twoWay ? 'both' : 'one'}
+            options={[
+              { value: 'both', label: t('interpretation.settings.both_ways'), disabled: !bothWays },
+              { value: 'one', label: t('interpretation.settings.one_way') }
+            ]}
+            onValueChange={(value) => void changePair({ ...pair, twoWay: value === 'both' })}
+          />
+        </div>
       </div>
       <LanguagePairPicker engine={engine} pair={pair} disabled={disabled} onChange={(next) => void changePair(next)} />
     </section>

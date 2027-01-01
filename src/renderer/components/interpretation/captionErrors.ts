@@ -24,7 +24,11 @@ export const ERROR_KEYS = {
 } as const satisfies Record<InterpretationErrorReason, string>
 
 /** What someone can put right in the settings of the provider. */
-export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set(['key_required'])
+export const PROVIDER_REASONS: ReadonlySet<InterpretationErrorReason> = new Set([
+  'key_required',
+  'key_invalid',
+  'provider_unsupported'
+])
 
 /** Why the main process refused a command. */
 export function refusalReason(error: unknown): InterpretationErrorReason {
