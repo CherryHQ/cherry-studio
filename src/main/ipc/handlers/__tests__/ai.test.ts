@@ -14,6 +14,7 @@ import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
+import { createAppErrorContext, projectAppErrorContext } from '@shared/utils/appError'
 
 const {
   appGetMock,
@@ -85,6 +86,7 @@ const aiService = {
   runImageRequest: vi.fn(),
   abortRequest: vi.fn(),
   listModels: vi.fn(),
+  resolveModelListProvider: vi.fn(),
   respondToolApproval: vi.fn()
 }
 
@@ -635,6 +637,61 @@ describe('aiHandlers', () => {
     for (const secret of [savedKey, typedKey, headerToken]) expect(exposed).not.toContain(secret)
     expect(mockMainLoggerService.error).toHaveBeenCalledWith('ai.provider.model.check failed', expect.anything())
     expect(providerService.getApiKeysForRuntime).toHaveBeenCalledWith('my-gateway')
+  })
+
+  // Only the model check masked these, so a gateway echo from any other call reached the log and the report.
+  it.each([
+    ['ai.provider.model.list', aiService.listModels, { providerId: 'my-gateway', throwOnError: true }],
+    ['ai.text.generate', aiService.generateText, { uniqueModelId: 'my-gateway::gpt-4o', prompt: 'hi' }],
+    ['ai.embedding.embed_many', aiService.embedMany, { uniqueModelId: 'my-gateway::embed', values: ['hi'] }],
+    [
+      'ai.image.generate',
+      aiService.runImageRequest,
+      { requestId: 'r1', payload: { uniqueModelId: 'my-gateway::image', prompt: 'a fox', paramValues: {} } }
+    ]
+  ] as const)('masks the saved key and custom header values a provider echoes from %s', async (route, call, input) => {
+    const [savedKey, tenant] = ['gw7Qx9LmZ2vR4nT8', 'hv2Mf6JrX4zP9qL7']
+    providerService.getApiKeysForRuntime.mockReturnValue([{ id: 'key-1', key: savedKey, isEnabled: true }])
+    providerService.getByProviderIdForRuntime.mockReturnValue({
+      settings: { extraHeaders: { 'X-Tenant': tenant, 'X-Gateway-Pass': 'ab' } }
+    })
+    aiService.resolveModelListProvider.mockReturnValue({ id: 'my-gateway' })
+    const body = `{"error":"${savedKey} with ab and ${tenant} is absent from the table"}`
+    call.mockRejectedValue(
+      Object.assign(new Error(`Rejected ${savedKey}, ab and ${tenant}`), { statusCode: 403, responseBody: body })
+    )
+
+    const error = await (aiHandlers[route] as (input: unknown, context: typeof ctx) => Promise<unknown>)(
+      input,
+      ctx
+    ).then(
+      () => undefined,
+      (e) => e
+    )
+
+    const context = createAppErrorContext({ source: 'test', operation: route, ...error.data })
+    expect(projectAppErrorContext(context, 'export')).toMatchObject({
+      message: 'Rejected <redacted>, <redacted> and <redacted>',
+      statusCode: 403
+    })
+    expect(error.data.responseBody).toBe(
+      '{"error":"<redacted> with <redacted> and <redacted> is absent from the table"}'
+    )
+    const exposed = JSON.stringify([error.message, error.stack, error.data, mockMainLoggerService.error.mock.calls])
+    for (const secret of [savedKey, tenant]) expect(exposed).not.toContain(secret)
+    expect(providerService.getApiKeysForRuntime).toHaveBeenCalledWith('my-gateway')
+  })
+
+  // A local or registry catalog sends no stored credential, so a locked vault must not stop it from loading.
+  it('lists models when the stored credentials cannot be read', async () => {
+    const listed = { models: [{ id: 'my-gateway::local' }] }
+    aiService.resolveModelListProvider.mockReturnValue({ id: 'my-gateway' })
+    aiService.listModels.mockResolvedValue(listed)
+    providerService.getApiKeysForRuntime.mockImplementation(() => {
+      throw new Error('Vault is locked')
+    })
+
+    await expect(aiHandlers['ai.provider.model.list']({ providerId: 'my-gateway' }, ctx)).resolves.toBe(listed)
   })
 
   it('normalizes a non-Error throw into an AI_REQUEST_FAILED IpcError', async () => {
