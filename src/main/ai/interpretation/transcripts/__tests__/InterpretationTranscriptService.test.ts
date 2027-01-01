@@ -1,4 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import type * as FsPromises from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -24,6 +26,10 @@ import {
 import { InterpretationSessionService } from '../../InterpretationSessionService'
 import { InterpretationTranscriptService } from '../InterpretationTranscriptService'
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const original = await importOriginal<typeof FsPromises>()
+  return { ...original, rm: vi.fn(original.rm) }
+})
 vi.mock('@main/utils/file', async (importOriginal) => {
   const original = await importOriginal<typeof FileUtils>()
   return { ...original, atomicWriteFile: vi.fn(original.atomicWriteFile) }
@@ -68,6 +74,7 @@ describe('InterpretationTranscriptService', () => {
     await quit()
     vi.useRealTimers()
     vi.mocked(atomicWriteFile).mockClear()
+    vi.mocked(rm).mockClear()
     rmSync(path.dirname(root), { recursive: true, force: true })
   })
 
@@ -177,6 +184,81 @@ describe('InterpretationTranscriptService', () => {
       await sessions.stop(id)
       await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
     })
+
+    describe('when what was stored cannot be removed', () => {
+      const LOCKED = Object.assign(new Error('locked'), { code: 'EPERM' })
+      async function withdrawInVain() {
+        agree('on')
+        const id = await begin()
+        say(HELLO)
+        await passMinute()
+        vi.mocked(rm).mockRejectedValueOnce(LOCKED)
+        agree('off')
+        await settle()
+        expect(onDisk()).toEqual([id])
+        // The windows still say that it is kept, which is true.
+        expect(result()).toEqual({ sessionId: id })
+        return id
+      }
+
+      it('tries again within a minute', async () => {
+        await withdrawInVain()
+        await passMinute()
+        expect(onDisk()).toEqual([])
+        expect(result()).toBeNull()
+      })
+
+      it('tries again when the application quits', async () => {
+        await withdrawInVain()
+        await quit()
+        expect(onDisk()).toEqual([])
+      })
+
+      it('removes it from the list and announces it once when the next session has begun', async () => {
+        const id = await withdrawInVain()
+        await sessions.stop(id)
+        expect(await listed()).toEqual([id])
+        await begin()
+        await settle()
+        expect(gone).toEqual([])
+
+        broadcast.mockClear()
+        await passMinute()
+        expect(onDisk()).toEqual([])
+        expect(gone).toEqual([[id]])
+        expect(broadcast).toHaveBeenCalledWith('ai.interpretation.transcript.changed', undefined)
+        await passMinute()
+        expect(gone).toEqual([[id]])
+      })
+
+      it('keeps it when someone agrees again', async () => {
+        const id = await withdrawInVain()
+        agree('on')
+        await passMinute()
+        expect(onDisk()).toEqual([id])
+        await sessions.stop(id)
+        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
+      })
+    })
+
+    it('announces a withdrawn session once, however long the disk takes', async () => {
+      const disk = Promise.withResolvers<void>()
+      agree('on')
+      const id = await begin()
+      say(HELLO)
+      await passMinute()
+      vi.mocked(rm).mockImplementationOnce(async (directory) => {
+        await disk.promise
+        rmSync(directory, { recursive: true })
+      })
+      agree('off')
+      await sessions.stop(id)
+      await begin()
+      disk.resolve()
+      await settle()
+      expect(onDisk()).toEqual([])
+      expect(gone).toEqual([[id]])
+    })
   })
 
   describe('what is stored', () => {
@@ -216,6 +298,23 @@ describe('InterpretationTranscriptService', () => {
       await launch()
       await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO, BYE] })
     })
+
+    it.each(['running', 'stopping'] as const)(
+      'contains the first sentence when the application quits before its translation (%s)',
+      async (phase) => {
+        const untranslated = segment('a', 1, ['Hello there.'], { startMs: 100, endMs: 900 })
+        const translated = Promise.withResolvers<void>()
+        engine.run.stop.mockReturnValue(translated.promise)
+        const id = await begin()
+        say(untranslated)
+        if (phase === 'stopping') void sessions.stop(id)
+        expect(sessions.getSnapshot().state.phase).toBe(phase)
+        await quit()
+        translated.resolve()
+        await launch()
+        await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [untranslated] })
+      }
+    )
 
     it('loses at most a minute when the application crashes', async () => {
       const id = await begin()
@@ -349,6 +448,16 @@ describe('InterpretationTranscriptService', () => {
       expect(mockMainLoggerService.warn).not.toHaveBeenCalled()
     })
 
+    it.each(['reading-aloud', 'from-a-later-version'])('contains a gap with the reason "%s"', async (reason) => {
+      const gap = { ...GAP, reason } as never
+      const id = await begin()
+      say(HELLO)
+      engine.emit({ type: 'gap', gap })
+      await sessions.stop(id)
+      expect(await listed()).toEqual([id])
+      await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO], gaps: [gap] })
+    })
+
     it('contains the words that the end cut off, but no session without any', async () => {
       const cutOff = segment('c', 1, ['We should '], { startMs: 5_000 })
       const id = await begin()
@@ -441,6 +550,16 @@ describe('InterpretationTranscriptService', () => {
       await expect(transcripts.read(id)).resolves.toMatchObject({ segments: [HELLO] })
     })
 
+    it('leaves nothing behind when the first attempt fails, and announces the text once it is gone', async () => {
+      fail('ENOSPC')
+      const id = await meet()
+      expect(onDisk()).toEqual([])
+      expect(await listed()).toEqual([])
+      await begin()
+      await settle()
+      expect(gone).toEqual([[id]])
+    })
+
     it('leaves the previous file as it is when writing fails', async () => {
       const id = await begin()
       say(HELLO)
@@ -452,26 +571,42 @@ describe('InterpretationTranscriptService', () => {
     })
 
     it('lists unreadable transcripts after the others, and tells them from missing ones', async () => {
-      const [damaged, newer, empty] = [await meet(), await meet(), await meet()]
+      const [damaged, newer, empty, aimless] = [await meet(), await meet(), await meet(), await meet()]
       const readable = await meet()
       const fileOf = (id: string) => path.join(transcripts.directoryOf(id), 'transcript.jsonl')
       writeFileSync(fileOf(damaged), readFileSync(fileOf(damaged), 'utf8').split('\n')[0].slice(0, -5))
       writeFileSync(fileOf(newer), readFileSync(fileOf(newer), 'utf8').replace('"format":1', '"format":2'))
       rmSync(fileOf(empty))
+      const directions = JSON.stringify([EN_ZH])
+      writeFileSync(fileOf(aimless), readFileSync(fileOf(aimless), 'utf8').replace(directions, '[]'))
       mkdirSync(path.join(root, 'not-a-session'))
 
       const items = await transcripts.list()
       expect(items[0]).toMatchObject({ sessionId: readable, segmentCount: 1 })
-      expect(items.slice(1)).toHaveLength(3)
+      expect(items.slice(1)).toHaveLength(4)
       expect(items.slice(1)).toEqual(
-        expect.arrayContaining([damaged, newer, empty].map((sessionId) => ({ sessionId, unreadable: true })))
+        expect.arrayContaining([damaged, newer, empty, aimless].map((sessionId) => ({ sessionId, unreadable: true })))
       )
-      for (const id of [damaged, newer, empty]) {
+      for (const id of [damaged, newer, empty, aimless]) {
         await expect(transcripts.read(id)).rejects.toMatchObject({ reason: 'transcript_unreadable' })
         await transcripts.delete(id)
       }
       await expect(transcripts.read(UNKNOWN)).rejects.toMatchObject({ reason: 'transcript_not_found' })
       expect(await listed()).toEqual([readable])
+    })
+
+    it('deletes no other session for a file that names one', async () => {
+      const [first, second] = [await meet(), await meet()]
+      const fileOf = (id: string) => path.join(transcripts.directoryOf(id), 'transcript.jsonl')
+      writeFileSync(fileOf(first), readFileSync(fileOf(second)))
+
+      expect(await transcripts.list()).toEqual([
+        expect.objectContaining({ sessionId: second, segmentCount: 1 }),
+        { sessionId: first, unreadable: true }
+      ])
+      await expect(transcripts.read(first)).rejects.toMatchObject({ reason: 'transcript_unreadable' })
+      await transcripts.delete(first)
+      expect(onDisk()).toEqual([second])
     })
 
     it('does not read a file from which sentences are missing', async () => {
