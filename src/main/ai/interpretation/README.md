@@ -82,6 +82,8 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 - System sound: `ai.interpretation.system_sound.get_state`, `open_settings`, `state_changed` and `level`. Before a
   session, `checkSystemSound()` of `@renderer/services/voice` finds out what the system allows. A starting session
   does the same in the caption window (`check_requested`), so that macOS never asks while the clock runs.
+- Only macOS can refuse system sound. On Windows a check that fails leaves `permission` at `unknown`, never `denied`,
+  and a session pauses as for a lost device.
 - `ownSound` in that state is `excluded` only after an opened source said so, and every opening renews it. Treat
   `unknown` like `included`. It is the browser's answer, not a measurement of the sound.
 - Automatic gain (`AutomaticGain`) runs causally in the main process with browser AGC, noise suppression, and
