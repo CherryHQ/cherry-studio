@@ -149,7 +149,7 @@ const ARTWORK: Readonly<Record<string, Artwork>> = {
   'didi-mcp': { logo: image(didiLogo) },
   supabird: { logo: image(supabirdLogo), fit: 'padded' },
   qveris: { logo: image(qverisLogo), fit: 'bleed' },
-  markdownregistry: { logo: image(markdownregistryLogo), fit: 'padded' },
+  markdownregistry: { logo: image(markdownregistryLogo), fit: 'bleed' },
   'mcp-auto-install': { icon: PackagePlus, tone: 'indigo' },
   'builtin.workspace': { icon: FolderOpen, tone: 'emerald' },
   'builtin.knowledge': { icon: BookOpen, tone: 'green' },
