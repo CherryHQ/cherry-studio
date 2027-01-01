@@ -48,6 +48,8 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
+  /** Deletes the text of the session that ended last. Every window receives `cleared`. Refused while it is active. */
+  'ai.interpretation.session.clear_transcript': defineRoute({ input: session, output: z.void() }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.
   /** Sizes the window around what it shows. The captions stay where they are on the screen. */
   'ai.interpretation.caption_window.set_layout': defineRoute({
@@ -71,7 +73,12 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.caption_window.move_by': defineRoute({
     input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
     output: z.void()
-  })
+  }),
+  /**
+   * Whether clicks go to the application behind the window. The page still hears where the pointer is, except on
+   * Linux: there the window could not be used any more.
+   */
+  'ai.interpretation.caption_window.pass_clicks': defineRoute({ input: z.boolean(), output: z.void() })
 }
 
 export type InterpretationEventSchemas = {

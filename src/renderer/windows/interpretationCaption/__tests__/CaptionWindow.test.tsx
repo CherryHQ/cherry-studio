@@ -9,7 +9,15 @@ import { IpcError } from '@shared/ipc/errors/IpcError'
 
 import { captionIpc, CLOCK, segment, SESSION, snapshot, stateOf, storedPreferences } from './captionFixtures'
 
+const platform = vi.hoisted(() => ({ isLinux: false }))
+
 vi.mock('@renderer/ipc', async () => (await import('./captionFixtures')).captionIpc.module)
+vi.mock('@renderer/utils/platform', async (original) => ({
+  ...(await original<object>()),
+  get isLinux() {
+    return platform.isLinux
+  }
+}))
 // The menus, the sliders and what they store are what these tests are about.
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/PreferenceService')
@@ -55,6 +63,7 @@ describe('CaptionWindow', () => {
     ])
     vi.stubGlobal('api', { preference: storedPreferences.api })
     storedPreferences.values = {}
+    platform.isLinux = false
     preferenceService.clearCache()
     // Reports the size once, as a browser does when it starts to observe.
     vi.stubGlobal(
@@ -334,6 +343,237 @@ describe('CaptionWindow', () => {
     })
   })
 
+  describe('clicks where nothing is visible', () => {
+    const conversation = { segments: [segment('a', 1, 'Hi', { final: true })] }
+    const captions = () => screen.getByRole('group', { name: 'Live captions' })
+    const toolbar = () => screen.getByRole('toolbar')
+    const transcript = () => screen.getByRole('region', { name: 'Transcript' })
+    const opener = () => within(toolbar()).getByRole('button', { name: 'Transcript' })
+    const passed = () => captionIpc.requestsTo('ai.interpretation.caption_window.pass_clicks')
+    /** Whether a click there would reach the application behind. */
+    const passesAt = (target: Element, held = 0) => {
+      fireEvent.mouseMove(target, { buttons: held })
+      return passed().at(-1) ?? false
+    }
+
+    it('pass beside the toolbar and the transcript, and arrive on everything visible', async () => {
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      expect(passesAt(toolbar().parentElement!)).toBe(true)
+      expect(passesAt(opener())).toBe(false)
+      expect(passesAt(transcript().parentElement!)).toBe(true)
+      expect(passesAt(within(transcript()).getByText('Hi'))).toBe(false)
+      expect(passesAt(document.body)).toBe(true)
+      expect(passesAt(captions())).toBe(false)
+      // Nothing is asked for twice.
+      expect(passesAt(opener())).toBe(false)
+      expect(passed()).toEqual([true, false, true, false, true, false])
+    })
+
+    it('arrive while a button is held, so that a drag can end anywhere', async () => {
+      await open(snapshot('running', conversation))
+      const beside = toolbar().parentElement!
+      expect(passesAt(opener(), 1)).toBe(false)
+      expect(passesAt(beside, 1)).toBe(false)
+      expect(passesAt(beside)).toBe(true)
+    })
+
+    it('arrive while a menu is open, and once the pointer has left', async () => {
+      await open(snapshot('running', conversation))
+      const beside = toolbar().parentElement!
+      expect(passesAt(beside)).toBe(true)
+      fireEvent.mouseLeave(document.documentElement)
+      expect(passed().at(-1)).toBe(false)
+
+      await userEvent.click(within(toolbar()).getByRole('button', { name: 'Text style' }))
+      expect(passesAt(beside)).toBe(false)
+      await userEvent.keyboard('{Escape}')
+      expect(passesAt(beside)).toBe(true)
+    })
+
+    it('arrive again for the next session in the same window', async () => {
+      const { unmount } = await open(snapshot('running', conversation))
+      expect(passesAt(toolbar().parentElement!)).toBe(true)
+      unmount()
+      expect(passed()).toEqual([true, false])
+    })
+
+    it('never pass on Linux, where the window is as narrow as the open transcript', async () => {
+      platform.isLinux = true
+      await open(snapshot('running', conversation))
+      const width = () =>
+        (captionIpc.requestsTo('ai.interpretation.caption_window.set_layout').at(-1) as { width?: number }).width
+      expect(width()).toBeUndefined()
+      await userEvent.click(opener())
+      expect(width()).toBe(560)
+      expect(passesAt(transcript().parentElement!)).toBe(false)
+      expect(passed()).toEqual([])
+      await userEvent.click(opener())
+      expect(width()).toBeUndefined()
+    })
+  })
+
+  describe('transcript', () => {
+    const panel = () => screen.queryByRole('region', { name: 'Transcript' })
+    const opener = () => screen.getByRole('button', { name: 'Transcript' })
+    const entries = () =>
+      within(panel()!)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    const clipboard = () => vi.spyOn(navigator.clipboard, 'writeText')
+    const conversation = {
+      segments: [
+        segment('a', 1, 'Welcome.', { speaker: LIN, translation: zh('欢迎。'), final: true, startMs: 1_000 }),
+        segment('b', 1, 'Thanks.', { speaker: GUEST, translation: zh('谢谢。'), final: true, startMs: 65_000 }),
+        segment('c', 1, 'And now', { speaker: LIN, startMs: 70_000 })
+      ],
+      gaps: [
+        { fromMs: 20_000, toMs: 20_100, reason: 'connection-lost' as const },
+        { fromMs: 30_000, toMs: 35_000, reason: 'connection-lost' as const }
+      ]
+    }
+
+    it('lists what is finished, with time and speaker, and marks where a second or more is missing', async () => {
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      expect(opener()).toHaveAttribute('aria-expanded', 'true')
+      expect(entries()).toEqual([
+        '00:01 LinWelcome.欢迎。',
+        '00:30 The connection was lost. 5 s have no captions.',
+        '01:05 Speaker 2Thanks.谢谢。'
+      ])
+
+      await send({
+        type: 'segment',
+        segment: segment('c', 2, 'And now?', {
+          speaker: LIN,
+          translation: zh('现在呢？'),
+          final: true,
+          startMs: 70_000
+        })
+      })
+      expect(entries().at(-1)).toBe('01:10 LinAnd now?现在呢？')
+    })
+
+    it('says that nothing is finished yet, and has nothing to copy', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Wel')] }))
+      await userEvent.click(opener())
+      expect(screen.getByText('Finished sentences appear here.')).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Copy transcript' })).toBeDisabled()
+    })
+
+    it('follows its end, but stays where someone reads further up', async () => {
+      const resized: ((entries: []) => void)[] = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private readonly callback: (entries: []) => void) {
+            resized.push(callback)
+          }
+          observe() {
+            this.callback([])
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      )
+      await open(snapshot('running', conversation))
+      await userEvent.click(opener())
+      const list = panel()!.querySelector<HTMLElement>('[tabindex="0"]')!
+      Object.defineProperty(list, 'clientHeight', { value: 200 })
+      const growTo = (scrollHeight: number) => {
+        Object.defineProperty(list, 'scrollHeight', { configurable: true, value: scrollHeight })
+        act(() => resized.forEach((callback) => callback([])))
+      }
+      const scrollTo = (top: number) => {
+        list.scrollTop = top
+        fireEvent.scroll(list)
+      }
+      growTo(1_000)
+      expect(list.scrollTop).toBe(1_000)
+
+      scrollTo(300)
+      growTo(1_200)
+      expect(list.scrollTop).toBe(300)
+
+      scrollTo(1_000)
+      growTo(1_400)
+      expect(list.scrollTop).toBe(1_400)
+    })
+
+    it('copies all of it as plain text, whatever the captions show', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      const user = userEvent.setup()
+      const write = clipboard()
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(write.mock.calls).toEqual([
+        [
+          '00:01 Lin\nWelcome.\n欢迎。\n\n00:30 The connection was lost. 5 s have no captions.\n\n01:05 Speaker 2\nThanks.\n谢谢。'
+        ]
+      ])
+      expect(await screen.findByText('Copied')).toBeVisible()
+    })
+
+    it('says when copying failed', async () => {
+      const user = userEvent.setup()
+      clipboard().mockRejectedValue(new Error('no clipboard'))
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.click(screen.getByRole('button', { name: 'Copy transcript' }))
+      expect(await screen.findByText('Copy failed')).toBeVisible()
+      expect(screen.queryByText('Copied')).not.toBeInTheDocument()
+    })
+
+    it('stays open with the toolbar while people work in other windows, and through the end', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) })
+      await open(snapshot('running', conversation))
+      await user.click(opener())
+      await user.pointer({ target: document.body })
+      act(() => opener().blur())
+      fireEvent.blur(window)
+      // Longer than the toolbar introduces itself.
+      await act(() => vi.advanceTimersByTimeAsync(5_100))
+      expect(panel()).toBeVisible()
+      expect(screen.getByRole('toolbar')).toBeVisible()
+
+      await send({ type: 'state', state: stateOf('stopped'), clock: { elapsedMs: 71_000, running: false } })
+      expect(panel()).toBeVisible()
+      // Nothing is left to finish, so what was said last belongs to it too.
+      expect(entries().at(-1)).toBe('01:10 LinAnd now')
+    })
+
+    it('opens from the closing card, and hands the focus back when it closes', async () => {
+      await open(snapshot('stopped', conversation))
+      await userEvent.click(opener())
+      expect(entries()).toHaveLength(4)
+      act(() => screen.getByRole('button', { name: 'Copy transcript' }).focus())
+      await userEvent.keyboard('{Escape}')
+      expect(panel()).not.toBeInTheDocument()
+      expect(opener()).toHaveFocus()
+    })
+
+    it('disappears from the closing card when it is cleared elsewhere', async () => {
+      await open(snapshot('stopped', { ...conversation, clock: { elapsedMs: 80_000, running: false } }))
+      await userEvent.click(opener())
+      expect(entries()).toHaveLength(4)
+
+      await send({ type: 'cleared' })
+      expect(within(panel()!).queryByRole('listitem')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+      // The number of sentences would not be true any more.
+      expect(screen.getByText('01:20')).toBeVisible()
+      expect(screen.queryByText(/Sentences/)).not.toBeInTheDocument()
+    })
+
+    it('is not offered after a session in which nothing was said', async () => {
+      await open(snapshot('stopped'))
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+    })
+  })
+
   describe('toolbar', () => {
     const toolbar = () => screen.queryByRole('toolbar', { name: 'Interpretation controls' })
     const button = (name: string | RegExp) => within(toolbar()!).getByRole('button', { name })
@@ -400,7 +640,14 @@ describe('CaptionWindow', () => {
       ['stopping', ['Pause', 'Stop', 'Languages']]
     ] as const)('offers only what is possible while %s', async (phase, disabled) => {
       await open(snapshot(phase, { state: phase === 'paused' ? { reason: 'user' } : {} }))
-      const names = [phase === 'paused' ? 'Continue' : 'Pause', 'Stop', 'Languages', 'Text to show', 'Text style']
+      const names = [
+        phase === 'paused' ? 'Continue' : 'Pause',
+        'Stop',
+        'Languages',
+        'Text to show',
+        'Text style',
+        'Transcript'
+      ]
       const buttons = within(toolbar()!).getAllByRole('button')
       expect(buttons.map((element) => element.getAttribute('aria-label')?.split(':')[0])).toEqual(names)
       expect(names.filter((_, index) => (buttons[index] as HTMLButtonElement).disabled)).toEqual(disabled)
@@ -452,7 +699,7 @@ describe('CaptionWindow', () => {
       await userEvent.keyboard('{ArrowRight}')
       expect(button('Stop')).toHaveFocus()
       await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
-      expect(button('Text style')).toHaveFocus()
+      expect(button('Transcript')).toHaveFocus()
       expect(captionIpc.requestsTo('ai.interpretation.caption_window.move_by')).toEqual([])
     })
 

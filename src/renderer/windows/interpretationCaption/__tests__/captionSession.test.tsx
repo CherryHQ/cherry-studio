@@ -81,4 +81,15 @@ describe('useCaptionSession', () => {
     emit({ sequence: 8, type: 'state', state: stateOf('starting'), clock: CLOCK })
     expect(visible(result.current)).toMatchObject({ phase: 'starting', texts: [], gaps: [] })
   })
+
+  it('forgets the text when it is cleared, and still knows how the session ended', async () => {
+    captionIpc.answer('ai.interpretation.session.get_snapshot', async () =>
+      snapshot('stopped', { sequence: 5, segments: [segment('a', 3, 'Secret', { final: true })], gaps: [GAP] })
+    )
+    const { result } = renderHook(() => useCaptionSession())
+    await waitFor(() => expect(visible(result.current)).toMatchObject({ texts: ['Secret'], gaps: [GAP] }))
+
+    act(() => captionIpc.emit('ai.interpretation.session_event', { sequence: 6, sessionId: SESSION, type: 'cleared' }))
+    expect(visible(result.current)).toEqual({ sequence: 6, phase: 'stopped', texts: [], gaps: [] })
+  })
 })

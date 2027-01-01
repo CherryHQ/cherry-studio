@@ -10,7 +10,7 @@ import { BaseService, Emitter } from '@main/core/lifecycle'
 
 import { InterpretationCaptionWindowService } from '../InterpretationCaptionWindowService'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment } from './interpretationHarness'
 
 const LAPTOP = { x: 0, y: 0, width: 1440, height: 900 }
 const PROJECTOR = { x: 1440, y: 0, width: 1920, height: 1080 }
@@ -25,6 +25,7 @@ class FakeWindow extends EventEmitter {
   setBounds = (bounds: Rectangle) => (this.bounds = bounds)
   isVisible = () => this.visible
   showInactive = () => (this.visible = true)
+  setIgnoreMouseEvents = vi.fn()
   hide() {
     this.visible = false
     this.emit('hide')
@@ -138,6 +139,18 @@ describe('InterpretationCaptionWindowService', () => {
       await vi.waitFor(() => expect(state().phase).toBe('stopped'))
       expect(engine.run.stop).toHaveBeenCalledOnce()
       expect(manager.window).toBeUndefined()
+    })
+
+    it('keeps the text after the window is closed, until the next session starts', async () => {
+      await running()
+      const said = segment('a', 1, ['Hello'], { translation: ['你好'], final: true })
+      engine.emit({ type: 'segment', segment: said })
+      manager.close()
+      await vi.waitFor(() => expect(state().phase).toBe('stopped'))
+      expect(sessions.getSnapshot().segments).toEqual([said])
+
+      await running()
+      expect(sessions.getSnapshot().segments).toEqual([])
     })
 
     it('stops a paused session when the window is closed', async () => {
@@ -298,6 +311,14 @@ describe('InterpretationCaptionWindowService', () => {
       expect(window.bounds).toMatchObject({ height: 150 + 66 })
     })
 
+    it('hands clicks to the application behind, but still hears where the pointer is', async () => {
+      const window = await running()
+      captions.passClicks(WINDOW, true)
+      expect(window.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
+      captions.passClicks(WINDOW, false)
+      expect(window.setIgnoreMouseEvents.mock.lastCall?.[0]).toBe(false)
+    })
+
     it('ignores every window but its own', async () => {
       const window = await running()
       stripAndBox(100)
@@ -306,8 +327,10 @@ describe('InterpretationCaptionWindowService', () => {
         expect(captions.setLayout(sender, { height: 300, stripHeight: 0 })).toBeNull()
         captions.drag(sender, 'start')
         captions.moveBy(sender, { x: 10, y: 10 })
+        captions.passClicks(sender, true)
       }
       expect(window.bounds).toEqual(before)
+      expect(window.setIgnoreMouseEvents).not.toHaveBeenCalled()
     })
   })
 })

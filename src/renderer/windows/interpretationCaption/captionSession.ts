@@ -19,11 +19,13 @@ export interface CaptionSession extends InterpretationSnapshot {
   readonly lastGap?: { readonly gap: InterpretationGap; readonly atMs: number }
 }
 
+const NOTHING_SAID = { segments: [], gaps: [], lastGap: undefined }
+
 /** The session time at a moment of this window. Pauses are left out. */
 export const elapsedAt = ({ clock, clockAt }: Pick<CaptionSession, 'clock' | 'clockAt'>, now: number) =>
   clock.elapsedMs + (clock.running ? Math.max(0, now - clockAt) : 0)
 
-const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
+export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'
@@ -55,7 +57,7 @@ export function applyCaptionEvent(
         clockAt: now,
         listening: listens ? session.listening : undefined,
         quietSince: listens ? session.quietSince : undefined,
-        ...(state.phase === 'starting' && { segments: [], gaps: [], lastGap: undefined })
+        ...(state.phase === 'starting' && NOTHING_SAID)
       }
     }
     case 'segment': {
@@ -76,6 +78,8 @@ export function applyCaptionEvent(
         gaps: [...session.gaps, event.gap],
         ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, atMs: elapsedAt(session, now) } })
       }
+    case 'cleared':
+      return { ...next, ...NOTHING_SAID }
   }
 }
 

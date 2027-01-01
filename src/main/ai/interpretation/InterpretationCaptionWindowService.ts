@@ -108,6 +108,10 @@ export class InterpretationCaptionWindowService extends BaseService {
     if (view) this.moveTo(view, { ...view.box, x: view.box.x + offset.x, y: view.box.y + offset.y })
   }
 
+  passClicks(senderId: string | null, pass: InputFor<'ai.interpretation.caption_window.pass_clicks'>): void {
+    this.viewOf(senderId)?.window.setIgnoreMouseEvents(pass, { forward: true })
+  }
+
   private follow(state: InterpretationSessionState): void {
     this.session = state
     if (!LISTENING_PHASES.includes(state.phase)) return
