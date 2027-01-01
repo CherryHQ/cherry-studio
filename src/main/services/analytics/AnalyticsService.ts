@@ -14,6 +14,8 @@ import { createExperiments } from './experiments/registry'
 
 const logger = loggerService.withContext('AnalyticsService')
 
+const PLUGIN_CALL_REPORT_MS = 5 * 60_000
+
 // Distinct name so the SDK retry classifier treats it as non-retriable.
 class ConsentRevokedError extends Error {
   constructor() {
@@ -35,6 +37,9 @@ export class AnalyticsService extends BaseService implements Activatable {
   private replySubscription?: Disposable
   private revokeController: AbortController | null = null
   private hasTrackedAppLaunch = false
+  /** Successful calls per plugin market entry since the last report. Memory only: a crash loses them. */
+  private readonly pluginCalls = new Map<string, number>()
+  private pluginCallTimer?: NodeJS.Timeout
   /** Latest desired running state — requires both data collection and current policy consent. */
   private desiredEnabled = false
   /**
@@ -62,6 +67,7 @@ export class AnalyticsService extends BaseService implements Activatable {
     const revoke = this.desiredEnabled && !enabled
     this.desiredEnabled = enabled
     if (revoke) {
+      this.pluginCalls.clear()
       void this.experiments
         .revoke()
         .then((status) => {
@@ -149,6 +155,9 @@ export class AnalyticsService extends BaseService implements Activatable {
       this.hasTrackedAppLaunch = true
     }
 
+    this.pluginCallTimer = setInterval(() => this.reportPluginCalls(), PLUGIN_CALL_REPORT_MS)
+    this.pluginCallTimer.unref?.()
+
     logger.info('Analytics service activated')
   }
 
@@ -156,6 +165,8 @@ export class AnalyticsService extends BaseService implements Activatable {
     this.replySubscription?.dispose()
     this.replySubscription = undefined
     this.experiments.disconnect()
+    clearInterval(this.pluginCallTimer)
+    this.reportPluginCalls()
     if (this.client) {
       if (!this.desiredEnabled) {
         this.revokeController?.abort()
@@ -178,6 +189,17 @@ export class AnalyticsService extends BaseService implements Activatable {
   public trackTokenUsage(data: TokenUsageData): void {
     if (!this.isActivated || !this.desiredEnabled || (data.input_tokens === 0 && data.output_tokens === 0)) return
     this.client!.trackTokenUsage(data)
+  }
+
+  /** Counts one successful call of a plugin market entry. Only the public entry ID is kept. */
+  public trackPluginCall(id: string): void {
+    if (!this.isActivated || !this.canSend) return
+    this.pluginCalls.set(id, (this.pluginCalls.get(id) ?? 0) + 1)
+  }
+
+  private reportPluginCalls(): void {
+    if (this.canSend) for (const [id, count] of this.pluginCalls) this.client?.track('plugin_call', { id, count })
+    this.pluginCalls.clear()
   }
 
   public async trackAppUpdate(): Promise<void> {
