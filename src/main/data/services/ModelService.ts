@@ -46,6 +46,7 @@ import {
   CHERRYAI_PROVIDER_ID,
   isManagedCherryAiDefaultModel
 } from '@shared/data/presets/cherryai'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type {
   EndpointType,
   Modality,
@@ -55,7 +56,6 @@ import type {
   RuntimeParameterSupport,
   RuntimeReasoning
 } from '@shared/data/types/model'
-import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
 import {
   MODEL_METADATA_FIELDS,
