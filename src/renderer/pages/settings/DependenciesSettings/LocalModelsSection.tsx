@@ -53,6 +53,7 @@ import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { useLocalModelResidency } from '@renderer/hooks/useLocalModelResidency'
 import { useModelMutations } from '@renderer/hooks/useModel'
 import { useProviderMutations } from '@renderer/hooks/useProvider'
+import { useUninstallLocalModel } from '@renderer/hooks/useUninstallLocalModel'
 import { ipcApi } from '@renderer/ipc'
 import { LocalModelSettingsDrawer } from '@renderer/pages/settings/ProviderSettings'
 import { settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
@@ -68,7 +69,6 @@ import {
 import type { UniqueModelId } from '@shared/data/types/model'
 import type { OutputFor } from '@shared/ipc/types'
 
-import { useUninstallLocalModel } from '../useUninstallLocalModel'
 import { LocalModelBrowser, LocalModelDetail, LocalModelToolbar } from './LocalModelBrowser'
 import {
   filterCatalog,

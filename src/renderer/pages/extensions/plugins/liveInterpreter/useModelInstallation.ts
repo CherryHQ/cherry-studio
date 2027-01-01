@@ -4,14 +4,12 @@ import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { useLocalModelCatalog } from '@renderer/hooks/useLocalModelCatalog'
 import { ipcApi } from '@renderer/ipc'
-import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 import { LOCAL_MODEL_STATUS_CACHE_KEY, type LocalModelBundleId } from '@shared/data/presets/localModel'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
 
-/** Installs whatever the chosen models still lack. The downloads belong to the main process and outlive the page. */
-export function useModelInstallation(models: readonly InterpretationModelChoice[]) {
-  const ids = models.filter(({ selected }) => selected).map(({ bundleId }) => bundleId)
+/** Installs whatever these models still lack. The downloads belong to the main process and outlive the page. */
+export function useModelInstallation(ids: readonly LocalModelBundleId[]) {
   const { data: catalog, reload } = useLocalModelCatalog()
   const statuses = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([all]) => ids.map((id) => all?.[id]))
 
