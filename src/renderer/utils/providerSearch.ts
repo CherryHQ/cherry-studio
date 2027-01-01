@@ -19,14 +19,21 @@ export function matchesProviderKeywords(searchText: string, keywords: readonly s
   if (keywords.length === 0) return true
 
   let normalizedSearchText: string | undefined
-  return keywords.every((keyword) => {
+  let hasNonEmptyKeyword = false
+  let hasSubstantiveKeyword = false
+  // Punctuation-only tokens are separators inside a query, but never match on their own.
+  const matches = keywords.every((keyword) => {
     if (keyword === '') return true
+    hasNonEmptyKeyword = true
     const normalizedKeyword = normalizeProviderSearchText(keyword)
-    if (!normalizedKeyword) return false
+    if (!normalizedKeyword) return true
+    hasSubstantiveKeyword = true
     if (matchesSearchText(searchText, keyword)) return true
     normalizedSearchText ??= normalizeProviderSearchText(searchText)
     return normalizedSearchText.includes(normalizedKeyword)
   })
+
+  return matches && (!hasNonEmptyKeyword || hasSubstantiveKeyword)
 }
 
 /** Strict-match one provider haystack; `''` matches, whitespace/punctuation-only does not. */

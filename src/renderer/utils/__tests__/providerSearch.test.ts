@@ -48,4 +48,17 @@ describe('providerSearch', () => {
     expect(matchesProviderKeywords('千问 AI 平台 dashscope', ['千问', 'missing'])).toBe(false)
     expect(matchesProviderQuery('New API new-api', 'newapi')).toBe(true)
   })
+
+  it('ignores punctuation separators in meaningful multi-keyword queries', () => {
+    const searchText = 'Qianwen AI platform - CN dashscope'
+    expect(matchesProviderQuery(searchText, 'Qianwen AI platform - CN')).toBe(true)
+    expect(matchesProviderQuery(searchText, 'QianwenAIplatformCN')).toBe(true)
+    expect(matchesProviderQuery(searchText, '-')).toBe(false)
+    expect(matchesProviderKeywords(searchText.toLowerCase(), ['qianwen', 'ai', 'platform', '-', 'cn'])).toBe(true)
+
+    const czechSearchText = 'Platforma Qianwen AI – CN dashscope'
+    expect(matchesProviderQuery(czechSearchText, 'Platforma Qianwen AI – CN')).toBe(true)
+    expect(matchesProviderKeywords('openai', ['', '   '])).toBe(false)
+    expect(matchesProviderKeywords('openai', ['', ''])).toBe(true)
+  })
 })
