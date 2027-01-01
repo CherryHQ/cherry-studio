@@ -309,7 +309,7 @@ describe('the first page', () => {
     expect(await screen.findByRole('img', { name: 'Caption preview' })).toBeVisible()
     expect(await button('Engine Example Local On this computer')).toBeVisible()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Recognition and translation' })).toHaveAccessibleDescription(
+      expect(screen.getByRole('button', { name: 'Languages and engine' })).toHaveAccessibleDescription(
         'On this computer · Chinese ⇄ English'
       )
     )
@@ -383,7 +383,7 @@ describe('the first page', () => {
   })
 })
 
-describe('recognition and translation', () => {
+describe('languages and engine', () => {
   it('compares the engines and uses the chosen one', async () => {
     openAt(RECOGNITION)
     const local = await screen.findByRole('radio', { name: 'Example Local' })
@@ -537,7 +537,7 @@ describe('the local models', () => {
     expect(await button('Start')).toBeDisabled()
     expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull()
 
-    await userEvent.click(await button('Recognition and translation'))
+    await userEvent.click(await button('Languages and engine'))
     expect(await screen.findByRole('radio', { name: 'Example Local' })).toBeDisabled()
     expect(screen.getAllByText(words)).toHaveLength(2)
     // A choice would not help.

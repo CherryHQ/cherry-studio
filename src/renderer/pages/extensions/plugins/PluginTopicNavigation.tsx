@@ -83,11 +83,11 @@ export function PluginTopicNavigation({ pluginId, topicId, fallback }: Props) {
                   label={name}
                   active={id === topicId}
                   aria-current={id === topicId ? 'page' : undefined}
-                  suffix={attention && <span className="size-3.5" />}
+                  suffix={attention && <span className="-ml-1 w-2.5" />}
                   onClick={() => open(id)}
                 />
                 {attention && (
-                  <span className="absolute inset-y-0 right-2.5 flex items-center">
+                  <span className="absolute inset-y-0 right-1.5 flex items-center">
                     <ClickableIconTooltip icon={WarnTooltip} content={attention} />
                   </span>
                 )}
