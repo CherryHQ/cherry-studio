@@ -44,7 +44,7 @@ An hour of speech in one direction costs about ¥1 for the sound, and about as m
 - **Link** — one connection to a service. It hears everything and translates it into one language.
 - **Utterance** — what the service reports as one piece of speech by one person: times, speaker, original and translation. An utterance that is shown is one caption segment.
 - **Lane** — one target language of the session and the links that serve it, one after another. One direction has one lane, two directions have two.
-- **Answered position** — how much of the sound the service has confirmed to have received, asked with a ping every second. Sound after it may not have been heard.
+- **Answered position** — how much of the sound has reached the service, asked with a ping every second. It is an estimate: the connection answers, which does not prove that the sound was recognised. Sound after it may not have been heard.
 - **Held sound** — sound that waits for a link, and sound from one second before the answered position. At most ten seconds.
 
 For example, a session interprets between Chinese and English. Both lanes hear Lin say a Chinese sentence. The lane into English shows it with its translation. The lane into Chinese recognises Chinese as its own target and shows nothing. Then the network drops for four seconds. Lin's open sentence ends with the words that had arrived, both lanes connect again, send the held sound, and the captions go on. The moment between the last word and the answered position is reported as a gap.
@@ -91,7 +91,7 @@ For example, a session interprets between Chinese and English. Both lanes hear L
 | The service could not recognise or translate an utterance | The utterance ends with what it has, and a `not-recognized` or `not-translated` gap | None needed |
 | Pause | The links finish their open utterances and close. Late answers still count. | Resume opens new links. Sound waits for them. |
 | The direction changes | As with a pause, but new links take over from the same moment. No sound is lost. | None needed |
-| Stop | The links finish. What is not ready after 4.5 seconds becomes a gap, because the service waits for five. | None needed |
+| Stop | The links finish. What is not ready after 4.5 seconds becomes a gap, because the session service waits for five. If a service answers pings but never says that it has finished, that is all sound after the last thing it recognised. | None needed |
 | The session ends in any way | All connections close at once | None needed |
 
 ## Falsifiable assumptions and revisit conditions
@@ -102,6 +102,7 @@ The first run with a real key has to check these, and each can change the design
 - **Both lanes cut and recognise speech alike.** They hear the same sound, but nothing promises it. Revisit if utterances appear twice or are rescued often.
 - **Speech that is already in the target language comes back unchanged.** With one direction it is shown that way, as the local engine does.
 - **The service answers WebSocket pings**, as the standard asks. Otherwise a working connection would count as lost after five seconds.
+- **A service that answers pings also recognises speech.** If recognition alone stands still, the captions stop without a message, and the gap is only reported at the next pause or stop. Revisit if the first runs show such a case.
 - **Errors look alike in every place.** Only two closing messages are documented. The engine therefore reads the HTTP status, the error event and the closing message with the same rules.
 - **The service finds good utterances.** They cannot be shorter than its own pauses allow. Revisit if one person talking without a break fills a caption for too long.
 - **Keys of the two platforms work at the addresses that chat uses.** The documentation says so for the region, not for this model.
@@ -148,11 +149,11 @@ Nothing is stored and no preference is added. New values of status and reason on
 - AC3 — An utterance becomes one segment with times and speaker, whose original and translation only grow until it is final, whichever of them arrives first. (verification: unit)
 - AC4 — With two directions each utterance appears once, in the lane for its language; if the scripts are alike it waits for the language, and an utterance that no lane claims is still shown. (verification: unit)
 - AC5 — Sound is sent only after the service has accepted the settings and only until a pause, a stop or a failure; all connections are closed afterwards. (verification: unit)
-- AC6 — After a lost connection the captions go on with unique segments, up to ten seconds of sound are sent late, what the service did not answer is reported as one gap before the connection counts as restored, and late answers of the old connection change nothing. (verification: unit)
+- AC6 — After a lost connection the captions go on with unique segments, up to ten seconds of sound are sent late, and late answers of the old connection change nothing. Sound that was sent again and recognised is no gap. Speech that stays unrecognised or untranslated, and sound that no longer fitted, is reported as one gap before the connection counts as restored. (verification: unit)
 - AC7 — When the service closes a silent connection, a new one takes over without a gap. (verification: unit)
 - AC8 — A wrong key, no credit, a refused model and too many requests each lead to their own reason, in a refused connection, an error event or a closing message, and never to another engine. (verification: unit)
 - AC9 — Pausing finishes the open utterance and closes the connection, resuming and changing the direction lose no sound, and neither waits for the service. (verification: unit)
-- AC10 — Stopping completes the last utterance, ends within five seconds even if the service never answers, and reports what is missing. (verification: unit)
+- AC10 — Stopping completes the last utterance, ends within five seconds even if the service never answers, or only answers pings, and reports what is missing. (verification: unit)
 - AC11 — Logs and errors contain neither the key nor any caption text. (verification: unit)
 - AC12 — Every new reason has a text in every language. (verification: typecheck and i18n check)
 - AC13 — A recorded run against the real service shows that the protocol, the errors and the assumptions above hold, and measures delay, errors and cost beside the local engine. (verification: recorded run)
