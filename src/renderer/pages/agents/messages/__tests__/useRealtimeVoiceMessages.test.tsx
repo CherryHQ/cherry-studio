@@ -130,7 +130,7 @@ describe('useRealtimeVoiceMessages', () => {
     }
     rerender({ messages: [persistedUser], parts: { 'db-msg-1': [persistedUserPart] } })
 
-    expect(result.current.messages.map((m) => m.id)).toEqual(['db-msg-1', 'voice-live-draft-assistant:call-live-1'])
+    expect(result.current.messages.map((m) => m.id)).toEqual(['db-msg-1', 'voice-live-draft-assistant:call-live-1:0'])
 
     // A later turn with identical text ("帮我查一下日志") still renders live until its own turnId persists.
     act(() =>
@@ -160,5 +160,51 @@ describe('useRealtimeVoiceMessages', () => {
       parts: { 'db-msg-1': [persistedUserPart], 'db-msg-2': [driftedPersistedPart] }
     })
     expect(result.current.messages.map((m) => m.id)).toEqual(['db-msg-1', 'db-msg-2'])
+  })
+
+  it('gives every utterance its own draft id', async () => {
+    await realtimeVoiceService.openCall({
+      topicId,
+      modelName: 'GPT Realtime',
+      options: { topicId, modelId: 'openai::gpt-realtime' }
+    })
+    const messages: CherryUIMessage[] = []
+    const parts = {}
+    const { result } = renderHook(() => useRealtimeVoiceMessages(topicId, messages, parts))
+
+    act(() => hoisted.setState({ userTranscript: 'Check' }))
+    const firstDraftId = result.current.messages[0].id
+    act(() => hoisted.setState({ userTranscript: 'Check the logs' }))
+    expect(result.current.messages.map((m) => m.id)).toEqual([firstDraftId])
+
+    act(() =>
+      hoisted.setState({
+        userTranscript: 'Then deploy',
+        turns: [{ id: 'turn-0', role: 'user', text: 'Check the logs', timestamp: 1 }]
+      })
+    )
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages.map((m) => m.id)).not.toContain(firstDraftId)
+  })
+
+  it('scrolls to the end when the call first appears and leaves later growth to the list', async () => {
+    await realtimeVoiceService.openCall({
+      topicId,
+      modelName: 'GPT Realtime',
+      options: { topicId, modelId: 'openai::gpt-realtime' }
+    })
+    const scrollToEnd = vi.fn()
+    const messages: CherryUIMessage[] = []
+    const parts = {}
+    renderHook(() => useRealtimeVoiceMessages(topicId, messages, parts, scrollToEnd))
+    expect(scrollToEnd).not.toHaveBeenCalled()
+
+    act(() => hoisted.setState({ userTranscript: 'Check' }))
+    expect(scrollToEnd).toHaveBeenCalledTimes(1)
+
+    act(() => hoisted.setState({ userTranscript: 'Check the logs' }))
+    act(() => hoisted.setState({ userTranscript: '' }))
+    act(() => hoisted.setState({ assistantTranscript: 'Looking now' }))
+    expect(scrollToEnd).toHaveBeenCalledTimes(1)
   })
 })

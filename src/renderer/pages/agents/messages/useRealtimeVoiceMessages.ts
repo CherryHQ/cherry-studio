@@ -28,7 +28,7 @@ function buildLiveVoiceRows(
   snapshot: RealtimeVoiceSnapshot,
   messages: CherryUIMessage[],
   partsByMessageId: MessagePartRows
-): { messages: CherryUIMessage[]; partsByMessageId: MessagePartRows; signature: string } {
+): { messages: CherryUIMessage[]; partsByMessageId: MessagePartRows } {
   const callSessionId = snapshot.sessionId ?? call.controller.getSessionId() ?? call.id
   const persistedTurnIds = new Set<string>()
   const persistedByRoleText: Array<{ turnId: string; key: string }> = []
@@ -92,9 +92,13 @@ function buildLiveVoiceRows(
     liveParts.set(id, [part])
   }
 
+  // Each utterance gets its own draft id, so a selected draft never resolves to the next utterance.
+  const draftId = (role: 'user' | 'assistant') =>
+    `${LIVE_VOICE_MESSAGE_PREFIX}draft-${role}:${callSessionId}:${snapshot.turns.filter((turn) => turn.role === role).length}`
+
   const liveUser = snapshot.userTranscript.trim()
   if (liveUser) {
-    const id = `${LIVE_VOICE_MESSAGE_PREFIX}draft-user:${callSessionId}`
+    const id = draftId('user')
     const part: CherryMessagePart = withCherryMeta(
       { type: 'text' as const, text: liveUser, state: 'streaming' as const },
       { voiceTurn: { callId: callSessionId, turnId: '__draft_user__' } }
@@ -111,7 +115,7 @@ function buildLiveVoiceRows(
 
   const liveAssistant = snapshot.assistantTranscript.trim()
   if (liveAssistant) {
-    const id = `${LIVE_VOICE_MESSAGE_PREFIX}draft-assistant:${callSessionId}`
+    const id = draftId('assistant')
     const part: CherryMessagePart = withCherryMeta(
       { type: 'text' as const, text: liveAssistant, state: 'streaming' as const },
       { voiceTurn: { callId: callSessionId, turnId: '__draft_assistant__', modelName: call.modelName } }
@@ -126,15 +130,11 @@ function buildLiveVoiceRows(
     liveParts.set(id, [part])
   }
 
-  if (!additions.length) {
-    return { messages, partsByMessageId, signature: '' }
-  }
+  if (!additions.length) return { messages, partsByMessageId }
 
-  const signature = `${additions.length}:${liveUser.length}:${liveAssistant.length}:${additions.at(-1)?.id ?? ''}`
   return {
     messages: [...messages, ...additions],
-    partsByMessageId: new PartOverrides(partsByMessageId, liveParts),
-    signature
+    partsByMessageId: new PartOverrides(partsByMessageId, liveParts)
   }
 }
 
@@ -155,21 +155,21 @@ export function useRealtimeVoiceMessages(
   )
 
   const projected = useMemo(() => {
-    if (!activeCall) return { messages, partsByMessageId, signature: '' }
+    if (!activeCall) return { messages, partsByMessageId }
     return buildLiveVoiceRows(activeCall, snapshot, messages, partsByMessageId)
   }, [activeCall, messages, partsByMessageId, snapshot])
 
-  const lastSignatureRef = useRef('')
+  const callId = activeCall?.id
+  const hasLiveRows = projected.messages !== messages
+  const revealedCallRef = useRef<string>(undefined)
   const scrollToEndRef = useRef(onScrollToEnd)
   scrollToEndRef.current = onScrollToEnd
+  // Reveal the call once. The list follows later growth itself unless the user has scrolled away.
   useEffect(() => {
-    if (projected.signature && projected.signature !== lastSignatureRef.current) {
-      lastSignatureRef.current = projected.signature
-      scrollToEndRef.current?.()
-    } else if (!projected.signature) {
-      lastSignatureRef.current = ''
-    }
-  }, [projected.signature])
+    if (!callId || !hasLiveRows || revealedCallRef.current === callId) return
+    revealedCallRef.current = callId
+    scrollToEndRef.current?.()
+  }, [callId, hasLiveRows])
 
-  return { messages: projected.messages, partsByMessageId: projected.partsByMessageId }
+  return projected
 }
