@@ -30,6 +30,7 @@ import {
   listLocalAgentModels
 } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
+import type { ListModelsRequest } from '@main/ai/types'
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
@@ -72,14 +73,26 @@ function resolveLocalAgentRequest<T extends LocalAgentConfiguration>(
   return { ...draft, env: resolveLocalAgentCredentials(saved).env, account: saved.account }
 }
 
-function modelCheckSecrets(request: { uniqueModelId?: UniqueModelId; apiKeyOverride?: string }): string[] {
-  const typedKeys = request.apiKeyOverride ? [request.apiKeyOverride] : []
-  if (!request.uniqueModelId) return typedKeys
-  const { providerId } = parseUniqueModelId(request.uniqueModelId)
+function providerSecrets(providerId: string, typedKeys: readonly string[] = []): string[] {
   return providerRequestSecrets(
     [...typedKeys, ...providerService.getApiKeysForRuntime(providerId).map((entry) => entry.key)],
     providerService.getByProviderIdForRuntime(providerId).settings.extraHeaders
   )
+}
+
+function modelRequestSecrets(request: { uniqueModelId?: UniqueModelId; apiKeyOverride?: string }): string[] {
+  const typedKeys = request.apiKeyOverride ? [request.apiKeyOverride] : []
+  if (!request.uniqueModelId) return typedKeys
+  return providerSecrets(parseUniqueModelId(request.uniqueModelId).providerId, typedKeys)
+}
+
+function modelListSecrets(request: ListModelsRequest): string[] {
+  try {
+    return providerSecrets(application.get('AiService').resolveModelListProvider(request).id)
+  } catch {
+    // Credentials that cannot be read are not sent either, and a catalog that needs none must still load.
+    return []
+  }
 }
 
 async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
@@ -260,18 +273,22 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   // A renderer one-shot call has no topic; it is its own conversation.
   'ai.text.generate': ({ requestId, streamDeltas, ...request }, { senderId }) => {
     const generate = { ...request, conversation: { id: `one-shot:${randomUUID()}` } }
-    return exposeAiError('ai.text.generate', () => {
-      if (requestId && streamDeltas && senderId) {
-        return application
-          .get('AiService')
-          .runTextStreamRequest(requestId, generate, (delta) =>
-            application.get('IpcApiService').send(senderId, 'ai.text.delta', { requestId, delta })
-          )
-      }
-      return requestId
-        ? application.get('AiService').runTextRequest(requestId, generate)
-        : application.get('AiService').generateText(generate)
-    })
+    return exposeAiError(
+      'ai.text.generate',
+      () => {
+        if (requestId && streamDeltas && senderId) {
+          return application
+            .get('AiService')
+            .runTextStreamRequest(requestId, generate, (delta) =>
+              application.get('IpcApiService').send(senderId, 'ai.text.delta', { requestId, delta })
+            )
+        }
+        return requestId
+          ? application.get('AiService').runTextRequest(requestId, generate)
+          : application.get('AiService').generateText(generate)
+      },
+      () => modelRequestSecrets(generate)
+    )
   },
   'ai.profile_starters.generate': (input) =>
     exposeAiError('ai.profile_starters.generate', () => generateProfileStarters(input)),
@@ -279,21 +296,33 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AiService').abortRequest(requestId)
   },
   'ai.embedding.embed_many': (request) =>
-    exposeAiError('ai.embedding.embed_many', () => application.get('AiService').embedMany(request)),
+    exposeAiError(
+      'ai.embedding.embed_many',
+      () => application.get('AiService').embedMany(request),
+      () => modelRequestSecrets(request)
+    ),
   'ai.image.generate': ({ requestId, payload }) =>
-    exposeAiError('ai.image.generate', () => application.get('AiService').runImageRequest(requestId, payload)),
+    exposeAiError(
+      'ai.image.generate',
+      () => application.get('AiService').runImageRequest(requestId, payload),
+      () => modelRequestSecrets(payload)
+    ),
   'ai.image.abort': async ({ requestId }) => {
     application.get('AiService').abortRequest(requestId)
   },
 
   // ── Provider model catalog & reachability probe. ──
   'ai.provider.model.list': (request) =>
-    exposeAiError('ai.provider.model.list', () => application.get('AiService').listModels(request)),
+    exposeAiError(
+      'ai.provider.model.list',
+      () => application.get('AiService').listModels(request),
+      () => modelListSecrets(request)
+    ),
   'ai.provider.model.check': (request) =>
     exposeAiError(
       'ai.provider.model.check',
       () => application.get('AiService').checkModel(request),
-      () => modelCheckSecrets(request)
+      () => modelRequestSecrets(request)
     ),
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──

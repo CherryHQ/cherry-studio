@@ -405,6 +405,20 @@ function truncatedSecretLength(text: string, cut: number, secret: string): numbe
   return 0
 }
 
+/** A shorter literal also occurs inside ordinary words, so it is only masked where it stands alone. */
+export const MIN_MASKABLE_SECRET_LENGTH = 4
+
+const ASCII_WORD_CHARACTER = /[A-Za-z0-9]/
+const ENDS_WITH_PERCENT_ESCAPE = /%[0-9A-F]{2}$/
+
+function standsAlone(text: string, at: number, length: number): boolean {
+  const joins = (inner: string, outer: string | undefined) =>
+    ASCII_WORD_CHARACTER.test(inner) && outer !== undefined && ASCII_WORD_CHARACTER.test(outer)
+  const end = at + length
+  if (joins(text[end - 1], text[end])) return false
+  return !joins(text[at], text[at - 1]) || ENDS_WITH_PERCENT_ESCAPE.test(text.slice(Math.max(0, at - 3), at))
+}
+
 // A provider can echo a credential inside JSON (escaped by any encoder, possibly serialized again) or a URL
 // (encoded, decoded, any hex case). Each spelling is searched in the text and in each JSON-unescaped layer,
 // and hits map back to original spans.
@@ -417,7 +431,9 @@ function literalSpans(text: string, secrets: readonly string[]): Array<[number, 
     const haystack = normalizePercentEscapes(source)
     for (const needle of needles) {
       for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-        spans.push(toSpan(at, needle.length))
+        if (needle.length >= MIN_MASKABLE_SECRET_LENGTH || standsAlone(haystack, at, needle.length)) {
+          spans.push(toSpan(at, needle.length))
+        }
       }
       for (let cut = haystack.indexOf('…'); cut !== -1; cut = haystack.indexOf('…', cut + 1)) {
         const length = truncatedSecretLength(haystack, cut, needle)
@@ -475,17 +491,14 @@ export function redactSecretLiterals<T>(value: T, secrets: readonly string[], re
   return redact(value) as T
 }
 
-/** Shorter literals match ordinary text, so they cannot be masked reliably. */
-export const MIN_MASKABLE_SECRET_LENGTH = 4
-
 const AUTH_SCHEME_VALUE = /^\S+\s+(.+)$/s
 
 /**
  * Every credential literal a provider request carries: the API keys plus the custom header values
  * (`extraHeaders` may still hold non-string values migrated from v1). Cookie-style `a=b; c=d` values
  * also yield their segments, and a `<scheme> <credential>` value yields the bare credential, which a
- * gateway may echo without its scheme. Header values too short to mask reliably are left out, because
- * most are descriptive and masking them would garble the message.
+ * gateway may echo without its scheme. Short values are kept only for headers that carry a credential;
+ * elsewhere they are descriptive, such as a version or a region.
  */
 export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: object | undefined): string[] {
   const headerValues = Object.entries(extraHeaders ?? {}).flatMap(([name, headerValue]) => {
@@ -500,14 +513,11 @@ export function providerRequestSecrets(apiKeys: Iterable<string>, extraHeaders: 
       const separator = segment.indexOf('=')
       return separator === -1 ? [] : [segment.slice(separator + 1)]
     })
-    const credential =
-      isSensitiveKey(name) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
-        ? AUTH_SCHEME_VALUE.exec(value)?.[1]
-        : undefined
+    const carriesCredential = isSensitiveKey(name) || /^(?:Bearer|Basic|Token|Bot)\s/i.test(value)
+    const credential = carriesCredential ? AUTH_SCHEME_VALUE.exec(value)?.[1] : undefined
     return [value, ...(segments.length > 1 ? segments : []), ...segmentValues, ...(credential ? [credential] : [])]
+      .map((part) => part.trim())
+      .filter((part) => carriesCredential || part.length >= MIN_MASKABLE_SECRET_LENGTH)
   })
-  return [
-    ...[...apiKeys].map((key) => key.trim()).filter(Boolean),
-    ...headerValues.map((value) => value.trim()).filter((value) => value.length >= MIN_MASKABLE_SECRET_LENGTH)
-  ]
+  return [...[...apiKeys].map((key) => key.trim()), ...headerValues].filter(Boolean)
 }

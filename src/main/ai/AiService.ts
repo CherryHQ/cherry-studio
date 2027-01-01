@@ -2218,7 +2218,7 @@ export class AiService extends BaseService {
   }
 
   // ── Model listing ──
-  async listModels(request: ListModelsRequest): Promise<ListedModels> {
+  resolveModelListProvider(request: ListModelsRequest): Provider {
     let providerId = request.providerId
     if (!providerId && request.assistantId) {
       let assistant: Assistant | undefined
@@ -2234,7 +2234,12 @@ export class AiService extends BaseService {
     if (!providerId) {
       throw new Error('Cannot resolve providerId: not in request and assistant has no model')
     }
-    const provider = providerService.getByProviderId(providerId)
+    return providerService.getByProviderId(providerId)
+  }
+
+  async listModels(request: ListModelsRequest): Promise<ListedModels> {
+    const provider = this.resolveModelListProvider(request)
+    const providerId = provider.id
     // Registry-sourced providers (login-based, no API model list) return their
     // shipped catalog instead of calling the upstream API. The rest of the pull
     // flow (enrich → reconcile → enable) is unchanged.

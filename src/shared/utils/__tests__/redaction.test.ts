@@ -756,13 +756,40 @@ describe.each([maskSecretTokens, redactSecretText])('%s serialized diagnostics',
 })
 
 describe('providerRequestSecrets', () => {
-  it('leaves out header values too short to mask, so they cannot garble the error text', () => {
-    const secrets = providerRequestSecrets(['k1'], { Cookie: 'session=private-id; lang=en', 'X-Version': '2' })
+  const maskEcho = (text: string, apiKeys: string[], extraHeaders: Record<string, string>) =>
+    redactSecretLiterals(text, providerRequestSecrets(apiKeys, extraHeaders))
 
-    expect(secrets).toContain('private-id')
-    // A short API key stays listed: it is always a secret, unlike a descriptive header value.
-    expect(secrets).toContain('k1')
-    expect(secrets).not.toContain('en')
-    expect(secrets).not.toContain('2')
+  // Short credentials used to be skipped in headers, and short keys were masked inside ordinary words.
+  it.each([
+    ['in prose', 'k1, ab and xy were rejected', `${REDACTED}, ${REDACTED} and ${REDACTED} were rejected`],
+    ['with its header', 'got Token ab; sid=xy', `got ${REDACTED}; ${REDACTED}`],
+    ['in JSON', '{"key":"k1","sid":"xy"}', `{"key":"${REDACTED}","sid":"${REDACTED}"}`],
+    ['after an escaped line break', '{"error":"rejected\\nab"}', `{"error":"rejected\\n${REDACTED}"}`],
+    ['in a URL', '/v1/models?key=k1&next=%20ab', `/v1/models?key=${REDACTED}&next=%20${REDACTED}`],
+    ['between Chinese characters', '密钥k1无效', `密钥${REDACTED}无效`]
+  ])('masks a short key or header credential echoed %s', (_label, echo, masked) => {
+    expect(maskEcho(echo, ['k1'], { Authorization: 'Token ab', Cookie: 'sid=xy' })).toBe(masked)
+  })
+
+  it('keeps ordinary error text readable next to short credentials and descriptive headers', () => {
+    const text = 'HTTP 2 proxy error in the eu: table k12 is not available, retry in 20 s (request req-abc1)'
+    const headers = { Authorization: 'Token ab', Cookie: 'sid=xy', 'X-Version': '2', 'X-Region': 'eu' }
+
+    expect(maskEcho(text, ['k1', 'gw7Qx9LmZ2vR4nT8'], headers)).toBe(text)
+  })
+
+  it('masks key and custom header values inside longer text and keeps the header names', () => {
+    const headers = { 'X-Gateway-Pass': 'hv2Mf6JrX4zP9qL7', 'X-Tenant-Route': 'opaque/tenant route' }
+    const echo = [
+      'Key prefixgw7Qx9LmZ2vR4nT8suffix is unknown.',
+      'X-Gateway-Pass: hv2Mf6JrX4zP9qL7',
+      'X-Tenant-Route=opaque%2Ftenant%20route'
+    ].join('\n')
+
+    expect(maskEcho(echo, ['gw7Qx9LmZ2vR4nT8'], headers)).toBe(
+      [`Key prefix${REDACTED}suffix is unknown.`, `X-Gateway-Pass: ${REDACTED}`, `X-Tenant-Route=${REDACTED}`].join(
+        '\n'
+      )
+    )
   })
 })
