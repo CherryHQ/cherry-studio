@@ -1682,11 +1682,8 @@ const Sessions = ({
     await Promise.all([reload(), refetchSessionGroups(), ...(displayMode === 'workdir' ? [refetchWorkspaces()] : [])])
   }, [displayMode, refetchSessionGroups, refetchWorkspaces, reload])
 
-  const openAgentEditor = useCallback((agentId: string) => {
-    setEditDialogTarget({ kind: 'agent', id: agentId })
-  }, [])
-  const openAgentChannelsEditor = useCallback((agentId: string) => {
-    setEditDialogTarget({ kind: 'agent', id: agentId, initialTab: 'channels' })
+  const openAgentEditor = useCallback((agentId: string, initialTab?: 'channels') => {
+    setEditDialogTarget({ kind: 'agent', id: agentId, ...(initialTab ? { initialTab } : {}) })
   }, [])
   const openSessionInNewTab = useCallback(
     (session: AgentSessionEntity) => {
@@ -1770,7 +1767,7 @@ const Sessions = ({
                 pinDisabled={isAgentPinActionDisabled}
                 pinned={agentPinnedIdSet.has(agentGroupId)}
                 onArchiveSessions={handleArchiveSessions}
-                onConnectIm={openAgentChannelsEditor}
+                onConnectIm={(agentId) => openAgentEditor(agentId, 'channels')}
                 onDeleteAgent={handleDeleteAgent}
                 onPermanentDeleteAgent={
                   isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
@@ -1842,7 +1839,6 @@ const Sessions = ({
       isAgentPinActionDisabled,
       isUpdatingWorkspace,
       openAgentEditor,
-      openAgentChannelsEditor,
       onCreateSession,
       onShowMissingAgentSelection,
       permanentDeleteShortcut,
@@ -2019,7 +2015,7 @@ const Sessions = ({
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,
           permanentDeleteShortcut,
           onEdit: openAgentEditor,
-          onConnectIm: openAgentChannelsEditor,
+          onConnectIm: (agentId: string) => openAgentEditor(agentId, 'channels'),
           onSetAgentIconType: setAssistantIconType,
           onTogglePin: handleToggleAgentPin,
           onToggleSidebar: sidebarAvailable ? handleToggleAgentSidebar : undefined,
@@ -2078,7 +2074,6 @@ const Sessions = ({
       isAgentPinActionDisabled,
       isUpdatingWorkspace,
       openAgentEditor,
-      openAgentChannelsEditor,
       sessionGroupById,
       setAssistantIconType,
       sidebarAvailable,
