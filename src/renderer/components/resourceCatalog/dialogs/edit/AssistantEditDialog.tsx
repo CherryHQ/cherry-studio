@@ -243,6 +243,15 @@ function AssistantEditDialogContent({
     base: AssistantEditDialogResource
     updated: AssistantEditDialogResource
   } | null>(null)
+  // The commit callback runs after the PATCH resolves, by which time a detail
+  // refresh may already have replaced the prop this save started against. Key
+  // the override to the newest observed prop instead, so display validation
+  // follows the value that was actually stored and only a later detail
+  // supersedes it.
+  const latestResourceRef = useRef(resource)
+  useEffect(() => {
+    latestResourceRef.current = resource
+  }, [resource])
   const savedResource = committedResource?.base === resource ? committedResource.updated : resource
   const savedResourceRef = useRef(savedResource)
   useEffect(() => {
@@ -359,7 +368,7 @@ function AssistantEditDialogContent({
     try {
       await updateAssistant(pending.payload, (updated) => {
         savedResourceRef.current = updated
-        setCommittedResource({ base: resource, updated })
+        setCommittedResource({ base: latestResourceRef.current, updated })
       })
     } catch (error) {
       logger.error('Failed to auto-save assistant edit dialog', error as Error, { assistantId: resource.id })

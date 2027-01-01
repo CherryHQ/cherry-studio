@@ -2048,6 +2048,41 @@ describe('edit dialogs', () => {
     })
   })
 
+  it('validates the committed bounds when a stale detail refresh lands mid-save', async () => {
+    const user = userEvent.setup()
+    const original = {
+      ...ASSISTANT,
+      settings: { ...ASSISTANT.settings, contextSettings: { maxMessages: 5, compressWindow: 6 } }
+    }
+    const pending = Promise.withResolvers<typeof original>()
+    updateAssistantMock.mockReturnValueOnce(pending.promise)
+    const onOpenChange = vi.fn()
+    const view = render(<AssistantEditDialog open resource={original} onOpenChange={onOpenChange} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
+    const recent = screen.getByRole('spinbutton', { name: 'Recent verbatim rounds (A)' })
+    await user.clear(recent)
+    await user.type(recent, '3')
+    await user.tab()
+    await waitFor(() => expect(updateAssistantMock).toHaveBeenCalledTimes(1))
+    // A detail refresh still carrying the pre-save A=5 arrives before the PATCH resolves.
+    view.rerender(<AssistantEditDialog open resource={{ ...original }} onOpenChange={onOpenChange} />)
+    await act(async () =>
+      pending.resolve({
+        ...original,
+        settings: { ...original.settings, contextSettings: { maxMessages: 3, compressWindow: 6 } }
+      })
+    )
+    // B=4 is valid against the committed A=3 and invalid against the stale A=5.
+    const rounds = screen.getByRole('spinbutton', { name: 'Total retained rounds (B)' })
+    await user.clear(rounds)
+    await user.type(rounds, '4')
+    await user.tab()
+    await waitFor(() => expect(updateAssistantMock).toHaveBeenCalledTimes(2))
+    expect(updateAssistantMock).toHaveBeenLastCalledWith({
+      body: { settings: { contextSettings: { maxMessages: 3, compressWindow: 4 } } }
+    })
+  })
+
   it('preserves both refreshed bounds on an overflow-only toggle', async () => {
     const user = userEvent.setup()
     const original = {
