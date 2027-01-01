@@ -108,6 +108,8 @@ For example, a session runs on the system default. At 10:00 of session time some
 
 The settings page, the levels of several microphones, system sound, recordings and speaker labels stay out of this change.
 
+The [system sound decision](2026-12-31-interpretation-system-sound.md) adds a second source. It replaces two rules of this note: that the microphone is the only source, and that its permission is always asked for. Everything else here stays in force.
+
 ## Compatibility and migration
 
 Three preferences are added with defaults. No stored data changes. Dictation captures as before. Scripted engines, which make up their captions, never open the microphone.
