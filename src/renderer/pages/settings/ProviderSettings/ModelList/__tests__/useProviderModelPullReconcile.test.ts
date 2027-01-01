@@ -142,7 +142,8 @@ describe('useProviderModelPullReconcile', () => {
     await waitFor(() => {
       expect(result.current.removableModelIds).toEqual([catalogModel.id])
     })
-    expect(result.current.defaultModelIds).not.toContain(localModel.id)
+    // The compression model belongs to the default set, which is exactly why it is not removable.
+    expect(result.current.defaultModelIds).toContain(localModel.id)
   })
 
   it('sends an Ollama vision discovery without writing back a stale capability list', async () => {
