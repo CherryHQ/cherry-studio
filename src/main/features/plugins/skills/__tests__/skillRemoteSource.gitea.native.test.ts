@@ -32,6 +32,7 @@ vi.mock('@main/utils/processRunner', async (original) => {
 })
 
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
 
 import { PluginManagerService } from '../../PluginManagerService'
 import { installSkillFromDirectory } from '../PluginSkillDistribution'
@@ -48,6 +49,8 @@ describe.skipIf(process.platform !== 'linux')(
     let redirectRequired = false
     const requests: Array<{ url: string; authorization?: string; cookie?: string; privateHeader?: string }> = []
     let restorePath: { mockRestore: () => void }
+    let restoreGet: { mockRestore: () => void }
+    let manager: PluginManagerService
 
     function git(args: string[], cwd?: string): string {
       return execFileSync(
@@ -205,9 +208,38 @@ describe.skipIf(process.platform !== 'linux')(
         )
         return filename ? path.join(directory, filename) : directory
       })
+
+      // The plugin pipeline reaches these through the application container, so the fixture has to
+      // provide them the way PluginSkillDistribution.test.ts does: an MCP runtime to reconcile the
+      // installed plugin's servers, a cache for plugin state, and a registry that owns protected paths.
+      const registry = new PluginRegistryService()
+      registry.registerProtectedDataPathsProvider(() => [])
+      manager = new PluginManagerService()
+      const persistStore: Record<string, unknown> = {}
+      const container = application.getContainer()
+      restoreGet = vi.spyOn(application, 'get').mockImplementation((name: string) => {
+        if (name === 'PluginRegistryService') return registry as never
+        if (name === 'PluginManagerService') return manager as never
+        if (name === 'McpRuntimeService')
+          return {
+            reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
+            removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
+          } as never
+        if (name === 'IpcApiService') return { broadcast: vi.fn() } as never
+        if (name === 'CacheService')
+          return {
+            getPersist: (key: string) => persistStore[key],
+            setPersist: (key: string, value: unknown) => {
+              persistStore[key] = value
+            }
+          } as never
+        if (name === 'PreferenceService') return { get: () => undefined, set: vi.fn() } as never
+        return container.get(name) as never
+      })
     })
     afterEach(async () => {
       restorePath?.mockRestore()
+      restoreGet?.mockRestore()
       state.beforeFetch = undefined
       server?.closeAllConnections()
       if (server) await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -238,7 +270,6 @@ describe.skipIf(process.platform !== 'linux')(
         'gitea',
         `${base}/owner/repo/src/branch/feature/demo/skills/writer/SKILL.md`
       )
-      const manager = new PluginManagerService()
       const installed = await installSkillFromDirectory(manager, { directoryPath: fetched.skillDir })
 
       expect(installed.source).toBe('plugin')
