@@ -80,7 +80,7 @@ export const CaptionNoticeBar: FC<{ message: CaptionMessage }> = ({ message }) =
 )
 
 function useCaptionNotice(session: CaptionSession, hasCaptions: boolean): CaptionNotice | undefined {
-  const [now, setNow] = useState(0)
+  const [now, setNow] = useState(() => performance.now())
   const { notice, changesAt } = captionNotice(session, hasCaptions, now)
 
   useEffect(() => {
