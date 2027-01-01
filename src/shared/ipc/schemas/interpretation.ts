@@ -153,11 +153,12 @@ export const interpretationRequestSchemas = {
   }),
   /**
    * `output` says which device the page plays on, or null if the chosen one is missing. Send it when the page is
-   * ready and after every change: it stops what is being read.
+   * ready and after every change: it stops what is being read. `closed` says that the page plays nothing any more.
    */
   'ai.interpretation.spoken.report': defineRoute({
     input: z.discriminatedUnion('type', [
       z.strictObject({ type: z.literal('output'), deviceId: z.string().max(512).nullable() }),
+      z.strictObject({ type: z.literal('closed') }),
       z.strictObject({ type: z.enum(['ended', 'failed']), readingId: z.uuid() })
     ]),
     output: z.void()
