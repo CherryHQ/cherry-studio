@@ -1,6 +1,7 @@
 import type { FC } from 'react'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { useSpokenTranslation } from '@renderer/components/interpretation/spoken/useSpokenTranslation'
 import { ThemeProvider } from '@renderer/components/ThemeProvider'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useCustomCss } from '@renderer/hooks/useCustomCss'
@@ -13,6 +14,7 @@ function InterpretationCaptionRuntime(): null {
   useLanguageSync()
   useCustomCss()
   useInterpretationCapture()
+  useSpokenTranslation()
   return null
 }
 
