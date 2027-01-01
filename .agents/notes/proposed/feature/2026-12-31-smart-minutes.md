@@ -31,7 +31,7 @@ A transcript is also more private than most text in Cherry Studio, because it ho
 - **Part** — a stretch of a long meeting that is written by itself.
 - **Run** — one attempt to write minutes, from the request to minutes, a failure or a cancellation.
 
-For example, sentence 212 is "Could you send the new list by Thursday?" and sentence 213, by the second speaker, is "Sure". The model answers with a task from sentences 212 and 213, the owner `@S2`, and the due date "Thursday" with the words it was said in. Both sentences exist, the second speaker said one of them, and "Thursday" is in one of them. The task is kept with its owner and its date. If the model had written "Friday", the task would have lost its date. If it had named sentence 9000, it would have had to correct the task, or the task would not appear at all.
+For example, sentence 212 is "Could you send the new list by Thursday?" and sentence 213, by the second speaker, is "Sure". The model answers with a task from sentences 212 and 213, the owner `@S2`, and the due date "Thursday" with the words it was said in. Both sentences exist, the second speaker agreed to what the first one asked for, and "Thursday" is in one of them. The task is kept with its owner and its date. If the model had written "Friday", the task would have lost its date. If it had named sentence 9000, it would have had to correct the task, or the task would not appear at all.
 
 ## Ownership and boundaries
 
@@ -47,7 +47,7 @@ For example, sentence 212 is "Could you send the new list by Thursday?" and sent
 ## Invariants
 
 1. Every point has at least one source, and every source is a sentence of this transcript. A point that names a sentence that does not exist fails as a whole.
-2. An owner is the speaker of a source or is named in one. A due date was said in a source. Otherwise the field stays empty.
+2. An owner was made clear in a source, and a due date was said in one. Otherwise the field stays empty. It is never filled with a guess.
 3. A number, weekday or relative date in a point occurs in one of its sources, in the original or the translation. Otherwise the point fails. Where Cherry Studio cannot read number words or weekdays of the spoken language, the point stays and is marked for checking.
 4. The model may correct a point that failed once, and is told the reason. What fails again is dropped. The minutes say how many points were dropped, lead to the sentences they referred to, and name the stretches of the meeting that are missing.
 5. Text is sent only to the receiver that the person was shown. If the model, service or address has changed since, nothing is sent.
@@ -133,9 +133,11 @@ Minutes are written in any language of Cherry Studio's interface, or in the lang
 
 ### Checks
 
-The answer is one JSON object per line. Text around the objects is ignored. Each point then passes the rules in the invariants. Four more apply:
+The answer is one JSON object per line. Text around the objects is ignored. Each point then passes the rules in the invariants. In detail:
 
-- A speaker in the text follows the same rule as an owner. A speaker who neither said nor is named in a source makes the point fail.
+- An owner is clear if only this person speaks in the sources and nobody else is addressed or named there. As soon as another person is involved, the owner has to take the task on ("I will …"), agree right after being asked ("Sure"), or be named for it ("Anna should …"), and nobody else may do the same. These words are known in Chinese, Japanese and English. If the sources are in another language and have no translation into one of these, the field stays empty.
+- A due date comes with the words that say it. It may translate them, but not add to them or leave something out, such as the "next" of "next Monday".
+- A speaker in the text has to say one of the sources or be named in one. Otherwise the point fails.
 - An address or link has to have been said. Otherwise the point fails.
 - The heading of a topic follows the same rules. If it breaks one, the point stays without it.
 - Numbers are compared by value, so `3`, `三` and `three` are equal, and so are `1.5 million` and `150 万`. A weekday is no number, although `周五` contains one, and a month only supports a month. Number words below ten and the words for today are not checked, because they are part of ordinary phrases. Number words, weekdays and relative dates are read in Chinese, Japanese and English.
@@ -184,7 +186,7 @@ Until that exists, minutes are written only from the text in memory, and `Interp
 
 They follow in later layers:
 
-- **Page.** Minutes and transcript are two tabs of the same panel. Before the first run it shows the model, the template, the language and the receiver. A time beside each point leads to its sentence. People can edit, change an owner, delete a point, write again, return to the minutes before, and ask for a change in their own words.
+- **Page.** Minutes and transcript are two tabs of the same panel. Before the first run it shows the model, the template, the language and the receiver. Every point leads to the original wording of each of its sentences, because only a person can see that a number or a speaker was put in the wrong place. People can edit, change an owner, delete a point, write again, return to the minutes before, and ask for a change in their own words.
 - **Settings.** Template, sections, language, model and receiver, automatic writing, and where minutes are kept.
 - **Passing on.** Copying, Markdown, notes with their Word export, and a knowledge base after a confirmation. Passed-on minutes say which model wrote them and ask the reader to check them.
 
@@ -197,7 +199,7 @@ No table or route changes. The three preferences are new, and an older version i
 - AC1 — Each template gives its sections in its order, sections that were left out neither get requested nor appear, and an empty one is kept as empty. (verification: unit)
 - AC2 — Minutes are requested in the chosen language whatever was spoken, and "as in the meeting" picks the language that was spoken most. (verification: unit)
 - AC3 — No point without a source or with a sentence that does not exist reaches the minutes. A point that fails can be corrected once, and every dropped one is reported with its sentences. (verification: unit)
-- AC4 — An invented owner or due date is removed from its task, and one that was said in either language stays. (verification: unit)
+- AC4 — An invented owner or due date is removed from its task, and one that was said in either language stays. If more than one person is involved and nobody says whose task it is, the task has no owner. (verification: unit)
 - AC5 — A point with an invented number, weekday, relative date, speaker or link is dropped unless the model corrects it. The same value in other words or digits stays. (verification: unit)
 - AC6 — A sentence that gives instructions or imitates the request format changes neither the form of the request nor the checks. (verification: unit)
 - AC7 — Sample transcripts of 5 minutes and 2 hours, in Chinese and English, give minutes with every decision, task and open question that was put into them, and every point has a valid source. (verification: unit)
@@ -208,7 +210,7 @@ No table or route changes. The three preferences are new, and an older version i
 - AC12 — With fallback models set up, a failed request for minutes reaches none of them. (verification: unit)
 - AC13 — Nothing is sent automatically while the switch is off or the receiver is not confirmed. (verification: unit)
 - AC14 — Logs of a run contain no text of the meeting, and switching the plugin off aborts a run and deletes it. Minutes of a session that is not kept disappear when its text does. (verification: unit)
-- AC15 — The page shows the receiver before the first run, every state of a run, and a way from each point to its sentence. It marks points whose sentence changed later. (verification: renderer)
+- AC15 — The page shows the receiver before the first run, every state of a run, and a way from each point to the original wording of its sentences. It marks points whose sentence changed later. (verification: renderer)
 - AC16 — People can edit, delete and write again, are warned before their changes are replaced, and can return to the minutes before. (verification: renderer)
 - AC17 — The settings change template, sections, language, model and automatic writing, and name the receiver. (verification: renderer)
 - AC18 — Minutes can be copied, saved to notes, exported to Word from there, and added to a knowledge base after a confirmation. (verification: renderer and Electron)
@@ -219,6 +221,8 @@ No table or route changes. The three preferences are new, and an older version i
 
 - The checks can drop a correct point, for example when a model writes a number that it counted itself. The correction catches some of these. The number of dropped points and their sentences make the rest visible.
 - The checks cannot see a misunderstanding. Minutes that look well sourced may be trusted too much, so they always ask to be checked.
+- **Known gap: a number that was said, but about something else.** If a sentence names a count and a price, the price can appear as the count, and "ten" can become 22:00. The checks find every number that was not said, and none that was put in the wrong place.
+- **Known gap: a wrong person in the text.** The owner of a task is checked strictly. In the text of a point, a speaker only has to take part in its sources.
 - Tests with a stand-in model prove the rules, not the quality of real minutes. That needs a trial with real models before release. The invented sample meetings and the lists of what their minutes have to contain are meant for it as well.
 - Small local models may need many parts for a long meeting, and follow the format less well.
-- Until engines tell speakers apart, a task has an owner only if somebody said the name.
+- Until engines tell speakers apart, a task has an owner only if somebody said the name. Once they number the speakers, "Speaker 1" can be an owner by the same rule.
