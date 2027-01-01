@@ -2651,6 +2651,8 @@ export class AiUsageRecordService {
       invocation_count: number
       total_input_tokens: number
       total_output_tokens: number
+      input_measurements: number
+      output_measurements: number
       cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
@@ -2664,6 +2666,8 @@ export class AiUsageRecordService {
         COALESCE(SUM(r.request_count), 0) AS invocation_count,
         COALESCE(SUM(COALESCE(r.input_tokens, 0)), 0) AS total_input_tokens,
         COALESCE(SUM(COALESCE(r.output_tokens, 0)), 0) AS total_output_tokens,
+        COALESCE(SUM(CASE WHEN r.input_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS input_measurements,
+        COALESCE(SUM(CASE WHEN r.output_tokens IS NOT NULL THEN r.request_count ELSE 0 END), 0) AS output_measurements,
         COALESCE(SUM(
           CASE
             WHEN r.cache_read_tokens IS NOT NULL OR r.cache_write_tokens IS NOT NULL THEN r.request_count
@@ -2750,6 +2754,8 @@ export class AiUsageRecordService {
       turn_count: number
       total_input_tokens: number
       total_output_tokens: number
+      input_measurements: number
+      output_measurements: number
       cache_telemetry_count: number
       cache_read_tokens: number
       cache_write_tokens: number
@@ -2758,6 +2764,12 @@ export class AiUsageRecordService {
       SELECT
         COUNT(*) AS turn_count,
         COALESCE(SUM(${localTurnUsageInputTokensSql(sql`m.data`, false)}), 0) AS total_input_tokens,
+        COALESCE(SUM(
+          CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.inputTokens') IS NOT NULL THEN 1 ELSE 0 END
+        ), 0) AS input_measurements,
+        COALESCE(SUM(
+          CASE WHEN json_extract(m.data, '$.localTurnUsage.usage.outputTokens') IS NOT NULL THEN 1 ELSE 0 END
+        ), 0) AS output_measurements,
         COALESCE(SUM(COALESCE(CAST(json_extract(m.data, '$.localTurnUsage.usage.outputTokens') AS INTEGER), 0)), 0) AS total_output_tokens,
         COALESCE(SUM(
           CASE
@@ -2784,29 +2796,24 @@ export class AiUsageRecordService {
 
     // Turns and tool steps are session-scoped: a tool loop can span several invocations, so they are
     // counted from the messages rather than derived from the invocation total.
+    // Both counts are session-scoped: the message count pins the session index explicitly so the
+    // planner cannot choose the status index and walk every session's successful messages, and the tool
+    // count reads the persisted part rows the writer actually stores.
     const turnRow = db.get<{ turn_count: number }>(sql`
       SELECT COUNT(*) AS turn_count
-      FROM agent_session_message m
+      FROM agent_session_message m INDEXED BY agent_session_message_session_id_uniq
       WHERE m.session_id = ${sessionId}
         AND m.role = 'assistant'
         AND m.status = 'success'
     `)
     const toolStepRow = db.get<{ tool_step_count: number }>(sql`
       SELECT COUNT(*) AS tool_step_count
-      FROM agent_session_message m
-      CROSS JOIN json_each(
-        CASE
-          WHEN json_valid(m.data) THEN COALESCE(json_extract(m.data, '$.parts'), json('[]'))
-          ELSE json('[]')
-        END
-      ) p
-      WHERE m.session_id = ${sessionId}
+      FROM agent_session_message_part p
+      JOIN agent_session_message m ON m.id = p.messageId
+      WHERE p.sessionId = ${sessionId}
         AND m.role = 'assistant'
         AND m.status = 'success'
-        AND (
-          json_extract(p.value, '$.type') LIKE 'tool-%'
-          OR json_extract(p.value, '$.type') = 'dynamic-tool'
-        )
+        AND (p.type = 'dynamic-tool' OR p.type LIKE 'tool-%')
     `)
 
     const invocationCount = (providerRow?.invocation_count ?? 0) + (localRow?.turn_count ?? 0)
@@ -2828,13 +2835,14 @@ export class AiUsageRecordService {
     const cacheTelemetryInvocations = (providerRow?.cache_telemetry_count ?? 0) + (localRow?.cache_telemetry_count ?? 0)
     // A hit rate is only meaningful when every invocation reported a cache breakdown.
     const cacheCoverageComplete = invocationCount > 0 && cacheTelemetryInvocations >= invocationCount
-    const hasInput = (providerRow?.invocation_count ?? 0) > 0 || (localRow?.turn_count ?? 0) > 0
-    const totalInputTokens = hasInput
-      ? (providerRow?.total_input_tokens ?? 0) + (localRow?.total_input_tokens ?? 0)
-      : null
-    const totalOutputTokens = hasInput
-      ? (providerRow?.total_output_tokens ?? 0) + (localRow?.total_output_tokens ?? 0)
-      : null
+    // A missing measurement stays unavailable instead of becoming an observed zero, and the counts let
+    // the reader tell a complete total from a partial one.
+    const inputMeasurementCount = (providerRow?.input_measurements ?? 0) + (localRow?.input_measurements ?? 0)
+    const outputMeasurementCount = (providerRow?.output_measurements ?? 0) + (localRow?.output_measurements ?? 0)
+    const totalInputTokens =
+      inputMeasurementCount > 0 ? (providerRow?.total_input_tokens ?? 0) + (localRow?.total_input_tokens ?? 0) : null
+    const totalOutputTokens =
+      outputMeasurementCount > 0 ? (providerRow?.total_output_tokens ?? 0) + (localRow?.total_output_tokens ?? 0) : null
 
     const ttftInvocationCount = providerRow?.ttft_invocation_count ?? 0
     const avgTimeFirstTokenMs =
@@ -2847,6 +2855,8 @@ export class AiUsageRecordService {
       toolStepCount,
       totalInputTokens,
       totalOutputTokens,
+      inputMeasurementCount,
+      outputMeasurementCount,
       cacheCoverageComplete,
       cacheHitRate,
       cacheReadTokens,

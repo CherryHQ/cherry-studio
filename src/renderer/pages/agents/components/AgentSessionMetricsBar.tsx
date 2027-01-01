@@ -27,9 +27,12 @@ interface AgentSessionMetricsBarProps {
  */
 function metricsFromAggregate(stats: AgentSessionStats): AgentSessionMetrics {
   return {
-    // Fewer invocations than completed turns means some turns left no usage record (e.g. copied fork
-    // history), so the sums stay lower bounds.
-    usageIncomplete: stats.invocationCount < stats.turnCount,
+    // A completed turn without a usage record (e.g. copied fork history), or an invocation that reported
+    // no measurement, leaves the sums as lower bounds.
+    usageIncomplete:
+      stats.invocationCount < stats.turnCount ||
+      stats.inputMeasurementCount < stats.invocationCount ||
+      stats.outputMeasurementCount < stats.invocationCount,
     turns: stats.turnCount,
     toolSteps: stats.toolStepCount,
     ...(stats.totalInputTokens !== null ? { inputTokens: stats.totalInputTokens } : {}),

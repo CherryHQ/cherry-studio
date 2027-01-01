@@ -314,6 +314,8 @@ describe('AgentContextUsageSummary', () => {
   it('renders session cache hit rate, TPS, and TTFT inside expanded context details and omits them in composer mode', async () => {
     const sessionStats = {
       invocationCount: 4,
+      inputMeasurementCount: 4,
+      outputMeasurementCount: 4,
       turnCount: 4,
       toolStepCount: 0,
       totalInputTokens: 30_000,
@@ -357,6 +359,8 @@ describe('AgentContextUsageSummary', () => {
       status: 'unsupported',
       sessionStats: {
         invocationCount: 2,
+        inputMeasurementCount: 2,
+        outputMeasurementCount: 2,
         turnCount: 2,
         toolStepCount: 0,
         totalInputTokens: 30_000,

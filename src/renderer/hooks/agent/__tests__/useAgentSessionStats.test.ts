@@ -13,6 +13,8 @@ const sessionId = 'stats-test'
 
 const initialStats: AgentSessionStats = {
   invocationCount: 2,
+  inputMeasurementCount: 2,
+  outputMeasurementCount: 2,
   turnCount: 2,
   toolStepCount: 3,
   totalInputTokens: 2_000,
@@ -50,6 +52,8 @@ describe('useAgentSessionStats', () => {
     const updatedStats: AgentSessionStats = {
       ...initialStats,
       invocationCount: 3,
+      inputMeasurementCount: 3,
+      outputMeasurementCount: 3,
       cacheHitRate: 0.85,
       tokensPerSecond: 80,
       avgTimeFirstTokenMs: 350,

@@ -176,6 +176,8 @@ describe('AgentSessionMetricsBar', () => {
   it('takes every figure from the main-process session projection', () => {
     sessionStats.current = {
       invocationCount: 3,
+      inputMeasurementCount: 3,
+      outputMeasurementCount: 3,
       turnCount: 3,
       toolStepCount: 5,
       totalInputTokens: 900,
@@ -208,6 +210,8 @@ describe('AgentSessionMetricsBar', () => {
   it('leaves the cache rate out when the projection reports incomplete cache coverage', () => {
     sessionStats.current = {
       invocationCount: 2,
+      inputMeasurementCount: 2,
+      outputMeasurementCount: 2,
       turnCount: 1,
       toolStepCount: 0,
       totalInputTokens: 850,

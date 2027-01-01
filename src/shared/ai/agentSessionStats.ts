@@ -16,6 +16,10 @@ export interface AgentSessionStats {
   readonly totalInputTokens: number | null
   /** Generated output tokens for the session; null when unmeasured. */
   readonly totalOutputTokens: number | null
+  /** Invocations that reported an input measurement; fewer than `invocationCount` makes the total partial. */
+  readonly inputMeasurementCount: number
+  /** Invocations that reported an output measurement; fewer than `invocationCount` makes the total partial. */
+  readonly outputMeasurementCount: number
   /** False when some invocation reported no cache breakdown, so the hit rate is only a sample. */
   readonly cacheCoverageComplete: boolean
   /** Cache hit rate in [0, 1]; null when no observable cache tokens exist. */
@@ -41,6 +45,8 @@ export const EMPTY_AGENT_SESSION_STATS: AgentSessionStats = {
   toolStepCount: 0,
   totalInputTokens: null,
   totalOutputTokens: null,
+  inputMeasurementCount: 0,
+  outputMeasurementCount: 0,
   cacheCoverageComplete: false,
   cacheHitRate: null,
   cacheReadTokens: 0,
