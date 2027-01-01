@@ -213,7 +213,16 @@ describe('local agent system installation', () => {
       state.manager,
       `#!/usr/bin/env node
 const fs = require('fs'); const root = process.env.INSTALL_ROOT;
-if (process.argv[2] === 'tool' && process.argv[3] === 'dir') { process.stdout.write(process.env.INSTALL_TARGET); }
+if (process.argv[2] === 'tool' && process.argv[3] === 'dir') { fs.appendFileSync(root + '/probes', 'tool dir\\n'); process.stdout.write(process.env.INSTALL_TARGET); }
+else if (process.argv[2] === 'view') {
+  const spec = process.argv[3];
+  const registry = process.env.NPM_CONFIG_REGISTRY || process.env.INSTALL_REGISTRY;
+  fs.appendFileSync(root + '/views', JSON.stringify([registry, ...process.argv.slice(3)]) + '\\n');
+  if (process.env.FAIL_MIRROR && process.env.NPM_CONFIG_REGISTRY) process.exit(1);
+  if (process.env.VIEW_ERROR) { process.stderr.write(process.env.VIEW_ERROR); process.exit(1); }
+  const version = spec.slice(spec.lastIndexOf('@') + 1);
+  process.stdout.write(process.env.VIEW_MATCHES || JSON.stringify(version === 'latest' ? process.env.VIEW_LATEST : version));
+}
 else if (process.argv[2] === 'config') { process.stdout.write(process.env.INSTALL_REGISTRY); }
 else if (process.argv[2] === 'root' || process.argv[2] === 'prefix') { process.stdout.write(process.env.INSTALL_TARGET); }
 else {
@@ -527,14 +536,20 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
       })
     )
     await symlink(cli, executable)
-    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.3.0-rc.5' }))
+    state.china = true
+    state.env = { VIEW_LATEST: '0.3.0-rc.5', FAIL_MIRROR: '1' }
     const service = new LocalAgentInstallService()
     expect(await service.getVersion('deepseek-harness', true)).toEqual({
       current: '0.3.0-rc.4',
       latest: '0.3.0-rc.5',
       canUpgrade: true
     })
-    expect(fetch).toHaveBeenCalledWith('https://registry.npmjs.org/%40deepseek-ai%2Fdsh/latest', expect.anything())
+    const views = (await readFile(path.join(state.root, 'views'), 'utf8')).trim().split('\n')
+    expect(views.map((line) => JSON.parse(line).slice(0, 2))).toEqual([
+      ['https://registry.npmmirror.com', '@deepseek-ai/dsh@latest'],
+      ['https://registry.npmjs.org/', '@deepseek-ai/dsh@latest']
+    ])
+    state.china = false
     expect(await service.install('deepseek-harness', '0.3.0-rc.5')).toMatchObject({ ok: true, reused: false })
     expect(await service.uninstall('deepseek-harness', executable)).toEqual({ ok: true })
     expect(await installCalls()).toEqual([
@@ -586,6 +601,78 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({ ok: false, reason, detail })
   })
 
+  it('identifies the requested CLI when npm view only reports the missing version', async () => {
+    state.env.VIEW_ERROR = 'npm error code E404\nnpm error 404 No match found for version 1.2.3'
+    expect(await new LocalAgentInstallService().installCli({ name: 'codex', targetVersion: '1.2.3' })).toMatchObject({
+      ok: false,
+      reason: 'package_resolution',
+      detail: expect.stringContaining('@openai/codex@1.2.3')
+    })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+  })
+
+  it('installs a CLI version range that matches several npm releases', async () => {
+    state.name = 'codex'
+    state.env.VIEW_MATCHES = JSON.stringify(['0.153.0', '0.153.1', '0.153.4'])
+    expect(await new LocalAgentInstallService().installCli({ name: 'codex', targetVersion: '0.153' })).toMatchObject({
+      ok: true,
+      reused: false
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '@openai/codex@0.153']])
+  })
+
+  it('checks a current uv agent against PyPI without probing its installation owner', async () => {
+    state.name = 'vibe-acp'
+    await writeRunnableStub(path.join(state.root, 'vibe-acp'), '#!/usr/bin/env node\nconsole.log("2.1.0")\n')
+    vi.mocked(fetch).mockResolvedValue(Response.json({ info: { version: '2.1.0' } }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('mistral-vibe', true)).toEqual({
+      current: '2.1.0',
+      latest: '2.1.0',
+      canUpgrade: false
+    })
+    expect(fetch).toHaveBeenCalledWith('https://pypi.org/pypi/mistral-vibe/json', expect.anything())
+    expect(fs.existsSync(path.join(state.root, 'probes'))).toBe(false)
+    vi.mocked(fetch).mockResolvedValue(Response.json({ info: { version: '2.2.0' } }))
+    expect(await service.getVersion('mistral-vibe', true)).toMatchObject({ current: '2.1.0', latest: '2.2.0' })
+    expect(fs.existsSync(path.join(state.root, 'probes'))).toBe(true)
+  })
+
+  it('checks the configured npm registry before offering and installing an update', async () => {
+    state.name = 'omp'
+    state.china = true
+    state.env = { NPM_CONFIG_REGISTRY: 'https://packages.example.org', VIEW_LATEST: '19.8.7' }
+    const directory = path.join(state.root, '@oh-my-pi/pi-coding-agent')
+    const executable = await writeRunnableStub(path.join(directory, 'cli.js'))
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({
+        name: '@oh-my-pi/pi-coding-agent',
+        version: '19.8.6',
+        bin: { omp: 'cli.js' }
+      })
+    )
+    await symlink(executable, path.join(state.root, 'omp'))
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '19.8.9' }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('omp', true)).toEqual({
+      current: '19.8.6',
+      latest: '19.8.7',
+      canUpgrade: true
+    })
+    expect(await readFile(path.join(state.root, 'views'), 'utf8')).toContain('https://packages.example.org')
+    const detail =
+      'npm error code ETARGET\nnpm error notarget No matching version found for @oh-my-pi/pi-coding-agent@19.8.7'
+    state.env.VIEW_ERROR = detail
+    expect(await service.install('omp', '19.8.7')).toMatchObject({
+      ok: false,
+      reason: 'package_resolution',
+      detail: expect.stringContaining(detail)
+    })
+    expect(fs.existsSync(path.join(state.root, 'calls'))).toBe(false)
+    expect(await service.getVersion('omp', true)).toEqual({ current: '19.8.6', canUpgrade: false })
+  })
+
   it('reads a system package version without launching the agent and finds a newer release', async () => {
     const directory = path.join(state.root, '@kilocode', 'cli')
     await mkdir(directory, { recursive: true })
@@ -596,6 +683,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     await writeFile(path.join(directory, 'cli.js'), 'throw new Error("must not execute")')
     await symlink(path.join(directory, 'cli.js'), path.join(state.root, 'kilo'))
     const service = new LocalAgentInstallService()
+    state.env.VIEW_LATEST = '7.8.1'
     expect(await service.getVersion('kilo', false)).toEqual({ current: '7.7.0', canUpgrade: false })
     vi.mocked(fetch).mockImplementation(
       async (url) =>
@@ -641,6 +729,7 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
       incompatiblePath: executable,
       version: '0.0.348'
     })
+    state.env.VIEW_LATEST = '1.0.116'
     expect(await service.getVersion('copilot', true)).toEqual({
       current: '0.0.348',
       latest: '1.0.116',
@@ -1477,6 +1566,7 @@ process.exit(0);
 const fs = require('fs');
 const args = process.argv.slice(2);
 if (args[0] === 'root' || args[0] === 'prefix') { process.stdout.write(${JSON.stringify(siblingRoot)}); }
+else if (args[0] === 'view') { process.stdout.write(JSON.stringify('0.2.0')); }
 else if (args[0] === 'config') { process.stdout.write('https://registry.npmjs.org/'); }
 else { fs.appendFileSync(${JSON.stringify(siblingCalls)}, JSON.stringify(args) + '\\n'); }
 `
@@ -1656,6 +1746,8 @@ const args = process.argv.slice(2);
 const root = process.env.INSTALL_ROOT;
 if (args[0] === 'root' || args[0] === 'prefix' || (args[0] === 'tool' && args[1] === 'dir')) {
   process.stdout.write(process.env.INSTALL_TARGET);
+} else if (args[0] === 'view') {
+  process.stdout.write(JSON.stringify(args[1].endsWith('@latest') ? ${JSON.stringify(latestVersion)} : args[1].split('@').pop()));
 } else if (args[0] === 'config') {
   process.stdout.write(process.env.INSTALL_REGISTRY);
 } else {
