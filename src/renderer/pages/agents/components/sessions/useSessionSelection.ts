@@ -12,6 +12,9 @@ import { isAgentSessionNotFoundError } from '@shared/ipc/errors/ai'
 
 const logger = loggerService.withContext('AgentSessions')
 
+/** `ai.agent.session.delete` rejects more than 200 ids per request (src/shared/ipc/schemas/ai.ts). */
+const DELETE_CHUNK_SIZE = 200
+
 /** What the selection cluster needs from the list it sits above. */
 export interface SessionSelectionDeps {
   activeSessionIdRef: { current: string | null }
@@ -93,15 +96,20 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       bulkArchivingSessionsRef.current = true
       setIsBulkArchivingSessions(true)
       try {
-        const result = await deleteSessions(sessionIds)
-        if (!result) {
-          if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
-            setActiveSessionId(activeSessionIdAtStart)
+        // The delete route accepts at most DELETE_CHUNK_SIZE ids per request, and a fully loaded
+        // session list can select more than that, so archive the selection in chunks.
+        const deletedIds: string[] = []
+        for (let index = 0; index < sessionIds.length; index += DELETE_CHUNK_SIZE) {
+          const result = await deleteSessions(sessionIds.slice(index, index + DELETE_CHUNK_SIZE))
+          if (!result) {
+            if (replacement && wasActive && activeSessionIdRef.current === replacement.id) {
+              setActiveSessionId(activeSessionIdAtStart)
+            }
+            return
           }
-          return
+          deletedIds.push(...result.deletedIds)
         }
 
-        const deletedIds = [...result.deletedIds]
         if (deletedIds.length === 0) {
           toast.info(t('recycle_bin.already_moved'))
           return
