@@ -176,7 +176,10 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({
     trigger: vi.fn(),
     isLoading: false
-  })
+  }),
+  // The session metrics bar reads its aggregate through the data API; these tests do not exercise it.
+  useQuery: () => ({ data: undefined, mutate: vi.fn() }),
+  useDataChange: () => undefined
 }))
 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
