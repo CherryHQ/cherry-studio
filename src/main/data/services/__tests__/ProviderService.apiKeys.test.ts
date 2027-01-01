@@ -229,22 +229,31 @@ describe('ProviderService API keys', () => {
   })
 
   it('rotates the revision when a vault-backed key is replaced through either write path', async () => {
-    await seedProvider()
+    // Its own provider: replacing the whole key list on the shared 'openai' row would leave the
+    // later tests in this file looking at a different set of keys.
+    await dbh.db.insert(userProviderTable).values({
+      providerId: 'vault-probe',
+      name: 'Vault probe',
+      orderKey: generateOrderKeyBetween(null, null),
+      apiKeys: []
+    })
+    const keysOf = () => Promise.resolve(providerService.getApiKeysForRuntime('vault-probe'))
+
     // Go through the service so the stored value is a vault reference, which is the production
     // shape; a plaintext seed would hide the overwrite-then-read ordering.
-    providerService.addApiKey('openai', 'sk-vault-new', 'Vault')
-    const added = (await readApiKeys()).find((entry) => entry.key === 'sk-vault-new')!
+    providerService.addApiKey('vault-probe', 'sk-vault-new', 'Vault')
+    const added = (await keysOf()).find((entry) => entry.key === 'sk-vault-new')!
     expect(added.revision).toEqual(expect.any(String))
 
-    providerService.updateApiKey('openai', added.id, { key: 'sk-vault-edited' })
-    const afterEdit = (await readApiKeys()).find((entry) => entry.id === added.id)!
+    providerService.updateApiKey('vault-probe', added.id, { key: 'sk-vault-edited' })
+    const afterEdit = (await keysOf()).find((entry) => entry.id === added.id)!
     expect(afterEdit.key).toBe('sk-vault-edited')
     expect(afterEdit.revision).not.toBe(added.revision)
 
-    providerService.replaceApiKeys('openai', [
+    providerService.replaceApiKeys('vault-probe', [
       { id: added.id, key: 'sk-vault-replaced', label: 'Vault', isEnabled: true, revision: afterEdit.revision }
     ])
-    const afterReplace = (await readApiKeys()).find((entry) => entry.id === added.id)!
+    const afterReplace = (await keysOf()).find((entry) => entry.id === added.id)!
     expect(afterReplace.key).toBe('sk-vault-replaced')
     expect(afterReplace.revision).not.toBe(afterEdit.revision)
   })
