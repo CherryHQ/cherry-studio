@@ -793,6 +793,13 @@ describe('CaptionWindow', () => {
         expect(screen.queryByText(NOT_SENT)).not.toBeInTheDocument()
       })
 
+      it('explains the crossed-out cloud, which has no room for words in a narrow window', async () => {
+        const { user } = await openWithTimers(snapshot('paused', { state: { reason: 'user', engine: CLOUD } }))
+        await user.hover(screen.getByText(NOT_SENT, read))
+        await act(() => vi.advanceTimersByTimeAsync(1_000))
+        expect(screen.getByRole('tooltip')).toHaveTextContent(NOT_SENT)
+      })
+
       it('calls a demo a demo, because it hears no audio', async () => {
         await open(snapshot('running', { state: { engine: { ...CLOUD, demo: 'conversation' } } }))
         expect(screen.getByText('Demo engine in the cloud', read)).toBeInTheDocument()

@@ -118,7 +118,7 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
           disabled={!listening && !paused}
           onClick={paused ? props.onResume : props.onPause}>
           {paused ? <Play /> : <Pause />}
-          {paused && <span className="@max-lg:hidden">{pauseLabel}</span>}
+          {paused && <span className="@max-xl:hidden">{pauseLabel}</span>}
         </Button>
       </Hint>
       <Hint label={t('interpretation.caption.action.stop')} {...hint}>
