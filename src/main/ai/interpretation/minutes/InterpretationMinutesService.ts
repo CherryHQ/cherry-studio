@@ -66,14 +66,10 @@ export class InterpretationMinutesService extends BaseService {
         if (state.phase === 'stopped' || state.phase === 'failed') void this.startAutomatically(state.sessionId)
       })
     )
+    // Also fires when the plugin is switched off.
     this.registerDisposable(
       sessions.onTranscriptCleared((sessionId) => {
         if (this.run?.transcript.sessionId === sessionId) this.discard()
-      })
-    )
-    this.registerDisposable(
-      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
-        if (!enabled) this.discard()
       })
     )
   }

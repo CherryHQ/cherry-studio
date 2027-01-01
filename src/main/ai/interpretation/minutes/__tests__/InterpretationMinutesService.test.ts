@@ -45,7 +45,7 @@ const providers = [
   { providerId: 'proxy', name: 'Local proxy', baseUrl: 'http://localhost:8080/v1' }
 ]
 const models = [
-  ['service-a', 'writer', { contextWindow: 128_000 }],
+  ['service-a', 'writer', { contextWindow: 128_000, capabilities: ['function-call' as const] }],
   ['service-a', 'other', {}],
   ['service-a', 'small', { contextWindow: 24_000 }],
   ['service-a', 'off', { isEnabled: false }],
