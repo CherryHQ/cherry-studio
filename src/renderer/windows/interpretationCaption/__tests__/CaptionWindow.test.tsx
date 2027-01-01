@@ -196,6 +196,28 @@ describe('CaptionWindow', () => {
       expect(status()).toBe(text)
     })
 
+    it.each([
+      [3_000, 'The connection was lost. 5 s have no captions.'],
+      [6_500, '']
+    ])('tells about a gap for the same time before and after a reload, without pauses (%i ms)', async (ms, text) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const gap = { fromMs: 1_000, toMs: 6_000, reason: 'connection-lost' as const }
+      const clock = (elapsedMs: number, running = true) => ({ elapsedMs, running })
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      const { unmount } = await open(snapshot('running', { segments, clock: clock(6_000) }))
+      await send({ type: 'gap', gap })
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      await send({ type: 'state', state: stateOf('paused', { reason: 'user' }), clock: clock(8_000, false) })
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      await send({ type: 'state', state: stateOf('running'), clock: clock(8_000) })
+      await act(() => vi.advanceTimersByTimeAsync(ms - 2_000))
+      expect(status()).toBe(text)
+
+      unmount()
+      await open(snapshot('running', { segments, gaps: [gap], clock: clock(6_000 + ms) }))
+      expect(status()).toBe(text)
+    })
+
     it('keeps telling about a gap when a negligible one follows', async () => {
       await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
       await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
