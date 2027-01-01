@@ -133,6 +133,23 @@ describe('PRESET_MCP_SERVERS', () => {
     }
   })
 
+  it('keeps Brewser opt-in on the local address and prompts before scripts, signed-in requests and files', () => {
+    const server = preset(BuiltinMcpServerNames.brewser)!
+    expect(server).toMatchObject({
+      type: 'streamableHttp',
+      baseUrl: 'http://127.0.0.1:8080/mcp',
+      isActive: false
+    })
+    expect(server.headers).toBeUndefined()
+    const installed = { ...server, id: 'brewser', isActive: true }
+    for (const tool of ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'prompt' })
+    }
+    for (const tool of ['space_create', 'page_navigate', 'page_snapshot', 'run_hand_off']) {
+      expect(resolveMcpSourceToolAccess(installed, { name: tool })).toEqual({ enabled: true, approval: 'auto' })
+    }
+  })
+
   it('keeps Markdown Registry opt-in, sends no credentials and prompts before a file or draft is sent', () => {
     const server = preset(BuiltinMcpServerNames.markdownregistry)!
     // The seeder writes this URL onto installed rows, so the exact endpoint is the contract.

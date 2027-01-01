@@ -6500,6 +6500,7 @@
   "settings.mcp.builtinServers": "組み込みサーバー",
   "settings.mcp.builtinServersDescriptions.automatio": "自動化、コーディング、調査のための AI エージェント。Automatio アカウントが必要です（無料で開始できます）。ツールの呼び出しにはクレジットを使用します。",
   "settings.mcp.builtinServersDescriptions.brave_search": "Brave検索APIを統合したMCPサーバーの実装で、ウェブ検索とローカル検索の両機能を提供します。BRAVE_API_KEY環境変数の設定が必要です",
+  "settings.mcp.builtinServersDescriptions.brewser": "自分でホストし、エージェントと使うブラウザ。ログインや支払いは自分で引き継げます。Brewserの起動が必要。",
   "settings.mcp.builtinServersDescriptions.browser": "ページのスナップショットを確認し、要素のクリックや入力、タブの移動、ダイアログの操作ができます。既定ではバックグラウンドで動作します。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase の MCP サーバー。データベース、クラウド関数、オブジェクトストレージ、静的ホスティング、デプロイを提供します。CloudBase アカウントでのサインインが必要です",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "DiDi MCPサーバーは、地図検索、料金見積もり、注文管理、ドライバー追跡を含むライドシェアサービスを提供します。中国本土でのみ利用可能です。DIDI_API_KEY環境変数の設定が必要です",

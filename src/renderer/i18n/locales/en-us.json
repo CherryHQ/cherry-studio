@@ -6500,6 +6500,7 @@
   "settings.mcp.builtinServers": "Builtin Servers",
   "settings.mcp.builtinServersDescriptions.automatio": "One AI agent for automation, coding and research. Needs an Automatio account (free to start). Tool calls use credits.",
   "settings.mcp.builtinServersDescriptions.brave_search": "An MCP server implementation integrating the Brave Search API, providing both web and local search functionalities. Requires configuring the BRAVE_API_KEY environment variable",
+  "settings.mcp.builtinServersDescriptions.brewser": "A browser you host and use with your agent. Take over to sign in or pay. Needs Brewser running.",
   "settings.mcp.builtinServersDescriptions.browser": "Browse pages with snapshots, click and type into elements, navigate tabs, and handle dialogs. Runs in the background by default.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "CloudBase MCP server for databases, cloud functions, object storage, static hosting and deploys. Requires signing in with a CloudBase account",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "DiDi MCP server providing ride-hailing services including map search, price estimation, order management, and driver tracking. Only available in Mainland China. Requires configuring the DIDI_API_KEY environment variable",

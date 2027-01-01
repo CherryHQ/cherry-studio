@@ -6500,6 +6500,7 @@
   "settings.mcp.builtinServers": "内置服务器",
   "settings.mcp.builtinServersDescriptions.automatio": "用于自动化、编程和研究的 AI 智能体。需要 Automatio 账号（可免费开始）。工具调用会消耗积分。",
   "settings.mcp.builtinServersDescriptions.brave_search": "一个集成了Brave 搜索 API 的 MCP 服务器实现，提供网页与本地搜索双重功能。需要配置 BRAVE_API_KEY 环境变量",
+  "settings.mcp.builtinServersDescriptions.brewser": "自行托管、与智能体一起使用的浏览器。登录或付款时由您接手。需先运行 Brewser。",
   "settings.mcp.builtinServersDescriptions.browser": "通过页面快照浏览网页，点击和输入、切换标签页及处理对话框。默认在后台运行。",
   "settings.mcp.builtinServersDescriptions.cloudbase": "腾讯云开发 CloudBase 的 MCP 服务器，提供数据库、云函数、云存储、静态托管与部署能力。需要通过 CloudBase 账号完成登录授权",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "一个集成了滴滴 MCP 服务器实现，提供网约车服务包括地图搜索、价格预估、订单管理和司机跟踪。仅支持中国大陆地区。需要配置 DIDI_API_KEY 环境变量",

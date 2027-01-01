@@ -6500,6 +6500,7 @@
   "settings.mcp.builtinServers": "내장 서버",
   "settings.mcp.builtinServersDescriptions.automatio": "자동화, 코딩, 리서치를 위한 AI 에이전트입니다. Automatio 계정이 필요합니다(무료로 시작). 도구 호출에는 크레딧이 사용됩니다.",
   "settings.mcp.builtinServersDescriptions.brave_search": "Brave Search API를 통합하여 웹 및 로컬 검색 기능을 제공하는 MCP 서버 구현입니다. BRAVE_API_KEY 환경 변수를 설정해야 합니다",
+  "settings.mcp.builtinServersDescriptions.brewser": "직접 호스팅해 에이전트와 함께 쓰는 브라우저. 로그인이나 결제는 직접 할 수 있습니다. Brewser 실행 필요.",
   "settings.mcp.builtinServersDescriptions.browser": "스냅샷으로 페이지를 탐색하고 요소를 클릭하거나 입력하며, 탭을 이동하고 대화 상자를 처리합니다. 기본적으로 백그라운드에서 실행됩니다.",
   "settings.mcp.builtinServersDescriptions.cloudbase": "데이터베이스, 클라우드 함수, 객체 스토리지, 정적 호스팅 및 배포를 제공하는 CloudBase MCP 서버입니다. CloudBase 계정 인증이 필요합니다",
   "settings.mcp.builtinServersDescriptions.didi_mcp": "지도 검색, 요금 예상, 주문 관리, 기사 위치 추적 등 차량 호출 서비스를 제공하는 DiDi MCP 서버입니다. 중국 본토에서만 사용할 수 있습니다. DIDI_API_KEY 환경 변수를 설정해야 합니다",

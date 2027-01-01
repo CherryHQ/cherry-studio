@@ -253,6 +253,9 @@ const automatioManualApprovalTools = [
   'save_browser_key'
 ] as const
 
+// Require confirmation before Brewser runs a script, sends a request with the page's sign-in, or takes in a file.
+const brewserManualApprovalTools = ['page_evaluate', 'page_fetch', 'page_upload', 'upload_link'] as const
+
 export const PRESET_MCP_SERVERS = freezePresets([
   {
     name: BuiltinMcpServerNames.flomo,
@@ -473,6 +476,17 @@ export const PRESET_MCP_SERVERS = freezePresets([
     toolSettings: requireApproval(automatioManualApprovalTools),
     isActive: false,
     provider: 'Automatio',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.brewser,
+    reference: 'https://brewser.ai/install',
+    type: 'streamableHttp',
+    baseUrl: 'http://127.0.0.1:8080/mcp',
+    toolSettings: requireApproval(brewserManualApprovalTools),
+    isActive: false,
+    provider: 'Brewser',
     installSource: 'builtin',
     isTrusted: true
   }
