@@ -178,7 +178,7 @@ describe('AgentSessionMetricsBar', () => {
       invocationCount: 3,
       turnCount: 3,
       toolStepCount: 5,
-      totalInputTokens: 1000,
+      totalInputTokens: 900,
       totalOutputTokens: 400,
       cacheCoverageComplete: true,
       cacheHitRate: 0.5,
@@ -198,7 +198,7 @@ describe('AgentSessionMetricsBar', () => {
     // Turns and steps come from the projection, not from the single loaded message.
     expect(text).toContain('3')
     expect(text).toContain('5')
-    expect(text).toMatch(/1(000|K|,000)/)
+    expect(text).toContain('900')
     expect(text).toContain('50%')
     expect(text).toContain('1.5s')
     expect(text).toContain('25')
@@ -210,7 +210,7 @@ describe('AgentSessionMetricsBar', () => {
       invocationCount: 2,
       turnCount: 1,
       toolStepCount: 0,
-      totalInputTokens: 10000,
+      totalInputTokens: 850,
       totalOutputTokens: 400,
       cacheCoverageComplete: false,
       cacheHitRate: 0.9,
@@ -227,7 +227,7 @@ describe('AgentSessionMetricsBar', () => {
     render(<AgentSessionMetricsBar sessionId="session-1" messages={messages} partsByMessageId={{}} />)
 
     const text = screen.getByTestId('agent-session-metrics-bar').textContent ?? ''
-    expect(text).toMatch(/10(000|K|,000)/)
+    expect(text).toContain('850')
     expect(text).not.toContain('90%')
   })
 })

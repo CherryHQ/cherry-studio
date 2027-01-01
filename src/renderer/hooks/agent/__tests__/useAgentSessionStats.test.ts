@@ -13,6 +13,11 @@ const sessionId = 'stats-test'
 
 const initialStats: AgentSessionStats = {
   invocationCount: 2,
+  turnCount: 2,
+  toolStepCount: 3,
+  totalInputTokens: 2_000,
+  totalOutputTokens: 322,
+  cacheCoverageComplete: true,
   cacheHitRate: 0.75,
   cacheReadTokens: 1500,
   cacheWriteTokens: 100,

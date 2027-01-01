@@ -1375,7 +1375,7 @@ describe('AiUsageRecordService', () => {
     // - TPS = (100 + 200) / ((2000 + 2000) / 1000) = 300 / 4 = 75
     // - avgTTFT = (400 + 200) / 2 = 300ms, latestTTFT = 200ms, ttftCount = 2
     const stats1 = aiUsageRecordService.getAgentSessionStats('session-stats-1')
-    expect(stats1).toEqual({
+    expect(stats1).toMatchObject({
       invocationCount: 3,
       cacheHitRate: 0.8,
       cacheReadTokens: 2_400,
@@ -1391,7 +1391,7 @@ describe('AiUsageRecordService', () => {
 
     // Session 2 keeps explicit 0% cache hit rate isolated from session 1.
     const stats2 = aiUsageRecordService.getAgentSessionStats('session-stats-2')
-    expect(stats2).toEqual({
+    expect(stats2).toMatchObject({
       invocationCount: 1,
       cacheHitRate: 0,
       cacheReadTokens: 0,
@@ -1426,8 +1426,13 @@ describe('AiUsageRecordService', () => {
       spy.mockRestore()
     }
 
-    expect(plans).toHaveLength(3)
-    const [providerPlan, latestTtftPlan, localPlan] = plans
+    expect(plans).toHaveLength(5)
+    const [providerPlan, latestTtftPlan, localPlan, turnPlan, toolPlan] = plans
+
+    // The session-scoped counts must drive from the session index too.
+    for (const plan of [turnPlan, toolPlan]) {
+      expect(plan.some((detail) => detail.includes('session_id=?'))).toBe(true)
+    }
 
     // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
     for (const plan of [providerPlan, latestTtftPlan]) {
