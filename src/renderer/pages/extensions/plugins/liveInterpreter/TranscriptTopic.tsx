@@ -87,11 +87,10 @@ function KeepSetting({ keeping: { on, choose } }: { readonly keeping: Transcript
   const { t } = useTranslation()
   const label = t('interpretation.settings.transcript.keep')
   return (
-    <section aria-label={label} className="rounded-xl border border-border-subtle px-4 py-3">
+    <section aria-label={label} className="rounded-xl border border-border-subtle px-4 py-1.5">
       <Setting label={label} hint={t('interpretation.settings.transcript.keep_hint')}>
         <Switch size="sm" aria-label={label} checked={on} onCheckedChange={choose} />
       </Setting>
-      <p className="text-xs text-muted-foreground">{t('interpretation.settings.transcript.keep_description')}</p>
     </section>
   )
 }
