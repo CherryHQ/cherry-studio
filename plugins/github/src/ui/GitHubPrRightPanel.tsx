@@ -740,6 +740,16 @@ export function GitHubPrRightPanel({
         onTabChange={setTab}
         diffData={diffData}
         loadingDiff={diffLoading}
+        diffError={diffError}
+        onRetryDiff={() => {
+          const baseRefOid = detail?.baseRefOid || model.baseRefOid
+          const headRefOid = detail?.headRefOid || model.headRefOid
+          if (selectedCommitOid || (baseRefOid && headRefOid)) {
+            void loadDiffAndFilesSlice(baseRefOid, headRefOid, selectedCommitOid)
+          } else {
+            void loadOverviewSlice()
+          }
+        }}
         selectedCommitOid={selectedCommitOid}
         onSelectCommit={setSelectedCommitOid}
         submitting={submitting}

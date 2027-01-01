@@ -759,7 +759,7 @@ export function GitHubPrCodeTab({
     setSelectedFilePath(path)
     setCollapsedFiles((prev) => ({ ...prev, [path]: false }))
     window.requestAnimationFrame(() => {
-      fileCardRefs.current.get(path)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      fileCardRefs.current.get(path)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
     })
   }, [])
 

@@ -160,6 +160,8 @@ export function GitHubPrDetailView({
   onTabChange,
   diffData,
   loadingDiff,
+  diffError = null,
+  onRetryDiff,
   selectedCommitOid,
   onSelectCommit,
   submitting,
@@ -239,6 +241,8 @@ export function GitHubPrDetailView({
   readonly onTabChange: (tab: PrDetailTabKey) => void
   readonly diffData: { readonly diff: string; readonly truncated: boolean; readonly commitOid?: string } | null
   readonly loadingDiff: boolean
+  readonly diffError?: string | null
+  readonly onRetryDiff?: () => void
   readonly selectedCommitOid: string | null
   readonly onSelectCommit: (oid: string | null) => void
   readonly submitting: boolean
@@ -521,7 +525,18 @@ export function GitHubPrDetailView({
         {/* Code Tab: Full-Height Host-Aligned Diff + Review Threads */}
         {resolvedTab === 'code' ? (
           <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
-            {detail ? (
+            {diffError && !diffData && !loadingDiff ? (
+              <div className="p-4">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2.5 text-xs text-error-subtle-foreground">
+                  <span className="truncate">{diffError}</span>
+                  {onRetryDiff && (
+                    <Button type="button" variant="outline" size="sm" className="h-7 shrink-0" onClick={onRetryDiff}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : detail ? (
               <GitHubPrCodeTab
                 prKey={prKey}
                 detail={detail}

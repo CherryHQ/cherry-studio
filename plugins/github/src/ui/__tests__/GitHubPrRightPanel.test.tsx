@@ -769,8 +769,8 @@ describe('GitHubPrRightPanel', () => {
     )
     await waitFor(() => expect(screen.getByText(fullA.title)).toBeTruthy())
 
-    // F3: Failed checks tab attempts once and renders scoped Retry without looping.
-    fireEvent.click(screen.getByText('pr.tabs.checks'))
+    // F3: Failed hover CI popover attempts once and shows scoped error without looping.
+    fireEvent.click(screen.getByTestId('github-pr-checks-hover-row'))
     await screen.findByText('Checks API offline')
     await new Promise((r) => setTimeout(r, 40))
     expect(mockRpcClient.pr.checks).toHaveBeenCalledTimes(1)
@@ -785,7 +785,7 @@ describe('GitHubPrRightPanel', () => {
     // F2: Explicit Retry sees mismatched files revision (headB vs headA), discards stale diff, and reloads overview+diff for headB.
     fireEvent.click(within(screen.getByText('Diff API offline').closest('div')!).getByText('common.retry'))
     await waitFor(() => expect(mockRpcClient.pr.overview).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.getByText('src/b.ts')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('diff-view-src/b.ts')).toBeTruthy())
     expect(mockRpcClient.inbox.diff).toHaveBeenLastCalledWith(
       expect.objectContaining({ baseRefOid: baseOid, headRefOid: headB })
     )
