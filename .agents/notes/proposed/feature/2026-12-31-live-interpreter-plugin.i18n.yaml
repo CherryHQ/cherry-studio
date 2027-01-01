@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-live-interpreter-plugin.md
-2026-12-31-live-interpreter-plugin.md: 089725bbc8c4751fd5d43a60dcb13695cff31a74
-2026-12-31-live-interpreter-plugin.zh.md: 55a65b574858a68bdc19710fd19fae2ba89fd5d2
+2026-12-31-live-interpreter-plugin.md: 6048e0af70b8208b091de9998f3d995e2e9041bf
+2026-12-31-live-interpreter-plugin.zh.md: 9233fbced71919a6d9576954941a9f85c5ef0180

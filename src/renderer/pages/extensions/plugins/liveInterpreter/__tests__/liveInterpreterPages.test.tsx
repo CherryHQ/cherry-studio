@@ -419,12 +419,17 @@ describe('the local models', () => {
   it.each([
     ['before', MISSING],
     ['after', READY]
-  ])('tells the size and the version of a model %s the installation', async (_when, status) => {
+  ])('tells the size of a model %s the installation, and its version on hover', async (_when, status) => {
     await modelStatus(status, status)
     openAt(RECOGNITION)
-    expect(await screen.findByText(/ · 200 MB · Version 689ff18$/)).toBeVisible()
-    // A branch name is no version.
-    expect(row('Translation').getByText(/ · 1000 MB$/)).toBeVisible()
+    await userEvent.hover(await screen.findByText('200 MB'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Version 689ff18')
+  })
+
+  it('takes no branch name for a version', async () => {
+    openAt(RECOGNITION)
+    await userEvent.hover(await screen.findByText('1000 MB'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('leaves out what an earlier download has kept', async () => {

@@ -1,6 +1,7 @@
 import { Check, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LocalModelDownloadProgress } from '@renderer/components/LocalModelDownloadProgress'
@@ -73,11 +74,6 @@ function ModelRow({ model, onChoose }: RowProps) {
   const { weightBytes, display } = catalog?.models.find(({ id }) => id === model.bundleId) ?? {}
   // Models have no release numbers. A branch name such as `main` would not say which files these are.
   const version = display?.revision?.match(/^[0-9a-f]{7}(?=[0-9a-f]{33}$)/)?.[0]
-  const facts = [
-    listLanguages(model.languages),
-    weightBytes && formatFileSize(weightBytes),
-    version && t('interpretation.settings.model_version', { version })
-  ]
   const Row = onChoose ? 'label' : 'div'
   return (
     <Row className="group relative block rounded-lg px-3 py-2 has-checked:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50 [&:not(label)]:bg-accent/50 [label&]:cursor-pointer">
@@ -98,7 +94,15 @@ function ModelRow({ model, onChoose }: RowProps) {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm leading-6">{model.name}</span>
           <span className="block text-xs leading-5 text-muted-foreground tabular-nums">
-            {facts.filter(Boolean).join(' · ')}
+            {listLanguages(model.languages)}
+            {weightBytes && (
+              <>
+                {' · '}
+                <Tooltip content={version && t('interpretation.settings.model_version', { version })} asChild>
+                  <span>{formatFileSize(weightBytes)}</span>
+                </Tooltip>
+              </>
+            )}
           </span>
         </span>
         <ModelState model={model} />
