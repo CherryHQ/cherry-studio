@@ -20,6 +20,7 @@ import { Button } from '@cherrystudio/ui/components/primitives/button'
 import { Checkbox } from '@cherrystudio/ui/components/primitives/checkbox'
 import { ControlRow } from '@cherrystudio/ui/components/primitives/control-row'
 import { DropdownMenuItem } from '@cherrystudio/ui/components/primitives/dropdown-menu'
+import { Icon as UiIcon } from '@cherrystudio/ui/components/primitives/icon'
 import { Input } from '@cherrystudio/ui/components/primitives/input'
 import { Label } from '@cherrystudio/ui/components/primitives/label'
 import { Progress } from '@cherrystudio/ui/components/primitives/progress'
@@ -366,20 +367,21 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
           fallback={genUiIcons[props.name]}
           aria-hidden
           size={size}
-          className={cn(className, TEXT_TONE[props.tone], props.tone !== 'default' && 'lucide-custom')}
+          tone={props.tone}
+          className={className}
         />
       )
     },
     Image: ({ props }) => <GenUiImage {...props} />,
     Metric: ({ props }) => {
-      const Icon = props.trend && TREND_ICON[props.trend]
+      const TrendIcon = props.trend && TREND_ICON[props.trend]
       return (
         <div className="flex min-w-0 flex-col gap-1 wrap-anywhere">
           <span className="text-xs text-muted-foreground">{props.label}</span>
           <span className="text-2xl font-semibold tabular-nums">{props.value}</span>
           {props.delta && (
             <span className={cn('flex items-center gap-1 text-xs', METRIC_TONE[props.tone])}>
-              {Icon && <Icon size={14} aria-hidden className="shrink-0" />}
+              {TrendIcon && <UiIcon icon={TrendIcon} size="sm" />}
               {props.delta}
             </span>
           )}
@@ -423,7 +425,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
               <TableRow className="@max-md/gen-table:flex @max-md/gen-table:flex-wrap @max-md/gen-table:items-center @max-md/gen-table:gap-x-3">
                 {props.columns.map((column) => {
                   const direction = column.key === props.sort?.key ? props.sort.direction : undefined
-                  const Icon =
+                  const SortIcon =
                     direction === 'ascending' ? ArrowUp : direction === 'descending' ? ArrowDown : ArrowUpDown
                   return (
                     <TableHead
@@ -449,7 +451,7 @@ export const { registry: genUiRegistry } = defineRegistry(catalog, {
                             )
                           }>
                           {column.label}
-                          <Icon aria-hidden className="size-3" />
+                          <UiIcon icon={SortIcon} size="xs" />
                         </Button>
                       ) : (
                         column.label

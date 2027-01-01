@@ -126,6 +126,11 @@ override a caller's semantic foreground. Fix conflicting defaults in the owning 
 - An explicit Lucide color inside `Button` must follow its
   [icon color contract](./packages/ui/README.md#icon-colors), including the `lucide-custom` marker. A foreground
   utility alone does not override the button's inherited-icon rule.
+- For standalone semantic/status icons, cross-boundary plugin/GenUI icons, or icons that specify both size and
+  tone/stroke, prefer [`<Icon />`](./packages/ui/README.md#icon) from `@cherrystudio/ui` (`size` token, default
+  `1.5` stroke weight, automatic `lucide-custom` on non-default tones, and `aria-hidden`). Plain Lucide children
+  inside container primitives that already govern icon size and `currentColor` (`Button`, `ItemMedia`, menus) do
+  not need an extra `<Icon />` wrapper.
 - Apply the same treatment to alternate icons: loading, start/stop, open, retry, and upgrade states.
 - Verify the rendered result beside adjacent controls in light and dark themes. Inspect computed icon colors when
   inheritance is involved; a class name or a passing type check is not evidence of the displayed color.

@@ -110,4 +110,64 @@ describe('metaTools', () => {
       )
     }
   })
+
+  it('scopes server filters to server identity without matching other servers tool names or prefix-colliding servers (#31499)', () => {
+    const catalog = [
+      makeMapped('ext:srv-cal/list_events', 'ext_calendar__list_events', 'Calendar', 'List calendar events'),
+      makeMapped('ext:srv-cal/create_event', 'ext_calendar__create_event', 'Calendar', 'Create a calendar event'),
+      makeMapped(
+        'ext:srv-rep/export_calendar_report',
+        'ext_reports__export_calendar_report',
+        'Reports',
+        'Export calendar usage report'
+      ),
+      makeMapped('ext:srv-rep/share_report', 'ext_reports__share_report', 'Reports', 'Share reports'),
+      makeMapped(
+        'ext:srv-cal-arch/archive_events',
+        'ext_calendar_archive__archive_events',
+        'Calendar Archive',
+        'Archive old events'
+      )
+    ]
+
+    // Exact server filter must return only Calendar tools, excluding Reports/export_calendar_report and Calendar Archive.
+    const calendarOnly = searchGatewayTools(catalog, { server: 'Calendar' })
+    expect(calendarOnly.total).toBe(2)
+    expect(calendarOnly.matches.map((m) => m.wireName).sort()).toEqual([
+      'ext_calendar__create_event',
+      'ext_calendar__list_events'
+    ])
+
+    // Cross-server tool name query inside Calendar scope must never return Reports' export_calendar_report.
+    const crossServerQuery = searchGatewayTools(catalog, {
+      server: 'Calendar',
+      query: 'export_calendar_report',
+      limit: 1
+    })
+    expect(crossServerQuery.matches.every((m) => m.server === 'Calendar')).toBe(true)
+    expect(crossServerQuery.matches.some((m) => m.tool === 'export_calendar_report')).toBe(false)
+
+    // Cross-server tool name with no token overlap returns 0 matches inside Calendar scope.
+    expect(searchGatewayTools(catalog, { server: 'Calendar', query: 'share_report', limit: 1 })).toEqual({
+      total: 0,
+      matches: []
+    })
+
+    // Substring fallback still checks only server identifiers, never tool names from Reports.
+    const partialCal = searchGatewayTools(catalog, { server: 'cal' })
+    expect(partialCal.matches.every((m) => m.server !== 'Reports')).toBe(true)
+    expect(partialCal.matches.map((m) => m.wireName).sort()).toEqual([
+      'ext_calendar__create_event',
+      'ext_calendar__list_events',
+      'ext_calendar_archive__archive_events'
+    ])
+
+    // Reports filter works as control and includes export_calendar_report.
+    const reportsOnly = searchGatewayTools(catalog, { server: 'Reports' })
+    expect(reportsOnly.total).toBe(2)
+    expect(reportsOnly.matches.map((m) => m.tool).sort()).toEqual(['export_calendar_report', 'share_report'])
+
+    // Unknown server filter returns 0 matches rather than falling back to the global catalog.
+    expect(searchGatewayTools(catalog, { server: 'UnknownServer' })).toEqual({ total: 0, matches: [] })
+  })
 })

@@ -157,7 +157,7 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
 
 ## Using OakLM as a Custom AI Service Provider
 
-[OakLM](https://oaklm.com/) is a prepaid, text-only inference API for DeepSeek, GLM, Kimi and Qwen models. It has OpenAI-compatible and Anthropic-compatible endpoints.
+[OakLM](https://oaklm.com/) is a prepaid inference API for DeepSeek, GLM, Kimi, Gemini and other models. Most of them read images as well as text. It has OpenAI-compatible and Anthropic-compatible endpoints.
 
 1.  **Get an API Key:** Create an account at [oaklm.com](https://oaklm.com/#signup), add credit or choose a plan in **Billing**, then create a key in **API keys**. The key is shown only once.
 2.  **Add OakLM in Cherry Studio:**
