@@ -143,6 +143,37 @@ describe('PaintingSettings output format note', () => {
   })
 })
 
+  it('does not list the auto selection mode as an output format', () => {
+    const support = ModelListSchema.parse(catalog).models.find(
+      (model) => model.id === 'gpt-image-2-6-flare'
+    )?.imageGeneration
+    if (!support?.modes.generate) throw new Error('Missing generation support')
+    support.modes.generate.supports = { outputFormat: { type: 'enum', options: ['auto', 'svg'] } }
+    vi.mocked(useImageGenerationSupport).mockReturnValue(support)
+    renderSettings()
+    const note = screen.getByTestId('painting-output-format-note')
+    expect(note).toHaveTextContent('Supported output formats: SVG.')
+    expect(note).not.toHaveTextContent('AUTO')
+  })
+
+  it('narrows the note to PNG while the Seedream transparent preset is active', () => {
+    vi.mocked(useImageGenerationSupport).mockReturnValue({
+      modes: {
+        generate: {
+          supports: {
+            outputFormat: { type: 'enum', options: ['jpeg', 'png'] },
+            background: { type: 'enum', options: ['auto', 'transparent'] }
+          }
+        }
+      }
+    })
+    renderSettings({ model: 'doubao-seedream-5-5', params: { outputFormat: 'png', background: 'transparent' } })
+    const note = screen.getByTestId('painting-output-format-note')
+    expect(note).toHaveTextContent('Supported output formats: PNG.')
+    expect(note).not.toHaveTextContent('JPEG')
+  })
+})
+
 it.each(['image-01', 'image-01-live'])(
   'does not describe MiniMax %s response delivery as an image encoding',
   (modelId) => {

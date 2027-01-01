@@ -96,10 +96,16 @@ const PaintingSettings: FC<PaintingSettingsProps> = ({
   )
 
   const outputFormatItem = configItems.find((item) => item.key === 'outputFormat')
-  const outputFormats =
-    outputFormatItem && outputFormatItem.outputFormatKind !== 'delivery'
+  // `auto` is a selection mode rather than an encoding, so it never appears in the list of formats.
+  // Transparent Asset locks Seedream to transparent PNG and hides the format controls, so the note
+  // narrows to PNG instead of listing formats the preset cannot produce.
+  const outputFormats = transparentAsset
+    ? 'PNG'
+    : outputFormatItem && outputFormatItem.outputFormatKind !== 'delivery'
       ? resolveItemOptions(outputFormatItem, paintingParams)
-          .map((option) => String(option.value).toUpperCase())
+          .map((option) => String(option.value))
+          .filter((value) => value.toLowerCase() !== 'auto')
+          .map((value) => value.toUpperCase())
           .join(', ')
       : ''
 
