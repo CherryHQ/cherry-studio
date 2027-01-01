@@ -47,10 +47,12 @@ Three of these meetings, recorded with the room microphone, then ran through the
 
 | Question | Result |
 | --- | --- |
-| Captions with the right speaker, a wrong one, none | 87.5%, 2.4%, 10.2% |
+| Captions with the right speaker, a wrong one, none | 87.4%, 2.3%, 10.3% |
 | When the final label is known, measured from the complete caption, at normal speed | Usually before that; 95% within 0.7 s, all within 1.1 s |
 | Captions with at least three words of a second person, without and with cuts | 6.7%, 1.5% |
 | Load of the speaker model | With WebGPU 0.09 s for each second of sound, 0.03 of a processor core and 250 MB of memory. Without it 0.7 of a core. |
+
+The first row was counted again from the recorded labels, with every early label taken back that the complete caption did not confirm. That concerned three captions, two right ones and a wrong one.
 
 ## Bounded context and domain model
 
@@ -58,7 +60,7 @@ Three of these meetings, recorded with the room microphone, then ran through the
 - **Voice activity** — for every 10 ms, which voices speak. This is all that leaves the model's process.
 - **Voice features** — what the model remembers in order to know a voice again within the session. They stay in its process.
 - **Speaker** — a voice that has a caption. It has an ID, a number that never changes and perhaps a name.
-- **Label** — the link from a caption to a speaker. It can come after the caption and can be corrected.
+- **Label** — the link from a caption to a speaker. It can come after the caption, and it can be corrected or taken back.
 - **Change of voice** — the session time at which someone else begins to speak for longer than a short "mm-hm".
 
 For example, caption `s7` appears without a speaker. A moment later its voice is clear, and the service publishes that `s7` belongs to speaker 2. Someone types "Anna" for speaker 2, and every caption of speaker 2 shows "Anna", including the ones that follow.
@@ -81,7 +83,7 @@ The recognisers share one process, which works on one thing at a time. The speak
 
 | Part | Uses |
 | --- | --- |
-| Caption window | `speaker` of a caption: missing, or `id`, `number`, `name` and `match`. It shows the name if there is one, otherwise the number, and nothing while `speaker` is missing. `match` is `none` for a voice that was told apart and `manual` once somebody typed a name. The event `speaker` changes captions that were shown before. |
+| Caption window | `speaker` of a caption: missing, or `id`, `number`, `name` and `match`. It shows the name if there is one, otherwise the number, and nothing while `speaker` is missing. `match` is `none` for a voice that was told apart and `manual` once somebody typed a name. The event `speaker` changes captions that were shown before, and removes their speaker if it carries none. |
 | Settings page | The preference above as a switch. The model is installed through `local_model.download`, like every other, and `local_model.statuses` says whether it is there. Switching on without the model leads to its download. |
 | Kept transcripts | The ID, number and name of the speaker of each caption, and later changes from `speaker` events. Nothing about voices. |
 
@@ -97,10 +99,10 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 
 ## Invariants
 
-- Voice features exist only in the memory of the speaker model's process. That process ends with the session. They are never written to disk or a log, and never sent to another process.
+- Voice features exist only in the memory of the speaker model's process. That process ends once the last captions are labelled, at most five seconds after the session, and no sound reaches it in that time. They are never written to disk or a log, and never sent to another process.
 - Sound for the speaker model is not kept after it was processed.
 - The number of a speaker never changes within a session.
-- A caption only gets a speaker when one voice is clear. If in doubt it has none, because a wrong speaker is worse than no speaker. A change that labels more captions may not raise the share of wrong ones.
+- A caption only gets a speaker when one voice is clear. If in doubt it has none, because a wrong speaker is worse than no speaker. An early label is a first guess and only stays if the complete caption confirms it. A change that labels more captions may not raise the share of wrong ones.
 - Labels change neither the text nor the revision of a caption.
 - An engine that labels speakers keeps its labels, and the speaker model does not start.
 - Speaker labels are an addition: whatever happens to them, the session and its captions go on.
@@ -112,15 +114,16 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | --- | --- | --- |
 | A session starts, the switch is on and the model is installed | The model loads beside the engine. Sound waits for it, for up to 30 s. | None needed |
 | The switch is off, or the model is missing or does not suit the computer | Captions without speakers, as today | Switch it on or install it before the next session |
-| The switch is turned off during a session | The process ends at once. Labels that were given stay. | The next session |
+| The switch is turned off during a session | The process ends at once. Labels of complete captions stay. An early one is taken back, because nothing can confirm it any more. | The next session |
 | Two people talk at once in one caption | The caption belongs to the one who speaks more, or to nobody if it is close | None needed |
+| The beginning of a caption is clear, but the complete caption leaves it open who spoke | Its early label is taken back | None needed |
 | The model loses track of a voice | One person gets a second number, or two people share one | Giving both numbers the same name repairs the first case. Nothing repairs the second. |
 | A ninth person speaks | The model puts them with one of the eight voices | None |
 | Pause | Everything up to the pause is labelled, and the voices stay known | Resume |
 | Sound was lost | Labels go on at the new position | None needed |
-| The model fails, or falls 30 s behind | No more labels in this session. Existing ones stay. | The next session loads it again |
-| Stop | The last captions are labelled, for up to five seconds after the session ended | None needed |
-| The session ends in any way | The process ends and its memory is free | None needed |
+| The model fails, or falls 30 s behind | No more labels in this session. Those of complete captions stay, early ones are taken back. | The next session loads it again |
+| Stop | The last captions are labelled, for up to five seconds after the session ended or until the next one starts. What they say by then stays. | None needed |
+| The session ends in any way | The process ends after these last labels, and its memory is free | None needed |
 | The text of a session is deleted, or a new session starts | Names, numbers and labels are gone with it | None |
 
 After a failure the voices heard so far are unknown. A new start would give a second number to the same person, so there is none.
@@ -149,9 +152,9 @@ After a failure the voices heard so far are unknown. A new start would give a se
 
 ## Proposal
 
-1. **Speaker event.** The session service can label captions and name a speaker, during the session and until its text is deleted. A new session event `speaker` carries one speaker and the captions it applies to. `ai.interpretation.session.rename_speaker` gives a name or takes it away. Numbers are part of `CaptionSpeaker`. A finished caption on the screen shows a label that comes late.
+1. **Speaker event.** The session service can label captions and name a speaker, during the session and until its text is deleted. A new session event `speaker` carries one speaker, or none, and the captions it applies to. `ai.interpretation.session.rename_speaker` gives a name or takes it away. Numbers are part of `CaptionSpeaker`. A finished caption on the screen shows a label that comes late.
 2. **Speaker model.** A new task `diarization` with `nemotron-3-diarization-q4` in the model catalog, from Hugging Face and ModelScope. `DiarizationInferenceService` opens one stream at a time. The glue between the pieces of sound follows the one in sherpa-onnx.
-3. **Numbers.** The session service offers its sound and captions to further listeners. `InterpretationSpeakerService` runs the model, labels a caption as soon as one voice is clear for a second, and checks it again when the caption is complete. An early label stays if the rest of the caption is unclear, which happened to 6 of about 1,700 captions. The preference belongs to this step.
+3. **Numbers.** The session service offers its sound and captions to further listeners. `InterpretationSpeakerService` runs the model, labels a caption as soon as one voice is clear for a second, and checks it again when the caption is complete. If no voice is clear then, or the model can no longer check it, the early label is taken back, also in stored and copied text. The preference belongs to this step.
 4. **Cuts.** An engine may offer `beginTurn()`, which tells it when another voice began. The local engine then ends its clause at the nearest word. An engine without it is not told.
 
 The switch is off at first, because telling voices apart is a choice that people should make themselves. Until the settings page has it, nothing changes for anybody.
@@ -162,14 +165,14 @@ One preference is added, and no stored data changes. `CaptionSpeaker` gains a nu
 
 ## Acceptance criteria
 
-- AC1 — A caption that was already shown can get a speaker or another one without a new revision, and a later revision keeps it; a window that opens in the middle ends with the same speakers as one that listened from the start. (verification: unit)
+- AC1 — A caption that was already shown can get a speaker, another one or none again without a new revision, and a later revision keeps it; a window that opens in the middle ends with the same speakers as one that listened from the start. (verification: unit)
 - AC2 — Speakers are numbered in the order they were first told apart, and no number changes when an earlier caption gets its label later. (verification: unit; renderer)
-- AC3 — A name applies to all captions of a speaker, also to later ones and after the end, and is part of copied text; taking it away brings the number back, and another session's speakers are refused. (verification: unit; renderer)
+- AC3 — A name applies to all captions of a speaker, also to later ones and after the end, and is part of copied text; taking it away brings back what was known before, which is the engine's name for them if there is one and otherwise the number, and another session's speakers are refused. (verification: unit; renderer)
 - AC4 — A finished caption that is still on the screen shows a label that comes late. (verification: renderer)
 - AC5 — The model and its card are installed, updated and deleted like the others. It runs beside recognition and translation in its own process and cannot be deleted while a session uses it. (verification: unit)
-- AC6 — With the switch on and the model installed, captions of an engine without speaker labels get a number, a caption without a clear voice gets none, and an engine with labels keeps its own. With the switch off, the model does not start, and switching it off ends it. (verification: unit)
+- AC6 — With the switch on and the model installed, captions of an engine without speaker labels get a number, a caption without a clear voice has none in the end, also if it had an early label, and an engine with labels keeps its own. With the switch off, the model does not start, and switching it off ends it. (verification: unit)
 - AC7 — A missing, failing or slow model never stops or delays a session or its captions. (verification: unit)
-- AC8 — The model's process ends with the session, however it ends, and only voice activity leaves it; neither sound nor activity is logged or stored. (verification: unit; integration, recorded run)
+- AC8 — The model's process ends at most five seconds after the session, however that ends, and gets no sound in that time; only voice activity leaves it; neither sound nor activity is logged or stored. (verification: unit; integration, recorded run)
 - AC9 — A clause of the local engine ends where the voice changes, a short interjection does not cut it, and no word is lost or written twice. (verification: unit)
 - AC10 — In the three recorded meetings with captions, at most 2.5% of the captions name a wrong person, at least 80% name the right one, and 95% of the labels are known within one second after the caption is complete. (verification: integration, recorded run)
 
