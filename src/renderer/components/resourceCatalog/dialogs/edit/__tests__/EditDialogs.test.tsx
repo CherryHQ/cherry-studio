@@ -1913,7 +1913,9 @@ describe('edit dialogs', () => {
       fireEvent.click(screen.getByRole('button', { name: /^Custom context:/ }))
       await user.click(screen.getByRole('combobox', { name: 'Compression window' }))
       await user.click(await screen.findByRole('option', { name: 'Follow global' }))
-      await new Promise((resolve) => setTimeout(resolve, 400))
+      // Wait past the 500 ms autosave debounce, so the absence of a PATCH proves the guard rejected
+      // the pair rather than that the write had not been flushed yet.
+      await new Promise((resolve) => setTimeout(resolve, 700))
       expect(updateAssistantMock).not.toHaveBeenCalled()
     } finally {
       MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.max_messages', previousRecent)
