@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FileProcessorOverrides } from '@shared/data/preference/preferenceTypes'
 
 import { PreferenceService } from '../PreferenceService'
+
+// The renderer suite mocks the shared preference service; this file exercises the real one.
+vi.unmock('@data/PreferenceService')
 
 const key = 'feature.file_processing.overrides' as const
 
