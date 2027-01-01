@@ -8,7 +8,12 @@ import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
 
 const SAMPLE_RATE = 16_000
 
-type WorkletMessage = { readonly type: 'pcm'; readonly startFrame: number; readonly samples: Float32Array<ArrayBuffer> }
+interface WorkletMessage {
+  readonly type: 'pcm'
+  readonly startFrame: number
+  readonly capturedAt: number
+  readonly samples: Float32Array<ArrayBuffer>
+}
 
 export interface CaptureWorkletNode {
   readonly port: Pick<MessagePort, 'onmessage' | 'postMessage' | 'close'>
@@ -66,7 +71,7 @@ export class InterpretationCapture {
   constructor(
     readonly captureId: string,
     readonly deviceId: string | null,
-    private readonly write: (startFrame: number, samples: Float32Array<ArrayBuffer>) => Promise<boolean>,
+    private readonly write: (chunk: Omit<WorkletMessage, 'type'>) => Promise<boolean>,
     private readonly onEvent: (event: InterpretationCaptureEvent) => void,
     deps: InterpretationCaptureDeps = {}
   ) {
@@ -148,7 +153,11 @@ export class InterpretationCapture {
         this.sending = this.sending.then(async () => {
           if (this.closed) return
           try {
-            const keepGoing = await this.write(data.startFrame, data.samples)
+            const keepGoing = await this.write({
+              startFrame: data.startFrame,
+              capturedAt: data.capturedAt,
+              samples: data.samples
+            })
             if (this.closed) return
             if (!keepGoing) {
               void this.close()
@@ -168,7 +177,9 @@ export class InterpretationCapture {
       if (this.closed) return
 
       const device = stream.getTracks()[0]?.label ?? ''
-      this.onEvent({ type: 'opened', device })
+      // The system's own entry `default` can be any device.
+      const deviceId = this.deviceId ?? this.currentDefault?.deviceId
+      this.onEvent({ type: 'opened', device, ...(deviceId && deviceId !== 'default' && { deviceId }) })
     } catch (error) {
       if (this.closed) return
       const reason = microphoneErrorReason(error)

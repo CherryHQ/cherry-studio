@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type ChunkMessage = { type: 'pcm'; startFrame: number; samples: Float32Array }
+type ChunkMessage = { type: 'pcm'; startFrame: number; capturedAt: number; samples: Float32Array }
 
 interface Processor {
   port: { onmessage: (event: { data: { type: 'ack'; frames: number } | { type: 'stop' } }) => void }
@@ -41,6 +41,16 @@ describe('interpretationCaptureProcessor', () => {
     }
     expect(messages).toHaveLength(3_500)
     expect(messages.at(-1)?.startFrame).toBe(3_499 * 1_600)
+  })
+
+  it('says when each chunk was complete', () => {
+    const processor = new ProcessorClass()
+    vi.setSystemTime(5_000)
+    processor.process([[new Float32Array(1_500)]])
+    expect(messages).toEqual([])
+    vi.setSystemTime(5_010)
+    processor.process([[new Float32Array(160)]])
+    expect(messages.map(({ capturedAt }) => capturedAt)).toEqual([5_010])
   })
 
   it('buffers 10 seconds of unacknowledged audio, drops overflow while advancing startFrame, and resumes', () => {

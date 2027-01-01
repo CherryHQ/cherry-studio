@@ -40,7 +40,7 @@ function createHarness(deviceId: string | null = null) {
     onDeviceChange = undefined
   })
   const events: InterpretationCaptureEvent[] = []
-  const write = vi.fn(async (_startFrame: number, _samples: Float32Array<ArrayBuffer>) => true)
+  const write = vi.fn<ConstructorParameters<typeof InterpretationCapture>[2]>(async () => true)
   const capture = new InterpretationCapture('cap-1', deviceId, write, (event) => events.push(event), {
     mediaDevices: { getUserMedia },
     createAudioContext: () => context,
@@ -83,14 +83,15 @@ describe('InterpretationCapture', () => {
       },
       video: false
     })
-    expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic' }])
+    expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic', deviceId: 'usb-1' }])
 
     const samples = new Float32Array(1_600)
-    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 0, samples } } as MessageEvent)
+    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 0, capturedAt: 5_000, samples } } as MessageEvent)
     await vi.waitFor(() => expect(h.port.postMessage).toHaveBeenCalledWith({ type: 'ack', frames: 1_600 }))
+    expect(h.write).toHaveBeenCalledWith({ startFrame: 0, capturedAt: 5_000, samples })
 
     h.write.mockResolvedValueOnce(false)
-    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 1_600, samples } } as MessageEvent)
+    h.port.onmessage?.({ data: { type: 'pcm', startFrame: 1_600, capturedAt: 5_100, samples } } as MessageEvent)
     await vi.waitFor(() => expect(h.tracks[0].stop).toHaveBeenCalledOnce())
     expect(h.closeContext).toHaveBeenCalledOnce()
     expect(h.port.close).toHaveBeenCalledOnce()
@@ -112,12 +113,15 @@ describe('InterpretationCapture', () => {
     // Unrelated device change keeps capture open.
     h.fireDeviceChange()
     await Promise.resolve()
-    expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic' }])
+    expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic', deviceId: 'builtin' }])
 
     h.setDefault({ deviceId: 'headset', label: 'Headset' })
     h.fireDeviceChange()
     await vi.waitFor(() =>
-      expect(h.events).toEqual([{ type: 'opened', device: 'Built-in Mic' }, { type: 'default-changed' }])
+      expect(h.events).toEqual([
+        { type: 'opened', device: 'Built-in Mic', deviceId: 'builtin' },
+        { type: 'default-changed' }
+      ])
     )
     expect(h.tracks[0].stop).toHaveBeenCalledOnce()
     expect(h.unsubscribe).toHaveBeenCalledOnce()

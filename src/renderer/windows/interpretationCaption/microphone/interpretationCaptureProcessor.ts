@@ -10,7 +10,7 @@ const STANDSTILL_MS = { min: 500, max: 3_000 }
 /**
  * Unlimited-duration 16 kHz mono capture worklet for live interpretation.
  * Drops chunks beyond 10 s of unacknowledged audio while advancing `startFrame`
- * so the main process reports exact gaps. Time in which the audio engine stood still counts the same way.
+ * so the main process reports exact gaps. `capturedAt` lets it tell waiting from a late start. Time in which the audio engine stood still counts the same way.
  */
 class InterpretationCaptureProcessor extends AudioWorkletProcessor {
   private batch = new Float32Array(CHUNK_FRAMES)
@@ -62,7 +62,9 @@ class InterpretationCaptureProcessor extends AudioWorkletProcessor {
     }
     const samples = this.batch
     this.batch = new Float32Array(CHUNK_FRAMES)
-    this.port.postMessage({ type: 'pcm', startFrame: this.totalFrames, samples }, [samples.buffer])
+    this.port.postMessage({ type: 'pcm', startFrame: this.totalFrames, capturedAt: Date.now(), samples }, [
+      samples.buffer
+    ])
     this.pendingFrames += frames
     this.totalFrames += frames
   }
