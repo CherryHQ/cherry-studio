@@ -1,6 +1,6 @@
 # Agent Note: 让综合回答以带来源档案的页面回流知识库
 
-Status: proposed
+Status: implemented
 
 [English](2026-12-31-knowledge-synthesis-file-back.md) | 中文
 
@@ -31,26 +31,28 @@ Status: proposed
 | 持久化的综合元数据形状 | `@shared/data/types/knowledge` 的 `KnowledgeSynthesisMetaSchema` | add 面写入、写入器读取；之后不再变更 |
 | frontmatter 字节（键序、单行编码） | `okfFrontmatter.ts` | serialize/strip 保持严格互逆；strip 逻辑零改动 |
 | 首次索引与刷新时的落盘 | `indexDocumentsJobHandler.ts`、`reacquire.ts` | 透传已存元数据，不做二次解析 |
-| 回灌提议与标注纪律 | agent 提示词（引用指导节） | 纯文本；实际写入仍走现有审批闸门 |
+| 回灌提议与标注纪律 | agent 提示词（引用指导节） | 纯文本；实际写入仍走现有审批闸门；保存提议按会话可调用工具解析 |
+| 恢复/复制时的保留 | `KnowledgeBaseAdminService.ts`（`toRestoreRuntimeInput`） | 把已持久化的 `synthesis` 随 add 面带入恢复条目，而不是降级成普通 note |
 
 ## Invariants
 
 - 不带 `sources` 的 note 写入产出的快照字节与本改动前逐字节一致；URL 捕获完全不受扰动。
 - 每个持久化的 `sources` 条目都带 `resource`；同库为 bundle 相对路径、跨库为 `kb://` URI，都按检索上报的材料路径原样拼写——不补任何后缀，`report.txt` 与 `report.txt.md` 保持不同身份。
-- 持久化的 `conceptId` 是规范化的库相对 POSIX 路径：通过 `KnowledgeRelativePathSchema`、等于自身解析段拼写（无 `a/../b`、`./a`、空段）、不含 `\`——一条引用既逃不出声称的库，也不能别名为另一份文档。
+- 持久化的 `conceptId` 是规范化的库相对 POSIX 路径：通过 `KnowledgeRelativePathSchema`、等于自身解析段拼写（无 `a/../b`、`./a`、空段、不以 `/` 开头）——一条引用既逃不出声称的库，也不能别名为另一份文档。其余一律逐字保留：不补任何后缀，首尾空格不裁剪（` report.pdf` 是独立文档），段内 `\` 是普通 POSIX 文件名字符（`a\b.txt` 可往返）。
 - `verified` 只在运行时消费了本调用的人工审批时写入；自动执行只持久化 `generated`。
 - Strip(序列化 + 正文) 逐字节还原正文，无论新字段值里含什么引号、换行或 `---`。
-- 综合页提示词段只在本会话 kb_search 可引用时出现，纯 web 检索会话永不出现；点名写工具的保存提议只在 `kb_manage` 可达时出现，并按运行时的调用形式拼写。
+- 综合页提示词段只在本会话 kb_search 可引用时出现，纯 web 检索会话永不出现；点名写工具的保存提议只在 `kb_manage` 可调用时出现——原生聊天按最终工具集合判定（与 gen-ui 同源），agent 运行时按实时可用性解析——并按运行时的调用形式拼写。
 
 ## Lifecycle, failure, and recovery
 
 | 事件 | 结果 | 恢复 |
 | --- | --- | --- |
 | 用户拒绝回灌提议 | 什么都不写 | 之后的回答可以再问 |
-| `sources` 为空 / 条目缺 `conceptId` / `conceptId` 不安全（越界、非规范、反斜杠） | 该次 add 被引导文本挡下，零写入 | 照 kb_search 输出的 id 改对再试 |
+| `sources` 为空 / 条目缺 `conceptId` 或仅空白 / `conceptId` 不安全（越界、非规范、绝对路径） | 该次 add 被引导文本挡下，零写入 | 照 kb_search 输出的 id 改对再试 |
 | 综合写入被自动执行（`kb_manage` 设为自动批准） | 写入带 `generated` 但无 `verified` 记录 | 改回提示审批才能获得人工记录 |
 | 条目已存、索引随后失败 | 走标准条目生命周期（`failed`、可重试）——行里已带定稿元数据 | 重建索引；捕获复用已存元数据 |
 | 刷新（`reacquire`）综合条目 | 快照以同一 `sources`/`generated`/`verified` 重写，仅捕获 `timestamp` 更新 | 无需处理 |
+| 恢复或复制知识库 | `toRestoreRuntimeInput` 的 note 分支携带 `synthesis` 进入恢复条目，重建索引后仍是 Synthesis 页 | 无需处理 |
 | 旧版本读到 Synthesis 快照 | 未知键与新 type 取值按 OKF §11 被容忍；正文照常剥出 | 无需处理 |
 
 ## Falsifiable assumptions and revisit conditions
@@ -68,28 +70,31 @@ Status: proposed
 - **在快照捕获时刻盖 `verified.at`。** 否决：捕获跑在异步索引 job 里，可能滞后批准数分钟；批准时刻才是语义正确的章。
 - **后台自动综合。** 刻意排除（issue 范围守卫）：每次写入保持用户批准。
 
-## Proposal
+## Decision
 
 1. OKF frontmatter 增加可选 `sources` / `generated` / `verified` 键，一律单行 JSON（flow 风格）编码，使 `strip` 逻辑零改动、任意取值往返成立。
 2. kb_manage add 面在批量条目与顶层单 note 两种形状上都接受可选 `sources` 概念引用（提示词教的正是单 note 形状；只在批量 schema 声明会在解析时被剥离）；工具核心按知识库路径规则校验后把每条解析成定稿 `resource`（同库 `/材料路径`、跨库 `kb://<baseId>/材料路径`，逐字保留），以批准时刻盖章 `generated`，仅在审批层证明人工批准被消费时追加 `verified`，随 note 条目持久化。
 3. 元数据存在时，快照写入器输出 `type: "Synthesis"` 与来源键；普通 note 与 URL 捕获字节不变。刷新复用已存元数据。
-4. 引用指导里加一段 Synthesis file-back：仅当 kb_search 可引用时出现——写工具的保存提议经运行时的可用性与命名机制解析（只读会话不会看到一个调不到的工具，每种会话看到自己的调用形式）；写作纪律（综合 2+ 结果后提议存回、单源结论首引标低置信、来源冲突在合并点明写、跨源连接写成普通陈述句）对只读会话保留。本条接管并扩展[内置 agent 组件记录](../../implemented/architecture/2026-12-18-builtin-agent-components.md)（AC16）拥有的引用节贡献；该记录其余内容仍然有效。
+4. 引用指导里加一段 Synthesis file-back：仅当 kb_search 可引用时出现——写工具的保存提议按会话可调用工具解析（原生聊天按最终工具集合，与 gen-ui 可用性同源；agent 运行时按实时可用性解析），只在 `kb_manage` 可调用时出现；写作纪律（综合 2+ 结果后提议存回、单源结论首引标低置信、来源冲突在合并点明写、跨源连接写成普通陈述句）对只读会话保留且不点名调不到的工具。本条接管并扩展[内置 agent 组件记录](../architecture/2026-12-18-builtin-agent-components.md)（AC16）拥有的引用节贡献；该记录其余内容仍然有效。
 
 ## Compatibility and migration
 
 无 schema 迁移：`synthesis` 是既有 note 条目数据里的可选键，新 frontmatter 键遵循 OKF §4.1/§11（生产者可加、消费者不得拒）。既有快照与普通 note 写入逐字节不变；旧版本读 Synthesis 快照能正确剥离。
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — 序列化含综合字段后再剥离，正文逐字节还原，取值含 `---`、引号、换行也成立（verification: unit）
-- AC2 — 不带 `sources` 的 note 写入与 URL 捕获产出的快照字节与改动前一致（verification: unit）
-- AC3 — 批准的综合写入持久化 `type: "Synthesis"` 与逐条 `resource`，逐字携带检索上报路径：同库含目录导入 `/docs/a.md`、跨库 `kb://base/report.txt`；`report.txt` 与 `report.txt.md` 保持不同（verification: unit）
-- AC4 — `generated` 携带批准时刻 ISO 时间戳、主体 `cherry-agent`；`verified`（`human:owner`）只在运行时证明本调用消费了人工批准时写入；单 note（顶层）`sources` 调用能通过工具 schema 落进综合写入（verification: unit）
-- AC5 — 非法 `sources`（空列表、缺 `conceptId`、越界/绝对/非规范/反斜杠路径、`baseId` 含路径分隔符、顶层 `sources` 与 `items` 混用）返回点名 `sources` 的引导文本且零写入（verification: unit）
-- AC6 — 装配后的 agent 提示词恰在 kb_search 可引用时包含回灌纪律，纯 web 会话不包含；点名写工具的保存提议只在 `kb_manage` 可达时出现且按运行时调用形式拼写（verification: unit）
+- 跨文档理解开始沉淀：批准的综合页像普通 note 一样被索引、可检索，并携带其依据的材料。
+- 知识会话的引用节增加两段——刻意压短，控制 token 成本与指令漂移。
+- 低质量分析可能污染检索（与任何用户手建 note 同级暴露）——由审批闸门兑底，`Synthesis` 类型也让后续加过滤成为可能。
+- `kb://` scheme 与固定 `human:owner` 核验者标识都是工具核心内的单点决策，推翻任一都只需一处局部改动。
+- 恢复/复制知识库会保留综合元数据，溯源可活过导出/恢复往返。
 
-## Risks
+## Verification
 
-- 维护者对 `kb://` scheme 或固定核验者标识有异议——两者都收敛在工具核心单点，issue 讨论即渠道。
-- 提示词加长知识会话的引用节——刻意压到两段，控制 token 成本与指令漂移。
-- 综合页与普通 note 一样被索引，低质量分析会污染检索——由审批闸门兜底，`Synthesis` 类型也让后续加过滤成为可能。
+- AC1 — `okfFrontmatter.test.ts` 往返用例让 `---`、引号、换行穿过 serialize/strip 后正文逐字节还原；平铺键输出另有钉死用例。
+- AC2 — `okfFrontmatter.test.ts` 与 `noteSnapshot.test.ts` 钉住平铺键字节与无 `sources` 路径；URL 捕获未被写入器改动波及。
+- AC3 — `knowledgeLookup.test.ts` 钉住逐字携带（`/report.txt` vs `/report.txt.md`、目录 id、跨库 `kb://`、前导空格 ` report.pdf`）；`noteSnapshot.test.ts` 钉住 `type: "Synthesis"` 与逐条 `resource` 落盘。
+- AC4 — `knowledgeLookup.test.ts` 钉住批准时刻 `generated` 与主体；`chatGate.approvalEvidence.test.ts` 钉住只有被消费的审批路径产生证据（自动执行不产生）；`builtinTools.test.ts` 钉住顶层 `sources` 经 schema 逐字存活。
+- AC5 — `knowledgeLookup.test.ts` 的 it.each 钉住空列表、缺/纯空白 `conceptId`、越界/绝对/非规范路径、`baseId` 含分隔符均返回引导文本且零写入；反斜杠 id 按 #31408 评审结论改为钉住合法逐字携带（POSIX 文件名）。
+- AC6 — `citationInstructions.test.ts` 按生产形状钉住：提示词段仅在 kb_search 可引用时出现；保存提议仅在 `kb_manage` 进最终工具集合（原生）或被解析为可调用（agent 运行时）时出现；纯 web 会话不含。
+- 运行时证据 — Electron 端到端回灌往返（建库、综合、批准、磁盘快照、重索引、检索命中）在开发期 head `423baed4` 实跑；`8e296f60` 的评审修复由以上单测证据覆盖。
