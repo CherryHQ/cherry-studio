@@ -74,11 +74,14 @@ export class DurableBackend {
   private readonly nativeRoots = new Map<ThreadId, string>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
+  /** Restored roots whose host was rebuilt while the shared runtime still hides them; admitted after their attach. */
+  private readonly pendingAdmissions = new Map<string, ThreadId>()
   private readonly retired = new Set<DurableRoot>()
   private readonly deferredReclaims = new Map<string, TaskId>()
   private readonly desktopSyncStops = new WeakMap<DurableRoot, () => void>()
   private readonly hostOperations = new Sequencer()
   private models?: Binding['modelRuntime']
+  private storage?: Storage
   private shutdownPromise?: Promise<void>
   private stopping = false
   private nativeStopped = false
@@ -146,6 +149,7 @@ export class DurableBackend {
       throw error
     })
     if ('status' in root) return root
+    owner.storage = root.storage
     const closeFailedOpen = async () => {
       try {
         await owner.shutdown()
@@ -345,9 +349,61 @@ export class DurableBackend {
     }
   }
 
+  /** Model bindings pinned by the unfinished tasks of a root's conversation tree (what cold recovery collects). */
+  private async pinnedCheckpoints(root: string, storage: Storage): Promise<ModelRef[]> {
+    const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
+    const ids = new Set<string>([root])
+    const owned: { id: string; owner: string }[] = []
+    let convCursor: Parameters<Storage['scanConversations']>[2]
+    do {
+      const page = await storage.scanConversations({}, 128, convCursor, BACKGROUND_CONTEXT)
+      for (const conversation of page.items)
+        if (conversation.owner)
+          owned.push({ id: String(conversation.id), owner: String(conversation.owner.conversationId) })
+      convCursor = page.next
+    } while (convCursor)
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const edge of owned)
+        if (!ids.has(edge.id) && ids.has(edge.owner)) {
+          ids.add(edge.id)
+          grew = true
+        }
+    }
+    const found: ModelRef[] = []
+    for (const status of ['pending', 'running', 'sleeping', 'waiting', 'completing'] as const) {
+      let cursor: Parameters<Storage['scanTasks']>[2]
+      do {
+        const page = await storage.scanTasks({ status }, 128, cursor, BACKGROUND_CONTEXT)
+        for (const task of page.items) {
+          if (!ids.has(String(task.conversationId))) continue
+          const checkpoint = (task.state as unknown as { checkpoint?: Record<string, unknown> }).checkpoint
+          const model =
+            checkpoint && 'model' in checkpoint
+              ? (checkpoint.model as ModelRef | undefined)
+              : checkpoint && checkpoint.phase === 'retry'
+                ? (checkpoint.poll as { model?: ModelRef } | undefined)?.model
+                : undefined
+          if (model) found.push(model)
+        }
+        cursor = page.next
+      } while (cursor)
+    }
+    return found
+  }
+
   private bind(root: DurableRoot, id: ConversationId) {
     root.context = contexts.bindContext(root.context.id, String(id))
     this.nativeRoots.set(runtimeId(String(id)), root.context.id)
+  }
+
+  /** Admit a restored root whose connection has just attached its consumer (sink and observation). */
+  async admitPrepared(contextId: string): Promise<void> {
+    const thread = this.pendingAdmissions.get(contextId)
+    if (!thread || !this.runtime) return
+    this.pendingAdmissions.delete(contextId)
+    await this.runtime.admitRoots?.([thread])
   }
 
   prepare(
@@ -366,6 +422,14 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    const restoring =
+      !!context.nativeThreadId && !!this.runtime?.isExcluded?.(runtimeId<'thread'>(context.nativeThreadId))
+    if (restoring && this.storage) {
+      // A restored root resumes work that survived a crash: use the request and pinned checkpoint models cold
+      // recovery restores rather than the current connection input.
+      input = await DurableBackend.restoredInput(context, this.storage)
+      checkpoints = await this.pinnedCheckpoints(context.nativeThreadId!, this.storage)
+    }
     const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
       namespace: randomUUID(),
@@ -447,9 +511,9 @@ export class DurableBackend {
       if (context.nativeThreadId) {
         const thread = runtimeId<'thread'>(context.nativeThreadId)
         this.nativeRoots.set(thread, context.id)
-        // A root whose product host returns (a session restored from trash) is admitted again: the running runtime
-        // unhides its work and reloads the tasks the scheduler skipped while the root was unhosted.
-        await this.runtime?.admitRoots?.([thread])
+        // A root whose product host returns (a session restored from trash) is admitted once its connection attached
+        // its consumer: admission publishes live work to the scheduler, so it must not run before the attach.
+        if (this.runtime?.isExcluded?.(thread)) this.pendingAdmissions.set(context.id, thread)
       }
       return host
     } catch (error) {

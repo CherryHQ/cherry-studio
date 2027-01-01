@@ -850,10 +850,13 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       })
     ]
   })
-  /** Configure the thread and let behavior reconcile it: the same step recovery applies to a hosted root. */
-  async function reopenThread(thread: ThreadId) {
+  /**
+   * Configure the thread and let behavior reconcile it: the same step recovery applies to a hosted root. `admitted`
+   * threads come from `admitRoots`'s owned closure, so a child whose owner registers it here is not skipped yet.
+   */
+  async function reopenThread(thread: ThreadId, admitted = false) {
     const id = conversationId(thread)
-    if (options.owns && !options.owns(thread)) return
+    if (!admitted && options.owns && !options.owns(thread)) return
     const facts = await read(thread)
     if (facts.lineage.kind === 'subagent') {
       const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
@@ -921,7 +924,7 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     async reopen(threads: readonly ThreadId[]) {
       recovering = true
       try {
-        for (const thread of threads) await reopenThread(thread)
+        for (const thread of threads) await reopenThread(thread, true)
       } finally {
         recovering = false
       }

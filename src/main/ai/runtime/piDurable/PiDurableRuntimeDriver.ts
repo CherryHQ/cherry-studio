@@ -508,8 +508,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           : []
       )
       if ('status' in opened) await connection.close()
-      else if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
-        await opened.interrupt()
+      else {
+        if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
+          await opened.interrupt()
+        }
+        // The consumer (sink and observation) is attached now; a restored root may release its hidden work.
+        await owner.admitPrepared(host.context.id)
       }
       return opened
     }
