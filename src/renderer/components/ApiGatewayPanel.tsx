@@ -31,6 +31,8 @@ import {
 } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import CopyButton from '@renderer/components/CopyButton'
+import { ErrorDetailAction } from '@renderer/components/ErrorDetailAction'
+import { ErrorNotice } from '@renderer/components/ErrorNotice'
 import ModelListRow from '@renderer/components/ModelListRow'
 import {
   settingsControlClasses,
@@ -281,7 +283,7 @@ export default function ApiGatewayPanel() {
   const lanDescription = t('apiGateway.connections.lan_description')
   const [lanUpdating, setLanUpdating] = useState(false)
   const [selectedAddress, setSelectedAddress] = useState('')
-  const [lanError, setLanError] = useState('')
+  const [lanError, setLanError] = useState<unknown>(null)
   const [restarting, setRestarting] = useState(false)
   const lanRunning = lanEnabled && apiGatewayRunning && apiGatewayEndpoint?.host === '0.0.0.0'
   const {
@@ -311,11 +313,11 @@ export default function ApiGatewayPanel() {
 
   const setLanAccess = async (enabled: boolean) => {
     setLanUpdating(true)
-    setLanError('')
+    setLanError(null)
     try {
       await ipcApi.request('api_gateway.lan_http.set_enabled', { enabled })
     } catch (error) {
-      setLanError(error instanceof Error ? error.message : String(error))
+      setLanError(error)
     } finally {
       setLanUpdating(false)
     }
@@ -462,11 +464,21 @@ export default function ApiGatewayPanel() {
               onCheckedChange={setLanAccess}
             />
           </SettingRow>
-          {lanError && (
-            <p role="alert" className="mt-2 text-sm text-destructive">
-              {t('deviceConnections.lan.error', { message: lanError })}
-            </p>
-          )}
+          {lanError ? (
+            <ErrorNotice
+              variant="inline"
+              className="mt-2"
+              title={t('deviceConnections.lan.error')}
+              detail={
+                <ErrorDetailAction
+                  error={lanError}
+                  message={t('deviceConnections.lan.error')}
+                  operation="api_gateway.lan_http"
+                  source="settings.apiGateway"
+                />
+              }
+            />
+          ) : null}
           {lanEnabled && (
             <>
               {settingsDivider}

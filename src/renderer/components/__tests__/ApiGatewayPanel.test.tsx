@@ -1,19 +1,26 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SWRConfig } from 'swr'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
+import type * as AppErrorDetailService from '@renderer/services/AppErrorDetailService'
 
 import ApiGatewayPanel from '../ApiGatewayPanel'
 
 const useApiGatewayMock = vi.fn()
+const openErrorDetail = vi.hoisted(() => vi.fn().mockResolvedValue('opened'))
 
 vi.mock(import('@cherrystudio/ui'), async (importOriginal) => ({
   ...(await importOriginal()),
   ...(await import('@cherrystudio/ui/components/primitives/button-group')),
   ...(await import('@cherrystudio/ui/components/primitives/dropdown-menu'))
+}))
+
+vi.mock('@renderer/services/AppErrorDetailService', async (importOriginal) => ({
+  ...(await importOriginal<typeof AppErrorDetailService>()),
+  appErrorDetailService: { openAppErrorDetail: openErrorDetail }
 }))
 
 vi.mock('@renderer/hooks/useApiGateway', () => ({
@@ -208,6 +215,46 @@ describe('ApiGatewayPanel', () => {
 
     expect(screen.getByText(warning)).toBeVisible()
     expect(screen.getByLabelText(en['apiGateway.fields.apiKey.label'])).toHaveAccessibleDescription(warning)
+  })
+
+  // The caption dropped its `{{message}}` slot, which left the panel without any reason for the failure.
+  it('offers the reason when changing network access fails and clears it on the next attempt', async () => {
+    useApiGatewayMock.mockReturnValue({
+      ...gatewayState(),
+      apiGatewayRunning: true,
+      apiGatewayEndpoint: { host: '127.0.0.1', port: 23333 }
+    })
+    let failure: string | undefined = 'listen EADDRINUSE: address already in use 0.0.0.0:23333'
+    vi.mocked(window.api.ipcApi.request).mockImplementation((route) =>
+      Promise.resolve(
+        route === 'api_gateway.lan_http.set_enabled' && failure
+          ? { ok: false, error: { code: 'INTERNAL', message: failure } }
+          : { ok: true, data: [] }
+      )
+    )
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ApiGatewayPanel />
+      </SWRConfig>
+    )
+    const access = screen.getByRole('switch', { name: en['apiGateway.connections.lan'] })
+    await user.click(access)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(en['deviceConnections.lan.error'])
+    expect(alert).not.toHaveTextContent('EADDRINUSE')
+    await user.click(within(alert).getByRole('button', { name: new RegExp(en['common.detail']) }))
+    await waitFor(() => expect(openErrorDetail).toHaveBeenCalledOnce())
+    expect(openErrorDetail.mock.calls[0][0].context).toMatchObject({
+      message: failure,
+      operation: 'api_gateway.lan_http',
+      source: 'settings.apiGateway'
+    })
+
+    failure = undefined
+    await user.click(access)
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 
   it('updates copied endpoints when the user selects a different LAN address', async () => {
