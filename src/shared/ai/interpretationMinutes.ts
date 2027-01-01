@@ -95,3 +95,50 @@ export interface MinutesProgress {
   readonly part: number
   readonly parts: number
 }
+
+/** Who gets the text of the meeting. Show all of it before the first run. */
+export interface MinutesReceiver {
+  /** Changes with the model, the service and its address. A run names the one that the person was shown. */
+  readonly id: string
+  readonly modelName: string
+  readonly serviceName: string
+  /** Host of the service. Absent if its address is not known here. */
+  readonly address?: string
+  /** `local` means that the text stays on this computer. */
+  readonly place: 'local' | 'service'
+  /** Whether a run may begin without asking. Always true for `local`. */
+  readonly confirmed: boolean
+}
+
+/** Why a run did not begin. Nothing was sent. */
+export type MinutesRefusalReason =
+  | 'busy'
+  | 'invalid_request'
+  | 'model_cannot_chat'
+  | 'model_disabled'
+  | 'model_required'
+  | 'plugin_disabled'
+  | 'receiver_changed'
+  | 'receiver_unconfirmed'
+  | 'session_active'
+  | 'transcript_empty'
+  | 'transcript_not_found'
+  | 'transcript_short'
+
+interface MinutesRunIdentity {
+  readonly sessionId: string
+  readonly options: MinutesOptions
+  readonly receiver: MinutesReceiver
+}
+
+/** The last run. `minutes` of one that failed or was cancelled hold the parts that were finished before. */
+export type MinutesRunState =
+  | { readonly phase: 'idle' }
+  | (MinutesRunIdentity & { readonly phase: 'writing' | 'merging'; readonly part: number; readonly parts: number })
+  | (MinutesRunIdentity & { readonly phase: 'done'; readonly minutes: InterpretationMinutes })
+  | (MinutesRunIdentity & {
+      readonly phase: 'failed'
+      readonly reason: MinutesErrorReason
+      readonly minutes?: InterpretationMinutes
+    })
+  | (MinutesRunIdentity & { readonly phase: 'cancelled'; readonly minutes?: InterpretationMinutes })

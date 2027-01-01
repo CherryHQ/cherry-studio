@@ -129,6 +129,9 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
   /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
   readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
+  private readonly _onTranscriptCleared = new Emitter<string>()
+  /** For the main process: the ID of the session whose text was deleted. A new session deletes it without this. */
+  readonly onTranscriptCleared: Event<string> = this._onTranscriptCleared.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -156,6 +159,7 @@ export class InterpretationSessionService extends BaseService {
 
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
+    this._onTranscriptCleared.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -329,6 +333,7 @@ export class InterpretationSessionService extends BaseService {
     }
     this.transcript = new CaptionTranscript()
     this.publish(sessionId, { type: 'cleared' })
+    this._onTranscriptCleared.fire(sessionId)
   }
 
   /**
