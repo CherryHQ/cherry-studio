@@ -1012,6 +1012,9 @@ class ProviderRegistryService {
         // Dialect merges per key: the row states only the deviations the user found.
         const dialect = { ...presetConfig?.dialect, ...rowConfig?.dialect }
         if (Object.keys(dialect).length > 0) config.dialect = dialect
+        // The revision belongs to the stored configuration, so it rides along to the renderer,
+        // which needs it to tell whether a past model-check result still describes this endpoint.
+        if (rowConfig?.revision !== undefined) config.revision = rowConfig.revision
         merged[ep] = config
       }
       return Object.keys(merged).length > 0 ? merged : null
