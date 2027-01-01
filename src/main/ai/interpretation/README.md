@@ -69,7 +69,9 @@ does not report the pointer to a window that lets clicks through, so nothing pas
 wide as the transcript while that is open.
 
 The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
-`captionNotice.ts` decides what is said about the state. What the settings page shares with it is in
+`captionNotice.ts` decides what is said about the state. `AudioMark` names the service of a cloud engine for as long
+as the session lasts, and the closing card leads to the settings of `engine.providerId` for the reasons in
+`PROVIDER_REASONS`: add a new reason there if these settings can solve it. What the settings page shares with it is in
 [`src/renderer/components/interpretation`](../../../renderer/components/interpretation): `captionSession.ts` follows
 the events, and `captionStage.ts` decides which utterances are on the screen and for how long.
 
