@@ -10,14 +10,14 @@ The piDurable host built a subagent model key as `providerId + '/' + gatewayId`,
 
 ## Decision
 
-The canonical subagent model key is the gateway id `providerId:apiModelId`. The root key comes from `formatGatewayModelId` at the host construction site in `src/main/ai/runtime/piDurable/DurableBackend.ts`, and every new write stores only that form.
+The canonical subagent model key is the gateway id `providerId:apiModelId`. The root key comes from `formatGatewayModelId` at the host construction site in `src/main/ai/runtime/piDurable/DurableBackend.ts`, and a freshly spawned child's origin stores only that form.
 
 Existing ledgers are resolved, not rewritten:
 
 - `createPiBehaviorHost` in `src/main/ai/runtime/piDurable/piBehaviorHost.ts` registers an in-memory alias `providerId/providerId:apiModelId` → canonical key for the root model and for every model discovered through the catalog lookup. The root alias is registered when the host is built, so a legacy root key still resolves after that provider is disabled.
-- `configureChild` normalizes an alias before model lookup and binding, and records the canonical key for the child thread, so a child spawned from a restored legacy thread persists the canonical key: the duplicated form cannot reproduce itself into new entries.
+- `configureChild` normalizes an alias before model lookup and binding, and keys the binding and the child thread record by the canonical form, so a child spawned from a restored legacy thread persists the canonical key. Continuing an existing child is narrower: `decideContinue` copies the latest run record's `modelKey` verbatim, so a continuation of a legacy-key child appends the duplicated spelling again; that record still resolves through the same alias. The duplicated form cannot spread on its own — nested spawning from inside a subagent is refused, so no grandchild origin is ever written from a child's key.
 - `matchPiSubagentModel` in `src/main/ai/runtime/piDurable/piSubagentModelMatch.ts` keeps the duplicated spelling as a searchable name, so a model argument naming the old key matches the catalog entry and returns the canonical key. This path matters because a refused spawn never reaches `configureChild`'s alias map.
-- A key that matches neither form falls through to the existing enabled-catalog discovery before failing with `Unknown subagent model`, so an unknown corrupted shape degrades to rediscovery rather than an error.
+- A key that matches neither form gets one enabled-catalog discovery attempt; if it still fails to resolve, the host throws `Unknown subagent model` echoing the caller's original input. Rediscovery is an extra chance, not an error-free degradation.
 
 ## Alternatives considered
 
@@ -33,7 +33,7 @@ Existing ledgers are resolved, not rewritten:
 
 ## Verification
 
-- Regression — `pnpm vitest run src/main/ai/runtime/piDurable/piBehaviorHost.test.ts`: a saved `router/router:sonnet` origin resolves to binding `router::sonnet`, the restored thread's spawned child reports the canonical `router:sonnet` key (no inheritance of the duplicated prefix), a named lookup of the legacy spelling returns the canonical key as an exact match, and a legacy root key restores after its provider is disabled.
+- Regression — `pnpm vitest run src/main/ai/runtime/piDurable/piBehaviorHost.test.ts`: a saved `router/router:sonnet` origin resolves to binding `router::sonnet`, the restored child thread's current-model record reports the canonical `router:sonnet` key (the duplicated prefix is no longer recorded for it), a named lookup of the legacy spelling returns the canonical key as an exact match, and a legacy root key restores after its provider is disabled.
 - Regression — `pnpm vitest run src/main/ai/runtime/piDurable/piSubagentModelMatch.test.ts`: `openrouter/openrouter:anthropic/claude-sonnet-4.5` matches exactly, and a different model sharing the provider prefix stays non-exact.
 
 The `cherry.subagent-origin` entry itself and the continuation flow are owned by the [background subagent note](../feature/2026-10-14-agent-runtime-background-subagent.md); that note's key-format sentences are updated to this decision.
