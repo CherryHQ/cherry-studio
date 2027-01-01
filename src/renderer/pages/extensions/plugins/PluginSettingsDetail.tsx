@@ -874,7 +874,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
       {notFound ? (
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
-        <div className={onPermissions ? 'pt-6' : undefined}>
+        <div>
           {onPluginPage && catalogItem?.official ? (
             <OfficialPluginUpdateNotice
               key={`update-${pluginId}`}
