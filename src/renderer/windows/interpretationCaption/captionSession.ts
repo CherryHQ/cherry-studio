@@ -23,7 +23,13 @@ export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs 
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
   const quiet = snapshot.listening !== undefined && snapshot.listening !== 'speech'
-  return { ...snapshot, clockAt: now, ...(quiet && { quietSince: now }) }
+  const gap = snapshot.gaps.findLast(isToldGap)
+  return {
+    ...snapshot,
+    clockAt: now,
+    ...(quiet && { quietSince: now }),
+    ...(gap && { lastGap: { gap, at: now - (snapshot.clock.elapsedMs - gap.toMs) } })
+  }
 }
 
 /** Events that the snapshot already contains change nothing. */

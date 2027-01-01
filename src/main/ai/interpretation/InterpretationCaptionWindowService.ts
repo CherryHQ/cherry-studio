@@ -34,7 +34,7 @@ type CaptionView = {
   /** The box on the screen. */
   box: Rectangle
   layout: Layout
-  /** Pointer position inside the box while it is dragged. */
+  /** Pointer position inside the box while it is pressed. */
   grip?: { readonly x: number; readonly y: number }
 }
 
@@ -89,7 +89,8 @@ export class InterpretationCaptionWindowService extends BaseService {
     if (!view) return
     const cursor = screen.getCursorScreenPoint()
     if (step === 'start') view.grip = { x: cursor.x - view.box.x, y: cursor.y - view.box.y }
-    if (!view.grip) return
+    if (step === 'cancel') view.grip = undefined
+    if (!view.grip || step === 'start') return
     const box = { ...view.box, x: cursor.x - view.grip.x, y: cursor.y - view.grip.y }
     if (step === 'end') {
       view.grip = undefined
