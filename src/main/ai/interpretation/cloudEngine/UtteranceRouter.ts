@@ -19,7 +19,7 @@ interface Heard {
  */
 export class UtteranceRouter {
   private readonly decisions = new Map<string, boolean>()
-  /** Complete, but left to the other lane, which has not shown it yet. */
+  /** Complete, but without words or left to the other lane, which has not shown it yet. */
   private hidden: Heard[] = []
   private readonly shown = new Map<string, Heard>()
 
@@ -39,7 +39,7 @@ export class UtteranceRouter {
     if (belongs) {
       this.remember({ lane, utterance })
       this.show(lane, utterance)
-    } else if (isDone(utterance) && utterance.original) {
+    } else if (isDone(utterance) && (utterance.original || utterance.originalState === 'failed')) {
       this.hidden.push({ lane, utterance })
     }
     this.rescue()
@@ -56,8 +56,9 @@ export class UtteranceRouter {
       if (!isShown && !twin && !this.hasPassed(1 - lane, utterance.endMs ?? utterance.startMs, WAIT_MS)) continue
       this.hidden = this.hidden.filter((other) => other !== heard && other !== twin)
       if (isShown) continue
-      const chosen = twin && twin.lane < lane ? twin : heard
-      this.remember(chosen)
+      const both = twin ? [heard, twin].toSorted((a, b) => a.lane - b.lane) : [heard]
+      const chosen = both.find((one) => !isSilent(one.utterance)) ?? both[0]
+      if (!isSilent(chosen.utterance)) this.remember(chosen)
       // It was translated into the language that it is in.
       this.show(chosen.lane, { ...chosen.utterance, translationState: 'failed' })
     }
@@ -73,6 +74,8 @@ export class UtteranceRouter {
 
   private belongsTo(lane: number, utterance: Utterance): boolean | undefined {
     if (this.directions.length === 1) return true
+    // There is nothing to show, but the other lane may have understood it.
+    if (isSilent(utterance)) return isDone(utterance) ? false : undefined
     const [first, second] = this.directions.map(({ source }) => source)
     const language = utterance.language ?? languageByScript(utterance.original, [first, second])
     const spoken = language && closest(language, first, second)
@@ -85,6 +88,8 @@ export class UtteranceRouter {
     if (this.shown.size > MAX_SHOWN) this.shown.delete(this.shown.keys().next().value!)
   }
 }
+
+const isSilent = ({ original, translation }: Utterance) => !original && !translation
 
 /** A related language goes where its script fits, like Cantonese to Chinese. */
 export function closest(language: string, first: string, second: string): string | undefined {

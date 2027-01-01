@@ -14,7 +14,7 @@ export const endOf = ({ startFrame, samples }: SpeechPcmChunk): number => (start
 export const span = (a: TimeRange | undefined, b: TimeRange): TimeRange =>
   a ? { fromMs: Math.min(a.fromMs, b.fromMs), toMs: Math.max(a.toMs, b.toMs) } : b
 
-/** The latest sound of a session, up to a limit. All times are session time. */
+/** The latest sound of a session. All times are session time. */
 export class HeldSound {
   private chunks: SpeechPcmChunk[] = []
   private ms = 0
@@ -34,10 +34,13 @@ export class HeldSound {
     return last && endOf(last)
   }
 
-  /** Returns what had to go to make room. */
-  add(chunk: SpeechPcmChunk): TimeRange | undefined {
+  add(chunk: SpeechPcmChunk): void {
     this.chunks.push(chunk)
     this.ms += endOf(chunk) - startOf(chunk)
+  }
+
+  /** Keeps the latest sound up to the limit, and returns what had to go. */
+  trim(): TimeRange | undefined {
     let dropped: TimeRange | undefined
     while (this.ms > this.limitMs && this.chunks.length > 1) {
       const oldest = this.chunks.shift()!

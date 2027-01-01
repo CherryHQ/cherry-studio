@@ -175,6 +175,36 @@ describe('a lane whose service only recognises', () => {
     expect(log.slice(2)).toEqual(['down', expect.stringMatching(/^connection-lost 10000-/), 'up'])
   })
 
+  it('leaves no sound out when it breaks again before the service has answered', async () => {
+    await listen(1_000)
+    service.refusal = { status: 503 }
+    service.latest.drop()
+    await settleNetwork()
+    await listen(13_000)
+    service.refusal = undefined
+    while (service.connections.length < 2) await listen(CHUNK_MS)
+    service.latest.frozen = true
+    await listen(2_500)
+    const againFromMs = soundRange(service.latest.sound)!.fromMs
+
+    service.refusal = { status: 503 }
+    service.latest.drop()
+    await settleNetwork()
+    await listen(12_000)
+    service.refusal = undefined
+    await listen(20_000)
+    await until(() => log.at(-1) === 'up')
+    const { fromMs } = soundRange(service.latest.sound)!
+    expect(log.slice(1)).toEqual([
+      'down',
+      `connection-lost 0-${againFromMs}`,
+      'up',
+      'down',
+      `connection-lost ${againFromMs}-${fromMs}`,
+      'up'
+    ])
+  })
+
   it('keeps all words when nothing can be sent again, and reports what came after them', async () => {
     await listen(3_000)
     service.latest.hears(1, 'see you then', [
