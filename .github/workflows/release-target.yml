@@ -213,7 +213,7 @@ jobs:
 
       - name: Set up Python
         if: fromJSON(inputs.target).platform != 'windows'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -297,7 +297,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install cos-python-sdk-v5==1.9.44
