@@ -4,6 +4,7 @@ import type { CaptionSegment } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import { VoiceRecord } from './VoiceRecord'
+import { VoiceTurns } from './VoiceTurns'
 
 const logger = loggerService.withContext('InterpretationSpeakerRun')
 
@@ -18,11 +19,18 @@ const COMPLETE = { minMs: 300, share: 0.55 }
 /** Stricter, because the rest of the caption is still to come. */
 const UNFINISHED = { minMs: 1_000, share: 0.9 }
 
+export interface SpeakerListener {
+  label(segmentId: string, speakerId: string): void
+  /** Someone else began to speak at this session time. */
+  turn(atMs: number): void
+}
+
 /** Listens to one session and finds the speaker of each caption. Nothing waits for it, and it never starts again. */
 export class SpeakerRun {
   private readonly controller = new AbortController()
   private readonly stream: Promise<VoiceActivityStream>
   private readonly record = new VoiceRecord()
+  private readonly turns = new VoiceTurns()
   private readonly captions = new Map<string, { startMs: number; endMs?: number; done: boolean }>()
   /** Tail of the calls to the stream, which run one at a time. */
   private work = Promise.resolve()
@@ -38,7 +46,7 @@ export class SpeakerRun {
 
   constructor(
     openStream: (signal: AbortSignal) => Promise<VoiceActivityStream>,
-    private readonly label: (segmentId: string, speakerId: string) => void
+    private readonly listener: SpeakerListener
   ) {
     this.stream = openStream(this.controller.signal)
     void this.read()
@@ -102,7 +110,9 @@ export class SpeakerRun {
   private async read(): Promise<void> {
     try {
       for await (const activity of (await this.stream).activity) {
+        const turns = this.turns.add(this.answeredMs, activity)
         this.answeredMs = this.record.add(this.answeredMs, activity)
+        for (const atMs of turns) this.listener.turn(atMs)
         this.labelCaptions()
       }
       throw new Error('The speaker model ended by itself')
@@ -131,7 +141,7 @@ export class SpeakerRun {
       if (endMs !== undefined && !caption.done) continue
       const minMs = Math.min(COMPLETE.minMs, (toMs - startMs) / 2)
       const voice = this.record.clearVoice(startMs, toMs, caption.done ? { ...COMPLETE, minMs } : UNFINISHED)
-      if (voice !== undefined) this.label(id, `voice-${voice + 1}`)
+      if (voice !== undefined) this.listener.label(id, `voice-${voice + 1}`)
     }
   }
 

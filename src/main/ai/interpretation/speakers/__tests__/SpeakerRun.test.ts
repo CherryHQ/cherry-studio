@@ -10,6 +10,7 @@ describe('finding the speaker of each caption', () => {
   let stream: FakeVoiceStream
   let run: SpeakerRun
   let labels: Record<string, string>
+  let turns: number[]
 
   const begin = (ready: Promise<void> = Promise.resolve()) => {
     run = new SpeakerRun(
@@ -17,7 +18,7 @@ describe('finding the speaker of each caption', () => {
         await ready
         return stream.open('model', signal)
       },
-      (segmentId, speakerId) => (labels[segmentId] = speakerId)
+      { label: (segmentId, speakerId) => (labels[segmentId] = speakerId), turn: (atMs) => turns.push(atMs) }
     )
   }
   const hear = async (...chunks: ReturnType<typeof speak>) => {
@@ -31,6 +32,7 @@ describe('finding the speaker of each caption', () => {
   beforeEach(() => {
     stream = new FakeVoiceStream()
     labels = {}
+    turns = []
     begin()
   })
   afterEach(() => {
@@ -153,5 +155,22 @@ describe('finding the speaker of each caption', () => {
     await vi.advanceTimersByTimeAsync(200)
     await finished
     expect(stream.ended).toBe(true)
+  })
+
+  it('reports where someone else begins to speak and labels the caption that ends there', async () => {
+    const order: unknown[] = []
+    run.end()
+    stream = new FakeVoiceStream()
+    run = new SpeakerRun((signal) => stream.open('model', signal), {
+      label: (segmentId, speakerId) => order.push([segmentId, speakerId]),
+      turn: (atMs) => {
+        order.push(atMs)
+        caption('a', 0, 1_800)
+      }
+    })
+    caption('a', 0)
+    await hear(...speak(0, [ANNA, 2_000], [BEN, 2_000], [0, 1_000]))
+
+    expect(order.slice(-2)).toEqual([2_000, ['a', 'voice-1']])
   })
 })

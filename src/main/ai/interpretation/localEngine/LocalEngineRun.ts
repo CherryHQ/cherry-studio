@@ -3,7 +3,7 @@ import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import { CaptionWriter } from '../captions/CaptionWriter'
-import { ClauseSplitter, textOf, type TimedWord } from '../captions/clauses'
+import { type Clause, ClauseSplitter, textOf, type TimedWord } from '../captions/clauses'
 import type { InterpretationEngineRequest, InterpretationEngineRun } from '../engineTypes'
 import { localFailureReason } from './localFailure'
 import { localTranslator } from './localTranslator'
@@ -102,6 +102,11 @@ export class LocalEngineRun implements InterpretationEngineRun {
     this.captions.giveUp()
   }
 
+  beginTurn(atMs: number): void {
+    this.close(this.splitter.beginTurn(atMs))
+    this.showRest()
+  }
+
   private settle(then?: () => void): Promise<void> {
     clearTimeout(this.noAudio)
     return new Promise((resolve) =>
@@ -115,7 +120,7 @@ export class LocalEngineRun implements InterpretationEngineRun {
   private hear(words: readonly TimedWord[], stretchEnded: boolean, atMs: number): void {
     const before = textOf(this.splitter.rest)
     const clauses = this.splitter.take(words, stretchEnded)
-    for (const clause of clauses) this.captions.close(clause, spokenLanguage(clause.text))
+    this.close(clauses)
     this.speaking = !stretchEnded
     if (clauses.length || textOf(this.splitter.rest) !== before) {
       this.grownAtMs = atMs
@@ -134,13 +139,17 @@ export class LocalEngineRun implements InterpretationEngineRun {
   }
 
   private finishRest(): void {
-    for (const clause of this.splitter.flush()) this.captions.close(clause, spokenLanguage(clause.text))
+    this.close(this.splitter.flush())
+  }
+
+  private close(clauses: readonly Clause[]): void {
+    for (const clause of clauses) this.captions.close(clause, spokenLanguage(clause.text))
   }
 
   /** The stretch that was open will not come again, so nothing of the next one was seen before. */
   private beginAfresh(): void {
     this.finishRest()
-    this.splitter = new ClauseSplitter()
+    this.splitter = this.splitter.successor()
     this.speaking = false
   }
 

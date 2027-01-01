@@ -145,4 +145,16 @@ describe('InterpretationSpeakerService', () => {
 
     expect(stream.ended).toBe(true)
   })
+
+  it('tells the engine where someone else begins to speak, if it wants to know', async () => {
+    engine.run.beginTurn = vi.fn()
+    const first = await running()
+    say(first, ...speak(0, [ANNA, 2_000], [BEN, 2_000], [0, 1_000]))
+    await vi.waitFor(() => expect(engine.run.beginTurn).toHaveBeenCalledExactlyOnceWith(2_000))
+    sessions.reportTurn('another-session', 3_000)
+    expect(engine.run.beginTurn).toHaveBeenCalledOnce()
+
+    delete engine.run.beginTurn
+    expect(() => sessions.reportTurn(first, 3_000)).not.toThrow()
+  })
 })

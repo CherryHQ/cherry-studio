@@ -70,6 +70,9 @@ session has ended.
 
 ## Speakers
 
+The [decision](../../../../.agents/notes/implemented/feature/2026-12-31-interpretation-speakers.md) explains the model,
+its limits and why no voice is stored.
+
 `speaker.number` counts speakers in the order they were first told apart and never changes, so show it as it is
 instead of counting. A caption without a `speaker` is one where nobody knows who spoke: say nothing rather than guess.
 
@@ -81,7 +84,8 @@ service numbers new speakers and keeps the label when the engine corrects the te
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
 is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the session service, as anybody else can who must not hold the
 session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. Labels come late and
-can be missing; after a failure none follow in that session. What a voice sounds like never leaves the
+can be missing; after a failure none follow in that session. It also tells the engine when someone else began to speak
+(`reportTurn`), so that a caption does not hold two people. What a voice sounds like never leaves the
 [model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
 which ends with the session.
 
@@ -129,6 +133,8 @@ Implement `InterpretationEngine` and pass it to `registerEngine`. Beyond the typ
 - Release everything when the signal aborts, and never log caption text.
 - Never make a call wait for work that can take seconds: a `stop` runs after the calls before it, and the service
   gives up on all of them together after five seconds.
+- Implement `beginTurn` if the engine cuts captions itself but cannot hear who speaks. It names a moment that is a second
+  or more in the past. Cut at the nearest word if those words are still open, and otherwise do nothing.
 - An engine whose models people can choose lists them with `listModels`.
 
 ## Captions from recognised words
@@ -143,7 +149,8 @@ a model, a service or a pair of languages.
 | `TranslationQueue.ts` | Keeps the order of translations and applies what the engine decides after a failure |
 
 - Give `take()` all words of a stretch each time there are more. A cut is final, so leave out words that may still
-  change, and pass those to `show()` as `changing`. Call `flush()` where nobody goes on.
+  change, and pass those to `show()` as `changing`. Call `flush()` where nobody goes on, and `beginTurn()` where another
+  voice began.
 - The engine says which language a clause is in, with the same tag as the `source` of a direction. Any other language is
   shown as it is. Until the language is certain, keep the words from `take()` and show all of them as `changing`.
 - A `ClauseTranslator` makes one attempt and brings its own time limit. `afterFailure` answers `retry`, `skip` or
@@ -168,6 +175,7 @@ a model, a service or a pair of languages.
   listen to. Clauses end by their text, or when no new word follows.
 - Measure every wait in the time that recognition has reached, not on a clock. A slow computer would otherwise cut
   sentences.
+- A change of voice also ends a clause, at the word nearest to it. Words of a clause that is complete already stay there.
 - A new model needs an entry in the shared model facts, not a branch here. `ai.interpretation.engine.list_models`
   then offers it, with the reasons if it does not fit. `local_model.*` installs it and reports its progress.
 - Neither a missing model nor a failure may lead to another model or to a cloud service.

@@ -1,12 +1,12 @@
 # Agent Note: Telling speakers apart in live interpretation
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-31-interpretation-speakers.zh.md)
 
 ## Problem
 
-In a conversation, captions without names are hard to follow: nobody can see who asked and who agreed. The caption window, the transcript and copied text can already show a speaker, but nothing finds out who is speaking. Only an engine may set the speaker of a caption, and only together with its text. The local engine cannot do that, and it cuts captions by their words, so one caption can hold two people.
+In a conversation, captions without names are hard to follow: nobody can see who asked and who agreed. The caption window, the transcript and copied text could show a speaker, but nothing found out who was speaking. Only an engine could set the speaker of a caption, and only together with its text. The local engine cannot do that, and it cut captions by their words, so one caption could hold two people.
 
 This note covers numbering the voices of a session, naming a number, and ending a caption where the voice changes. It works with every engine.
 
@@ -14,10 +14,12 @@ What a voice sounds like stays in the memory of one process and is gone when the
 
 ## Current behavior and evidence
 
-- `CaptionSegment.speaker` exists in the [session contract](2026-12-30-live-interpretation-session.md), with an ID, an optional name and how certain the match is. Windows number speakers in the order of their captions.
-- A published caption only changes when the engine sends a higher revision. The [caption window](2026-12-30-interpretation-caption-window.md) leaves a finished caption on the screen as it is.
-- All sound passes through `InterpretationSessionService.writeAudio()`, and only the engine receives it.
-- The [local engine](../../implemented/feature/2026-12-31-local-interpretation-engine.md) ends a clause at a punctuation mark, at a length limit, or when nobody goes on.
+Before this work:
+
+- `CaptionSegment.speaker` existed in the [session contract](../../proposed/feature/2026-12-30-live-interpretation-session.md), with an ID, an optional name and how certain the match is. Windows numbered speakers in the order of their captions.
+- A published caption only changed when the engine sent a higher revision. The [caption window](../../proposed/feature/2026-12-30-interpretation-caption-window.md) left a finished caption on the screen as it is.
+- All sound passed through `InterpretationSessionService.writeAudio()`, and only the engine received it.
+- The [local engine](2026-12-31-local-interpretation-engine.md) ended a clause at a punctuation mark, at a length limit, or when nobody went on.
 
 Two models were compared on public meeting recordings with exact speaker labels, on an Apple M5 computer. Both received the sound piece by piece, as in a session.
 
@@ -147,7 +149,7 @@ After a failure the voices heard so far are unknown. A new start would give a se
 - **Separate two people who speak at once into two captions.** The recogniser writes one voice. That needs another recogniser.
 - **Start the model again after a failure and continue with new numbers.** One person would appear as two.
 
-## Proposal
+## Decision
 
 1. **Speaker event.** The session service can label captions and name a speaker, during the session and until its text is deleted. A new session event `speaker` carries one speaker and the captions it applies to. `ai.interpretation.session.rename_speaker` gives a name or takes it away. Numbers are part of `CaptionSpeaker`. A finished caption on the screen shows a label that comes late.
 2. **Speaker model.** A new task `diarization` with `nemotron-3-diarization-q4` in the model catalog, from Hugging Face and ModelScope. `DiarizationInferenceService` opens one stream at a time. The glue between the pieces of sound follows the one in sherpa-onnx.
@@ -160,31 +162,31 @@ The switch is off at first, because telling voices apart is a choice that people
 
 One preference is added, and no stored data changes. `CaptionSpeaker` gains a number, which the session service sets, so engines stay as they are. Windows that ignore the new event show what they show today. Whoever keeps transcripts has to take over the event as well, and stores numbers and names but nothing about voices.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — A caption that was already shown can get a speaker or another one without a new revision, and a later revision keeps it; a window that opens in the middle ends with the same speakers as one that listened from the start. (verification: unit)
-- AC2 — Speakers are numbered in the order they were first told apart, and no number changes when an earlier caption gets its label later. (verification: unit; renderer)
-- AC3 — A name applies to all captions of a speaker, also to later ones and after the end, and is part of copied text; taking it away brings the number back, and another session's speakers are refused. (verification: unit; renderer)
-- AC4 — A finished caption that is still on the screen shows a label that comes late. (verification: renderer)
-- AC5 — The model and its card are installed, updated and deleted like the others. It runs beside recognition and translation in its own process and cannot be deleted while a session uses it. (verification: unit)
-- AC6 — With the switch on and the model installed, captions of an engine without speaker labels get a number, a caption without a clear voice gets none, and an engine with labels keeps its own. With the switch off, the model does not start, and switching it off ends it. (verification: unit)
-- AC7 — A missing, failing or slow model never stops or delays a session or its captions. (verification: unit)
-- AC8 — The model's process ends with the session, however it ends, and only voice activity leaves it; neither sound nor activity is logged or stored. (verification: unit; integration, recorded run)
-- AC9 — A clause of the local engine ends where the voice changes, a short interjection does not cut it, and no word is lost or written twice. (verification: unit)
-- AC10 — In the three recorded meetings with captions, at most 2.5% of the captions name a wrong person, at least 80% name the right one, and 95% of the labels are known within one second after the caption is complete. (verification: integration, recorded run)
-
-## Risks
-
-Known limits, from the measurements:
-
+- Once the preference is on and the model is installed, captions of the local engine say who speaks. Until then they look as before.
+- No page shows the switch yet, and people cannot type a name yet. The preference and the route exist; the settings page and the caption window need a place for them.
 - **One person can get two numbers.** In R8008, one of three people got a second number near the end. Giving both the same name repairs it.
 - **Headsets do not prevent mistakes.** In IS1009a, 8.7% of the speech went to a wrong number with headsets, more than in the same room with one microphone (2.6%). In the other four headset recordings it was at most 0.8%.
 - **Difficult rooms mix voices up more often.** 4.6% of the speech in ES2004a and 2.6% in IS1009a and R8008 went to a wrong number.
-
-Further risks:
-
 - The model was trained on other meetings of the same two collections, so results elsewhere can be worse.
 - In a room, people far from the microphone are missed more often, and when several people speak at once the quieter one often gets no caption of their own.
 - Without a GPU the model needs about 0.7 of a processor core all the time, next to the recogniser. A slow computer may fall behind and then has no labels.
 - Two similar voices can share a number. People can give a number a name, but cannot move a single caption to someone else.
 - A name that people type is part of the text of the session. Where transcripts are kept, it is kept with them.
+- Recognising a person, storing voices and finding someone again in a later session stay out until a legal check and a decision of their own.
+
+## Verification
+
+The recorded runs used the production session, speaker and model services and the worker bundles in plain Node on an Apple M5 Mac, with public recordings. Electron's own process wrapper and a microphone were not part of them.
+
+- AC1 — `InterpretationSessionService.test.ts`, `captionSession.test.tsx`: a label on a caption that was shown, a later revision that keeps it, and windows that open in the middle
+- AC2 — `InterpretationSessionService.test.ts`, `CaptionWindow.test.tsx`: numbers in the order of being told apart, also after a late label for an earlier caption
+- AC3 — `InterpretationSessionService.test.ts`, `CaptionWindow.test.tsx`: a name for earlier and later captions and after the end, in copied text, taken away again, and refused for an unknown speaker
+- AC4 — `CaptionWindow.test.tsx`: a late label on a finished caption that is still on the screen
+- AC5 — `modelBundles.test.ts`, `DiarizationInferenceService.test.ts`, `LocalModelService.test.ts`, and a recorded run that installed the two model files with the real installer and ran it beside recognition
+- AC6 — `InterpretationSpeakerService.test.ts`, `SpeakerRun.test.ts`: engines with and without labels, unclear and shared captions, and the switch before and during a session
+- AC7 — `InterpretationSpeakerService.test.ts`, `SpeakerRun.test.ts`: a model that is missing, fails, does not answer or falls 30 seconds behind
+- AC8 — `DiarizationInferenceService.test.ts`, `SpeakerRun.test.ts` and all recorded runs: the process ends after a close, an abort and a failure; no process was left after a stop, which took less than 0.1 seconds
+- AC9 — `VoiceTurns.test.ts`, `clauses.test.ts`, `LocalEngineRun.test.ts`: changes of voice, interjections, and no lost or repeated word wherever a change is and whenever it becomes known
+- AC10 — recorded runs of three meetings with 1,701 captions: 87.5% right, 2.4% wrong, 10.2% without a speaker; at normal speed 95% of the final labels were known within 0.7 seconds after the caption was complete
