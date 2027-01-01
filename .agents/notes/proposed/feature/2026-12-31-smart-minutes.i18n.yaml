@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-31-smart-minutes.md
-2026-12-31-smart-minutes.md: 5adb8f9b60d634faceda7c0a5cf14f4ce7fab638
-2026-12-31-smart-minutes.zh.md: 21d6cb90f132d5a80528ede4f34fdb6b87c5eab0
+2026-12-31-smart-minutes.md: eeeef67c8f17626e65783a1fcf75f13a5f08217e
+2026-12-31-smart-minutes.zh.md: 054335d423e730e9d22522fd229ebb0f8fcf3259
