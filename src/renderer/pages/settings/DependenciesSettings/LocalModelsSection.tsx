@@ -117,6 +117,11 @@ const CARD_NOTICES = {
     fullKey: 'settings.dependencies.localModels.notice.missingAccelerator',
     actionKey: 'settings.dependencies.localModels.repair'
   },
+  importFailed: {
+    shortKey: 'settings.dependencies.localModels.notice.short.importFailed',
+    fullKey: 'settings.dependencies.localModels.notice.importFailed',
+    actionKey: 'settings.dependencies.localModels.importRuntime'
+  },
   missingRuntime: {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
@@ -225,6 +230,21 @@ function useLocalModelRow(
     await download()
   }
 
+  /** Copies the bundle's shared runtimes from a folder the user picks, for offline machines. */
+  const importRuntime = async () => {
+    setNotice(null)
+    const sourcePath = await ipcApi.request('file.select_folder', {
+      title: t('settings.dependencies.localModels.importRuntime')
+    })
+    if (!sourcePath) return
+    try {
+      await localModel.importRuntime(sourcePath)
+      refresh('installation')
+    } catch {
+      setNotice('importFailed')
+    }
+  }
+
   return {
     ...localModel,
     enable,
@@ -233,7 +253,8 @@ function useLocalModelRow(
       return localModel.cancel()
     },
     notice: modelNotice(localModel, notice),
-    download
+    download,
+    importRuntime
   }
 }
 
@@ -406,7 +427,8 @@ const ModelRow = memo(function ModelRow({
     notice,
     download,
     cancel,
-    enable
+    enable,
+    importRuntime
   } = useLocalModelRow(id, name, refresh, task === 'llm' ? onCreateAgent : undefined)
   // Uninstall updates live status before the next catalog fetch.
   const release =
@@ -515,6 +537,7 @@ const ModelRow = memo(function ModelRow({
   if (notice) {
     const resolve = () => {
       if (notice === 'insufficientDisk') onFreeSpace()
+      else if (notice === 'importFailed') void importRuntime()
       else void (notice === 'modelUnavailable' ? enable() : download())
     }
     action = (
@@ -526,10 +549,38 @@ const ModelRow = memo(function ModelRow({
         disabled={removing || (status === 'unsupported' && notice !== 'insufficientDisk')}
         onClick={resolve}>
         {(notice === 'downloadFailed' || notice === 'incompleteCache') && <RefreshCw className="size-3.5" />}
+        {notice === 'importFailed' && <FolderOpen className="size-3.5" />}
         {(notice === 'missingRuntime' || notice === 'partial') && <Download className="size-3.5" />}
         {t(CARD_NOTICES[notice].actionKey)}
       </Button>
     )
+    // A model whose runtime is missing, damaged or still downloading is exactly the case the offline
+    // import exists for, so the action has to stay reachable beside the notice's own action.
+    // Chat bundles have no install record before their first download completes, so an offline import
+    // cannot succeed for them; keep the action to the bundles it can actually repair.
+    if (
+      !ready &&
+      !isChat &&
+      notice !== 'importFailed' &&
+      notice !== 'modelUnavailable' &&
+      notice !== 'insufficientDisk'
+    ) {
+      action = (
+        <div className="flex items-center gap-1.5">
+          {action}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8"
+            disabled={removing || status === 'unsupported'}
+            onClick={() => void importRuntime()}>
+            <FolderOpen className="size-3.5" />
+            {t('settings.dependencies.localModels.importRuntime')}
+          </Button>
+        </div>
+      )
+    }
   } else if (!ready || isChat) {
     action = (
       <Button
@@ -549,6 +600,23 @@ const ModelRow = memo(function ModelRow({
         {t(ready ? 'settings.dependencies.localModels.use' : 'settings.dependencies.localModels.download')}
       </Button>
     )
+    if (!ready && !isChat) {
+      action = (
+        <div className="flex items-center gap-1.5">
+          {action}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8"
+            disabled={removing || status === 'unsupported'}
+            onClick={() => void importRuntime()}>
+            <FolderOpen className="size-3.5" />
+            {t('settings.dependencies.localModels.importRuntime')}
+          </Button>
+        </div>
+      )
+    }
   }
 
   const progress = (
