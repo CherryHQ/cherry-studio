@@ -255,6 +255,9 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
   // phase would decrypt the same secret several times per save. Entries this write removes are never
   // resolved at all.
   const keptIds = new Set(entries.map((entry) => entry.id))
+  // The raw stored value as well as its plaintext: a caller echoing a row hands back the vault
+  // reference, and comparing that against the decrypted value would read as a replacement.
+  const rawById = new Map(previous.map((entry) => [entry.id, entry.key]))
   const previousPlaintext = new Map<string, string>()
   for (const entry of previous) {
     if (!keptIds.has(entry.id)) continue
@@ -274,6 +277,7 @@ function storeProviderKeys(tx: DbOrTx, providerId: string, entries: ApiKeyEntry[
             current &&
             (!input ||
               input === current ||
+              input === rawById.get(entry.id) ||
               input ===
                 maskSecret(
                   current,
