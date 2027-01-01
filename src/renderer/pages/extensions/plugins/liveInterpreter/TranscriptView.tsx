@@ -4,7 +4,7 @@ import { type ComponentProps, memo, type ReactNode, type Ref, useEffect, useEffe
 import { useTranslation } from 'react-i18next'
 
 import { Button, InfoTooltip, ScrollArea } from '@cherrystudio/ui'
-import { SPEAKER_DOTS } from '@renderer/components/interpretation/CaptionFlow'
+import { SpeakerDot } from '@renderer/components/interpretation/CaptionFlow'
 import { gapText } from '@renderer/components/interpretation/captionLabels'
 import { listSpeakers, speakerName } from '@renderer/components/interpretation/captionSpeakers'
 import { formatDuration } from '@renderer/components/interpretation/formatDuration'
@@ -178,10 +178,7 @@ const Entry = memo(
         <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           {speaker && (
             <p className="flex items-center gap-1.5 text-xs leading-6 text-muted-foreground">
-              <span
-                aria-hidden
-                className={cn('size-1.5 rounded-full', SPEAKER_DOTS[(speaker.number - 1) % SPEAKER_DOTS.length])}
-              />
+              <SpeakerDot number={speaker.number} />
               {speakerName(t, speaker)}
             </p>
           )}

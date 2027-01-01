@@ -1,6 +1,8 @@
+import { Pencil } from 'lucide-react'
 import {
   type CSSProperties,
   type FC,
+  type ReactNode,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -27,7 +29,7 @@ import type { CaptionMetrics, CaptionStyle } from './captionStyle'
 
 const SIDES: readonly CaptionSide[] = ['source', 'translation']
 /** Only tell speakers apart faster; the label beside the dot says who it is. */
-export const SPEAKER_DOTS = ['bg-chart-4', 'bg-chart-2', 'bg-chart-1', 'bg-chart-5']
+const SPEAKER_DOTS = ['bg-chart-4', 'bg-chart-2', 'bg-chart-1', 'bg-chart-5']
 /** `top` and `height` move in step, so a new line of the original does not shake the translation below it. */
 const MOVING = 'duration-200 ease-out motion-reduce:transition-none'
 
@@ -35,10 +37,12 @@ interface CaptionFlowProps {
   readonly segments: readonly CaptionSegment[]
   readonly style: CaptionStyle
   readonly metrics: CaptionMetrics
+  /** Called with the speaker to be named. Without it, labels are plain text. */
+  readonly onNameSpeaker?: (speaker: CaptionSpeaker) => void
 }
 
 /** The captions of one session. Mount a new one for each session. */
-export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) => {
+export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics, onNameSpeaker }) => {
   const { t } = useTranslation()
   const speakers = useMemo(() => listSpeakers(segments), [segments])
   const { ruler, countLines, width } = useLineCounter(metrics)
@@ -83,6 +87,7 @@ export const CaptionFlow: FC<CaptionFlowProps> = ({ segments, style, metrics }) 
             labelled={speakers.size > 0}
             style={style}
             metrics={metrics}
+            onNameSpeaker={onNameSpeaker}
           />
         ))}
       </ol>
@@ -99,7 +104,8 @@ interface CaptionGroupProps extends Omit<CaptionFlowProps, 'segments'> {
   readonly labelled: boolean
 }
 
-const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, speaker, labelled, style, metrics }) => {
+const CaptionGroup: FC<CaptionGroupProps> = (props) => {
+  const { group, leaving, past, still, speaker, labelled, style, metrics, onNameSpeaker } = props
   return (
     <li
       aria-hidden={leaving || undefined}
@@ -117,6 +123,7 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
           lineHeight={metrics.lineHeight[group.lines.source ? 'source' : 'translation']}
           style={style}
           metrics={metrics}
+          onNameSpeaker={leaving ? undefined : onNameSpeaker}
         />
       )}
       <div className="min-w-0 flex-1">
@@ -149,13 +156,25 @@ const CaptionGroup: FC<CaptionGroupProps> = ({ group, leaving, past, still, spea
   )
 }
 
-interface SpeakerLabelProps extends Pick<CaptionGroupProps, 'speaker' | 'still' | 'style' | 'metrics'> {
+interface SpeakerLabelProps extends Pick<
+  CaptionGroupProps,
+  'speaker' | 'still' | 'style' | 'metrics' | 'onNameSpeaker'
+> {
   /** Of the line it stands beside. */
   readonly lineHeight: number
 }
 
-const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style, metrics }) => {
+const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style, metrics, onNameSpeaker }) => {
   const { t } = useTranslation()
+  const label = speaker && (
+    <>
+      <span aria-hidden="true" className="flex size-1.5 shrink-0 items-center justify-center">
+        <SpeakerDot number={speaker.number} className="group-hover/label:hidden group-focus-visible/label:hidden" />
+        <Pencil className="hidden size-2.5 shrink-0 group-hover/label:block group-focus-visible/label:block" />
+      </span>
+      <span className="truncate">{speakerName(t, speaker)}</span>
+    </>
+  )
   return (
     <div
       className={cn('flex shrink-0 items-center gap-1.5 pr-2', !still && ['transition-[height]', MOVING])}
@@ -166,18 +185,42 @@ const SpeakerLabel: FC<SpeakerLabelProps> = ({ speaker, still, lineHeight, style
         fontSize: metrics.labelSize,
         ...style.text.source
       }}>
-      {speaker && (
-        <>
-          <span
-            aria-hidden="true"
-            className={cn('size-1.5 shrink-0 rounded-full', SPEAKER_DOTS[(speaker.number - 1) % SPEAKER_DOTS.length])}
-          />
-          <span className="truncate">{speakerName(t, speaker)}</span>
-        </>
-      )}
+      {speaker && onNameSpeaker ? <LabelButton onClick={() => onNameSpeaker(speaker)}>{label}</LabelButton> : label}
     </div>
   )
 }
+
+const LabelButton: FC<{ onClick: () => void; children: ReactNode }> = ({ onClick, children }) => {
+  const { t } = useTranslation()
+  const button = useRef<HTMLButtonElement>(null)
+
+  // A caption leaves the screen by itself, and the keyboard must not lose its place with it.
+  useLayoutEffect(() => {
+    const element = button.current!
+    return () => {
+      if (document.activeElement === element) element.closest<HTMLElement>('[tabindex]')?.focus()
+    }
+  }, [])
+
+  return (
+    <button
+      ref={button}
+      type="button"
+      aria-description={t('interpretation.caption.name_speaker')}
+      onClick={onClick}
+      // A button does not take over the edge of the text by itself, and a ring around it would be cut off.
+      className="group/label flex min-w-0 cursor-pointer items-center gap-1.5 outline-none [text-shadow:inherit] focus-visible:underline focus-visible:decoration-2 focus-visible:underline-offset-2">
+      {children}
+    </button>
+  )
+}
+
+export const SpeakerDot: FC<{ number: number; className?: string }> = ({ number, className }) => (
+  <span
+    aria-hidden="true"
+    className={cn('size-1.5 shrink-0 rounded-full', SPEAKER_DOTS[(number - 1) % SPEAKER_DOTS.length], className)}
+  />
+)
 
 function textStyle(side: CaptionSide, style: CaptionStyle, metrics: CaptionMetrics): CSSProperties {
   return {
