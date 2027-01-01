@@ -1,5 +1,6 @@
 import type { UIMessageChunk } from 'ai'
 
+import { resolveSnapshotProviderName } from '@main/ai/messages/modelSnapshot'
 import type { CreateRetryableWrapOptions, RetryPolicy } from '@main/ai/runtime/aiSdk'
 import { modelService } from '@main/data/services/ModelService'
 import type { ModelSnapshot } from '@shared/data/types/message'
@@ -45,7 +46,9 @@ export function answeredModelSnapshot(uniqueModelId: UniqueModelId): ModelSnapsh
   } catch {
     // A model that left the catalog keeps its id as its name.
   }
-  return { id: modelId, name, provider: providerId }
+  // The header names the provider that produced the reply, so the snapshot carries that label too.
+  const providerName = resolveSnapshotProviderName(providerId)
+  return { id: modelId, name, provider: providerId, ...(providerName ? { providerName } : {}) }
 }
 
 /** Reports the model a routed turn answered on in the reply's metadata, once its first content arrives. */
