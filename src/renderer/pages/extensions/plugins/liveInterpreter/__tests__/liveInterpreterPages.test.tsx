@@ -931,9 +931,12 @@ describe('transcript', () => {
     expect(await screen.findAllByText(/have no captions/)).toHaveLength(2)
   })
 
-  it('shows a gap as an ordinary one when only a later version knows its reason', async () => {
+  it.each([
+    ['reason', { reason: 'from-a-later-version' }],
+    ['source', { reason: 'audio-lost', missing: 'from-a-later-version' }]
+  ])('shows a gap as an ordinary one when only a later version knows its %s', async (_what, rest) => {
     kept = [HEAD]
-    const gap = { ...GAP, reason: 'from-a-later-version' }
+    const gap = { ...GAP, ...rest }
     captionIpc.answer('ai.interpretation.transcript.read', () => ({ ...texts(SESSION), gaps: [gap] }))
     const user = openPage()
     await user.click(await button(/^Dec 31/))

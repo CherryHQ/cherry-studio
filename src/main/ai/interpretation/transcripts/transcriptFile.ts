@@ -5,6 +5,7 @@ import type {
   InterpretationEngineIdentity,
   InterpretationGap,
   InterpretationSnapshot,
+  InterpretationSoundSource,
   InterpretationTranscript,
   InterpretationTranscriptHead
 } from '@shared/ai/interpretation'
@@ -33,9 +34,12 @@ const segment: z.ZodType<CaptionSegment> = z.looseObject({
 const gap: z.ZodType<InterpretationGap> = z.looseObject({
   fromMs: z.number(),
   toMs: z.number(),
-  // Any reason, also one that only later versions know: `gapText` tells it without the reason.
+  // Any reason and source, also those that only later versions know: `gapText` tells such a gap without them.
   reason: z.string().transform((reason) => reason as InterpretationGap['reason']),
-  missing: z.enum(['microphone', 'system']).optional()
+  missing: z
+    .string()
+    .transform((missing) => missing as InterpretationSoundSource)
+    .optional()
 })
 const engine: z.ZodType<InterpretationEngineIdentity> = z
   .looseObject({ id: z.string(), name: z.string(), demo: z.enum(['conversation', 'failure']).optional() })

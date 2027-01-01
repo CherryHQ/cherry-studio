@@ -24,14 +24,14 @@ const GAP_LABELS = {
   'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const satisfies Record<InterpretationGap['reason'], string>
 
-/** While the other source had captions, which one was missing matters more than why. */
+/** Which of two sources was missing matters more than why. The other may have been missing as well. */
 const MISSING_LABELS = {
   microphone: 'interpretation.caption.notice.gap_microphone_missing',
   system: 'interpretation.caption.notice.gap_system_sound_missing'
 } as const satisfies Record<InterpretationSoundSource, string>
 
 export function gapText(t: TFunction, { fromMs, toMs, reason, missing }: InterpretationGap): string {
-  // A kept transcript can have a reason that only later versions know.
-  const label = missing ? MISSING_LABELS[missing] : (GAP_LABELS[reason] ?? 'interpretation.caption.notice.gap_other')
+  // A kept transcript can have a source or a reason that only later versions know.
+  const label = (missing ? MISSING_LABELS[missing] : GAP_LABELS[reason]) ?? 'interpretation.caption.notice.gap_other'
   return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
 }
