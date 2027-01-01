@@ -9,10 +9,13 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
-/** Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it. */
+/**
+ * Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it, and
+ * `providerId` the provider whose settings hold its address and key.
+ */
 export type InterpretationEngineLocation =
   | { readonly kind: 'local' }
-  | { readonly kind: 'cloud'; readonly service: string }
+  | { readonly kind: 'cloud'; readonly service: string; readonly providerId?: string }
 
 export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string
@@ -20,8 +23,17 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly name: string
 }
 
-/** `installing` means that waiting is enough; `needs-download` that something still has to be installed. */
-export type InterpretationEngineStatus = 'ready' | 'needs-download' | 'installing' | 'needs-key' | 'unsupported'
+/**
+ * `installing` means that waiting is enough; `needs-download` that something still has to be installed.
+ * `unsupported-provider` means that the address in the provider's settings does not offer interpretation.
+ */
+export type InterpretationEngineStatus =
+  | 'ready'
+  | 'needs-download'
+  | 'installing'
+  | 'needs-key'
+  | 'unsupported-provider'
+  | 'unsupported'
 
 export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly languages: readonly InterpretationDirection[]
@@ -33,6 +45,8 @@ export type InterpretationEngineInfo = InterpretationEngineIdentity & {
   readonly hotwords: boolean
   /** Labels segments with a speaker. */
   readonly speakers: boolean
+  /** Where a paid service publishes its prices. */
+  readonly pricingUrl?: string
   readonly status: InterpretationEngineStatus
 }
 
