@@ -601,6 +601,35 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     expect(config).not.toHaveProperty('reasoningFormatType')
   })
 
+  it('mints no revision for an endpoint that inherits its URL from another endpoint', () => {
+    const providerId = 'endpoint-inherit-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: 'grok',
+        name: 'Probe',
+        orderKey: 'a2',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example/v1?token=one' }
+        }
+      })
+      .run()
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+
+    const stored = dbh.db
+      .select()
+      .from(userProviderTable)
+      .where(eq(userProviderTable.providerId, providerId))
+      .get()?.endpointConfigs
+
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_RESPONSES]?.revision).toEqual(expect.any(String))
+    // The image endpoint owns no URL: it inherits the Responses host at read time, so it must not
+    // claim an identity that would survive an edit to the endpoint the URL really comes from.
+    expect(stored?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.revision).toBeUndefined()
+  })
+
   it('keeps an endpoint revision across unrelated edits and rotates it when the URL changes', () => {
     const providerId = 'endpoint-revision-probe'
     dbh.db

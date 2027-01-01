@@ -491,13 +491,18 @@ function projectEndpointConfigOverrides(
     // endpoints the registry doesn't declare — key presence marks a
     // user-configured endpoint and feeds the read-time key union.
     if (Object.keys(override).length === 0 && presetConfig && !stored) continue
-    // The revision names the endpoint configuration. Rotate it when the effective base URL
-    // changes - a redacted query credential or userinfo edit included, since those live in the
-    // URL string - and keep it across unrelated edits. A stored entry that predates revisions
-    // gains one here, so durability starts at its first write.
-    const effectiveBaseUrl = override.baseUrl ?? presetConfig?.baseUrl ?? ''
-    const storedBaseUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl ?? '') : undefined
-    override.revision = stored && effectiveBaseUrl === storedBaseUrl ? (stored.revision ?? uuidv4()) : uuidv4()
+    // The revision names the endpoint configuration that actually supplies the URL. An endpoint
+    // with no URL of its own inherits another endpoint's at read time, so it carries no revision:
+    // pinning one here would claim an identity it does not own and would survive an edit to the
+    // endpoint the URL really comes from. Rotate when this endpoint's own URL changes - a
+    // redacted query credential or userinfo edit included, since those live in the URL string -
+    // and keep it across unrelated edits. A stored entry that predates revisions gains one on
+    // its first write.
+    const ownsUrl = override.baseUrl !== undefined
+    if (ownsUrl) {
+      const storedBaseUrl = stored?.baseUrl
+      override.revision = stored && storedBaseUrl === override.baseUrl ? (stored.revision ?? uuidv4()) : uuidv4()
+    }
     result[ep] = override
   }
   return Object.keys(result).length > 0 ? result : null
