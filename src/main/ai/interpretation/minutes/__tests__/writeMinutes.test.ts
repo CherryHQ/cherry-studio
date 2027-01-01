@@ -398,17 +398,17 @@ describe('minutes that somebody wants changed', () => {
     expectComplete(sample, result, 'en')
   })
 
-  it('splits a meeting that only fits without the points from before', async () => {
+  it('makes the parts smaller if there is much to send from before', async () => {
     const sample = museumMeeting('en')
-    const size = ({ system, prompt }: { system: string; prompt: string }) => countTokens(system + prompt)
-    const alone = standInModel(sample)
-    await write(sample, alone, { options: changed })
-    expect(alone.requests).toHaveLength(1)
-    const limit = size(alone.requests[0])
-    const { model } = await again(sample, { limit })
-    const parts = model.requests.filter(({ kind }) => kind === 'part')
-    expect(parts.length).toBeGreaterThan(1)
-    expect(Math.max(...parts.map(size))).toBeLessThanOrEqual(limit)
+    const { sections, ...minutes } = (await write(sample, standInModel(sample))).minutes!
+    const wordy = sections.map(({ section, points }) => ({
+      section,
+      points: points.map((point) => ({ ...point, text: Array.from({ length: 40 }, () => point.text).flat() }))
+    }))
+    const model = standInModel(sample)
+    await write(sample, model, { options: changed, before: { ...minutes, sections: wordy }, limit: SEVERAL_PARTS })
+    const sizes = model.requests.map(({ system, prompt }) => countTokens(system + prompt))
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(SEVERAL_PARTS)
   })
 
   it('leaves out a point whose sentence is gone', async () => {
