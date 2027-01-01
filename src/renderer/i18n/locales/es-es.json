@@ -2678,6 +2678,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "El micrófono se interrumpió. {{seconds}} s solo con subtítulos del ordenador.",
   "interpretation.caption.notice.gap_not_recognized": "Parte del habla no se reconoció. {{seconds}} s sin subtítulos.",
   "interpretation.caption.notice.gap_not_translated": "No se tradujeron {{seconds}} s.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s sin subtítulos.",
   "interpretation.caption.notice.gap_system_sound_missing": "El sonido del ordenador se interrumpió. {{seconds}} s solo con subtítulos del micrófono.",
   "interpretation.caption.notice.listening": "Escuchando. Los subtítulos aparecen cuando alguien habla.",
   "interpretation.caption.notice.no_signal": "No llega sonido. Comprueba si el micrófono está silenciado.",
