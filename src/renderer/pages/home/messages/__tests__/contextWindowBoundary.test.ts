@@ -37,6 +37,18 @@ describe('findContextWindowBoundary', () => {
     })
   })
 
+  it('keeps the divider when the stored limit is fractional and main rejects the window', () => {
+    // Main validates the stored A as stored: A=3.5 fails the safe-integer check, so it compresses nothing
+    // and falls back to the plain count window. The divider must still mark what that window drops.
+    const path = [u('u1'), a('a1'), u('u2'), a('a2'), u('u3'), a('a3')]
+    expect(findContextWindowBoundary(path, 3, { ...appendNextTurn, compressWindow: 4, rawMaxMessages: 3.5 })).toEqual({
+      kind: 'before',
+      messageId: 'u3'
+    })
+    // The same pair with an integral limit is a window main applies, so the divider stays off.
+    expect(findContextWindowBoundary(path, 3, { ...appendNextTurn, compressWindow: 4 })).toBeNull()
+  })
+
   it('counts the message about to be sent, so the boundary lands where main cuts the next request', () => {
     // Migrated v1 default (6): after four full turns the next question no longer carries the first one.
     const path = [u('u1'), a('a1'), u('u2'), a('a2'), u('u3'), a('a3'), u('u4'), a('a4')]
