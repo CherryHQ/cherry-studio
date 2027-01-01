@@ -21,13 +21,15 @@ const meeting = prepareMeeting(
     },
     { original: 'Anna should call the printer, the address is print-shop.com.', speaker: maybeBen },
     { original: 'Встретимся в пятницу, нас будет двадцать.', lang: 'ru', speaker: mira },
-    { original: 'Mira, could you also bring the keys?', speaker: maybeBen }
+    { original: 'Mira, could you also bring the keys?', speaker: maybeBen },
+    { original: 'I call them by next Monday.', speaker: mira },
+    { original: '我们定一下周五之前吧。', lang: 'zh', speaker: mira }
   ])
 )
 const check = (draft: Partial<DraftPoint>, language = 'en-US') => {
   const result = checkPoint(
     { section: 'tasks', text: 'Something was said', sources: [1], ...draft },
-    { meeting, language, range: { context: 0, end: 5 } }
+    { meeting, language, range: { context: 0, end: 7 } }
   )
   return 'point' in result ? { ...result.point, text: plainText(result.point.text) } : result
 }
@@ -38,7 +40,7 @@ const accepted = (...given: Parameters<typeof check>) => {
 }
 
 describe('checkPoint', () => {
-  it.each([[[]], [[6]], [[1, 9000]], [[0]], [[1.5]], [[-1]]])('fails a point with the sources %j', (sources) => {
+  it.each([[[]], [[8]], [[1, 9000]], [[0]], [[1.5]], [[-1]]])('fails a point with the sources %j', (sources) => {
     expect(check({ sources })).toHaveProperty('problem')
   })
 
@@ -70,7 +72,11 @@ describe('checkPoint', () => {
     ['with more than was said', 'next Thursday', 'by Thursday', [1], 'en-US', undefined],
     ['with words that were not said', 'by Friday', 'by Friday', [1], 'en-US', undefined],
     ['with words from another sentence', 'by Thursday', 'by Thursday', [2], 'en-US', undefined],
-    ['without the words', 'by Thursday', undefined, [1], 'en-US', undefined]
+    ['without the words', 'by Thursday', undefined, [1], 'en-US', undefined],
+    ['with less than was said', 'by Monday', 'by next Monday', [6], 'en-US', undefined],
+    ['with half of the words', 'by Monday', 'Monday', [6], 'en-US', undefined],
+    ['in other words that name no day', 'by the end of the month', 'by next Monday', [6], 'en-US', undefined],
+    ['after words that only look like "next"', 'by Friday', '周五之前', [7], 'en-US', 'by Friday']
   ])('keeps the due date only if it was said: %s', (_, due, dueQuote, sources, language, expected) => {
     const point = { due: undefined, ...check({ due, dueQuote, sources }, language) }
     expect(point).toMatchObject({ text: 'Something was said', due: expected })

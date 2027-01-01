@@ -5,7 +5,7 @@ import type { MinutesSection, MinutesText } from '@shared/ai/interpretationMinut
 import type { Meeting, MeetingSpeaker, Sentence } from './meeting'
 import type { PartRange } from './minutesRequest'
 import type { DraftPoint } from './readAnswer'
-import { unsaidValues } from './spokenValues'
+import { keepsDate, unsaidValues } from './spokenValues'
 
 /** A point of which everything that can be checked was said in its sources. */
 export interface CheckedPoint {
@@ -145,6 +145,9 @@ function checkOwner(draft: string, sources: readonly Sentence[], { meeting }: Ch
   return speakers.length || isNamed(words, sources) ? text : undefined
 }
 
+/** "Monday" out of "next Monday", or 周一 out of 下周一. 一下 is no such word. */
+const CUT_QUOTE = /(?:next|last|(?<!一)[上下][个個一]?)$/
+
 /** The quote proves that a date was said. The date itself may be a translation of it. */
 function checkDue(
   due: string,
@@ -153,8 +156,12 @@ function checkDue(
   { language }: CheckContext
 ): { due?: string; unverified: boolean } {
   const marks = withoutMarks(quote)
-  const source = sources.find(({ said }) => said.some((text) => withoutMarks(text).includes(marks)))
-  if (marks.length < 2 || !source || due.includes('@S')) return { unverified: false }
+  const isQuoted = (text: string) => {
+    const [before, ...after] = withoutMarks(text).split(marks)
+    return after.length > 0 && !CUT_QUOTE.test(before)
+  }
+  const source = marks.length < 2 ? undefined : sources.find(({ said }) => said.some(isQuoted))
+  if (!source || due.includes('@S') || !keepsDate(due, language, quote)) return { unverified: false }
   const unsaid = unsaidValues(due, language, [quote]).length > 0
   if (unsaid && source.readable) return { unverified: false }
   return { due, unverified: unsaid }

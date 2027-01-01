@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { unsaidValues } from '../spokenValues'
+import { keepsDate, unsaidValues } from '../spokenValues'
 
 describe('unsaidValues', () => {
   it.each([
@@ -72,5 +72,27 @@ describe('unsaidValues', () => {
     ['今天没有结果', 'zh-CN']
   ])('takes no phrase for a number or a date: "%s"', (statement, language) => {
     expect(unsaidValues(statement, language, ['x'])).toEqual([])
+  })
+})
+
+describe('keepsDate', () => {
+  it.each([
+    ['within a week', 'en-US', '一周内'],
+    ['the 14th', 'en-US', '三月十四号'],
+    ['Friday', 'en-US', '明天，周五'],
+    ['来週の金曜日まで', 'ja-JP', '下周五之前'],
+    ['bis nächsten Freitag', 'de-DE', '下周五之前'],
+    ['月底之前', 'zh-CN', 'by the end of the month']
+  ])('takes "%s" (%s) for "%s"', (date, language, quote) => {
+    expect(keepsDate(date, language, quote)).toBe(true)
+  })
+
+  it.each([
+    ['Monday', 'en-US', '下周一'],
+    ['next week', 'en-US', '下下周'],
+    ['the 10th', 'en-US', '下个月十号'],
+    ['月底之前', 'zh-CN', 'by the end of June']
+  ])('does not take "%s" (%s) for "%s"', (date, language, quote) => {
+    expect(keepsDate(date, language, quote)).toBe(false)
   })
 })
