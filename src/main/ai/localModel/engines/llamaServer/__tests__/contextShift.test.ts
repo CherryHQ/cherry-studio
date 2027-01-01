@@ -1,7 +1,49 @@
-import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
+import type { LanguageModelV3, LanguageModelV3Prompt } from '@ai-sdk/provider'
+import { generateText, type ModelMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 
+import { routeToolResultMedia } from '@main/ai/messages/messageCapabilities'
+
 import { planContextShift, resolveContextShiftBudget } from '../contextShift'
+
+const VISION_CAPS = { image: true, video: false, audio: false }
+const NO_TOOL_MEDIA_CAPS = { image: false, video: false, audio: false }
+
+async function toLanguageModelPrompt(messages: ModelMessage[]): Promise<LanguageModelV3Prompt> {
+  let captured: LanguageModelV3Prompt | undefined
+  const model = {
+    specificationVersion: 'v3',
+    provider: 'test',
+    modelId: 'vision-test',
+    supportedUrls: {},
+    doGenerate: async (options: { prompt: LanguageModelV3Prompt }) => {
+      captured = options.prompt
+      return {
+        content: [{ type: 'text' as const, text: 'ok' }],
+        finishReason: { unified: 'stop' as const, raw: 'stop' },
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        warnings: []
+      }
+    },
+    doStream: async () => {
+      throw new Error('unused')
+    }
+  } as unknown as LanguageModelV3
+
+  await generateText({ model, messages, maxRetries: 0 })
+  if (!captured) throw new Error('expected generateText to capture prompt')
+  return captured.map((message) => {
+    if (message.role !== 'user') return message
+    return {
+      ...message,
+      content: message.content.map((part) => {
+        if (part.type !== 'file') return part
+        const data = part.data instanceof Uint8Array ? Buffer.from(part.data).toString('base64') : part.data.toString()
+        return { ...part, data }
+      })
+    }
+  })
+}
 
 describe('planContextShift', () => {
   it('returns no droppable rounds for single-turn prompts with or without system messages', () => {
@@ -176,6 +218,132 @@ describe('planContextShift', () => {
       prompt[7],
       prompt[8]
     ])
+  })
+
+  it('keeps single active turn intact when routeToolResultMedia appends a synthetic user image message', async () => {
+    const routed = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Read the report and return its first two numbers.' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'read_report', input: {} }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'c1',
+              toolName: 'read_report',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Report values: 0, 1' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const prompt = await toLanguageModelPrompt(routed)
+    expect(prompt.at(-1)).toMatchObject({
+      role: 'user',
+      providerOptions: { cherry: { toolResultMedia: true } }
+    })
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([])
+    expect(plan.dropOldestRounds(1)).toBe(prompt)
+  })
+
+  it('groups older routeToolResultMedia images with their originating round without splitting', async () => {
+    const routed = routeToolResultMedia(
+      [
+        { role: 'system', content: 'You are helpful.' },
+        { role: 'user', content: 'Inspect the first chart.' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'old-1', toolName: 'read_chart', input: { id: 1 } }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'old-1',
+              toolName: 'read_chart',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Chart 1 summary' },
+                  { type: 'image-data', data: 'AQID', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        },
+        { role: 'assistant', content: 'Chart 1 shows 10.' },
+        { role: 'user', content: 'Inspect the second chart.' },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: 'new-1', toolName: 'read_chart', input: { id: 2 } }]
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'new-1',
+              toolName: 'read_chart',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'text', text: 'Chart 2 summary' },
+                  { type: 'image-data', data: 'BAUG', mediaType: 'image/png' }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      VISION_CAPS,
+      NO_TOOL_MEDIA_CAPS
+    )
+
+    const prompt = await toLanguageModelPrompt(routed)
+    expect(prompt).toHaveLength(10)
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([[1, 2, 3, 4, 5]])
+
+    const trimmed = plan.dropOldestRounds(1)
+    expect(trimmed).toEqual([prompt[0], prompt[6], prompt[7], prompt[8], prompt[9]])
+    expect(JSON.stringify(trimmed)).not.toContain('old-1')
+    expect(JSON.stringify(trimmed)).not.toContain('Chart 1')
+  })
+
+  it('returns no droppable rounds when the only user message is a synthetic toolResultMedia attachment', () => {
+    const prompt: LanguageModelV3Prompt = [
+      { role: 'system', content: 'You are helpful.' },
+      {
+        role: 'user',
+        providerOptions: { cherry: { toolResultMedia: true } },
+        content: [
+          { type: 'text', text: '[tool-result attachment call_id="c1" image=1]' },
+          { type: 'file', data: 'AQID', mediaType: 'image/png' }
+        ]
+      }
+    ]
+
+    const plan = planContextShift(prompt)
+    expect(plan.droppableRounds).toEqual([])
+    expect(plan.dropOldestRounds(1)).toBe(prompt)
   })
 })
 

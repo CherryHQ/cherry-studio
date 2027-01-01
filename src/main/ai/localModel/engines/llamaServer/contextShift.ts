@@ -1,4 +1,4 @@
-import type { LanguageModelV3Prompt } from '@ai-sdk/provider'
+import type { LanguageModelV3Message, LanguageModelV3Prompt } from '@ai-sdk/provider'
 
 export interface ContextShiftPlan {
   readonly droppableRounds: readonly (readonly number[])[]
@@ -10,12 +10,19 @@ export interface ContextShiftBudget {
   readonly shiftTarget: number
 }
 
+/** Exclude synthetic user messages emitted by routeToolResultMedia (mirrors replay/routePolicy.ts). */
+export function isRealUserMessage(
+  message: LanguageModelV3Message
+): message is Extract<LanguageModelV3Message, { role: 'user' }> {
+  return message.role === 'user' && message.providerOptions?.cherry?.toolResultMedia !== true
+}
+
 /**
  * Group pre-tail non-system messages into complete droppable rounds so dropping a prefix
  * preserves all system messages, the latest user turn, and tool-call/tool-result pairs.
  */
 export function planContextShift(prompt: LanguageModelV3Prompt): ContextShiftPlan {
-  const lastUserIdx = prompt.findLastIndex((message) => message.role === 'user')
+  const lastUserIdx = prompt.findLastIndex(isRealUserMessage)
   if (lastUserIdx <= 0) {
     return { droppableRounds: [], dropOldestRounds: () => prompt }
   }
@@ -36,7 +43,7 @@ export function planContextShift(prompt: LanguageModelV3Prompt): ContextShiftPla
     const message = prompt[index]
     if (message.role === 'system') continue
 
-    if (message.role === 'user') {
+    if (isRealUserMessage(message)) {
       rounds.push([index])
       continue
     }

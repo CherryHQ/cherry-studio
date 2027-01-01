@@ -21,7 +21,7 @@ import {
 import { generationOutput, samplingOverrides, thinking, toolResultText, toolDefinition, messageText } from '../sdk'
 import { nativeSession } from '../session'
 import type { LlamaServerGenerationRequest } from './adapter'
-import { planContextShift, resolveContextShiftBudget } from './contextShift'
+import { isRealUserMessage, planContextShift, resolveContextShiftBudget } from './contextShift'
 import {
   createToolCallAccumulator,
   formatLfmPythonicToolCalls,
@@ -278,7 +278,7 @@ export async function loadServer(input: LlamaServerGenerationRequest, signal: Ab
 }
 
 function chatMessages(history: LanguageModelV3Prompt, replay: boolean, inlinePythonicToolCalls = false) {
-  const lastUser = replay ? history.findLastIndex((message) => message.role === 'user') : -1
+  const lastUser = replay ? history.findLastIndex(isRealUserMessage) : -1
   const messages: Record<string, unknown>[] = []
   for (const [index, message] of history.entries()) {
     if (message.role === 'tool') {
