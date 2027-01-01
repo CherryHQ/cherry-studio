@@ -88,7 +88,7 @@ Status: proposed
 
 ### 插件与开关
 
-`cherry.live-interpreter` 加入内置目录，没有技能，也没有 MCP 服务器。它的开关是偏好设置 `feature.interpretation.enabled`，与浏览器操作和电脑操作使用同样的机制，默认关闭。关闭时，插件页面会说明这一点，并提供打开按钮。
+`cherry.live-interpreter` 加入内置目录，没有技能，也没有 MCP 服务器。它的开关是偏好设置 `feature.interpretation.enabled`，与浏览器操作和电脑操作使用同样的机制，默认关闭。关闭时，插件页面会说明这一点，并提供打开按钮。页面不显示版本号，因为内置插件随 Cherry 一起更新；插件列表对所有内置插件也是这样。
 
 `InterpretationSessionService.start` 用新的原因 `plugin_disabled` 拒绝请求。会话开始之前，每次等待后都会再检查一次。两个服务都跟随这个偏好设置：会话服务结束会话，窗口服务关闭窗口。
 

@@ -812,7 +812,7 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
                     className="text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-foreground focus:outline-hidden">
                     {title}
                   </h1>
-                  {catalogItem?.version && catalogItem.version !== '0.0.0' && (
+                  {isExternalPackage && catalogItem?.version && catalogItem.version !== '0.0.0' && (
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">v{catalogItem.version}</span>
                   )}
                   {catalogItem?.builtin && (
