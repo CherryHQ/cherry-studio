@@ -451,6 +451,40 @@ function unknownCredential(value: string): ResolvedProviderApiKey {
  * (new-api/gateway) that endpoint-type inference cannot reproduce. Everything
  * else resolves from the registry at read time (#17096).
  */
+/** Settings that change what the probe actually sends. Labels, notes and billing do not. */
+const REQUEST_CONFIGURATION_KEYS = [
+  'streamOptions',
+  'apiVersion',
+  'cacheControl',
+  'keepAliveTime',
+  'rateLimit',
+  'timeout',
+  'extraHeaders'
+] as const
+
+function requestConfigurationChanged(
+  before: Partial<ProviderSettings> | null | undefined,
+  after: Partial<ProviderSettings> | null | undefined
+): boolean {
+  const pick = (settings: Partial<ProviderSettings> | null | undefined) =>
+    JSON.stringify(REQUEST_CONFIGURATION_KEYS.map((key) => settings?.[key] ?? null))
+  return pick(before) !== pick(after)
+}
+
+/**
+ * Rotate every endpoint revision in a row. A request-configuration change is provider-wide - the
+ * same headers, stream options and timeouts ride every endpoint - so the honest response is to
+ * stale all of a provider's evidence rather than pretend one endpoint is unaffected.
+ */
+function rotateEndpointRevisions(
+  configs: Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null | undefined
+): Partial<Record<EndpointType, StoredEndpointConfigOverride>> | null {
+  if (!configs) return null
+  return Object.fromEntries(
+    Object.entries(configs).map(([endpointType, config]) => [endpointType, { ...config, revision: uuidv4() }])
+  ) as Partial<Record<EndpointType, StoredEndpointConfigOverride>>
+}
+
 function projectEndpointConfigOverrides(
   configs: Partial<Record<EndpointType, EndpointConfigOverride>> | null | undefined,
   providerId: string,
@@ -501,7 +535,13 @@ function projectEndpointConfigOverrides(
     // because returning to an earlier URL must start a new revision rather than revive the old one.
     if (effectiveUrl !== undefined) {
       const storedUrl = stored ? (stored.baseUrl ?? presetConfig?.baseUrl) : undefined
-      override.revision = stored && storedUrl === effectiveUrl ? (stored.revision ?? uuidv4()) : uuidv4()
+      // Dialect is part of what the probe sends, so a dialect-only edit rotates the revision too.
+      const effectiveDialect = JSON.stringify(override.dialect ?? {})
+      const storedDialect = JSON.stringify(stored?.dialect ?? {})
+      override.revision =
+        stored && storedUrl === effectiveUrl && storedDialect === effectiveDialect
+          ? (stored.revision ?? uuidv4())
+          : uuidv4()
     }
     result[ep] = override
   }
@@ -919,6 +959,12 @@ class ProviderService {
           updates.providerSettings,
           current.providerSettings
         )
+        // A change to what the probe sends has to stale evidence even when the URL, key and model
+        // are untouched, which is the case a URL-only identity cannot see.
+        if (requestConfigurationChanged(current.providerSettings, updates.providerSettings)) {
+          const rotated = rotateEndpointRevisions(updates.endpointConfigs ?? current.endpointConfigs)
+          if (rotated) updates.endpointConfigs = rotated
+        }
       }
 
       if (dto.isEnabled !== undefined) updates.isEnabled = dto.isEnabled

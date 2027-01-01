@@ -642,6 +642,74 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     expect(afterReset).not.toBe(customized)
   })
 
+  it('rotates endpoint revisions when the request configuration changes, not when a label does', () => {
+    const providerId = 'endpoint-request-config-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a4',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = revision()
+    expect(first).toEqual(expect.any(String))
+
+    // A note is not part of what the probe sends, so evidence stays current.
+    providerService.update(providerId, { providerSettings: { notes: 'checked by hand' } })
+    expect(revision()).toBe(first)
+
+    // Headers are: the same request now carries something different.
+    providerService.update(providerId, { providerSettings: { extraHeaders: { 'X-Trace': 'probe' } } })
+    const afterHeaders = revision()
+    expect(afterHeaders).toEqual(expect.any(String))
+    expect(afterHeaders).not.toBe(first)
+  })
+
+  it('rotates the endpoint revision when only the dialect changes', () => {
+    const providerId = 'endpoint-dialect-probe'
+    dbh.db
+      .insert(userProviderTable)
+      .values({
+        providerId,
+        presetProviderId: null,
+        name: 'Probe',
+        orderKey: 'a5',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1' }
+        }
+      })
+      .run()
+
+    const revision = () =>
+      dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, providerId)).get()
+        ?.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]?.revision
+
+    providerService.update(providerId, { endpointConfigs: providerService.getByProviderId(providerId).endpointConfigs })
+    const first = revision()
+
+    providerService.update(providerId, {
+      endpointConfigs: {
+        ...providerService.getByProviderId(providerId).endpointConfigs,
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example/v1', dialect: { developerRole: true } }
+      }
+    })
+
+    const afterDialect = revision()
+    expect(afterDialect).toEqual(expect.any(String))
+    expect(afterDialect).not.toBe(first)
+  })
+
   it('mints no revision for an endpoint that inherits its URL from another endpoint', () => {
     const providerId = 'endpoint-inherit-probe'
     dbh.db
