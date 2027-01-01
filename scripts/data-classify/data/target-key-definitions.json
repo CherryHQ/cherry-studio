@@ -2205,6 +2205,13 @@
       "description": "How easily a sound counts as speech during live interpretation"
     },
     {
+      "targetKey": "feature.interpretation.spoken.catch_up",
+      "type": "boolean",
+      "defaultValue": true,
+      "status": "classified",
+      "description": "Whether the voice that reads translations aloud speeds up and skips when it falls behind"
+    },
+    {
       "targetKey": "feature.interpretation.spoken.device_id",
       "type": "string",
       "defaultValue": null,

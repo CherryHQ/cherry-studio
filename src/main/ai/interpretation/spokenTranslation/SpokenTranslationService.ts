@@ -31,6 +31,7 @@ const ANSWER_TIMEOUT_MS = 3_000
 const ENABLED_KEY = 'feature.interpretation.spoken.enabled'
 const VOICES_KEY = 'feature.interpretation.spoken.voices'
 const SPEED_KEY = 'feature.interpretation.spoken.speed'
+const CATCH_UP_KEY = 'feature.interpretation.spoken.catch_up'
 
 type Sound = { readonly audio: Uint8Array; readonly durationMs: number }
 type Playback = {
@@ -151,7 +152,7 @@ export class SpokenTranslationService extends BaseService {
 
   private async readAll(work: AbortController): Promise<void> {
     while (this.work === work) {
-      const next = this.queue.next(Date.now())
+      const next = this.queue.next(Date.now(), application.get('PreferenceService').get(CATCH_UP_KEY))
       if (!next) {
         this.work = undefined
         return

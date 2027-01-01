@@ -19,7 +19,7 @@ function queued(...sentences: WaitingSentence[]) {
 /** Everything that is read if each sentence takes no time. */
 function drain(queue: ReadingQueue, now: number) {
   const read: string[] = []
-  for (let next = queue.next(now); next; next = queue.next(now)) {
+  for (let next = queue.next(now, true); next; next = queue.next(now, true)) {
     const { sentence } = next
     read.push(sentence.segmentId)
     queue.keep((waiting) => waiting !== sentence)
@@ -36,7 +36,7 @@ describe('ReadingQueue', () => {
   it('speeds up evenly with the oldest sentence that waits, and never beyond a quarter', () => {
     // The oldest is not the next one here: it began later but was finished first.
     const queue = queued(sentence('late', 2_000, 0), sentence('early', 1_000, 1_500))
-    const speedUpAt = (now: number) => queue.next(now)?.speedUp
+    const speedUpAt = (now: number) => queue.next(now, true)?.speedUp
     expect(speedUpAt(2_000)).toBeCloseTo(1.125)
     expect(speedUpAt(4_000)).toBeCloseTo(1.25)
     expect(speedUpAt(8_000)).toBeCloseTo(1.25)

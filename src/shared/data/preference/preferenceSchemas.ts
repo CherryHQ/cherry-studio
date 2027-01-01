@@ -564,6 +564,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.microphone.sensitivity': PreferenceTypes.InterpretationMicrophoneSensitivity
     // target-key-definitions/complex/complex
+    'feature.interpretation.spoken.catch_up': boolean
+    // target-key-definitions/complex/complex
     'feature.interpretation.spoken.device_id': string | null
     // target-key-definitions/complex/complex
     'feature.interpretation.spoken.enabled': boolean
@@ -1161,6 +1163,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.microphone.auto_gain': true,
     'feature.interpretation.microphone.device_id': null,
     'feature.interpretation.microphone.sensitivity': 'sensitive',
+    'feature.interpretation.spoken.catch_up': true,
     'feature.interpretation.spoken.device_id': null,
     'feature.interpretation.spoken.enabled': false,
     'feature.interpretation.spoken.headphones': [],
@@ -1351,7 +1354,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 428
+ * - 总配置项: 429
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

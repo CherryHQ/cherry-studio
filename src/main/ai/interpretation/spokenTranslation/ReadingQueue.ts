@@ -25,12 +25,15 @@ export class ReadingQueue {
     this.waiting.splice(before + 1, 0, sentence)
   }
 
-  /** Leaves the sentence in the queue, because something newer may overtake it while its sound is made. */
-  next(now: number): { readonly sentence: WaitingSentence; readonly speedUp: number } | undefined {
-    if (this.oldestAge(now) > SKIP_AFTER_MS) this.waiting = this.waiting.slice(-1)
+  /**
+   * Leaves the sentence in the queue, because something newer may overtake it while its sound is made. Without
+   * `catchUp` every sentence is read at the usual speed.
+   */
+  next(now: number, catchUp: boolean): { readonly sentence: WaitingSentence; readonly speedUp: number } | undefined {
+    if (catchUp && this.oldestAge(now) > SKIP_AFTER_MS) this.waiting = this.waiting.slice(-1)
     const [sentence] = this.waiting
     if (!sentence) return undefined
-    const behind = Math.min(1, this.oldestAge(now) / FASTEST_AFTER_MS)
+    const behind = catchUp ? Math.min(1, this.oldestAge(now) / FASTEST_AFTER_MS) : 0
     return { sentence, speedUp: 1 + (MAX_SPEED_UP - 1) * behind }
   }
 

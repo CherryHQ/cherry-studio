@@ -169,6 +169,19 @@ describe('SpokenTranslationService', () => {
       await finishReading()
       expect(made()).toEqual(['long', 'newest'])
     })
+
+    it('reads every sentence at the chosen speed when catching up is switched off', async () => {
+      setPreference('feature.interpretation.spoken.catch_up', false)
+      voices.durationMs = 20_000
+      await say('one')
+      await say('two', { startMs: 1_000 })
+      await say('three', { startMs: 2_000 })
+      await pass(15_000)
+      await finishReading()
+      await finishReading()
+      expect(made()).toEqual(['one', 'two', 'three'])
+      expect(voices.requests.map(({ options }) => options.speed)).toEqual([1, 1, 1])
+    })
   })
 
   describe('silence', () => {
