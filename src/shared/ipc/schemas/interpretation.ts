@@ -7,7 +7,8 @@ import type {
   InterpretationMicrophoneState,
   InterpretationSessionEvent,
   InterpretationSessionState,
-  InterpretationSnapshot
+  InterpretationSnapshot,
+  InterpretationSystemSoundState
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -24,6 +25,7 @@ const session = z.strictObject({ sessionId: z.uuid() })
 const sessionState = z.custom<InterpretationSessionState>()
 const cssPixels = z.number().finite().nonnegative()
 const capture = z.strictObject({ captureId: z.uuid() })
+const check = z.strictObject({ checkId: z.uuid() })
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
 
@@ -59,6 +61,22 @@ export const interpretationRequestSchemas = {
   }),
   /** Opens the system's own page for microphone permission. */
   'ai.interpretation.microphone.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  'ai.interpretation.system_sound.get_state': defineRoute({
+    input: z.void(),
+    output: z.custom<InterpretationSystemSoundState>()
+  }),
+  /** Opens the system's own page for the permission. Only macOS has one. */
+  'ai.interpretation.system_sound.open_settings': defineRoute({ input: z.void(), output: z.void() }),
+  /**
+   * Lets the calling window open system sound once, to find out whether the system allows it and whether this
+   * application's own sound is left out. Use `checkSystemSound()`
+   * of the renderer. Rejects while audio is in use.
+   */
+  'ai.interpretation.system_sound.begin_check': defineRoute({ input: z.void(), output: check }),
+  'ai.interpretation.system_sound.finish_check': defineRoute({
+    input: check.extend({ allowed: z.boolean(), ownSoundExcluded: z.boolean() }),
+    output: z.custom<InterpretationSystemSoundState>()
+  }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.
   /** Sizes the window around what it shows. The captions stay where they are on the screen. */
   'ai.interpretation.caption_window.set_layout': defineRoute({
@@ -80,7 +98,7 @@ export const interpretationRequestSchemas = {
   /** Says that the page can capture now. Returns what to capture; later requests arrive as events. */
   'ai.interpretation.capture.attach': defineRoute({
     input: z.void(),
-    output: z.custom<InterpretationCaptureRequest | null>()
+    output: z.custom<readonly InterpretationCaptureRequest[]>()
   }),
   'ai.interpretation.capture.report': defineRoute({
     input: capture.extend({
@@ -88,7 +106,8 @@ export const interpretationRequestSchemas = {
         z.strictObject({
           type: z.literal('opened'),
           device: z.string().max(512),
-          deviceId: z.string().max(512).optional()
+          deviceId: z.string().max(512).optional(),
+          ownSoundExcluded: z.boolean().optional()
         }),
         z.strictObject({ type: z.enum(['default-changed', 'denied']) }),
         z.strictObject({ type: z.literal('unavailable'), quietSince: z.number().int().nonnegative().optional() }),
@@ -118,6 +137,11 @@ export type InterpretationEventSchemas = {
   'ai.interpretation.microphone.state_changed': InterpretationMicrophoneState
   /** From 0 to 1, before gain, ten times a second while the microphone is on. */
   'ai.interpretation.microphone.level': number
-  /** Sent to the caption window. Null when nothing is wanted any more. */
-  'ai.interpretation.capture.requested': InterpretationCaptureRequest | null
+  'ai.interpretation.system_sound.state_changed': InterpretationSystemSoundState
+  /** From 0 to 1, before gain, ten times a second while system sound is on. */
+  'ai.interpretation.system_sound.level': number
+  /** Sent to the caption window before a session starts its engine. It answers with `finish_check`. */
+  'ai.interpretation.system_sound.check_requested': { readonly checkId: string }
+  /** Sent to the caption window: everything that is wanted now. What is not in the list ends. */
+  'ai.interpretation.capture.requested': readonly InterpretationCaptureRequest[]
 }

@@ -57,12 +57,14 @@ that opens a panel also needs a `CaptionPanel` value, so that the window grows b
 
 ## Supply audio
 
-`InterpretationMicrophoneService` owns live microphone capture for every session. It coordinates with the
-caption window (`useInterpretationCapture` and `InterpretationCapture`), which runs an unlimited-duration
+`InterpretationMicrophoneService` owns what every session hears: the microphone, system sound (what the computer
+plays), or both as one stream. `feature.interpretation.audio_source` chooses (`microphone` by default) and is read
+when a session starts. The [system sound Spec](../../../../.agents/notes/proposed/feature/2026-12-31-interpretation-system-sound.md)
+owns the decisions. The service coordinates with the caption window (`useInterpretationCapture` and `InterpretationCapture`), which runs an unlimited-duration
 16 kHz mono AudioWorklet and drops chunks beyond ten seconds of unacknowledged audio while keeping frame
 counters moving so lost audio is reported as an `audio-lost` gap.
 
-- The microphone is open only while the phase is `running`, `reconnecting`, or `switching` **and** the clock from
+- Each source is open only while the phase is `running`, `reconnecting`, or `switching` **and** the clock from
   `getClock(sessionId)` runs. A paused session that changes direction is `switching` with a stopped clock, and a
   locked screen during a change reports `switching` again with a stopped clock.
 - While an engine restarts to change direction, `writeAudio` returns false and records that audio as a gap, so do
@@ -71,12 +73,23 @@ counters moving so lost audio is reported as an `audio-lost` gap.
   pauses and device replacements because `startFrame / 16` is the session time that captions refer to.
 - Preferences: `feature.interpretation.microphone.device_id` (`null` follows the system default) and
   `feature.interpretation.microphone.auto_gain` (`true` by default). Both apply to a running session.
+- `SourceCapture` opens one source, opens it again when it is lost, and places its chunks in session time before
+  gain. Whatever has to change the sound of one source alone belongs in its `take`, between the two.
+- `SourceMixer` adds both sources up by session frame and waits at most a second for the one behind. A session with
+  one source does not use it.
+- When one of two sources is lost, the session goes on with the other. The state of the lost one is `lost` until it is
+  heard again, it is tried every three seconds, and its gaps carry `missing`. The session pauses only when none is left.
+- System sound: `ai.interpretation.system_sound.get_state`, `open_settings`, `state_changed` and `level`. Before a
+  session, `checkSystemSound()` of `@renderer/services/voice` finds out what the system allows. A starting session
+  does the same in the caption window (`check_requested`), so that macOS never asks while the clock runs.
+- `ownSound` in that state is `excluded` only after an opened source said so, and every opening renews it. Treat
+  `unknown` like `included`. It is the browser's answer, not a measurement of the sound.
 - Automatic gain (`AutomaticGain`) runs causally in the main process with browser AGC, noise suppression, and
   echo cancellation disabled.
 - Routes and events: `ai.interpretation.microphone.get_state`, `open_settings`, `state_changed`, `level`
   (pre-gain, 0–1), and caption-window-only `ai.interpretation.capture.attach`, `report`, `write`, `requested`.
-- `VoiceSessionService.grantReservedMicrophone(webContents)` authorizes only the caption window while audio is
-  reserved for interpretation; dictation's lease rules and `PcmCapture` stay unchanged.
+- `VoiceSessionService.grantReservedMicrophone(webContents)` and `grantReservedSystemSound(webContents)` authorize only
+  the named window while audio is reserved for interpretation, and never a picture of the screen; dictation's lease rules and `PcmCapture` stay unchanged.
 - `reportGap` and `getClock` also accept the session that ended last, so audio that never arrived before a stop or
   a failure is still reported.
 - `InterpretationSpeechDetectionService` connects the shared voice activity detector with `connectSpeechDetector` for

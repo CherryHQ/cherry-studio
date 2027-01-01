@@ -524,6 +524,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.file_processing.overrides': PreferenceTypes.FileProcessorOverrides
     // target-key-definitions/complex/complex
+    'feature.interpretation.audio_source': PreferenceTypes.InterpretationAudioSource
+    // target-key-definitions/complex/complex
     'feature.interpretation.caption.background_opacity': number
     // target-key-definitions/complex/complex
     'feature.interpretation.caption.content': PreferenceTypes.InterpretationCaptionContent
@@ -1103,6 +1105,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.file_processing.default_document_to_markdown': null,
     'feature.file_processing.default_image_to_text': null,
     'feature.file_processing.overrides': {},
+    'feature.interpretation.audio_source': 'microphone',
     'feature.interpretation.caption.background_opacity': 74,
     'feature.interpretation.caption.content': 'bilingual',
     'feature.interpretation.caption.font_size': 28,
@@ -1294,7 +1297,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 409
+ * - 总配置项: 410
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

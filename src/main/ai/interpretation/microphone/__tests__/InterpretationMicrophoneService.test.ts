@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
+import type { InterpretationCaptureRequest, InterpretationSoundSource } from '@shared/ai/interpretation'
 import { CAPTURE_CHUNK_FRAMES } from '@shared/ipc/schemas/interpretation'
 
 import { EN_ZH, installRuntime, ManualEngine, ZH_EN } from '../../__tests__/interpretationHarness'
@@ -27,10 +28,11 @@ describe('InterpretationMicrophoneService', () => {
   let microphone: InterpretationMicrophoneService
   let engine: ManualEngine
   let runtime: ReturnType<typeof installRuntime>
-  let requested: Array<[string, unknown]>
+  let requested: Array<[string, readonly InterpretationCaptureRequest[]]>
   let states: unknown[]
   let levels: number[]
-  let grants: Array<{ webContents: unknown; disposed: boolean }>
+  let grants: Array<{ source: InterpretationSoundSource; webContents: unknown; disposed: boolean }>
+  let checks: string[]
   let destroyedListener: ((payload: { id: string }) => void) | undefined
   let captionWindowAlive: boolean
   const captionWebContents = { id: 42, isDestroyed: () => !captionWindowAlive }
@@ -42,7 +44,8 @@ describe('InterpretationMicrophoneService', () => {
       'process',
       Object.defineProperties(Object.create(process), {
         platform: { value: 'darwin' },
-        arch: { value: 'arm64' }
+        arch: { value: 'arm64' },
+        getSystemVersion: { value: vi.fn(() => '15.0') }
       })
     )
     BaseService.resetInstances()
@@ -55,22 +58,25 @@ describe('InterpretationMicrophoneService', () => {
     states = []
     levels = []
     grants = []
+    checks = []
     captionWindowAlive = true
     destroyedListener = undefined
 
+    const grant = (source: InterpretationSoundSource, webContents: unknown) => {
+      const entry = { source, webContents, disposed: false }
+      grants.push(entry)
+      return {
+        dispose: () => {
+          entry.disposed = true
+        }
+      }
+    }
     runtime = installRuntime({
       InterpretationSessionService: () => sessions,
       VoiceSessionService: () => ({
         reserveAudio: async () => ({ dispose: () => {} }),
-        grantReservedMicrophone: (webContents: unknown) => {
-          const entry = { webContents, disposed: false }
-          grants.push(entry)
-          return {
-            dispose: () => {
-              entry.disposed = true
-            }
-          }
-        }
+        grantReservedMicrophone: (webContents: unknown) => grant('microphone', webContents),
+        grantReservedSystemSound: (webContents: unknown) => grant('system', webContents)
       }),
       WindowManager: () => ({
         getWindowType: (id: string) => (id === CAPTION_WINDOW_ID ? WindowType.InterpretationCaption : WindowType.Main),
@@ -94,7 +100,10 @@ describe('InterpretationMicrophoneService', () => {
       }),
       IpcApiService: () => ({
         send: (id: string, name: string, payload: unknown) => {
-          if (name === 'ai.interpretation.capture.requested') requested.push([id, payload])
+          if (name === 'ai.interpretation.capture.requested')
+            requested.push([id, payload as readonly InterpretationCaptureRequest[]])
+          if (name === 'ai.interpretation.system_sound.check_requested')
+            checks.push((payload as { checkId: string }).checkId)
         },
         broadcastToType: vi.fn(),
         broadcast: (name: string, payload: unknown) => {
@@ -122,10 +131,16 @@ describe('InterpretationMicrophoneService', () => {
   })
 
   const state = () => sessions.getSnapshot().state
-  const lastRequest = () => requested.at(-1)?.[1] as { captureId: string; deviceId: string | null } | null | undefined
+  const lastRequest = () => requested.at(-1)?.[1][0]
+
+  function currentSessionId() {
+    const current = state()
+    if (current.phase === 'idle') throw new Error('Expected active session')
+    return current.sessionId
+  }
 
   async function startRunning() {
-    expect(microphone.attach(CAPTION_WINDOW_ID)).toBeNull()
+    expect(microphone.attach(CAPTION_WINDOW_ID)).toEqual([])
     const started = await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
     if (started.phase === 'idle') throw new Error('Expected active session')
     await vi.advanceTimersByTimeAsync(0)
@@ -202,8 +217,8 @@ describe('InterpretationMicrophoneService', () => {
   describe('capture, authorization, and preferences', () => {
     it('rejects unrelated windows and stale captures', async () => {
       const { captureId } = await startRunning()
-      expect(microphone.attach(OTHER_WINDOW_ID)).toBeNull()
-      expect(microphone.attach(null)).toBeNull()
+      expect(microphone.attach(OTHER_WINDOW_ID)).toEqual([])
+      expect(microphone.attach(null)).toEqual([])
       expect(
         microphone.write(OTHER_WINDOW_ID, { captureId, startFrame: 0, capturedAt: Date.now(), samples: sineChunk(0.1) })
       ).toBe(false)
@@ -346,12 +361,315 @@ describe('InterpretationMicrophoneService', () => {
     })
   })
 
+  describe('system sound', () => {
+    const CHUNK_MS = 100
+    /** Chunks sent so far, by capture. */
+    const sent = new Map<string, number>()
+    const requestOf = (source: InterpretationSoundSource) =>
+      requested.at(-1)?.[1].find((request) => request.source === source)
+
+    function opened(source: InterpretationSoundSource) {
+      const { captureId } = requestOf(source)!
+      microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: source } })
+      return captureId
+    }
+
+    function play(captureId: string, amplitude: number) {
+      const index = sent.get(captureId) ?? 0
+      sent.set(captureId, index + 1)
+      const samples = amplitude === 0 ? new Float32Array(1_600) : sineChunk(amplitude, 1_600)
+      return microphone.write(CAPTION_WINDOW_ID, {
+        captureId,
+        startFrame: index * 1_600,
+        capturedAt: Date.now(),
+        samples
+      })
+    }
+
+    /** Lets time pass while the given captures deliver. */
+    async function playFor(ms: number, captures: Record<string, number>) {
+      for (let passed = 0; passed < ms; passed += CHUNK_MS) {
+        await vi.advanceTimersByTimeAsync(CHUNK_MS)
+        for (const [captureId, amplitude] of Object.entries(captures)) play(captureId, amplitude)
+      }
+    }
+
+    async function start(choice: 'system' | 'both', allowed = true) {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.audio_source', choice)
+      microphone.attach(CAPTION_WINDOW_ID)
+      await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
+      await vi.advanceTimersByTimeAsync(0)
+      const checkId = checks.at(-1)
+      if (checkId) microphone.finishSystemSoundCheck(CAPTION_WINDOW_ID, { checkId, allowed, ownSoundExcluded: true })
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    async function startBoth() {
+      await start('both')
+      return { mic: opened('microphone'), call: opened('system') }
+    }
+
+    it('asks for permission while starting, and the engine waits for the answer', async () => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.audio_source', 'system')
+      await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(checks).toEqual([])
+
+      // The window may be ready later than the session.
+      microphone.attach(CAPTION_WINDOW_ID)
+      expect(checks).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(state().phase).toBe('starting')
+      expect(engine.requests).toHaveLength(0)
+      expect(requested.flatMap(([, requests]) => requests)).toEqual([])
+
+      microphone.finishSystemSoundCheck(OTHER_WINDOW_ID, { checkId: checks[0], allowed: true, ownSoundExcluded: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state().phase).toBe('starting')
+      microphone.finishSystemSoundCheck(CAPTION_WINDOW_ID, {
+        checkId: checks[0],
+        allowed: true,
+        ownSoundExcluded: true
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state().phase).toBe('running')
+      expect(microphone.getSystemSoundState().permission).toBe('granted')
+      expect(grants.map(({ disposed }) => disposed)).toEqual([true, false])
+    })
+
+    it('fails with its own reason when it is refused, when nobody answers, and where there is no system sound', async () => {
+      await start('both', false)
+      expect(state()).toMatchObject({ phase: 'failed', reason: 'system_sound_permission' })
+
+      await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
+      await vi.advanceTimersByTimeAsync(75_000)
+      expect(state()).toMatchObject({ phase: 'failed', reason: 'system_sound_permission' })
+      expect(grants.every(({ disposed }) => disposed)).toBe(true)
+
+      vi.mocked(process.getSystemVersion).mockReturnValue('14.1')
+      await sessions.start({ engineId: 'engine', directions: [EN_ZH] })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state()).toMatchObject({ phase: 'failed', reason: 'system_sound_unsupported' })
+      expect(engine.requests).toHaveLength(0)
+    })
+
+    it('never asks for or opens the microphone when only the computer is chosen', async () => {
+      vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
+      await start('system')
+      const call = opened('system')
+      await playFor(1_000, { [call]: 0.1 })
+      expect(engine.run.write).toHaveBeenCalledTimes(10)
+      expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled()
+      expect(grants.filter(({ source }) => source === 'microphone')).toEqual([])
+      expect(microphone.getState().capture).toBe('off')
+    })
+
+    it('calls a computer that plays nothing silent, not a microphone without signal', async () => {
+      const detector: SpeechDetector = { push: () => {}, reading: { speaking: false } }
+      microphone.connectSpeechDetector(detector)
+      await start('system')
+      await playFor(1_000, { [opened('system')]: 0 })
+      expect(sessions.getSnapshot().listening).toBe('silence')
+    })
+
+    it('mixes both into one continuous stream and raises a quiet voice beside a loud call', async () => {
+      const { mic, call } = await startBoth()
+      await playFor(5_000, { [mic]: 0.01, [call]: 0 })
+      const voiceAlone = Math.max(...engine.run.write.mock.lastCall![0].samples)
+      expect(voiceAlone).toBeGreaterThan(0.03)
+
+      const callFrom = engine.run.write.mock.calls.length
+      await playFor(5_000, { [mic]: 0.01, [call]: 0.5 })
+      for (const [{ samples }] of engine.run.write.mock.calls.slice(callFrom + 1)) {
+        expect(Math.max(...samples)).toBeGreaterThan(0.3)
+      }
+      await playFor(500, { [mic]: 0.01, [call]: 0 })
+      const voiceAfterCall = Math.max(...engine.run.write.mock.lastCall![0].samples)
+      expect(voiceAfterCall).toBeGreaterThanOrEqual(voiceAlone * 0.9)
+
+      let next = 0
+      for (const [{ startFrame, samples }] of engine.run.write.mock.calls) {
+        expect(startFrame).toBe(next)
+        next += samples.length
+      }
+      expect(next).toBe(105 * 1_600)
+      expect(sessions.getSnapshot().gaps).toEqual([])
+    })
+
+    it.each([
+      ['system', 'microphone'],
+      ['microphone', 'system']
+    ] as const)('goes on without %s, says so, and opens it again by itself', async (lost, kept) => {
+      const captures = await startBoth()
+      const keptId = kept === 'system' ? captures.call : captures.mic
+      const lostId = lost === 'system' ? captures.call : captures.mic
+      const statusOf = (source: InterpretationSoundSource) =>
+        (source === 'system' ? microphone.getSystemSoundState() : microphone.getState()).capture
+      await playFor(1_000, { [keptId]: 0.1, [lostId]: 0.1 })
+
+      microphone.report(CAPTION_WINDOW_ID, { captureId: lostId, event: { type: 'unavailable' } })
+      const before = engine.run.write.mock.calls.length
+      await playFor(300, { [keptId]: 0.1 })
+      expect(engine.run.write.mock.calls.length - before).toBe(3)
+      for (let i = 0; i < 12; i++) {
+        await playFor(500, { [keptId]: 0.1 })
+        const again = requestOf(lost)
+        if (again) microphone.report(CAPTION_WINDOW_ID, { captureId: again.captureId, event: { type: 'unavailable' } })
+      }
+      expect(state().phase).toBe('running')
+      expect(statusOf(lost)).toBe('lost')
+      expect(statusOf(kept)).toBe('on')
+      expect(requestOf(kept)!.captureId).toBe(keptId)
+      expect(sessions.getSnapshot().gaps).toEqual([])
+
+      while (!requestOf(lost)) await playFor(100, { [keptId]: 0.1 })
+      const back = opened(lost)
+      // Open is not yet heard.
+      expect(statusOf(lost)).toBe('lost')
+      await playFor(500, { [keptId]: 0.1, [back]: 0.1 })
+      expect(statusOf(lost)).toBe('on')
+      expect(sessions.getSnapshot().gaps).toEqual([
+        { fromMs: 1_000, toMs: expect.any(Number), reason: 'audio-lost', missing: lost }
+      ])
+
+      let next = 0
+      for (const [{ startFrame, samples }] of engine.run.write.mock.calls) {
+        expect(startFrame).toBe(next)
+        next += samples.length
+      }
+    })
+
+    it('goes on with the microphone when system sound is refused in the middle', async () => {
+      const { mic, call } = await startBoth()
+      microphone.report(CAPTION_WINDOW_ID, { captureId: call, event: { type: 'denied' } })
+      await playFor(1_000, { [mic]: 0.1 })
+      expect(state().phase).toBe('running')
+      expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'denied', capture: 'lost' })
+    })
+
+    it('reports all of the time in which neither is left while the direction changes', async () => {
+      const { mic, call } = await startBoth()
+      await playFor(1_000, { [mic]: 0.1, [call]: 0.1 })
+      const ready = Promise.withResolvers<void>()
+      engine.run.setDirections = vi.fn(() => ready.promise)
+      await sessions.setDirections(currentSessionId(), [ZH_EN])
+      for (const captureId of [mic, call])
+        microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(state().phase).toBe('switching')
+      expect(microphone.getState().capture).toBe('off')
+
+      ready.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(state()).toMatchObject({ phase: 'paused', reason: 'sound-unavailable' })
+      expect(sessions.getSnapshot().gaps).toEqual([
+        { fromMs: 1_000, toMs: 5_000, reason: 'audio-lost', missing: 'microphone' },
+        { fromMs: 1_000, toMs: 5_000, reason: 'audio-lost', missing: 'system' }
+      ])
+    })
+
+    it('reports for each source what nobody heard of it when the session is paused', async () => {
+      const { mic, call } = await startBoth()
+      await playFor(1_000, { [mic]: 0.1, [call]: 0.1 })
+      // The call is behind, so the mix waits with 300 ms of the microphone.
+      await playFor(300, { [mic]: 0.1 })
+      sessions.pause(currentSessionId())
+      expect(sessions.getSnapshot().gaps).toEqual([
+        { fromMs: 1_000, toMs: 1_300, reason: 'audio-lost', missing: 'microphone' }
+      ])
+      microphone.report(CAPTION_WINDOW_ID, { captureId: mic, event: { type: 'closed', frames: 13 * 1_600 } })
+      microphone.report(CAPTION_WINDOW_ID, { captureId: call, event: { type: 'closed', frames: 12 * 1_600 } })
+      expect(sessions.getSnapshot().gaps).toEqual([
+        { fromMs: 1_000, toMs: 1_300, reason: 'audio-lost', missing: 'microphone' },
+        { fromMs: 1_000, toMs: 1_200, reason: 'audio-lost', missing: 'system' }
+      ])
+    })
+
+    it('pauses only when neither is left', async () => {
+      const { mic, call } = await startBoth()
+      await playFor(1_000, { [mic]: 0.1, [call]: 0.1 })
+      microphone.report(CAPTION_WINDOW_ID, { captureId: call, event: { type: 'unavailable' } })
+      for (let i = 0; i < 8; i++) {
+        await playFor(500, { [mic]: 0.1 })
+        const again = requestOf('system')
+        if (again) microphone.report(CAPTION_WINDOW_ID, { captureId: again.captureId, event: { type: 'unavailable' } })
+      }
+      expect(state().phase).toBe('running')
+
+      microphone.report(CAPTION_WINDOW_ID, { captureId: mic, event: { type: 'unavailable' } })
+      for (let i = 0; i < 7 && state().phase === 'running'; i++) {
+        await vi.advanceTimersByTimeAsync(500)
+        for (const { captureId } of requested.at(-1)![1])
+          microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'unavailable' } })
+      }
+      expect(state()).toMatchObject({ phase: 'paused', reason: 'sound-unavailable' })
+      expect(grants.every(({ disposed }) => disposed)).toBe(true)
+      expect(new Set(sessions.getSnapshot().gaps.map(({ missing }) => missing))).toEqual(
+        new Set(['microphone', 'system'])
+      )
+    })
+
+    it('says that own sound is left out only after an opened source said so, also where nobody has to be asked', async () => {
+      const ownSound = () => microphone.getSystemSoundState().ownSound
+      expect(ownSound()).toBe('unknown')
+      await start('system')
+      expect(ownSound()).toBe('excluded')
+
+      const open = (ownSoundExcluded?: boolean) =>
+        microphone.report(CAPTION_WINDOW_ID, {
+          captureId: requestOf('system')!.captureId,
+          event: { type: 'opened', device: 'system', ownSoundExcluded }
+        })
+      open(true)
+      expect(ownSound()).toBe('excluded')
+      open(false)
+      expect(ownSound()).toBe('included')
+      open(true)
+      open()
+      expect(ownSound()).toBe('included')
+    })
+
+    it('checks once on Windows as well, and starts even if nothing can be opened there', async () => {
+      await microphone._doStop()
+      vi.stubGlobal('process', Object.defineProperties(Object.create(process), { platform: { value: 'win32' } }))
+      BaseService.resetInstances()
+      microphone = new InterpretationMicrophoneService()
+      await microphone._doInit()
+      expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'granted', ownSound: 'unknown' })
+      await start('system', false)
+      expect(checks).toHaveLength(1)
+      expect(state().phase).toBe('running')
+      expect(microphone.getSystemSoundState()).toMatchObject({ permission: 'granted', ownSound: 'unknown' })
+    })
+
+    it('applies another choice from the next session on', async () => {
+      const { captureId } = await startRunning()
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.audio_source', 'both')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(requested.at(-1)![1]).toEqual([{ captureId, source: 'microphone', deviceId: null }])
+    })
+
+    it('lets a settings page check the permission, one window at a time', async () => {
+      const check = await microphone.beginSystemSoundCheck(OTHER_WINDOW_ID)
+      expect(grants.at(-1)).toMatchObject({ source: 'system', webContents: otherWebContents, disposed: false })
+      await expect(microphone.beginSystemSoundCheck(OTHER_WINDOW_ID)).rejects.toMatchObject({ reason: 'busy' })
+      expect(
+        microphone.finishSystemSoundCheck(OTHER_WINDOW_ID, {
+          checkId: check.checkId,
+          allowed: true,
+          ownSoundExcluded: true
+        }).permission
+      ).toBe('granted')
+      expect(grants.at(-1)!.disposed).toBe(true)
+    })
+  })
+
   describe('engines without use for sound', () => {
     it.each(['scripted-local', 'scripted-cloud', 'scripted-failure'])(
       'never asks for or opens the microphone with %s',
       async (engineId) => {
         vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
-        expect(microphone.attach(CAPTION_WINDOW_ID)).toBeNull()
+        expect(microphone.attach(CAPTION_WINDOW_ID)).toEqual([])
         const started = await sessions.start({ engineId, directions: [ZH_EN] })
         if (started.phase === 'idle') throw new Error('Expected active session')
         await vi.advanceTimersByTimeAsync(1_000)
@@ -364,8 +682,8 @@ describe('InterpretationMicrophoneService', () => {
 
         expect(state().phase).not.toBe('paused')
         expect(systemPreferences.askForMediaAccess).not.toHaveBeenCalled()
-        expect(requested.filter(([, request]) => request !== null)).toEqual([])
-        expect(microphone.attach(CAPTION_WINDOW_ID)).toBeNull()
+        expect(requested.filter(([, requests]) => requests.length > 0)).toEqual([])
+        expect(microphone.attach(CAPTION_WINDOW_ID)).toEqual([])
         expect(grants).toEqual([])
         expect(microphone.getState().capture).toBe('off')
       }
@@ -636,7 +954,7 @@ describe('InterpretationMicrophoneService', () => {
       microphone.report(CAPTION_WINDOW_ID, { captureId, event: { type: 'opened', device: 'Mic' } })
 
       sessions.pause(sessionId)
-      expect(lastRequest()).toBeNull()
+      expect(lastRequest()).toBeUndefined()
       expect(grants.at(-1)?.disposed).toBe(true)
 
       sessions.resume(sessionId)
@@ -644,11 +962,11 @@ describe('InterpretationMicrophoneService', () => {
       expect(afterResume.captureId).not.toBe(captureId)
 
       runtime.power.emit('lock')
-      expect(lastRequest()).toBeNull()
+      expect(lastRequest()).toBeUndefined()
       expect(state()).toMatchObject({ phase: 'paused', reason: 'screen-locked' })
       runtime.power.emit('resume')
       expect(state().phase).toBe('paused')
-      expect(lastRequest()).toBeNull()
+      expect(lastRequest()).toBeUndefined()
 
       sessions.resume(sessionId)
       runtime.power.emit('suspend')
@@ -673,7 +991,7 @@ describe('InterpretationMicrophoneService', () => {
 
       await sessions.setDirections(sessionId, [ZH_EN])
       expect(state().phase).toBe('switching')
-      expect(requested.slice(requestsWhilePaused).filter(([, request]) => request !== null)).toEqual([])
+      expect(requested.slice(requestsWhilePaused).filter(([, requests]) => requests.length > 0)).toEqual([])
       expect(grants).toHaveLength(grantsWhilePaused)
       expect(microphone.getState().capture).toBe('off')
 
@@ -681,7 +999,7 @@ describe('InterpretationMicrophoneService', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(state()).toMatchObject({ phase: 'paused', reason: 'user' })
       sessions.resume(sessionId)
-      expect(lastRequest()).not.toBeNull()
+      expect(lastRequest()).toBeDefined()
     })
 
     it.each(['lock', 'suspend'])('releases the microphone at once on %s while the direction changes', async (event) => {
@@ -693,7 +1011,7 @@ describe('InterpretationMicrophoneService', () => {
 
       runtime.power.emit(event)
       expect(state().phase).toBe('switching')
-      expect(lastRequest()).toBeNull()
+      expect(lastRequest()).toBeUndefined()
       expect(grants.every((grant) => grant.disposed)).toBe(true)
       expect(microphone.getState().capture).toBe('off')
     })
@@ -727,8 +1045,8 @@ describe('InterpretationMicrophoneService', () => {
       })
 
       await vi.advanceTimersByTimeAsync(900)
-      const reloaded = microphone.attach(CAPTION_WINDOW_ID)
-      expect(reloaded?.captureId).not.toBe(captureId)
+      const [reloaded] = microphone.attach(CAPTION_WINDOW_ID)
+      expect(reloaded.captureId).not.toBe(captureId)
       expect(reloaded).toEqual(lastRequest())
       expect(
         microphone.write(CAPTION_WINDOW_ID, {
@@ -741,7 +1059,7 @@ describe('InterpretationMicrophoneService', () => {
 
       await vi.advanceTimersByTimeAsync(200)
       microphone.write(CAPTION_WINDOW_ID, {
-        captureId: reloaded!.captureId,
+        captureId: reloaded.captureId,
         startFrame: 0,
         capturedAt: Date.now(),
         samples: sineChunk(0.05)
@@ -769,7 +1087,7 @@ describe('InterpretationMicrophoneService', () => {
         const requestsBefore = requested.length
         MockMainPreferenceServiceUtils.setPreferenceValue('feature.interpretation.microphone.device_id', 'usb-mic')
         await vi.advanceTimersByTimeAsync(1_000)
-        expect(requested.slice(requestsBefore).filter(([, request]) => request !== null)).toEqual([])
+        expect(requested.slice(requestsBefore).filter(([, requests]) => requests.length > 0)).toEqual([])
 
         if (outcome === 'done') ready.resolve()
         else engine.emit({ type: 'failed', reason: 'engine_failed' })

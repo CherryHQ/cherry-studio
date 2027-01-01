@@ -32,6 +32,12 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.session.get_snapshot': () => callInterpretation((service) => service.getSnapshot()),
   'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
   'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
+  'ai.interpretation.system_sound.get_state': () => callMicrophone((service) => service.getSystemSoundState()),
+  'ai.interpretation.system_sound.open_settings': () => callMicrophone((service) => service.openSystemSoundSettings()),
+  'ai.interpretation.system_sound.begin_check': (_input, { senderId }) =>
+    callMicrophone((service) => service.beginSystemSoundCheck(senderId)),
+  'ai.interpretation.system_sound.finish_check': (input, { senderId }) =>
+    callMicrophone((service) => service.finishSystemSoundCheck(senderId, input)),
   'ai.interpretation.caption_window.set_layout': async (layout, { senderId }) =>
     application.get('InterpretationCaptionWindowService').setLayout(senderId, layout),
   'ai.interpretation.caption_window.drag': async (step, { senderId }) =>

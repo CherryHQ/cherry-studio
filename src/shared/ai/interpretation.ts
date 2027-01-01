@@ -72,12 +72,17 @@ export interface CaptionSegment {
 /** What voice detection hears. `noise` is sound without speech; `no-signal` is no sound at all. */
 export type InterpretationListeningState = 'speech' | 'noise' | 'silence' | 'no-signal'
 
-/** A stretch of session time that has no captions. */
+/** One thing that a session can listen to. `system` is what the computer plays. */
+export type InterpretationSoundSource = 'microphone' | 'system'
+
+/** A stretch of session time that has no captions, or only those of the other source if `missing` names one. */
 export interface InterpretationGap {
   readonly fromMs: number
   readonly toMs: number
-  /** `audio-lost` means that the microphone was not heard, whatever the engine did. */
+  /** `audio-lost` means that the session was not listening to its sources, whatever the engine did. */
   readonly reason: 'connection-lost' | 'direction-change' | 'audio-lost'
+  /** Only in a session with two sources. Nothing was heard where the gaps of both overlap. */
+  readonly missing?: InterpretationSoundSource
 }
 
 /** Session time, without pauses. While `running`, it advances from the moment it was received. */
@@ -95,7 +100,14 @@ interface InterpretationSessionIdentity {
 }
 
 /** What paused the session. It stays until the session is resumed, whatever happens in between. */
-export type InterpretationPauseReason = 'user' | 'screen-locked' | 'system-sleep' | 'microphone-unavailable'
+export type InterpretationPauseReason =
+  | 'user'
+  | 'screen-locked'
+  | 'system-sleep'
+  | 'microphone-unavailable'
+  | 'system-sound-unavailable'
+  /** The session had both sources and lost both. */
+  | 'sound-unavailable'
 
 export type InterpretationSessionState =
   | { readonly phase: 'idle' }
@@ -121,18 +133,36 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
 /** Of the whole application. `unknown` where the system does not tell. */
 export type MicrophonePermission = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
 
+/**
+ * `opening` lasts until the source delivers, also while it is opened again for a few seconds. `lost` means that this
+ * failed and that the session goes on with its other source until this one returns.
+ */
+export type InterpretationCaptureStatus = 'off' | 'opening' | 'on' | 'lost'
+
 export interface InterpretationMicrophoneState {
   readonly permission: MicrophonePermission
-  /** `opening` lasts until the device delivers, also while a lost one is opened again. */
-  readonly capture: 'off' | 'opening' | 'on'
+  readonly capture: InterpretationCaptureStatus
   /** Name of the device in use, once it is on. Empty if the system gives none. */
   readonly device?: string
 }
 
-/** What the caption window has to capture. A new ID replaces the capture before it. */
+export interface InterpretationSystemSoundState {
+  readonly supported: boolean
+  /** macOS offers no way to read it, so it is `unknown` until the first check since the application started. */
+  readonly permission: 'unknown' | 'granted' | 'denied'
+  readonly capture: InterpretationCaptureStatus
+  /**
+   * Whether this application's own sound is left out. `unknown` until system sound was opened once, because only an
+   * opened source can tell. Until then, treat it like `included`.
+   */
+  readonly ownSound: 'unknown' | 'excluded' | 'included'
+}
+
+/** Something that the caption window has to capture. A new ID replaces the capture of the same source before it. */
 export interface InterpretationCaptureRequest {
   readonly captureId: string
-  /** Null for the system default. */
+  readonly source: InterpretationSoundSource
+  /** Null for the system default, and for system sound. */
   readonly deviceId: string | null
 }
 
@@ -142,8 +172,16 @@ export interface InterpretationCaptureRequest {
  * `closed` when the main process had asked for the end.
  */
 export type InterpretationCaptureEvent =
-  /** `device` is its name and `deviceId` the physical device, if the system tells. */
-  | { readonly type: 'opened'; readonly device: string; readonly deviceId?: string }
+  /**
+   * `device` is its name and `deviceId` the physical device, if the system tells. `ownSoundExcluded` is what the
+   * browser says about opened system sound.
+   */
+  | {
+      readonly type: 'opened'
+      readonly device: string
+      readonly deviceId?: string
+      readonly ownSoundExcluded?: boolean
+    }
   | { readonly type: 'default-changed' | 'denied' }
   /** `quietSince`: `Date.now()` when the open device last delivered. What arrived after it was not its sound. */
   | { readonly type: 'unavailable'; readonly quietSince?: number }
