@@ -748,13 +748,16 @@ describe('CaptionWindow', () => {
         expect(screen.queryByText(/Example Cloud|No audio/)).not.toBeInTheDocument()
       })
 
-      it.each(['key_required', 'key_invalid', 'provider_unsupported'])('leads to the settings of its provider for %s', async (reason) => {
-        await open(snapshot('failed', { state: { reason, engine: CLOUD } }))
-        await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
-        expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
-          { path: '/settings/provider?id=example' }
-        ])
-      })
+      it.each(['key_required', 'key_invalid', 'provider_unsupported'])(
+        'leads to the settings of its provider for %s',
+        async (reason) => {
+          await open(snapshot('failed', { state: { reason, engine: CLOUD } }))
+          await userEvent.click(screen.getByRole('button', { name: 'Open provider settings' }))
+          expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+            { path: '/settings/provider?id=example' }
+          ])
+        }
+      )
 
       it.each([
         ['another reason', { reason: 'connection_lost', engine: CLOUD }],
@@ -873,7 +876,7 @@ describe('CaptionWindow', () => {
     })
 
     describe('languages', () => {
-      const field = (name: string) => screen.findByRole('combobox', { name })
+      const field = (name: string) => screen.findByLabelText(new RegExp(`^${name}: `))
       const choose = async (user: typeof userEvent, name: string, language: string) => {
         await user.click(await field(name))
         await user.click(await screen.findByRole('option', { name: language }))
@@ -891,6 +894,8 @@ describe('CaptionWindow', () => {
       it('offers each language of this engine once per side', async () => {
         await open(snapshot('running'))
         await userEvent.click(button('Languages: English → Chinese'))
+        expect(await field('Spoken language')).toHaveAccessibleName('Spoken language: English')
+        expect(await field('Translate into')).toHaveAccessibleName('Translate into: Chinese')
         await userEvent.click(await field('Spoken language'))
         expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual([
           'English',
@@ -920,6 +925,26 @@ describe('CaptionWindow', () => {
             twoWay: false
           })
         )
+      })
+
+      it('finds one of many languages with the keyboard, and keeps the panel open', async () => {
+        const many = ['zh', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'it', 'ru', 'ar']
+        const directions = many.flatMap((source) =>
+          many.filter((target) => target !== source).map((target) => ({ source, target }))
+        )
+        captionIpc.answer('ai.interpretation.engine.list', () => [{ id: 'engine', languages: directions }])
+        await open(snapshot('running'))
+        await userEvent.click(button(/^Languages/))
+        const spoken = await field('Spoken language')
+        await userEvent.click(spoken)
+        expect(await screen.findByPlaceholderText('Search')).toHaveFocus()
+        await userEvent.keyboard('{Escape}')
+        expect(screen.queryByPlaceholderText('Search')).not.toBeInTheDocument()
+        expect(screen.getByRole('dialog', { name: 'Languages' })).toBeVisible()
+        expect(spoken).toHaveFocus()
+
+        await userEvent.keyboard('{Enter}port{Enter}')
+        expect(requested()).toEqual(['pt>zh'])
       })
 
       it('swaps the two languages, but only when the engine can', async () => {

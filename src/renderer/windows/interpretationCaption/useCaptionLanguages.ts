@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
+import { useLanguageName } from '@renderer/components/interpretation/languageNames'
 import { ipcApi } from '@renderer/ipc'
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 
@@ -15,11 +15,10 @@ export interface CaptionLanguages {
   readonly pair: LanguagePair
   /** The pair in words. */
   readonly label: string
-  readonly nameOf: (language: string) => string
 }
 
 export function useCaptionLanguages(engineId: string, current: readonly InterpretationDirection[]): CaptionLanguages {
-  const { i18n } = useTranslation()
+  const nameOf = useLanguageName()
   const [supported, setSupported] = useState<readonly InterpretationDirection[]>([])
 
   useEffect(() => {
@@ -36,14 +35,11 @@ export function useCaptionLanguages(engineId: string, current: readonly Interpre
   }, [engineId])
 
   return useMemo(() => {
-    const names = new Intl.DisplayNames([i18n.language], { type: 'language', languageDisplay: 'standard' })
-    const nameOf = (language: string) => names.of(language) ?? language
     const pair = pairOf(current)
     return {
       supported,
       pair,
-      label: `${nameOf(pair.source)} ${pair.bothWays ? '⇄' : '→'} ${nameOf(pair.target)}`,
-      nameOf
+      label: `${nameOf(pair.source)} ${pair.bothWays ? '⇄' : '→'} ${nameOf(pair.target)}`
     }
-  }, [supported, current, i18n.language])
+  }, [supported, current, nameOf])
 }
