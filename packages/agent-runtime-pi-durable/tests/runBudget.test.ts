@@ -303,11 +303,9 @@ it('recovers the same run-limit reason through the reply reader used by desktop 
       value: { run: 1, count: PI_RUN_LIMIT, exhausted: { '1': PI_RUN_LIMIT_MESSAGE } }
     })
   }
-  const reply = await readDurableReply(
-    storage as never,
-    { backendId: 'pi-durable', id: '1' } as unknown as Thread,
-    [{ inputId: 'input-1' as never }]
-  )
+  const reply = await readDurableReply(storage as never, { backendId: 'pi-durable', id: '1' } as unknown as Thread, [
+    { inputId: 'input-1' as never }
+  ])
   expect(reply?.outcome).toMatchObject({
     outcome: 'failed',
     error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
