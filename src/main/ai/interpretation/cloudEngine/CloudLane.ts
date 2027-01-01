@@ -55,7 +55,8 @@ export class CloudLane {
   /** Where the sound of this link lies in the session: one entry, and one more after each jump. */
   private jumps: { readonly linkMs: number; readonly sessionMs: number }[] = []
   private answeredMs?: number
-  private lastEndMs = 0
+  /** How far the service has said what it heard. An answered ping does not say that. */
+  private reportedMs = 0
   private lost?: TimeRange
   private attempts = 0
   private troubleSince = 0
@@ -170,6 +171,7 @@ export class CloudLane {
   private send(link: CloudLink, chunk: SpeechPcmChunk): void {
     const sessionMs = startOf(chunk)
     const last = this.jumps.at(-1)
+    if (!last) this.reportedMs = Math.max(this.reportedMs, sessionMs)
     if (!last || last.sessionMs + this.sentMs - last.linkMs !== sessionMs) {
       this.jumps.push({ linkMs: this.sentMs, sessionMs })
       if (this.jumps.length > MAX_JUMPS) this.jumps.shift()
@@ -204,7 +206,7 @@ export class CloudLane {
     const heardMs = grew || !before ? Math.max(startMs, this.answeredMs ?? startMs) : before.heardMs
     if (isDone(inTime)) this.open.delete(id)
     else this.open.set(id, { utterance: inTime, heardMs })
-    if (endMs !== undefined) this.lastEndMs = Math.max(this.lastEndMs, endMs)
+    if (endMs !== undefined) this.reportedMs = Math.max(this.reportedMs, endMs)
     this.listener.utterance(inTime)
   }
 
@@ -223,7 +225,7 @@ export class CloudLane {
     else this.noticeSoon()
     const missed = this.settle(true)
     if (missed) this.lost = span(this.lost, missed)
-    this.held.dropBefore(Math.max((this.answeredMs ?? 0) - LOOKBACK_MS, this.lastEndMs, missed?.toMs ?? 0))
+    this.held.dropBefore(Math.max((this.answeredMs ?? 0) - LOOKBACK_MS, this.reportedMs, missed?.toMs ?? 0))
     this.retry(failure ?? 'connection_lost')
   }
 
@@ -281,9 +283,10 @@ export class CloudLane {
 
   private end(reason: InterpretationGap['reason'], heardAll = false): void {
     if (this.over) return
+    const reportedMs = Math.max(this.reportedMs, ...[...this.open.values()].map(({ heardMs }) => heardMs))
     const missed = this.settle(reason === 'connection-lost')
     if (missed) this.lost = span(this.lost, missed)
-    const fromMs = this.answeredMs ?? this.held.startMs
+    const fromMs = reason === 'not-recognized' ? reportedMs : (this.answeredMs ?? this.held.startMs)
     const toMs = this.held.endMs
     if (!heardAll && fromMs !== undefined && toMs !== undefined && toMs > fromMs) {
       this.lost = span(this.lost, { fromMs, toMs })

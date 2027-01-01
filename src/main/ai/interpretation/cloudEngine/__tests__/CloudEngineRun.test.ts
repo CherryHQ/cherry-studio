@@ -439,10 +439,15 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
     it('connects again right after the start, however long the app has been open', async () => {
       vi.advanceTimersByTime(60 * 60_000)
       await begin()
-      await live.listen(1_000)
+      await live.listen(500)
       service.into('en').drop()
       await live.listen(1_000)
       expect(service.connections).toHaveLength(2)
+      // Everything was sent again, so nothing is missing.
+      expect(soundRange(service.into('en').sound)!.fromMs).toBe(0)
+      service.into('en').says('a', [0, 500], ['刚开始。', 'zh'], 'Just started.')
+      await settleNetwork()
+      expect(live.captions).toMatchObject([{ source: '刚开始。', startMs: 0, endMs: 500 }])
       expect(live.log).toEqual([])
     })
 
@@ -662,6 +667,36 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       expect(live.captions).toMatchObject([{ source: '再', final: true }])
       expect(live.gaps).toMatchObject([{ toMs: 2_000 }])
       await until(() => !link.isOpen)
+    })
+
+    it.each([
+      ['nothing at all', undefined, 0],
+      ['nothing after the last utterance', [200, 900] as [number, number], 900]
+    ])('says what is missing when the service answers pings but reports %s', async (_what, spoken, fromMs) => {
+      await begin()
+      await live.listen(2_000)
+      if (spoken) service.into('en').says('a', spoken, ['你好。', 'zh'], 'Hello.')
+      await settleNetwork()
+      const stopping = live.run.stop()
+      await live.wait(4_999)
+      await stopping
+      expect(live.captions).toHaveLength(spoken ? 1 : 0)
+      expect(live.gaps).toEqual([{ fromMs, toMs: 2_000, reason: 'not-recognized' }])
+    })
+
+    it('counts only the sound since the last pause as missing', async () => {
+      await begin()
+      await live.listen(1_000)
+      await live.run.pause()
+      await until(() => service.into('en').finishing)
+      service.into('en').finish()
+      await settleNetwork()
+      await live.run.resume()
+      await live.listen(1_000)
+      const stopping = live.run.stop()
+      await live.wait(4_999)
+      await stopping
+      expect(live.gaps).toEqual([{ fromMs: 1_000, toMs: 2_000, reason: 'not-recognized' }])
     })
 
     it('waits no longer for a direction that has just been left', async () => {
