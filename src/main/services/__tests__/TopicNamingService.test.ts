@@ -142,8 +142,19 @@ describe('TopicNamingService', () => {
       await service.maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', answer)
     }
     expect(mocks.generateText).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ uniqueModelId: localModel, utilityTask: true, reasoningEffort: 'none' })
+      expect.objectContaining({ uniqueModelId: localModel, utilityTask: true })
     )
+  })
+
+  it('leaves reasoning un-emitted for assistant-less title requests', async () => {
+    await createService().maybeRenameFromConversationSummary('topic-1', 'assistant-1', 'message-1', {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Assistant response' }]
+    } as never)
+
+    const request = mocks.generateText.mock.calls[0][0]
+    expect(request).not.toHaveProperty('assistantId')
+    expect(request).not.toHaveProperty('reasoningEffort')
   })
 
   it('uses the quick assistant model for normal chat summary naming', async () => {

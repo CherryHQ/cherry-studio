@@ -406,12 +406,11 @@ export class TopicNamingService {
       utilityTask: true,
       conversation: { id: chatId, topicId: chatId },
       system: systemPrompt,
-      prompt,
-      // A title is 10 words: never reason. Set this explicitly so the request builder does not
-      // fall back to the source assistant's saved `reasoning_effort` (buildAgentParams precedence is
-      // `request.reasoningEffort ?? assistant.settings.reasoning_effort ?? 'default'`), which would
-      // otherwise leak a `high`/`xhigh`/`max` thinking budget onto this throwaway request.
-      reasoningEffort: 'none'
+      prompt
+      // A title is 10 words: never reason. Without an assistant or an explicit
+      // reasoningEffort, buildAgentParams leaves reasoning un-emitted; setting
+      // 'none' explicitly makes generic profiles serialize reasoning_effort,
+      // which some Claude-backed gateways reject.
     }
 
     try {
