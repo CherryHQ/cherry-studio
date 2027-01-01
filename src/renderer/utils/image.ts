@@ -1155,7 +1155,6 @@ export async function captureScrollableIframe(
 
     if (restrictToLocalResources) {
       assertRestrictedCaptureIsSafe(doc, win)
-      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
       restoreSvgResources = neutralizeNonLocalSvgResources(doc)
     }
 
@@ -1198,6 +1197,10 @@ export async function captureScrollableIframe(
 
     const htmlToImage = await loadHtmlToImage()
     restoreCheckableInputs = syncCheckableInputAttributes(doc, win)
+    if (restrictToLocalResources) {
+      assertRestrictedCaptureIsSafe(doc, win)
+      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
+    }
 
     return await htmlToImage.toCanvas(de, {
       fontEmbedCSS,
@@ -1225,8 +1228,8 @@ export async function captureScrollableIframe(
     return undefined
   } finally {
     restoreCheckableInputs?.()
-    restoreSvgResources?.()
     restoreCssUrls?.()
+    restoreSvgResources?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()

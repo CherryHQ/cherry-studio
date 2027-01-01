@@ -689,6 +689,38 @@ describe('utils/image', () => {
       expect(cb.hasAttribute('checked')).toBe(false)
       expect(cb.checked).toBe(true)
     })
+
+    it('rejects capture and restores input and SVG state when synced attributes activate a remote pseudo-element', async () => {
+      const remoteSvgHref = 'https://example.com/svg.png'
+      const iframeRef = createIframeRef(
+        `<input id="cb" type="checkbox"><div id="target">box</div><svg><image href="${remoteSvgHref}"/></svg>`
+      )
+      const doc = iframeRef.current.contentDocument!
+      const win = iframeRef.current.contentWindow!
+      const cb = doc.querySelector<HTMLInputElement>('#cb')!
+      const target = doc.querySelector<HTMLDivElement>('#target')!
+      const svgImage = doc.querySelector('image')!
+      cb.click()
+      expect(cb.checked).toBe(true)
+      expect(cb.hasAttribute('checked')).toBe(false)
+
+      const originalGetComputedStyle = win.getComputedStyle.bind(win)
+      win.getComputedStyle = (el: Element, pseudo?: string | null) => {
+        if (el === target && pseudo === '::before' && cb.hasAttribute('checked')) {
+          return Object.assign(['content'], {
+            getPropertyValue: (prop: string) => (prop === 'content' ? 'url("https://example.com/pseudo.png")' : '')
+          }) as unknown as CSSStyleDeclaration
+        }
+        return originalGetComputedStyle(el, pseudo)
+      }
+
+      await expect(captureScrollableIframe(iframeRef, { restrictToLocalResources: true })).resolves.toBeUndefined()
+
+      expect(htmlToImage.toCanvas).not.toHaveBeenCalled()
+      expect(cb.hasAttribute('checked')).toBe(false)
+      expect(cb.checked).toBe(true)
+      expect(svgImage.getAttribute('href')).toBe(remoteSvgHref)
+    })
   })
 
   describe('captureScrollableImage pipeline routing', () => {

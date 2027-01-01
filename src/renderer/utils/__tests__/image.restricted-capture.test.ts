@@ -20,10 +20,13 @@ function createIframeRef(bodyHtml: string, headHtml = '') {
     cb(0)
     return 0
   }
-  // jsdom does not implement pseudo-element computed styles, which html-to-image requests for every node.
+  // jsdom does not implement pseudo-element computed styles, which html-to-image and safety checks request.
   const win = iframe.contentWindow!
   const getComputedStyle = win.getComputedStyle.bind(win)
-  win.getComputedStyle = (el: Element) => getComputedStyle(el)
+  const emptyPseudoStyle = Object.assign([], {
+    getPropertyValue: () => ''
+  }) as unknown as CSSStyleDeclaration
+  win.getComputedStyle = (el: Element, pseudo?: string | null) => (pseudo ? emptyPseudoStyle : getComputedStyle(el))
   return { current: iframe }
 }
 
@@ -169,11 +172,12 @@ describe('captureScrollableIframe restricted capture with the real html-to-image
 
 const SVG_DATA_URL_PREFIX = 'data:image/svg+xml;charset=utf-8,'
 
-async function captureSerializedSvg(
+async function captureSerializedSvgWithFetches(
   ref: { current: HTMLIFrameElement },
   options?: { restrictToLocalResources?: boolean }
 ) {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 404 })))
+  const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
+  vi.stubGlobal('fetch', fetchMock)
   const svgDataUrls: string[] = []
   stubImageSurface(ref.current.contentWindow!, (value) => {
     if (value.startsWith(SVG_DATA_URL_PREFIX)) svgDataUrls.push(value)
@@ -181,7 +185,17 @@ async function captureSerializedSvg(
   await captureScrollableIframe(ref, options)
   expect(svgDataUrls.length).toBeGreaterThan(0)
   const svgMarkup = decodeURIComponent(svgDataUrls[0].slice(SVG_DATA_URL_PREFIX.length))
-  return new DOMParser().parseFromString(svgMarkup, 'image/svg+xml')
+  return {
+    svgDoc: new DOMParser().parseFromString(svgMarkup, 'image/svg+xml'),
+    fetchUrls: fetchMock.mock.calls.map((call) => String(call[0]))
+  }
+}
+
+async function captureSerializedSvg(
+  ref: { current: HTMLIFrameElement },
+  options?: { restrictToLocalResources?: boolean }
+) {
+  return (await captureSerializedSvgWithFetches(ref, options)).svgDoc
 }
 
 describe('captureScrollableIframe live checkable input state with the real html-to-image library', () => {
@@ -264,6 +278,50 @@ describe('captureScrollableIframe live checkable input state with the real html-
       expect(r2.checked).toBe(true)
     }
   )
+
+  it('neutralizes conditional CSS background-image activated after checking an unchecked checkbox', async () => {
+    const remote = uniqueRemote()
+    const ref = createIframeRef(
+      '<input id="cb" type="checkbox"><div id="target">box</div>',
+      `<style>input[checked] + div { background-image: url("${remote}"); }</style>`
+    )
+    const doc = ref.current.contentDocument!
+    const cb = doc.querySelector<HTMLInputElement>('#cb')!
+    const target = doc.querySelector<HTMLDivElement>('#target')!
+    cb.click()
+    expect(cb.checked).toBe(true)
+    expect(cb.hasAttribute('checked')).toBe(false)
+
+    const { svgDoc, fetchUrls } = await captureSerializedSvgWithFetches(ref, { restrictToLocalResources: true })
+
+    expect(fetchUrls).toEqual([])
+    expect(svgDoc.querySelector('#cb')?.hasAttribute('checked')).toBe(true)
+    expect(cb.hasAttribute('checked')).toBe(false)
+    expect(cb.checked).toBe(true)
+    expect(target.style.getPropertyValue('background-image')).toBe('')
+  })
+
+  it('neutralizes conditional CSS background-image activated after unchecking a checked checkbox', async () => {
+    const remote = uniqueRemote()
+    const ref = createIframeRef(
+      '<input id="cb" type="checkbox" checked="checked"><div id="target">box</div>',
+      `<style>input:not([checked]) + div { background-image: url("${remote}"); }</style>`
+    )
+    const doc = ref.current.contentDocument!
+    const cb = doc.querySelector<HTMLInputElement>('#cb')!
+    const target = doc.querySelector<HTMLDivElement>('#target')!
+    cb.click()
+    expect(cb.checked).toBe(false)
+    expect(cb.getAttribute('checked')).toBe('checked')
+
+    const { svgDoc, fetchUrls } = await captureSerializedSvgWithFetches(ref, { restrictToLocalResources: true })
+
+    expect(fetchUrls).toEqual([])
+    expect(svgDoc.querySelector('#cb')?.hasAttribute('checked')).toBe(false)
+    expect(cb.getAttribute('checked')).toBe('checked')
+    expect(cb.checked).toBe(false)
+    expect(target.style.getPropertyValue('background-image')).toBe('')
+  })
 })
 
 describe('parseCssUrlTokens', () => {
