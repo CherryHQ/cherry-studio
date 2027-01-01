@@ -29,7 +29,8 @@ function mergeAggregate(counted: AgentSessionMetrics, aggregate: AgentSessionSta
   const inputTokens = aggregate.cacheReadTokens + aggregate.cacheWriteTokens + aggregate.noCacheTokens
   return {
     ...counted,
-    usageIncomplete: false,
+    // A stats-less completed turn in the transcript still means the sums are lower bounds: the
+    // aggregate cannot prove that every completed turn is represented, so keep the marker.
     ...(inputTokens > 0 ? { inputTokens } : {}),
     ...(aggregate.cacheHitRate !== null ? { cacheHitRate: aggregate.cacheHitRate } : {}),
     ...(aggregate.avgTimeFirstTokenMs !== null ? { timeFirstTokenMs: aggregate.avgTimeFirstTokenMs } : {}),
