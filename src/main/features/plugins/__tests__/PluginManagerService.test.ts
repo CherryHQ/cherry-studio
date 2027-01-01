@@ -11,6 +11,9 @@ import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { callKeyOf } from '@test-helpers/piTestSupport'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
 import JSZip from 'jszip'
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest'
 
@@ -27,6 +30,7 @@ import { agentSkillTable } from '@data/db/schemas/agentSkill'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { pluginTable } from '@data/db/schemas/plugin'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -306,6 +310,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/1.1.0'
     const path = release.sourceSha + '/plugins/independent/'
     const readme = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'README.zh.md'
+    const changelog = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md'
     const icon = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'src/assets/icon.svg'
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><circle r="3" /></svg>')
     assets.set(icon, svg)
@@ -323,6 +328,12 @@ describe('PluginManagerService (SQLite integration)', () => {
       )
     )
     assets.set(readme, Buffer.from('# 示例插件\r\n\r\n浏览评审。\r\n\r\n## 如何使用'))
+    assets.set(
+      changelog,
+      Buffer.from(
+        '# 示例版本历史\r\n\r\n[English](CHANGELOG.md) | 中文\r\n\r\n## 1.1.0\r\n\r\n- 新增本地预览。\r\n\r\n## 1.0.0\r\n\r\n- 首次发布。\r\n'
+      )
+    )
     const sourceManifest = 'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'plugin.json'
     const metadata = {
       name: id,
@@ -343,21 +354,38 @@ describe('PluginManagerService (SQLite integration)', () => {
       version: release.version,
       tarballLength: release.tarballLength,
       logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64'),
+      changelog: [
+        { version: '1.1.0', notes: '- 新增本地预览。' },
+        { version: '1.0.0', notes: '- 首次发布。' }
+      ],
       introduction: {
         title: '示例插件',
         summary: '浏览评审。',
-        readme: blob + 'README.zh.md',
-        changelog: blob + 'CHANGELOG.zh.md'
+        readme: blob + 'README.zh.md'
       }
     }
     expect(await browse()).toEqual([listing])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
     expect(pluginInstallationService.getById(id)).toBeNull()
     const preview = await manager.previewOfficialInstall(id, release.version, 'first')
     await manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
     fetch.mockClear()
     expect(await browse()).toEqual([{ ...listing, managed: true }])
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      catalogUrl,
+      registry,
+      readme,
+      changelog,
+      icon,
+      sourceManifest
+    ])
     expect(await manager.listOfficialPlugins()).toEqual([])
   })
 
@@ -390,6 +418,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     assets.set(registry, Buffer.from(JSON.stringify(metadata)))
     const readme =
       'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + release.sourceSha + '/plugins/sample/README.md'
+    const changelog = readme.replace('README.md', 'CHANGELOG.md')
     const icon = readme.replace('README.md', 'src/assets/icon.svg')
     const sourceManifest = readme.replace('README.md', 'plugin.json')
     for (const identity of [
@@ -404,8 +433,24 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (raw) assets.set(readme, raw)
       fetch.mockClear()
       expect(await browse()).toEqual([offer])
-      expect(fetch.mock.calls.map(([url]) => url)).toEqual([catalogUrl, registry, readme, icon, sourceManifest])
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        catalogUrl,
+        registry,
+        readme,
+        changelog,
+        icon,
+        sourceManifest
+      ])
     }
+    for (const raw of [
+      Buffer.from('## 0.9.0\n\n- Wrong version.\n'),
+      Buffer.from('## 1.2.0\n\n## 1.1.0\n\n- Empty entry above.\n'),
+      Buffer.alloc(64 * 1024 + 1, 65)
+    ]) {
+      assets.set(changelog, raw)
+      expect(await browse()).toEqual([offer])
+    }
+    assets.delete(changelog)
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" />')
     assets.set(icon, svg)
     expect(await browse()).toEqual([{ ...offer, logoDataUrl: 'data:image/svg+xml;base64,' + svg.toString('base64') }])
@@ -414,6 +459,108 @@ describe('PluginManagerService (SQLite integration)', () => {
     const [entry] = await browse()
     expect(entry.introduction?.title).toBe('Sample')
     expect(entry.logoDataUrl).toBeUndefined()
+  })
+
+  it('keeps incompatible releases visible in marketplace browse offers while still blocking downloads', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: releases.map((release) => ({ ...release, engines: incompatibleEngines }))
+    })
+    manager.configureOfficialPlugins(client(), vi.fn())
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    expect(await manager.listOfficialPlugins()).toEqual([])
+    expect(await browse()).toEqual([
+      {
+        pluginId: id,
+        version: latest.version,
+        tarballLength: latest.tarballLength,
+        incompatible: incompatibleEngines,
+        changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+      }
+    ])
+    await expect(manager.previewOfficialInstall(id, latest.version, 'first')).rejects.toThrow('Incompatible release')
+  })
+
+  it('prefers compatible updates first and surfaces a newer incompatible release once on the latest compatible version', async () => {
+    const { id, client, publish, releases, assets } = await officialFixture()
+    const incompatibleEngines = { cherry: '>=3.0.0 <4', sdk: '^2.0.0' }
+    await publish(2, {
+      releases: [releases[0], releases[1], { ...releases[2], engines: incompatibleEngines }]
+    })
+    const prepare = vi.fn(async () => ({ mcpKeys: [], publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    manager.configureOfficialPlugins(client(), prepare)
+    const sender = { senderId: 'first' } as const
+    const browse = () => pluginHandlers['plugin.official.list']({ language: 'zh' }, sender)
+
+    const latest = releases[2]
+    const registry = 'https://registry.npmjs.org/@cherrystudio%2fofficial-github/' + latest.version
+    const path = latest.sourceSha + '/plugins/github/'
+    assets.set(
+      registry,
+      Buffer.from(
+        JSON.stringify({
+          name: '@cherrystudio/official-github',
+          version: latest.version,
+          dist: { integrity: latest.integrity },
+          cherrySource: latest.sourceSha,
+          repository: { directory: 'plugins/github' }
+        })
+      )
+    )
+    assets.set(
+      'https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + path + 'CHANGELOG.zh.md',
+      Buffer.from('# 版本历史\n\n## 1.2.0\n\n- 需要新版客户端。\n')
+    )
+
+    await manager.refreshOfficialCatalog()
+    const installed = await manager.previewOfficialInstall(id, releases[0].version, 'first')
+    await manager.confirmOfficialInstall(installed.previewId, 'first', installed.capabilityDigest)
+    const [compatibleOffer] = await browse()
+    expect(compatibleOffer).toMatchObject({
+      pluginId: id,
+      version: releases[1].version,
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    expect(compatibleOffer.incompatible).toBeUndefined()
+
+    const upgrade = await manager.previewOfficialInstall(id, releases[1].version, 'first', {
+      base: { version: releases[0].version, digest: installed.digest }
+    })
+    await manager.confirmOfficialInstall(upgrade.previewId, 'first', upgrade.capabilityDigest, true)
+    await manager.setEnabled(id, true)
+    const [incompatibleUpdate] = await browse()
+    expect(incompatibleUpdate).toMatchObject({
+      pluginId: id,
+      version: latest.version,
+      base: { version: releases[1].version, digest: upgrade.digest },
+      managed: true,
+      incompatible: incompatibleEngines,
+      changelog: [{ version: '1.2.0', notes: '- 需要新版客户端。' }]
+    })
+    expect(await manager.listOfficialPlugins()).toEqual([])
   })
 
   it('offers only eligible metadata and requires separate window-bound download, install and enable actions', async () => {
@@ -694,9 +841,9 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   )
 
-  it('publishes signed Workers with their enabled package, independently of live approval and legacy settings', async () => {
+  it('publishes signed Workers with their enabled package, independently of legacy settings', async () => {
     const worker = 'throw new Error("Main must never run the Worker")'
-    const { client, id, approve, releases, publish } = await officialFixture({
+    const { client, id, releases, publish } = await officialFixture({
       worker,
       server: `
         import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
@@ -758,12 +905,8 @@ describe('PluginManagerService (SQLite integration)', () => {
     await expect(setAccess('ui.worker', true)).rejects.toThrow('declared')
     await setAccess('agent.context.provide', true)
     expect((await manager.getCatalogItem(id))?.official?.denied).toEqual([])
-    const grant = { pluginId: id, version: preview.version, integrity: releases[0].integrity, live: true }
-    for (const entries of [[{ ...grant, worker: false }], [grant], []]) {
-      await approve(1, entries)
-      await manager.refreshOfficialCatalog()
-      expect(await manager.readUiManifest(id)).toMatchObject(active)
-    }
+    await manager.refreshOfficialCatalog()
+    expect(await manager.readUiManifest(id)).toMatchObject(active)
     await manager.setEnabled(id, false)
     expect(await manager.readUiManifest(id)).toBeNull()
     expect(registry.getSurfaces(id, generation)).toBeUndefined()
@@ -1288,6 +1431,97 @@ describe('PluginManagerService (SQLite integration)', () => {
       if (!manager.isDestroyed) await manager._doDestroy()
     }
   })
+
+  it.each(['resume', 'disable', 'uninstall'] as const)(
+    'preserves migration enablement across a closed WAL database and honors %s',
+    async (action) => {
+      const file = path.join(tempRoot, 'upgrade.db')
+      await dbh.sqlite.backup(file)
+      let sqlite: Database.Database
+      const open = () => {
+        sqlite = new Database(file)
+        registerSqliteFunctions(sqlite)
+        sqlite.pragma('journal_mode = WAL')
+        sqlite.pragma('foreign_keys = ON')
+        const db = drizzle({ client: sqlite, casing: 'snake_case' })
+        MockMainDbServiceUtils.setDb(db)
+        return db
+      }
+      const db = open()
+      const fixture = await officialFixture(
+        {
+          server: (version) => `
+            import { defineServerPlugin, os } from '@cherrystudio/plugin-sdk/server'
+            export default defineServerPlugin({ id:'cherry.git', version:'${version}', setup(ctx) {
+              ctx.registerRpcRouter({ release: os.handler(async () => '${version}') })
+            } })
+          `
+        },
+        'cherry.git'
+      )
+      db.insert(pluginTable).values({ id: 'builtin.vcs', source: 'builtin', enabled: true }).run()
+      const started = Promise.withResolvers<void>()
+      const interrupted = Promise.withResolvers<never>()
+      manager.configureOfficialPlugins(fixture.client(), async (_pkg, signal) => {
+        signal.addEventListener('abort', () => interrupted.reject(signal.reason), { once: true })
+        started.resolve()
+        return interrupted.promise
+      })
+      try {
+        await manager._doInit()
+        const migration = manager._doAllReady()
+        await started.promise
+        expect(db.select().from(pluginTable).all()).toEqual(
+          expect.arrayContaining([expect.objectContaining({ id: 'builtin.vcs', enabled: false })])
+        )
+        expect(manager.listPlugins().find((item) => item.id === 'cherry.git')?.runtimeState).toBe('dormant')
+        if (action !== 'resume') {
+          interrupted.reject(new Error('Plugin preparation failed'))
+          await migration
+          expect(manager.listPlugins().find((item) => item.id === 'cherry.git')?.runtimeState).toBe('faulted')
+          if (action === 'disable') await manager.setEnabled('cherry.git', false)
+          else await manager.uninstall('cherry.git')
+        }
+        await manager._doStop()
+        await migration
+        await manager._doDestroy()
+        sqlite!.close()
+        open()
+
+        BaseService.resetInstances()
+        registry = new PluginRegistryService()
+        registry.registerProtectedDataPathsProvider(() => [])
+        manager = new PluginManagerService()
+        manager.configureOfficialPlugins(fixture.client(), prepareOfficialServer)
+        await manager._doInit()
+        await manager._doAllReady()
+        const saved = pluginInstallationService.getById('cherry.git')
+        const summary = manager.listPlugins().find((item) => item.id === 'cherry.git')
+        if (action === 'resume') {
+          expect(saved?.installState).toBe('installed-enabled')
+          expect(summary?.runtimeState).toBe('active')
+          expect(
+            await pluginHandlers['plugin.rpc.call'](
+              { pluginId: 'cherry.git', generation: summary!.generation, path: ['release'], input: undefined },
+              { senderId: 'first' }
+            )
+          ).toEqual({ ok: true, data: '1.0.0' })
+        } else if (action === 'disable') {
+          expect(saved?.installState).toBe('installed-disabled')
+          expect(summary?.runtimeState).toBe('dormant')
+        } else {
+          expect(saved).toBeNull()
+          expect(summary).toBeUndefined()
+        }
+      } finally {
+        interrupted.reject(new Error('Test cleanup'))
+        if (manager.isReady) await manager._doStop()
+        if (!manager.isDestroyed) await manager._doDestroy()
+        sqlite!.close()
+        MockMainDbServiceUtils.setDb(dbh.db)
+      }
+    }
+  )
 
   it('skips automatic official download when retired built-ins are disabled or owned by a non-builtin source', async () => {
     const fixture = await officialFixture(undefined, 'cherry.git')

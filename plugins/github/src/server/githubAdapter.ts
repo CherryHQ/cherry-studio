@@ -2552,6 +2552,34 @@ function hasPublishedBranch(repo: DetectedRepoContext, remote: GitHubRemoteInfo)
   return !!tracked && formatRepoSpec(tracked).toLowerCase() === formatRepoSpec(remote).toLowerCase()
 }
 
+function buildTargetBranchHintCandidates(
+  remotes: readonly VcsRemoteInfo[],
+  effectiveRemote: GitHubRemoteInfo,
+  effectiveRemoteName: string | null,
+  baseRefName: string
+): string[] {
+  const targetSpec = formatRepoSpec(effectiveRemote).toLowerCase()
+  const matchingRemoteNames: string[] = []
+  if (effectiveRemoteName) matchingRemoteNames.push(effectiveRemoteName)
+  let hasOtherRepositoryRemote = false
+  for (const entry of remotes) {
+    const parsed = parseGitHubRemoteInfo(entry, effectiveRemote.host)
+    if (parsed && formatRepoSpec(parsed).toLowerCase() === targetSpec) {
+      if (!matchingRemoteNames.includes(entry.name)) {
+        matchingRemoteNames.push(entry.name)
+      }
+    } else {
+      hasOtherRepositoryRemote = true
+    }
+  }
+  const candidates = matchingRemoteNames.map((remoteName) => `refs/remotes/${remoteName}/${baseRefName}`)
+  // Only fall back to a local branch ref when no other repository remote (e.g. a fork) can own that branch name.
+  if (!hasOtherRepositoryRemote) {
+    candidates.push(`refs/heads/${baseRefName}`)
+  }
+  return candidates
+}
+
 interface ActionPushPlan {
   readonly remoteName: string
   readonly remoteBranch?: string
@@ -3526,16 +3554,10 @@ export function createGhCliGitHubAdapter(
       repo.vcs.setSessionTargetBranchHint
     ) {
       const baseRefName = pr?.state === 'OPEN' ? pr.baseRefName.trim() : ''
-      const hint = baseRefName
-        ? {
-            branch: repo.branch,
-            candidates: [
-              ...(effectiveRemoteName ? [`refs/remotes/${effectiveRemoteName}/${baseRefName}`] : []),
-              ...(effectiveRemoteName !== 'origin' ? [`refs/remotes/origin/${baseRefName}`] : []),
-              `refs/heads/${baseRefName}`
-            ]
-          }
-        : null
+      const candidates = baseRefName
+        ? buildTargetBranchHintCandidates(repo.remotes, effectiveRemote, effectiveRemoteName, baseRefName)
+        : []
+      const hint = baseRefName && candidates.length > 0 ? { branch: repo.branch, candidates } : null
       const synced = await repo.vcs
         .setSessionTargetBranchHint(repo.root, repo.sessionId, hint, { signal })
         .catch(() => null)
@@ -5209,15 +5231,24 @@ export function createGhCliGitHubAdapter(
       if (revision?.baseRefOid !== undefined) assertValidCommitOid(revision.baseRefOid)
       if (revision?.headRefOid !== undefined) assertValidCommitOid(revision.headRefOid)
       const settings = await getSettings()
-      const host = settings.githubHost
+      const rawPinnedHost = revision?.pinnedHost
+      const pinnedHost =
+        rawPinnedHost !== undefined &&
+        rawPinnedHost
+          .trim()
+          .replace(/^https?:\/\//i, '')
+          .replace(/\/+$/, '')
+          ? normalizeGitHubHost(rawPinnedHost)
+          : undefined
+      const host = pinnedHost ?? normalizeGitHubHost(settings.githubHost)
       const pinnedHead = commitOid === undefined ? revision?.headRefOid : undefined
       const pinnedBase = commitOid === undefined ? revision?.baseRefOid : undefined
-      if (revision?.pinnedHost !== undefined && (!pinnedBase || !pinnedHead || revision.pinnedHost !== host))
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the configured host')
+      if (rawPinnedHost !== undefined && (!pinnedHost || !pinnedBase || !pinnedHead))
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Expected a fixed comparison on the pinned host')
       const cacheRevision = commitOid ?? (pinnedBase && pinnedHead ? `compare:${pinnedBase}...${pinnedHead}` : 'all')
       return readGitHub(
         client,
-        { ...resource('files', host, owner, repo, number), revision: cacheRevision, params: revision?.pinnedHost },
+        { ...resource('files', host, owner, repo, number), revision: cacheRevision, params: pinnedHost },
         async (loadSignal) => {
           try {
             let resolvedCommitOid: string | undefined
@@ -5241,8 +5272,7 @@ export function createGhCliGitHubAdapter(
                 )
                 resolvedCommitOid = pinnedHead
               } catch (compareErr) {
-                if (revision?.pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError))
-                  throw compareErr
+                if (pinnedHost || loadSignal?.aborted || !(compareErr instanceof CliCommandError)) throw compareErr
                 client.removeQueries({ queryKey: [resource('node', host, owner, repo, number)] })
                 const liveNode = await resolvePullRequestNode(owner, repo, number, host, loadSignal)
                 resolvedCommitOid = liveNode.headRefOid || undefined

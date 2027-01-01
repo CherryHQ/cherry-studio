@@ -266,6 +266,26 @@ function matchesSubstringFallback(entry: GatewayMappedTool, lowerQuery: string):
   return haystack.includes(lowerQuery)
 }
 
+function canonicalServerScope(canonicalKey: string): string {
+  const slashIndex = canonicalKey.indexOf('/')
+  return slashIndex >= 0 ? canonicalKey.slice(0, slashIndex) : canonicalKey
+}
+
+function serverIdentifiers(descriptor: GatewayToolDescriptor): string[] {
+  const canonicalScope = canonicalServerScope(descriptor.canonicalKey).toLowerCase()
+  const wirePrefix = descriptor.wirePrefix.toLowerCase()
+  const ids = [(descriptor.serverDisplayName ?? descriptor.wirePrefix).toLowerCase(), wirePrefix, canonicalScope]
+  if (wirePrefix.startsWith('ext_') && wirePrefix.length > 4) ids.push(wirePrefix.slice(4))
+  if (canonicalScope.startsWith('ext:')) ids.push(canonicalScope.slice(4))
+  if (descriptor.target.kind === 'external') {
+    ids.push(descriptor.target.serverId.toLowerCase())
+    if (descriptor.target.serverName) ids.push(descriptor.target.serverName.toLowerCase())
+  } else if (descriptor.target.kind === 'builtin') {
+    ids.push(descriptor.target.serverId.toLowerCase())
+  }
+  return ids
+}
+
 export async function searchGatewayTools(
   mapped: readonly GatewayMappedTool[],
   options: SearchGatewayToolsOptions = {}
@@ -277,19 +297,16 @@ export async function searchGatewayTools(
   const serverFilter = (options.server ?? options.namespace)?.trim().toLowerCase()
   const query = options.query?.trim() ?? ''
 
-  const filtered = mapped.filter(({ descriptor }) => {
-    if (!serverFilter) return true
-    const serverName = (descriptor.serverDisplayName ?? descriptor.wirePrefix).toLowerCase()
-    const strippedPrefix = descriptor.wirePrefix.startsWith('ext_')
-      ? descriptor.wirePrefix.slice(4).toLowerCase()
-      : descriptor.wirePrefix.toLowerCase()
-    return (
-      serverName.includes(serverFilter) ||
-      descriptor.wirePrefix.toLowerCase().includes(serverFilter) ||
-      strippedPrefix.includes(serverFilter) ||
-      descriptor.canonicalKey.toLowerCase().includes(serverFilter)
+  let filtered = mapped
+  if (serverFilter) {
+    const exactMatches = mapped.filter(({ descriptor }) =>
+      serverIdentifiers(descriptor).some((id) => id === serverFilter)
     )
-  })
+    filtered =
+      exactMatches.length > 0
+        ? exactMatches
+        : mapped.filter(({ descriptor }) => serverIdentifiers(descriptor).some((id) => id.includes(serverFilter)))
+  }
 
   const byWireName = new Map<string, GatewayMappedTool>()
   for (const entry of filtered) byWireName.set(entry.wireName, entry)

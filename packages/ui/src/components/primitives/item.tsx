@@ -26,7 +26,8 @@ const itemVariants = cva(
       },
       size: {
         default: 'gap-4 p-4',
-        sm: 'gap-2.5 px-4 py-3'
+        sm: 'gap-2.5 px-4 py-3',
+        compact: 'min-h-7 flex-nowrap gap-2 border-0 px-3 py-1 text-[13px] leading-5'
       }
     },
     defaultVariants: {
@@ -62,6 +63,7 @@ const itemMediaVariants = cva(
       variant: {
         default: 'bg-transparent',
         icon: "size-8 rounded-sm border bg-muted [&_svg:not([class*='size-'])]:size-4",
+        'icon-compact': 'size-3.5 text-muted-foreground [&_svg]:size-3.5 [&_svg]:stroke-[1.5]',
         image: 'size-10 overflow-hidden rounded-sm [&_img]:size-full [&_img]:object-cover'
       }
     },
@@ -153,6 +155,8 @@ export {
   ItemGroup,
   ItemHeader,
   ItemMedia,
+  itemMediaVariants,
   ItemSeparator,
-  ItemTitle
+  ItemTitle,
+  itemVariants
 }

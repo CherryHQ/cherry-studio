@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import { type ApiCallFn, type ApiClientOptions, Bot, InputFile, type Transformer } from 'grammy'
 import { convert as toMarkdownV2 } from 'telegram-markdown-v2'
 
+import { t } from '@main/i18n'
 import {
   downloadFileAsBase64,
   downloadImageAsBase64,
@@ -206,6 +207,7 @@ class TelegramAdapter extends ChannelAdapter {
       const images = await this.downloadTelegramFile(largest.file_id)
       const text = ctx.message.caption?.trim() ?? ''
 
+      if (images.length === 0) this.notifyDroppedAttachment(ctx.chat.id, ctx.message.message_id, !!text)
       if (!text && images.length === 0) return
 
       this.emit('message', {
@@ -222,15 +224,15 @@ class TelegramAdapter extends ChannelAdapter {
       const doc = ctx.message.document
       if (!doc) return
 
-      // Skip files that are too large
+      let files: FileAttachment[] = []
       if (doc.file_size && doc.file_size > MAX_FILE_SIZE_BYTES) {
         this.log.warn('Document too large, skipping', { filename: doc.file_name, size: doc.file_size })
-        return
+      } else {
+        files = await this.downloadTelegramDocument(doc.file_id, doc.file_name ?? 'document', doc.mime_type)
       }
-
-      const files = await this.downloadTelegramDocument(doc.file_id, doc.file_name ?? 'document', doc.mime_type)
       const text = ctx.message.caption?.trim() ?? ''
 
+      if (files.length === 0) this.notifyDroppedAttachment(ctx.chat.id, ctx.message.message_id, !!text)
       if (!text && files.length === 0) return
 
       this.emit('message', {
@@ -337,6 +339,15 @@ class TelegramAdapter extends ChannelAdapter {
       this.bot = null
       this.log.info('Telegram bot stopped')
     }
+  }
+
+  /** Tell the sender an attachment did not arrive. Replies to it, since an album is one message per item. */
+  private notifyDroppedAttachment(chatId: number, messageId: number, hasContent: boolean): void {
+    if (this.shouldStop) return
+    const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+    this.sendMessage(chatId.toString(), notice, { replyToMessageId: messageId }).catch((error) => {
+      this.log.warn('Failed to send Telegram attachment notice', { chatId, ...formatChannelError(error) })
+    })
   }
 
   private async downloadTelegramFile(fileId: string): Promise<ImageAttachment[]> {

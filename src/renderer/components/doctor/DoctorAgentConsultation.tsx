@@ -461,7 +461,7 @@ function FailureNotice({
       />
       {expanded && raw ? (
         <ScrollArea className="mt-1.5 max-h-48">
-          <p className="select-text px-3 font-mono text-[11px] text-muted-foreground leading-4 [overflow-wrap:anywhere]">
+          <p className="px-3 font-mono text-[11px] leading-4 [overflow-wrap:anywhere] text-muted-foreground select-text">
             {raw}
           </p>
         </ScrollArea>

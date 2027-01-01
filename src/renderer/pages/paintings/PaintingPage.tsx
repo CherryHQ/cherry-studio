@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
-import { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useCache } from '@data/hooks/useCache'
@@ -11,6 +11,7 @@ import Artboard from './components/Artboard'
 import PaintingComposer from './components/PaintingComposer'
 import PaintingStrip from './components/PaintingStrip'
 import PaintingTemplateShowcase from './components/PaintingTemplateShowcase'
+import { usePaintingDraft } from './hooks/usePaintingDraft'
 import { usePaintingDraftDefaults } from './hooks/usePaintingDraftDefaults'
 import { usePaintingGenerationSubmit } from './hooks/usePaintingGenerationSubmit'
 import { usePaintingHistory } from './hooks/usePaintingHistory'
@@ -22,7 +23,6 @@ import { usePaintingProviderOptions } from './hooks/usePaintingProviderOptions'
 import { usePaintingResultSync } from './hooks/usePaintingResultSync'
 import { usePaintingTemplateCatalog } from './hooks/usePaintingTemplateCatalog'
 import { usePromptDockAutoHide } from './hooks/usePromptDockAutoHide'
-import { createDefaultPainting } from './model/paintingPipeline'
 import type { PaintingData } from './model/types/paintingData'
 import { cacheToPaintingGenerationState } from './model/utils/paintingGenerationParams'
 import { paintingClasses } from './paintingPrimitives'
@@ -34,7 +34,8 @@ const PaintingPage: FC = () => {
   const providerOptions = usePaintingProviderOptions()
   const draftDefaults = usePaintingDraftDefaults(providerOptions)
 
-  const [currentPainting, setCurrentPainting] = useState<PaintingData>(() => createDefaultPainting(draftDefaults))
+  const { currentPainting, setCurrentPainting, restoredAttachments, setAttachments, shownModelRef } =
+    usePaintingDraft(draftDefaults)
   // After generate, collapse the prompt dock so the artboard keeps the space
   // long prompts used to steal (#20739). Blank drafts stay expanded for typing.
   const [promptDockCollapsed, setPromptDockCollapsed] = useState(false)
@@ -43,9 +44,12 @@ const PaintingPage: FC = () => {
     setFocusPrompt(() => focus)
   }, [])
 
-  const patchPainting = useCallback((updates: Partial<PaintingData>) => {
-    setCurrentPainting((current) => ({ ...current, ...updates }))
-  }, [])
+  const patchPainting = useCallback(
+    (updates: Partial<PaintingData>) => {
+      setCurrentPainting((current) => ({ ...current, ...updates }))
+    },
+    [setCurrentPainting]
+  )
 
   const history = usePaintingHistory()
 
@@ -78,6 +82,10 @@ const PaintingPage: FC = () => {
     const fallback = modelCatalog.currentModelOptions.find((option) => option.isEnabled !== false)?.value
     return fallback ? { ...painting, model: String(fallback) } : painting
   }, [cachedGeneration, currentPainting, liveGenerationState, modelCatalog.currentModelOptions])
+  useLayoutEffect(() => {
+    const { id, providerId, model } = composerPainting
+    if (model) shownModelRef.current = { id, providerId, model }
+  }, [composerPainting, shownModelRef])
 
   const outputModel = useMemo(() => {
     if (currentPainting.files.length === 0) return undefined
@@ -265,6 +273,8 @@ const PaintingPage: FC = () => {
                       <QuickPanelProvider>
                         <PaintingComposer
                           painting={composerPainting}
+                          initialAttachments={restoredAttachments}
+                          onAttachmentsChange={setAttachments}
                           provider={modelCatalog.currentProvider}
                           disabled={busy}
                           onFocusTargetChange={handlePromptFocusTargetChange}

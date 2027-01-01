@@ -2050,6 +2050,20 @@ describe('AgentService', () => {
       expect(idsFor('support')).toEqual([CHERRY_SUPPORT_AGENT_ID])
     })
 
+    it('leaves Cherry Doctor out of the active and archived lists and their totals', async () => {
+      await insertAgent({ id: 'plain' })
+      await insertAgent({ id: 'doctor', configuration: { builtin_role: 'doctor' } })
+      await insertAgent({ id: 'archived-plain', deletedAt: 1 })
+      await insertAgent({ id: 'archived-doctor', configuration: { builtin_role: 'doctor' }, deletedAt: 1 })
+
+      const listed = (inTrash: boolean) => {
+        const { agents, total } = agentService.listAgents({ inTrash })
+        return { ids: agents.map((agent) => agent.id), total }
+      }
+      expect(listed(false)).toEqual({ ids: ['plain'], total: 1 })
+      expect(listed(true)).toEqual({ ids: ['archived-plain'], total: 1 })
+    })
+
     it('respects limit and offset', async () => {
       for (let i = 0; i < 5; i++) {
         await insertAgent({ name: `Agent ${i}` })

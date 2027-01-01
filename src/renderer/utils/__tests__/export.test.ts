@@ -10,6 +10,7 @@ import type * as MessageFind from '@renderer/utils/message/find'
 // --- Mocks Setup ---
 
 const readTextMock = vi.fn()
+const pastedEntryId = '01a066b1-2d81-76ca-a828-018c02068f88'
 
 beforeEach(() => {
   readTextMock.mockReset().mockResolvedValue('')
@@ -20,7 +21,10 @@ beforeEach(() => {
         writeWithId: vi.fn()
       },
       ipcApi: {
-        request: async (route: string, input: { path: string; detectEncoding?: boolean }) => {
+        request: async (route: string, input: { id?: string; path?: string; detectEncoding?: boolean }) => {
+          if (route === 'file.get_physical_path' && input.id === pastedEntryId) {
+            return { ok: true, data: '/current/paste.txt' }
+          }
           if (route !== 'file.read_text' || !input.detectEncoding) throw new Error(`Unexpected request: ${route}`)
           return { ok: true, data: await readTextMock(input.path) }
         }
@@ -170,7 +174,7 @@ function createExportView(parts: any[], role: 'user' | 'assistant' | 'system' = 
 function createPastedTextExportView(
   sourceId: string,
   fileUrl: string,
-  options?: { label?: string; preface?: string; suffix?: string }
+  options?: { label?: string; preface?: string; suffix?: string; fileEntryId?: string }
 ): MessageExportView {
   const label = options?.label ?? 'Pasted text.txt'
   const preface = options?.preface ?? 'Look at this:'
@@ -193,7 +197,9 @@ function createPastedTextExportView(
         mediaType: 'text/plain',
         url: fileUrl,
         filename: label,
-        providerMetadata: { cherry: { fileTokenSourceId: sourceId, composerFileKind: 'pasted-text' } }
+        providerMetadata: {
+          cherry: { fileTokenSourceId: sourceId, composerFileKind: 'pasted-text', fileEntryId: options?.fileEntryId }
+        }
       }
     ],
     'user'
@@ -413,6 +419,22 @@ describe('export', () => {
 
       expect.soft(await messageToPlainText(message)).toBe(plain)
       expect.soft(await messagesToPlainText([message])).toBe(`User:\n${plain}`)
+    })
+
+    it.each([
+      ['current report', 'current report'],
+      [null, 'Pasted text.txt']
+    ])('copies managed pasted text after a data directory move (current content: %s)', async (current, expected) => {
+      const message = createPastedTextExportView('report', 'file:///old/paste.txt', { fileEntryId: pastedEntryId })
+      readTextMock.mockImplementation(async (path: string) => {
+        if (path === '/old/paste.txt') return 'outdated report'
+        if (path === '/current/paste.txt' && current) return current
+        throw new Error('ENOENT')
+      })
+
+      expect.soft(await messageToPlainText(message)).toBe(`Look at this:${expected}`)
+      expect.soft(await messagesToPlainText([message])).toBe(`User:\nLook at this:${expected}`)
+      expect(readTextMock).not.toHaveBeenCalledWith('/old/paste.txt')
     })
 
     it('should keep the token label when the pasted text file is unreadable', async () => {

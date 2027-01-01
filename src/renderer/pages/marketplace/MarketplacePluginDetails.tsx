@@ -2,9 +2,10 @@ import { ExternalLink, Eye, MousePointerClick, PanelsTopLeft, TriangleAlert } fr
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Badge, Button } from '@cherrystudio/ui'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Alert, Badge, Button } from '@cherrystudio/ui'
+import { PluginChangelogPreview } from '@renderer/components/extensions/PluginChangelogPreview'
 import { openExternalWebsite } from '@renderer/services/website'
-import type { PluginManifestPreview } from '@shared/ipc/schemas/plugin'
+import type { OfficialPluginRelease, PluginChangelogEntry, PluginManifestPreview } from '@shared/ipc/schemas/plugin'
 
 import {
   MarketplaceDetailBody,
@@ -133,12 +134,18 @@ export function MarketplacePluginDetails({
   summary,
   icon,
   source,
+  changelog,
+  installedVersion,
+  incompatible,
   children
 }: {
   manifest: PluginManifestPreview
   summary?: string
   icon?: ReactNode
   source?: string
+  changelog?: readonly PluginChangelogEntry[]
+  installedVersion?: string
+  incompatible?: OfficialPluginRelease['incompatible']
   children?: ReactNode
 }) {
   const { t } = useTranslation()
@@ -171,6 +178,7 @@ export function MarketplacePluginDetails({
         )}
       </MarketplaceDetailHeader>
       <MarketplaceDetailBody>
+        {incompatible && <Alert type="warning" showIcon description={t('marketplace.plugin.incompatibleNotice')} />}
         {description && <p className="text-sm text-pretty wrap-anywhere">{description}</p>}
         {display.keywords?.length ? (
           <div className="flex flex-wrap gap-1">
@@ -181,6 +189,9 @@ export function MarketplacePluginDetails({
             ))}
           </div>
         ) : null}
+        {changelog && changelog.length > 0 && (
+          <PluginChangelogPreview entries={changelog} installedVersion={installedVersion} />
+        )}
         <PluginAccess engines={engines} hostAccess={hostAccess} />
         {links.some(({ url }) => url) && (
           <div className="-mx-2 flex flex-wrap">

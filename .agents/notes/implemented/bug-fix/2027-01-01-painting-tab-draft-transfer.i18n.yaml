@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-painting-tab-draft-transfer.md
+2027-01-01-painting-tab-draft-transfer.md: 5bcae0d504922eaec540c38c71730a2bf266c64d
+2027-01-01-painting-tab-draft-transfer.zh.md: 91f5f981ef91ab716739a90d8d8134b3481e19db

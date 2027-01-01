@@ -15,6 +15,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { stripCatalogFields } from '@main/ai/mcp/createMcpBridgeServer'
 import { bindHostedMount, type HostedMount } from '@main/ai/mcp/hostedMount'
+import { resolveMcpRequestOptions } from '@main/ai/mcp/mcpRequestOptions'
 import { mcpLegacyResult } from '@main/ai/mcp/toolResult'
 import { isLocalExternalMcpToolVisible } from '@main/ai/toolApproval/mcpApproval'
 import { stripIncompatibleSchemaPatterns } from '@main/ai/utils/toolSchema'
@@ -310,8 +311,10 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
 
     const mcpRuntime = application.get('McpRuntimeService')
     const taskService = application.getExisting('McpTaskService')
-    const idleTimeoutMs = server.timeout ? Math.max(1000, server.timeout * 1000) : DEFAULT_GATEWAY_IDLE_TIMEOUT_MS
-    const maxTotalTimeoutMs = Math.max(DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, idleTimeoutMs)
+    const policy = resolveMcpRequestOptions(server)
+    const idleTimeoutMs = server.timeout ? Math.max(1000, policy.timeout) : DEFAULT_GATEWAY_IDLE_TIMEOUT_MS
+    const maxTotalTimeoutMs = Math.max(policy.maxTotalTimeout ?? DEFAULT_GATEWAY_MAX_TOTAL_TIMEOUT_MS, idleTimeoutMs)
+    const resetTimeoutOnProgress = policy.resetTimeoutOnProgress === true
     const waitTimer = new GatewayCallWaitTimer({
       signal: ctx.signal,
       idleTimeoutMs,
@@ -319,7 +322,7 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
       label: `${server.name}:${descriptor.rawToolName}`
     })
     const onProgress = (progress: { progress: number; total?: number; message?: string }) => {
-      waitTimer.touch()
+      if (resetTimeoutOnProgress) waitTimer.touch()
       return ctx.onProgress?.(progress)
     }
     const useForwardInputRequired =
@@ -350,7 +353,7 @@ export class ExternalMcpProvider implements SessionMcpCapabilityProvider {
               maxTotalTimeoutMs
             },
             onProgress: (progress, total) => {
-              waitTimer.touch()
+              if (resetTimeoutOnProgress) waitTimer.touch()
               void ctx.onProgress?.({ progress, ...(total === undefined ? {} : { total }) })
             }
           }

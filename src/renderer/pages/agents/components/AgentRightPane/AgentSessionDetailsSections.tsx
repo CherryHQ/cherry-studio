@@ -22,7 +22,7 @@ import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { McpEventSubscriptionSummary } from '@cherrystudio/protocol/domain/mcp'
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, ItemMedia, itemVariants, Tooltip } from '@cherrystudio/ui'
 import { CommandShortcut } from '@renderer/components/command'
 import { ComputerUseAppIcon } from '@renderer/components/ComputerUseAppIcon'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
@@ -551,9 +551,14 @@ export function AgentSessionDetailsSections({
             <Tooltip asChild content={workspaceLabel}>
               <span
                 tabIndex={0}
-                className="-ms-2 flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-                <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-                <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{workspaceLabel}</span>
+                className={cn(
+                  itemVariants({ size: 'compact' }),
+                  '-ms-2 h-7 min-w-0 flex-1 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+                )}>
+                <ItemMedia variant="icon-compact">
+                  <FolderOpen />
+                </ItemMedia>
+                <span className="min-w-0 truncate">{workspaceLabel}</span>
               </span>
             </Tooltip>
             {workspacePath && (
@@ -572,9 +577,14 @@ export function AgentSessionDetailsSections({
           <Tooltip asChild content={workspacePath || environmentName}>
             <span
               tabIndex={0}
-              className="-ms-2 flex h-7 min-w-0 items-center gap-2 rounded-md px-2 focus-visible:bg-accent">
-              <Copy className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
-              <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">{environmentName}</span>
+              className={cn(
+                itemVariants({ size: 'compact' }),
+                '-ms-2 h-7 min-w-0 px-2 text-xs font-normal text-muted-foreground focus-visible:bg-accent'
+              )}>
+              <ItemMedia variant="icon-compact">
+                <Copy />
+              </ItemMedia>
+              <span className="min-w-0 truncate">{environmentName}</span>
             </span>
           </Tooltip>
         )}
