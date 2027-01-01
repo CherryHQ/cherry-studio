@@ -1,5 +1,5 @@
 import '@data/services/ProviderRegistryService'
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path, { resolve } from 'node:path'
 import { inspect } from 'node:util'
@@ -624,7 +624,11 @@ describe('InterpretationMinutesService', () => {
       const kept = await service.readMinutes(sessionId)
       expect(kept?.current.minutes.sections.map(({ section }) => section)).not.toContain('tasks')
       expect(kept?.previous?.minutes).toEqual(minutes)
-      expect(kept?.previous).not.toHaveProperty('previous')
+      await start(sessionId)
+      await ended()
+      const latest = await service.readMinutes(sessionId)
+      expect(latest?.previous).toEqual(kept?.current)
+      expect(latest?.previous).not.toHaveProperty('previous')
     })
 
     it.each<[string, (sessionId: string) => unknown]>([
@@ -640,6 +644,17 @@ describe('InterpretationMinutesService', () => {
       expect(service.getState()).toEqual({ phase: 'idle' })
       expect(await service.readMinutes(sessionId)).toBeUndefined()
       expect(filesOf(sessionId)).toEqual([])
+    })
+
+    it('goes on being written when another one is deleted', async () => {
+      const other = await hold(sample)
+      const sessionId = await hold(sample)
+      const aborted = neverAnswers()
+      await start(sessionId)
+      await vi.waitFor(() => expect(requests).toHaveLength(1))
+      await transcripts.delete(other)
+      expect(aborted).not.toHaveBeenCalled()
+      expect(service.getState()).toMatchObject({ phase: 'writing', sessionId })
     })
 
     it('goes on being written when the next session takes its place in memory', async () => {
@@ -704,11 +719,12 @@ describe('InterpretationMinutesService', () => {
     })
 
     it.each([
-      ['is damaged', '{"format":1,"current":{"minutes"'],
-      ['comes from a newer version', JSON.stringify({ format: 2, current: {} })]
-    ])('says that its minutes are unreadable when their file %s, until new ones are written', async (_, content) => {
+      ['is damaged', (content: string) => content.slice(0, -20)],
+      ['comes from a newer version', (content: string) => content.replace('"format":1', '"format":2')]
+    ])('says that its minutes are unreadable when their file %s, until new ones are written', async (_, change) => {
       const { sessionId } = await heldBefore()
-      writeFileSync(path.join(root, sessionId, 'minutes.json'), content)
+      const file = path.join(root, sessionId, 'minutes.json')
+      writeFileSync(file, change(readFileSync(file, 'utf8')))
       await expect(service.readMinutes(sessionId)).rejects.toThrow('unreadable')
       await start(sessionId)
       await ended()
