@@ -55,7 +55,11 @@ export function initProject(root: string, { name = 'alice.notes', worker, page, 
     },
     devDependencies: {
       [tool.name]: tool.version,
-      ...(changesets && { '@changesets/cli': '3.0.3', '@changesets/read': '1.0.1' }),
+      ...(changesets && {
+        '@changesets/cli': '3.0.3',
+        '@changesets/read': '1.0.1',
+        'mdast-util-from-markdown': tool.dependencies['mdast-util-from-markdown']
+      }),
       [sdk]: tool.dependencies[sdk],
       typescript: deps.typescript,
       vite: deps.vite,
