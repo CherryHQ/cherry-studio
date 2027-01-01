@@ -748,7 +748,10 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       vi.advanceTimersByTime(4_999)
       await stopping
       expect(live.captions).toMatchObject([{ source: '再', final: true }])
-      expect(live.gaps).toMatchObject([{ toMs: 2_000 }])
+      expect(live.gaps).toEqual([
+        { fromMs: 500, toMs: 1_000, reason: 'not-translated' },
+        { fromMs: 1_000, toMs: 2_000, reason: 'not-recognized' }
+      ])
       await until(() => !link.isOpen)
     })
 
@@ -777,6 +780,86 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
       await stopping
       expect(live.captions).toEqual([])
       expect(live.gaps).toEqual([{ fromMs: 0, toMs: 2_200, reason: 'connection-lost' }])
+    })
+
+    it.each([
+      ['breaks', () => service.into('en').drop(), [{ fromMs: 0, toMs: 2_200, reason: 'connection-lost' }]],
+      [
+        'says no more',
+        () => live.wait(4_999),
+        [
+          { fromMs: 0, toMs: 800, reason: 'not-translated' },
+          { fromMs: 800, toMs: 2_200, reason: 'not-recognized' }
+        ]
+      ]
+    ] as const)(
+      'says what is missing when the original comes late and then the service %s',
+      async (_what, end, gaps) => {
+        await begin()
+        await live.listen(2_200)
+        const link = service.into('en')
+        link.starts('a', 0)
+        link.stops('a', 800)
+        const stopping = live.run.stop()
+        await until(() => link.finishing)
+        await settleNetwork()
+        link.heard('a', '你好。', 'zh')
+        await settleNetwork()
+        await end()
+        await stopping
+        expect(live.captions).toMatchObject([
+          { source: '你好。', translation: '', final: true, startMs: 0, endMs: 800 }
+        ])
+        expect([...live.gaps].sort((one, other) => one.fromMs - other.fromMs)).toEqual(gaps)
+      }
+    )
+
+    it.each([
+      ['breaks', () => service.into('en').drop(), [{ fromMs: 1_200, toMs: 2_200, reason: 'connection-lost' }]],
+      [
+        'says no more',
+        () => live.wait(4_999),
+        [
+          { fromMs: 200, toMs: 1_200, reason: 'not-translated' },
+          { fromMs: 1_200, toMs: 2_200, reason: 'not-recognized' }
+        ]
+      ]
+    ] as const)(
+      'says that a sentence is cut off when its first words come late and then the service %s',
+      async (_what, end, gaps) => {
+        await begin()
+        await live.listen(2_200)
+        const link = service.into('en')
+        const stopping = live.run.stop()
+        await until(() => link.finishing)
+        await settleNetwork()
+        link.starts('a', 200)
+        link.hears('a', '你好')
+        link.answers('a')
+        link.translates('a', 'Hello')
+        await settleNetwork()
+        await end()
+        await stopping
+        expect(live.captions).toMatchObject([{ source: '你好', translation: 'Hello', final: true }])
+        expect(live.gaps).toEqual(gaps)
+      }
+    )
+
+    it('says that a sentence is cut off when its end is known but the rest of its words never come', async () => {
+      await begin()
+      await live.listen(2_200)
+      const link = service.into('en')
+      link.starts('a', 0)
+      link.stops('a', 1_800)
+      link.hears('a', '你好')
+      link.answers('a')
+      link.translates('a', 'Hello')
+      await settleNetwork()
+      const stopping = live.run.stop()
+      await until(() => link.finishing)
+      link.drop()
+      await stopping
+      expect(live.gaps).toEqual([{ fromMs: 800, toMs: 2_200, reason: 'connection-lost' }])
     })
 
     it('counts only the sound since the last pause as missing', async () => {
