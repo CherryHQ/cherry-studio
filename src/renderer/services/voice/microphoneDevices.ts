@@ -13,18 +13,13 @@ export async function enumerateMicrophones(): Promise<readonly MicrophoneDevice[
 }
 
 /** Returns the microphone currently chosen as the system default, resolving its physical entry when available. */
-export const getSystemDefaultMicrophone = (): Promise<MicrophoneDevice | null> => getSystemDefault('audioinput')
-
-/** The loudspeakers or headphones that the system plays on. */
-export const getSystemDefaultOutput = (): Promise<MicrophoneDevice | null> => getSystemDefault('audiooutput')
-
-async function getSystemDefault(kind: MediaDeviceKind): Promise<MicrophoneDevice | null> {
+export async function getSystemDefaultMicrophone(): Promise<MicrophoneDevice | null> {
   const devices = await navigator.mediaDevices.enumerateDevices()
-  const candidates = devices.filter((device) => device.kind === kind)
-  const fallbackDefault = candidates.find((device) => device.deviceId === 'default')
+  const inputs = devices.filter((device) => device.kind === 'audioinput')
+  const fallbackDefault = inputs.find((device) => device.deviceId === 'default')
   if (fallbackDefault) {
     if (fallbackDefault.groupId) {
-      const matched = candidates.find(
+      const matched = inputs.find(
         (device) =>
           device.groupId === fallbackDefault.groupId &&
           device.deviceId !== 'default' &&
@@ -34,7 +29,7 @@ async function getSystemDefault(kind: MediaDeviceKind): Promise<MicrophoneDevice
     }
     return { deviceId: fallbackDefault.deviceId, label: fallbackDefault.label }
   }
-  const first = candidates.find((device) => device.deviceId)
+  const first = inputs.find((device) => device.deviceId)
   return first ? { deviceId: first.deviceId, label: first.label } : null
 }
 
