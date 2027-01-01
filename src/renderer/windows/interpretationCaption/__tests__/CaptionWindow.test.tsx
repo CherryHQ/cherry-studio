@@ -200,6 +200,60 @@ describe('CaptionWindow', () => {
       expect(status()).toBe('')
     })
 
+    it.each([
+      [100, ''],
+      [999, ''],
+      [1_000, 'The connection was lost. 1 s have no captions.'],
+      [1_499, 'The connection was lost. 1 s have no captions.'],
+      [1_500, 'The connection was lost. 2 s have no captions.']
+    ])('neither mentions a gap below one second nor exaggerates a longer one (%i ms)', async (duration, text) => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 5_000, toMs: 5_000 + duration, reason: 'connection-lost' } })
+      expect(status()).toBe(text)
+    })
+
+    it.each([
+      ['for the rest of its time', 3_000, 'The connection was lost. 5 s have no captions.'],
+      ['not again once that is over', 7_000, '']
+    ])('tells a window that opens late about the last gap %s', async (_name, sinceMs, text) => {
+      const gaps = [
+        { fromMs: 1_000, toMs: 6_000, reason: 'connection-lost' as const },
+        { fromMs: 6_500, toMs: 6_600, reason: 'connection-lost' as const }
+      ]
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      await open(snapshot('running', { segments, gaps, clock: { elapsedMs: 6_000 + sinceMs, running: true } }))
+      expect(status()).toBe(text)
+    })
+
+    it.each([
+      [3_000, 'The connection was lost. 5 s have no captions.'],
+      [6_500, '']
+    ])('tells about a gap for the same time before and after a reload, without pauses (%i ms)', async (ms, text) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const gap = { fromMs: 1_000, toMs: 6_000, reason: 'connection-lost' as const }
+      const clock = (elapsedMs: number, running = true) => ({ elapsedMs, running })
+      const segments = [segment('a', 1, 'Hi', { final: true })]
+      const { unmount } = await open(snapshot('running', { segments, clock: clock(6_000) }))
+      await send({ type: 'gap', gap })
+      await act(() => vi.advanceTimersByTimeAsync(2_000))
+      await send({ type: 'state', state: stateOf('paused', { reason: 'user' }), clock: clock(8_000, false) })
+      await act(() => vi.advanceTimersByTimeAsync(10_000))
+      await send({ type: 'state', state: stateOf('running'), clock: clock(8_000) })
+      await act(() => vi.advanceTimersByTimeAsync(ms - 2_000))
+      expect(status()).toBe(text)
+
+      unmount()
+      await open(snapshot('running', { segments, gaps: [gap], clock: clock(6_000 + ms) }))
+      expect(status()).toBe(text)
+    })
+
+    it('keeps telling about a gap when a negligible one follows', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi', { final: true })] }))
+      await send({ type: 'gap', gap: { fromMs: 1_000, toMs: 6_100, reason: 'connection-lost' } })
+      await send({ type: 'gap', gap: { fromMs: 7_000, toMs: 7_100, reason: 'connection-lost' } })
+      expect(status()).toBe('The connection was lost. 5 s have no captions.')
+    })
+
     it('continues a paused session', async () => {
       await open(snapshot('paused', { state: { reason: 'screen-locked' } }))
       await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
@@ -252,13 +306,17 @@ describe('CaptionWindow', () => {
       ])
     })
 
-    it('starts to drag only once the pointer has really moved, and ends when it is released', async () => {
+    it('holds the captions where they were pressed, and lets go without a move when the pointer hardly moved', async () => {
       await open(snapshot('running'))
       point(captions(), 'pointerdown', 0)
+      expect(steps()).toEqual(['start'])
       point(captions(), 'pointermove', 2)
       point(captions(), 'pointerup', 2)
-      expect(steps()).toEqual([])
+      expect(steps()).toEqual(['start', 'cancel'])
+    })
 
+    it('moves the captions with the pointer until it is released', async () => {
+      await open(snapshot('running'))
       point(captions(), 'pointerdown', 0)
       point(captions(), 'pointermove', 20)
       await waitFor(() => expect(steps()).toEqual(['start', 'move']))
@@ -489,6 +547,27 @@ describe('CaptionWindow', () => {
       await userEvent.click(await screen.findByRole('menuitemradio', { name }))
       expect(groups()).toEqual([text])
       expect(storedPreferences.values['feature.interpretation.caption.content']).toBe(stored)
+    })
+
+    it('keeps the order of what was said when the text to show changes', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      const segments = [
+        segment('a', 1, 'Interrupted', { final: true }),
+        segment('b', 1, 'Hello', { translation: zh('你好'), final: true })
+      ]
+      await open(snapshot('running', { segments }))
+      expect(groups()).toEqual(['你好'])
+      await userEvent.click(button('Text to show'))
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Original only' }))
+      expect(groups()).toEqual(['Interrupted', 'Hello'])
+    })
+
+    it('says that it listens until there is something to show in the chosen language', async () => {
+      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hello')] }))
+      expect(status()).toBe('Listening. Captions appear when someone speaks.')
+      await send({ type: 'segment', segment: segment('a', 2, 'Hello', { translation: zh('你好') }) })
+      expect(status()).toBe('')
     })
 
     it('applies a preset with its opacities and keeps size and lines', async () => {

@@ -68,7 +68,8 @@ export class ManualEngine implements InterpretationEngine {
     status: 'ready'
   }
   readonly requests: InterpretationEngineRequest[] = []
-  readonly run: Mocked<InterpretationEngineRun> = {
+  /** What the next start returns. Replace it to give each run its own controls. */
+  run: Mocked<InterpretationEngineRun> = {
     write: vi.fn<InterpretationEngineRun['write']>(),
     pause: vi.fn<InterpretationEngineRun['pause']>(async () => {}),
     resume: vi.fn<InterpretationEngineRun['resume']>(async () => {}),
