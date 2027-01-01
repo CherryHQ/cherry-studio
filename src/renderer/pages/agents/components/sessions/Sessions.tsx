@@ -1,4 +1,4 @@
-import { Monitor, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +10,7 @@ import {
 } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import {
   estimateResourceListDefaultRowSize,
+  LocalAgentBadge,
   renderAgentEntityIcon,
   ResourceList,
   type ResourceListGroup,
@@ -38,7 +39,11 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
-import { WorkspaceCreateDialog, WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
+import {
+  WorkspaceCreateDialog,
+  WorkspaceDeleteConfirmDialog,
+  WorkspaceEditDialog
+} from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -59,6 +64,7 @@ import { useImageCaptureTargets } from '@renderer/hooks/useImageCaptureTargets'
 import { useModels } from '@renderer/hooks/useModel'
 import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResourceName'
 import { usePins } from '@renderer/hooks/usePins'
+import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
@@ -74,6 +80,7 @@ import {
 } from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
 import { getAgentModelFallbackSnapshot } from '@renderer/utils/agent'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import { buildAgentFileWorkspaceKey } from '@renderer/utils/agentSession'
 import { getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import {
@@ -123,7 +130,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -155,13 +162,16 @@ import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroup
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
 type SessionsBaseProps = {
+  className?: string
   agentSessionsSource: AgentSessionsSource
   agentIdFilter?: string | null
   dataEnabled?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   onActiveAgentDeleted?: (agentId: string) => void | Promise<void>
   onAddAgent?: () => void | Promise<void>
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onCreateSession?: (
     defaults: CreateAgentSessionDefaults
@@ -201,14 +211,17 @@ const LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT = 50
 const estimateSessionTwoLineRowSize = () => 56
 
 const Sessions = ({
+  className,
   agentSessionsSource,
   activeSessionId,
   agentIdFilter,
   dataEnabled = true,
   historyRecordsActive,
+  manageAgentsActive,
   onActiveAgentDeleted,
   onAddAgent,
   onOpenHistoryRecords,
+  onManageAgents,
   onSetPanePosition,
   onCreateSession,
   onShowMissingAgentSelection,
@@ -219,6 +232,8 @@ const Sessions = ({
   setActiveSessionId: setControlledActiveSessionId
 }: SessionsProps) => {
   const { t } = useTranslation()
+  const sidebarAvailable = useSidebarAvailable()
+
   const isRightPanel = presentation === 'right-panel'
   const conversationNav = useConversationNavigation('agents')
   const isWindowFrame = useWindowFrame().mode === 'window'
@@ -665,7 +680,7 @@ const Sessions = ({
     [filteredGroupedSessions]
   )
 
-  const { sessionGroupSeeds, sessionSectionBy } = useSessionGroupStructure({
+  const { sessionGroupSeeds, sessionSectionBy, sessionSectionSeeds } = useSessionGroupStructure({
     pinnedGroupIds,
     sessionGroupBy,
     agentsForDisplay,
@@ -976,7 +991,9 @@ const Sessions = ({
     sessionItemsRef
   })
   const {
-    deletingWorkspaceGroupId,
+    deletingWorkspace,
+    handleWorkspaceDeleted,
+    setDeletingWorkspace,
     editingWorkspaceGroup,
     handleDeleteWorkdirGroup,
     handleOpenWorkdirGroup,
@@ -990,7 +1007,8 @@ const Sessions = ({
     reload,
     sessionItems,
     setActiveSessionId,
-    workdirDisplay
+    workdirDisplay,
+    workspaces: workspaceRows
   })
   const closeConversationTabs = useCloseConversationTabs()
   const invalidate = useInvalidateCache()
@@ -1025,19 +1043,14 @@ const Sessions = ({
       if (permanent && agentPermanentDeleteLockRef.current) return
 
       const agent = agentById.get(agentId)
-      if (
-        permanent &&
-        (!agent ||
-          isProtectedBuiltinAgentRole(agent.configuration?.builtin_role) ||
-          agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)
-      ) {
+      if (permanent && (!agent || agentId === SESSION_UNKNOWN_AGENT_GROUP_ID)) {
         return
       }
 
       const performDelete = async (deleteSessions: boolean) => {
         if (permanent) {
           const liveAgent = agentByIdRef.current.get(agentId)
-          if (!liveAgent || isProtectedBuiltinAgentRole(liveAgent.configuration?.builtin_role)) {
+          if (!liveAgent) {
             await refreshAgentResources()
             throw new Error(t('recycle_bin.delete.stale'))
           }
@@ -1202,6 +1215,7 @@ const Sessions = ({
           await permanentDeletePopup.show({
             kind: 'owner',
             type: 'agent',
+            builtinRole: agent?.configuration?.builtin_role,
             name: agent?.name || t('common.unnamed'),
             action: performDelete
           })
@@ -1211,7 +1225,11 @@ const Sessions = ({
         return
       }
 
-      await deleteConversationOwnerPopup.show({ type: 'agent', action: performDelete })
+      await deleteConversationOwnerPopup.show({
+        type: 'agent',
+        builtinRole: agent?.configuration?.builtin_role,
+        action: performDelete
+      })
     },
     [
       agentById,
@@ -1245,8 +1263,7 @@ const Sessions = ({
     (agentId: string | undefined) => {
       if (!agentId || deletingAgentId !== null || agentPermanentDeleteLockRef.current) return false
       const agent = agentById.get(agentId)
-      if (!agent || isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)) return false
-      return true
+      return !!agent
     },
     [agentById, deletingAgentId]
   )
@@ -1742,10 +1759,9 @@ const Sessions = ({
           {canManageAgentGroup && agentGroupId && (
             <AgentGroupMoreMenu
               agentId={agentGroupId}
-              isLocalAgent={!!agentById.get(agentGroupId)?.localRuntime}
+              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
               assistantIconType={assistantIconType}
               deleteAgentDisabled={deletingAgentId !== null}
-              deleteSessionsOnly={isProtectedBuiltinAgentRole(agentById.get(agentGroupId)?.configuration?.builtin_role)}
               pinDisabled={isAgentPinActionDisabled}
               pinned={agentPinnedIdSet.has(agentGroupId)}
               onArchiveSessions={handleArchiveSessions}
@@ -1769,7 +1785,7 @@ const Sessions = ({
               onTogglePin={handleToggleWorkspacePin}
               canDelete={!!workspaceId}
               canRename={!!workspaceId}
-              deleteDisabled={!!deletingWorkspaceGroupId}
+              deleteDisabled={!!deletingWorkspace}
               group={group}
               renameDisabled={isUpdatingWorkspace}
               workdirPath={workdirPath}
@@ -1800,7 +1816,7 @@ const Sessions = ({
       assistantIconType,
       creatingSession,
       deletingAgentId,
-      deletingWorkspaceGroupId,
+      deletingWorkspace,
       displayMode,
       createSessionSeedIndex,
       handleArchiveSessions,
@@ -1874,16 +1890,9 @@ const Sessions = ({
       if (displayMode !== 'agent') return null
       const agentId = getAgentIdFromSessionGroupId(group.id)
       if (!agentId || agentById.get(agentId)?.type !== 'local') return null
-      return (
-        <Monitor
-          size={12}
-          className="shrink-0 text-foreground-tertiary"
-          role="img"
-          aria-label={t('local_agents.badge')}
-        />
-      )
+      return <LocalAgentBadge />
     },
-    [agentById, displayMode, t]
+    [agentById, displayMode]
   )
 
   const getGroupHeaderIcon = useCallback(
@@ -1922,6 +1931,17 @@ const Sessions = ({
       ? 'bucket'
       : 'entity'
   }, [])
+
+  // A factory memoized once per display mode, not another callback in this component's cluster:
+  // the group header style depends only on the mode and the module-scope colour helpers.
+  const getGroupHeaderStyle = useMemo(() => {
+    if (displayMode !== 'agent') return undefined
+    return (group: ResourceListGroup) => {
+      if (group.id === SESSION_PINNED_GROUP_ID || group.id === SESSION_UNKNOWN_AGENT_GROUP_ID) return undefined
+      const agentId = getAgentIdFromSessionGroupId(group.id)
+      return agentId ? getAgentColorStyle(agentId) : undefined
+    }
+  }, [displayMode])
 
   const isGroupHeaderIconVisible = useCallback(
     (group: ResourceListGroup) => {
@@ -1983,10 +2003,9 @@ const Sessions = ({
 
         const actionContext: AgentGroupActionContext = {
           agentId,
-          isLocalAgent: !!agentById.get(agentId)?.localRuntime,
+          isLocalAgent: isBaseLocalAgent(agentById.get(agentId)),
           assistantIconType,
           deleteAgentDisabled: deletingAgentId !== null,
-          deleteSessionsOnly: isProtectedBuiltinAgentRole(agentById.get(agentId)?.configuration?.builtin_role),
           onArchiveSessions: handleArchiveSessions,
           onDeleteAgent: handleDeleteAgent,
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,
@@ -1994,7 +2013,7 @@ const Sessions = ({
           onEdit: openAgentEditor,
           onSetAgentIconType: setAssistantIconType,
           onTogglePin: handleToggleAgentPin,
-          onToggleSidebar: handleToggleAgentSidebar,
+          onToggleSidebar: sidebarAvailable ? handleToggleAgentSidebar : undefined,
           pinDisabled: isAgentPinActionDisabled,
           pinned: agentPinnedIdSet.has(agentId),
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
@@ -2015,7 +2034,7 @@ const Sessions = ({
         onTogglePin: handleToggleWorkspacePin,
         canDelete: !!workspaceId,
         canRename: !!workspaceId,
-        deleteDisabled: !!deletingWorkspaceGroupId,
+        deleteDisabled: !!deletingWorkspace,
         group,
         onDelete: handleDeleteWorkdirGroup,
         onOpen: handleOpenWorkdirGroup,
@@ -2031,7 +2050,7 @@ const Sessions = ({
       agentPinnedIdSet,
       assistantIconType,
       deletingAgentId,
-      deletingWorkspaceGroupId,
+      deletingWorkspace,
       displayMode,
       handleArchiveSessions,
       handleDeleteAgent,
@@ -2052,6 +2071,7 @@ const Sessions = ({
       openAgentEditor,
       sessionGroupById,
       setAssistantIconType,
+      sidebarAvailable,
       sidebarAgentFavoriteIdSet,
       t,
       workdirDisplay
@@ -2097,15 +2117,18 @@ const Sessions = ({
 
   return (
     <SessionResourceList<SessionListItem>
+      className={className}
       active={dataEnabled}
+
       key={isRightPanel ? `session-resource-panel:${agentIdFilter ?? 'blank'}` : 'session-resource-left-panel'}
       presentation={presentation}
       items={visibleGroupedSessions}
       status={listStatus}
-      selectedId={historyRecordsActive ? null : activeSessionId}
+      selectedId={historyRecordsActive || manageAgentsActive ? null : activeSessionId}
       groupBy={sessionGroupByForDisplay}
       groupSeeds={sessionGroupSeeds}
       sectionBy={sessionSectionBy}
+      sectionSeeds={sessionSectionSeeds}
       collapsedState={collapsedSessionState}
       estimateItemSize={hasSessionMetaRow ? estimateSessionTwoLineRowSize : estimateResourceListDefaultRowSize}
       revealRequest={revealRequest}
@@ -2120,6 +2143,7 @@ const Sessions = ({
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
       getGroupHeaderTooltip={getGroupHeaderTooltip}
       getGroupHeaderKind={getGroupHeaderKind}
+      getGroupHeaderStyle={getGroupHeaderStyle}
       groupHeaderClickBehavior={getGroupHeaderClickBehavior}
       dragCapabilities={{
         groups: (displayMode === 'agent' ? agentDragReady : workdirDragReady) || customGroupDragReady,
@@ -2178,10 +2202,12 @@ const Sessions = ({
               actions={
                 <SessionListOptionsMenu
                   historyRecordsActive={historyRecordsActive}
+                  manageAgentsActive={manageAgentsActive}
                   mode={displayMode}
                   onChange={(nextMode) => void setSessionDisplayMode(nextMode)}
                   onCreateGroup={() => handleOpenCreateGroupDialog()}
                   onOpenHistoryRecords={onOpenHistoryRecords}
+                  onManageAgents={onManageAgents}
                   sectionIds={
                     displayMode === 'agent'
                       ? [
@@ -2243,7 +2269,7 @@ const Sessions = ({
         />
       </SessionHoverPreviewGroup>
       {(historyLoading || isLoadingMore || hasMore) && visibleGroupedSessions.length > 0 && (
-        <div className="text-foreground-tertiary shrink-0 px-3 py-2 text-center text-[11px]">{t('common.loading')}</div>
+        <div className="shrink-0 px-3 py-2 text-center text-[11px] text-foreground-tertiary">{t('common.loading')}</div>
       )}
       <EditNameDialog
         open={!!renamingSession}
@@ -2261,10 +2287,18 @@ const Sessions = ({
           await refetchWorkspaces()
         }}
       />
+      {deletingWorkspace && (
+        <WorkspaceDeleteConfirmDialog
+          workspace={deletingWorkspace}
+          onDeleted={handleWorkspaceDeleted}
+          onClose={() => setDeletingWorkspace(null)}
+        />
+      )}
       <WorkspaceEditDialog
         open={!!editingWorkspaceGroup}
         initialName={editingWorkspaceGroup?.name ?? ''}
         initialIcon={editingWorkspaceGroup?.icon ?? null}
+        workspaceId={editingWorkspaceGroup?.workspaceId}
         workspacePath={editingWorkspaceGroup?.path ?? ''}
         onSubmit={handleUpdateWorkdirGroup}
         onOpenPath={handleOpenWorkdirGroup}

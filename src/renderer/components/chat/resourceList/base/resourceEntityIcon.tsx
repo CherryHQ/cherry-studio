@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
-import { Bot, Check } from 'lucide-react'
+import { Bot, Check, Monitor } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import type { CherryIpState } from '@cherrystudio/cherry-avatar'
 import { EmojiIcon } from '@cherrystudio/ui'
@@ -9,6 +10,7 @@ import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import type { ActionDescriptor, ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
+import { isBaseLocalAgent } from '@shared/ai/localAgent'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
@@ -96,7 +98,7 @@ export function supportsAgentAvatarState(
   agent: AgentEntityIconAgent,
   fallbackModelId?: string | null
 ) {
-  if (iconType === 'none' || !agent || agent.localRuntime) return false
+  if (iconType === 'none' || !agent || isBaseLocalAgent(agent)) return false
 
   const modelAvatarModel = buildModelAvatarModel(agent.model ?? fallbackModelId, agent.modelName)
   if (iconType === 'model' && modelAvatarModel) return false
@@ -118,7 +120,8 @@ export function renderAgentEntityIcon(
 ) {
   if (iconType === 'none') return undefined
 
-  if (agent?.localRuntime) return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
+  if (isBaseLocalAgent(agent) && agent?.localRuntime)
+    return <LocalAgentIcon presetId={agent.localRuntime.presetId} size={size} />
 
   const modelAvatarModel = buildModelAvatarModel(agent?.model ?? fallbackModelId, agent?.modelName)
   if (iconType === 'model' && modelAvatarModel) return <ModelAvatar model={modelAvatarModel} size={size} />
@@ -135,6 +138,13 @@ export function renderAgentEntityIcon(
       className="rounded-full object-cover"
       fallback={<EmojiIcon emoji={agentEmoji} size={size} />}
     />
+  )
+}
+
+export function LocalAgentBadge() {
+  const { t } = useTranslation()
+  return (
+    <Monitor size={12} className="shrink-0 text-foreground-tertiary" role="img" aria-label={t('local_agents.badge')} />
   )
 }
 

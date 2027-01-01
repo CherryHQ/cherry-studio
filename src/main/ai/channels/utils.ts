@@ -284,8 +284,7 @@ export function splitMarkdownMessage(text: string, maxLength: number): string[] 
   return chunks
 }
 
-/** Common MIME type lookup by file extension. */
-export const FILE_EXTENSION_MIME_MAP: Record<string, string> = {
+const FILE_EXTENSION_MIME_TYPES: Record<string, string> = {
   pdf: 'application/pdf',
   doc: 'application/msword',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -309,3 +308,10 @@ export const FILE_EXTENSION_MIME_MAP: Record<string, string> = {
   mkv: 'video/x-matroska',
   webm: 'video/webm'
 }
+
+/** Common MIME type lookup by file extension. */
+export const FILE_EXTENSION_MIME_MAP: Record<string, string> = Object.assign(
+  // Callers index this map with file-controlled extensions; inherited keys like `constructor` must not match.
+  Object.create(null) as Record<string, string>,
+  FILE_EXTENSION_MIME_TYPES
+)

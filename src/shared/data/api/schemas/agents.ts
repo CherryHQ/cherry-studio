@@ -80,7 +80,9 @@ export const AgentConfigurationSchema = z
     reasoning_effort: ReasoningEffortOptionSchema.optional(),
     service_tier: ServiceTierSelectionSchema.optional(),
     env_vars: z.record(z.string(), z.string()).optional(),
+    auto_compact_pct: z.number().int().min(10).max(80).optional(),
     bootstrap_completed: z.boolean().optional(),
+    bootstrap_disabled: z.boolean().optional(),
     scheduler_enabled: z.boolean().optional(),
     scheduler_type: AgentSchedulerTypeSchema.optional(),
     scheduler_cron: z.string().optional(),
@@ -95,7 +97,9 @@ export const AgentConfigurationSchema = z
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
     subagent_context: AgentSubagentContextSchema.optional(),
     /** The Agent's own text for editable blocks of its System Prompt. */
-    prompt_overrides: AgentPromptOverridesSchema.optional()
+    prompt_overrides: AgentPromptOverridesSchema.optional(),
+    /** Marks a user-created Agent profile backed by a shared local runtime provider. */
+    local_profile: z.boolean().optional()
   })
   // .loose() (passthrough) is intentional: the configuration object is stored as a JSON blob
   // and may contain keys written by older or newer versions of the app. Unknown fields must

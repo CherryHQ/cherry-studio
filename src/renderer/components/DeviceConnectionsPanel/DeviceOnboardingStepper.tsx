@@ -40,7 +40,7 @@ export function DeviceOnboardingStepper({ activeStep, onStepChange, className }:
               <button
                 type="button"
                 onClick={() => onStepChange(item.id)}
-                className="group flex min-w-0 text-start cursor-pointer items-center gap-2.5 text-sm font-normal text-muted-foreground transition-colors hover:text-foreground">
+                className="group flex min-w-0 cursor-pointer items-center gap-2.5 text-start text-sm font-normal text-muted-foreground transition-colors hover:text-foreground">
                 <span
                   aria-hidden="true"
                   className="grid size-6 shrink-0 place-items-center rounded-full bg-neutral-200 text-xs font-semibold text-neutral-600 transition-colors group-hover:bg-neutral-300 dark:bg-muted dark:text-muted-foreground dark:group-hover:bg-accent">

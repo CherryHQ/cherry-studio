@@ -12,7 +12,13 @@ import { agentSessionTable } from './agentSession'
 export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 
 export interface AgentSessionContextRuntimeMeta {
-  configDir: string
+  configDir?: string
+  /** SHA-256 digest of the last fallback `<agent_instructions>` delivered into this native thread. */
+  injectedPromptHash?: string
+  /** SHA-256 digest of the last `<agent_identity>` snapshot delivered into this native thread. */
+  injectedIdentityHash?: string
+  /** SHA-256 digest of the last `<attached_skills>` snapshot delivered into this native thread. */
+  injectedSkillsHash?: string
 }
 
 export interface ClaudeCodeReplayState {
@@ -24,7 +30,7 @@ export interface ClaudeCodeReplayState {
 export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
 export interface AgentSessionProjectionState {
-  referenceHistory?: boolean
+  nativePrefixDiverged?: boolean
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {
     version?: 2 | 3

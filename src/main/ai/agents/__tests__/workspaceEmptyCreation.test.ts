@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -189,6 +189,29 @@ describe('workspaceEmptyCreation', () => {
     expect(existsSync(registerTarget)).toBe(false)
   })
 
+  it('leaves a replacement at the same path alone when git init fails', async () => {
+    const root = await makeTempRoot()
+    const target = path.join(root, 'replaced')
+    await expect(
+      createEmptyWorkspaceOnDisk(
+        { parentDir: root, name: 'replaced', initGit: true },
+        {
+          defaultProjectsDir: root,
+          assertRegistrable: vi.fn(),
+          registerWorkspace: vi.fn(),
+          updateWorkspace: vi.fn(),
+          gitInit: async (directory) => {
+            await rename(directory, directory + '-original')
+            await mkdir(directory)
+            await writeFile(path.join(directory, 'keep.txt'), 'unrelated')
+            throw new Error('git init failed')
+          }
+        }
+      )
+    ).rejects.toThrow('git init failed')
+    expect(await readFile(path.join(target, 'keep.txt'), 'utf8')).toBe('unrelated')
+  })
+
   it('rejects non-existent custom parent folders and invalid folder names', async () => {
     const root = await makeTempRoot()
 
@@ -259,11 +282,12 @@ describe('workspaceEmptyCreation', () => {
   it('rejects macOS /usr/bin/git shim when CLT is absent and throws AI_AGENT_WORKSPACE_GIT_UNAVAILABLE in runGitInit', async () => {
     const root = await makeTempRoot()
 
+    // On Windows, path.resolve adds a drive letter even when simulating Darwin.
     const resolved = await resolveGitExecutable({
       findExecutable: async () => '/usr/bin/git',
       platform: 'darwin',
       checkMacOsClt: async () => false,
-      resolveRealpath: async (target) => target
+      resolveRealpath: async () => '/usr/bin/git'
     })
     expect(resolved).toBeNull()
 
@@ -272,7 +296,7 @@ describe('workspaceEmptyCreation', () => {
         findExecutable: async () => '/usr/bin/git',
         platform: 'darwin',
         checkMacOsClt: async () => false,
-        resolveRealpath: async (target) => target
+        resolveRealpath: async () => '/usr/bin/git'
       })
     ).rejects.toSatisfy(isAgentWorkspaceGitUnavailableError)
   })

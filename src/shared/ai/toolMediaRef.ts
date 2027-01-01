@@ -1,5 +1,28 @@
 import * as z from 'zod'
 
+import type { CherryMessagePart } from '@shared/data/types/message'
+
+export const anthropicInlineImageSchema = z.object({
+  type: z.literal('image'),
+  source: z.object({
+    type: z.literal('base64'),
+    media_type: z.string().startsWith('image/'),
+    data: z.string().min(1)
+  })
+})
+
+declare const persistedMessagePartsBrand: unique symbol
+
+/**
+ * Message parts prepared for persistence across the tool-media write boundary.
+ * Only the persistence writer can construct this wrapper; callers must choose
+ * either pre-save externalization or the writer's post-save externalization policy.
+ */
+export interface PersistedMessageParts {
+  readonly [persistedMessagePartsBrand]: true
+  readonly parts: CherryMessagePart[]
+}
+
 export const persistedToolImageRefSchema = z.looseObject({
   type: z.literal('image_ref'),
   fileEntryId: z.string().min(1),

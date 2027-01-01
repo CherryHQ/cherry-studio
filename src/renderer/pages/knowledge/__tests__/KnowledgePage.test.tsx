@@ -1990,8 +1990,8 @@ describe('KnowledgePage', () => {
     })
   })
 
-  it.each(['success', 'conflict cancel'])(
-    'provider drops the new argument or replays stale input after %s: Folder imports only the new selection',
+  it.each(['success', 'conflict cancel', 'switch before mount', 'switch during detection'])(
+    'imports only the new folder selection after %s',
     async (outcome) => {
       const user = userEvent.setup()
       const ui = await import('@cherrystudio/ui')
@@ -2004,9 +2004,17 @@ describe('KnowledgePage', () => {
       const panelModule = await import('../panels/dataSource/DataSourcePanel')
       const dialogModule = await import('../components/AddKnowledgeItemDialog')
       vi.spyOn(panelModule, 'default').mockImplementation(realPanel.default)
-      vi.spyOn(dialogModule, 'default').mockImplementation(realDialog.default)
+      const pending = Promise.withResolvers<void>()
+      let loading = outcome === 'switch before mount'
+      vi.spyOn(dialogModule, 'default').mockImplementation((props) => {
+        if (loading) throw pending.promise
+        return <realDialog.default {...props} />
+      })
       mockUseKnowledgeBases.mockReturnValue({
-        bases: [createKnowledgeBase({ id: 'base-1', name: 'Base 1' })],
+        bases: [
+          createKnowledgeBase({ id: 'base-1', name: 'Base 1' }),
+          createKnowledgeBase({ id: 'base-2', name: 'Base 2' })
+        ],
         isLoading: false,
         error: undefined,
         refetch: vi.fn()
@@ -2031,7 +2039,8 @@ describe('KnowledgePage', () => {
           }
         }
         if (route === 'knowledge.add_items') {
-          const conflicts = firstAdd && outcome === 'conflict cancel'
+          const conflicts = firstAdd && (outcome === 'conflict cancel' || outcome === 'switch during detection')
+          if (firstAdd && outcome === 'switch during detection') await pending.promise
           firstAdd = false
           return {
             ok: true,
@@ -2054,19 +2063,26 @@ describe('KnowledgePage', () => {
         }
       })
 
-      const droppedItems = [
-        { type: 'file', data: { source: '/host/plain.md', path: '/host/plain.md' } },
-        { type: 'directory', data: { source: '/host/FolderDropFixture' } }
-      ]
-      await waitFor(() =>
-        expect(request).toHaveBeenCalledWith('knowledge.add_items', {
-          baseId: 'base-1',
-          items: droppedItems,
-          conflictStrategy: 'detect'
-        })
-      )
+      const droppedBatch = {
+        baseId: 'base-1',
+        items: [
+          { type: 'file', data: { source: '/host/plain.md', path: '/host/plain.md' } },
+          { type: 'directory', data: { source: '/host/FolderDropFixture' } }
+        ],
+        conflictStrategy: 'detect'
+      }
+      if (!loading) {
+        await waitFor(() => expect(request).toHaveBeenCalledWith('knowledge.add_items', droppedBatch))
+      }
       expect(select).not.toHaveBeenCalled()
       expect(request).not.toHaveBeenCalledWith('file.select_folder', expect.anything())
+      const switching = outcome === 'switch before mount' || outcome === 'switch during detection'
+      if (switching) {
+        await user.click(screen.getByRole('button', { name: 'Base 2' }))
+        loading = false
+        await act(async () => pending.resolve())
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      }
       if (outcome === 'conflict cancel') {
         await user.click(await screen.findByRole('button', { name: '取消' }))
       }
@@ -2075,11 +2091,11 @@ describe('KnowledgePage', () => {
 
       await waitFor(() =>
         expect(request.mock.calls.filter(([route]) => route === 'knowledge.add_items')).toEqual([
-          ['knowledge.add_items', { baseId: 'base-1', items: droppedItems, conflictStrategy: 'detect' }],
+          ...(outcome === 'switch before mount' ? [] : [['knowledge.add_items', droppedBatch]]),
           [
             'knowledge.add_items',
             {
-              baseId: 'base-1',
+              baseId: switching ? 'base-2' : 'base-1',
               items: [{ type: 'directory', data: { source: '/picked/NewFolder' } }],
               conflictStrategy: 'detect'
             }

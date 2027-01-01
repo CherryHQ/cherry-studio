@@ -17,8 +17,10 @@ export type { BehaviorEvent, SubagentView } from './behavior/core/decisions'
 export { createPiDurableRuntime, piDurableRuntimeCapabilities } from './runtime'
 export type {
   PiDurableRuntime,
+  PiDurableInputDraft,
   PiDurableRuntimeOptions,
   PiDurableThreadHandle,
+  SeedReferenceResult,
   PiDurableSessionOptions,
   ShellTaskContinuationDraft,
   ShellTaskLookupResult,

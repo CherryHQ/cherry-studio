@@ -16,7 +16,7 @@ settings, hitting which URL. Three pieces of state determine that:
 | Field | Lives on | Example |
 |---|---|---|
 | `provider.id` | `Provider` row | `minimax`, `silicon`, `my-relay` |
-| `endpointType` | Model endpoints, gateway route, or provider chat default | `openai-chat-completions`, `anthropic-messages` |
+| `endpointType` | forced SDK dialect, valid provider chat default, model/native selection or gateway fallback | `openai-chat-completions`, `anthropic-messages` |
 | `adapterFamily` | `provider.endpointConfigs[endpointType].adapterFamily` | `openai-compatible`, `anthropic`, `azure-responses` |
 
 `adapterFamily` is the actual SDK selector. `provider.id` is the user-facing
@@ -31,7 +31,7 @@ See [Adapter Family](./adapter-family.md) for the full design.
 
 ```ts
 resolveEffectiveEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
-resolveEmbeddingEndpoint(provider, model): { endpointType, baseUrl, providerOptionsKey? }
+resolveModalityEndpoint(provider, model, endpointType?): { endpointType, baseUrl, providerOptionsKey? }
 resolveProviderVariant(baseProviderId, endpointType): AppProviderId
 resolveAiSdkProviderId(provider, endpointType): AppProviderId
 resolveProviderOptionsKey(aiSdkProviderId, context): string
@@ -41,6 +41,37 @@ resolveProviderOptionsKey(aiSdkProviderId, context): string
 `provider.endpointConfigs[endpointType].adapterFamily`, applies the
 variant suffix if the endpoint type has one, falls back to
 `openai-compatible` when no family is set.
+
+For ordinary chat, an eligible caller-forced SDK dialect wins first: the model
+must declare it and the provider must configure its base URL. A registered gateway
+route matching the model's listed primary endpoint comes next. This keeps
+Gemini-first AiHubMix and DMXAPI models on the Google wire and options namespace
+even when their declared, configured chat default is Chat Completions.
+
+Otherwise a configured `provider.defaultChatEndpoint` supported by the model wins
+over automatic selection, whether inherited from the registry or saved by the
+user. No separate explicit-choice state is needed. If that default is absent,
+unsupported or unconfigured, New API Gemini/Claude models may select a declared,
+configured native endpoint; other model selections retain their listed order.
+Gateway routing and the provider fallback apply when no model choice is available.
+
+Image requests do not use the chat-default preference. For New API, generation
+selects a declared `openai-image-generation` endpoint configured with the `newapi`
+adapter; requests with edit inputs select `openai-image-edit` under the same rule.
+The matching operation wins even when a different image endpoint is listed first.
+If no matching endpoint qualifies, the listed primary is the fallback. A blank
+image URL inherits the model's primary host when the primary endpoint has a URL,
+before considering the saved chat default. If both the matching operation and
+primary endpoint URLs are blank, normal provider URL resolution applies and can
+fall back to the saved chat default.
+Single-host relay presets still inherit their configured host.
+
+OpenAI-compatible requests keep
+OpenAI tool-schema semantics even when the backend model is Gemini, with one inherited
+exception: `toolSchemaCompatibility` removes `propertyNames` for recognized Gemini
+model IDs on Chat Completions, so key-pattern constraints do not survive on the wire.
+The remaining native Gemini schema transformations are scoped to the native Google
+endpoint, excluding Vertex MaaS.
 
 `resolveEffectiveEndpoint` also resolves registered multi-backend gateway routes
 (AiHubMix and DMXAPI) once. The route supplies both the wire endpoint and the
@@ -54,7 +85,7 @@ export function resolveAiSdkProviderId(provider, endpointType) {
   const adapterFamily = endpointType
     ? provider.endpointConfigs?.[endpointType]?.adapterFamily
     : undefined
-  if (adapterFamily && adapterFamily in appProviderIds) {
+  if (adapterFamily && Object.hasOwn(appProviderIds, adapterFamily)) {
     return resolveProviderVariant(appProviderIds[adapterFamily], endpointType)
   }
   return appProviderIds['openai-compatible']
@@ -96,6 +127,8 @@ idempotent when the base id is already a variant.
 
 Embedding requests select `openai-embeddings` when the resolved model declares it, even if a chat endpoint comes first. They use the embedding endpoint URL when configured. Models without an explicit embedding endpoint keep standard resolution.
 
+For direct image requests, a prompt with reference images selects `openai-image-edit`. A text-only prompt selects `openai-image-generation`. When the model declares the selected endpoint, its configured URL takes precedence regardless of list order. A blank URL falls back to the provider's default chat URL. Models without the selected endpoint keep standard resolution.
+
 ## Provider config
 
 `providerToAiSdkConfig(provider, model, { apiKeyOverride?, resolvedEndpoint? })`
@@ -120,7 +153,11 @@ provider, the model, the endpoint and the credential. When a provider's
 protocol needs something per request, the builder *declares* it and the chat
 pipeline fulfils it — OpenCode Go/Zen requires `x-opencode-session`, so
 `buildOpenCodeGoConfig` sets `ProviderConfig.conversationHeader` and
-`buildAgentOptions` fills it from `request.conversation.id`. Only chat
+`buildAgentOptions` fills it from `request.conversation.id`. Command Code
+similarly requires `CommandCode-Session-Id`, which `buildCommandCodeConfig`
+declares for the built-in preset and `resolveProviderAiSdkConfig` also attaches
+for custom providers targeting `https://api.commandcode.ai/provider/*` unless
+the provider explicitly configures a non-empty value. Only chat
 requests (`AiChatRequest`) carry a conversation; embedding, rerank and image
 requests have no such field, so nothing below the caller has to derive or
 default one.
@@ -175,7 +212,7 @@ extension declares:
 ## Where to read more
 
 - Code: `src/main/ai/provider/`
-- Tests: `provider/__tests__/endpoint.test.ts` (54 cases)
+- Tests: `provider/__tests__/endpoint.test.ts` (93 cases)
 - Legacy provider imports: [intermediate upgrade release](../data/v2-migration-guide.md)
 - Catalog (new installs): `packages/provider-registry/data/providers.json`
 - Design: [Adapter Family](./adapter-family.md)

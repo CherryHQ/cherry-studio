@@ -3,12 +3,19 @@ export interface VoiceReplaceRange {
   readonly to: number
 }
 
+export interface VoiceTranscriptPreview {
+  readonly text: string
+  readonly provisionalStart: number
+}
+
 export interface VoiceTargetRegistration {
   readonly targetId: string
   readonly owner: Window
   readonly sourceEntityId: string
   readonly captureReplaceRange: () => VoiceReplaceRange | null
   readonly replaceRange: (range: VoiceReplaceRange, text: string) => boolean
+  /** Displays an unfinished transcript in place without committing it; `null` clears it. */
+  readonly setPreview?: (preview: VoiceTranscriptPreview | null) => boolean
 }
 
 export interface CapturedVoiceTarget {
@@ -19,9 +26,18 @@ export interface CapturedVoiceTarget {
 }
 
 export type VoiceTargetInsertResult = 'inserted' | 'unavailable'
+export type VoiceTargetPreviewResult = 'shown' | 'unavailable'
 
 interface RegisteredVoiceTarget extends VoiceTargetRegistration {
   readonly bindingToken: symbol
+}
+
+function clearPreview(target: RegisteredVoiceTarget | undefined): void {
+  try {
+    target?.setPreview?.(null)
+  } catch {
+    // The surface may already be torn down; it has nothing left to display.
+  }
 }
 
 function captureRange(target: RegisteredVoiceTarget): VoiceReplaceRange | null {
@@ -54,6 +70,8 @@ export class VoiceTargetManager {
   bind(registration: VoiceTargetRegistration): () => void {
     const previous = this.targets.get(registration.targetId)
     if (this.current === previous) this.current = undefined
+    // A preview belongs to the binding that showed it; the final text can no longer land there.
+    clearPreview(previous)
 
     const target: RegisteredVoiceTarget = { ...registration, bindingToken: Symbol(registration.targetId) }
     this.targets.set(target.targetId, target)
@@ -90,18 +108,20 @@ export class VoiceTargetManager {
   }
 
   insert(binding: CapturedVoiceTarget, text: string): VoiceTargetInsertResult {
-    const target = this.targets.get(binding.targetId)
-    if (
-      !target ||
-      target.bindingToken !== binding.bindingToken ||
-      target.owner !== binding.owner ||
-      target.sourceEntityId !== binding.sourceEntityId ||
-      target.owner.closed
-    ) {
-      return 'unavailable'
-    }
+    const target = this.resolve(binding)
+    if (!target) return 'unavailable'
     const liveRange = captureRange(target)
     return liveRange && target.replaceRange(liveRange, text) ? 'inserted' : 'unavailable'
+  }
+
+  preview(binding: CapturedVoiceTarget, preview: VoiceTranscriptPreview | null): VoiceTargetPreviewResult {
+    const target = this.resolve(binding)
+    if (!target?.setPreview) return 'unavailable'
+    try {
+      return target.setPreview(preview) ? 'shown' : 'unavailable'
+    } catch {
+      return 'unavailable'
+    }
   }
 
   insertIntoCurrent(text: string, intent: 'user_recovery'): VoiceTargetInsertResult {
@@ -110,7 +130,19 @@ export class VoiceTargetManager {
     return binding ? this.insert(binding, text) : 'unavailable'
   }
 
+  private resolve(binding: CapturedVoiceTarget): RegisteredVoiceTarget | undefined {
+    const target = this.targets.get(binding.targetId)
+    return target &&
+      target.bindingToken === binding.bindingToken &&
+      target.owner === binding.owner &&
+      target.sourceEntityId === binding.sourceEntityId &&
+      !target.owner.closed
+      ? target
+      : undefined
+  }
+
   private remove(target: RegisteredVoiceTarget): void {
+    clearPreview(target)
     this.targets.delete(target.targetId)
     if (this.current === target) this.current = undefined
     this.publish()

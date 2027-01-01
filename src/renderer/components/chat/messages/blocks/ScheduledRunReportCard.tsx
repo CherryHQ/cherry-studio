@@ -3,6 +3,7 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Markdown, Tooltip } from '@cherrystudio/ui'
+import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 
 import { useMessageListActions } from '../MessageListProvider'
@@ -52,11 +53,13 @@ export function ScheduledRunReportCard({
         <MessageDisclosure.Trigger
           expandable={hasDetails}
           chevron={hasDetails ? 'always' : 'none'}
-          className="h-6 min-w-0 max-w-[min(36rem,85%)] shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
+          className="h-6 max-w-[min(36rem,85%)] min-w-0 shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent/50 hover:text-foreground">
           <AlarmClock aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="shrink-0">{label}</span>{' '}
           {/* Clip sideways only: overflow:hidden also cut off focus indicators below the task name. */}
-          <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
+          <OverflowTitle title={taskName}>
+            <span className="ml-1 min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">{taskName}</span>
+          </OverflowTitle>
         </MessageDisclosure.Trigger>
         {failed && (
           <Tooltip content={errorMessage ?? label}>
@@ -95,7 +98,14 @@ export function ScheduledRunReportCard({
           )}
           {trimmedReport && (
             <div className="prose-sm text-foreground">
-              <Markdown id={`scheduled-run-report-${message.id}`} footnoteLabel={t('common.footnotes')}>
+              <Markdown
+                id={`scheduled-run-report-${message.id}`}
+                footnoteLabel={t('common.footnotes')}
+                linkLabels={{
+                  externalLink: t('settings.doctor.actions.open_link'),
+                  openLink: t('settings.doctor.actions.open_link'),
+                  close: t('common.close')
+                }}>
                 {trimmedReport}
               </Markdown>
             </div>

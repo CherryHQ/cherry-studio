@@ -21,7 +21,7 @@ function isRenderableTopicMessage(message: SharedMessage): boolean {
 }
 
 /**
- * Load and return all messages for a topic.
+ * Load the active branch, including alternate versions for export by default.
  *
  * Fetches directly from DataApi (SQLite) and follows the cursor to
  * completion. Each returned `Message` carries its `parts` (V2
@@ -44,7 +44,7 @@ function isRenderableTopicMessage(message: SharedMessage): boolean {
  */
 export async function getTopicMessages(
   id: string,
-  options: { maxMessages?: number } = {}
+  options: { maxMessages?: number; includeSiblings?: boolean } = {}
 ): Promise<MessageExportView[]> {
   try {
     const pages: MessageExportView[][] = []
@@ -54,7 +54,7 @@ export async function getTopicMessages(
 
     do {
       const response = (await dataApiService.get(`/topics/${id}/messages`, {
-        query: { limit: MESSAGES_PAGE_SIZE, includeSiblings: true, cursor }
+        query: { limit: MESSAGES_PAGE_SIZE, includeSiblings: options.includeSiblings ?? true, cursor }
       })) as BranchMessagesResponse
 
       // Topic-level fields are stable across pages; first response wins.

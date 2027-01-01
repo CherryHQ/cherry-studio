@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import pictures from '@cherrystudio/gen-ui-protocol/fixtures/pictures.json'
 import { preferenceService } from '@data/PreferenceService'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
@@ -177,9 +178,12 @@ describe('collectExportableImages', () => {
     expect(refs).toEqual([])
   })
 
-  it('resolves generate_image output ids to file urls', async () => {
+  it.each([
+    { id: 'gen-1', name: 'painting.png' },
+    { id: 'gen-1', name: 'painting.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('exports historical and inspected generate_image outputs: %j', async (file) => {
     mockPhysicalPaths({ 'gen-1': '/data/Files/gen-1.png' })
-    const message = view([generateImagePart([{ id: 'gen-1', name: 'painting.png' }])], 'assistant')
+    const message = view([generateImagePart([file])], 'assistant')
 
     const { refs } = await collectExportableImages([message])
     expect(ipcApiRequest).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: ['gen-1'] })
@@ -583,8 +587,9 @@ describe('serializeMessagesWithImages', () => {
     expect(embed.overrides.get(message.id)).toContain('![painting.png](data:image/png;base64,')
   })
 
-  it('serializes MCP inline generate_image payloads in both modes', async () => {
-    const message = view([generateImageInlinePart([{ data: PNG_1PX_RAW }])], 'assistant')
+  it.each(['', 'mcp__cherry_studio__image_generation__'])('exports %sgenerate_image', async (prefix) => {
+    const part = generateImageInlinePart([{ data: PNG_1PX_RAW }])
+    const message = view([{ ...part, type: `tool-${prefix}generate_image` }], 'assistant')
     const { refs } = await collectExportableImages([message])
 
     const embed = await serializeMessagesWithImages([message], 'embed', refs)
@@ -776,6 +781,31 @@ describe('exportMessageAsMarkdown image pipeline', () => {
     expect(fileApi.save).toHaveBeenCalledTimes(1)
     expect(fileApi.save.mock.calls[0][1]).toContain('here is a painting')
     expect(fileApi.save.mock.calls[0][1]).not.toContain('data:image')
+  })
+
+  it('embeds saved tool images without exporting unrelated resource links', async () => {
+    const uri = 'cherry-media://tool-result/agent-session%3As1/m1/call-1/0?part=part-1'
+    const image = { type: 'resource_link', uri, name: 'image', mimeType: 'image/png' }
+    const output = {
+      content: [
+        { type: 'content', content: image },
+        { ...image, uri: 'https://example.com/a.png' }
+      ]
+    }
+    const message = view([{ ...generateImagePart([]), output }], 'assistant')
+    const png = Uint8Array.from(atob(PNG_1PX_RAW), (c) => c.charCodeAt(0))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(png, { headers: { 'Content-Type': 'image/png' } })))
+    try {
+      fileApi.save.mockResolvedValue('/tmp/x/a.md')
+      chooseImageMode.mockResolvedValue('embed')
+      await exportMessageAsMarkdown(message, false, undefined, chooseImageMode)
+
+      expect(fileApi.save.mock.calls[0][1]).toContain(PNG_1PX)
+      expect(chooseImageMode).toHaveBeenCalledWith(1)
+      expect(fetch).toHaveBeenCalledWith(uri, expect.anything())
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('carries a deferred agent-session generate_image image once its ref is resolved (embed)', async () => {
@@ -1189,6 +1219,34 @@ describe('exportTopicAsMarkdown image pipeline', () => {
     const markdown = fileApi.save.mock.calls[0][1] as string
     expect(markdown).toContain(`data:image/png;base64,${PNG_1PX_RAW}`)
     expect(markdown).toContain('assistant answers')
+  })
+
+  it('keeps GenUI captions but omits remote images when another message prompts for export without images', async () => {
+    const answer = view(
+      [{ type: 'tool-render_ui', toolCallId: 'ui', input: pictures, state: 'output-available', output: {} }],
+      'assistant'
+    )
+    vi.mocked(getTopicMessages).mockResolvedValue([
+      view([{ type: 'text', text: 'Where to go?' }, imageFilePart(PNG_1PX, 'entry-a')]),
+      answer
+    ])
+    chooseImageMode.mockResolvedValue('none')
+    fileApi.save.mockResolvedValue('/tmp/x/t.md')
+
+    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
+
+    expect(chooseImageMode).toHaveBeenCalledWith(1)
+    const markdown = fileApi.save.mock.calls[0][1] as string
+    expect(markdown).toContain('Where to go?')
+    expect(markdown).toContain('**Moss garden**')
+    expect(markdown).toContain('A stone path through a moss garden')
+    expect(markdown).toContain('Quiet before 9 am.')
+    expect(markdown).not.toContain('moss-garden.jpg')
+    expect(markdown).not.toContain('![')
+    expect(fileApi.write).not.toHaveBeenCalled()
+    expect(await messageToMarkdown(answer)).toContain(
+      '![A stone path through a moss garden](https://example.com/photos/moss-garden.jpg)'
+    )
   })
 
   it('renders from the collected snapshot even if the topic changes while the dialog is open', async () => {

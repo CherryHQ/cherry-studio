@@ -352,7 +352,7 @@ const DataSourcePanelContent = ({
     <KnowledgePanelShell
       headerClassName="shrink-0 px-3"
       header={
-        <div className="flex h-11 items-center border-border border-b-[0.5px]">
+        <div className="flex h-11 items-center border-b-[0.5px] border-border">
           <DataSourcePanelHeader
             total={total}
             loadedCount={items.length}
@@ -393,7 +393,7 @@ const DataSourcePanelContent = ({
               {t('knowledge.data_source.back_to_parent')}
             </Button>
             <OverflowTitle title={getItemTitle(currentGroup)}>
-              <span className="min-w-0 truncate text-muted-foreground text-sm">{getItemTitle(currentGroup)}</span>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">{getItemTitle(currentGroup)}</span>
             </OverflowTitle>
           </div>
         )}

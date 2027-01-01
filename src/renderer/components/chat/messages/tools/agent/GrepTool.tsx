@@ -62,7 +62,7 @@ function GrepToolTrailing({ output }: { output?: GrepToolOutput }) {
   if (!output) return null
   const resultLines = countLines(output)
   return (
-    <span className="shrink-0 whitespace-nowrap font-normal text-[13px] text-muted-foreground">
+    <span className="shrink-0 text-[13px] font-normal whitespace-nowrap text-muted-foreground">
       {t('message.tools.units.line', { count: resultLines })}
     </span>
   )

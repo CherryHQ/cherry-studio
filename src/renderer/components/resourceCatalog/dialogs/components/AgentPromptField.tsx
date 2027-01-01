@@ -40,6 +40,7 @@ const BLOCK_TITLES: Record<string, string> = {
   skills: 'library.config.agent.prompt.block.skills',
   workspace_system: 'library.config.agent.prompt.block.workspace_system',
   instruction_precedence: 'library.config.agent.prompt.block.instruction_precedence',
+  progress_commentary: 'library.config.agent.prompt.block.progress_commentary',
   report_artifacts: 'library.config.agent.prompt.block.report_artifacts',
   config_tools: 'library.config.agent.prompt.block.config_tools',
   pictures: 'library.config.agent.prompt.block.pictures',
@@ -217,7 +218,8 @@ export function AgentPromptField({
   const { t } = useTranslation()
   const [localSection, setLocalSection] = useState<string | null>(null)
   const section = onSectionChange ? (controlledSection ?? null) : localSection
-  const { preview, failed, retry } = useAgentPromptPreview(draft, value, section === null, visible)
+  const isLocal = draft.agentType === 'local'
+  const { preview, failed, retry } = useAgentPromptPreview(draft, value, section === null, !isLocal && visible)
   const setSection = onSectionChange ?? setLocalSection
   const instructions = value || preview?.builtinInstructions || ''
   const resolvedInstructions = useResolvedAgentInstructions(
@@ -268,13 +270,13 @@ export function AgentPromptField({
       </Button>
     )
 
-  if (section === 'instructions') {
+  if (section === 'instructions' || isLocal) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <InstructionsEditor
           label={
-            backButton(t(BLOCK_TITLES.instructions)) ?? (
-              <span className="truncate text-muted-foreground text-xs">
+            (isLocal ? null : backButton(t(BLOCK_TITLES.instructions))) ?? (
+              <span className="truncate text-xs text-muted-foreground">
                 {t('library.config.agent.prompt.instructions_caption')}
               </span>
             )
@@ -350,9 +352,9 @@ export function AgentPromptField({
           variant="ghost"
           aria-label={instructionsTitle}
           onClick={() => setSection('instructions')}
-          className="h-9 justify-between gap-3 rounded-lg px-2.5 font-normal text-sm">
+          className="h-9 justify-between gap-3 rounded-lg px-2.5 text-sm font-normal">
           <span className="shrink-0 text-foreground">{instructionsTitle}</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="truncate">{firstLine}</span>
             <ChevronRight className="size-3.5 shrink-0" />
           </span>
@@ -360,7 +362,7 @@ export function AgentPromptField({
       </div>
       {preview ? (
         <section aria-label={t('library.config.agent.prompt.runtime_sections')} className="flex flex-col gap-1.5">
-          <div className="px-1 text-muted-foreground text-xs">{t('library.config.agent.prompt.runtime_sections')}</div>
+          <div className="px-1 text-xs text-muted-foreground">{t('library.config.agent.prompt.runtime_sections')}</div>
           <div className="flex flex-col rounded-xl border border-border-subtle p-1">
             {others.map((block) => {
               const label = BLOCK_TITLES[block.key] ? t(BLOCK_TITLES[block.key]) : block.key
@@ -379,9 +381,9 @@ export function AgentPromptField({
                   variant="ghost"
                   aria-label={note ? `${label}: ${note}` : label}
                   onClick={() => setSection(block.key)}
-                  className="h-9 justify-between gap-3 rounded-lg px-2.5 font-normal text-sm">
+                  className="h-9 justify-between gap-3 rounded-lg px-2.5 text-sm font-normal">
                   <span className="truncate text-foreground">{label}</span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+                  <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                     {note}
                     <ChevronRight className="size-3.5" />
                   </span>
@@ -391,11 +393,11 @@ export function AgentPromptField({
           </div>
         </section>
       ) : (
-        <p role="status" className="text-muted-foreground text-xs">
+        <p role="status" className="text-xs text-muted-foreground">
           {failed ? t('library.config.agent.prompt.load_failed') : t('library.config.agent.prompt.loading')}
         </p>
       )}
-      <div className="flex items-center justify-between gap-2 text-foreground-tertiary text-xs">
+      <div className="flex items-center justify-between gap-2 text-xs text-foreground-tertiary">
         {tokens !== null ? (
           <span className="tabular-nums">
             {t('library.config.agent.prompt.tokens', { tokens: tokens.toLocaleString() })}
@@ -421,7 +423,7 @@ function BlockViewer({ block, action }: { block: AgentPromptBlockPreview; action
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {caption || action ? (
         <div className="flex min-h-6 items-center justify-between gap-3">
-          <p className="text-muted-foreground text-xs">{caption ? t(caption) : null}</p>
+          <p className="text-xs text-muted-foreground">{caption ? t(caption) : null}</p>
           {action}
         </div>
       ) : null}
@@ -472,7 +474,7 @@ function BlockEditor({
         )
   return (
     <PromptEditorField
-      label={<span className="truncate text-muted-foreground text-xs">{status}</span>}
+      label={<span className="truncate text-xs text-muted-foreground">{status}</span>}
       editorLabel={label}
       value={text}
       onChange={onChange}

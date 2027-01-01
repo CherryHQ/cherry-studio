@@ -2,7 +2,12 @@ import type { SharedV3ProviderMetadata } from '@ai-sdk/provider'
 import type { UIMessage } from 'ai'
 
 import { hasAnthropicThinkingCredential, usesAnthropicMessagesSdk } from '@main/ai/messages/anthropicThinking'
-import { hasGeminiSignature, legacyGeminiHistory, omitGeminiSignature } from '@main/ai/messages/geminiTextSignature'
+import {
+  hasGeminiSignature,
+  hasGeminiThought,
+  legacyGeminiHistory,
+  omitGeminiSignature
+} from '@main/ai/messages/geminiTextSignature'
 import { ENDPOINT_TYPE, type EndpointType, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isGemini3Model, isGemini4Model } from '@shared/utils/model'
@@ -113,6 +118,7 @@ export function resolveReplayContract(scope: ReplayContractScope): ReplayContrac
       }),
     hasOpaqueState: (metadata) =>
       hasGeminiSignature(metadata) ||
+      (isNativeGemini && hasGeminiThought(metadata)) ||
       (bridge && (hasAnthropicThinkingCredential(metadata) || hasOpenRouterReasoningDetails(metadata))) ||
       typeof metadata?.openaiCompatible?.reasoningEncryptedContent === 'string' ||
       (isResponses &&

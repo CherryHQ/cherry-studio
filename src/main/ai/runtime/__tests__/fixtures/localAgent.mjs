@@ -331,7 +331,28 @@ const finish = (turnId = 'turn') => {
                   }
                 : { inputTokens: 3, outputTokens: 2, totalTokens: 5 }
           }
-        : {})
+        : scenario === 'usage-exclusive-input'
+          ? {
+              usage:
+                turn === 1
+                  ? {
+                      inputTokens: 99_125,
+                      outputTokens: 10_441,
+                      totalTokens: 991_777,
+                      thoughtTokens: 5_426,
+                      cachedReadTokens: 882_211,
+                      cachedWriteTokens: 0
+                    }
+                  : {
+                      inputTokens: 27_344,
+                      outputTokens: 1_045,
+                      totalTokens: 51_295,
+                      thoughtTokens: 783,
+                      cachedReadTokens: 22_906,
+                      cachedWriteTokens: 0
+                    }
+            }
+          : {})
     })
   else
     emit({
@@ -361,7 +382,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (scenario === 'shared') {
     if (
       protocol === 'codex' &&
-      (process.env.CHERRY_BROWSER_MCP_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.automation')))
+      (process.env.CHERRY_MCP_GATEWAY_TOKEN || process.argv.some((arg) => arg.includes('mcp_servers.cherry_studio')))
     )
       process.exit(1)
     if ((method === 'session/new' || method === 'thread/start') && existsSync(join(process.cwd(), 'disconnect')))
@@ -754,6 +775,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         : {}),
       ...(scenario === 'minimax-native-permissions'
         ? { modes: { currentModeId: 'default', availableModes: ['default', 'plan'].map((id) => ({ id, name: id })) } }
+        : {}),
+      ...(scenario === 'maki-native-permissions'
+        ? { modes: { currentModeId: 'build', availableModes: ['build', 'plan'].map((id) => ({ id, name: id })) } }
         : {}),
       ...(scenario.startsWith('thought-legacy')
         ? {
@@ -1152,7 +1176,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         const responses = [
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt` }),
           await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/big.txt`, line: 2, limit: 1 }),
-          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 })
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/huge.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt` }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/gbk.txt`, line: 1, limit: 1 }),
+          await requestClient('fs/read_text_file', { sessionId, path: `${cwd}/utf8.txt` })
         ]
         text(JSON.stringify(responses.map((response) => response.error ?? response.result)))
         finish()
@@ -1611,7 +1638,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
           sessionId: 'native-session',
-          toolCall: { toolCallId: 'auto-1', title: 'mcp__automation__js', kind: 'other', status: 'pending' },
+          toolCall: {
+            toolCallId: 'auto-1',
+            title: 'mcp__cherry_studio__automation__js',
+            kind: 'other',
+            status: 'pending'
+          },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
             { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
@@ -1631,7 +1663,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             update: {
               sessionUpdate: 'tool_call',
               toolCallId: 'auto-copilot-1',
-              title: 'automation-js',
+              title: 'mcp__cherry_studio__automation__js',
               kind: 'other',
               status: 'pending'
             }
@@ -1659,8 +1691,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' }
           }
         }
@@ -1673,8 +1705,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           item: {
             id: 'mcp-1',
             type: 'mcpToolCall',
-            server: 'automation',
-            tool: 'js',
+            server: 'cherry_studio',
+            tool: 'automation__js',
             status: 'completed',
             arguments: { title: 'Inspect tab', code: 'await browser.getTab()' },
             result: {
@@ -1686,7 +1718,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         }
       })
-      text(process.env.CHERRY_BROWSER_MCP_TOKEN ?? 'missing')
+      text(process.env.CHERRY_MCP_GATEWAY_TOKEN ?? 'missing')
       finish()
       return
     }
@@ -2134,6 +2166,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           emit({ method: 'elicitation/complete', params: { elicitationId } })
         }, 30)
       }
+      return
+    }
+    if (scenario === 'elicitation-paired-other') {
+      emit({
+        id: 'elicitation',
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          sessionId: 'native-session',
+          message: 'The agent has 2 questions.',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              q0: { type: 'string', title: 'Link style?', enum: ['Relative', 'Absolute'] },
+              q0_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Link style?' },
+              q1: { type: 'string', title: 'Confirm?', enum: ['Yes', 'No'] }
+            }
+          }
+        }
+      })
       return
     }
     if (scenario.startsWith('elicitation')) {

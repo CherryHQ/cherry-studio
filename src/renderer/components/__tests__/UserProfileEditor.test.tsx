@@ -150,7 +150,7 @@ describe('UserProfileEditor', () => {
     })
   })
 
-  it('waits for the closing avatar menu to release focus before opening the picker', async () => {
+  it.each([false, true])('respects Escape cancellation during avatar menu exit (cancel = %s)', async (cancel) => {
     const user = userEvent.setup()
     // jsdom has no CSS animations. Keep the real menu mounted through its exit animation.
     const getComputedStyle = window.getComputedStyle
@@ -165,11 +165,18 @@ describe('UserProfileEditor', () => {
     render(<UserProfileEditor />)
     await user.click(screen.getByRole('button', { name: 'common.avatar' }))
     const menu = screen.getByRole('menu')
-    await user.click(screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }).focus()
+    await user.keyboard('{Enter}')
+    if (cancel) await user.keyboard('{Escape}')
     expect(menu).toHaveAttribute('data-state', 'closed')
     expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument()
     fireEvent(menu, Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'exit' }))
-    expect(await screen.findByRole('textbox', { name: 'Search emoji' })).toHaveFocus()
+    if (cancel) {
+      await waitFor(() => expect(screen.getByRole('button', { name: 'common.avatar' })).toHaveFocus())
+      expect(screen.queryByRole('textbox', { name: 'Search emoji' })).not.toBeInTheDocument()
+    } else {
+      expect(await screen.findByRole('textbox', { name: 'Search emoji' })).toHaveFocus()
+    }
   })
 
   it('opens the emoji picker from the avatar menu and saves the chosen emoji', async () => {

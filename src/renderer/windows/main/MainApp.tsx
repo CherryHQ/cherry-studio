@@ -8,9 +8,11 @@ import {
   SidebarShortcutRegistry,
   SidebarShortcutRegistryProvider
 } from '@renderer/components/app/sidebarShortcuts'
+import { AppErrorRuntime } from '@renderer/components/AppErrorRuntime'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { ConversationNotificationRuntime } from '@renderer/components/ConversationNotificationRuntime'
+import { DataApiSwrProvider } from '@renderer/components/DataApiSwrProvider'
 import { DictationShortcutHost } from '@renderer/components/DictationShortcutHost'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FileEditSessionProvider } from '@renderer/components/FileEditSessionProvider'
@@ -28,6 +30,7 @@ import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useMainWindowNavigation } from '@renderer/hooks/tab'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
+import { useForegroundAnalytics } from '@renderer/hooks/useForegroundAnalytics'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
@@ -37,11 +40,11 @@ import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
-import { AppShell } from './AppShell'
 import { useAppUpdateHandler } from './hooks/useAppUpdateHandler'
 import { useAutoBackupEvents } from './hooks/useAutoBackupEvents'
 import { useCherryCloudSubscriptionReminder } from './hooks/useCherryCloudSubscriptionReminder'
 import { useTopicNamingErrorNotification } from './hooks/useTopicNamingErrorNotification'
+import { MainWindowShell } from './MainWindowShell'
 import { MAIN_WINDOW_ONBOARDING_GUIDES } from './onboarding/guides'
 import { PrivacyPolicyUpdateGate } from './privacy/PrivacyPolicyUpdateGate'
 
@@ -49,6 +52,7 @@ const logger = loggerService.withContext('MainApp')
 const OnboardingPage = lazy(() => import('./onboarding/OnboardingPage'))
 
 function MainContentReady(): null {
+  useForegroundAnalytics()
   useLayoutEffect(() => {
     const logo = document.getElementById('spinner')
     if (logo) {
@@ -152,13 +156,14 @@ export function MainWindowContent(): React.ReactElement {
           ) : (
             <>
               <McpInteractionHost>
-                <AppShell />
+                <MainWindowShell />
               </McpInteractionHost>
               <MainContentReady />
             </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
+          <AppErrorRuntime mode="main" />
           <PopupHost />
           <ToastHost />
           <WorkspaceCreationTaskDock />
@@ -181,19 +186,21 @@ function MainApp(): React.ReactElement {
     // The boundary must stay the ANCESTOR of every provider so a provider throwing
     // during render (e.g. reading preferences) falls back instead of white-screening.
     <ErrorBoundary fallbackComponent={MainWindowFatalFallback}>
-      <ThemeProvider>
-        <CodeStyleProvider>
-          <FileEditSessionProvider>
-            <CommandContextKeyProvider>
-              <CherryPluginUiHostProvider>
-                <CommandProvider>
-                  <MainWindowContent />
-                </CommandProvider>
-              </CherryPluginUiHostProvider>
-            </CommandContextKeyProvider>
-          </FileEditSessionProvider>
-        </CodeStyleProvider>
-      </ThemeProvider>
+      <DataApiSwrProvider>
+        <ThemeProvider>
+          <CodeStyleProvider>
+            <FileEditSessionProvider>
+              <CommandContextKeyProvider>
+                <CherryPluginUiHostProvider>
+                  <CommandProvider>
+                    <MainWindowContent />
+                  </CommandProvider>
+                </CherryPluginUiHostProvider>
+              </CommandContextKeyProvider>
+            </FileEditSessionProvider>
+          </CodeStyleProvider>
+        </ThemeProvider>
+      </DataApiSwrProvider>
     </ErrorBoundary>
   )
 }

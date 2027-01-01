@@ -17,6 +17,7 @@ import { application } from '@application'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 
 const SQLITE_INARRAY_CHUNK = 500
 
@@ -31,6 +32,7 @@ export class AgentTaskConversationService {
         set: { isBound: true, updatedAt: now }
       })
       .run()
+    jobScheduleService.touchUpdatedAtTx(tx, [taskId], now)
   }
 
   /** Link a conversation the task delivered a report into, keeping any binding it has. */
@@ -51,6 +53,7 @@ export class AgentTaskConversationService {
 
   /** Unbind the task's bound conversation, keeping the link only if the task delivered output into it. */
   unbindTaskTx(tx: DbOrTx, taskId: string): boolean {
+    const now = Date.now()
     const deleted = tx
       .delete(agentTaskConversationTable)
       .where(
@@ -63,7 +66,7 @@ export class AgentTaskConversationService {
       .run()
     const updated = tx
       .update(agentTaskConversationTable)
-      .set({ isBound: false, updatedAt: Date.now() })
+      .set({ isBound: false, updatedAt: now })
       .where(
         and(
           eq(agentTaskConversationTable.taskId, taskId),
@@ -72,7 +75,9 @@ export class AgentTaskConversationService {
         )
       )
       .run()
-    return deleted.changes + updated.changes > 0
+    const changed = deleted.changes + updated.changes > 0
+    if (changed) jobScheduleService.touchUpdatedAtTx(tx, [taskId], now)
+    return changed
   }
 
   /** Unbind the conversations from every task that binds them, pruning never-delivered links; returns those tasks. */
@@ -106,7 +111,9 @@ export class AgentTaskConversationService {
       for (const row of deleted) taskIds.push(row.taskId)
       for (const row of updated) taskIds.push(row.taskId)
     }
-    return [...new Set(taskIds)]
+    const uniqueTaskIds = [...new Set(taskIds)]
+    if (uniqueTaskIds.length > 0) jobScheduleService.touchUpdatedAtTx(tx, uniqueTaskIds, now)
+    return uniqueTaskIds
   }
 
   isBoundTx(tx: DbOrTx, taskId: string, sessionId: string): boolean {
@@ -151,6 +158,22 @@ export class AgentTaskConversationService {
       }
     }
     return [...taskIds]
+  }
+
+  /** The conversation currently bound to the task, if any. */
+  getBoundSessionIdTx(tx: DbOrTx, taskId: string): string | undefined {
+    return tx
+      .select({ sessionId: agentTaskConversationTable.sessionId })
+      .from(agentTaskConversationTable)
+      .where(and(eq(agentTaskConversationTable.taskId, taskId), eq(agentTaskConversationTable.isBound, true)))
+      .get()?.sessionId
+  }
+
+  /** Every conversation linked to the task (bound or delivered). */
+  listLinkedSessionIdsTx(tx: DbOrTx, taskId: string): string[] {
+    return this.linkedSessionIdsQuery(tx, taskId)
+      .all()
+      .map((row) => row.sessionId)
   }
 
   /** The conversations linked to the task, as a subquery for session reads. */

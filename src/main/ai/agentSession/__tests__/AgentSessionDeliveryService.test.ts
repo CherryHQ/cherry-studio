@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   hasTerminalPersistenceInFlight: vi.fn(),
   whenTerminalDispatchSettled: vi.fn(),
   runtimeBusy: vi.fn(),
+  followupsRunnable: vi.fn(),
   closeSession: vi.fn(),
   prepareBranch: vi.fn(),
   getPath: vi.fn(),
@@ -96,11 +97,6 @@ vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: { getSubscribedChannels: mocks.getSubscribedChannels }
 }))
 
-vi.mock('@main/ai/runtime/agentSessionWorkspace', () => ({
-  isAgentSessionWorkspaceError: (error: unknown) =>
-    error instanceof Error && error.name === 'AgentSessionWorkspaceError'
-}))
-
 vi.mock('@data/services/JobService', () => ({
   jobService: {
     findActiveByIdempotencyKey: () => undefined,
@@ -116,6 +112,7 @@ vi.mock('@data/services/AgentSessionService', () => ({
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByAgent: mocks.listActiveIdsByAgent,
     listIdsByWorkspace: () => [],
+    listAgentIdsBySessionIds: () => new Map(),
     listSystemWorkspaceSessions: mocks.listSystemWorkspaceSessions,
     restore: mocks.restore,
     notifyPurged: vi.fn(),
@@ -128,7 +125,13 @@ vi.mock('@data/services/AgentSessionService', () => ({
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
+  agentService: {
+    assertDeletable: vi.fn(),
+    deleteAgentStateTx: mocks.deleteAgent,
+    notifyDeleted: vi.fn(),
+    getLifecycleState: () => 'trashed',
+    listCascadeAgentIdsForDeletion: (id: string) => [id]
+  }
 }))
 
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({
@@ -165,6 +168,8 @@ const runtime = {
   recoverSessionForks: vi.fn().mockResolvedValue(undefined),
   listActiveWork: () => [],
   drainInFlight: async () => ({ stragglerIds: [] }),
+  getSessionBusyState: (sessionId: string) =>
+    mocks.runtimeBusy(sessionId) ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
   closeSession: mocks.closeSession,
@@ -215,6 +220,7 @@ vi.mock('@application', () => ({
         }
       if (name === 'AgentSessionRuntimeService') return runtime
       if (name === 'AiStreamManager') return manager
+      if (name === 'ComposerFollowupQueueService') return { hasRunnableItemsForSession: mocks.followupsRunnable }
       if (name === 'DbService') return dbService
       if (name === 'AgentDelegationService') return { cancelOwnedBy: async () => {} }
       if (name === 'AgentImportService') return defaultServiceInstances.AgentImportService
@@ -241,6 +247,7 @@ vi.mock('@application', () => ({
 }))
 
 const { AgentSessionDeliveryService } = await import('../AgentSessionDeliveryService')
+const { AgentSessionWorkspaceError } = await import('@main/ai/runtime/agentSessionWorkspace')
 const { AgentLifecycleService } = await import('../../agents/AgentLifecycleService')
 let deliveryOwner: InstanceType<typeof AgentSessionDeliveryService>
 
@@ -294,6 +301,7 @@ describe('AgentSessionDeliveryService', () => {
     mocks.hasTerminalPersistenceInFlight.mockReturnValue(false)
     mocks.whenTerminalDispatchSettled.mockResolvedValue(undefined)
     mocks.runtimeBusy.mockReturnValue(false)
+    mocks.followupsRunnable.mockReturnValue(false)
     mocks.closeSession.mockResolvedValue(undefined)
     mocks.prepareBranch.mockReset().mockResolvedValue(undefined)
     mocks.getPath.mockReturnValue('/mock/feature.agents.system_workspaces')
@@ -443,6 +451,30 @@ describe('AgentSessionDeliveryService', () => {
     )
     expect(mocks.claim).toHaveBeenCalledWith({}, 'target', 'delivery-1', 'assistant-1')
     expect(mocks.publishDispatchChanges).toHaveBeenCalledWith('target', [accepted, assistant])
+    expect(mocks.send).toHaveBeenCalledOnce()
+  })
+
+  it('defers an accepted delivery while the composer follow-up queue still owns the next turn', async () => {
+    const service = new AgentSessionDeliveryService()
+    await service._doInit()
+    mocks.followupsRunnable.mockReturnValue(true)
+    mocks.listAccepted.mockImplementation((sessionId?: string) => (sessionId === 'target' ? [accepted] : []))
+
+    service.kick('target')
+    await service.drainInFlight({ timeoutMs: 100 })
+    expect(mocks.followupsRunnable).toHaveBeenCalledWith('target')
+    expect(mocks.validateDispatch).not.toHaveBeenCalled()
+    expect(mocks.send).not.toHaveBeenCalled()
+
+    mocks.followupsRunnable.mockReturnValue(false)
+    mocks.listAccepted.mockReturnValueOnce([accepted]).mockReturnValue([])
+    for (const listener of mocks.idleListeners) listener({ sessionId: 'target' })
+    await flush()
+    await service.drainInFlight({ timeoutMs: 100 })
+
+    expect(mocks.validateDispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ headless: true, agentDeliveryMessage: accepted })
+    )
     expect(mocks.send).toHaveBeenCalledOnce()
   })
 
@@ -829,10 +861,7 @@ describe('AgentSessionDeliveryService', () => {
   it('retries an accepted delivery after its workspace becomes available without another event', async () => {
     vi.useFakeTimers()
     try {
-      const workspaceError = Object.assign(new Error('workspace volume is unavailable'), {
-        name: 'AgentSessionWorkspaceError',
-        retryable: true
-      })
+      const workspaceError = new AgentSessionWorkspaceError('workspace volume is unavailable', true)
       mocks.listAccepted.mockImplementation((sessionId?: string) =>
         sessionId === undefined || sessionId === 'target' ? [accepted] : []
       )

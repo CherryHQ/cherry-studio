@@ -2,7 +2,14 @@ import { ImageOff, LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmptyState, ImagePreviewViewport, useImagePreviewTransform } from '@cherrystudio/ui'
+import {
+  DialogPortalContainerProvider,
+  EmptyState,
+  ImagePreviewDialog,
+  type ImagePreviewLabels,
+  ImagePreviewViewport,
+  useImagePreviewTransform
+} from '@cherrystudio/ui'
 
 import { FilePreviewLayout } from '../../FilePreviewLayout'
 import { FilePreviewTooLarge } from '../../FilePreviewTooLarge'
@@ -21,10 +28,11 @@ const IMAGE_MEDIA_TYPE_BY_EXTENSION: Record<string, string> = {
 
 export default function ImageFilePreview({ sourceId, fileName, document, mediaType }: FilePreviewPluginProps) {
   const { t } = useTranslation()
-  const { failDocument, isCurrentDocument } = usePreviewHost()
+  const { dialogPortalContainer, failDocument, isCurrentDocument, root } = usePreviewHost()
   const [previewSource, setPreviewSource] = useState<{ mediaType: string; url: string } | null>(null)
   const objectUrlRef = useRef<string | null>(null)
   const [status, setStatus] = useState<'error' | 'loading' | 'ready' | 'too_large'>('loading')
+  const [isDialogOpen, setIsDialogOpen] = useState(false)
   const transformControls = useImagePreviewTransform()
   const [loadedDocument, setLoadedDocument] = useState(document)
   const [pendingTransform, setPendingTransform] = useState(transformControls.transform)
@@ -36,6 +44,23 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
   useLayoutEffect(() => {
     if (status === 'ready') setPendingTransform(transformControls.transform)
   }, [status, transformControls.transform])
+  const dialogLabels = useMemo<Partial<ImagePreviewLabels>>(
+    () => ({
+      close: t('common.close'),
+      dialogTitle: t('preview.label'),
+      flipHorizontal: t('preview.flip_horizontal'),
+      flipVertical: t('preview.flip_vertical'),
+      next: t('common.next'),
+      previous: t('common.previous'),
+      reset: t('preview.reset'),
+      rotateLeft: t('preview.rotate_left'),
+      rotateRight: t('preview.rotate_right'),
+      zoomIn: t('preview.zoom_in'),
+      zoomOut: t('preview.zoom_out')
+    }),
+    [t]
+  )
+  const openDialog = useCallback(() => setIsDialogOpen(true), [])
   const releaseImageUrl = useCallback(() => {
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     objectUrlRef.current = null
@@ -70,6 +95,7 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
       .catch((error: unknown) => {
         if (controller.signal.aborted || isCurrentDocument?.() === false) return
         failDocument?.(error)
+        setIsDialogOpen(false)
         setStatus(error instanceof PreviewError && error.code === 'too_large' ? 'too_large' : 'error')
       })
     return () => {
@@ -107,8 +133,12 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
 
   return (
     <FilePreviewLayout.Frame>
-      <ImageFilePreviewToolbar disabled={status !== 'ready'} transformControls={transformControls} />
-      <FilePreviewLayout.Content>
+      <ImageFilePreviewToolbar
+        disabled={status !== 'ready'}
+        onOpenDialog={openDialog}
+        transformControls={transformControls}
+      />
+      <FilePreviewLayout.Content fitViewport>
         <div className="relative flex h-full min-h-full min-w-full items-center justify-center p-4">
           {status === 'loading' && (
             <div
@@ -135,12 +165,29 @@ export default function ImageFilePreview({ sourceId, fileName, document, mediaTy
                 failDocument?.(error)
                 releaseImageUrl()
                 setPreviewSource(null)
+                setIsDialogOpen(false)
                 setStatus('error')
               }}
             />
           ) : null}
         </div>
       </FilePreviewLayout.Content>
+      {/* Keep Escape dismissal inside the lightbox from bubbling to a host file-preview overlay. */}
+      <div
+        className="contents"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') event.stopPropagation()
+        }}>
+        <DialogPortalContainerProvider container={dialogPortalContainer ?? root ?? null}>
+          <ImagePreviewDialog
+            className="[--image-preview-titlebar-height:env(titlebar-area-height,0px)]"
+            items={previewSource ? [item] : []}
+            labels={dialogLabels}
+            onOpenChange={setIsDialogOpen}
+            open={isDialogOpen && status === 'ready' && Boolean(previewSource)}
+          />
+        </DialogPortalContainerProvider>
+      </div>
     </FilePreviewLayout.Frame>
   )
 }

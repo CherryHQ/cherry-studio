@@ -239,7 +239,7 @@ const MaskEditorBody: FC<Omit<PaintingMaskEditorDialogProps, 'open'>> = ({
     resetTransform()
   }, [imageUrl, resetTransform])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
 

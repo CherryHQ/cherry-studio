@@ -183,3 +183,17 @@ describe('registryDataPaths.probeOverrideSnapshot', () => {
     expect(readActiveOverrideManifest()).toBeNull()
   })
 })
+
+it('binds a runtime-only update to the bundled model catalog and rejects a stale archive index', () => {
+  writeCompleteOverride()
+  writeManifest({ files: { ...FILES, 'local-runtimes.json': 'r2' } })
+  const localRuntimes = resolve(overrideRoot, 'local-runtimes.json')
+  writeFileSync(localRuntimes, JSON.stringify({ version: 'r1' }))
+  expect(resolveRegistryPaths()).toEqual(bundledPaths())
+  writeFileSync(localRuntimes, JSON.stringify({ version: 'r2', engineRuntimes: [] }))
+  expect(resolveRegistryPaths()).toEqual({
+    ...activePaths(),
+    localModels: resolve(bundledRoot, 'local-models.json'),
+    localRuntimes
+  })
+})

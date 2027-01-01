@@ -73,6 +73,19 @@ beforeEach(() => {
 })
 
 describe('Model handler validation', () => {
+  it('passes discovered vision IDs through reconcile only for the requested provider', async () => {
+    const reconcile = modelHandlers['/providers/:providerId/models:reconcile'].POST
+    const params = { providerId: 'ollama' }
+    const body = { toAdd: [], toRemove: [], ollamaVisionIds: ['ollama::local:latest' as const] }
+    reconcileForProviderMock.mockReturnValueOnce([])
+    await reconcile({ params, body })
+    expect(reconcileForProviderMock).toHaveBeenCalledWith('ollama', body)
+    await expect(
+      reconcile({ params, body: { ...body, ollamaVisionIds: ['other::local:latest'] } })
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR })
+    expect(reconcileForProviderMock).toHaveBeenCalledTimes(1)
+  })
+
   it('distinguishes setting, omitting, and clearing positive model token limits', () => {
     expect(UpdateModelSchema.parse({ contextWindow: 128_000 })).toEqual({ contextWindow: 128_000 })
     expect(UpdateModelSchema.parse({})).not.toHaveProperty('contextWindow')
@@ -87,6 +100,39 @@ describe('Model handler validation', () => {
     }))
 
     expect(() => CreateModelsSchema.parse(items)).not.toThrow()
+  })
+
+  it('accepts intrinsic providerReasoning controls on create and rejects defaultEffort or PATCH updates', () => {
+    const [parsed] = CreateModelsSchema.parse([
+      {
+        providerId: 'openrouter',
+        modelId: 'stealth/crouton-alpha',
+        providerReasoning: {
+          controls: [{ kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }]
+        }
+      }
+    ])
+
+    expect(parsed.providerReasoning?.controls).toEqual([
+      { kind: 'effort', values: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], default: 'max' }
+    ])
+    expect(() =>
+      CreateModelsSchema.parse([
+        {
+          providerId: 'openrouter',
+          modelId: 'stealth/crouton-alpha',
+          providerReasoning: {
+            controls: [{ kind: 'effort', values: ['max'] }],
+            defaultEffort: 'max'
+          }
+        }
+      ])
+    ).toThrow()
+    expect(() =>
+      UpdateModelSchema.parse({
+        providerReasoning: { controls: [{ kind: 'effort', values: ['high'] }] }
+      })
+    ).toThrow()
   })
 
   it('rejects single-object payloads for /models', () => {

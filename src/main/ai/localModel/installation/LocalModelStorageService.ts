@@ -10,7 +10,7 @@ import { loggerService } from '@logger'
 import { atomicWriteFile } from '@main/utils/file'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-import { resumablePartialBytesSync } from '../acquisition/downloadEngine'
+import { hashFileSha256, resumablePartialBytesSync } from '../acquisition/downloadEngine'
 import { getSharedArtifact, type SharedArtifactId } from '../acquisition/runtimeArtifacts'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import {
@@ -23,19 +23,23 @@ import {
   type InstallState,
   type ModelBundle
 } from './modelBundles'
+import { runtimeArtifactManager } from './RuntimeArtifactManager'
+import { sharedFiles } from './sharedFiles'
 
 const logger = loggerService.withContext('LocalModelStorageService')
 
 const manifestSchema = z.object({
+  weightsDir: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   release: LocalModelReleaseSchema,
-  runtimes: z
-    .array(
-      z.object({
-        id: z.enum(['llama-server', 'node-llama-cpp', 'mlx-node', 'ffmpeg']),
-        version: z.string().trim().min(1)
-      })
-    )
-    .min(1),
+  runtimes: z.array(
+    z.object({
+      id: z.enum(['llama-server', 'mlx-node', 'ffmpeg']),
+      version: z.string().trim().min(1)
+    })
+  ),
   verified: z.record(z.string(), z.string())
 })
 type Manifest = z.infer<typeof manifestSchema>
@@ -48,7 +52,7 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   // A saved manifest must already be normalized. Applying Registry defaults could change the installed release.
   if (!isDeepStrictEqual(saved, manifest)) throw new Error('Expected a normalized installation manifest')
   if (manifest.release.id !== id) throw new Error('Release ID does not match its directory')
-  const record = materializeChatModel(manifest.release)
+  const record = materializeChatModel(manifest.release, manifest.weightsDir)
   const artifacts = requiredArtifacts(record.bundle.runtime)
   if (
     manifest.runtimes.length !== artifacts.length ||
@@ -56,7 +60,7 @@ function parseInstallation(raw: string, id: string, state: 'installed' | 'pendin
   ) {
     throw new Error('Manifest runtimes do not match the chat release')
   }
-  const sizes = new Map(manifest.release.files.map((file) => [file.relPath, file.sizeBytes]))
+  const sizes = new Map(record.bundle.files.map((file) => [file.relPath, file.sizeBytes]))
   const verified = Object.entries(manifest.verified)
   if (state === 'installed' && verified.length !== sizes.size) throw new Error('Incomplete verification record')
   for (const [name, identity] of verified) {
@@ -116,12 +120,65 @@ export class LocalModelStorageService {
     return this.installed.get(id)
   }
 
+  // Copying a profile changes file identities. Only the committed release pins the bytes to recover.
+  async restoreVerifiedFiles(id: string, signal: AbortSignal): Promise<boolean> {
+    const record = this.installed.get(id)
+    if (!record) return false
+    const { bundle, manifest } = record
+    const verified = { ...manifest.verified }
+    let changed = false
+    for (const file of bundle.files) {
+      const target = this.bundleFilePath(bundle, file)
+      const stat = fs.statSync(target, { throwIfNoEntry: false })
+      if (!stat?.isFile() || stat.size !== file.sizeBytes) return false
+      const identity = fileIdentity(stat)
+      if (verified[file.relPath] === identity) continue
+      if ((await hashFileSha256(target, signal)) !== file.sha256) return false
+      verified[file.relPath] = identity
+      changed = true
+    }
+    if (!changed || this.installed.get(id) !== record) return false
+    signal.throwIfAborted()
+    for (const file of bundle.files) {
+      const stat = fs.statSync(this.bundleFilePath(bundle, file), { throwIfNoEntry: false })
+      if (!stat?.isFile() || fileIdentity(stat) !== verified[file.relPath]) return false
+    }
+    const updated = { ...manifest, verified }
+    await atomicWriteFile(
+      AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(bundle), 'manifest.json')),
+      JSON.stringify(updated)
+    )
+    record.manifest = updated
+    return true
+  }
+
   getPendingInstallation(id: string): PendingInstallation | undefined {
     return this.pending.get(id)
   }
 
   localInstallationIds() {
     return new Set([...this.installed.keys(), ...this.pending.keys()])
+  }
+
+  referencedArchives() {
+    const hashes = new Set<string>()
+    for (const records of [this.installed, this.pending]) {
+      for (const { bundle } of records.values()) {
+        if ('runtime' in bundle.release) hashes.add(bundle.release.runtime.sha256)
+      }
+    }
+    return hashes
+  }
+
+  async sweepWeights() {
+    await sharedFiles.sweep('weights', (digest) => {
+      for (const records of [this.installed, this.pending]) {
+        for (const { bundle } of records.values()) {
+          if (bundle.files.some((file) => file.key === 'weights' && file.sha256 === digest)) return true
+        }
+      }
+      return false
+    })
   }
 
   referencesRuntime(id: SharedArtifactId): boolean {
@@ -139,6 +196,8 @@ export class LocalModelStorageService {
     await fs.promises.rm(this.bundleRootDir(bundle), { recursive: true, force: true })
     this.installed.delete(bundle.id)
     this.pending.delete(bundle.id)
+    if (bundle.task === 'llm')
+      await this.sweepWeights().catch((error) => logger.warn('Weight cleanup failed', { error }))
   }
 
   private installationFor(bundle: ChatBundle) {
@@ -153,9 +212,14 @@ export class LocalModelStorageService {
   async beginRelease(bundle: ChatBundle): Promise<void> {
     const root = this.bundleRootDir(bundle)
     const manifest = {
+      ...(bundle.weightsDir && { weightsDir: bundle.weightsDir }),
       release: bundle.release,
       runtimes: requiredArtifacts(bundle.runtime).map((id) => ({ id, version: getSharedArtifact(id).version })),
-      verified: { ...this.installationFor(bundle)?.manifest.verified }
+      verified: Object.fromEntries(
+        Object.entries(this.installationFor(bundle)?.manifest.verified ?? {}).filter(([name]) =>
+          bundle.files.some((file) => file.relPath === name)
+        )
+      )
     } satisfies Manifest
     await fs.promises.mkdir(root, { recursive: true })
     await atomicWriteFile(AbsoluteFilePathSchema.parse(path.join(root, 'pending.json')), JSON.stringify(manifest))
@@ -176,6 +240,15 @@ export class LocalModelStorageService {
       JSON.stringify(manifest)
     )
     record.manifest = manifest
+  }
+
+  async restoreRelease(previous: Installation) {
+    const root = this.bundleRootDir(previous.bundle)
+    await atomicWriteFile(
+      AbsoluteFilePathSchema.parse(path.join(root, 'manifest.json')),
+      JSON.stringify(previous.manifest)
+    )
+    this.installed.set(previous.bundle.id, previous)
   }
 
   async commitRelease(bundle: ChatBundle): Promise<void> {
@@ -203,6 +276,37 @@ export class LocalModelStorageService {
     )
   }
 
+  /** Updates recorded shared-runtime versions in installed chat manifests after a shared runtime upgrade. */
+  async syncRuntimeVersion(id: SharedArtifactId, version: string): Promise<void> {
+    for (const record of this.installed.values()) {
+      if (!record.manifest.runtimes.some((runtime) => runtime.id === id && runtime.version !== version)) continue
+      const manifest: Manifest = {
+        ...record.manifest,
+        runtimes: record.manifest.runtimes.map((runtime) => (runtime.id === id ? { ...runtime, version } : runtime))
+      }
+      await atomicWriteFile(
+        AbsoluteFilePathSchema.parse(path.join(this.bundleRootDir(record.bundle), 'manifest.json')),
+        JSON.stringify(manifest)
+      )
+      record.manifest = manifest
+    }
+  }
+
+  /** Resolves the local folder or file to reveal in the OS file manager for an installed bundle. */
+  resolveOpenTarget(bundle: ModelBundle): { kind: 'dir' | 'file'; path: string } | null {
+    const dir = this.resolveInstalledDir(bundle)
+    if (!dir) return null
+    if (bundle.task === 'llm' && bundle.files.length === 1) {
+      const filePath = this.bundleFilePath(bundle, bundle.files[0], dir)
+      if (filePath !== path.join(dir, bundle.files[0].relPath) && fs.existsSync(filePath)) {
+        return { kind: 'file', path: filePath }
+      }
+    }
+    if (fs.existsSync(dir)) return { kind: 'dir', path: dir }
+    const root = this.bundleRootDir(bundle)
+    return fs.existsSync(root) ? { kind: 'dir', path: root } : null
+  }
+
   /** The bundle's own root — what removal deletes. Wider than the model directory when
    * a loader dictates a nested layout, so no empty parent chain is left behind. */
   bundleRootDir(bundle: ModelBundle): string {
@@ -215,8 +319,22 @@ export class LocalModelStorageService {
     return path.join(this.bundleRootDir(bundle), bundle.installSubdir ?? '')
   }
 
-  private bundleFilePath(bundle: ModelBundle, file: BundleFile, dir = this.bundleInstallDir(bundle)): string {
-    return path.join(dir, file.relPath)
+  bundleFilePath(bundle: ModelBundle, file: BundleFile, dir = this.bundleInstallDir(bundle)): string {
+    const local = path.join(dir, file.relPath)
+    if (bundle.task === 'llm' && file.key === 'runtime' && !fs.existsSync(local))
+      return runtimeArtifactManager.archivePath(file.sha256)
+    // Preserve old paths and partial downloads. Multi-file loaders rely on adjacent files.
+    if (
+      bundle.task === 'llm' &&
+      file.key === 'weights' &&
+      bundle.release.format === 'gguf' &&
+      bundle.release.files.length === 1 &&
+      !fs.existsSync(local) &&
+      !fs.existsSync(local + '.part')
+    ) {
+      return sharedFiles.path('weights', file.sha256)
+    }
+    return local
   }
 
   private filePresent(bundle: ModelBundle, file: BundleFile, stat: fs.Stats | undefined): boolean {
@@ -239,9 +357,16 @@ export class LocalModelStorageService {
     const remaining: number[] = []
     for (const file of pending) {
       if (!('sizeBytes' in file) || file.sizeBytes === undefined) return undefined
+      const destination = this.bundleFilePath(bundle, file)
+      if (
+        file.key === 'weights' &&
+        destination === sharedFiles.path('weights', file.sha256) &&
+        fs.statSync(destination, { throwIfNoEntry: false })?.size === file.sizeBytes
+      )
+        continue
       const reusable = file.derivation
         ? 0
-        : Math.min(file.sizeBytes, resumablePartialBytesSync(this.bundleFilePath(bundle, file), file.sha256))
+        : Math.min(file.sizeBytes, resumablePartialBytesSync(destination, file.sha256))
       remaining.push(Math.max(0, file.sizeBytes - reusable))
     }
     return remaining.reduce((sum, size) => sum + size, 0)
@@ -372,7 +497,9 @@ export class LocalModelStorageService {
       }
     }
     for (const file of bundle.files) {
+      if (bundle.task === 'llm' && file.key === 'runtime') continue
       const target = this.bundleFilePath(bundle, file, installDir)
+      if (bundle.task === 'llm' && file.key === 'weights' && target !== path.join(installDir, file.relPath)) continue
       const dir = path.dirname(target)
       const base = path.basename(target)
       const prefix = `${base}.tmp-`

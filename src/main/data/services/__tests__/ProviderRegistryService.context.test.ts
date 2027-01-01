@@ -190,4 +190,72 @@ describe('ProviderRegistryService explicit provider context', () => {
       })
     }
   })
+
+  it('uses model-level endpointTypes when projecting summaryOptions for multi-endpoint providers', () => {
+    const context = {
+      id: 'custom-multi',
+      presetProviderId: null,
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': { adapterFamily: 'openai-compatible' },
+        'openai-responses': { adapterFamily: 'openai', dialect: { reasoningSummary: true } }
+      }
+    } as const
+
+    const withResponses = providerRegistryService.resolveModel(context, 'o3', ['openai-responses'])
+    expect(withResponses.presetModel).not.toBeNull()
+    expect(
+      mergePresetModel(
+        withResponses.presetModel!,
+        withResponses.registryOverride,
+        context.id,
+        withResponses.reasoningProfile.wire,
+        withResponses.reasoningProfile.support
+      ).reasoning?.summaryOptions
+    ).toEqual(['auto', 'concise', 'detailed'])
+
+    const withoutModelEndpoints = providerRegistryService.resolveModel(context, 'o3')
+    expect(
+      mergePresetModel(
+        withoutModelEndpoints.presetModel!,
+        withoutModelEndpoints.registryOverride,
+        context.id,
+        withoutModelEndpoints.reasoningProfile.wire,
+        withoutModelEndpoints.reasoningProfile.support
+      ).reasoning?.summaryOptions
+    ).toBeUndefined()
+
+    const disabledContext = {
+      ...context,
+      endpointConfigs: {
+        ...context.endpointConfigs,
+        'openai-responses': { adapterFamily: 'openai', dialect: { reasoningSummary: false } }
+      }
+    }
+    const disabled = providerRegistryService.resolveModel(disabledContext, 'o3', ['openai-responses'])
+    expect(
+      mergePresetModel(
+        disabled.presetModel!,
+        disabled.registryOverride,
+        disabledContext.id,
+        disabled.reasoningProfile.wire,
+        disabled.reasoningProfile.support
+      ).reasoning?.summaryOptions
+    ).toBeUndefined()
+  })
+
+  it('falls back to registryOverride.endpointTypes when modelEndpointTypes is empty', () => {
+    const context = {
+      id: 'opencode',
+      presetProviderId: 'opencode',
+      defaultChatEndpoint: 'openai-chat-completions'
+    } as const
+
+    const withoutEndpoints = providerRegistryService.resolveModel(context, 'gpt-5.6-luna')
+    const withEmptyEndpoints = providerRegistryService.resolveModel(context, 'gpt-5.6-luna', [])
+
+    expect(withoutEndpoints.registryOverride?.endpointTypes).toEqual(['openai-responses'])
+    expect(withEmptyEndpoints.reasoningProfile.format).toBe('openai-responses')
+    expect(withEmptyEndpoints.reasoningProfile).toEqual(withoutEndpoints.reasoningProfile)
+  })
 })

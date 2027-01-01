@@ -37,6 +37,7 @@ import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
 import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
+import { getPluginDisplayName } from '@renderer/utils/pluginDisplay'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
@@ -153,13 +154,11 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     const trimmedInput = inputValue.trim()
     const parsedJson = parseJSON(trimmedInput)
     if (parsedJson === null) {
-      logger.error('Failed to parse json.', { input: trimmedInput })
       return { serversToAdd: null, error: t('settings.mcp.addServer.importFrom.invalid') }
     }
 
     const { data: validConfig, error } = safeValidateMcpConfig(parsedJson)
     if (error) {
-      logger.error('Failed to validate json.', { parsedJson, error })
       return { serversToAdd: null, error: formatZodError(error, t('settings.mcp.addServer.importFrom.invalid')) }
     }
 
@@ -253,7 +252,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             )
           }
 
-          toast.success(t('settings.plugins.installSuccess', { name: installed.display.displayName }))
+          toast.success(t('settings.plugins.installSuccess', { name: getPluginDisplayName(installed, t) }))
           form.reset({ serverConfig: '' })
           setPackageFile(null)
           setPendingUpgradePreview(null)
@@ -397,7 +396,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                           }}
                         />
                       </FormControl>
-                      <FormMessage className="whitespace-pre-line wrap-anywhere" />
+                      <FormMessage className="wrap-anywhere whitespace-pre-line" />
                     </FormItem>
                   )}
                 />
@@ -407,7 +406,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="truncate text-sm font-semibold text-foreground">
-                  {pendingUpgradePreview.display.displayName}
+                  {pendingUpgradePreview.display.displayName || pendingUpgradePreview.pluginId}
                 </span>
                 <span className="text-xs text-muted-foreground tabular-nums">v{pendingUpgradePreview.version}</span>
                 <Badge
@@ -422,8 +421,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                 type="warning"
                 showIcon
                 description={t('settings.mcp.addServer.importFrom.upgradeConfirmDescription', {
-                  name: pendingUpgradePreview.display.displayName,
-                  pluginId: pendingUpgradePreview.pluginId,
+                  name: pendingUpgradePreview.display.displayName || pendingUpgradePreview.pluginId,
                   existingVersion: pendingUpgradePreview.existingVersion ?? '0.0.0',
                   version: pendingUpgradePreview.version
                 })}

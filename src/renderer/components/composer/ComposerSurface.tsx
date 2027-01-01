@@ -17,6 +17,7 @@ import NarrowLayout from '@renderer/components/chat/layout/NarrowLayout'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { useTabInputFocus } from '@renderer/hooks/tab'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
 import {
@@ -25,6 +26,7 @@ import {
   resolveNewlineShortcut,
   resolveSendShortcut
 } from '@renderer/utils/input'
+import { cn } from '@renderer/utils/style'
 
 import { useComposerLayerActive } from './ComposerContext'
 import { ComposerFocusShortcut } from './ComposerFocusShortcut'
@@ -33,6 +35,7 @@ import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { getComposerEditorMinHeight } from './composerSizing'
 import { ComposerSurfaceFrame, ComposerTools, ComposerTextInput } from './ComposerSurfaceFrame'
 import type { ComposerDeferredIntent, ComposerSurfaceActions, ComposerSurfaceProps } from './ComposerSurfaceRuntime'
+import { matchesHistoryRecallShortcut, shouldHandleInputHistoryNavigation } from './inputHistoryNavigation'
 import type { ComposerSerializedDraft, ComposerSerializedToken } from './tokens'
 
 const COMPOSER_SIDE_PADDING_PX = 24
@@ -46,15 +49,21 @@ export type {
   ComposerSurfaceProps
 } from './ComposerSurfaceRuntime'
 
-let runtimePromise: Promise<{ default: ComponentType<ComposerSurfaceProps> }> | undefined
+let runtimePromise: Promise<ComponentType<ComposerSurfaceProps>> | undefined
+let loadedRuntime: ComponentType<ComposerSurfaceProps> | undefined
 
 function loadRuntime() {
-  runtimePromise ??= import('./ComposerSurfaceRuntime').catch((error) => {
-    // Drop the rejected promise so the next interaction retries instead of replaying the failure.
-    runtimePromise = undefined
-    logger.error('Failed to load composer runtime', error as Error)
-    throw error
-  })
+  runtimePromise ??= import('./ComposerSurfaceRuntime')
+    .then(({ default: Runtime }) => {
+      loadedRuntime = Runtime
+      return Runtime
+    })
+    .catch((error) => {
+      // Drop the rejected promise so the next interaction retries instead of replaying the failure.
+      runtimePromise = undefined
+      logger.error('Failed to load composer runtime', error as Error)
+      throw error
+    })
   return runtimePromise
 }
 
@@ -71,17 +80,19 @@ function cloneTransfer(source: DataTransfer | null): DataTransfer | undefined {
 
 function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const { t } = useTranslation()
+  const minimalHome = useIsMinimalHome()
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const selectionRef = useRef({ start: props.text.length, end: props.text.length })
   const intentRef = useRef<ComposerDeferredIntent>({})
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')
   const sendMessageShortcut = props.sendMessageShortcut ?? resolveSendShortcut(preferredSendMessageShortcut)
+  const [historyRecall] = usePreference('chat.input.history_recall')
   const [preferredNewlineShortcut] = usePreference('chat.input.newline_shortcut')
   const newlineShortcut = resolveNewlineShortcut(preferredNewlineShortcut, sendMessageShortcut)
-  const [Runtime, setRuntime] = useState<ComponentType<ComposerSurfaceProps>>()
-  const [runtimeReady, setRuntimeReady] = useState(false)
+  // Reopened tabs can use the loaded editor immediately; only cold mounts need the textarea.
+  const [Runtime, setRuntime] = useState(() => loadedRuntime)
   const [isComposing, setIsComposing] = useState(false)
-  const ActiveRuntime = runtimeReady && !isComposing ? Runtime : undefined
+  const ActiveRuntime = !isComposing ? Runtime : undefined
   const layerActive = useComposerLayerActive()
   const [runtimeFocus, setRuntimeFocus] = useState<() => boolean>()
   const handleFocusTargetChange: NonNullable<ComposerSurfaceProps['onFocusTargetChange']> = useCallback(
@@ -97,7 +108,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   onTextChangeRef.current = props.onTextChange
 
   const fallbackVoiceAdapterRef = useRef<
-    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange'> | undefined
+    Pick<QuickPanelInputAdapter, 'captureReplaceRange' | 'replaceRange' | 'setDictationPreview'> | undefined
   >(undefined)
   if (!fallbackVoiceAdapterRef.current) {
     fallbackVoiceAdapterRef.current = {
@@ -147,7 +158,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       owner: window,
       captureReplaceRange: () => voiceInputAdapterRef.current.captureReplaceRange?.() ?? null,
       replaceRange: (range, text) =>
-        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false)
+        editableRef.current !== false && (voiceInputAdapterRef.current.replaceRange?.(range, text) ?? false),
+      setPreview: (preview) =>
+        // Empty text is a revoked transcript: like null, it only removes what is already shown.
+        (!preview?.text || editableRef.current !== false) &&
+        (voiceInputAdapterRef.current.setDictationPreview?.(preview) ?? false)
     })
   }, [voiceSourceEntityId, voiceTargetId])
 
@@ -163,10 +178,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
 
   const requestRuntime = useCallback(() => {
     void loadRuntime()
-      .then((module) => {
-        setRuntime(() => module.default)
-        setRuntimeReady(true)
-      })
+      .then((runtime) => setRuntime(() => runtime))
       .catch(() => {
         // Already logged; the fallback stays usable and a later interaction retries.
       })
@@ -192,8 +204,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
     Boolean(props.compactWhenSingleLine) ||
     props.isExpanded
   useEffect(() => {
-    if (needsRuntime) requestRuntime()
-  }, [needsRuntime, requestRuntime])
+    if (needsRuntime && !Runtime) requestRuntime()
+  }, [needsRuntime, requestRuntime, Runtime])
 
   // Swap while the app is idle rather than under the user's first keystroke: a swap that lands
   // between a keydown and its character insertion drops that character, and no hand-off inside
@@ -244,7 +256,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       appendText: () => false,
       replaceDraft: (draft, options) => {
         selectionRef.current = { start: draft.text.length, end: draft.text.length }
-        if (options?.emitUpdate !== false) {
+        // Match rich-editor projections for document subscribers, including before Tiptap loads.
+        if (props.onDraftChange) {
+          if (options?.emitUpdate) props.onDraftChange(draft)
+        } else if (options?.emitUpdate !== false) {
           props.onTextChange(draft.text)
           updateTokens(draft.tokens)
         }
@@ -308,14 +323,26 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
   const navigateInputHistory = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (!props.onInputHistoryNavigate) return false
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return false
+    const isHistoryShortcut = historyRecall !== 'off' && matchesHistoryRecallShortcut(event, historyRecall)
+    if (!isHistoryShortcut) return false
 
     const input = event.currentTarget
     const isAllSelected =
       input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length
     const isAtBoundary =
       event.key === 'ArrowUp' ? input.selectionStart === input.value.length : input.selectionEnd === input.value.length
-    if (!(props.text.trim().length === 0 || isAllSelected || isAtBoundary)) return false
+    if (
+      !shouldHandleInputHistoryNavigation({
+        isHistoryShortcut,
+        isAllSelected,
+        isCursorAtHistoryBoundary: isAtBoundary,
+        isComposing: event.nativeEvent.isComposing,
+        isQuickPanelVisible: false,
+        key: event.key,
+        text: props.text
+      })
+    )
+      return false
 
     return props.onInputHistoryNavigate(event.key === 'ArrowUp' ? 'up' : 'down')
   }
@@ -339,7 +366,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       <button
         data-ui="chat.composer.action.pause"
         type="button"
-        className="text-error flex size-7.5 shrink-0 items-center justify-center rounded-full hover:bg-accent"
+        className="flex size-7.5 shrink-0 items-center justify-center rounded-full text-error hover:bg-accent"
         aria-label={t('chat.input.pause')}
         onClick={() => void props.onPause()}>
         <CirclePause size={20} />
@@ -352,6 +379,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         shortcutLabel={getComposerShortcutLabel(sendMessageShortcut)}
       />
     )
+  const primaryAction = props.renderPrimaryAction ? props.renderPrimaryAction(sendAction) : sendAction
   const inputbarElement = (
     <ComposerSurfaceFrame
       embedded={props.embedded}
@@ -359,7 +387,10 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
       data-composer-presentation="regular"
       onPointerDownCapture={markVoiceTargetCurrent}
       onFocusCapture={markVoiceTargetCurrent}
-      className={props.embedded ? undefined : `pt-2 ${belowControls ? 'mb-0.5' : 'mb-3'}`}>
+      className={cn(
+        !props.embedded && ['pt-2', belowControls ? 'mb-0.5' : 'mb-3'],
+        !props.embedded && minimalHome && 'focus-within:border-border-strong'
+      )}>
       {props.topContent}
       <div className="relative flex min-w-0 flex-1">
         <ScrollArea
@@ -368,7 +399,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           style={{ height: editorMinHeight }}>
           <ComposerTextInput
             fontSize={props.fontSize}
-            className="overflow-hidden"
+            className={cn('overflow-hidden', minimalHome && 'placeholder:text-muted-foreground')}
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
             aria-label={props.placeholder}
@@ -397,6 +428,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
+              props.onCompositionChange?.(true)
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -405,6 +437,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               const input = event.currentTarget
               selectionRef.current = { start: input.selectionStart, end: input.selectionEnd }
               if (props.editable !== false && input.value !== props.text) props.onTextChange(input.value)
+              props.onCompositionChange?.(false)
               setIsComposing(false)
             }}
             onKeyDown={(event) => {
@@ -487,7 +520,13 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         )}
-        <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
+        {props.editorOverlay}
+        <ComposerFocusShortcut
+          focus={() => textareaRef.current?.focus()}
+          editable={props.editable}
+          inputRef={textareaRef}
+          draft={props}
+        />
       </div>
 
       <div
@@ -505,7 +544,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               className="-m-[3px] flex min-w-0 shrink items-center overflow-hidden p-[3px]">
               {sendAccessoryElement}
             </div>
-            <div className="flex shrink-0 items-center">{sendAction}</div>
+            <div className="flex shrink-0 items-center">{primaryAction}</div>
           </div>
         </ComposerTools>
       </div>
@@ -544,7 +583,11 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
           {/* The tray tucks under the input bar, so notices go above it rather than between. */}
           {aboveControls ? props.queueContent : null}
           {aboveControls ? (
-            <div className="relative z-0 -mb-4 min-w-0 rounded-t-2xl bg-muted/65 px-2.5 pt-1 pb-5 dark:bg-muted/35">
+            <div
+              className={cn(
+                'relative z-0 min-w-0 bg-muted/65 px-2.5 pt-1 dark:bg-muted/35',
+                minimalHome ? '-mb-5 rounded-t-[20px] pb-6' : '-mb-4 rounded-t-2xl pb-5'
+              )}>
               {aboveControls}
             </div>
           ) : null}

@@ -166,6 +166,7 @@ async function grepConceptText(
   const args = [
     '--no-config',
     '--text',
+    '--crlf',
     '--engine',
     'auto',
     // The default BOM sniffing strips a leading U+FEFF, shifting line 1's byte offsets off `text`.

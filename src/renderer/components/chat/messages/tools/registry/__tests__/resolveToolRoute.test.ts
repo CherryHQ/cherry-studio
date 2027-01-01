@@ -284,19 +284,29 @@ describe('resolveToolRoute', () => {
       )
     ).toEqual({ kind: 'agent-tool', placement: 'timeline' })
 
-    expect(
-      resolveToolRoute(
-        makeView({
-          wireName: 'codemode',
-          canonical: {
-            kind: 'custom',
-            customType: 'pi:codemode',
-            payload: { code: 'return 1' },
-            fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
-          }
-        })
-      )
-    ).toEqual({ kind: 'meta-tool', placement: 'timeline' })
+    for (const view of [
+      makeView({
+        wireName: 'codemode',
+        canonical: {
+          kind: 'custom',
+          customType: 'pi:codemode',
+          payload: { code: 'return 1' },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
+        }
+      }),
+      makeView({ wireName: 'codemode', toolType: 'builtin' }),
+      makeView({
+        wireName: 'legacy_meta',
+        canonical: {
+          kind: 'custom',
+          customType: CHERRY_CUSTOM_TOOL_TYPE.META,
+          payload: { toolName: 'codemode', input: { code: 'return 1' } },
+          fallback: { kind: 'generic', name: 'codemode', title: 'Run codemode', category: 'shell' }
+        }
+      })
+    ]) {
+      expect(resolveToolRoute(view)).toEqual({ kind: 'agent-tool', placement: 'timeline' })
+    }
   })
 })
 

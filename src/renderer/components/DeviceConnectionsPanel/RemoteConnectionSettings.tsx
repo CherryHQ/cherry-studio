@@ -320,7 +320,7 @@ export function RemoteConnectionSettings({
                 {lanExposure}
               </span>
               {isDirectReady && !identityFailure ? (
-                <span aria-live="polite" className="min-w-0">
+                <span aria-live="polite" className="inline-flex min-w-0 items-center">
                   {discoveryUnavailable ? (
                     <span className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</span>
                   ) : (

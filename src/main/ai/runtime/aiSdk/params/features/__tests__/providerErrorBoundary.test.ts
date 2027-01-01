@@ -1,4 +1,4 @@
-import { wrapLanguageModel } from 'ai'
+import { APICallError, wrapLanguageModel } from 'ai'
 import { describe, expect, it } from 'vitest'
 
 import { coreExtensions, ExtensionRegistry } from '@cherrystudio/ai-core/provider'
@@ -17,6 +17,21 @@ function headerConversionError(): TypeError {
 }
 
 describe('provider request header errors', () => {
+  it.each(['cherry-error-code', 'Cherry-Error-Code'])(
+    'marks a 409 conflict declared by the %s header non-retryable',
+    (headerName) => {
+      const error = new APICallError({
+        message: 'The idempotent request cannot be accepted.',
+        url: 'https://cloud.invalid/v1/messages',
+        requestBodyValues: {},
+        statusCode: 409,
+        responseHeaders: { [headerName]: 'REQUEST_IN_PROGRESS' }
+      })
+
+      expect(normalizeProviderError(error)).toMatchObject({ statusCode: 409, isRetryable: false })
+    }
+  )
+
   it('gives a real Headers ByteString failure a localized request-header explanation across IPC', () => {
     const original = headerConversionError()
     expect(original.message).toMatch(/index 7.*38169.*greater than 255/)

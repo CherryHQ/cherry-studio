@@ -127,13 +127,20 @@ async function memoryAppend(text: string, tags: string[], ctx: MemoryToolContext
 
     const handle = await open(
       journalPath,
-      withNoFollow(constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY),
+      withNoFollow(constants.O_APPEND | constants.O_CREAT | constants.O_RDWR),
       0o600
     )
     try {
       const fileStat = await handle.stat()
       if (!fileStat.isFile()) throw new Error(`Agent journal must be a regular file: ${journalPath}`)
-      await handle.appendFile(`${JSON.stringify(entry)}\n`, 'utf-8')
+      // A journal saved without a final newline would merge two events into one unreadable line.
+      let separator = ''
+      if (fileStat.size > 0) {
+        const lastByte = Buffer.alloc(1)
+        await handle.read(lastByte, 0, 1, fileStat.size - 1)
+        if (lastByte[0] !== 0x0a) separator = '\n'
+      }
+      await handle.appendFile(`${separator}${JSON.stringify(entry)}\n`, 'utf-8')
     } finally {
       await handle.close()
     }
@@ -152,7 +159,7 @@ async function memorySearch(query: string, tagFilter: string, limit: number, ctx
     try {
       const fileStat = await handle.stat()
       if (!fileStat.isFile()) throw new Error(`Agent journal must be a regular file: ${journalPath}`)
-      fileContent = await handle.readFile('utf-8')
+      fileContent = new TextDecoder().decode(await handle.readFile())
     } finally {
       await handle.close()
     }

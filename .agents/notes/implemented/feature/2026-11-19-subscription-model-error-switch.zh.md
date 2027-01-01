@@ -16,7 +16,7 @@ Status: implemented
 - 这条回复的服务商不是 `cherryai-subscription`。服务商优先取错误上记录的服务商，因此回退失败时取实际失败的备用服务商；没有时依次取自冻结的作者快照、消息行的模型 ID、持久化的执行失败上下文。这与服务商额度提示和报错卡片一致。
 - 错误类型是换服务商能解决的：`auth`、`permission`、`region`、`model`、`quota`、`rate_limit`、`server`、`deprecated`，或本地找不到模型。
 
-首页在 `ChatContentInner` 里根据运行时消息计算，通过 `ChatComposerSlot` 和 `ChatPlacementComposer` 传入一个 `suggestSubscriptionModel` 属性；话题历史过期时不显示。`AgentComposer` 在会话允许换模型时，根据它的 `messages` 属性计算。
+首页在 `ChatContentInner` 里根据运行时消息计算，通过 `ChatComposerSlot` 和 `ChatPlacementComposer` 传入一个 `suggestSubscriptionModel` 属性；话题历史过期时不显示。智能体页面在 `useAgentChatRuntimeState` 里根据合并后的会话消息计算，通过 `AgentComposerSlot` 传入一个 `suggestSubscriptionModel` 属性；`AgentComposer` 在会话允许换模型时显示提示条。
 
 `SubscriptionModelNotice` 只在 `useHasCurrentPaidPlan` 为真时显示，并且只在存在符合条件的失败时才调用这个 hook。该 hook 要求套餐数据是最新的，且有生效中的付费权益；如果记录了到期时间，到期时间还没到。输入框当前模型已经是订阅模型时，提示条隐藏。按钮第一次点击时才挂载 `CherryCloudModelSelector`。选择器只列出 `cherryai-subscription` 的模型，而且这些模型还要满足输入框自己的模型限制（首页是聊天模型，智能体是运行时过滤条件加上仅限智能体的模型）。推荐行关闭（`showSubscriptionOffers={false}`），所以需要授权的 AMD 模型、需要登录的模型和订阅推荐行都不会出现。选中模型后，通过输入框自己的选择路径切换当前会话的模型：首页的模型选择处理最终调用 `setModel`。智能体走 `AgentComposer` 的 `handleModelSelect`：在智能体页面会交给 `AgentChat` 的换模型处理，先弹出已有的切换确认；没有这个处理函数时，输入框直接调用 `updateSession({ id, model })`。首页会先退出模型多选，因为多选只为下一轮提及模型，不会改变助手的模型。编辑较早的消息、锁定其原有模型时，首页也隐藏提示条，因为切换不会作用到这次编辑。不会重新生成失败的回复。
 

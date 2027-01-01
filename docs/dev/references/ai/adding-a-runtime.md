@@ -45,8 +45,8 @@ bottom of this document — read them.
    `src/shared/ai/agentRuntimeCapabilities.ts`. This single entry drives all
    generic renderer behavior — the runtime selector option, the
    permission-mode choices, whether the edit dialog shows model tiers / Soul /
-   MCP / skills, the create-dialog defaults, builtin slash commands, the model
-   picker filter, the transport tag, and the builtin-tools catalog:
+   MCP / skills, the create-dialog defaults, builtin slash commands, and the model
+   picker filter:
 
    - `permissionModes` — only modes the runtime actually honors. Don't list
      `plan` if the runtime has no plan mode.
@@ -62,12 +62,14 @@ bottom of this document — read them.
    - `transport` — a unique tag stamped on every tool part by your stream
      adapter (`providerMetadata.cherry.transport`); the renderer uses it to
      route tool parts to the right card renderer.
-   - `builtinTools(platform?)` — the edit-dialog catalog, filtered for the supplied
-     platform. Omit the platform when resolving tool identities in historical messages.
-     If the runtime ships its own
+   - Runtime-native edit-dialog tools come from `src/shared/ai/agentNativeTools.ts`,
+     filtered for the supplied platform. Omit the platform when resolving tool
+     identities in historical messages. If the runtime ships its own
      tool set, define the descriptors in one shared module (pattern:
      `src/shared/ai/piBuiltinTools.ts`) carrying name, category, **and**
-     approval default, and derive everything else from it.
+     approval default, and derive everything else from it. Cherry built-in plugin
+     tools are listed separately in `src/shared/ai/builtinPluginTools.ts` and shared
+     across runtimes.
 
 3. **Add i18n keys** for the runtime option label (`labelKey`) and
    `agent.tools.builtin.<id>.*` entries for each builtin tool. Add the canonical English

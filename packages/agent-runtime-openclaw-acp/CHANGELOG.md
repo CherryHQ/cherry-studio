@@ -1,5 +1,41 @@
 # @cherrystudio/agent-runtime-openclaw-acp
 
+## 0.1.9
+
+### Patch Changes
+
+- [#31228](https://github.com/CherryHQ/cherry-studio/pull/31228) [`3df932e`](https://github.com/CherryHQ/cherry-studio/commit/3df932e5b1285945ccaee97179ee26eab21a3034) Thanks [@1lck](https://github.com/1lck)! - Declare CLI skill mount, session MCP, turn environment, and project-config isolation capabilities for custom local-runtime Agent profiles.
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.4
+
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @cherrystudio/agent-runtime-acp@0.3.3
+
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [[`571af00`](https://github.com/CherryHQ/cherry-studio/commit/571af0084335b496e16b2c60a3b496508af24fb2)]:
+  - @cherrystudio/agent-runtime-acp@0.3.2
+
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [[`e509dd3`](https://github.com/CherryHQ/cherry-studio/commit/e509dd3f588b328880005cf1401599b226c9ba4a)]:
+  - @cherrystudio/agent-runtime-acp@0.3.1
+
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [[`c188fcf`](https://github.com/CherryHQ/cherry-studio/commit/c188fcfecb549ce54205f32f95d6c1b231f77015), [`5594359`](https://github.com/CherryHQ/cherry-studio/commit/5594359857cd2704916dd886fd08b69bcf9bec1e), [`06f1ede`](https://github.com/CherryHQ/cherry-studio/commit/06f1ede0aef02702cc3b5be204fd6fa54129fb35)]:
+  - @cherrystudio/agent-runtime-acp@0.3.0
+
 ## 0.1.4
 
 ### Patch Changes

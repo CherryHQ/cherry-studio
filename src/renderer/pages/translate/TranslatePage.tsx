@@ -5,11 +5,11 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next'
 
 import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
-import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
+import { useModelLogo } from '@renderer/components/icons/useModelLogo'
 import { type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
@@ -34,7 +34,6 @@ import { type FileMetadata, isImageFileMetadata } from '@renderer/types/file'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
-import { getModelLogoRef } from '@renderer/utils/model'
 import {
   createInputScrollHandler,
   createOutputScrollHandler,
@@ -320,7 +319,7 @@ const TranslatePage: FC = () => {
   const { isModelGatewayAvailable } = useCherryCloudModelAvailability(usesPdfGateway)
   const isSelectedPdfModelRoutable =
     !!selectedModel && isGatewayRoutableModel(selectedModel) && isModelGatewayAvailable(selectedModel)
-  const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
+  const selectedModelIcon = useModelLogo(selectedModel)
 
   const resetPdfMode = useCallback(() => {
     pdfTextRequestIdRef.current += 1
@@ -951,7 +950,7 @@ const TranslatePage: FC = () => {
       <Navbar />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-border border-b-[0.5px] px-3 py-1">
+        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b-[0.5px] border-border px-3 py-1">
           <TranslateLanguageBar
             className="max-w-full min-w-0 flex-wrap gap-2 px-0 py-0 lg:px-0"
             sourceLanguage={sourceLanguage}
@@ -1069,7 +1068,7 @@ const TranslatePage: FC = () => {
           <Suspense
             fallback={
               <div className="flex min-h-0 flex-1 items-center justify-center" aria-busy="true">
-                <LoaderCircle size={20} className="animate-spin text-foreground-muted" />
+                <LoaderCircle size={20} className="text-foreground-muted animate-spin" />
               </div>
             }>
             <PdfTranslationView
@@ -1133,7 +1132,7 @@ const TranslatePage: FC = () => {
                 selecting={selecting}
               />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
+            <section className="flex min-h-0 min-w-0 flex-col border-l-[0.5px] border-border">
               <TranslateOutputPane
                 scrollGuard={isProgrammaticScroll}
                 key={outputRevision}

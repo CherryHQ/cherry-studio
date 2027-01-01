@@ -1,4 +1,4 @@
-import { runProtocol } from './execute'
+import { cancelled, runProtocol } from './execute'
 import type {
   ProviderRegistration,
   RemoteProviderId,
@@ -29,11 +29,7 @@ export function createWebSearchClient(deps: {
     providers.set(id, { provider: registration.provider, capabilities: [...registration.capabilities] })
   }
   async function execute<C extends WebSearchCall>(call: C): Promise<WebSearchExecuteResult<C>> {
-    if (call.signal?.aborted)
-      throw new WebSearchError(
-        { ...call, kind: 'cancelled', code: 'request_cancelled', message: 'Web search cancelled' },
-        { cause: call.signal.reason }
-      )
+    if (call.signal?.aborted) throw cancelled(call)
     const registration = providers.get(call.providerId)
     if (!registration || !registration.capabilities.includes(call.capability)) {
       throw new WebSearchError({

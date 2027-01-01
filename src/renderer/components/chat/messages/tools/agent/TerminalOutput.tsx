@@ -1,5 +1,5 @@
 import Ansi from 'ansi-to-react'
-import { memo, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 
 import { useTheme } from '@renderer/hooks/useTheme'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
@@ -35,7 +35,7 @@ export const TerminalOutput = memo(function TerminalOutput({
   const viewport = useRef<HTMLDivElement>(null)
   const previousBottom = useRef<number | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const node = viewport.current
     if (!node || !reading) return
     if (reading.scrollTop !== undefined) {
@@ -48,7 +48,7 @@ export const TerminalOutput = memo(function TerminalOutput({
     }
   }, [reading])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (reading) reading.shown = content.length
     const node = viewport.current
     const bottom = previousBottom.current

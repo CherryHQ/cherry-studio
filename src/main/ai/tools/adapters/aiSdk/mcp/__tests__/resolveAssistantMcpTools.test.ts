@@ -37,6 +37,15 @@ beforeEach(() => {
 })
 
 describe('resolveAssistantMcpToolIds', () => {
+  it.each(['auto', 'manual'])('skips Agent-only servers in %s chat even with an explicit ID', async (mcpMode) => {
+    getByIdMock.mockReturnValue(assistant({ settings: { mcpMode } }))
+    listServersMock.mockReturnValue({
+      items: [{ ...SERVER, type: 'inMemory', installSource: 'plugin', sourcePluginId: 'cherry.github' }]
+    })
+    expect(await resolveAssistantMcpToolIds('a1')).toEqual([])
+    expect(warmMock).not.toHaveBeenCalled()
+  })
+
   it('warms the cache before listing so a cold catalog cannot yield a silent empty set', async () => {
     getByIdMock.mockReturnValue(assistant())
     // Cold until warmed — the pre-fix behavior returned [] here.
@@ -64,7 +73,7 @@ describe('resolveAssistantMcpToolIds', () => {
       await vi.advanceTimersByTimeAsync(10_000)
 
       expect(await resultPromise).toEqual([])
-      expect(listToolsMock).toHaveBeenCalledWith('srv-1', { audience: 'model' })
+      expect(listToolsMock).toHaveBeenCalledWith('srv-1', { audience: 'model', includeDisabled: false })
     } finally {
       vi.useRealTimers()
     }

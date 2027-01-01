@@ -74,6 +74,8 @@ import {
   kiloAcpAdapter,
   kiloModelProfile,
   readKiloSkills,
+  mimoCodeAcpAdapter,
+  mimoCodeModelProfile,
   openCodeAcpAdapter,
   openCodeModelProfile,
   readOpenCodeGoSubscriptionUsage,
@@ -227,6 +229,7 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
     }
   ],
   ['kilo', { profile: kiloModelProfile, readSkills: readKiloSkills, protocol: kiloAcpAdapter }],
+  ['mimocode', { profile: mimoCodeModelProfile, protocol: mimoCodeAcpAdapter }],
   [
     glmCli.id,
     {
@@ -571,6 +574,22 @@ const presets: ReadonlyMap<string, DesktopAcpPreset> = new Map<string, DesktopAc
       protocol: {
         bind: () => ({
           describeCommand: ({ _meta }) => (_meta?.type === 'skill' ? { skill: true } : undefined)
+        })
+      }
+    }
+  ],
+  [
+    'maki',
+    {
+      // Maki titles an MCP approval `<server>.<tool>: <input JSON>`, and a subagent's `<its name>: <tool>: <input>`.
+      automationName(name) {
+        const tool = /^automation\.(js|reset): \{/.exec(name)?.[1]
+        return tool && 'mcp__automation__' + tool
+      },
+      protocol: {
+        bind: () => ({
+          // Besides compact, Maki only lists custom commands and MCP prompts, and those start a model turn.
+          describeCommand: ({ name }) => (name === 'compact' ? { argsAsMessage: true } : { submitAsMessage: true })
         })
       }
     }

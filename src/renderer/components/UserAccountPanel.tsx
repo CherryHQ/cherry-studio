@@ -21,6 +21,7 @@ import { useAppEdition } from '@renderer/hooks/useAppEdition'
 import useAvatar from '@renderer/hooks/useAvatar'
 import { useCherryAccountSession } from '@renderer/hooks/useCherryAccountSession'
 import { useCherryCloudPlans, useCherryCloudSubscribeReminder } from '@renderer/hooks/useCherryCloudPlans'
+import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { openCherryCloudAccountPortal } from '@renderer/services/cherryCloudAccountPortal'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
@@ -40,6 +41,7 @@ export function UserAccountPanel({
   children?: ReactNode
 }) {
   const [userName] = usePreference('app.user.name')
+  const minimal = useMinimalMode()
   const { t } = useTranslation()
   const avatar = useAvatar()
   const {
@@ -69,7 +71,7 @@ export function UserAccountPanel({
 
   const handleOpenSettings = () => {
     onRequestClose?.()
-    openSettingsTab()
+    openSettingsTab(minimal?.enabled ? '/settings' : undefined)
   }
 
   const activePaidPlan = activePaid
@@ -141,14 +143,14 @@ export function UserAccountPanel({
             label: t('common.retry'),
             loading: false,
             onClick: loadCloudStatus,
-            icon: <RotateCcw className="!text-muted-foreground size-4" aria-hidden />
+            icon: <RotateCcw className="size-4 !text-muted-foreground" aria-hidden />
           }
         : !isGlobalEdition
           ? {
               label: t('settings.provider.cherry_cloud.login'),
               loading: cloudStatusLoadState === 'loading',
               onClick: handleCloudLogin,
-              icon: <LogIn className="!text-muted-foreground size-4" aria-hidden />
+              icon: <LogIn className="size-4 !text-muted-foreground" aria-hidden />
             }
           : null
 
@@ -167,9 +169,9 @@ export function UserAccountPanel({
         handleSubscriptionClick()
       }}>
       {paidPlanName ? (
-        <Gauge className="!text-muted-foreground size-4 shrink-0" aria-hidden />
+        <Gauge className="size-4 shrink-0 !text-muted-foreground" aria-hidden />
       ) : (
-        <CreditCard className="!text-muted-foreground size-4 shrink-0" aria-hidden />
+        <CreditCard className="size-4 shrink-0 !text-muted-foreground" aria-hidden />
       )}
       <span className="shrink-0">
         {paidPlanName ? t('settings.subscription.usage') : t('settings.subscription.card_label')}
@@ -206,9 +208,9 @@ export function UserAccountPanel({
           )}
         </span>
         <ColFlex className="min-w-0 flex-1 gap-0">
-          <span className="truncate font-medium text-[13px] text-foreground leading-[18px]">{accountDisplayName}</span>
+          <span className="truncate text-[13px] leading-[18px] font-medium text-foreground">{accountDisplayName}</span>
           {cloudSubtitle && cloudSubtitle !== accountDisplayName ? (
-            <span role={cloudSubtitleRole} className="truncate text-muted-foreground text-xs leading-4">
+            <span role={cloudSubtitleRole} className="truncate text-xs leading-4 text-muted-foreground">
               {cloudSubtitle}
             </span>
           ) : null}
@@ -219,15 +221,15 @@ export function UserAccountPanel({
         <HoverCard openDelay={150} closeDelay={120}>
           <HoverCardTrigger asChild>{subscriptionRow}</HoverCardTrigger>
           <HoverCardContent side="right" align="start" sideOffset={8} className="w-64">
-            <div className="truncate font-medium text-sm">{activePaidPlan.plan.display_name}</div>
-            <div className="mt-2 border-border border-t pt-1">
+            <div className="truncate text-sm font-medium">{activePaidPlan.plan.display_name}</div>
+            <div className="mt-2 border-t border-border pt-1">
               <CherryCloudQuotaUsage entitlement={activePaidPlan} />
             </div>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="mt-1 w-full justify-between px-0 text-muted-foreground text-xs hover:bg-transparent hover:text-foreground"
+              className="mt-1 w-full justify-between px-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground"
               onClick={openUsage}>
               {t('settings.subscription.view_usage_details')}
               <ChevronRight className="size-3.5" aria-hidden />
@@ -254,7 +256,7 @@ export function UserAccountPanel({
             void cloudHeaderAction.onClick()
           }}>
           {cloudHeaderAction.loading ? (
-            <Loader2 className="!text-muted-foreground size-4 animate-spin" aria-hidden />
+            <Loader2 className="size-4 animate-spin !text-muted-foreground" aria-hidden />
           ) : (
             cloudHeaderAction.icon
           )}
@@ -263,7 +265,7 @@ export function UserAccountPanel({
       ) : null}
       <DropdownMenuSeparator />
       <DropdownMenuItem className="h-8 min-h-8 gap-2 py-0" onSelect={handleOpenSettings}>
-        <Settings className="!text-muted-foreground size-4" aria-hidden />
+        <Settings className="size-4 !text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 text-left">{t('common.settings')}</span>
         <CommandShortcut
           command="app.settings.open"

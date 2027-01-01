@@ -278,11 +278,15 @@ export function digestToolItem(item: ToolRenderItem): ToolGroupDigest {
   return digestToolItems([item])
 }
 
-export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDigest {
-  if (!items.length) return EMPTY_TOOL_GROUP_DIGEST
-  const digest = { ...EMPTY_TOOL_GROUP_DIGEST, total: items.length }
+export function digestToolItems(
+  items: readonly ToolRenderItem[],
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  if (!activeItems.length) return EMPTY_TOOL_GROUP_DIGEST
+  const digest = { ...EMPTY_TOOL_GROUP_DIGEST, total: activeItems.length }
   const reads = new Set<string>()
-  for (const item of items) {
+  for (const item of activeItems) {
     const { view } = item
     const { bucket, paths } = classifyToolActivity(view)
     if (bucket === 'read') {
@@ -317,11 +321,15 @@ export function digestToolItems(items: readonly ToolRenderItem[]): ToolGroupDige
 }
 
 // Only a later success for the same operation resolves a failed attempt.
-export function digestCompletedTools(items: readonly ToolRenderItem[]): ToolGroupDigest {
-  const digest = digestToolItems(items)
+export function digestCompletedTools(
+  items: readonly ToolRenderItem[],
+  ignoreItem?: (item: ToolRenderItem) => boolean
+): ToolGroupDigest {
+  const activeItems = ignoreItem ? items.filter((item) => !ignoreItem(item)) : items
+  const digest = digestToolItems(activeItems)
   if (!digest.errorCount) return digest
   let failures: ToolCallView[] = []
-  for (const { view } of items) {
+  for (const { view } of activeItems) {
     if (isToolCallError(view)) failures.push(view)
     else if (failures.length && view.execution.phase === 'done') {
       failures = failures.filter(

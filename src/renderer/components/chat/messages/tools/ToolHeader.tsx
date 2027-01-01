@@ -1,5 +1,6 @@
 import {
   Bot,
+  Braces,
   DoorOpen,
   FileEdit,
   FileSearch,
@@ -98,7 +99,9 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [AgentToolsType.ExitWorktree]: { icon: <DoorOpen size={14} /> },
   [AgentToolsType.Workflow]: { icon: <WorkflowIcon size={14} />, labelKey: 'message.tools.labels.workflow' },
   [AgentToolsType.Skill]: { icon: <ToolCase size={14} />, labelKey: 'message.tools.labels.skill' },
-  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' }
+  [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' },
+  codemode: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' },
+  tool_exec: { icon: <Braces size={14} />, labelKey: 'agent.tools.builtin.codemode.label' }
 }
 
 const DEFAULT_TOOL_ICON = <Wrench size={14} />
@@ -546,7 +549,7 @@ function CommandPreview({ command }: { command: string }) {
     <span
       data-testid="tool-command-preview"
       title={command}
-      className="block min-w-0 max-w-full shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4">
+      className="block max-w-full min-w-0 shrink truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] leading-4 text-muted-foreground">
       {commandHead(command)}
     </span>
   )
@@ -629,11 +632,11 @@ const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
           {MCP_TOOL_ICON}
         </span>
         {shimmer ? (
-          <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
+          <PlaceholderShimmerText className="name max-w-full min-w-0 truncate">
             {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </PlaceholderShimmerText>
         ) : (
-          <span className="name min-w-0 max-w-full truncate">
+          <span className="name max-w-full min-w-0 truncate">
             {mcp.serverName} : {toolDisplayTitle(identity, t)}
           </span>
         )}
@@ -714,9 +717,9 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           {propIcon || getAgentToolIcon(toolName)}
         </span>
         {shimmer ? (
-          <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">{displayLabel}</PlaceholderShimmerText>
+          <PlaceholderShimmerText className="name max-w-full min-w-0 truncate">{displayLabel}</PlaceholderShimmerText>
         ) : (
-          <span className="name min-w-0 max-w-full truncate">{displayLabel}</span>
+          <span className="name max-w-full min-w-0 truncate">{displayLabel}</span>
         )}
       </ToolName>
       {description && (

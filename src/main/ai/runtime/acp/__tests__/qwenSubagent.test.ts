@@ -5,7 +5,12 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AcpSessionNotification } from '@cherrystudio/agent-runtime-acp/v1'
-import { createQwenAcpAdapter, isSafeQwenSessionId, sanitizeQwenCwd } from '@cherrystudio/agent-runtime-qwen-acp'
+import {
+  createQwenAcpAdapter,
+  isSafeQwenSessionId,
+  sanitizeQwenCwd,
+  type QwenSubagentWatcherEvent
+} from '@cherrystudio/agent-runtime-qwen-acp'
 
 import { createQwenSubagentWatcher, resolveQwenProjectsDir } from '../qwenSubagent'
 
@@ -204,6 +209,77 @@ describe('qwenSubagent', () => {
     } finally {
       await rm(projectsDir, { recursive: true, force: true })
     }
+  })
+
+  it('keeps surrogate pairs intact when truncating long child shell command titles', () => {
+    const sessionId = 'session-qwen-unicode'
+    const childId = 'Explore-call_unicode'
+    const notifications: AcpSessionNotification[] = []
+    let emitEvent: ((event: QwenSubagentWatcherEvent) => void) | undefined
+    const adapter = createQwenAcpAdapter({
+      watchSubagents: (_input, onEvent) => {
+        emitEvent = onEvent
+        return vi.fn()
+      }
+    })
+    const session = adapter.bind!({
+      agent: { request: vi.fn() },
+      agentCapabilities: undefined,
+      sessionId,
+      cwd: '/repo',
+      currentModel: () => undefined,
+      emitUpdate: (notification) => notifications.push(notification)
+    })
+
+    session.observeUpdate!({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_shell',
+      title: 'ToolCall',
+      name: 'tool_call',
+      status: 'in_progress'
+    })
+    expect(emitEvent).toBeTypeOf('function')
+    emitEvent!({
+      kind: 'meta',
+      agentId: childId,
+      meta: {
+        agentId: childId,
+        agentType: 'Explore',
+        description: 'Inspect scripts',
+        parentSessionId: sessionId,
+        toolUseId: 'call_shell',
+        parentAgentId: null,
+        status: 'running'
+      }
+    })
+
+    const command = `${'a'.repeat(94)}😀tail`
+    emitEvent!({
+      kind: 'lines',
+      agentId: childId,
+      lines: [
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            role: 'model',
+            parts: [{ functionCall: { id: 'child-shell-1', name: 'run_shell_command', args: { command } } }]
+          }
+        })
+      ]
+    })
+
+    expect(notifications).toContainEqual({
+      sessionId: childId,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'child-shell-1',
+        title: `${'a'.repeat(94)}…`,
+        name: 'run_shell_command',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { command }
+      }
+    })
   })
 
   it('disables synthetic watching when Qwen emits native subagent_update and rejects unsafe session ids', () => {

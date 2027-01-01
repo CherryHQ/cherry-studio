@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
 
-import { Button, Progress, Tooltip } from '@cherrystudio/ui'
+import { Button, Icon, Progress, Tooltip } from '@cherrystudio/ui'
 import { OverflowTitle } from '@renderer/components/OverflowTitle'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { cn } from '@renderer/utils/style'
@@ -15,18 +15,19 @@ import { OverviewSection } from './OverviewSection'
 type SubscriptionUsage = OutputFor<'ai.local_agents.subscription_usage'>
 type SubscriptionWindow = Extract<SubscriptionUsage, { status: 'available' }>['windows'][number]
 
+const LOW_QUOTA_THRESHOLD = 0.1
 const MINUTES_PER_HOUR = 60
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY
 
 function getRemainingColorClass(remaining: number): string {
-  if (remaining <= 0.1) return 'text-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return 'text-error'
   if (remaining <= 0.25) return 'text-warning'
   return 'text-foreground'
 }
 
 function getProgressBarClass(remaining: number): string {
-  if (remaining <= 0.1) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
   if (remaining <= 0.25) return '[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning'
   return '[&::-webkit-progress-value]:bg-info [&::-moz-progress-bar]:bg-info'
 }
@@ -268,7 +269,9 @@ export function AgentSubscriptionUsage({
           onFocus={refreshNow}
           className={cn(
             'cursor-default rounded-sm',
-            group ? 'w-16 px-1 py-1 hover:bg-muted' : 'flex w-20.5 flex-row-reverse items-center gap-1.5'
+            group ? 'w-16 px-1 py-1' : 'flex w-20.5 flex-row-reverse items-center gap-1.5',
+            // The full muted overlay leaves too little contrast for the error text on a popover.
+            group && (remaining <= LOW_QUOTA_THRESHOLD ? 'hover:bg-muted/40' : 'hover:bg-muted')
           )}>
           <div className={cn('flex items-baseline justify-between gap-1 text-[11px] leading-none', group && 'mb-1')}>
             {compactPeriod && <span className="truncate text-muted-foreground">{compactPeriod}</span>}
@@ -314,7 +317,7 @@ export function AgentSubscriptionUsage({
             className="size-6 text-muted-foreground"
             disabled={refreshing}
             onClick={handleRefresh}>
-            <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} strokeWidth={1.5} />
+            <Icon icon={RefreshCw} size="sm" className={cn(refreshing && 'motion-safe:animate-spin')} />
           </Button>
         </Tooltip>
       }>

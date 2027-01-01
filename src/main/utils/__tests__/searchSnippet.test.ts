@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { buildSearchSnippet, stripMarkdownFormatting } from '../searchSnippet'
 
 const emailAutolinkText = 'Contact <314qa@example.invalid> if 41<42 and demand > 10.'
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
 
 describe('searchSnippet', () => {
   it('strips markdown before snippet matching', () => {
@@ -31,6 +32,90 @@ describe('searchSnippet', () => {
       expect(buildSearchSnippet(text, ['limit'], 'substring')).toBe(text)
     }
   )
+
+  it('preserves code inside formatted prose without exposing the link destination', () => {
+    expect(stripMarkdownFormatting('**See** [`List<Order>`](https://example.com) and `unit * count * tax`.')).toBe(
+      'See List<Order> and unit * count * tax.'
+    )
+  })
+
+  it('keeps inline code searchable after an escaped backtick', () => {
+    const text = 'Use \\` to show a backtick, then `<MCV_EscapedBeforeWidget />`.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use \\` to show a backtick, then <MCV_EscapedBeforeWidget />.')
+    expect(buildSearchSnippet(text, ['MCV_EscapedBeforeWidget'], 'substring')).toContain('<MCV_EscapedBeforeWidget />')
+  })
+
+  it('keeps markup literal inside tilde fences and strips tags in prose', () => {
+    const text = '~~~html\n<input name="address">\n~~~\n<span class="label">Name</span>'
+    expect(
+      stripMarkdownFormatting(text)
+        .trim()
+        .split(/\s*\n\s*/)
+    ).toEqual(['<input name="address">', 'Name'])
+  })
+
+  it.each([
+    ['backtick', '```html\n<input name="address">\n````'],
+    ['tilde', '~~~html\n<input name="address">\n~~~~']
+  ])('keeps code literal when the %s closing fence is longer', (_, text) => {
+    expect(stripMarkdownFormatting(text).trim()).toBe('<input name="address">')
+  })
+
+  it.each(['> ', '> > ', '>>> '].flatMap((quote) => ['```', '~~~'].map((fence) => ({ quote, fence }))))(
+    'keeps code literals searchable inside $quote $fence fences',
+    ({ quote, fence }) => {
+      const text = `${quote}${fence}html\n${quote}<QaNestedQuoteMarker>\n${quote}${fence}\n<span>outside</span>`
+
+      expect(stripMarkdownFormatting(text)).toContain('<QaNestedQuoteMarker>')
+      expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+      expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    }
+  )
+
+  it.each(['> > ', '>   > '])('uses quote depth when spacing changes inside a nested %s fence', (quote) => {
+    const text = `${quote}~~~html\n>> <QaNestedQuoteMarker>\n> >~~~\n> <span>outside</span>`
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it('keeps a deeper quote marker literal until the fence closes at its opening depth', () => {
+    const text = '> > ~~~html\n> > > ~~~\n> > <QaNestedQuoteMarker>\n> > ~~~\n<span>outside</span>'
+
+    expect(buildSearchSnippet(text, ['QaNestedQuoteMarker'], 'substring')).toContain('<QaNestedQuoteMarker>')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it.each(['```sh\necho <endtag>', '~~~html\r\n<endtag>\r\n', '> ```sh\n> echo <endtag>'])(
+    'keeps code literals searchable when a message ends inside a fence: %j',
+    (text) => {
+      expect(buildSearchSnippet(text, ['endtag'], 'substring')).toContain('<endtag>')
+    }
+  )
+
+  it.each([
+    { quote: '> ', outsideQuote: '' },
+    { quote: '> > ', outsideQuote: '> ' },
+    { quote: '>>> ', outsideQuote: '>> ' }
+  ])('resumes stripping HTML when the $quote quote containing an open fence ends', ({ quote, outsideQuote }) => {
+    const text = `${quote}~~~html\r\n${quote}<literal>\r\n${outsideQuote}<span>outside</span>`
+
+    expect(stripMarkdownFormatting(text)).toContain('<literal>')
+    expect(stripMarkdownFormatting(text)).toContain('outside')
+    expect(stripMarkdownFormatting(text)).not.toContain('<span>')
+  })
+
+  it('preserves literal markers and backticks in a multi-backtick span', () => {
+    expect(stripMarkdownFormatting('``<T> `value` end`` \uE0000\uE001')).toBe('<T> `value` end \uE0000\uE001')
+  })
+
+  it('keeps multiline code spans searchable', () => {
+    const text = 'Use `std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary>` here.'
+
+    expect(stripMarkdownFormatting(text)).toBe('Use std::pair<MCV_MultilineInvoice,\nMCV_MultilineSummary> here.')
+    expect(buildSearchSnippet(text, ['MCV_MultilineSummary'], 'substring')).toContain('MCV_MultilineSummary')
+  })
 
   it('still removes HTML tags, comments and declarations around searchable text', () => {
     const text = '<!DOCTYPE html><!-- note --><SPAN class="note">needle</SPAN><br/><?meta?>'
@@ -97,6 +182,29 @@ describe('searchSnippet', () => {
 
     expect(snippet).toContain('needle')
     expect(snippet).toContain('target')
+  })
+
+  it('does not split surrogate pairs when truncating long lines', () => {
+    const unmatched = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(40)}`, ['needle'], 'substring')
+
+    expect(unmatched).toBe(`${'a'.repeat(159)}...`)
+    expect(LONE_SURROGATE.test(unmatched)).toBe(false)
+  })
+
+  it('does not split surrogate pairs at fragment boundaries', () => {
+    const line = `${'a'.repeat(120)}😀${'x'.repeat(39)}needle${'b'.repeat(80)}`
+    const snippet = buildSearchSnippet(line, ['needle'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet).toContain('😀')
+    expect(snippet).toContain('needle')
+  })
+
+  it('does not split surrogate pairs when capping the combined snippet', () => {
+    const snippet = buildSearchSnippet(`${'a'.repeat(159)}😀${'b'.repeat(120)}`, ['a'], 'substring')
+
+    expect(LONE_SURROGATE.test(snippet)).toBe(false)
+    expect(snippet.endsWith('...')).toBe(true)
   })
 
   it('keeps hashes inside the text when stripping markdown', () => {
