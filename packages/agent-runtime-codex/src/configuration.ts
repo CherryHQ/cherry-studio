@@ -368,6 +368,15 @@ function describeThread(
   configuredReviewer = thread.approvalsReviewer
 ) {
   const selected = models.find((m) => (m.model ?? m.id) === thread.model)
+  let effortModel = selected
+  if (!effortModel && params.modelProvider === 'cherry-studio' && thread.model?.includes(':')) {
+    const sourceModel = thread.model.slice(thread.model.indexOf(':') + 1)
+    effortModel = models.find((m) => (m.model ?? m.id) === sourceModel)
+    if (!effortModel) {
+      const matches = models.filter((m) => sourceModel.endsWith(`/${m.model ?? m.id}`))
+      if (matches.length === 1) effortModel = matches[0]
+    }
+  }
   const supportsReviewer = thread.approvalsReviewer != null
   const info = {
     resume: true,
@@ -383,7 +392,7 @@ function describeThread(
     },
     thoughtLevel: headless
       ? undefined
-      : codexEffortControl(thread.model, selected?.supportedReasoningEfforts, thread.reasoningEffort)
+      : codexEffortControl(thread.model, effortModel?.supportedReasoningEfforts, thread.reasoningEffort)
   }
   return {
     id: thread.thread.id,
