@@ -1,6 +1,8 @@
 import { ipcApi } from '@renderer/ipc'
 import type { InterpretationSystemSoundState } from '@shared/ai/interpretation'
 
+import { type OutputDevice, resolveOutputDevice } from './outputDevices'
+
 /** A track that lives this long without delivering anything was still allowed: perhaps nothing plays. */
 const LIVE_MS = 5_000
 const DELIVERY_CHECK_MS = 200
@@ -13,6 +15,17 @@ export const deliveredFrames = (track?: MediaStreamTrack): number | undefined =>
 export const isOwnSoundExcluded = (stream: MediaStream): boolean =>
   (stream.getAudioTracks()[0]?.getSettings() as { readonly restrictOwnAudio?: boolean } | undefined)
     ?.restrictOwnAudio === true
+
+/**
+ * What the system plays on. Where `resolveOutputDevice` cannot tell which device that is, the system's own entry and
+ * its name stand for it, so that a switch is still noticed. Null while the system names nothing.
+ */
+export async function getSystemDefaultOutput(): Promise<OutputDevice | null> {
+  const id = await resolveOutputDevice(null)
+  const devices = await navigator.mediaDevices.enumerateDevices()
+  const output = devices.find(({ kind, deviceId }) => kind === 'audiooutput' && deviceId === id)
+  return output ? { deviceId: output.deviceId, label: output.label } : null
+}
 
 /** What the computer plays, without this application where the system can leave it out. Only works when it is granted. */
 export function openSystemSound(
