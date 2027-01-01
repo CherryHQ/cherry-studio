@@ -41,10 +41,10 @@ const capture = z.strictObject({ captureId: z.uuid() })
 const ownWords = z.string().max(MINUTES_REQUEST_MAX_LENGTH)
 const minutesOptions = z.strictObject({
   template: z.enum(Object.keys(MINUTES_TEMPLATE_SECTIONS) as [MinutesTemplate, ...MinutesTemplate[]]),
-  without: z.array(z.enum(MINUTES_SECTIONS)).max(MINUTES_SECTIONS.length).optional(),
+  without: z.array(z.enum(MINUTES_SECTIONS)).max(MINUTES_SECTIONS.length).readonly().optional(),
   language: languageTag.nullable(),
   request: ownWords.optional(),
-  changes: z.array(ownWords).max(MINUTES_CHANGES_MAX).optional()
+  changes: z.array(ownWords).max(MINUTES_CHANGES_MAX).readonly().optional()
 })
 /** The receiver that the person was shown, and whether they have just agreed to it. */
 const agreement = z.strictObject({ receiverId: z.string().min(1).max(4096), confirm: z.boolean().optional() })
@@ -52,6 +52,7 @@ const minutesText = z
   .array(z.union([z.string().max(10_000), z.strictObject({ speakerId: z.string().max(256) })]))
   .min(1)
   .max(200)
+  .readonly()
 /** 100 milliseconds of mono 16 kHz audio. */
 export const CAPTURE_CHUNK_FRAMES = 1600
 const screenPixels = z.number().int().min(-100_000).max(100_000)
