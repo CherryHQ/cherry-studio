@@ -662,6 +662,120 @@ describe('InterpretationMicrophoneService', () => {
       ).toBe('granted')
       expect(grants.at(-1)!.disposed).toBe(true)
     })
+
+    describe('beside translations that are read aloud', () => {
+      /** Session time in which the microphone hears the voice. */
+      let reading: { fromMs: number; toMs: number }
+      let speaking: boolean
+      let heard: [untilMs: number, speaking: boolean][]
+      const peak = ([{ samples }]: [{ samples: Float32Array }, ...unknown[]]) => Math.max(...samples)
+      const reported = () => runtime.events.flatMap((event) => (event.type === 'listening' ? [event.listening] : []))
+
+      beforeEach(() => {
+        reading = { fromMs: Infinity, toMs: Infinity }
+        speaking = false
+        heard = []
+        microphone.connectOwnVoice({
+          silence: (chunk) => {
+            const from = Math.max(0, reading.fromMs * 16 - chunk.startFrame)
+            const to = Math.min(chunk.samples.length, reading.toMs * 16 - chunk.startFrame)
+            return from < to ? { ...chunk, samples: chunk.samples.slice().fill(0, from, to) } : chunk
+          },
+          heard: (untilMs, someoneSpeaks) => heard.push([untilMs, someoneSpeaks])
+        })
+        microphone.connectSpeechDetector({
+          push: () => {},
+          get reading() {
+            return { speaking }
+          }
+        })
+      })
+
+      it('silences the microphone before its gain, and only the microphone', async () => {
+        const { mic, call } = await startBoth()
+        await playFor(5_000, { [mic]: 0.01, [call]: 0 })
+        const quietVoice = peak(engine.run.write.mock.lastCall!)
+
+        reading = { fromMs: 5_000, toMs: 9_000 }
+        await playFor(2_000, { [mic]: 0.6, [call]: 0 })
+        expect(engine.run.write.mock.calls.slice(50).map(peak)).toEqual(Array(20).fill(0))
+        await playFor(2_000, { [mic]: 0.6, [call]: 0.5 })
+        expect(Math.min(...engine.run.write.mock.calls.slice(71).map(peak))).toBeGreaterThan(0.3)
+
+        await playFor(200, { [mic]: 0.01, [call]: 0 })
+        expect(peak(engine.run.write.mock.lastCall!)).toBeGreaterThanOrEqual(quietVoice * 0.9)
+        expect(sessions.getSnapshot().gaps).toEqual([])
+      })
+
+      it('does not raise the hum of a quiet room after a reading', async () => {
+        const { captureId } = await startRunning()
+        // Begins and ends in the middle of a chunk.
+        reading = { fromMs: 3_050, toMs: 5_050 }
+        await playFor(8_000, { [captureId]: 0.001 })
+        expect(peak(engine.run.write.mock.lastCall!)).toBeLessThan(0.002)
+      })
+
+      it('never calls a silenced microphone one without signal, also while the computer plays nothing', async () => {
+        const { mic, call } = await startBoth()
+        await playFor(1_000, { [mic]: 0.05, [call]: 0 })
+        reading = { fromMs: 1_000, toMs: 2_000 }
+        await playFor(1_000, { [mic]: 0.6, [call]: 0 })
+        await playFor(500, { [mic]: 0.05, [call]: 0 })
+        expect(reported()).toEqual(['noise', 'silence', 'noise'])
+        // The microphone itself can still die.
+        await playFor(500, { [mic]: 0, [call]: 0 })
+        expect(sessions.getSnapshot().listening).toBe('no-signal')
+      })
+
+      it('says nothing new about the room while the only source is silenced', async () => {
+        const { captureId } = await startRunning()
+        await playFor(1_000, { [captureId]: 0.05 })
+        reading = { fromMs: 1_000, toMs: 2_000 }
+        await playFor(1_000, { [captureId]: 0.6 })
+        expect(reported()).toEqual(['noise'])
+        expect(levels.slice(10)).toEqual(Array(10).fill(0))
+      })
+
+      it('tells the voice whether someone speaks in the mix, also during a reading', async () => {
+        const { mic, call } = await startBoth()
+        await playFor(200, { [mic]: 0.05, [call]: 0 })
+        speaking = true
+        reading = { fromMs: 200, toMs: 400 }
+        await playFor(200, { [mic]: 0.6, [call]: 0.1 })
+        expect(heard).toEqual([
+          [100, false],
+          [200, false],
+          [300, true],
+          [400, true]
+        ])
+      })
+
+      it('names the sources, and says that own sound is left out only when that is known', async () => {
+        const sources = () => microphone.getSources(currentSessionId())
+        const { call } = await startBoth()
+        const answer = (ownSoundExcluded?: boolean) =>
+          microphone.report(CAPTION_WINDOW_ID, {
+            captureId: call,
+            event: { type: 'opened', device: 'system', ownSoundExcluded }
+          })
+        answer(true)
+        expect(sources()).toEqual([{ kind: 'microphone' }, { kind: 'system-sound', ownSoundLeftOut: true }])
+        answer()
+        expect(sources()).toEqual([{ kind: 'microphone' }, { kind: 'system-sound', ownSoundLeftOut: false }])
+        expect(microphone.getSources('another session')).toEqual([])
+      })
+
+      it('counts own sound as heard while nothing is known about it', async () => {
+        await microphone._doStop()
+        vi.stubGlobal('process', Object.defineProperties(Object.create(process), { platform: { value: 'win32' } }))
+        BaseService.resetInstances()
+        microphone = new InterpretationMicrophoneService()
+        await microphone._doInit()
+        await start('system', false)
+        expect(microphone.getSystemSoundState().ownSound).toBe('unknown')
+        expect(microphone.getSources(currentSessionId())).toEqual([{ kind: 'system-sound', ownSoundLeftOut: false }])
+      })
+    })
   })
 
   describe('engines without use for sound', () => {
