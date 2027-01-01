@@ -38,6 +38,7 @@ import { networkProxySettings } from '../scenarios/networkProxySettings'
 import { notificationSettings } from '../scenarios/notificationSettings'
 import { profileAvatarEmojiPicker } from '../scenarios/profileAvatarEmojiPicker'
 import { providerApiHostValidation } from '../scenarios/providerApiHostValidation'
+import { providerApiKeyMasking } from '../scenarios/providerApiKeyMasking'
 import { providerClearedSecondaryEndpoint } from '../scenarios/providerClearedSecondaryEndpoint'
 import { providerLifecycle } from '../scenarios/providerLifecycle'
 import { settingsPersistence } from '../scenarios/settingsPersistence'
@@ -1406,4 +1407,8 @@ test(...caseDefinition('MP-227'), async ({ app, mainWindow }, testInfo) => {
 
 test(...caseDefinition('MP-232'), async ({ app, mainWindow }, testInfo) => {
   await providerClearedSecondaryEndpoint(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-238'), async ({ app, mainWindow }, testInfo) => {
+  await providerApiKeyMasking(app, mainWindow, testInfo)
 })
