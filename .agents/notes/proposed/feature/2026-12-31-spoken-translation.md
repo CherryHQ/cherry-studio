@@ -70,13 +70,13 @@ With both sources, each one follows its own row. Through loudspeakers the microp
 
 A silent microphone loses what people say in that time. So if it can hear a reading, the voice also waits until nobody has spoken for a second. It then behaves like an interpreter who speaks in the pauses. Someone who begins to speak during a reading is not heard until it ends. After each reading it listens for that second again, so that someone who waited gets a word in.
 
-With both sources it waits at most until the oldest waiting sentence is four seconds old. Speech is detected in the mix of both, and a call may never pause for a second. The other side of the call is still heard through system sound. Only what people in the room say during the reading is lost.
+With both sources it waits at most until the oldest waiting sentence is four seconds old. Speech is detected in the mix of both, and a call may never pause for a second. The other side of the call is still heard through system sound. Only what people in the room say during the reading is lost. If someone there is still speaking when such a reading begins, it cuts them off. The session then gets a gap for the time of that reading. The captions tell it, and the transcript keeps it.
 
 As long as reading is on and the output is not marked as headphones, this stands next to the switch, not in a tooltip:
 
 > While a translation is read aloud, the microphone is silent, and what people say then is lost. With headphones it keeps listening.
 
-That silence is not reported as a gap. A gap says that something went wrong, and one for every sentence would bury the real ones. It is not reported as a microphone without signal either, and the automatic gain does not learn from it.
+The silence of a reading that begins in a pause is not reported as a gap. A gap says that something is missing, and one for every sentence would bury the real ones. Instead, the caption window says in words that the microphone is silent, for as long as it is. That is a calm note and not a warning. Screen readers do not announce it, because they would talk over the voice. It is not reported as a microphone without signal either, and the automatic gain does not learn from it.
 
 Spoken translation and system sound do not run together where the last row applies, as on Windows 10. Silence would stop the loop there too, but it would cut the other side of a call out of the captions, also for people with headphones. `SpokenTranslationService` refuses to read, and the session goes on with its captions. The switch stays on, and the next session with only the microphone is read aloud. The page shows this text next to the switch, also before a session starts, as soon as reading is on and system sound is chosen:
 
@@ -120,7 +120,7 @@ The same rules hold while the voice waits for a pause. During a long speech into
 ## Falsifiable assumptions and revisit conditions
 
 - **Half a second covers the echo of a room and the delay of an output.** Revisit if a trial with wireless loudspeakers still recognises the end of a reading.
-- **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath, or often waits too long.
+- **A second without speech is a pause.** Revisit if the voice often begins while someone only takes a breath, or often waits too long. In two minutes of a recorded meeting with few pauses, loudspeakers read 2 of 37 sentences. With headphones, all 17 sentences of another 48 seconds were read.
 - **Four seconds are long enough to wait for a pause beside a call.** Revisit if the voice often cuts off people in the room, or still skips much of a call.
 - **1.25 times and 8 seconds suit a conversation.** They come from the product design and have not been measured.
 - **A sentence can be turned into sound quickly enough as a whole.** Revisit if a local model often needs more than a second before it speaks. Its sound could then be played while it is made.
@@ -148,7 +148,8 @@ The same rules hold while the voice waits for a pause. During a long speech into
 2. Publish one state for the main process and every window: the latest reading with its session, segment, start and, once it has ended, its end, all in session time, and the current problem. A capture or an engine can use it to ignore that time.
 3. Apply the rule for the own voice where the microphone's chunks are placed in session time, before gain and speech detection. With a second source, apply it to the microphone alone before both are mixed. Refuse to read when the state of system sound does not say that Cherry Studio is left out.
 4. Play in the caption window with Web Audio, which sets the volume during a sentence and accepts an output device. The page reports the device that is really in use, also when it follows the system.
-5. Add a page of its own to the plugin, next to the one for sound, as in the product design: on or off, a voice for each language of the session, a sample of it, speed, volume, output device, whether that device is a pair of headphones, and whether the voice catches up. A language can also be left unread, for example the one that the person wearing the headphones speaks.
+5. Add a page of its own to the plugin, after the one for captions, as in the product design: on or off, a voice for each language of the session, a sample of it, speed, volume, output device, whether that device is a pair of headphones, and whether the voice catches up. A language can also be left unread, for example the one that the person wearing the headphones speaks.
+6. Add a button to the caption toolbar that turns reading on and off during a session. It also shows when reading is on and nothing can be read. Voices, volume and the rest stay on the page. The toolbar has no room for the warning about loudspeakers, so the note about the silent microphone takes its place there.
 
 | Preference | Default | Meaning |
 | --- | --- | --- |
@@ -164,7 +165,7 @@ The same rules hold while the voice waits for a pause. During a long speech into
 
 **Engines that return speech.** A cloud engine may deliver the spoken translation itself. Its sound takes the place of step 1's sound for the same segment and then goes the same way: the same queue, player, span, rule and stop. Such an engine must say so in `speech` of its information, and its voice would be offered as a cloud voice of its service. None of this is built here.
 
-The button in the caption toolbar, a mark on the caption that is being read, and lowering the sound of other applications stay out of this change.
+A mark on the caption that is being read and lowering the sound of other applications stay out of this change.
 
 ## Compatibility and migration
 
@@ -177,13 +178,18 @@ Seven preferences are added with defaults. No stored data changes. Sessions with
 - AC3 — Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window silence the voice at once, and nothing that waited is read later. (verification: unit, renderer)
 - AC4 — With loudspeakers or an unknown output, nothing that the microphone hears during a span reaches the engine, and what it heard before or after does. With marked headphones the microphone keeps listening. (verification: unit)
 - AC5 — In a session that hears system sound, translations are read only if its state says that Cherry Studio is left out. Otherwise nothing is read, also with headphones, captions go on, and the page gives the reason. (verification: unit, renderer)
-- AC6 — While a source can hear the voice, a reading begins only in a pause, or with both sources once the oldest waiting sentence is four seconds old. Silence ends even if the window never answers, and is not shown as a microphone without signal. (verification: unit)
+- AC6 — While a source can hear the voice, a reading begins only in a pause, or with both sources once the oldest waiting sentence is four seconds old. If it then cuts off someone in the room, the captions and the transcript show a gap. Silence ends even if the window never answers, and is not shown as a microphone without signal. (verification: unit)
 - AC7 — The main process and every window can see which segment is being read, and its start and end in session time. (verification: unit)
 - AC8 — A change of the output during a reading stops it and applies the mark of the new device. A missing voice or device is shown and never replaced. (verification: unit, renderer)
 - AC9 — The page changes the switch, the voice of each language, speed, volume, output device, the headphones mark and catching up, and a running session follows. Explanations sit behind info icons. States and errors are visible, and so is the warning about loudspeakers next to the switch. A language without a voice comes with the way to install one. (verification: renderer)
 - AC10 — A sample plays with the chosen voice, speed, volume and device, and is refused while a source listens or a dictation runs. (verification: unit, renderer)
 - AC11 — In the running application, a session with recorded speech reads its translations in order, does not interpret itself, and follows every setting. (verification: Electron)
+- AC12 — The button in the caption toolbar turns reading on and off during a session and shows when nothing can be read. While the microphone is silent, the caption window says so. It does not look like a fault, and screen readers do not announce it. (verification: renderer, Electron)
 
 ## Risks
 
-Through loudspeakers, people who talk over the voice are not heard, and the page can only say so. A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. If the state of system sound wrongly says that Cherry Studio is left out, the voice is interpreted again.
+Through loudspeakers, people who talk over the voice are not heard, and Cherry Studio can only say so. When people hardly pause, little is read through them.
+
+With both sources and loudspeakers, somebody in the room who talks for longer than four seconds can be cut off. The gap is shown, and headphones avoid it. The microphone hears the call as well, so a voice in the room is only recognised while the computer is quiet for a moment. If both talk at once without such a moment, the gap is not shown.
+
+A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. If the state of system sound wrongly says that Cherry Studio is left out, the voice is interpreted again.
