@@ -163,6 +163,11 @@ test('Redaction overview spans the hero card and audit rows attribute the source
   const radio = (name: string) => viewMode.getByRole('radio', { name, exact: true })
 
   const openRedactionFromMenu = async () => {
+    // After a reload the shell can restore the settings tab directly; wait for either entry point before choosing a path.
+    await expect(
+      page.locator('[data-ui~="app.sidebar"]:visible').or(page.locator('[data-ui~="settings.view"]:visible')).first(),
+      'The main shell sidebar or the restored settings page must be visible'
+    ).toBeVisible({ timeout: 60_000 })
     await openSettings(page)
     const navigation = page.locator('[data-ui~="settings.navigation"]')
     await expect(navigation, 'Settings navigation must be visible to reach Built-in Tools').toBeVisible({
