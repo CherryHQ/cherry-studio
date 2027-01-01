@@ -31,10 +31,14 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.session.resume': ({ sessionId }) => callInterpretation((service) => service.resume(sessionId)),
   'ai.interpretation.session.stop': ({ sessionId }) => callInterpretation((service) => service.stop(sessionId)),
   'ai.interpretation.session.get_snapshot': () => callInterpretation((service) => service.getSnapshot()),
-  'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
-  'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
   'ai.interpretation.session.clear_transcript': ({ sessionId }) =>
     callInterpretation((service) => service.clearTranscript(sessionId)),
+  'ai.interpretation.microphone.get_state': () => callMicrophone((service) => service.getState()),
+  'ai.interpretation.microphone.open_settings': () => callMicrophone((service) => service.openSettings()),
+  'ai.interpretation.caption_window.get_place': async () =>
+    application.get('InterpretationCaptionWindowService').getPlace(),
+  'ai.interpretation.caption_window.set_place': (place) =>
+    application.get('InterpretationCaptionWindowService').setPlace(place),
   'ai.interpretation.caption_window.set_layout': async (layout, { senderId }) =>
     application.get('InterpretationCaptionWindowService').setLayout(senderId, layout),
   'ai.interpretation.caption_window.drag': async (step, { senderId }) =>

@@ -35,6 +35,7 @@ import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRe
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
 import { ipcApi } from '@renderer/ipc'
+import { getBuiltinUiPlugins } from '@renderer/pages/extensions/plugins/builtinUiPlugins'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
@@ -191,7 +192,7 @@ function MainApp(): React.ReactElement {
           <CodeStyleProvider>
             <FileEditSessionProvider>
               <CommandContextKeyProvider>
-                <CherryPluginUiHostProvider>
+                <CherryPluginUiHostProvider getBuiltins={getBuiltinUiPlugins}>
                   <CommandProvider>
                     <MainWindowContent />
                   </CommandProvider>

@@ -4,15 +4,15 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import { gapText } from '@renderer/components/interpretation/captionLabels'
+import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
+import { listSpeakers, speakerName } from '@renderer/components/interpretation/captionSpeakers'
+import { formatDuration } from '@renderer/components/interpretation/formatDuration'
+import { transcriptEntries, transcriptText } from '@renderer/components/interpretation/transcript'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import type { CaptionSegment, CaptionText } from '@shared/ai/interpretation'
 
-import { gapText } from './CaptionNoticeBar'
-import type { CaptionSession } from './captionSession'
-import { listSpeakers, speakerName } from './captionSpeakers'
-import { formatDuration } from './formatDuration'
 import { TOOLTIP_DELAY_MS } from './toolbarStyle'
-import { transcriptEntries, transcriptText } from './transcript'
 
 const logger = loggerService.withContext('InterpretationCaption')
 

@@ -2,17 +2,27 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  captionIpc,
+  CLOCK,
+  segment,
+  SESSION,
+  snapshot,
+  stateOf,
+  storedPreferences
+} from '@renderer/components/interpretation/__tests__/captionFixtures'
 import i18n from '@renderer/i18n/resolver'
 import type { CaptionSpeaker, InterpretationSnapshot } from '@shared/ai/interpretation'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import { interpretationErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
-import { captionIpc, CLOCK, segment, SESSION, snapshot, stateOf, storedPreferences } from './captionFixtures'
-
 const platform = vi.hoisted(() => ({ isLinux: false }))
 
-vi.mock('@renderer/ipc', async () => (await import('./captionFixtures')).captionIpc.module)
+vi.mock(
+  '@renderer/ipc',
+  async () => (await import('@renderer/components/interpretation/__tests__/captionFixtures')).captionIpc.module
+)
 vi.mock('@renderer/utils/platform', async (original) => ({
   ...(await original<object>()),
   get isLinux() {
@@ -844,6 +854,14 @@ describe('CaptionWindow', () => {
         expect(captionIpc.requestsTo('ai.interpretation.session.set_directions')).toEqual([
           { sessionId: SESSION, directions: [{ source: 'ja', target: 'zh' }] }
         ])
+        // The next session starts with them.
+        await waitFor(() =>
+          expect(storedPreferences.read('feature.interpretation.languages')).toEqual({
+            first: 'ja',
+            second: 'zh',
+            twoWay: false
+          })
+        )
       })
 
       it('swaps the two languages, but only when the engine can', async () => {
@@ -897,6 +915,7 @@ describe('CaptionWindow', () => {
       await user.click(button(/^Languages/))
       await user.click(await screen.findByRole('button', { name: 'Swap' }))
       expect(status()).toBe(i18n.t('interpretation.error.language_unsupported'))
+      expect(storedPreferences.read('feature.interpretation.languages')).toMatchObject({ first: 'zh', second: 'en' })
       expect(groups()).toEqual(['Hi'])
       await act(() => vi.advanceTimersByTimeAsync(6_100))
       expect(status()).toBe('')
@@ -932,8 +951,14 @@ describe('CaptionWindow', () => {
       expect(groups()).toEqual(['Interrupted', 'Hello'])
     })
 
-    it('says that it listens until there is something to show in the chosen language', async () => {
-      storedPreferences.values = { 'feature.interpretation.caption.content': 'translation' }
+    it.each([
+      ['with a background', 74],
+      ['without a background', 0]
+    ])('says that it listens until there is something to show in the chosen language, %s', async (_, opacity) => {
+      storedPreferences.values = {
+        'feature.interpretation.caption.content': 'translation',
+        'feature.interpretation.caption.background_opacity': opacity
+      }
       await open(snapshot('running', { segments: [segment('a', 1, 'Hello')] }))
       expect(status()).toBe('Listening. Captions appear when someone speaks.')
       await send({ type: 'segment', segment: segment('a', 2, 'Hello', { translation: zh('你好') }) })
@@ -999,7 +1024,7 @@ describe('CaptionWindow', () => {
       expect(size()).toBe(68)
     })
 
-    it('goes back to the default style, but not to other text', async () => {
+    it('goes back to the default style, width and place, but not to other text', async () => {
       storedPreferences.values = {
         'feature.interpretation.caption.preset': 'light',
         'feature.interpretation.caption.content': 'translation',
@@ -1018,11 +1043,28 @@ describe('CaptionWindow', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Reset to default' }))
       const caption = 'feature.interpretation.caption'
       expect(storedPreferences.values).toEqual({
-        ...Object.fromEntries(Object.entries(DefaultPreferences.default).filter(([key]) => key.startsWith(caption))),
+        ...Object.fromEntries(
+          // The main process stores the width together with the place.
+          Object.entries(DefaultPreferences.default).filter(
+            ([key]) => key.startsWith(caption) && key !== `${caption}.width`
+          )
+        ),
         [`${caption}.content`]: 'translation'
       })
+      expect(captionIpc.requestsTo('ai.interpretation.caption_window.set_place')).toEqual([{ box: null, width: null }])
       expect(within(screen.getByRole('listitem')).getByText('嗨')).toHaveStyle({ color: '#ffffff', fontSize: '28px' })
       expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    })
+
+    it('opens the captions page of the plugin while the session goes on', async () => {
+      await open(snapshot('running'))
+      await userEvent.click(button('Text style'))
+      await userEvent.click(await screen.findByRole('button', { name: 'More settings' }))
+      expect(captionIpc.requestsTo('navigation.open_route_in_main')).toEqual([
+        { path: '/app/marketplace/plugins/cherry.live-interpreter/captions' }
+      ])
+      const toSession = captionIpc.requests.filter(([name]) => name.startsWith('ai.interpretation.session.'))
+      expect(toSession.map(([name]) => name)).toEqual(['ai.interpretation.session.get_snapshot'])
     })
 
     it('changes the text with the sliders, within the limits', async () => {

@@ -25,6 +25,10 @@ import {
   PopoverTrigger,
   Tooltip
 } from '@cherrystudio/ui'
+import { type CaptionSession, elapsedAt } from '@renderer/components/interpretation/captionSession'
+import { engineName } from '@renderer/components/interpretation/engineName'
+import { formatDuration } from '@renderer/components/interpretation/formatDuration'
+import type { CaptionLookControls } from '@renderer/components/interpretation/useCaptionLook'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { cn } from '@renderer/utils/style'
 import type { InterpretationDirection, InterpretationSessionState } from '@shared/ai/interpretation'
@@ -32,12 +36,9 @@ import type { InterpretationCaptionContent } from '@shared/data/preference/prefe
 
 import { CaptionLanguagePanel } from './CaptionLanguagePanel'
 import { CaptionMessageIcon, type CaptionMessage } from './CaptionNoticeBar'
-import { type CaptionSession, elapsedAt } from './captionSession'
 import { CaptionStylePanel } from './CaptionStylePanel'
-import { formatDuration } from './formatDuration'
 import { STILL, TOOLTIP_DELAY_MS } from './toolbarStyle'
 import { useCaptionLanguages } from './useCaptionLanguages'
-import type { CaptionLookControls } from './useCaptionLook'
 
 export type CaptionPanel = 'language' | 'content' | 'style'
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' }>
@@ -103,7 +104,7 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
             </OverflowTooltip>
           </div>
         )}
-        <Hint label={state.engine.name} {...hint}>
+        <Hint label={engineName(state.engine, t)} {...hint}>
           <AudioDestination session={session} engine={state.engine} />
         </Hint>
       </div>
@@ -219,7 +220,10 @@ const ToolButton: FC<Omit<ComponentProps<typeof Button>, 'children'> & { icon: L
   </Button>
 )
 
-/** Always visible with the toolbar: people have to know whether their audio leaves this computer. */
+/**
+ * Always visible with the toolbar: people have to know whether their audio leaves this computer. A demo hears no
+ * audio, so it says that it is one.
+ */
 const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; engine: ActiveState['engine'] }> = ({
   session,
   engine,
@@ -231,9 +235,11 @@ const AudioDestination: FC<ComponentProps<'div'> & { session: CaptionSession; en
     <div {...props} className="flex items-center gap-1.5 text-muted-foreground">
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="truncate">
-        {engine.kind === 'cloud'
-          ? t('interpretation.caption.audio.cloud', { service: engine.service })
-          : t('interpretation.caption.audio.local')}
+        {engine.demo
+          ? engineName(engine, t)
+          : engine.kind === 'cloud'
+            ? t('interpretation.caption.audio.cloud', { service: engine.service })
+            : t('interpretation.caption.audio.local')}
       </span>
       <span aria-hidden="true">·</span>
       <span className="tabular-nums">{formatDuration(useElapsedMs(session))}</span>

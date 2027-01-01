@@ -1,5 +1,6 @@
 /** Interpretation-domain IpcApi error codes. Import directly from this module on both sides. */
 export const interpretationErrorCodes = {
+  plugin_disabled: 'INTERPRETATION_PLUGIN_DISABLED',
   busy: 'INTERPRETATION_BUSY',
   invalid_request: 'INTERPRETATION_INVALID_REQUEST',
   engine_not_found: 'INTERPRETATION_ENGINE_NOT_FOUND',

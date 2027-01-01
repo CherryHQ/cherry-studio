@@ -1,10 +1,14 @@
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle'
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 
 import { InterpretationRuntimeError } from '../InterpretationRuntimeError'
 import { InterpretationSessionService } from '../InterpretationSessionService'
-import { EN_ZH, installRuntime, ManualEngine, segment, ZH_EN } from './interpretationHarness'
+import { EN_ZH, installRuntime, ManualEngine, segment, switchPlugin, ZH_EN } from './interpretationHarness'
+
+vi.mock('@main/services/mainWindowNavigation', () => ({ openRouteInMainWindow: vi.fn() }))
 
 describe('InterpretationSessionService', () => {
   let service: InterpretationSessionService
@@ -15,6 +19,8 @@ describe('InterpretationSessionService', () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    MockMainPreferenceServiceUtils.resetMocks()
+    vi.mocked(openRouteInMainWindow).mockClear()
     audioHeld = false
     runtime = installRuntime({
       VoiceSessionService: () => ({
@@ -101,6 +107,85 @@ describe('InterpretationSessionService', () => {
     await service.stop(id)
     await expect(service.stop(id)).resolves.toMatchObject({ phase: 'stopped' })
     expect(() => service.resume(id)).toThrow('invalid_request')
+  })
+
+  describe('while the plugin is switched off', () => {
+    it.each(['running', 'stopped'])('deletes what was said in a session that is %s', async (from) => {
+      const id = await running()
+      engine.emit({ type: 'segment', segment: segment('a', 1, ['Secret']) })
+      engine.emit({ type: 'gap', gap: { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } })
+      if (from === 'stopped') await service.stop(id)
+      expect(captions()).toEqual(['Secret'])
+
+      switchPlugin(false)
+      expect(service.getSnapshot()).toMatchObject({ state: { phase: 'stopped' }, segments: [], gaps: [] })
+      switchPlugin(true)
+      expect(captions()).toEqual([])
+    })
+
+    it('starts nothing and takes no audio', async () => {
+      switchPlugin(false)
+      await expect(start()).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+
+      switchPlugin(true)
+      await running()
+    })
+
+    it('gives the audio back when the switch moves while a session is being admitted', async () => {
+      const starting = start()
+      switchPlugin(false)
+      await expect(starting).rejects.toThrow('plugin_disabled')
+      expect(engine.requests).toHaveLength(0)
+      expect(audioHeld).toBe(false)
+      expect(phase()).toBe('idle')
+    })
+
+    it.each(['starting', 'running', 'paused'])('ends a session that is %s', async (from) => {
+      if (from === 'starting') {
+        engine.ready = new Promise(() => {})
+        await start()
+      } else {
+        const id = await running()
+        if (from === 'paused') service.pause(id)
+      }
+      expect(phase()).toBe(from)
+
+      switchPlugin(false)
+      await vi.waitFor(() => expect(phase()).toBe('stopped'))
+      expect(audioHeld).toBe(false)
+      expect(runtime.sleepHolds.size).toBe(0)
+    })
+  })
+
+  describe('from a shortcut', () => {
+    const choose = MockMainPreferenceServiceUtils.setPreferenceValue
+
+    it('starts with the saved engine and languages, pauses, resumes and stops', async () => {
+      choose('feature.interpretation.engine', 'other')
+      choose('feature.interpretation.languages', { first: 'zh', second: 'en', twoWay: false })
+      service.togglePause()
+      expect(phase()).toBe('idle')
+
+      await service.toggle()
+      await vi.waitFor(() => expect(phase()).toBe('running'))
+      expect(service.getSnapshot().state).toMatchObject({ engine: { id: 'other' }, directions: [ZH_EN] })
+      service.togglePause()
+      expect(phase()).toBe('paused')
+      service.togglePause()
+      expect(phase()).toBe('running')
+      await service.toggle()
+      expect(phase()).toBe('stopped')
+      expect(openRouteInMainWindow).not.toHaveBeenCalled()
+    })
+
+    it('opens the page of the plugin when no session can start', async () => {
+      choose('feature.interpretation.engine', 'gone')
+      await service.toggle()
+      expect(phase()).toBe('idle')
+      expect(openRouteInMainWindow).toHaveBeenCalledExactlyOnceWith('/app/marketplace/plugins/cherry.live-interpreter')
+    })
   })
 
   it('resumes into reconnecting when the connection dropped during a pause', async () => {

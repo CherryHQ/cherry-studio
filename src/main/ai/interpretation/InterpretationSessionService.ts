@@ -15,24 +15,27 @@ import {
   ServicePhase,
   toDisposable
 } from '@main/core/lifecycle'
-import type {
-  InterpretationClock,
-  InterpretationDirection,
-  InterpretationEngineIdentity,
-  InterpretationEngineInfo,
-  InterpretationEngineStatus,
-  InterpretationGap,
-  InterpretationListeningState,
-  InterpretationModelChoice,
-  InterpretationPauseReason,
-  InterpretationPhase,
-  InterpretationSessionEvent,
-  InterpretationSessionState,
-  InterpretationSnapshot
+import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
+import {
+  LIVE_INTERPRETER_PLUGIN_ID,
+  type InterpretationClock,
+  type InterpretationDirection,
+  type InterpretationEngineIdentity,
+  type InterpretationEngineInfo,
+  type InterpretationEngineStatus,
+  type InterpretationGap,
+  type InterpretationListeningState,
+  type InterpretationModelChoice,
+  type InterpretationPauseReason,
+  type InterpretationPhase,
+  type InterpretationSessionEvent,
+  type InterpretationSessionState,
+  type InterpretationSnapshot
 } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import type { InputFor } from '@shared/ipc/types'
+import { chosenEngine, directionsOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionTranscript } from './CaptionTranscript'
 import type { InterpretationEngine, InterpretationEngineEvent, InterpretationEngineRun } from './engineTypes'
@@ -133,6 +136,13 @@ export class InterpretationSessionService extends BaseService {
     this.registerDisposable(power.onSuspend(() => this.handlePowerInterruption('system-sleep')))
     this.registerDisposable(power.onLockScreen(() => this.handlePowerInterruption('screen-locked')))
     this.registerDisposable(this.registerEngine(localEngine))
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
+        if (enabled) return
+        if (this.session) this.end(this.session, { phase: 'stopped' })
+        if (this.sessionState.phase !== 'idle') this.clearTranscript(this.sessionState.sessionId)
+      })
+    )
     if (import.meta.env.DEV) {
       const { scriptedEngines } = await import('./scriptedEngine/scriptedEngines')
       for (const engine of scriptedEngines) this.registerDisposable(this.registerEngine(engine))
@@ -200,7 +210,7 @@ export class InterpretationSessionService extends BaseService {
 
   /** Rejects when the session is not admitted. Once it is, every outcome is a state event. */
   async start(input: InputFor<'ai.interpretation.session.start'>): Promise<InterpretationSessionState> {
-    if (!this.accepting) throw new InterpretationRuntimeError('service_stopped')
+    this.assertAccepting()
     if (this.admitting || this.session) throw new InterpretationRuntimeError('busy')
     const engine = this.engines.get(input.engineId)
     if (!engine) throw new InterpretationRuntimeError('engine_not_found')
@@ -209,9 +219,11 @@ export class InterpretationSessionService extends BaseService {
     try {
       const identity = await this.admit(engine, input.directions)
       const audio = await this.reserveAudio()
-      if (!this.accepting) {
+      try {
+        this.assertAccepting()
+      } catch (error) {
         audio.dispose()
-        throw new InterpretationRuntimeError('service_stopped')
+        throw error
       }
       const session: Session = {
         id: randomUUID(),
@@ -281,6 +293,32 @@ export class InterpretationSessionService extends BaseService {
     return session.stopping
   }
 
+  /** For shortcuts: ends the session, or starts one with the saved engine and languages. */
+  async toggle(): Promise<void> {
+    if (this.session) {
+      await this.stop(this.session.id)
+      return
+    }
+    const preferences = application.get('PreferenceService')
+    try {
+      const engine = chosenEngine(await this.listEngines(), preferences.get('feature.interpretation.engine'))
+      if (!engine) throw new InterpretationRuntimeError('engine_not_found')
+      const directions = directionsOf(preferences.get('feature.interpretation.languages'))
+      await this.start({ engineId: engine.id, directions })
+    } catch (error) {
+      logger.warn('A shortcut could not start a session', error as Error)
+      // The page says what is missing.
+      openRouteInMainWindow(`/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`)
+    }
+  }
+
+  /** For shortcuts: does nothing while the session cannot be paused or resumed. */
+  togglePause(): void {
+    if (!this.session) return
+    if (this.sessionState.phase === 'paused') this.resume(this.session.id)
+    else if (this.isListening()) this.pause(this.session.id)
+  }
+
   /**
    * Deletes what was said in the session that ended last; how and when it ended stays. Rejects for any other
    * session, so it can delete neither text that is still being written nor that of a newer session.
@@ -347,6 +385,12 @@ export class InterpretationSessionService extends BaseService {
     return true
   }
 
+  private assertAccepting(): void {
+    if (!this.accepting) throw new InterpretationRuntimeError('service_stopped')
+    if (!application.get('PreferenceService').get('feature.interpretation.enabled'))
+      throw new InterpretationRuntimeError('plugin_disabled')
+  }
+
   /** Rejects with the reason why the engine cannot interpret these directions now. */
   private async admit(
     engine: InterpretationEngine,
@@ -358,10 +402,11 @@ export class InterpretationSessionService extends BaseService {
       info.languages.some((language) => language.source === source && language.target === target)
     )
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
-    const { name } = info
+    const { name, demo } = info
+    const identity = { id: engine.id, name, ...(demo && { demo }) }
     return info.kind === 'cloud'
-      ? { id: engine.id, name, kind: info.kind, service: info.service }
-      : { id: engine.id, name, kind: info.kind }
+      ? { ...identity, kind: info.kind, service: info.service }
+      : { ...identity, kind: info.kind }
   }
 
   private async launch(session: Session): Promise<void> {

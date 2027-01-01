@@ -57,7 +57,13 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
-import { getPluginDisplayName, getPluginMcpDisplayName } from '@renderer/utils/pluginDisplay'
+import {
+  getPluginDescription,
+  getPluginDisplayName,
+  getPluginMcpDisplayName,
+  getPluginSettingsIcon,
+  isSwitchedOnFirst
+} from '@renderer/utils/pluginDisplay'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
 import type { ComponentChange } from '@shared/data/types/mcpServer'
@@ -72,6 +78,7 @@ import {
   OfficialPluginUpdateButton,
   OfficialPluginUpdateNotice
 } from './OfficialPluginSettings'
+import { PluginOffNotice } from './PluginOffNotice'
 import { PluginHostRow, PluginSettingLabel, PluginSlider } from './PluginSettingControls'
 import { PluginTopicRows } from './PluginTopicRows'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
@@ -402,7 +409,9 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
     setSettings(next)
   }, [])
 
-  const entry = registry.getSettingsPage(pluginId)
+  const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const switchOnFirst = isSwitchedOnFirst(pluginId)
+  const entry = switchOnFirst && !isEnabled ? undefined : registry.getSettingsPage(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const displayName = catalogItem ? getPluginDisplayName(catalogItem, t) : pluginId
   const title = entry
@@ -425,7 +434,6 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
   const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
   const topics = entry?.contribution.topics
   const topic = topics?.find(({ id }) => id === topicId)
-  const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   // Local packages have no server, so there is no start to wait for.
   const hasServer = Boolean(catalogItem?.builtin || catalogItem?.official)
   const isStarting =
@@ -699,7 +707,9 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
     if (leaveTopic) void navigate({ to: '/app/marketplace/plugins/$pluginId', params: { pluginId }, replace: true })
   }, [leaveTopic, navigate, pluginId])
   const componentLocked = !access || !isEnabled || savingComponent || isBusy || toggling
-  const subtitleText = display?.longDescription ?? (description || display?.shortDescription)
+  const pluginIcon = catalogItem ? getPluginSettingsIcon(catalogItem).icon : undefined
+  const catalogDescription = catalogItem ? getPluginDescription(catalogItem, t) : undefined
+  const subtitleText = switchOnFirst ? undefined : (display?.longDescription ?? (description || catalogDescription))
   const TopicPanel = topic?.component
   const customCard = CustomComponent ? (
     <section className={detailGroupClassName}>
@@ -917,6 +927,16 @@ function PluginSettingsDetailContent({ pluginId, topicId, registry = uiPluginReg
           )}
 
           {onPermissions && hostAccess}
+
+          {switchOnFirst && catalogItem && !isEnabled && (
+            <PluginOffNotice
+              icon={pluginIcon}
+              name={title}
+              description={catalogDescription}
+              disabled={toggling}
+              onTurnOn={() => void handleToggleEnabled(true)}
+            />
+          )}
 
           {onPluginPage && componentPlacement === 'top' && customCard}
 

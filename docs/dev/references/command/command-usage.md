@@ -136,6 +136,7 @@ eligibility but does not require the keyboard-only `when` expression or
 - `feature.quick_assistant.enabled`
 - `feature.selection.enabled`
 - `feature.screenshot.enabled`
+- `feature.interpretation.enabled`
 
 `useCommandContextKey` registers a value in the nearest scope:
 

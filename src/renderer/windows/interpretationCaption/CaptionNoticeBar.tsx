@@ -1,15 +1,14 @@
-import type { TFunction } from 'i18next'
 import { LoaderCircle, type LucideIcon, Mic, MicOff, Pause, TriangleAlert } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
+import { gapText } from '@renderer/components/interpretation/captionLabels'
+import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
 import { cn } from '@renderer/utils/style'
-import type { InterpretationGap } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
-import { ERROR_KEYS } from './captionErrors'
 import { type CaptionNotice, captionNotice } from './captionNotice'
-import type { CaptionSession } from './captionSession'
 
 export interface CaptionMessage {
   readonly icon: LucideIcon
@@ -32,13 +31,6 @@ const PAUSED_KEYS = {
   'screen-locked': 'interpretation.caption.notice.paused_screen_locked',
   'system-sleep': 'interpretation.caption.notice.paused_system_sleep',
   'microphone-unavailable': 'interpretation.caption.notice.paused_microphone_unavailable'
-} as const
-const GAP_KEYS = {
-  'connection-lost': 'interpretation.caption.notice.gap_connection_lost',
-  'direction-change': 'interpretation.caption.notice.gap_direction_change',
-  'audio-lost': 'interpretation.caption.notice.gap_audio_lost',
-  'not-recognized': 'interpretation.caption.notice.gap_not_recognized',
-  'not-translated': 'interpretation.caption.notice.gap_not_translated'
 } as const
 
 /** What the session is doing, in words. A refused command comes first: someone is waiting for its result. */
@@ -63,10 +55,6 @@ export function useCaptionMessage(
     default:
       return { icon: LoaderCircle, text: t(PHASE_KEYS[notice.type]) }
   }
-}
-
-export function gapText(t: TFunction, { fromMs, toMs, reason }: InterpretationGap): string {
-  return t(GAP_KEYS[reason], { seconds: Math.round((toMs - fromMs) / 1000) })
 }
 
 export const CaptionMessageIcon: FC<{ icon: LucideIcon }> = ({ icon: Icon }) => (

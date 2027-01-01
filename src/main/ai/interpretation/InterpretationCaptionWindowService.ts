@@ -5,18 +5,22 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { WindowType } from '@main/core/window/types'
-import type { CaptionWindowPlacement, InterpretationPhase, InterpretationSessionState } from '@shared/ai/interpretation'
+import {
+  type CaptionPlace,
+  type CaptionWindowPlacement,
+  type InterpretationPhase,
+  type InterpretationSessionState
+} from '@shared/ai/interpretation'
 import type { InputFor } from '@shared/ipc/types'
-
 import {
   captionBoxMaxHeight,
   captionBoxWidth,
-  captionStripRoom,
   captionStripSide,
-  captionWindowBounds,
   defaultCaptionBox,
   placeCaptionBox
-} from './captionWindowBounds'
+} from '@shared/utils/interpretationCaption'
+
+import { captionStripRoom, captionWindowBounds } from './captionWindowBounds'
 
 const logger = loggerService.withContext('InterpretationCaptionWindowService')
 
@@ -40,7 +44,8 @@ type CaptionView = {
 
 /**
  * Keeps the caption window and the session together, so that nothing listens without a visible sign: the window
- * opens when a session starts, closing it stops the session, and hiding it pauses the session.
+ * opens when a session starts, closing it stops the session, and hiding it pauses the session. Switching the
+ * plugin off closes it.
  */
 @Injectable('InterpretationCaptionWindowService')
 @ServicePhase(Phase.WhenReady)
@@ -61,6 +66,11 @@ export class InterpretationCaptionWindowService extends BaseService {
       wm.onWindowDestroyedByType(WindowType.InterpretationCaption, () => {
         this.view = undefined
         this.stopSession()
+      })
+    )
+    this.registerDisposable(
+      application.get('PreferenceService').subscribeChange('feature.interpretation.enabled', (enabled) => {
+        if (this.view && !enabled) wm.close(this.view.id)
       })
     )
 
@@ -95,6 +105,7 @@ export class InterpretationCaptionWindowService extends BaseService {
     if (step === 'end') {
       view.grip = undefined
       this.moveTo(view, box)
+      this.tellPlace()
     } else {
       // The strip keeps its side until the drag ends, so nothing jumps under the pointer.
       const bounds = view.window.getBounds()
@@ -105,7 +116,36 @@ export class InterpretationCaptionWindowService extends BaseService {
 
   moveBy(senderId: string | null, offset: InputFor<'ai.interpretation.caption_window.move_by'>): void {
     const view = this.viewOf(senderId)
-    if (view) this.moveTo(view, { ...view.box, x: view.box.x + offset.x, y: view.box.y + offset.y })
+    if (!view) return
+    this.moveTo(view, { ...view.box, x: view.box.x + offset.x, y: view.box.y + offset.y })
+    this.tellPlace()
+  }
+
+  getPlace(): CaptionPlace {
+    const chosen = this.chosenBox()
+    const anchor = this.view?.anchor ?? chosen ?? this.usualBox()
+    return {
+      workArea: screen.getDisplayMatching(anchor).workArea,
+      anchor,
+      width: this.chosenWidth(),
+      moved: chosen !== null
+    }
+  }
+
+  async setPlace({ box, width }: InputFor<'ai.interpretation.caption_window.set_place'>): Promise<CaptionPlace> {
+    await application.get('PreferenceService').set('feature.interpretation.caption.width', width)
+    const { view } = this
+    const anchor = box ?? this.usualBox()
+    if (view) {
+      this.moveTo(view, anchor)
+    } else {
+      const { workArea } = screen.getDisplayMatching(anchor)
+      this.keepBox(
+        placeCaptionBox(anchor, { width: captionBoxWidth(workArea, width), height: anchor.height }, workArea)
+      )
+    }
+    if (!box) this.keepBox(null)
+    return this.tellPlace()
   }
 
   passClicks(senderId: string | null, pass: InputFor<'ai.interpretation.caption_window.pass_clicks'>): void {
@@ -134,13 +174,27 @@ export class InterpretationCaptionWindowService extends BaseService {
     const id = wm.open(WindowType.InterpretationCaption)
     const window = wm.getWindow(id)
     if (!window) throw new Error(`Caption window ${id} is gone`)
-    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    const anchor =
-      application.get('CacheService').getPersist('interpretation.caption_box') ??
-      defaultCaptionBox(INITIAL_HEIGHT, workArea)
+    const anchor = this.chosenBox() ?? this.usualBox()
     const view: CaptionView = { id, window, anchor, box: anchor, layout: { height: anchor.height, stripHeight: 0 } }
     this.place(view)
     return view
+  }
+
+  private chosenBox(): Rectangle | null {
+    return application.get('CacheService').getPersist('interpretation.caption_box') ?? null
+  }
+
+  private keepBox(box: Rectangle | null): void {
+    application.get('CacheService').setPersist('interpretation.caption_box', box)
+  }
+
+  private chosenWidth(): number | null {
+    return application.get('PreferenceService').get('feature.interpretation.caption.width')
+  }
+
+  private usualBox(): Rectangle {
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    return defaultCaptionBox(INITIAL_HEIGHT, workArea, this.chosenWidth())
   }
 
   private watch(id: string, window: BrowserWindow): void {
@@ -162,7 +216,8 @@ export class InterpretationCaptionWindowService extends BaseService {
     const anchor = view.grip ? view.box : view.anchor
     const { workArea } = screen.getDisplayMatching(anchor)
     const zoom = window.webContents.getZoomFactor()
-    const width = layout.width === undefined ? captionBoxWidth(workArea) : Math.ceil(layout.width * zoom)
+    const width =
+      layout.width === undefined ? captionBoxWidth(workArea, this.chosenWidth()) : Math.ceil(layout.width * zoom)
     const stripSide = captionStripSide(anchor, workArea)
     view.box = placeCaptionBox(anchor, { width, height: Math.ceil(layout.height * zoom) }, workArea)
     // Beyond the work area the system may move the window, and the captions with it.
@@ -179,8 +234,15 @@ export class InterpretationCaptionWindowService extends BaseService {
     view.anchor = box
     const placement = this.place(view)
     view.anchor = view.box
-    application.get('CacheService').setPersist('interpretation.caption_box', view.box)
+    this.keepBox(view.box)
     this.announce(view, placement)
+  }
+
+  /** Keeps every open settings page at the place where the captions are now. */
+  private tellPlace(): CaptionPlace {
+    const place = this.getPlace()
+    application.get('IpcApiService').broadcast('ai.interpretation.caption_window.place_changed', place)
+    return place
   }
 
   private announce(view: CaptionView, placement: CaptionWindowPlacement): void {

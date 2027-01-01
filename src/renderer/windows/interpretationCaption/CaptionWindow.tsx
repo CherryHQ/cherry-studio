@@ -1,23 +1,25 @@
 import { type FC, type RefObject, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { refusalReason } from '@renderer/components/interpretation/captionErrors'
+import { CaptionFlow } from '@renderer/components/interpretation/CaptionFlow'
+import { type CaptionSession, useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { hasText } from '@renderer/components/interpretation/captionStage'
+import { captionMetrics, captionStyle } from '@renderer/components/interpretation/captionStyle'
+import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { ipcApi } from '@renderer/ipc'
 import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
+import { pairOf } from '@shared/utils/interpretationSetup'
 
 import { CaptionEndCard } from './CaptionEndCard'
-import { refusalReason } from './captionErrors'
-import { CaptionFlow } from './CaptionFlow'
 import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
-import { type CaptionSession, useCaptionSession } from './captionSession'
-import { hasText } from './captionStage'
-import { captionMetrics, captionStyle } from './captionStyle'
 import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
 import { CaptionTranscript } from './CaptionTranscript'
-import { useCaptionLook } from './useCaptionLook'
 import { useCaptionPlacement } from './useCaptionPlacement'
 import { SEE_THROUGH, useClickThrough } from './useClickThrough'
 import { useToolbarVisible } from './useToolbarVisible'
@@ -27,7 +29,7 @@ const logger = loggerService.withContext('InterpretationCaption')
 
 const STRIP_HEIGHT = 48
 /** Room for the largest menu, beyond the strip. */
-const PANEL_ROOM = 344
+const PANEL_ROOM = 356
 /** Room for a tooltip of two lines. */
 const TOOLTIP_ROOM = 56
 /** A closing menu still fades. */
@@ -75,6 +77,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const hasPanelRoom = placement !== undefined && placement.stripHeight > STRIP_HEIGHT + TOOLTIP_ROOM
   const controls = useCaptionLook()
   const { look } = controls
+  const [, saveLanguages] = usePreference('feature.interpretation.languages')
   const style = useMemo(() => captionStyle(look), [look])
   const metrics = useMemo(() => captionMetrics(look, placement?.maxCaptionHeight), [look, placement?.maxCaptionHeight])
   const move = useWindowMove()
@@ -109,7 +112,8 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
         setRefusal(undefined)
         void ipcApi
           .request('ai.interpretation.session.set_directions', { sessionId, directions: [...directions] })
-          .catch(refuse)
+          // The next session starts with the languages chosen last.
+          .then(() => void saveLanguages(pairOf(directions)).catch(ignore), refuse)
       }}
     />
   ) : (
