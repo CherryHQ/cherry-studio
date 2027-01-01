@@ -18,9 +18,9 @@ import { Phase } from '@main/core/lifecycle'
 import { isDev } from '@main/core/platform'
 import { validateSender } from '@main/core/security/validateSender'
 import { bootConfigService } from '@main/data/bootConfig'
+import { ModelSettingsUpdateSchema } from '@main/data/modelSettings'
 import type { BootConfigSchema } from '@shared/data/bootConfig/bootConfigSchemas'
 import type { BootConfigKey } from '@shared/data/bootConfig/bootConfigTypes'
-import { ModelSettingsUpdateSchema } from '@shared/data/preference/modelSettings'
 import { DefaultPreferences } from '@shared/data/preference/preferenceSchemas'
 import type {
   ChatModelSetting,
