@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AgentConfigurationSchema, type AgentEntity } from '@shared/data/api/schemas/agents'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import {
   type AgentFormState,
@@ -62,8 +62,6 @@ describe('buildInitialAgentFormState', () => {
       configuration: {
         avatar: '🚀',
         permission_mode: 'bypassPermissions',
-        heartbeat_enabled: true,
-        heartbeat_interval: 15,
         env_vars: {
           DEBUG: '1',
           NODE_ENV: 'production'
@@ -73,23 +71,7 @@ describe('buildInitialAgentFormState', () => {
     const state = buildInitialAgentFormState(agent)
     expect(state.avatar).toBe('🚀')
     expect(state.permissionMode).toBe('bypassPermissions')
-    expect(state.heartbeatEnabled).toBe(true)
-    expect(state.heartbeatInterval).toBe(15)
     expect(state.envVarsText).toBe('DEBUG=1\nNODE_ENV=production')
-  })
-
-  it('clamps an out-of-range stored heartbeat interval the same way the main process does', () => {
-    // A stored 5000 would otherwise render in the form while the main-side
-    // sync schedules 1440 — form and schedule must agree.
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: 5000 } })).heartbeatInterval
-    ).toBe(1440)
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: 0.4 } })).heartbeatInterval
-    ).toBe(1)
-    expect(
-      buildInitialAgentFormState(createAgent({ configuration: { heartbeat_interval: -3 } })).heartbeatInterval
-    ).toBe(30)
   })
 })
 
@@ -154,17 +136,58 @@ describe('diffAgentSaveIntent', () => {
   })
 })
 
+describe('auto-compact trigger inheritance', () => {
+  it('keeps an unset stored percentage as null instead of materializing the default', () => {
+    expect(buildInitialAgentFormState(createAgent({ configuration: {} })).autoCompactPct).toBeNull()
+    expect(buildInitialAgentFormState(createAgent({ configuration: { auto_compact_pct: 50 } })).autoCompactPct).toBe(50)
+  })
+
+  it('persists explicit 80 and reset-to-inherit as distinct states', () => {
+    // Unset baseline: entering 80 is a real edit and must PATCH the override.
+    const unsetBaseline = buildInitialAgentFormState(createAgent({ configuration: {} }))
+    const explicit80 = diffAgentUpdate(unsetBaseline, { ...unsetBaseline, autoCompactPct: 80 })
+    expect(explicit80?.dto.configuration?.auto_compact_pct).toBe(80)
+
+    // Explicit baseline: clearing the field resets to inheritance — the patch carries
+    // the key with an explicit undefined so Main deletes the stored override.
+    const setBaseline = buildInitialAgentFormState(createAgent({ configuration: { auto_compact_pct: 50 } }))
+    const reset = diffAgentUpdate(setBaseline, { ...setBaseline, autoCompactPct: null })
+    expect(reset?.dto.configuration).toBeDefined()
+    expect(Object.prototype.hasOwnProperty.call(reset!.dto.configuration, 'auto_compact_pct')).toBe(true)
+    expect(reset!.dto.configuration!.auto_compact_pct).toBeUndefined()
+
+    // No edit either way produces no PATCH.
+    expect(diffAgentUpdate(unsetBaseline, { ...unsetBaseline })).toBeNull()
+    expect(diffAgentUpdate(setBaseline, { ...setBaseline })).toBeNull()
+  })
+})
+
 describe('diffAgentUpdate', () => {
-  it('round-trips an edited heartbeat timeout without changing the interval or toggle', () => {
-    const baseline = buildInitialAgentFormState(createAgent({ configuration: { heartbeat_enabled: true } }))
-    expect(baseline.heartbeatTimeoutMinutes).toBe(2)
-    const next = applyAgentFormPatch(baseline, { heartbeatTimeoutMinutes: 10 })
-    const update = diffAgentUpdate(baseline, next)
-    expect(update?.dto).toEqual({ configuration: { heartbeat_timeout_minutes: 10 } })
-    const saved = buildInitialAgentFormState(
-      createAgent({ configuration: AgentConfigurationSchema.parse(update?.dto.configuration) })
-    )
-    expect(saved.heartbeatTimeoutMinutes).toBe(10)
+  it('persists the bootstrap opt-out when toggled on', () => {
+    const baseline = buildInitialAgentFormState(createAgent())
+    const next = { ...baseline, bootstrapDisabled: true }
+    expect(diffAgentUpdate(baseline, next)?.dto.configuration).toEqual({ bootstrap_disabled: true })
+  })
+
+  it('omits the bootstrap key when a toggle is reverted to baseline', () => {
+    const baseline = buildInitialAgentFormState(createAgent())
+    const toggled = { ...baseline, bootstrapDisabled: true }
+    const reverted = { ...toggled, bootstrapDisabled: baseline.bootstrapDisabled, avatar: '🚀' }
+    const configuration = diffAgentUpdate(baseline, reverted)?.dto.configuration
+    expect(configuration).toEqual({ avatar: '🚀' })
+    expect(configuration).not.toHaveProperty('bootstrap_disabled')
+  })
+
+  it('does not patch unchanged bootstrap opt-out', () => {
+    const baseline = buildInitialAgentFormState(createAgent({ configuration: { bootstrap_disabled: true } }))
+    expect(diffAgentUpdate(baseline, { ...baseline })).toBeNull()
+    expect(diffAgentUpdate(baseline, { ...baseline, name: 'Renamed' })?.dto).toEqual({ name: 'Renamed' })
+  })
+
+  it('persists explicit false when turning off a saved bootstrap opt-out', () => {
+    const baseline = buildInitialAgentFormState(createAgent({ configuration: { bootstrap_disabled: true } }))
+    const next = { ...baseline, bootstrapDisabled: false }
+    expect(diffAgentUpdate(baseline, next)?.dto.configuration).toEqual({ bootstrap_disabled: false })
   })
 
   it('returns null when nothing changed', () => {

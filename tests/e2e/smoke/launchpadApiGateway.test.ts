@@ -1,14 +1,13 @@
 import { once } from 'node:events'
 import { createServer, type AddressInfo } from 'node:net'
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import uiLocale from '../../../src/renderer/i18n/locales/en-us.json'
 import esLocale from '../../../src/renderer/i18n/locales/es-es.json'
 import { ThemeMode } from '../../../src/shared/data/preference/preferenceTypes'
 import { LATEST_PRIVACY_POLICY_VERSION } from '../../../src/shared/utils/constants'
 import { expect, test } from './fixtures/electron.fixture'
-import { openSettings } from './utils/navigation'
 import { uiLocator } from './utils/uiLocator'
 
 const gatewayTile = (page: Page) =>
@@ -62,14 +61,16 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await page.getByRole('menuitem', { name: uiLocale['launchpad.pin_to_sidebar'], exact: true }).click()
   const sidebarEntry = sidebarGatewayEntry(page)
   await expect(sidebarEntry).toBeVisible()
-  const sidebarIcon = sidebarEntry.locator('svg')
-  const sidebarIconSize = () =>
-    sidebarIcon.evaluate((icon) => {
+  const sidebarIconSize = (entry: Locator) =>
+    entry.locator('svg').evaluate((icon) => {
       const { width, height } = icon.getBoundingClientRect()
       return [width, height]
     })
-  // SidebarList: ICON_ICON_PRESENTATION.glyphSize = 18; FULL_ICON_PRESENTATION.glyphSize = 16.
-  await expect.poll(sidebarIconSize).toEqual([18, 18])
+  // The custom gateway SVG must follow the platform's icon rail size and shrink with expanded rows.
+  const chatEntry = uiLocator(page, 'app.sidebar').getByLabel(uiLocale['title.chat'], { exact: true })
+  const railSize = await sidebarIconSize(chatEntry)
+  expect(railSize[0]).toBeGreaterThan(16)
+  await expect.poll(() => sidebarIconSize(sidebarEntry)).toEqual(railSize)
   const resizeHandle = uiLocator(page, 'app.sidebar').locator('.cursor-col-resize')
   await resizeHandle.hover()
   const grip = (await resizeHandle.boundingBox())!
@@ -77,10 +78,10 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   const gripY = grip.y + grip.height / 2
   await page.mouse.move(gripX, gripY)
   await page.mouse.down()
-  // Clear SIDEBAR_FULL_THRESHOLD (120px) from the default 50px rail.
+  // Clear the 120px threshold for expanded rows on every platform.
   await page.mouse.move(gripX + 150, gripY, { steps: 10 })
   await page.mouse.up()
-  await expect.poll(sidebarIconSize).toEqual([16, 16])
+  await expect.poll(() => sidebarIconSize(sidebarEntry)).toEqual([16, 16])
   await sidebarEntry.click()
   await expect(uiLocator(page, 'api-gateway.view').filter({ visible: true })).toBeVisible()
   await openLaunchpad(page)
@@ -89,10 +90,9 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
   await expect(tile).toBeVisible()
   await expect(sidebarEntry).toHaveCount(0)
 
-  await openSettings(page)
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-    .click()
+  const openLegacyGateway = () =>
+    page.evaluate(() => window.api.ipcApi.request('navigation.open_route_in_main', { path: '/settings/api-gateway' }))
+  await openLegacyGateway()
   const settingsPanel = uiLocator(uiLocator(page, 'settings.content'), 'api-gateway.panel')
   await expect(settingsPanel).toBeVisible()
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.stopped'], { exact: true })).toBeVisible()
@@ -126,29 +126,63 @@ test('launchpad, sidebar and device connections reach the gateway', async ({ mai
       exact: true
     })
   ).toBeVisible()
-  await uiLocator(page, 'settings.navigation')
-    .getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-    .click()
+  await openLegacyGateway()
   await expect(settingsPanel).toBeVisible()
   await expect(settingsPanel.getByText(uiLocale['apiGateway.status.running'], { exact: true })).toBeVisible()
-  await expect(
-    uiLocator(page, 'settings.navigation').getByRole('button', { name: uiLocale['apiGateway.title'], exact: true })
-  ).toHaveAttribute('data-active', 'true')
 })
+
+async function expectLanContrast(panel: Locator) {
+  const name = uiLocale['apiGateway.connections.lan']
+  await expect(panel.getByRole('switch', { name })).toBeDisabled()
+  const label = panel.getByText(name, { exact: true })
+  await expect(label).toBeVisible()
+  const sample = await label.evaluate((element) => {
+    const context = new OffscreenCanvas(1, 1).getContext('2d')!
+    const paint = (color: string) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+    }
+    const pixel = () => [...context.getImageData(0, 0, 1, 1).data]
+    // Composite transparent rows over the actual shell surface.
+    const layers: string[] = []
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      layers.push(getComputedStyle(node).backgroundColor)
+    }
+    layers.reverse().forEach(paint)
+    const background = pixel()
+    paint(getComputedStyle(element).color)
+    const foreground = pixel()
+    const luminance = (color: number[]) => {
+      const [r, g, b] = color.map((channel) => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const a = luminance(foreground)
+    const b = luminance(background)
+    return { foreground, background, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+  })
+  expect(sample.background[3]).toBe(255)
+  expect(sample.ratio, JSON.stringify(sample)).toBeGreaterThanOrEqual(4.5)
+}
 
 test('gateway starts and stops and stays usable in a narrow dark window', async ({
   mainWindow: page,
   electronApp
 }, testInfo) => {
   await prepare(page)
-  await page.evaluate((theme) => window.api.preference.set('ui.theme_mode', theme), ThemeMode.light)
+  await page.evaluate(
+    (theme) => window.api.preference.setMultiple({ 'ui.theme_mode': theme, 'ui.window_style': 'opaque' }),
+    ThemeMode.light
+  )
   await page.setViewportSize({ width: 800, height: 500 })
   await openLaunchpad(page)
   await gatewayTile(page).click()
   const panel = uiLocator(page, 'api-gateway.panel').filter({ visible: true })
   await expect(panel).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/light/)
-  await panel.getByRole('button', { name: uiLocale['common.advanced_settings'], exact: true }).click()
+  await expectLanContrast(panel)
   const available = createServer().listen(0, '127.0.0.1')
   await once(available, 'listening')
   const port = (available.address() as AddressInfo).port
@@ -189,7 +223,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   await gatewayTile(page).click()
   await expect(uiLocator(page, 'api-gateway.panel').filter({ visible: true })).toBeVisible()
   await expect(page.locator('body')).toHaveClass(/dark/)
-  await page.getByRole('button', { name: uiLocale['common.advanced_settings'], exact: true }).click()
+  await expectLanContrast(panel)
   const darkPort = uiLocator(page, 'api-gateway.panel')
     .filter({ visible: true })
     .getByRole('spinbutton', { name: uiLocale['apiGateway.fields.port.label'], exact: true })
@@ -200,7 +234,7 @@ test('gateway starts and stops and stays usable in a narrow dark window', async 
   await testInfo.attach('dark', { path: screenshot, contentType: 'image/png' })
 })
 
-test('Spanish gateway tile fits its label on one line', async ({ mainWindow: page }) => {
+test('Spanish gateway tile stays single-line and matches the gateway page title', async ({ mainWindow: page }) => {
   await prepare(page)
   await page.evaluate(() => window.api.preference.set('app.language', 'es-ES'))
   await page.reload()
@@ -220,5 +254,9 @@ test('Spanish gateway tile fits its label on one line', async ({ mainWindow: pag
       .map((element) => element.textContent)
   )
   expect(wrappedLabels).toEqual([])
-  await expect.poll(() => tile.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await tile.click()
+  const view = uiLocator(page, 'api-gateway.view').filter({ visible: true })
+  const heading = view.getByRole('heading', { name: esLocale['apiGateway.title'], exact: true })
+  await expect(heading).toBeVisible()
+  await expect(heading).toHaveText(esLocale['launchpad.api_gateway'])
 })

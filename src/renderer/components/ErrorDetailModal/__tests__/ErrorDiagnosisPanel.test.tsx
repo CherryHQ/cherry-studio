@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest'
+import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { DoctorController } from '@renderer/hooks/doctor'
 import { buildDoctorViewModel } from '@renderer/utils/doctor'
+import type { Provider } from '@shared/data/types/provider'
 import type { DoctorCheckResult, DoctorPendingCheck, DoctorState, DoctorSubjectRef } from '@shared/types/doctor'
 
 vi.unmock('@cherrystudio/ui')
@@ -21,6 +23,7 @@ const translations: Record<string, string> = {
   'settings.doctor.checks.provider-api-key-present.title': 'Provider API key',
   'settings.doctor.checks.provider-model-conversation.confirmation': 'Send one short test message?',
   'settings.doctor.checks.network-model-endpoint.title': 'Selected model endpoint',
+  'settings.doctor.checks.network-online.title': 'Network connection',
   'settings.doctor.checks.provider-model-conversation.title': 'Model conversation',
   'settings.doctor.checks.provider-model-list.title': 'Remote model availability',
   'settings.doctor.empty.canceled_description': 'The diagnostic run was canceled before it finished.',
@@ -64,6 +67,7 @@ function createController(state: DoctorState) {
       manualCheck: false,
       lastErrorKey: null
     },
+    actionError: null,
     cancel: vi.fn<DoctorController['cancel']>(),
     canChangePanel: true,
     cancelConfirmation: vi.fn<DoctorController['cancelConfirmation']>(),
@@ -180,6 +184,10 @@ function completedState(
 }
 
 describe('ErrorDiagnosisPanel contextual diagnosis', () => {
+  afterEach(() => {
+    MockUseDataApiUtils.resetMocks()
+  })
+
   it('shows completed connectivity results and confirms a pending conversation check', async () => {
     const user = userEvent.setup()
     const controller = renderPanel(completedState([modelEndpointPass, modelListFail], [conversationPending]), {
@@ -225,6 +233,23 @@ describe('ErrorDiagnosisPanel contextual diagnosis', () => {
     )
   })
 
+  // BUG-20799: a custom provider id is not a translation key, so the finding must use the configured name.
+  it('names a custom provider on the API-key finding by its configured name', async () => {
+    const user = userEvent.setup()
+    const providerId = '0b6f6f0e-6c3d-4f0a-9d53-2f4f0d7c9a11'
+    MockUseDataApiUtils.mockQueryData('/providers/:providerId', {
+      id: providerId,
+      name: 'Acme Gateway'
+    } as unknown as Provider)
+    renderPanel(completedState([missingApiKeyResult]), { kind: 'chat', providerId, modelId: 'acme-chat' })
+    const panel = screen.getByRole('region', { name: 'Diagnostic result' })
+
+    await user.click(within(panel).getByRole('button', { name: /Provider API key/ }))
+
+    expect(within(panel).getByText('Acme Gateway has no enabled API key.')).toBeVisible()
+    expect(panel).not.toHaveTextContent(providerId)
+  })
+
   it('marks connectivity steps as skipped while an Agent without a model runs only applicable checks', async () => {
     const user = userEvent.setup()
     renderPanel({
@@ -248,6 +273,33 @@ describe('ErrorDiagnosisPanel contextual diagnosis', () => {
     ).toHaveLength(2)
   })
 
+  it('lists the system checks that ran for a model-less operation', () => {
+    const networkOnline: DoctorCheckResult = { id: 'network-online', status: 'pass', durationMs: 1 }
+    renderPanel(completedState([networkOnline]), { kind: 'operation', operationId: 'op-1' })
+
+    const panel = screen.getByRole('region', { name: 'Diagnostic result' })
+    expect(within(panel).getByRole('button', { name: /Network connection/ })).toHaveTextContent('Passed')
+    expect(within(panel).queryByRole('button', { name: /Selected model endpoint/ })).not.toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /Model conversation/ })).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Skipped')).not.toBeInTheDocument()
+  })
+
+  it('omits the conversation probe for an image-only operation', () => {
+    renderPanel(completedState([modelEndpointPass, modelListFail]), {
+      kind: 'operation',
+      imageOnly: true,
+      modelId: 'local-image',
+      operationId: 'paint-1',
+      providerId: 'openai'
+    })
+
+    const panel = screen.getByRole('region', { name: 'Diagnostic result' })
+    expect(within(panel).getByRole('button', { name: /Selected model endpoint/ })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /Remote model availability/ })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /Model conversation/ })).not.toBeInTheDocument()
+    expect(within(panel).queryByText('Skipped')).not.toBeInTheDocument()
+  })
+
   it.each([
     ['failed', 'Diagnosis failed', 'The diagnostic run could not be completed.'],
     ['canceled', 'Diagnosis canceled', 'The diagnostic run was canceled before it finished.']
@@ -263,6 +315,26 @@ describe('ErrorDiagnosisPanel contextual diagnosis', () => {
     expect(screen.getByText(description)).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Run checks again' }))
 
-    expect(controller.run).toHaveBeenCalledWith('contextual')
+    expect(controller.run).toHaveBeenCalledWith('contextual', { rerun: true })
+  })
+
+  it('shows a cancel failure while a global diagnosis is still running', () => {
+    const controller = {
+      ...createController({
+        status: 'running',
+        runId: 'run-1',
+        tier: 'quick',
+        selectedCheckIds: ['install-version-channel'],
+        startedAt: '2026-10-15T00:00:00.000Z',
+        activeCheckIds: ['install-version-channel'],
+        results: []
+      }),
+      actionError: 'settings.doctor.messages.cancel_failed'
+    }
+    render(<ErrorDiagnosisPanel doctorController={controller} subject={{ kind: 'global' }} />)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('settings.doctor.messages.cancel_failed')
+    expect(screen.getByRole('button', { name: 'settings.doctor.actions.cancel_run' })).toBeEnabled()
+    expect(screen.queryByText('Diagnosis canceled')).not.toBeInTheDocument()
   })
 })

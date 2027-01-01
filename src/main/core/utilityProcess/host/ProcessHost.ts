@@ -6,6 +6,7 @@
  * with an in-memory adapter and the smoke harness with the real Electron adapter.
  */
 
+import { validateIdleTimeoutMs } from '../defineUtilityProcess'
 import {
   PROTOCOL,
   PROTOCOL_VERSION,
@@ -144,8 +145,14 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
   private generationCounter = 0
   /** Owned from spawn until the observed exit — never two at once. */
   private live: Generation | null = null
+
+  get isReady(): boolean {
+    return this.live?.phase === 'ready' && !this.live.settled
+  }
+
   private failureCount = 0
   private idleTimer: NodeJS.Timeout | null = null
+  private idleTimeoutMs: number | undefined
   private stopPromise: Promise<void> | null = null
   private maintenanceChain: Promise<unknown> = Promise.resolve()
   /** > 0 while a withStopped() is enqueued or running: requests fail fast with PROCESS_BLOCKED. */
@@ -156,9 +163,11 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
   constructor(
     private readonly definition: UtilityProcessDefinition<Contract, InitData>,
     private readonly deps: ProcessHostDeps,
-    instanceId?: string
+    instanceId?: string,
+    private readonly restart?: 'never'
   ) {
     this.serviceName = `${SERVICE_NAME_PREFIX}${definition.id}${instanceId ? `:${instanceId}` : ''}`
+    this.idleTimeoutMs = definition.idleTimeoutMs
   }
 
   // ─── Public API (mirrored 1:1 by UtilityProcessClient) ───
@@ -252,6 +261,9 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
           `circuit open after ${this.failureCount} consecutive failures; reset with stop({ resetFailures: true })`
         )
       this.clearIdleTimer()
+      if (this.live === null && this.generationCounter > 0 && this.restart === 'never') {
+        throw this.error('PROCESS_BLOCKED', 'instance generation ended; create a new instance explicitly')
+      }
       const generation = this.live ?? this.spawnGeneration()
       if (generation.phase === 'stopping') {
         await abortable(generation.exit.promise, signal)
@@ -835,8 +847,16 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
     )
   }
 
+  setIdleTimeoutMs(timeoutMs: number | undefined): void {
+    if (timeoutMs === this.idleTimeoutMs) return
+    validateIdleTimeoutMs(timeoutMs)
+    this.idleTimeoutMs = timeoutMs
+    this.clearIdleTimer()
+    if (this.live) this.maybeArmIdle(this.live)
+  }
+
   private maybeArmIdle(generation: Generation): void {
-    const idleTimeoutMs = this.definition.idleTimeoutMs
+    const { idleTimeoutMs } = this
     if (idleTimeoutMs === undefined || !this.isIdle(generation)) return
     this.clearIdleTimer()
     this.idleTimer = setTimeout(() => {

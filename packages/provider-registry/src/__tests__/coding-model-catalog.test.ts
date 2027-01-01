@@ -42,6 +42,16 @@ describe('Coding model catalog', () => {
     })
   })
 
+  it('recognizes the Kimi Code Flash API ID and its always-on reasoning levels', () => {
+    expect(registry.findModel('k3.2-flash')).toMatchObject({
+      name: 'Kimi K3.2 Flash',
+      ownedBy: 'moonshot',
+      inputModalities: ['text', 'image', 'video'],
+      contextWindow: 1_048_576,
+      reasoning: { controls: [{ kind: 'effort', values: ['low', 'high', 'max'], default: 'high' }] }
+    })
+  })
+
   it.each(['swe-1.6', 'swe-1.7'])('recognizes the earlier %s coding model', (id) => {
     expect(registry.findModel(id)).toMatchObject({
       ownedBy: 'cognition',

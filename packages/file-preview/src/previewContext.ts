@@ -4,6 +4,7 @@ import type { PreviewDiagnostic, PreviewOptions, PreviewResources } from './type
 
 export interface PreviewHost {
   root?: HTMLElement | null
+  dialogPortalContainer?: HTMLElement | null
   resources?: PreviewResources
   options?: PreviewOptions
   onDiagnostic?: (diagnostic: PreviewDiagnostic) => void

@@ -1,8 +1,13 @@
-import type { FileMetadata } from '@renderer/types/file'
+import { getToolName, isToolUIPart } from 'ai'
+
+import { ipcApi } from '@renderer/ipc'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import { getRenderableTextContent } from '@renderer/utils/message/find'
+import { anthropicInlineImageSchema, hasInlineToolMedia, mapRecognizedToolMediaBlocks } from '@shared/ai/toolMediaRef'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
-import type { CodePartData } from '@shared/data/types/uiParts'
+import { type CodePartData, readCherryMeta } from '@shared/data/types/uiParts'
+import { isPlainRecord } from '@shared/utils/type'
 
 /**
  * 内容类型常量定义
@@ -43,6 +48,14 @@ export interface TopicContentStats extends MessageContentStats {
   messages: number // 消息数量
 }
 
+export interface KnowledgeAttachment {
+  name: string
+  origin_name?: string
+  path: string
+  type: string
+  fileEntryId?: string
+}
+
 /**
  * 消息预处理结果
  */
@@ -51,7 +64,7 @@ export interface MessagePreprocessResult {
   text: string
 
   // 文件列表
-  files: FileMetadata[]
+  files: KnowledgeAttachment[]
 }
 
 /**
@@ -62,7 +75,7 @@ export interface TopicPreprocessResult {
   text: string
 
   // 文件列表
-  files: FileMetadata[]
+  files: KnowledgeAttachment[]
 }
 
 // ── Parts helpers ────────────────────────────────────────────────────
@@ -93,10 +106,6 @@ function getDataPart<T>(part: CherryMessagePart): Partial<T> | undefined {
     return part.data as Partial<T>
   }
   return undefined
-}
-
-function isToolPart(type: string): boolean {
-  return type.startsWith('tool-') || type === 'dynamic-tool'
 }
 
 function isImageFilePart(part: FilePartLike): boolean {
@@ -143,7 +152,7 @@ export function analyzeMessageContent(message: ExportableMessage): MessageConten
         break
       }
       default:
-        if (isToolPart(part.type)) stats.tools++
+        if (isToolUIPart(part)) stats.tools++
         break
     }
   }
@@ -155,19 +164,19 @@ export function analyzeMessageContent(message: ExportableMessage): MessageConten
  * 根据选择的内容类型，处理消息内容
  * 将选中的文本类型合并为字符串，提取文件列表
  */
-export function processMessageContent(
+export async function processMessageContent(
   message: ExportableMessage,
   selectedTypes: ContentType[]
-): MessagePreprocessResult {
+): Promise<MessagePreprocessResult> {
   const textParts: string[] = []
-  const files: FileMetadata[] = []
+  const files: KnowledgeAttachment[] = []
 
   // 提高查找效率
   const selectedTypeSet = new Set(selectedTypes)
 
-  getParts(message).forEach((part, index) => {
+  for (const [index, part] of getParts(message).entries()) {
     // 处理文本内容
-    const textContent = processTextlikePart(part, index, message.id, selectedTypeSet)
+    const textContent = await processTextlikePart(part, index, message.id, selectedTypeSet)
     if (textContent.trim()) {
       textParts.push(textContent)
     }
@@ -179,7 +188,7 @@ export function processMessageContent(
         files.push(fileContent)
       }
     }
-  })
+  }
 
   return {
     text: textParts.join('\n\n'),
@@ -199,12 +208,12 @@ const CANONICAL_PART_CONTENT_TYPES: Partial<Record<CherryMessagePart['type'], Co
 /**
  * 处理所选类型的文本内容
  */
-function processTextlikePart(
+async function processTextlikePart(
   part: CherryMessagePart,
   index: number,
   messageId: string,
   selectedTypes: Set<ContentType>
-): string {
+): Promise<string> {
   const partId = `${messageId}-part-${index}`
 
   const canonicalContentType = CANONICAL_PART_CONTENT_TYPES[part.type]
@@ -234,11 +243,31 @@ function processTextlikePart(
     }
 
     default: {
-      if (!isToolPart(part.type)) return ''
-      if (!selectedTypes.has(CONTENT_TYPES.TOOL_USE)) return ''
+      if (!selectedTypes.has(CONTENT_TYPES.TOOL_USE) || !isToolUIPart(part)) return ''
+      let output = part.state === 'output-error' ? part.resultProviderMetadata?.cherry?.deferredToolOutput : part.output
+      if (isDeferredToolOutput(output)) {
+        const result = await ipcApi.request('ai.tool.get_result', {
+          ...output.$deferredToolResult,
+          purpose: 'full',
+          allowExcerpt: false
+        })
+        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error('Tool result unavailable')
+        output = result.output
+      }
+
       const toolInfo = {
-        id: (part as { toolCallId?: string }).toolCallId ?? partId,
-        name: ''
+        id: part.toolCallId ?? partId,
+        name: getToolName(part),
+        state: part.state,
+        input: part.input ?? (part.state === 'output-error' && 'rawInput' in part ? part.rawInput : undefined),
+        errorText: part.errorText,
+        // Keep text alongside media without indexing the binary payload as base64.
+        output: mapRecognizedToolMediaBlocks(output, (block) => {
+          if (!isPlainRecord(block)) return block
+          if (hasInlineToolMedia(block)) return { type: block.type, mimeType: block.mimeType }
+          const image = anthropicInlineImageSchema.safeParse(block)
+          return image.success ? { type: 'image', mimeType: image.data.source.media_type } : block
+        }).output
       }
       return `<tool>\n${JSON.stringify(toolInfo, null, 2)}\n</tool>`
     }
@@ -248,14 +277,15 @@ function processTextlikePart(
 /**
  * 将非图片文件 part 转换为文件元信息（图片不计入文件列表）
  */
-function filePartToMetadata(part: CherryMessagePart): FileMetadata | null {
+function filePartToMetadata(part: CherryMessagePart): KnowledgeAttachment | null {
   if (part.type !== 'file') return null
   const filePart = part as FilePartLike
   if (isImageFilePart(filePart)) return null
   if (!filePart.url) return null
   return {
+    fileEntryId: readCherryMeta(part)?.fileEntryId,
     name: filePart.filename ?? '',
     path: filePartUrlToPath(filePart.url),
     type: filePart.mediaType ?? ''
-  } as FileMetadata
+  }
 }

@@ -4,6 +4,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import { getReplayRouteId } from '../replay/routePolicy'
 import type { AppProviderSettingsMap } from '../types'
+import type { PromptProgressSink } from '../utils/promptProgressFetch'
 import { resolveProviderAiSdkConfig } from './config'
 import type { ServingCredentialReceipt } from './credential'
 import { type ResolvedEndpoint, resolveProviderOptionsKey, resolveWireModelId } from './endpoint'
@@ -30,12 +31,14 @@ export async function resolveSdkConfig(
   model: Model,
   resolvedEndpoint: ResolvedEndpoint,
   apiKeyOverride?: string,
-  utilityTask?: boolean
+  utilityTask?: boolean,
+  promptProgressSink?: PromptProgressSink
 ): Promise<{ sdkConfig: SdkConfig; credentialReceipt: ServingCredentialReceipt }> {
   const { config, credentialReceipt } = await resolveProviderAiSdkConfig(provider, model, {
     apiKeyOverride,
     utilityTask,
-    resolvedEndpoint
+    resolvedEndpoint,
+    ...(promptProgressSink ? { promptProgressSink } : {})
   })
   return {
     sdkConfig: {

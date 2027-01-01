@@ -13,7 +13,6 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ExportableMessage } from '@renderer/types/messageExport'
-import { getErrorMessage } from '@renderer/utils/error'
 import { purifyMarkdownImages } from '@renderer/utils/markdownLight'
 import { getNamingTextContent } from '@renderer/utils/message/find'
 import { readDefaultModel, readQuickModel } from '@renderer/utils/model'
@@ -26,11 +25,15 @@ import { clampSurrogateBoundary } from '@shared/utils/text'
 const logger = loggerService.withContext('aiGeneration')
 const SUMMARY_MESSAGE_TEXT_LIMIT = 2000
 
+/**
+ * Names a conversation from its last messages. `error` is a localized message for an app-side
+ * failure, or the original thrown error so callers can classify and localize it.
+ */
 export async function fetchMessagesSummary({
   messages
 }: {
   messages: ExportableMessage[]
-}): Promise<{ text: string | null; error?: string }> {
+}): Promise<{ text: string | null; error?: unknown }> {
   let prompt = (await preferenceService.get('topic.naming_prompt')) || i18n.t('prompts.title')
   const model = await readQuickModel()
   if (!model) {
@@ -70,7 +73,7 @@ export async function fetchMessagesSummary({
     const result = removeSpecialCharactersForTopicName(text)
     return result ? { text: result } : { text: null, error: i18n.t('error.no_response') }
   } catch (error: unknown) {
-    return { text: null, error: getErrorMessage(error) }
+    return { text: null, error }
   }
 }
 

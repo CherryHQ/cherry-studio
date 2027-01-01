@@ -3,6 +3,7 @@ import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { BulkUpdateModelItem } from '@shared/data/api/schemas/models'
 import { type UniqueModelId } from '@shared/data/types/model'
 
@@ -104,6 +105,51 @@ describe('useModelById', () => {
     MockUseDataApiUtils.emitDataChange([{ endpoint: '/models/:uniqueModelId*' }])
 
     expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it('revalidates a mounted model on /models membership changes matching its id and ignores other ids', () => {
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    mockUseQuery.mockReturnValue({
+      data: mockModel1,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch,
+      mutate: vi.fn()
+    })
+    renderHook(() => useModelById('openai::gpt-4o'))
+
+    MockUseDataApiUtils.emitDataChange([
+      { endpoint: '/models', kind: 'membership', entityIds: ['anthropic::claude-3-opus'] }
+    ])
+    expect(refetch).not.toHaveBeenCalled()
+
+    MockUseDataApiUtils.emitDataChange([{ endpoint: '/models', kind: 'membership', entityIds: ['openai::gpt-4o'] }])
+    expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it('clears model when revalidation settles with NOT_FOUND even if SWR retains cached data, but preserves data on transient errors', () => {
+    mockUseQuery.mockReturnValue({
+      data: mockModel1,
+      isLoading: false,
+      isRefreshing: false,
+      error: DataApiErrorFactory.notFound('Model', 'openai/gpt-4o'),
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn()
+    })
+    const { result, rerender } = renderHook(() => useModelById('openai::gpt-4o'))
+    expect(result.current.model).toBeUndefined()
+
+    mockUseQuery.mockReturnValue({
+      data: mockModel1,
+      isLoading: false,
+      isRefreshing: false,
+      error: new Error('IPC timeout'),
+      refetch: vi.fn().mockResolvedValue(undefined),
+      mutate: vi.fn()
+    })
+    rerender()
+    expect(result.current.model).toBe(mockModel1)
   })
 })
 

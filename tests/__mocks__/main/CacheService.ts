@@ -11,6 +11,8 @@ import type {
 } from '@shared/data/cache/cacheSchemas'
 import type { CacheEntry, CacheSyncMessage } from '@shared/data/cache/cacheTypes'
 
+import { MemoryCache } from '../../../src/main/data/MemoryCache'
+
 /**
  * Mock CacheService for main process testing
  * Simulates the complete main process CacheService functionality
@@ -34,6 +36,12 @@ const mockBroadcastCalls: Array<{ message: CacheSyncMessage; senderWindowId?: nu
 export class MockMainCacheService {
   private static instance: MockMainCacheService
   private initialized = false
+
+  createMemoryScope(signal: AbortSignal, capacity: number) {
+    const scope = new MemoryCache('at', capacity)
+    signal.addEventListener('abort', () => scope.clear(), { once: true })
+    return scope
+  }
 
   private constructor() {}
 
@@ -151,6 +159,25 @@ export class MockMainCacheService {
     })
 
     return true
+  })
+
+  public deleteSharedByPrefix = vi.fn((prefix: string, options?: { broadcast?: boolean }): number => {
+    let deleted = 0
+    for (const key of [...mockSharedCache.keys()]) {
+      if (!key.startsWith(prefix)) continue
+      mockSharedCache.delete(key)
+      deleted += 1
+      if (options?.broadcast !== false) {
+        mockBroadcastCalls.push({
+          message: {
+            type: 'shared',
+            key,
+            value: undefined
+          }
+        })
+      }
+    }
+    return deleted
   })
 
   // ============ Persist Cache Methods ============

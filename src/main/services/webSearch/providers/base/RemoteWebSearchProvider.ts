@@ -59,6 +59,7 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
     overrides: {
       apiHost?: string
       credentials?: WebSearchCredentials
+      engine?: string
       engines?: readonly string[]
       timeoutMs?: number
       useDefaultResultCount?: boolean
@@ -69,7 +70,11 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
       // Image search is configurable in settings but is not wired into the desktop runtime dispatch.
       throw new WebSearchConfigError('capability_unsupported', 'Image search is not supported by this provider')
     }
-    const apiHost = overrides.apiHost ?? resolveProviderApiHost(this.provider, capability)
+    const feature = this.protocol.metadata.capabilities.find((item) => item.capability === capability)
+    const apiHost =
+      feature?.requiresApiHost === false
+        ? undefined
+        : (overrides.apiHost ?? resolveProviderApiHost(this.provider, capability))
     const common = {
       providerId: this.protocol.metadata.id,
       input,
@@ -91,6 +96,7 @@ export class RemoteWebSearchProvider extends BaseWebSearchProvider {
                 ...(overrides.useDefaultResultCount === undefined
                   ? {}
                   : { useDefaultResultCount: overrides.useDefaultResultCount }),
+                ...(overrides.engine === undefined ? {} : { engine: overrides.engine }),
                 ...(this.provider.id === 'searxng' ? { engines: overrides.engines ?? this.provider.engines } : {}),
                 ...(['bocha', 'querit', 'yuanbao'].includes(this.provider.id)
                   ? { excludeDomains: config.excludeDomains }

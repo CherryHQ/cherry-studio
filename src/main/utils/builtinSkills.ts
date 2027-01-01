@@ -44,6 +44,13 @@ export async function installBuiltinSkills(): Promise<void> {
     return sourcePath.startsWith(resourceSkillsPath + path.sep)
   })
 
+  // Builtins survive ordinary orphan reconciliation. Retire only the default-namespace copy.
+  try {
+    await skillService.uninstallBuiltinSkill('cherry-tool-guide', null)
+  } catch (error) {
+    logger.warn('Could not retire bundled tool guide', { error })
+  }
+
   let installed = 0
   // Process sequentially to avoid interleaved delete+insert on the skills
   // table when multiple builtins require a metadata refresh.

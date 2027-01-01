@@ -77,8 +77,11 @@ class DirectoryWatcherImpl implements DirectoryWatcher {
       this.completion.resolve()
     } else if (!this.closed) {
       if (event.kind === 'warning') logger.warn(event.message, { error: event.error })
-      else if (event.kind === 'error') this.reportError(new Error(event.message))
-      else if (event.kind === 'ready') this.emitter.fire(event)
+      else if (event.kind === 'error') {
+        const error: NodeJS.ErrnoException = new Error(event.message)
+        if (event.code) error.code = event.code
+        this.reportError(error)
+      } else if (event.kind === 'ready') this.emitter.fire(event)
       else this.handle(event)
     }
   }

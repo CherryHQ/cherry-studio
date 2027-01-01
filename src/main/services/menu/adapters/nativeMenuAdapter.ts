@@ -1,6 +1,6 @@
 import type { KeyboardEvent, MenuItem, MenuItemConstructorOptions } from 'electron'
 
-import type { ResolvedMenuItem } from '@shared/types/command'
+import type { NativePopupMenuItem } from '@shared/types/command'
 import type { CommandId } from '@shared/utils/command'
 
 export interface NativeMenuCommandExecutionContext {
@@ -9,7 +9,7 @@ export interface NativeMenuCommandExecutionContext {
   event: KeyboardEvent
 }
 
-export type NativeCommandMenuItem = Extract<ResolvedMenuItem<CommandId>, { type: 'command' }>
+export type NativeCommandMenuItem = Extract<NativePopupMenuItem<CommandId>, { type: 'command' }>
 
 export type NativeMenuItem =
   | NativeCommandMenuItem
@@ -17,6 +17,7 @@ export type NativeMenuItem =
   | {
       type: 'submenu'
       label: string
+      disabledReason?: string
       enabled?: boolean
       iconKey?: string
       children: NativeMenuItem[]
@@ -32,12 +33,14 @@ export type NativeMenuItem =
       type: 'custom'
       label: string
       enabled?: boolean
+      disabledReason?: string
       checked?: boolean
       accelerator?: string
       click: () => void
     }
 
 export interface NativeMenuTemplateOptions {
+  platform?: NodeJS.Platform
   registerAccelerator?: boolean
   executeCommand: (command: CommandId, context: NativeMenuCommandExecutionContext) => void
 }
@@ -50,11 +53,23 @@ const registerAcceleratorOption = (
 const enabledOption = (enabled: boolean | undefined): Pick<MenuItemConstructorOptions, 'enabled'> =>
   enabled === undefined ? {} : { enabled }
 
+const formatNativeMenuLabel = (
+  label: string,
+  enabled: boolean | undefined,
+  disabledReason: string | undefined,
+  platform: NodeJS.Platform
+): string => {
+  // Electron only shows menu tooltips on macOS. Escape mnemonic markers in the appended reason.
+  if (platform === 'darwin' || enabled !== false) return label
+  const reason = disabledReason?.trim()
+  return reason ? `${label} — ${reason.replaceAll('&', '&&')}` : label
+}
+
 export const toElectronMenuTemplate = (
   items: readonly NativeMenuItem[],
   options: NativeMenuTemplateOptions
 ): MenuItemConstructorOptions[] => {
-  const registerAccelerator = options.registerAccelerator ?? true
+  const { registerAccelerator = true, platform = process.platform } = options
 
   return items.map((item) => {
     if (item.type === 'separator') {
@@ -70,12 +85,16 @@ export const toElectronMenuTemplate = (
       }
     }
 
+    const label = formatNativeMenuLabel(item.label, item.enabled, item.disabledReason, platform)
+
     if (item.type === 'custom') {
       return {
-        label: item.label,
+        label,
+        toolTip: item.disabledReason,
         type: item.checked === undefined ? 'normal' : 'checkbox',
         checked: item.checked,
         accelerator: item.accelerator,
+        ...(item.accelerator ? registerAcceleratorOption(registerAccelerator) : {}),
         ...enabledOption(item.enabled),
         click: () => item.click()
       }
@@ -83,15 +102,17 @@ export const toElectronMenuTemplate = (
 
     if (item.type === 'submenu') {
       return {
-        label: item.label,
+        label,
         ...enabledOption(item.enabled),
+        toolTip: item.disabledReason,
         submenu: toElectronMenuTemplate(item.children, options)
       }
     }
 
     return {
-      label: item.label,
+      label,
       enabled: item.enabled,
+      toolTip: item.disabledReason,
       type: item.checked === undefined ? 'normal' : 'checkbox',
       checked: item.checked,
       accelerator: item.accelerator,

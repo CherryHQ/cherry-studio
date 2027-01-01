@@ -1,21 +1,36 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { FullAccessConfirmDialog, PermissionModeSelectItem } from '@renderer/components/PermissionModeOption'
 import { permissionModeCards } from '@renderer/utils/agent'
 
-import type { ChannelFormProps } from './channelTypes'
+import { allowedChatIds, allowedUserIds } from './channelSummary'
+import type { ChannelData, ChannelFormProps } from './channelTypes'
 
 const INHERIT_PERMISSION_MODE_VALUE = '__inherit'
+
+/** Names exactly who the channel's allowlists admit: a sender has to pass every list that is set. */
+function commandNoticeKey(config: ChannelData['config']) {
+  if (allowedUserIds(config).length) {
+    return allowedChatIds(config).length
+      ? 'agent.channels.security.assistantCommandsAllowedUsersInChats'
+      : 'agent.channels.security.assistantCommandsAllowedUsers'
+  }
+  return allowedChatIds(config).length
+    ? 'agent.channels.security.assistantCommandsAllowedChats'
+    : 'agent.channels.security.assistantCommandsAnyone'
+}
 
 export function ChannelPermissionMode({
   channel,
   onConfigChange,
   agentPermissionMode,
-  permissionModes
+  permissionModes,
+  isCherryAssistant
 }: ChannelFormProps) {
   const { t } = useTranslation()
+  const commandNoticeId = useId()
   const selectedCard = permissionModeCards.find((card) => card.mode === channel.permissionMode)
   const agentCard = permissionModeCards.find((card) => card.mode === agentPermissionMode)
   const cards = permissionModes
@@ -33,7 +48,7 @@ export function ChannelPermissionMode({
 
   return (
     <div className="flex flex-col gap-1">
-      <Label className="font-normal text-xs">{t('agent.channels.security.permissionMode')}</Label>
+      <Label className="text-xs font-normal">{t('agent.channels.security.permissionMode')}</Label>
       <Select
         value={channel.permissionMode ?? INHERIT_PERMISSION_MODE_VALUE}
         onValueChange={(value) => {
@@ -49,7 +64,11 @@ export function ChannelPermissionMode({
             permissionMode: value === INHERIT_PERMISSION_MODE_VALUE ? null : value
           })
         }}>
-        <SelectTrigger size="sm" className="w-full" aria-label={t('agent.channels.security.permissionMode')}>
+        <SelectTrigger
+          size="sm"
+          className="w-full"
+          aria-label={t('agent.channels.security.permissionMode')}
+          aria-describedby={isCherryAssistant ? commandNoticeId : undefined}>
           {/* Own children so the trigger stays one line: the items below can be two. */}
           <SelectValue>
             {selectedCard ? (
@@ -68,6 +87,11 @@ export function ChannelPermissionMode({
           ))}
         </SelectContent>
       </Select>
+      {isCherryAssistant && (
+        <span id={commandNoticeId} className="text-xs leading-5 text-muted-foreground">
+          {t(commandNoticeKey(channel.config))}
+        </span>
+      )}
       <FullAccessConfirmDialog
         open={fullAccessPending}
         onOpenChange={setFullAccessPending}

@@ -1,15 +1,22 @@
+import type { spawnSync as spawnSyncType } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
+
 const {
   appMock,
+  execFileMock,
+  execMock,
   loggerMock,
   handlersMock,
   ipcApiServiceMock,
   mainWindowServiceMock,
   mcpServerServiceMock,
+  openRouteInMainWindowMock,
   openSettingsInMainWindowMock,
   profileMock,
   protocolHandlers,
@@ -21,6 +28,14 @@ const {
     root: undefined as string | undefined,
     startupWindow: undefined as { isMinimized(): boolean; restore(): void; focus(): void; show(): void } | undefined
   }
+  const execMock = vi.fn((_cmd: string, cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+    cb?.(null, { stdout: '', stderr: '' })
+  })
+  const execFileMock = vi.fn(
+    (_file: string, _args: string[], cb?: (err: Error | null, res: { stdout: string; stderr: string }) => void) => {
+      cb?.(null, { stdout: '', stderr: '' })
+    }
+  )
   const appMock = {
     on: vi.fn(),
     removeListener: vi.fn(),
@@ -48,6 +63,7 @@ const {
   const mcpServerServiceMock = {
     createMany: vi.fn()
   }
+  const openRouteInMainWindowMock = vi.fn()
   const openSettingsInMainWindowMock = vi.fn()
   const platformMock = {
     isMac: false,
@@ -62,11 +78,14 @@ const {
   }
   return {
     appMock,
+    execFileMock,
+    execMock,
     loggerMock,
     handlersMock,
     ipcApiServiceMock,
     mainWindowServiceMock,
     mcpServerServiceMock,
+    openRouteInMainWindowMock,
     openSettingsInMainWindowMock,
     profileMock,
     protocolHandlers,
@@ -74,6 +93,11 @@ const {
     windowManagerMock
   }
 })
+
+vi.mock('node:child_process', () => ({
+  exec: execMock,
+  execFile: execFileMock
+}))
 
 vi.mock('electron', () => ({ app: appMock }))
 
@@ -117,6 +141,7 @@ vi.mock('@main/core/lifecycle', () => {
 })
 
 vi.mock('@main/services/mainWindowNavigation', () => ({
+  openRouteInMainWindow: openRouteInMainWindowMock,
   openSettingsInMainWindow: openSettingsInMainWindowMock
 }))
 
@@ -202,6 +227,52 @@ describe('ProtocolService', () => {
     expect(protocolHandlers.get('cherrystudio')).toEqual({
       executable: 'D:\\Apps\\Cherry Studio Portable.exe',
       args: []
+    })
+  })
+
+  describe('AppImage desktop entry', () => {
+    const appImage = '/home/alice/My Apps/Cherry Studio.AppImage'
+
+    it('keeps the original AppImage as the URL handler across different mounts', async () => {
+      platformMock.isLinux = true
+      vi.stubEnv('APPIMAGE', appImage)
+      using writeFile = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+      const resolvePath = application.getPath.bind(application)
+      using getPath = vi.spyOn(application, 'getPath')
+
+      for (const mount of ['/tmp/.mount_CherryA/cherry-studio', '/tmp/.mount_CherryB/cherry-studio']) {
+        getPath.mockImplementation((key, filename) => (key === 'app.exe_file' ? mount : resolvePath(key, filename)))
+        await new ProtocolService()['onAllReady']()
+      }
+
+      expect(writeFile).toHaveBeenCalledTimes(2)
+      for (const [target, content] of writeFile.mock.calls) {
+        expect(target).toBe('/mock/feature.protocol.desktop_entries/cherrystudio-url-handler.desktop')
+        const exec = String(content)
+          .split('\n')
+          .find((line) => line.startsWith('Exec='))
+        expect(exec).toContain(appImage)
+        expect(exec).not.toContain('/tmp/.mount_')
+        expect(exec).toMatch(/ %U$/)
+      }
+    })
+
+    it.each([
+      { scenario: 'non-Linux host', linux: false, image: appImage },
+      { scenario: 'isolated profile', linux: true, image: appImage, root: '/tmp/dev-profile' },
+      { scenario: 'missing AppImage', linux: true, image: undefined },
+      { scenario: 'relative path', linux: true, image: 'Cherry.AppImage' },
+      { scenario: 'line feed', linux: true, image: '/home/alice/Cherry\nStudio.AppImage' },
+      { scenario: 'carriage return', linux: true, image: '/home/alice/Cherry\rStudio.AppImage' }
+    ])('skips desktop registration ($scenario)', async ({ linux, image, root }) => {
+      platformMock.isLinux = linux
+      profileMock.root = root
+      vi.stubEnv('APPIMAGE', image)
+      using writeFile = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+
+      await service['onAllReady']()
+
+      expect(writeFile).not.toHaveBeenCalled()
     })
   })
 
@@ -323,8 +394,8 @@ describe('ProtocolService', () => {
 
       ;(service as any).handleProtocolUrl('cherrystudio://mcp/install?servers=secret')
 
-      const path = openSettingsInMainWindowMock.mock.calls[0][0] as string
-      expect(path).toMatch(/^\/settings\/mcp\/servers\?protocolInstallRequestId=[0-9a-f-]+$/)
+      const path = openRouteInMainWindowMock.mock.calls[0][0] as string
+      expect(path).toMatch(/^\/app\/marketplace\/mcp\?protocolInstallRequestId=[0-9a-f-]+$/)
       expect(path).not.toContain('Bearer')
       const [request] = service.listPendingMcpInstallRequests('main-1')
       expect(request).toEqual({ requestId: expect.any(String), servers })
@@ -506,6 +577,28 @@ describe('ProtocolService', () => {
       expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
     })
 
+    it('opens the main window on readiness if a tray launch dismissed the upgrade panel after relaunch', async () => {
+      await (service as any).onInit()
+      let focused = false
+      profileMock.startupWindow = {
+        isMinimized: () => false,
+        restore: () => {},
+        show: () => {},
+        focus: () => {
+          focused = true
+        }
+      }
+
+      getSecondInstanceHandler()({}, [])
+      expect(focused).toBe(true)
+      expect(mainWindowServiceMock.showMainWindow).not.toHaveBeenCalled()
+
+      // Tray launch dismisses the completed upgrade panel in WhenReady before onAllReady runs.
+      profileMock.startupWindow = undefined
+      await (service as any).onAllReady()
+      expect(mainWindowServiceMock.showMainWindow).toHaveBeenCalledTimes(1)
+    })
+
     it('queues a plain relaunch until the main window is ready on a hidden startup', async () => {
       await (service as any).onInit()
       getSecondInstanceHandler()({}, [])
@@ -544,5 +637,81 @@ describe('ProtocolService', () => {
     await markProtocolHandlingReady()
 
     expect(() => (service as any).handleProtocolUrl('not a url')).not.toThrow()
+  })
+
+  it('quotes Linux AppImage Exec paths per freedesktop Desktop Entry spec and runs update-desktop-database without a shell', async () => {
+    platformMock.isLinux = true
+    const appImagePath = '/home/user/My Apps/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
+    using writeFileMock = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+    vi.stubEnv('APPIMAGE', appImagePath)
+
+    await (service as any).onAllReady()
+
+    expect(writeFileMock).toHaveBeenCalledTimes(1)
+    const desktopContent = String(writeFileMock.mock.calls[0][1])
+    const exec = desktopContent
+      .split('\n')
+      .find((line) => line.startsWith('Exec='))
+      ?.slice(5)
+    expect(exec).toBe(
+      '"/home/user/My Apps/Cherry \\\\"Studio\\\\" 100%% \\\\$HOME \\\\`test\\\\`\\\\\\\\path.AppImage" %U'
+    )
+    // Parse the desktop entry string layer first, then the quoted command argument.
+    expect(exec).toMatch(/^(?:[^\\]|\\[\\snrt])*$/)
+    const command = exec?.replaceAll('\\\\', '\\')
+    const argument = command?.match(/^"((?:\\.|[^"\\])*)" %U$/)?.[1]
+    expect(argument?.replace(/\\([\\"`$])/g, '$1').replaceAll('%%', '%')).toBe(appImagePath)
+    expect(execFileMock).toHaveBeenCalledWith(
+      'update-desktop-database',
+      ['/mock/feature.protocol.desktop_entries'],
+      expect.any(Function)
+    )
+    expect(execMock).not.toHaveBeenCalled()
+  })
+  it('round-trips a generated desktop entry through GLib on Linux', async (context) => {
+    platformMock.isLinux = true
+    const appImagePath = '/tmp/Cherry "Studio" 100% $HOME `test`\\path.AppImage'
+    using writeFileMock = vi.spyOn(fs, 'writeFile').mockResolvedValue(undefined)
+    vi.stubEnv('APPIMAGE', appImagePath)
+
+    await (service as any).onAllReady()
+
+    // GLib reads the desktop key-file value before parsing the command argv.
+    // The optional native check runs without launching the executable.
+    const { spawnSync } = await vi.importActual<{ spawnSync: typeof spawnSyncType }>('node:child_process')
+    const parsed = spawnSync(
+      'python3',
+      [
+        '-c',
+        `
+import ctypes as c, json, sys
+try:
+    glib = c.CDLL("libglib-2.0.so.0")
+except OSError:
+    sys.exit(77)
+P, S, I = c.c_void_p, c.c_char_p, c.c_int
+glib.g_key_file_new.restype = P
+glib.g_key_file_load_from_data.argtypes = [P, S, c.c_size_t, I, c.POINTER(P)]
+glib.g_key_file_get_string.argtypes = [P, S, S, c.POINTER(P)]
+glib.g_key_file_get_string.restype = S
+glib.g_shell_parse_argv.argtypes = [S, c.POINTER(I), c.POINTER(c.POINTER(S)), c.POINTER(P)]
+data = sys.stdin.buffer.read()
+error = P()
+key = glib.g_key_file_new()
+assert glib.g_key_file_load_from_data(key, data, len(data), 0, c.byref(error)) and not error.value
+command = glib.g_key_file_get_string(key, b"Desktop Entry", b"Exec", c.byref(error))
+assert command and not error.value
+argc, argv = I(), c.POINTER(S)()
+assert glib.g_shell_parse_argv(command, c.byref(argc), c.byref(argv), c.byref(error)) and not error.value
+print(json.dumps([argv[i].decode("utf-8") for i in range(argc.value)]))
+`
+      ],
+      { input: String(writeFileMock.mock.calls[0][1]), encoding: 'utf8' }
+    )
+    if ((parsed.error && 'code' in parsed.error && parsed.error.code === 'ENOENT') || parsed.status === 77) {
+      context.skip('Python or GLib is unavailable')
+    }
+    expect(parsed.status, parsed.stderr).toBe(0)
+    expect(JSON.parse(parsed.stdout)).toEqual([appImagePath.replaceAll('%', '%%'), '%U'])
   })
 })

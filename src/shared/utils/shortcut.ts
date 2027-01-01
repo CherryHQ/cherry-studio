@@ -190,7 +190,7 @@ export const normalizeShortcutToken = (value: string): ShortcutToken | undefined
     return trimmed
   }
 
-  if (keyAliases[trimmed]) {
+  if (Object.hasOwn(keyAliases, trimmed)) {
     return keyAliases[trimmed]
   }
 
@@ -199,7 +199,7 @@ export const normalizeShortcutToken = (value: string): ShortcutToken | undefined
     return canonicalToken
   }
 
-  if (domCodeToToken[trimmed]) {
+  if (Object.hasOwn(domCodeToToken, trimmed)) {
     return domCodeToToken[trimmed]
   }
 
@@ -286,7 +286,7 @@ const acceleratorKeyMap: Record<string, ShortcutToken> = {
 }
 
 export const convertKeyToAccelerator = (key: string): ShortcutToken | undefined =>
-  acceleratorKeyMap[key] ?? normalizeShortcutToken(key)
+  Object.hasOwn(acceleratorKeyMap, key) ? acceleratorKeyMap[key] : normalizeShortcutToken(key)
 
 const getEventKeyToken = (event: KeyboardEventLike) => {
   const fromKey = convertKeyToAccelerator(event.key)

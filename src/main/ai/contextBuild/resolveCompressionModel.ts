@@ -1,8 +1,8 @@
 /**
  * Resolve a Cherry-side compression-model selector (`<providerId>::<modelId>`
  * UniqueModelId) into a `LanguageModelV3` via the SAME path the agent uses:
- * Provider+Model rows (DataApi) → `resolveSdkConfig` → `createExecutor`
- * → `executor.languageModel(modelId)`.
+ * Provider+Model rows (DataApi) → `resolveSdkConfig` → `createExecutor`.
+ * Resolve through the plugin chain when this destination requires redaction.
  *
  * Returns `null` (never throws) on any failure — the compress feature treats
  * null as "compression off" so a misconfigured model never breaks the chat.
@@ -12,13 +12,15 @@ import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai'
 
 import { createExecutor } from '@cherrystudio/ai-core'
 import { loggerService } from '@logger'
+import { buildConversationHeaders } from '@main/ai/provider/conversationHeader'
 import { resolveEffectiveEndpoint } from '@main/ai/provider/endpoint'
 import { resolveSdkConfig } from '@main/ai/provider/sdkConfig'
+import { redactionService } from '@main/ai/redaction/RedactionService'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
 
-import type { ConversationRef } from '../types'
+import type { AppProviderSettingsMap, ConversationRef } from '../types'
 import { resolveContextWindow } from './resolveContextWindow'
 
 const logger = loggerService.withContext('resolveCompressionModel')
@@ -65,20 +67,36 @@ export async function resolveCompressionModel(
     return null
   }
 
+  if (model.supportsChat === false) {
+    logger.warn('compression model does not support chat', { providerId, modelId })
+    return null
+  }
+
   try {
     const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
-    // App provider extensions are registered beyond the executor's built-in type union.
-    const executor = await createExecutor(
-      sdkConfig.providerId as Parameters<typeof createExecutor>[0],
-      sdkConfig.providerSettings as Parameters<typeof createExecutor>[1]
+    // The SDK barrel imports this resolver via buildAgentParams. Load it only when redaction is enabled.
+    const redaction = redactionService.isEnabled()
+      ? (await import('@main/ai/runtime/aiSdk')).maybeCreatePrivacyRedactionPlugin({
+          provider,
+          model,
+          sdkConfig,
+          request: { conversation }
+        })
+      : undefined
+    const executor = await createExecutor<AppProviderSettingsMap>(
+      sdkConfig.providerId,
+      sdkConfig.providerSettings,
+      redaction ? [redaction] : undefined
     )
-    const languageModel = await executor.languageModel(sdkConfig.modelId)
+    const languageModel = redaction
+      ? await executor.resolveLanguageModel(sdkConfig.modelId)
+      : await executor.languageModel(sdkConfig.modelId)
     return {
       languageModel: sdkConfig.conversationHeader
         ? wrapLanguageModel({
             model: languageModel,
             middleware: defaultSettingsMiddleware({
-              settings: { headers: { [sdkConfig.conversationHeader]: conversation.id } }
+              settings: { headers: buildConversationHeaders(sdkConfig.conversationHeader, conversation.id) }
             })
           })
         : languageModel,

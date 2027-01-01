@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Checkbox, InfoTooltip, Tooltip } from '@cherrystudio/ui'
+import { Checkbox, ControlRow, InfoTooltip, Tooltip } from '@cherrystudio/ui'
 import {
   groupPermissionsByNamespace,
   permissionLabel,
@@ -37,12 +37,12 @@ export const PermissionChecklist: FC<{
   return (
     <ul data-testid={testId} className="flex flex-col gap-3">
       {items.length === 0 ? (
-        <li className="text-muted-foreground text-xs">{emptyText}</li>
+        <li className="text-xs text-muted-foreground">{emptyText}</li>
       ) : (
         groupPermissionsByNamespace(items.map((item) => item.key)).map(({ namespace, leaves }) => (
           <li key={namespace} className="flex flex-col gap-1.5">
             <div className="flex items-center gap-1.5">
-              <span className="font-medium text-sm">{permissionNamespaceTitle(t, namespace)}</span>
+              <span className="text-sm font-medium">{permissionNamespaceTitle(t, namespace)}</span>
               <InfoTooltip content={permissionNamespaceDescription(t, namespace)} iconProps={{ size: 14 }} />
               {namespace === 'network' && hosts && hosts.length > 0 && (
                 <Tooltip
@@ -53,7 +53,7 @@ export const PermissionChecklist: FC<{
                       ))}
                     </div>
                   }>
-                  <span className="ml-1 cursor-default text-muted-foreground text-xs underline decoration-dotted underline-offset-2">
+                  <span className="ml-1 cursor-default text-xs text-muted-foreground underline decoration-dotted underline-offset-2">
                     {t('miniApp.permission.allowed_hosts')}
                   </span>
                 </Tooltip>
@@ -63,27 +63,24 @@ export const PermissionChecklist: FC<{
               {leaves.map((leaf) => {
                 const item = byKey.get(leaf)!
                 return (
-                  <label
+                  <ControlRow
                     key={leaf}
-                    className={cn(
-                      // Block-level on purpose: an inline-flex label sits on the line's baseline, and an empty
-                      // (unticked) checkbox has a different baseline from a ticked one — the row would jump.
-                      'flex items-center gap-1.5 text-sm',
-                      item.fixed ? 'cursor-not-allowed text-muted-foreground' : 'cursor-pointer'
-                    )}>
-                    <Checkbox
-                      size="sm"
-                      checked={item.checked}
-                      disabled={disabled || item.fixed}
-                      // The technical id would OVERRIDE the visible label for screen-reader
-                      // and voice-control users (WCAG 2.5.3), and the visible label alone is
-                      // ambiguous — "Read", "Write" and "Delete" each name two leaves in
-                      // different namespaces. The qualified form contains the visible word.
-                      aria-label={permissionLabel(t, leaf)}
-                      onCheckedChange={(checked) => onToggle(leaf, checked === true)}
-                    />
+                    className={cn('gap-1.5', item.fixed && 'cursor-not-allowed text-muted-foreground')}
+                    control={
+                      <Checkbox
+                        size="sm"
+                        checked={item.checked}
+                        disabled={disabled || item.fixed}
+                        // The technical id would OVERRIDE the visible label for screen-reader
+                        // and voice-control users (WCAG 2.5.3), and the visible label alone is
+                        // ambiguous — "Read", "Write" and "Delete" each name two leaves in
+                        // different namespaces. The qualified form contains the visible word.
+                        aria-label={permissionLabel(t, leaf)}
+                        onCheckedChange={(checked) => onToggle(leaf, checked === true)}
+                      />
+                    }>
                     <span>{permissionLeafLabel(t, leaf)}</span>
-                  </label>
+                  </ControlRow>
                 )
               })}
             </div>

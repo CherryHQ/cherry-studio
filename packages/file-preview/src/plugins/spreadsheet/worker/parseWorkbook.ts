@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs'
+import FormulaParser, { type FormulaErrorClass } from 'fast-formula-parser'
 import JSZip from 'jszip'
 
 import { assertZipLimits } from '../../../officeZipPreflight'
@@ -27,7 +28,7 @@ import {
   type SheetDataAccessor,
   type SheetLayoutAccessor
 } from './chartXmlParser'
-import { createFormulaEvaluator, type EvalContext, type FormulaCellRef } from './formulaEvaluator'
+import { createFormulaEvaluator, type EvalContext, type FormulaCellRef, workbookFormulaError } from './formulaEvaluator'
 import { dateToExcelSerial, formatCellValue } from './numberFormat'
 import { parseTheme, resolveColor, type ResolvedTheme } from './themeResolver'
 
@@ -83,15 +84,6 @@ function isRichTextValue(value: unknown): value is RichTextCellValue {
   return typeof value === 'object' && value !== null && Array.isArray((value as RichTextCellValue).richText)
 }
 
-interface HyperlinkCellValue {
-  text: unknown
-  hyperlink: string
-}
-
-function isHyperlinkValue(value: unknown): value is HyperlinkCellValue {
-  return typeof value === 'object' && value !== null && 'hyperlink' in value && 'text' in value
-}
-
 interface FormulaCellValue {
   formula?: string
   sharedFormula?: string
@@ -107,6 +99,10 @@ interface ErrorCellValue {
 
 function isErrorValue(value: unknown): value is ErrorCellValue {
   return typeof value === 'object' && value !== null && 'error' in value && !('formula' in value)
+}
+
+function isInvalidDate(value: unknown): boolean {
+  return value instanceof Date && Number.isNaN(value.getTime())
 }
 
 /**
@@ -619,8 +615,9 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
   const pendingFormulas: PendingFormulaCell[] = []
   // Formula/chart reads reuse the render cell tables rather than duplicating every value into a second string-keyed Map.
   const sheetCellsByName = new Map<string, Record<string, CellRenderModel>>()
-  // Render cells keep ISO strings for dates; formulas and charts need Excel serials, so only date cells need overrides.
+  // Render cells keep dates and errors as strings. Calculations need date serials and typed errors.
   const formulaDateSerialsBySheet = new Map<string, Map<number, number>>()
+  const formulaErrors = new Map<string, FormulaErrorClass>()
   const axisIndexesBySheet = new Map<string, SheetAxisIndexes>()
 
   const setFormulaDateSerial = (sheetName: string, row: number, col: number, serial: number): void => {
@@ -651,10 +648,20 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
     worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       if (row.cellCount > MAX_COLS) warnings.add('sheet-truncated')
       forEachExistingCell(row, (cell, colNumber) => {
+        const hyperlink = cell.hyperlink
+        if (hyperlink) {
+          // ExcelJS moves a linked cell's value or cached formula result into model.text when loading the worksheet.
+          const model = cell.model
+          if (model.formula || model.sharedFormula) {
+            cell.model = { ...model, type: ExcelJS.ValueType.Formula, result: model.text }
+          } else {
+            cell.value = model.text ?? null
+          }
+        }
         const value = cell.value
         const style = buildCellStyle(cell, theme, warnings)
 
-        if ((value === null || value === undefined) && !style) {
+        if ((value === null || value === undefined) && !style && !hyperlink) {
           return
         }
 
@@ -669,6 +676,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         const styleId = styleTable.intern(style)
         const key = `${rowNumber}:${colNumber}`
         const cellModel: CellRenderModel = { text: '', styleId }
+        if (hyperlink) cellModel.hyperlink = hyperlink
 
         if (value === null || value === undefined) {
           cellModel.text = ''
@@ -677,8 +685,8 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isFormulaValue(value)) {
-          // ExcelJS omits zero and false from the cell.value copy but preserves them in cell.result.
-          const result = cell.result
+          // ExcelJS omits zero/false from cell.value (kept in cell.result) and turns date-formatted non-numeric caches into Invalid Date.
+          const result = isInvalidDate(cell.result) ? undefined : cell.result
           // ExcelJS value.formula exists only on regular formulas and shared-formula masters. Shared-formula
           // dependents only have sharedFormula (the master address). cell.formula returns the formula shifted to
           // the current position.
@@ -686,6 +694,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
 
           if (result !== undefined) {
             const errorStr = errorResultToString(result)
+            if (errorStr !== undefined) formulaErrors.set(`${sheetKey}!${key}`, workbookFormulaError(errorStr))
             const dateResult = result instanceof Date ? result : null
             const rawResult: string | number | boolean | null =
               errorStr !== undefined
@@ -724,17 +733,9 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (isErrorValue(value)) {
+          formulaErrors.set(`${sheetKey}!${key}`, workbookFormulaError(value.error))
           cellModel.raw = value.error
           cellModel.text = value.error
-          cells[key] = cellModel
-          return
-        }
-
-        if (isHyperlinkValue(value)) {
-          cellModel.hyperlink = value.hyperlink
-          const text = typeof value.text === 'string' ? value.text : String(value.text)
-          cellModel.raw = text
-          cellModel.text = text
           cells[key] = cellModel
           return
         }
@@ -749,6 +750,11 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
         }
 
         if (value instanceof Date) {
+          if (isInvalidDate(value)) {
+            cellModel.text = ''
+            cells[key] = cellModel
+            return
+          }
           cellModel.raw = value.toISOString()
           cellModel.text = formatCellValue(value, cell.numFmt, date1904)
           cells[key] = cellModel
@@ -934,7 +940,7 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
           // The parser treats null as a blank cell and may silently count it as zero.
           throw new Error(`Cannot evaluate referenced formula at ${refKey}`)
         }
-        return readParsedCellValue(ref.sheet, ref.row, ref.col)
+        return formulaErrors.get(refKey) ?? readParsedCellValue(ref.sheet, ref.row, ref.col)
       }
     }
     evaluator = createFormulaEvaluator(evalContext, FORMULA_BUDGET_MS)
@@ -952,7 +958,8 @@ export async function parseWorkbook(data: ArrayBuffer, fileName: string): Promis
       if (!cellModel) continue
 
       if (outcome.state === 'evaluated') {
-        const value = outcome.value ?? null
+        const value =
+          outcome.value instanceof FormulaParser.FormulaError ? outcome.value.error : (outcome.value ?? null)
         cellModel.raw = value
         cellModel.formulaState = 'evaluated'
         cellModel.text = formatCellValue(value, pending.numFmt, date1904)

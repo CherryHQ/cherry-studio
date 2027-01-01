@@ -14,17 +14,21 @@ export function AccountSignOutButton({ className }: { className?: string }) {
   if (status?.phase !== 'signed-in') return null
 
   return (
-    <div className={cn('border-border-subtle border-t pt-4', className)}>
-      <Button variant="outline" size="sm" loading={isRevokingSession} onClick={() => setConfirmOpen(true)}>
+    <div className={cn('border-t border-border-subtle pt-4', className)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="text-muted-foreground"
+        loading={isRevokingSession}
+        onClick={() => setConfirmOpen(true)}>
         {!isRevokingSession ? <LogOut className="size-4 text-muted-foreground" aria-hidden /> : null}
         {t('settings.provider.cherry_cloud.logout')}
       </Button>
       <ConfirmDialog
-        contentClassName="gap-3 p-4 sm:max-w-sm"
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title={
-          <span className="wrap-anywhere leading-snug">
+          <span className="leading-snug wrap-anywhere">
             {status.displayName
               ? t('settings.provider.cherry_cloud.logout_confirm_account', { displayName: status.displayName })
               : t('settings.provider.cherry_cloud.logout_confirm_title')}

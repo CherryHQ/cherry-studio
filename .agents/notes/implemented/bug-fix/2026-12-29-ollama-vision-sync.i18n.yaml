@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-ollama-vision-sync.md
+2026-12-29-ollama-vision-sync.md: fe4233fb43fce11a196c90c85f6a88c93b42aa7d
+2026-12-29-ollama-vision-sync.zh.md: 15831ccd9706241f39c7a284883865d7d0366a9d

@@ -1,5 +1,10 @@
-import { getSafeAiSdkErrorDiscriminants, getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import {
+  getProxy403ErrorMessage,
+  getSafeAiSdkErrorDiscriminants,
+  getSafeProviderErrorMessage
+} from '@shared/ai/providerError'
 import { redactSecretText, redactUrlParams } from '@shared/utils/redaction'
+import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import { redactToShape } from './redactToShape'
 
@@ -67,11 +72,16 @@ function collectErrorContext(error: unknown, depth: number, hideMessage: boolean
 
   if (typeof source.name === 'string') context.errorName = safeText(source.name, MAX_MESSAGE_CHARS)
   const message = typeof source.message === 'string' ? source.message : getSafeProviderErrorMessage({ data: source })
-  if (typeof source.message === 'string' || message) {
+  // The fixed text carries no upstream content, and the log scan needs it to tell a gateway page from a refused key.
+  const gatewayRejection = getProxy403ErrorMessage(error)
+  if (gatewayRejection) {
+    context.errorMessage = gatewayRejection
+  } else if (typeof source.message === 'string' || message) {
     context.errorMessage = hideMessage ? redactToShape(message) : safeText(message, MAX_MESSAGE_CHARS)
   }
   if (!hideMessage && typeof source.stack === 'string') {
-    context.stack = redactSecretText(source.stack).slice(0, MAX_STACK_CHARS)
+    const stack = redactSecretText(source.stack)
+    context.stack = stack.slice(0, clampSurrogateBoundary(stack, MAX_STACK_CHARS))
   }
   if (typeof source.url === 'string') context.url = safeUrl(source.url)
   // Node errno (`ECONNREFUSED`) and JSON-RPC codes — the most stable anchors the log scan has.

@@ -12,7 +12,13 @@ import { agentSessionTable } from './agentSession'
 export type AgentSessionContextRuntimeKind = 'pi-durable' | 'claude-code' | 'local'
 
 export interface AgentSessionContextRuntimeMeta {
-  configDir: string
+  configDir?: string
+  /** SHA-256 digest of the last fallback `<agent_instructions>` delivered into this native thread. */
+  injectedPromptHash?: string
+  /** SHA-256 digest of the last `<agent_identity>` snapshot delivered into this native thread. */
+  injectedIdentityHash?: string
+  /** SHA-256 digest of the last `<attached_skills>` snapshot delivered into this native thread. */
+  injectedSkillsHash?: string
 }
 
 export interface ClaudeCodeReplayState {
@@ -24,7 +30,7 @@ export interface ClaudeCodeReplayState {
 export type ClaudeCodeReplayEntry = ClaudeCodeReplayState | 'ambiguous' | null
 
 export interface AgentSessionProjectionState {
-  referenceHistory?: boolean
+  nativePrefixDiverged?: boolean
   claudeCodeReplay?: Record<string, ClaudeCodeReplayEntry>
   root?: {
     version?: 2 | 3
@@ -65,8 +71,13 @@ export const agentSessionContextTable = sqliteTable(
   },
   (t) => [
     index('agent_session_context_durable_store_status_idx').on(t.durableStoreId, t.status),
+    index('agent_session_context_durable_native_idx').on(t.durableStoreId, t.nativeThreadId),
     index('agent_session_context_session_status_idx').on(t.sessionId, t.status),
     index('agent_session_context_local_provider_idx').on(t.localProviderId),
+    index('agent_session_context_kind_native_idx').on(t.runtimeKind, t.nativeThreadId),
+    index('agent_session_context_active_status_idx')
+      .on(t.status)
+      .where(sql`${t.status} IN ('pending', 'active')`),
     uniqueIndex('agent_session_context_child_uniq').on(t.parentContextId, t.nativeThreadId),
     uniqueIndex('agent_session_context_durable_native_uniq')
       .on(t.sessionId, t.durableStoreId, t.nativeThreadId)

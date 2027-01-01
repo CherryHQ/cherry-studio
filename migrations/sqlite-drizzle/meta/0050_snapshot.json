@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "8b734128-0175-441f-9404-5c3038539358",
+  "id": "0e6cd1d1-f5ae-435c-89a0-5bd57d8c667f",
   "prevId": "8b0da1c6-2a7a-4f74-ab7c-50298fd1cf2b",
   "tables": {
     "agent": {
@@ -7477,20 +7477,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "provider_metadata": {
-          "name": "provider_metadata",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "metadata_sources": {
-          "name": "metadata_sources",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "context_window": {
           "name": "context_window",
           "type": "integer",
@@ -7535,6 +7521,13 @@
         },
         "pricing": {
           "name": "pricing",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "custom_parameters": {
+          "name": "custom_parameters",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

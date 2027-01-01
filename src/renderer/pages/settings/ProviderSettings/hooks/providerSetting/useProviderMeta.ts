@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { hasVisibleProviderApiOptions } from '@renderer/pages/settings/ProviderSettings/utils/providerApiOptions'
 import { getFancyProviderName } from '@renderer/pages/settings/ProviderSettings/utils/providerDisplay'
+import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import { isAwsBedrockProvider, isAzureOpenAIProvider, isVertexProvider, matchesPreset } from '@shared/utils/provider'
 
 /** Exposes read-only provider presentation metadata used across provider settings. */
@@ -27,7 +28,8 @@ export function useProviderMeta(providerId: string) {
       isCherryIN: provider ? matchesPreset(provider, 'cherryin') : false,
       isDmxapi,
       isChineseUser: i18n.language.startsWith('zh'),
-      showApiOptionsButton: provider ? hasVisibleProviderApiOptions(provider) : false,
+      showApiOptionsButton:
+        provider && provider.id !== LOCAL_LLM_PROVIDER_ID ? hasVisibleProviderApiOptions(provider) : false,
       isApiKeyFieldVisible: !hideApiInput && !hideApiKeyInput,
       isConnectionFieldVisible: !hideApiInput && !isDmxapi
     }
