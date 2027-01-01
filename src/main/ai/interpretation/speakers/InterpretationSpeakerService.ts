@@ -22,7 +22,11 @@ export class InterpretationSpeakerService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.onStateChanged((state) => this.follow(state)))
     this.registerDisposable(sessions.onAudio((chunk) => this.run?.write(chunk)))
-    this.registerDisposable(sessions.onCaption((segment) => this.run?.caption(segment)))
+    this.registerDisposable(
+      sessions.onSessionEvent((event) => {
+        if (event.type === 'segment') this.run?.caption(event.segment)
+      })
+    )
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(SWITCH, (enabled) => {
         // Switched on again, it waits for the next session: the voices heard so far are forgotten.

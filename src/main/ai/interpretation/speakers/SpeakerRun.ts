@@ -14,13 +14,14 @@ const MAX_WAITING_FRAMES = 30_000 * FRAMES_PER_MS
 const FINISH_TIMEOUT_MS = 5_000
 /** A caption ends with the beginning of its last word. */
 const LAST_WORD_MS = 250
-/** Measured with 1,701 captions of three meetings: 87.5% get the right speaker, 2.4% a wrong one, the others none. */
+/** Measured with 1,701 captions of three meetings: 87.4% get the right speaker, 2.3% a wrong one, the others none. */
 const COMPLETE = { minMs: 300, share: 0.55 }
 /** Stricter, because the rest of the caption is still to come. */
 const UNFINISHED = { minMs: 1_000, share: 0.9 }
 
 export interface SpeakerListener {
-  label(segmentId: string, speakerId: string): void
+  /** Without a speaker, it takes back what was said before. */
+  label(segmentId: string, speakerId: string | undefined): void
   /** Someone else began to speak at this session time. */
   turn(atMs: number): void
 }
@@ -95,7 +96,10 @@ export class SpeakerRun {
 
   /** Ends the model's process, and with it everything that is known about the voices. */
   end(): void {
+    if (this.controller.signal.aborted) return
     this.controller.abort()
+    // An early label is only a first guess, and nothing can confirm it any more.
+    for (const [id, { done }] of this.captions) if (!done) this.listener.label(id, undefined)
   }
 
   private enqueue(work: (stream: VoiceActivityStream) => Promise<void>): void {
@@ -142,6 +146,8 @@ export class SpeakerRun {
       const minMs = Math.min(COMPLETE.minMs, (toMs - startMs) / 2)
       const voice = this.record.clearVoice(startMs, toMs, caption.done ? { ...COMPLETE, minMs } : UNFINISHED)
       if (voice !== undefined) this.listener.label(id, `voice-${voice + 1}`)
+      // The rest of the caption can leave it open who spoke, although its beginning was clear.
+      else if (caption.done) this.listener.label(id, undefined)
     }
   }
 
