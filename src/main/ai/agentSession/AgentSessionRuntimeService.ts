@@ -3093,6 +3093,11 @@ export class AgentSessionRuntimeService extends BaseService {
     return !!this.entries.get(sessionId)?.slashCommandRequestId
   }
 
+  hasBackgroundWork(sessionId: string): boolean {
+    const entry = this.entries.get(sessionId)
+    return Boolean(entry && hasAgentSessionRuntimeBackgroundWork(entry.runtimeState))
+  }
+
   /**
    * @deprecated Prefer `getSessionBusyState(sessionId, { scope: 'archive' }).busy` so the
    * checked readiness scope is explicit at every call site.

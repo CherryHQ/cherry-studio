@@ -552,9 +552,14 @@ drainage, ordered content and final persistence do. For **interactive** replies
 composer stays usable while background subagents keep running; connection occupancy retains the
 native owner, `AgentBackgroundTaskSegment` exposes per-task stop controls, and later background
 notifications append to an existing assistant reply via `startBackgroundContinuationTurn()`.
-Cross-session headless deliveries check `scope: 'runtime'` (which includes background occupancy) and
-resume when `onRuntimeIdle` fires after background work releases or the connection disconnects,
-avoiding a rebuild wait that would re-lock an interactive session.
+Cross-session headless deliveries and idle-only headless admission checks (`startAgentSessionRun` and
+the post-`prepareBranch` `requireIdle` recheck in `AgentChatContextProvider`) check
+`scope: 'runtime'` (which includes background occupancy) and resume when `onRuntimeIdle` fires after
+background work releases or the connection disconnects, avoiding a rebuild wait that would re-lock an
+interactive session. While `AgentSessionRuntimeService.hasBackgroundWork(sessionId)` is true,
+`SessionMcpGateway` skips `rotateTurn()` on foreground `success` terminal events and `onRuntimeIdle`
+so in-flight background MCP calls survive foreground settlement; `paused`, `error`, background
+completion, and connection teardown still abort immediately.
 Before terminal persistence begins, an error or pause replaces held intermediate success;
 later success cannot erase that failure or pause. Events after settlement cannot reopen the reply.
 The model still chooses foreground/background through the native tool arguments. A resident command
@@ -1482,6 +1487,9 @@ reclamation remaps each retired extension by its un-namespaced base name so isol
 `cherry.desktop-child` and do not receive `cherry.desktop`.
 
 Children use the same independent projection/archive and `ai.projection.*` transport.
+Non-root Pi Durable child approvals use `presentation: 'message'` (matching Claude Code) so
+approvals requested while the parent is streaming persist in independent rows and clear cleanly even
+after foreground reply settlement.
 Background occupancy retains the native owner. Attributed background-result facts keep the owning
 **headless** Main reply open through child reports and parent summarization, while interactive
 replies settle on foreground completion and append later background notifications to the existing

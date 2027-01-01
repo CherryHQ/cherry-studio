@@ -535,15 +535,21 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw DataApiErrorFactory.conflict('Execution is no longer active')
     }
 
+    if (
+      ctx?.requireIdle &&
+      application
+        .get('AgentSessionRuntimeService')
+        .getSessionBusyState(validated.sessionId, { scope: validated.headless ? 'runtime' : 'foreground' }).busy
+    ) {
+      throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
+    }
+
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
     if (
       application.get('AgentSessionRuntimeService').getSessionBusyState(validated.sessionId, { scope: 'foreground' })
         .busy
     ) {
-      if (ctx?.requireIdle) {
-        throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
-      }
       if (req.expectedTurnId !== undefined) {
         const activeTurnId = (
           runtime as { getActiveSteerableTurnId?: (sessionId: string) => string | undefined }

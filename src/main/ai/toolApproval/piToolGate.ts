@@ -292,8 +292,10 @@ export function createPiInteractionPorts(
       const immediate = await modeReevaluation.reevaluate()
       if (immediate) return immediate
     }
-    const presentation = ctx.getInteractionState().userResponse
-    if (presentation === 'unavailable') return undefined
+    const userResponse = ctx.getInteractionState().userResponse
+    if (userResponse === 'unavailable') return undefined
+    // Subagent approvals must outlive foreground reply settlement independently of the root stream.
+    const presentation = call.thread !== root() ? 'message' : userResponse
     // Durable stores can reuse thread and task numbers, even after an edit in the same session.
     const id = `behavior:${randomUUID()}`
     const providerMetadata = {

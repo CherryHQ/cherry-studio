@@ -177,6 +177,37 @@ beforeEach(() => {
 
 describe('desktop facts and approvals through the shared behavior gate', () => {
   // Catch session-wide shell grants bypassing each invocation or role constraints on a child.
+  it('uses message presentation for subagent approvals while preserving root stream and headless denial', async () => {
+    const interactive = buildGate({
+      getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
+    })
+    const childPending = interactive.handler(
+      { ...toolEvent('bash', { command: 'rm data' }), parentToolCallId: 'parent' },
+      { child: true }
+    )
+    await vi.waitFor(() => expect(interactive.emitted).toHaveLength(1))
+    expect(interactive.emitted[0].request.presentation).toBe('message')
+    expect(interactive.emitted[0].request.providerMetadata).toMatchObject({
+      cherry: { parentToolCallId: 'parent' }
+    })
+    toolApprovalRegistry.dispatch(interactive.emitted[0].request.approvalId, { approved: true })
+    await expect(childPending).resolves.toBeUndefined()
+
+    const rootPending = interactive.handler(toolEvent('bash', { command: 'rm data' }), extCtx)
+    await vi.waitFor(() => expect(interactive.emitted).toHaveLength(2))
+    expect(interactive.emitted[1].request.presentation).toBe('stream')
+    toolApprovalRegistry.dispatch(interactive.emitted[1].request.approvalId, { approved: true })
+    await expect(rootPending).resolves.toBeUndefined()
+
+    const headless = buildGate({
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+    })
+    await expect(
+      headless.handler({ ...toolEvent('bash', { command: 'rm data' }), parentToolCallId: 'parent' }, { child: true })
+    ).resolves.toMatchObject({ block: true, reason: expect.any(String) })
+    expect(headless.emitted).toHaveLength(0)
+  })
+
   it('asks again for each risky command in auto mode', async () => {
     const { handler, emitted } = buildGate({
       getPermissionMode: () => 'auto'

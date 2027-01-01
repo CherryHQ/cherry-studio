@@ -308,6 +308,129 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
     await gateway.dispose()
   })
 
+  it('keeps background MCP calls alive across foreground success settlement until background clears or aborts', async () => {
+    MockApplicationUtils.resetServices()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockReset()
+    mcpApprovalMocks.approveLocalLeasedMcpTool.mockResolvedValue(undefined)
+
+    const terminalListeners = new Set<
+      (event: { sessionId: string; status?: 'success' | 'paused' | 'error'; boundary?: 'turn' | 'row-roll' }) => void
+    >()
+    const idleListeners = new Set<(event: { sessionId: string }) => void>()
+    let backgroundActive = true
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      onTurnTerminal: (
+        cb: (event: {
+          sessionId: string
+          status?: 'success' | 'paused' | 'error'
+          boundary?: 'turn' | 'row-roll'
+        }) => void
+      ) => {
+        terminalListeners.add(cb)
+        return { dispose: () => terminalListeners.delete(cb) }
+      },
+      onRuntimeIdle: (cb: (event: { sessionId: string }) => void) => {
+        idleListeners.add(cb)
+        return { dispose: () => idleListeners.delete(cb) }
+      },
+      getLiveAssistantMessageId: () => undefined,
+      hasBackgroundWork: () => backgroundActive,
+      getSessionBusyState: (_sid: string, opts?: { scope?: string }) =>
+        opts?.scope === 'runtime' && backgroundActive
+          ? { busy: true as const, reason: 'background_work' as const }
+          : { busy: false as const },
+      getInteractionState: () => ({ currentTurn: 'interactive' as const, userResponse: 'stream' as const })
+    })
+
+    let observedSignal: AbortSignal | undefined
+    let releaseCall: (() => void) | undefined
+    const tool: GatewayToolDescriptor = {
+      canonicalKey: 'knowledge/kb_search',
+      wirePrefix: 'knowledge',
+      rawToolName: 'kb_search',
+      target: { kind: 'builtin', serverId: 'knowledge' },
+      tool: { name: 'kb_search', description: 'Search KB', inputSchema: { type: 'object', properties: {} } },
+      providerId: 'builtin'
+    }
+    const provider = makeProvider('builtin', [tool], {
+      callImpl: async (_descriptor, _args, callCtx) => {
+        const signal = callCtx.signal
+        observedSignal = signal
+        return new Promise((resolve, reject) => {
+          const onAbort = () => reject(signal.reason ?? new Error('This operation was aborted'))
+          if (signal.aborted) {
+            onAbort()
+            return
+          }
+          signal.addEventListener('abort', onAbort, { once: true })
+          releaseCall = () => {
+            signal.removeEventListener('abort', onAbort)
+            resolve({ content: [{ type: 'text', text: 'background-ok' }] })
+          }
+        })
+      }
+    })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-bg',
+      sessionId: 's-bg',
+      agentId: 'a1',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      providers: [provider.provider],
+      disabledTools: () => []
+    })
+
+    const sessionId = await initSession(gateway)
+    const callTool = (id: number) =>
+      postJsonRpc(gateway, sessionId, {
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name: 'knowledge__kb_search', arguments: {} }
+      })
+
+    // 1. Foreground success settlement + onRuntimeIdle during active background work keeps the call alive.
+    observedSignal = undefined
+    releaseCall = undefined
+    const first = callTool(2)
+    await vi.waitFor(() => expect(observedSignal).toBeDefined())
+    for (const listener of terminalListeners) listener({ sessionId: 's-bg', status: 'success', boundary: 'turn' })
+    for (const listener of idleListeners) listener({ sessionId: 's-bg' })
+    expect(observedSignal!.aborted).toBe(false)
+    releaseCall!()
+    const firstResult = await first
+    expect(firstResult.json.result.isError).not.toBe(true)
+    expect(firstResult.json.result.content[0].text).toBe('background-ok')
+
+    // 2. Once background work clears, onRuntimeIdle aborts any lingering call.
+    observedSignal = undefined
+    releaseCall = undefined
+    const second = callTool(3)
+    await vi.waitFor(() => expect(observedSignal).toBeDefined())
+    for (const listener of terminalListeners) listener({ sessionId: 's-bg', status: 'success', boundary: 'turn' })
+    expect(observedSignal!.aborted).toBe(false)
+    backgroundActive = false
+    for (const listener of idleListeners) listener({ sessionId: 's-bg' })
+    const secondResult = await second
+    expect(observedSignal!.aborted).toBe(true)
+    expect(secondResult.json.result.isError).toBe(true)
+
+    // 3. Explicit paused/error terminal events still abort immediately even while background work is active.
+    for (const [idx, status] of (['paused', 'error'] as const).entries()) {
+      backgroundActive = true
+      observedSignal = undefined
+      releaseCall = undefined
+      const pending = callTool(4 + idx)
+      await vi.waitFor(() => expect(observedSignal).toBeDefined())
+      for (const listener of terminalListeners) listener({ sessionId: 's-bg', status, boundary: 'turn' })
+      const abortedResult = await pending
+      expect(observedSignal!.aborted).toBe(true)
+      expect(abortedResult.json.result.isError).toBe(true)
+    }
+    await gateway.dispose()
+  })
+
   it('rejects prepareCall and re-validates verifyBinding before executing provider.callTool', async () => {
     MockApplicationUtils.resetServices()
     mcpApprovalMocks.approveLocalLeasedMcpTool.mockReset()

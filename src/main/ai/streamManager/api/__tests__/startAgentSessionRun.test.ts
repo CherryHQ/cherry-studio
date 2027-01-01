@@ -25,9 +25,10 @@ const prepareDispatchMock = vi.fn((primary: StreamListener, req: { topicId: stri
   })
 })
 
-const { sessionGetById, runtimeBusy } = vi.hoisted(() => ({
+const { sessionGetById, runtimeBusy, backgroundBusy } = vi.hoisted(() => ({
   sessionGetById: vi.fn(),
-  runtimeBusy: vi.fn(() => false)
+  runtimeBusy: vi.fn(() => false),
+  backgroundBusy: vi.fn(() => false)
 }))
 
 vi.mock('../../context/AgentChatContextProvider', () => ({
@@ -45,8 +46,13 @@ vi.mock('@application', () => ({
       if (name === 'AiStreamManager') return managerHolder.current
       if (name === 'AgentSessionRuntimeService')
         return {
-          getSessionBusyState: () =>
-            runtimeBusy() ? { busy: true, reason: 'foreground_busy' as const } : { busy: false as const },
+          getSessionBusyState: (_sessionId: string, options?: { scope?: string }) => {
+            if (runtimeBusy()) return { busy: true, reason: 'foreground_busy' as const }
+            if (options?.scope === 'runtime' && backgroundBusy()) {
+              return { busy: true, reason: 'background_work' as const }
+            }
+            return { busy: false as const }
+          },
           isSessionBusy: runtimeBusy
         }
       throw new Error(`startAgentSessionRun.test: unexpected application.get('${name}')`)
@@ -75,6 +81,7 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     prepareDispatchMock.mockClear()
     sessionGetById.mockReset().mockReturnValue({ agentId: 'agent-1' })
     runtimeBusy.mockReset().mockReturnValue(false)
+    backgroundBusy.mockReset().mockReturnValue(false)
 
     const Ctor = AiStreamManager as unknown as new () => ManagerInstance
     const manager = new Ctor()
@@ -264,5 +271,36 @@ describe('startAgentSessionRun — per-topic dispatch serialization', () => {
     })
 
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ listeners: [task, channel, runtimeTerminal] }))
+  })
+
+  it('rejects idle-only headless runs while background work is active without blocking interactive runs', async () => {
+    backgroundBusy.mockReturnValue(true)
+
+    const headless = startAgentSessionRun({
+      sessionId: 's',
+      userParts: [text('channel msg')],
+      listeners: [listener('channel')],
+      headless: true,
+      requireIdle: { expectedAgentId: 'agent-1' }
+    })
+    await flush()
+    // Drain any unexpectedly started prepare promise so baseline fails on assertion instead of timing out.
+    while (prepareResolvers.length > 0) prepareResolvers.shift()!()
+    await expect(headless).resolves.toEqual({ mode: 'not-started', reason: 'busy' })
+
+    expect(prepareDispatchMock).not.toHaveBeenCalled()
+    expect(sendSpy).not.toHaveBeenCalled()
+
+    const interactive = startAgentSessionRun({
+      sessionId: 's',
+      userParts: [text('interactive')],
+      listeners: [listener('ui')],
+      headless: false,
+      requireIdle: { expectedAgentId: 'agent-1' }
+    })
+    await flush()
+    expect(prepareDispatchMock).toHaveBeenCalledTimes(1)
+    prepareResolvers.shift()!()
+    await expect(interactive).resolves.toEqual({ mode: 'started' })
   })
 })
