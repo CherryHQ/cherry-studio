@@ -428,12 +428,19 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
     setIdleDraft(String(idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES))
   }, [idleUnloadMinutes])
 
-  const commitIdleMinutes = () => {
-    const parsed = Number.parseInt(idleDraft.trim(), 10)
-    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_IDLE_UNLOAD_MINUTES) {
-      setIdleDraft(String(idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES))
+  const commitIdleMinutes = (input?: HTMLInputElement) => {
+    const fallback = idleUnloadMinutes ?? DEFAULT_IDLE_UNLOAD_MINUTES
+    const trimmed = idleDraft.trim()
+    if ((input && !input.validity.valid) || !/^\d+$/.test(trimmed)) {
+      setIdleDraft(String(fallback))
       return
     }
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > MAX_IDLE_UNLOAD_MINUTES) {
+      setIdleDraft(String(fallback))
+      return
+    }
+    setIdleDraft(String(parsed))
     if (parsed !== idleUnloadMinutes) void setIdleUnloadMinutes(parsed)
   }
 
@@ -533,13 +540,15 @@ export function AdvancedPanel({ session, onUpdated }: Pick<MachineProps, 'sessio
             <Input
               id={idleInputId}
               type="number"
+              required
               min={0}
               max={MAX_IDLE_UNLOAD_MINUTES}
+              step={1}
               value={idleDraft}
               onChange={(event) => setIdleDraft(event.target.value)}
-              onBlur={commitIdleMinutes}
+              onBlur={(event) => commitIdleMinutes(event.currentTarget)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') commitIdleMinutes()
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) commitIdleMinutes(event.currentTarget)
               }}
               className="h-8 w-24 text-right tabular-nums"
             />

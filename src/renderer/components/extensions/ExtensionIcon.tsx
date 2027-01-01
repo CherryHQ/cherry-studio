@@ -29,6 +29,7 @@ import { type ComponentType, type ReactNode, useState } from 'react'
 import { Dify, Github, Kling } from '@cherrystudio/ui/icons/providers'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
 import { cn } from '@renderer/utils/style'
@@ -148,6 +149,7 @@ const ARTWORK: Readonly<Record<string, Artwork>> = {
   'didi-mcp': { logo: image(didiLogo) },
   supabird: { logo: image(supabirdLogo), fit: 'padded' },
   qveris: { logo: image(qverisLogo), fit: 'bleed' },
+  markdownregistry: { logo: image(markdownregistryLogo), fit: 'padded' },
   'mcp-auto-install': { icon: PackagePlus, tone: 'indigo' },
   'builtin.workspace': { icon: FolderOpen, tone: 'emerald' },
   'builtin.knowledge': { icon: BookOpen, tone: 'green' },

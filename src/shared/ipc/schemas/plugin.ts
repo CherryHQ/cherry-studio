@@ -175,18 +175,31 @@ const officialTarget = z.strictObject({
 const officialBase = z.strictObject({ version: officialTarget.shape.version, digest: officialPackageDigestSchema })
 const officialBrowse = z.strictObject({ language: z.enum(['en', 'zh']) })
 export type OfficialPluginBrowse = z.infer<typeof officialBrowse>
+const MAX_PLUGIN_CHANGELOG_BYTES = 64 * 1024
+const MAX_PLUGIN_CHANGELOG_ENTRIES = 100
+export const pluginChangelogEntrySchema = z.strictObject({
+  version: officialTarget.shape.version,
+  notes: z.string().min(1).max(MAX_PLUGIN_CHANGELOG_BYTES)
+})
+export type PluginChangelogEntry = z.infer<typeof pluginChangelogEntrySchema>
 const officialRelease = officialTarget.extend({
   tarballLength: z.int().positive(),
   base: officialBase.optional(),
   managed: z.literal(true).optional(),
+  incompatible: z
+    .strictObject({
+      cherry: z.string().min(1).max(128),
+      sdk: z.string().min(1).max(128)
+    })
+    .optional(),
   logoDataUrl: pluginDisplayMetadataSchema.shape.logoDataUrl,
   manifest: pluginManifestPreviewSchema.optional(),
+  changelog: z.array(pluginChangelogEntrySchema).min(1).max(MAX_PLUGIN_CHANGELOG_ENTRIES).optional(),
   introduction: z
     .strictObject({
       title: z.string().min(1).max(80),
       summary: z.string().min(1).max(280),
-      readme: z.url(),
-      changelog: z.url()
+      readme: z.url()
     })
     .optional()
 })

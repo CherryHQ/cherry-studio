@@ -234,6 +234,8 @@ export type UseCacheSchema = {
   // Painting in-flight generation state, keyed by paintingId. Survives page
   // navigation so the spinner reappears when the user returns mid-run.
   'painting.generation.${paintingId}': CacheValueTypes.CachePaintingGenerationState | null
+  // Per-tab draft that was never generated. Renderer memory only; app restart discards it.
+  'painting.draft.${tabId}': CacheValueTypes.CachePaintingDraft | null
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': number
@@ -349,6 +351,7 @@ export const DefaultUseCache: UseCacheSchema = {
   },
 
   'painting.generation.${paintingId}': null,
+  'painting.draft.${tabId}': null,
 
   // Template key examples (for testing and demonstration)
   'scroll.position.${topicId}': 0,
