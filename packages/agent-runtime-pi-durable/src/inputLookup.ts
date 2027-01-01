@@ -79,31 +79,43 @@ export async function lookupSubmission(
   return { record: record?.type === 'input' ? record : undefined, dispatched: !!childRequest }
 }
 
+/**
+ * The persisted run-budget refusal for exactly this submission's run, when the failure detail kept
+ * the original provider error (#23227). Both stored readers classify an unanswered submission
+ * through {@link submissionState}, so both need the same run-scoped lookup: without it the reply
+ * reader reports the provider overflow that the cap caused instead of the cap itself.
+ */
+export async function runRefusalFor(
+  storage: InputStorage,
+  thread: Thread,
+  record: Extract<SubmissionRecord, { type: 'input' }>
+): Promise<string | undefined> {
+  if (record.status !== 'unanswered') return undefined
+  if (isRunLimitRefusal(typeof record.detail === 'string' ? record.detail : undefined)) return undefined
+  const meterAddress = await storage.findDocument(
+    {
+      scope: { kind: 'conversation', conversationId: conversationId(thread.id) },
+      kind: requestMeterDoc.definition.kind
+    },
+    'current',
+    BACKGROUND_CONTEXT
+  )
+  const meter = meterAddress && (await storage.document(meterAddress.id, 'current', BACKGROUND_CONTEXT))
+  // Keyed by the submission's own run: an earlier run's cap never explains a later failure.
+  return runLimitRefusalFor(meter?.value, record.runId)
+}
+
 export async function readDurableInput(
   storage: InputStorage,
   thread: Thread,
   inputId: InputId,
   legacyId?: NativeInputId
 ): Promise<ProductInputState | undefined> {
-  const id = conversationId(thread.id)
   const lookup = await lookupSubmission(storage, thread, inputId, legacyId)
   if (!lookup?.record) return lookup?.dispatched ? { inputId, facts: ['dispatch-started'] } : undefined
   const { record } = lookup
   const answer = record.status === 'done' ? (await storage.entry(record.answer, BACKGROUND_CONTEXT))?.entry : undefined
-  let runRefusal: string | undefined
-  if (
-    record.status === 'unanswered' &&
-    !isRunLimitRefusal(typeof record.detail === 'string' ? record.detail : undefined)
-  ) {
-    const meterAddress = await storage.findDocument(
-      { scope: { kind: 'conversation', conversationId: id }, kind: requestMeterDoc.definition.kind },
-      'current',
-      BACKGROUND_CONTEXT
-    )
-    const meter = meterAddress && (await storage.document(meterAddress.id, 'current', BACKGROUND_CONTEXT))
-    // Keyed by the submission's own run: an earlier run's cap never explains a later failure.
-    runRefusal = runLimitRefusalFor(meter?.value, record.runId)
-  }
+  const runRefusal = await runRefusalFor(storage, thread, record)
   return { ...submissionState(thread, record, answer, inputId, runRefusal), inputId }
 }
 

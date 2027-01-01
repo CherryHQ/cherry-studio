@@ -16,6 +16,7 @@ import {
   type RunBudget
 } from '../src/behavior/runBudget'
 import { readDurableInput, submissionState } from '../src/inputLookup'
+import { readDurableReply } from '../src/replyHistory'
 import { openDurableHarness } from './behaviorHarness'
 
 /**
@@ -274,6 +275,40 @@ it('recovers the limit reason from the persisted run refusal when the failure de
     'input-1' as never
   )
   expect(state).toMatchObject({
+    outcome: 'failed',
+    error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+  })
+})
+
+it('recovers the same run-limit reason through the reply reader used by desktop recovery', async () => {
+  // The reply reader classified the same submission without the run-scoped meter, so recovery
+  // reported the provider overflow that the cap caused instead of the cap itself (#23227).
+  const record = {
+    id: 7,
+    conversationId: conversationId('1' as never),
+    type: 'input',
+    status: 'unanswered',
+    reason: 'model_error',
+    detail: 'Context overflow: prompt too large',
+    runId: 1
+  } as SubmissionRecord
+  const storage = {
+    conversation: async () => ({ owner: undefined }),
+    submissionByRequest: async () => record,
+    submission: async () => undefined,
+    entry: async () => undefined,
+    findDocument: async (query: { kind?: string }) => (query.kind === 'cherry.request-meter' ? { id: 99 } : undefined),
+    document: async () => ({
+      version: 1,
+      value: { run: 1, count: PI_RUN_LIMIT, exhausted: { '1': PI_RUN_LIMIT_MESSAGE } }
+    })
+  }
+  const reply = await readDurableReply(
+    storage as never,
+    { backendId: 'pi-durable', id: '1' } as unknown as Thread,
+    [{ inputId: 'input-1' as never }]
+  )
+  expect(reply?.outcome).toMatchObject({
     outcome: 'failed',
     error: { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
   })
