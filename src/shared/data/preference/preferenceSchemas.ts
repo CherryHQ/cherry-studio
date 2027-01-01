@@ -550,6 +550,8 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'feature.interpretation.local.translation_model': string
     // target-key-definitions/complex/complex
+    'feature.interpretation.speakers.enabled': boolean
+    // target-key-definitions/complex/complex
     'feature.local_model.chat_settings': PreferenceTypes.LocalChatModelSettings
     // target-key-definitions/complex/complex
     'feature.local_model.download_source': PreferenceTypes.LocalModelDownloadSource
@@ -1124,6 +1126,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'feature.interpretation.caption.translation_color': '',
     'feature.interpretation.local.recognition_model': 'local-voice::x-asr-zh-en',
     'feature.interpretation.local.translation_model': 'hy-mt3-1.8b-q4_k_m',
+    'feature.interpretation.speakers.enabled': false,
     'feature.local_model.chat_settings': {  },
     'feature.local_model.download_source': 'auto',
     'feature.local_model.hardware_acceleration.enabled': true,
@@ -1306,7 +1309,7 @@ export const preferenceSensitivity = {
 
 /**
  * 生成统计:
- * - 总配置项: 413
+ * - 总配置项: 414
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

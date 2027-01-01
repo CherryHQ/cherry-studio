@@ -77,6 +77,14 @@ instead of counting. A caption without a `speaker` is one where nobody knows who
 takes it away. Main-process code that finds out who speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the
 service numbers new speakers and keeps the label when the engine corrects the text.
 
+`InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
+`feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
+is off at first; turning it off forgets the voices at once. The service listens to `onAudio` and `onCaption` of the session service, as anybody else can who must not hold the
+session up. `SpeakerRun` gives the sound to the model and labels a caption when one voice is clear. Labels come late and
+can be missing; after a failure none follow in that session. What a voice sounds like never leaves the
+[model's process](../../../../docs/dev/references/ai/local-models.md#telling-speakers-apart-with-nemotron-3-diarization),
+which ends with the session.
+
 ## Delete what was said
 
 The service keeps the text of the last session in memory only, also after the caption window has been closed. The

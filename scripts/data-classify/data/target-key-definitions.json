@@ -2130,6 +2130,13 @@
       "defaultValue": "hy-mt3-1.8b-q4_k_m",
       "status": "classified",
       "description": "Translation model of the local interpretation engine. It stays when the model is deleted"
+    },
+    {
+      "targetKey": "feature.interpretation.speakers.enabled",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Tell apart who speaks in an interpretation session. Needs the speaker model. What voices sound like is never stored"
     }
   ]
 }

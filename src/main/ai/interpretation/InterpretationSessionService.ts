@@ -16,6 +16,7 @@ import {
   toDisposable
 } from '@main/core/lifecycle'
 import type {
+  CaptionSegment,
   InterpretationDirection,
   InterpretationEngineIdentity,
   InterpretationEngineInfo,
@@ -65,6 +66,7 @@ type Session = {
   readonly id: string
   readonly engine: InterpretationEngine
   readonly identity: InterpretationEngineIdentity
+  readonly labelsSpeakers: boolean
   readonly audio: Disposable
   directions: readonly InterpretationDirection[]
   run: Run
@@ -75,6 +77,7 @@ type Session = {
   lost?: { readonly fromFrame: number; readonly toFrame: number }
   stopping?: Promise<InterpretationSessionState>
 }
+type EngineInfo = Awaited<ReturnType<InterpretationEngine['getInfo']>>
 type SessionOutcome = { phase: 'stopped' } | { phase: 'failed'; reason: InterpretationErrorReason }
 type EventBody = InterpretationSessionEvent extends infer Event
   ? Event extends InterpretationSessionEvent
@@ -92,6 +95,11 @@ async function inTime(work: Promise<void>): Promise<boolean> {
     clearTimeout(timer)
   }
 }
+
+const identityOf = (id: string, info: EngineInfo): InterpretationEngineIdentity =>
+  info.kind === 'cloud'
+    ? { id, name: info.name, kind: info.kind, service: info.service }
+    : { id, name: info.name, kind: info.kind }
 
 const newRun = (index: number): Run => ({ index, controller: new AbortController(), paused: false })
 
@@ -125,6 +133,12 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
   /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
   readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
+  private readonly _onAudio = new Emitter<SpeechPcmChunk>()
+  /** The sound that the engine of the active session receives, for others who listen to it. They must not block. */
+  readonly onAudio: Event<SpeechPcmChunk> = this._onAudio.event
+  private readonly _onCaption = new Emitter<CaptionSegment>()
+  /** Every caption of the active session that was published, and every newer revision of it. */
+  readonly onCaption: Event<CaptionSegment> = this._onCaption.event
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -145,6 +159,8 @@ export class InterpretationSessionService extends BaseService {
 
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
+    this._onAudio.dispose()
+    this._onCaption.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -173,6 +189,11 @@ export class InterpretationSessionService extends BaseService {
     )
   }
 
+  /** Whether the engine of the active session says who speaks. */
+  get labelsSpeakers(): boolean {
+    return this.session?.labelsSpeakers ?? false
+  }
+
   getSnapshot(): InterpretationSnapshot {
     return {
       sequence: this.sequence,
@@ -193,7 +214,7 @@ export class InterpretationSessionService extends BaseService {
     this.admitting = true
     this.pauseWhenReady = undefined
     try {
-      const identity = await this.admit(engine, input.directions)
+      const info = await this.admit(engine, input.directions)
       const audio = await this.reserveAudio()
       if (!this.accepting) {
         audio.dispose()
@@ -202,7 +223,8 @@ export class InterpretationSessionService extends BaseService {
       const session: Session = {
         id: randomUUID(),
         engine,
-        identity,
+        identity: identityOf(engine.id, info),
+        labelsSpeakers: info.speakers,
         audio,
         directions: input.directions,
         run: newRun(0),
@@ -315,11 +337,12 @@ export class InterpretationSessionService extends BaseService {
     }
     try {
       session.run.controls!.write(chunk)
-      return true
     } catch (error) {
       this.fail(session, error)
       return false
     }
+    this._onAudio.fire(chunk)
+    return true
   }
 
   /** Boundary for voice detection. Repeated and late reports are ignored. */
@@ -333,17 +356,14 @@ export class InterpretationSessionService extends BaseService {
   private async admit(
     engine: InterpretationEngine,
     directions: readonly InterpretationDirection[]
-  ): Promise<InterpretationEngineIdentity> {
+  ): Promise<EngineInfo> {
     const info = await engine.getInfo()
     if (info.status !== 'ready') throw new InterpretationRuntimeError(NOT_READY_REASONS[info.status])
     const supported = directions.every(({ source, target }) =>
       info.languages.some((language) => language.source === source && language.target === target)
     )
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
-    const { name } = info
-    return info.kind === 'cloud'
-      ? { id: engine.id, name, kind: info.kind, service: info.service }
-      : { id: engine.id, name, kind: info.kind }
+    return info
   }
 
   private async launch(session: Session): Promise<void> {
@@ -422,6 +442,7 @@ export class InterpretationSessionService extends BaseService {
         const published = this.transcript.apply(segment)
         if (published) {
           this.publish(session.id, { type: 'segment', segment: published })
+          this._onCaption.fire(published)
         } else {
           logger.debug('Ignored a caption revision', { sessionId: session.id, revision: segment.revision })
         }
