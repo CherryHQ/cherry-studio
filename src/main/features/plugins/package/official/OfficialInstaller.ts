@@ -25,40 +25,96 @@ import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './O
 export async function officialOffers(
   releases: Release[],
   builtins: Set<string>,
-  browse?: OfficialPluginBrowse & { client: OfficialPluginClient; signal?: AbortSignal }
+  browse?: OfficialPluginBrowse & { client: OfficialPluginClient; signal?: AbortSignal },
+  isCompatible: (release: Release) => boolean = () => true
 ) {
   const installed = new Map(pluginInstallationService.listAll().map((row) => [row.id, row]))
-  const latest = new Map<string, Release>()
+  const latestCompatible = new Map<string, Release>()
+  const latestOverall = new Map<string, Release>()
   for (const release of releases) {
     const { pluginId, version } = release
     const row = installed.get(pluginId)
     if (builtins.has(pluginId) || (row && row.source !== 'official')) continue
-    const previous = latest.get(pluginId)
-    if (!previous || semver.gt(version, previous.version)) latest.set(pluginId, release)
+    const prevOverall = latestOverall.get(pluginId)
+    if (!prevOverall || semver.gt(version, prevOverall.version)) latestOverall.set(pluginId, release)
+    if (isCompatible(release)) {
+      const prevCompatible = latestCompatible.get(pluginId)
+      if (!prevCompatible || semver.gt(version, prevCompatible.version)) latestCompatible.set(pluginId, release)
+    }
   }
 
   const signal =
     browse &&
     AbortSignal.any([browse.client.signal, AbortSignal.timeout(4000), ...(browse.signal ? [browse.signal] : [])])
   const offers = await Promise.all(
-    [...latest.values()].map(async (release): Promise<OfficialPluginRelease | undefined> => {
-      const { pluginId, version, tarballLength } = release
+    [...latestOverall.entries()].map(async ([pluginId, overall]): Promise<OfficialPluginRelease | undefined> => {
+      const compatible = latestCompatible.get(pluginId)
       const row = installed.get(pluginId)
-      const offer: OfficialPluginRelease = { pluginId, version, tarballLength }
-      if (row) {
-        const installedVersion = row.version
-        if (
-          installedVersion &&
-          semver.valid(installedVersion) &&
-          semver.gt(version, installedVersion) &&
-          !(await readPending(row).catch(() => true))
-        ) {
-          offer.base = { version: installedVersion, digest: row.digest }
-        } else if (browse) offer.managed = true
-        else return
+      let selected: Release
+      let offer: OfficialPluginRelease
+
+      if (!row) {
+        if (compatible) {
+          selected = compatible
+          offer = { pluginId, version: selected.version, tarballLength: selected.tarballLength }
+        } else if (browse) {
+          selected = overall
+          offer = {
+            pluginId,
+            version: selected.version,
+            tarballLength: selected.tarballLength,
+            incompatible: { cherry: selected.engines.cherry, sdk: selected.engines.sdk }
+          }
+        } else {
+          return
+        }
+      } else {
+        const installedVersion = row.version && semver.valid(row.version) ? row.version : undefined
+        const compatibleNewer =
+          compatible && installedVersion && semver.gt(compatible.version, installedVersion) ? compatible : undefined
+        const incompatibleNewer =
+          browse && !isCompatible(overall) && installedVersion && semver.gt(overall.version, installedVersion)
+            ? overall
+            : undefined
+        const hasPending =
+          compatibleNewer || incompatibleNewer ? Boolean(await readPending(row).catch(() => true)) : false
+
+        if (compatibleNewer && installedVersion && !hasPending) {
+          selected = compatibleNewer
+          offer = {
+            pluginId,
+            version: selected.version,
+            tarballLength: selected.tarballLength,
+            base: { version: installedVersion, digest: row.digest }
+          }
+        } else if (incompatibleNewer && installedVersion && !hasPending) {
+          selected = incompatibleNewer
+          offer = {
+            pluginId,
+            version: selected.version,
+            tarballLength: selected.tarballLength,
+            base: { version: installedVersion, digest: row.digest },
+            managed: true,
+            incompatible: { cherry: selected.engines.cherry, sdk: selected.engines.sdk }
+          }
+        } else if (browse) {
+          selected = compatible ?? overall
+          offer = {
+            pluginId,
+            version: selected.version,
+            tarballLength: selected.tarballLength,
+            managed: true,
+            ...(!isCompatible(selected) && {
+              incompatible: { cherry: selected.engines.cherry, sdk: selected.engines.sdk }
+            })
+          }
+        } else {
+          return
+        }
       }
+
       if (!browse || !signal) return offer
-      const listing = await browse.client.listing(release, browse.language, signal)
+      const listing = await browse.client.listing(selected, browse.language, signal)
       return { ...offer, ...listing }
     })
   )

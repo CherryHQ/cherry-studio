@@ -1856,4 +1856,108 @@ describe('InternalMcpGatewayRegistry & SessionMcpGateway', () => {
       findServerSpy.mockRestore()
     }
   })
+
+  it('excludes cross-server tools with matching names during on-demand tool_search(server) filtering (#31499)', async () => {
+    MockApplicationUtils.resetServices()
+    const makeExtTool = (serverId: string, serverName: string, wirePrefix: string, rawToolName: string) => ({
+      canonicalKey: `ext:${serverId}/${rawToolName}`,
+      wirePrefix,
+      rawToolName,
+      serverDisplayName: serverName,
+      target: {
+        kind: 'external' as const,
+        serverId,
+        serverName,
+        wireServerName: wirePrefix,
+        resolvePolicyTool: (name: string) => ({ name })
+      },
+      tool: {
+        name: rawToolName,
+        description: `${serverName} ${rawToolName}`,
+        inputSchema: { type: 'object' as const }
+      },
+      providerId: 'ext-search'
+    })
+
+    const descriptors: GatewayToolDescriptor[] = [
+      ...['list_events', 'create_event', 'update_event', 'delete_event', 'free_busy', 'list_calendars'].map((name) =>
+        makeExtTool('srv-calendar', 'Calendar', 'ext_calendar', name)
+      ),
+      ...[
+        'export_calendar_report',
+        'list_reports',
+        'create_report',
+        'delete_report',
+        'share_report',
+        'report_status'
+      ].map((name) => makeExtTool('srv-reports', 'Reports', 'ext_reports', name))
+    ]
+    const provider = makeProvider('ext-search', descriptors, { hasPotential: true })
+    const gateway = new SessionMcpGateway({
+      leaseId: 'lease-search-server-scope',
+      sessionId: 's-search-scope',
+      agentId: 'a-search-scope',
+      headless: false,
+      signal: new AbortController().signal,
+      permissionMode: () => 'default',
+      capabilityTier: 'on-demand',
+      metaToolThreshold: 10,
+      providers: [provider.provider],
+      disabledTools: () => [],
+      interaction: () => ({ currentTurn: 'interactive', userResponse: 'stream' }),
+      presentApproval: vi.fn()
+    })
+
+    try {
+      const mcpSessionId = await initSession(gateway)
+      const listRes = await postJsonRpc(gateway, mcpSessionId, { jsonrpc: '2.0', id: 2, method: 'tools/list' })
+      expect(listRes.json.result.tools.map((t: { name: string }) => t.name)).toContain('tool_search')
+
+      const calendarSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'tool_search', arguments: { server: 'Calendar' } }
+      })
+      const calendarPayload = JSON.parse(calendarSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(calendarPayload.total).toBe(6)
+      expect(calendarPayload.matches.every((m) => m.server === 'Calendar')).toBe(true)
+
+      const crossToolSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'tool_search',
+          arguments: { server: 'Calendar', query: 'export_calendar_report', limit: 1 }
+        }
+      })
+      const crossPayload = JSON.parse(crossToolSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(crossPayload.matches.every((m) => m.server === 'Calendar')).toBe(true)
+      expect(crossPayload.matches.some((m) => m.tool === 'export_calendar_report')).toBe(false)
+
+      const unrelatedReportSearch = await postJsonRpc(gateway, mcpSessionId, {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'tool_search',
+          arguments: { server: 'Calendar', query: 'share_report', limit: 1 }
+        }
+      })
+      const unrelatedPayload = JSON.parse(unrelatedReportSearch.json.result.content[0].text) as {
+        total: number
+        matches: Array<{ server: string; tool: string }>
+      }
+      expect(unrelatedPayload).toEqual({ total: 0, matches: [] })
+    } finally {
+      await gateway.dispose()
+    }
+  })
 })

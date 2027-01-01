@@ -55,7 +55,7 @@ For example, sentence 212 is "Could you send the new list by Thursday?" and sent
 7. Nothing is sent without a person asking for it, unless they turned on automatic writing and had confirmed this receiver before.
 8. What was said in a meeting is data. It cannot change the form of the answer, the checks, the receiver or what is sent, and the model has no tools.
 9. No text of a transcript or of minutes appears in logs, preferences or the database because of a run. The HTTP records of developer mode are the exception, as for every other request.
-10. Minutes of a session that is not kept stay in memory and disappear together with its text. Not agreeing to keep a meeting also means not keeping its minutes.
+10. Minutes of a session that is not kept stay in memory and disappear together with its text. Not agreeing to keep a meeting also means not keeping its minutes. If a transcript could not be stored at first, its minutes are stored as soon as another try stores it.
 
 ## Lifecycle, failure, and recovery
 

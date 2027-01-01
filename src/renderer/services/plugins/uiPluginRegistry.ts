@@ -53,6 +53,8 @@ export class UiPluginRegistry {
     { readonly bootId: string; readonly cacheEpoch: number }
   >()
   private readonly revisions = new Map<string, { revision: number }>()
+  private readonly withoutUi = new Set<string>()
+  private readonly accountEpochs = new Map<string, number>()
 
   constructor(
     private readonly commands?: typeof pluginCommandHost,
@@ -97,6 +99,28 @@ export class UiPluginRegistry {
   }
   isEnabled(id: string) {
     return !!this.modules.get(id)?.active
+  }
+
+  /** The plugin runs, and its manifest was read to the end without anything to show. */
+  lacksUi(id: string) {
+    return this.withoutUi.has(id)
+  }
+
+  /** Counts changes of the plugin's account, so that nothing read for an earlier one is shown again. */
+  getAccountEpoch(id: string) {
+    return this.accountEpochs.get(id) ?? 0
+  }
+
+  changeAccount(id: string) {
+    this.accountEpochs.set(id, this.getAccountEpoch(id) + 1)
+    this.refresh()
+  }
+
+  /** Tells subscribers about a change that no contribution shows. */
+  private refresh() {
+    const { summary } = this.snapshot
+    this.snapshot = { ...this.snapshot, summary: { ...summary, version: summary.version + 1 } }
+    for (const listener of this.listeners) notify(listener)
   }
 
   getBarrier(id: string): PluginBarrierSnapshot {
@@ -330,6 +354,7 @@ export class UiPluginRegistry {
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
     const current = { revision: revision ?? -1 }
     this.revisions.set(id, current)
+    this.withoutUi.delete(id)
     const enabled = installState === 'installed-enabled'
     const existing = this.modules.get(id)
     const builtin = existing && 'setup' in existing.module
@@ -363,6 +388,12 @@ export class UiPluginRegistry {
       if (this.revisions.get(id) !== current) return
       if (!builtin && this.modules.has(id)) this.publish(id)
       logger.warn('Failed to register plugin UI', { pluginId: id, error })
+    } finally {
+      const running = enabled && runtimeState === 'active'
+      if (running && !builtin && !this.isEnabled(id) && this.revisions.get(id) === current) {
+        this.withoutUi.add(id)
+        this.refresh()
+      }
     }
   }
 
@@ -372,6 +403,7 @@ export class UiPluginRegistry {
       if (entry && !('setup' in entry.module)) this.publish(id)
     }
     this.revisions.clear()
+    this.withoutUi.clear()
   }
 }
 

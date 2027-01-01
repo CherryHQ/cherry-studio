@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR, { useSWRConfig } from 'swr'
 
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { OutputFor } from '@shared/ipc/types'
 
 const ROUTE = 'plugin.surface.topics'
@@ -13,15 +14,16 @@ const NO_VALUES: OutputFor<typeof ROUTE> = {}
 export function usePluginTopicValues(pluginId: string, generation: number) {
   const { i18n } = useTranslation()
   const locale = i18n.language || 'en-us'
+  const account = useSyncExternalStore(uiPluginRegistry.subscribe, () => uiPluginRegistry.getAccountEpoch(pluginId))
   const { data, error } = useSWR(
-    generation > 0 ? [ROUTE, pluginId, generation, locale] : null,
+    generation > 0 ? [ROUTE, pluginId, generation, locale, account] : null,
     () => ipcApi.request(ROUTE, { pluginId, generation, locale }),
     { shouldRetryOnError: false, revalidateOnFocus: false, revalidateOnReconnect: false }
   )
   return error || !data ? NO_VALUES : data
 }
 
-/** Reads the shown values again after a saved setting, an event from the plugin or a change of account. */
+/** Reads the shown values again after a saved setting or an event from the plugin. */
 export function usePluginTopicUpdates(pluginId: string, settingsRevision: number) {
   const { mutate } = useSWRConfig()
   const timer = useRef<number | undefined>(undefined)
@@ -51,8 +53,4 @@ export function usePluginTopicUpdates(pluginId: string, settingsRevision: number
     },
     []
   )
-
-  useIpcOn('plugin.surface.reset', (event) => {
-    if (event.pluginId === pluginId) void mutate(matches, undefined, { revalidate: true })
-  })
 }

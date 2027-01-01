@@ -24,7 +24,8 @@ Building that window showed three things the session contract cannot express. Th
 - **Run** — one start of an engine inside a session. A session usually has one run; changing the direction may replace it with another run of the same engine.
 - **Session clock** — the elapsed session time and whether it is advancing. It advances while the session listens and stands still while it is paused.
 - **Caption box** — the visible rectangle with the captions. Its position is what the user chose and what is remembered.
-- **Strip** — the transparent area beside the caption box that holds the toolbar or a short notice. It is above the box, or below it when there is more room there.
+- **Strip** — the transparent area beside the caption box that holds the toolbar or a short notice, and the mark. It is above the box, or below it when there is more room there.
+- **Mark** — a small sign at the end of the strip that names the service receiving the audio. Only a cloud engine has one.
 - **Group** — one utterance on the screen: speaker, original and translation. It appears, moves and leaves as one unit; only its original may leave earlier, to make room for newer words.
 - **Complete** — a group whose final text is on the screen.
 
@@ -50,6 +51,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - A paused session never takes audio because its direction changed.
 - The caption box lies inside the work area of a connected display, and does not change height while people speak.
 - A group is never cut off beside another one, and its number of lines never shrinks, except when its whole original leaves early.
+- While a cloud engine can receive audio, its service is named on the screen. This does not depend on the toolbar, the pointer or the time.
 - Caption text is at least 50% opaque, and its larger line at least 16 pixels high.
 
 ## Lifecycle, failure, and recovery
@@ -68,6 +70,8 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 | A display is unplugged or changes size | The caption box moves into the nearest work area | Drag it elsewhere |
 | A translation never completes | The next group waits at most three seconds | None needed |
 | Nobody speaks for ten seconds | A notice tells silence, noise and a missing signal apart | Check the microphone |
+| A cloud engine is used | The mark names the service from the start to the end of the session. While paused, it says that no audio is being sent | None needed |
+| A cloud engine fails because its provider is not set up, for example without a key | The closing card gives the reason | The card opens the settings of this provider in the main window |
 | A gap is recorded | From one second on, a notice gives the reason and the length, rounded to the nearest second; a shorter gap stays in the record without a notice | None needed |
 
 ## Falsifiable assumptions and revisit conditions
@@ -77,7 +81,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - **A gap below one second needs no notice.** It costs a word or two, and the notice takes longer to read than the gap lasted. Revisit if an engine loses speech in many short pieces, which nobody would then be told about.
 - **Seventeen letters a second are read comfortably.** Subtitles go by about this speed; a Chinese, Japanese or Korean character counts as two letters. Revisit when people say that captions leave too early or lag behind.
 - **Once a translation is on the screen, its original may go.** The original shows that the captions keep up; what people read is the translation. An older group therefore gives up its original, half a second after its translation appeared at the earliest, and only when newer words have no room otherwise. Revisit when people who follow both languages miss it.
-- **It is enough that the toolbar says where the audio goes.** The toolbar hides after a few seconds. That is acceptable while the audio stays on this computer. Decide this again before the first cloud engine arrives: the destination should then stay visible.
+- **The name of the service is enough to know where the audio goes.** The mark is on the screen for hours, so it is short: a cloud and the name. Together with the toolbar, at the start and on hover, it becomes a whole sentence, and screen readers always get that sentence. For a local engine it is enough that the toolbar says that the audio stays. Revisit if people with a cloud engine do not know what the mark means.
 - **The strip may block clicks.** Clicks beside the toolbar do not reach the application below. Revisit with click-through, which needs the same mechanism. The [controls proposal](2026-12-31-interpretation-caption-controls.md) replaces this on macOS and Windows, where clicks will pass wherever the window shows nothing; on Linux it stays.
 - **Captions on the screen need no correction after they are final.** Revisit when an engine often corrects finished utterances; the record already keeps the correction.
 
@@ -93,6 +97,9 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 - **Add a row while people speak fast.** Nothing would have to wait, but the box would grow and shrink about five times a minute.
 - **Scroll the original and the translation separately.** Each uses the space better, but at a change of speaker the screen shows one person's words above another person's translation.
 - **Use a system drag region.** Dragging would be free, but the toolbar could not appear on hover.
+- **Show the destination only in the toolbar, also for a cloud engine.** The toolbar hides after a few seconds, and nothing would then say that the audio leaves the computer.
+- **Put the mark into the caption box.** It would cover words or make the box higher, and it would be hard to read on a faint background.
+- **Let the toolbar repeat what the mark says.** Both would stand side by side, and while paused one would name the service and the other would say that nothing is sent.
 - **Reserve room for the open style panel all the time.** The window would never change size, but a large invisible area would block clicks permanently.
 - **Remember the native window's bounds.** Reuses `rememberBounds`, but the captions would shift by the height of the strip whenever it changes sides.
 
@@ -104,6 +111,7 @@ For example, Lin speaks while the previous group is still being translated. Lin'
 4. Tell the main process about session states, and add a caption window that opens, stops and pauses with the session.
 5. Show captions in groups with fixed height, steady lines and the waiting rules above. Show starting, listening, switching, paused, reconnecting, failed and stopped, each with its next step.
 6. Add a toolbar that shows on hover, on keyboard focus and while the session is paused, with pause, resume, stop, language, content and style. Offer presets, size, text opacity and background opacity within the readable limits, and outline the text when the background is faint.
+7. For a cloud engine, show the mark in the strip. It has a background of its own, and clicks on it reach the application behind. If the window is narrow, it keeps its width and the toolbar gives way. The plugin's preview shows it as well. Cloud engines can name their provider, so that the closing card leads to its settings.
 
 Click-through, locking, export, saving and viewing the transcript, and settings stay out of this change.
 
@@ -126,9 +134,11 @@ The session types change shape before anything outside their own layer uses them
 - AC11 — Speaker, original and translation appear, move and leave as one group; when the next group has no room, complete older groups first give up their originals, oldest first and only as many as needed, at least half a second after their translation appeared. The next group waits for the previous translation, but no longer than three seconds if it does not come, and pushes out a complete group only after the time it takes to read it, at least one and at most three seconds, or after half that reading time once it has waited for 0.7 seconds. A new line of the current group only waits for that half. The empty line of a translation that is still to come pushes out nobody who has not stayed that long. (verification: renderer)
 - AC12 — The caption area keeps its height while text arrives; a long utterance keeps its last lines, lines never shrink except when a whole original leaves early, and tentative text looks different from settled text. (verification: renderer)
 - AC13 — Starting, listening without speech, switching, each pause reason, reconnecting, a gap of one second or longer, failure and stopped are each shown with their next step; a gap's length is rounded to the nearest second, and a shorter gap is not mentioned. (verification: renderer)
-- AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and always says where the audio goes. (verification: renderer)
+- AC14 — The toolbar appears on hover and keyboard focus, stays while the session is paused, offers only commands that fit the current state, and says that the audio stays on this computer if it does. (verification: renderer)
 - AC15 — Presets, size and both opacities stay within their limits and survive a restart, and text on a faint background is outlined. (verification: renderer)
 - AC16 — With reduced motion nothing slides, and the toolbar, notices and cards follow the light and dark themes. (verification: renderer)
+- AC17 — With a cloud engine, the service is named outside the toolbar from the start to the end of the session, however long it takes and whether or not the toolbar shows. While paused, it says instead that no audio is being sent. Once the session has ended, and with a local engine, there is no mark. (verification: renderer)
+- AC18 — After a failure that the settings of the provider can put right, the closing card opens them; it does not offer this for any other reason or for an engine without a provider. (verification: renderer)
 
 ## Risks
 
