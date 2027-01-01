@@ -1472,7 +1472,42 @@ describe('upstream gateway 403', () => {
   })
 
   it.each([
-    ['without a type', '{"error":{"message":"Key has no access"}}', 'authentication_error'],
+    [403, { message: '当前模型暂时不可用，请稍后重试或切换其他模型。' }, 'permission_error'],
+    [403, { message: 'AMD denied access to this model.' }, 'permission_error'],
+    [403, { error: { type: 'permission_error', message: 'Model access denied' } }, 'permission_error'],
+    [403, { error: { type: 'authentication_error', message: 'Invalid credentials' } }, 'authentication_error'],
+    [401, { error: { message: 'Invalid credentials' } }, 'authentication_error']
+  ] as const)('maps upstream JSON %s %j to Anthropic %s', async (statusCode, body, type) => {
+    const upstream = createServer((_req, res) => {
+      res.writeHead(statusCode, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    })
+    const url = await listen(upstream)
+    try {
+      const provider = createOpenAICompatible({ name: 'gateway-fixture', baseURL: `${url}/v1` })
+      const error = await generateText({
+        model: provider.chatModel('fixture'),
+        prompt: 'Synthetic model access rejection',
+        maxRetries: 0
+      }).catch((error: unknown) => error)
+      expect(APICallError.isInstance(error)).toBe(true)
+      const retained = internalGatewayError(error, serializeError(error))
+      const message = 'error' in body ? body.error.message : body.message
+      const expected = { type: 'error', error: { type, message } }
+      expect(await request(retained)).toMatchObject({ status: statusCode, payload: expected })
+      expect(JSON.parse(buildStreamErrorFrame('anthropic', retained).split('data: ')[1])).toMatchObject(expected)
+      expect(objectGatewayError(error, serializeError(error), 'anthropic')).toMatchObject({
+        status: statusCode,
+        message,
+        error: expected
+      })
+    } finally {
+      await close(upstream)
+    }
+  })
+
+  it.each([
+    ['without a type', '{"error":{"message":"Key has no access"}}', 'permission_error'],
     ['with its own type', '{"error":{"type":"permission_denied","message":"Key has no access"}}', 'permission_denied']
   ])('preserves a provider JSON 403 %s even after a large request', async (_label, responseBody, type) => {
     const upstream = apiError({
