@@ -1,11 +1,11 @@
-import { escapeRegExp } from 'es-toolkit'
-
 import type { MinutesSection, MinutesText } from '@shared/ai/interpretationMinutes'
 
 import type { Meeting, MeetingSpeaker, Sentence } from './meeting'
 import type { PartRange } from './minutesRequest'
+import { comparable, isNamed, namePattern } from './names'
 import type { DraftPoint } from './readAnswer'
 import { keepsDate, unsaidValues } from './spokenValues'
+import { isOwnerClear } from './taskOwner'
 
 /** A point of which everything that can be checked was said in its sources. */
 export interface CheckedPoint {
@@ -41,26 +41,7 @@ const LINK =
 const PRONOUN =
   /^(?:i|me|we|us|you|he|him|she|her|they|them|it|someone|somebody|我|我们|咱们|你|你们|您|他|她|他们|她们|有人|私|僕|俺|彼|彼女)$/i
 
-const comparable = (text: string) => text.normalize('NFKC').toLowerCase()
 const withoutMarks = (text: string) => comparable(text).replace(/[\p{P}\p{Z}\s]+/gu, '')
-
-/** Names in an alphabet end where the word ends. Chinese and Japanese put no space between words. */
-function namePattern(names: readonly string[]): RegExp {
-  const words = names
-    .toSorted((a, b) => b.length - a.length)
-    .map((name) => {
-      const text = escapeRegExp(name)
-      return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u.test(name)
-        ? text
-        : `(?<![\\p{L}\\p{N}])${text}(?![\\p{L}\\p{N}])`
-    })
-  return new RegExp(words.join('|'), 'gu')
-}
-
-const isNamed = (name: string, sources: readonly Sentence[]) => {
-  const pattern = namePattern([comparable(name)])
-  return sources.some(({ said }) => said.some((text) => comparable(text).search(pattern) !== -1))
-}
 
 const takesPart = ({ id, name }: MeetingSpeaker, sources: readonly Sentence[]) =>
   sources.some(({ speaker }) => speaker?.id === id) || (name !== undefined && isNamed(name, sources))
@@ -121,7 +102,7 @@ function checkText(draft: string, sources: readonly Sentence[], { meeting, langu
   )
   const absent = speakersIn(text, meeting).filter((speaker) => !takesPart(speaker, sources))
   const values = unsaidValues(words.replace(LINK, ' '), language, said)
-  const readable = sources.every((sentence) => sentence.readable)
+  const readable = sources.every((sentence) => sentence.understood.length > 0)
   const quoted = (found: readonly string[]) => found.map((value) => `"${value}"`).join(', ')
   return {
     text,
@@ -139,10 +120,12 @@ function checkText(draft: string, sources: readonly Sentence[], { meeting, langu
 function checkOwner(draft: string, sources: readonly Sentence[], { meeting }: CheckContext): MinutesText | undefined {
   const { text, unknown } = withSpeakers(draft, meeting)
   if (unknown.length || PRONOUN.test(draft)) return undefined
+  const owners = speakersIn(text, meeting)
   const words = wordsOf(text).trim()
-  const speakers = speakersIn(text, meeting)
-  if (!speakers.every((speaker) => takesPart(speaker, sources))) return undefined
-  return speakers.length || isNamed(words, sources) ? text : undefined
+  // What joins two speakers is no name.
+  const name = owners.length ? words.replace(/^(?:[\p{P}\s]|and\b|和|与|跟|と)+/u, '') : words
+  if (!owners.length && !name) return undefined
+  return isOwnerClear({ owners, name: name || undefined }, sources, meeting.speakers) ? text : undefined
 }
 
 /** "Monday" out of "next Monday", or 周一 out of 下周一. 一下 is no such word. */
@@ -163,7 +146,7 @@ function checkDue(
   const source = marks.length < 2 ? undefined : sources.find(({ said }) => said.some(isQuoted))
   if (!source || due.includes('@S') || !keepsDate(due, language, quote)) return { unverified: false }
   const unsaid = unsaidValues(due, language, [quote]).length > 0
-  if (unsaid && source.readable) return { unverified: false }
+  if (unsaid && source.understood.length) return { unverified: false }
   return { due, unverified: unsaid }
 }
 
