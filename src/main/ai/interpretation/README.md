@@ -106,6 +106,10 @@ owns the rules. Each session has a folder named by its ID, outside everything th
   it. A kept session that only leaves the memory is not named.
 - What is made from a transcript lies beside it, in `directoryOf(sessionId)`. Never create that folder: it is missing
   when the transcript is not kept or was deleted, and then nothing may be stored.
+- Quitting stores what has been recognized so far and waits for no translation, because a service has only five seconds
+  to stop.
+- When the file of a session cannot be removed after the consent was withdrawn, the service tries again once a minute
+  and when quitting. Until then the session stays in the list.
 - The last gap of a session can become known a moment after its end. The service stores it at once (`onLateGap`) and
   sends `transcript.changed` again, so what was read right after the end may lack it.
 - `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
