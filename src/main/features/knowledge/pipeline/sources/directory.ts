@@ -36,7 +36,7 @@ interface DirectoryEntryNode {
 export type ExpandedDirectoryNode =
   | {
       type: 'directory'
-      data: Pick<DirectoryItemData, 'source'>
+      data: Pick<DirectoryItemData, 'source' | 'relativePath'>
       children: ExpandedDirectoryNode[]
     }
   | {
@@ -141,10 +141,21 @@ async function expandDirectoryNode(
     return null
   }
 
+  // The scan's file rows already resolve under `pathPrefix/<treePath>`; the directory's own
+  // namespace is the same join, and it is what later single-subfolder reindexes reuse as the
+  // container prefix (see `chooseDirectoryPathPrefix`), so assert it the same way.
+  const nestedNamespace = `${pathPrefix}/${node.treePath.replace(/^\/+/, '')}`
+  assertSafeKnowledgeRelativePath(nestedNamespace)
+
   return {
     type: 'directory',
     data: {
-      source: node.externalPath
+      source: node.externalPath,
+      // Record the ancestor-relative namespace on the row itself (PR #31408 f8, I1): it is the
+      // material identity the subtree's files live under (`project/docs`). Without it, a later
+      // single-subfolder reindex fell through to a fresh top-level name, silently moving every
+      // document out from under the citations that resolve them by path.
+      relativePath: nestedNamespace
     },
     children
   }
@@ -166,22 +177,37 @@ async function expandDirectoryNode(
  * once a same-titled sibling is deleted, redirecting preserved citations to another
  * document. Fresh selection stays for never-pinned containers and for the corrupt case
  * where another item already owns the pinned name (the caller warns on that rename).
+ *
+ * Nested containers (PR #31408 f8, I1): a subfolder created by a scan owns an
+ * ANCESTOR-RELATIVE namespace (`project/docs`), not a top-level name. Such a pin is
+ * reused whenever it still sits directly inside `parentPrefix` — the caller's current
+ * pinned parent namespace. That keeps a single-subfolder reindex from moving the whole
+ * subtree to a fresh top-level name (the drift that redirected synthesis citations after
+ * a restore), while shell cleanup stays scoped to exactly that subtree. A nested pin
+ * outside the parent shell (only reachable from corrupt rows) is NOT reused — bytes
+ * would land outside the shell the parent's cleanup removes — and falls back to the
+ * fresh top-level selection below (the caller warns).
  */
-export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevelNames: Set<string>): string {
+export function chooseDirectoryPathPrefix(
+  owner: KnowledgeItem,
+  reservedTopLevelNames: Set<string>,
+  parentPrefix?: string
+): string {
   if (owner.type !== 'directory') {
     throw new Error(`Knowledge item '${owner.id}' must be type 'directory', received '${owner.type}'`)
   }
 
-  // Reuse rule: only a plain top-level segment can BE a container prefix (shell cleanup
-  // deletes `raw/<relativePath>` as one unit), and it may not clash with another owner.
+  // Reuse rule: a single top-level segment, or — for scan-created subfolders — one segment
+  // appended to the current parent namespace (shell cleanup deletes `raw/<relativePath>`
+  // as one unit either way). A name may not clash with another owner.
   const pinnedPrefix = owner.data.relativePath
-  if (
-    typeof pinnedPrefix === 'string' &&
-    pinnedPrefix.length > 0 &&
-    !pinnedPrefix.includes('/') &&
-    !reservedTopLevelNames.has(pinnedPrefix)
-  ) {
-    return pinnedPrefix
+  if (typeof pinnedPrefix === 'string' && pinnedPrefix.length > 0) {
+    const reusable = !pinnedPrefix.includes('/')
+      ? !reservedTopLevelNames.has(pinnedPrefix)
+      : isDirectChildNamespace(parentPrefix, pinnedPrefix)
+    if (reusable) {
+      return pinnedPrefix
+    }
   }
 
   // The original folder to scan lives in `source` (shared by every item type). `path`
@@ -196,6 +222,15 @@ export function chooseDirectoryPathPrefix(owner: KnowledgeItem, reservedTopLevel
   )
   assertSafeKnowledgeRelativePath(pathPrefix)
   return pathPrefix
+}
+
+/** Whether `pinned` is exactly one segment below `parentPrefix` (a scan-created subfolder's namespace). */
+function isDirectChildNamespace(parentPrefix: string | undefined, pinned: string): boolean {
+  if (!parentPrefix) {
+    return false
+  }
+  const remainder = pinned.startsWith(`${parentPrefix}/`) ? pinned.slice(parentPrefix.length + 1) : ''
+  return remainder.length > 0 && !remainder.includes('/')
 }
 
 /**

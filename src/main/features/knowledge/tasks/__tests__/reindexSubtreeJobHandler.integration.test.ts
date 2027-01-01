@@ -9,6 +9,7 @@ import { knowledgeBaseTable, knowledgeItemTable } from '@data/db/schemas/knowled
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
+import { manageKnowledge } from '@main/ai/tools/knowledgeLookup'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { KeyedMutex } from '@shared/utils/async'
@@ -32,9 +33,10 @@ type QueuedJob = {
 }
 
 // Real database, filesystem, chunker and index store: only the job queue and the embedding provider are stubbed.
-const { env, queue, embedManyMock } = vi.hoisted(() => ({
+const { env, queue, embedManyMock, serviceRegistry } = vi.hoisted(() => ({
   env: { dataRoot: '' } as { dataRoot: string; store?: KnowledgeIndexStore },
   queue: [] as QueuedJob[],
+  serviceRegistry: {} as Record<string, unknown>,
   embedManyMock: vi.fn()
 }))
 
@@ -68,6 +70,13 @@ vi.mock('@application', async () => {
     KnowledgeVectorStoreService: {
       getIndexStore: () => env.store,
       getIndexStoreIfExists: () => env.store
+    },
+    // Synthesis pages are written through the real kb_manage surface (regression below);
+    // its facade delegates to the ingestion service registered by beforeEach.
+    KnowledgeService: {
+      getBase: (baseId: string) => ({ id: baseId, status: 'completed' }),
+      addItems: (baseId: string, inputs: unknown) =>
+        (serviceRegistry.ingestion as KnowledgeIngestionService).addItems(baseId, inputs as never)
     }
   } as Parameters<typeof mockApplicationFactory>[0])
   mocked.application.getPath = vi.fn(() => env.dataRoot)
@@ -477,6 +486,136 @@ describe('reindex vector reuse on a real index store', () => {
       } finally {
         restoredStore.close()
         env.store = store
+      }
+    })
+  })
+
+  // Regression (PR #31408 f8, I1 — repeat delivery #3): directories created by a folder SCAN
+  // carried no stored namespace, so reindexing one subfolder from inside the parent moved its
+  // whole subtree to a fresh top-level prefix (`project/docs/a.md` → `docs/a.md`). After a
+  // restore re-scanned the parent (back to `project/docs/…`), the freed `docs` name was taken
+  // by an unrelated import — and synthesis pages approved against the drifted paths silently
+  // resolved to the new folder's content while keeping `verified.by = human:owner`.
+  describe('nested directory identity across reindex and restore', () => {
+    const RESTORED_NESTED_ID = '33333333-3333-4333-8333-333333333333'
+
+    it('keeps citations stable through nested reindex, real synthesis approval, restore, and reuse of the freed name', async () => {
+      // 1. Import `project` containing docs/a.md and b.md.
+      const project = path.join(sourceDir, 'project')
+      fs.mkdirSync(path.join(project, 'docs'), { recursive: true })
+      fs.writeFileSync(path.join(project, 'docs', 'a.md'), paragraph('glacier'))
+      fs.writeFileSync(path.join(project, 'b.md'), paragraph('harbour'))
+      await ingestion.addItems(BASE_ID, [{ type: 'directory', data: { source: project } }])
+      await drainJobs()
+      serviceRegistry.ingestion = ingestion
+
+      const [projectRow] = knowledgeItemService.getRootItemsByBaseId(BASE_ID)
+      const nested = knowledgeItemService.getSubtreeItems(BASE_ID, [projectRow.id]).find((i) => i.type === 'directory')!
+      expect(nested).toBeDefined()
+      // A scan-created subfolder belongs under its parent's namespace, not under a name of
+      // its own picked at reindex time — the namespace must be recorded on the row at creation.
+      expect(nested.data.relativePath).toBe('project/docs')
+
+      // 2. Reindex the subfolder alone (ordinary UI operation) and confirm material identities
+      //    reported by the store are untouched.
+      await ingestion.reindexItems(BASE_ID, [nested.id])
+      await drainJobs()
+      expect(knowledgeItemService.getById(nested.id).status).toBe('completed')
+      expect(store.getMaterialByRelativePath('project/docs/a.md')).not.toBeNull()
+      expect(store.getMaterialByRelativePath('docs/a.md')).toBeNull()
+      expect(fs.readFileSync(rawPath(path.join('project', 'docs', 'a.md')), 'utf8')).toContain('glacier')
+
+      // 3. Approve a synthesis through the real kb_manage surface, citing the ids the reindex
+      //    actually produced (file rows' stored relativePaths — what kb_search reports).
+      const fileA = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [nested.id])
+        .find((i) => i.type === 'file' && i.data.relativePath === 'project/docs/a.md')!
+      const fileB = knowledgeItemService
+        .getSubtreeItems(BASE_ID, [projectRow.id])
+        .find((i) => i.type === 'file' && i.data.relativePath === 'project/b.md')!
+      const manageResult = await manageKnowledge(
+        {
+          action: 'add',
+          baseId: BASE_ID,
+          type: 'note',
+          title: 'Synthesis',
+          content: 'The glacier and the harbour complement each other.',
+          sources: [{ conceptId: fileA.data.relativePath }, { conceptId: fileB.data.relativePath }]
+        },
+        [],
+        { humanApproved: true }
+      )
+      await drainJobs()
+      expect(manageResult).not.toHaveProperty('error')
+      const synthesisRow = knowledgeItemService
+        .getRootItemsByBaseId(BASE_ID)
+        .find((i) => i.type === 'note' && i.data.synthesis)
+      expect(synthesisRow?.data.synthesis).toMatchObject({ verified: { by: 'human:owner' } })
+      const approvedSources = (synthesisRow!.data.synthesis as { sources: Array<{ resource: string }> }).sources
+        .map((s) => s.resource)
+        .sort()
+      expect(approvedSources).toEqual(['/project/b.md', '/project/docs/a.md'])
+
+      // 4. Restore without touching any source: container roots are recreated through the real
+      //    add surface carrying source + pinned relativePath — the shape `toRestoreRuntimeInput`
+      //    produces — and the nested folder is recreated by the parent's scan.
+      const [baseRow] = dbh.db.select().from(knowledgeBaseTable).all()
+      dbh.db
+        .insert(knowledgeBaseTable)
+        .values({
+          id: RESTORED_NESTED_ID,
+          name: 'Restored Nested KB',
+          orderKey: 'a1',
+          status: 'completed',
+          embeddingModelId: baseRow.embeddingModelId,
+          dimensions: baseRow.dimensions,
+          chunkSize: baseRow.chunkSize,
+          chunkOverlap: baseRow.chunkOverlap
+        })
+        .run()
+      const restoredStore = createKnowledgeIndexStoreAtPath(path.join(env.dataRoot, 'index-nested.sqlite'), {
+        baseId: RESTORED_NESTED_ID
+      })
+      env.store = restoredStore
+      const restoredIngestion = new KnowledgeIngestionService(new KeyedMutex(), new FileProcessingWaitManager())
+      serviceRegistry.ingestion = restoredIngestion
+      try {
+        await restoredIngestion.addItems(RESTORED_NESTED_ID, [
+          { type: 'directory', data: { source: project, relativePath: 'project' } },
+          {
+            type: 'note',
+            data: { source: 'Synthesis', content: synthesisRow!.data.content, synthesis: synthesisRow!.data.synthesis }
+          }
+        ])
+        await drainJobs()
+
+        // 5. Import an unrelated folder named `docs` — the freed top-level slot a drifted
+        //    nested-namespace citation would silently resolve into.
+        const unrelated = path.join(env.dataRoot, 'unrelated', 'docs')
+        fs.mkdirSync(unrelated, { recursive: true })
+        fs.writeFileSync(path.join(unrelated, 'a.md'), 'Unrelated payroll information.\n\n' + paragraph('ledger'))
+        await restoredIngestion.addItems(RESTORED_NESTED_ID, [{ type: 'directory', data: { source: unrelated } }])
+        await drainJobs()
+        expect(fs.readFileSync(path.join(env.dataRoot, RESTORED_NESTED_ID, 'raw', 'docs', 'a.md'), 'utf8')).toContain(
+          'payroll'
+        )
+
+        // Every stored citation resolves to exactly the content it was approved against.
+        const restoredSynthesis = knowledgeItemService
+          .getRootItemsByBaseId(RESTORED_NESTED_ID)
+          .find((i) => i.type === 'note' && i.data.synthesis)!
+        for (const citation of (restoredSynthesis.data.synthesis as { sources: Array<{ resource: string }> }).sources) {
+          const relativePath = citation.resource.slice(1)
+          expect(restoredStore.getMaterialByRelativePath(relativePath)).not.toBeNull()
+          const bytes = fs.readFileSync(path.join(env.dataRoot, RESTORED_NESTED_ID, 'raw', relativePath), 'utf8')
+          const marker = relativePath === 'project/docs/a.md' ? 'glacier' : 'harbour'
+          expect(bytes).toContain(marker)
+          expect(bytes).not.toContain('payroll')
+        }
+      } finally {
+        restoredStore.close()
+        env.store = store
+        serviceRegistry.ingestion = ingestion
       }
     })
   })

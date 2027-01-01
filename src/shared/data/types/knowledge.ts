@@ -416,8 +416,11 @@ export const NoteItemDataSchema = KnowledgeItemSharedSchema.extend({
  */
 export const DirectoryItemDataSchema = z.strictObject({
   source: KnowledgeFilesystemSourceSchema,
-  // Written lazily by main on first expansion (add omits it): the deduped, base-relative
-  // `raw/` directory prefix the container's files live under (e.g. `docs` or `docs_2`).
+  // Written by main, never by raw caller input (add omits it): for a top-level container, the
+  // deduped `raw/` directory prefix its files live under (`docs` or `docs_2`), pinned on first
+  // expansion; for a scan-created subfolder, its ancestor-relative namespace (`project/docs`),
+  // written when the parent's expansion creates the row — both are material identities that
+  // synthesis citations resolve by, so a later reindex keeps them (PR #31408 f7/f8, I1).
   relativePath: KnowledgeRelativePathSchema.optional().describe(
     'Knowledge-base-relative `raw/` directory prefix the expanded files are stored under, written on first expansion.'
   )

@@ -26,7 +26,7 @@ export function pinDirectoryPathPrefix(baseId: string, item: KnowledgeItemOf<'di
   // prefix, and counting it as reserved would self-collide it to `_1` every time.
   const reservedTopLevelNames = collectReservedTopLevelNames(baseId, item.id)
   const previousPrefix = item.data.relativePath
-  const pathPrefix = chooseDirectoryPathPrefix(item, reservedTopLevelNames)
+  const pathPrefix = chooseDirectoryPathPrefix(item, reservedTopLevelNames, resolveParentNamespace(item))
   if (previousPrefix && previousPrefix !== pathPrefix) {
     logger.warn('Directory expansion re-picked an occupied prefix', {
       baseId,
@@ -59,6 +59,24 @@ export async function createExpandedDirectoryChildren(
   }
 
   return await createDirectoryChildren(baseId, item.id, children, signal)
+}
+
+/**
+ * The pinned namespace of this container's parent, when it IS a nested container — the
+ * boundary `chooseDirectoryPathPrefix` validates an ancestor-relative pin against.
+ * Undefined for top-level containers (no group), for children of non-directory groups
+ * (independently added documents can carry a groupId), and for parents not yet pinned.
+ */
+function resolveParentNamespace(item: KnowledgeItemOf<'directory'>): string | undefined {
+  if (!item.groupId) {
+    return undefined
+  }
+  const parent = knowledgeItemService.getById(item.groupId)
+  if (parent?.type !== 'directory') {
+    return undefined
+  }
+  const parentPrefix = parent.data.relativePath
+  return typeof parentPrefix === 'string' && parentPrefix.length > 0 ? parentPrefix : undefined
 }
 
 /**

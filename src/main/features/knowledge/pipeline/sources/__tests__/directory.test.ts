@@ -110,6 +110,30 @@ describe('chooseDirectoryPathPrefix', () => {
     expect(chooseDirectoryPathPrefix(owner, new Set())).toBe('docs')
   })
 
+  // Regression (PR #31408 f8, I1): directories created by a folder SCAN own an
+  // ANCESTOR-RELATIVE namespace (`project/docs`), not a top-level name. Reindexing one
+  // such subfolder alone must keep that namespace — re-picking from the basename moved
+  // the whole subtree to a fresh top-level prefix (`docs/a.md`), silently redirecting
+  // approved synthesis citations after a restore re-scanned the parent back.
+  it('reuses a nested container\u2019s namespace when it sits inside the current parent prefix', () => {
+    const owner = createDirectoryOwner('/anywhere/docs', 'project/docs')
+    // The parent container always shows up in the reserved set via its own pin — the old
+    // two-arg path treated the nested pin as unusable and returned a fresh top-level name.
+    expect(chooseDirectoryPathPrefix(owner, new Set(['project']), 'project')).toBe('project/docs')
+  })
+
+  it('reuses a deeper nested namespace when it is the parent prefix plus one segment', () => {
+    const owner = createDirectoryOwner('/anywhere/docs', 'project/sub/docs')
+    expect(chooseDirectoryPathPrefix(owner, new Set(['project']), 'project/sub')).toBe('project/sub/docs')
+  })
+
+  it('re-picks for a nested pin that no longer sits inside the parent shell (corrupt state)', () => {
+    const owner = createDirectoryOwner('/anywhere/docs', 'stale/docs')
+    // Parent was re-pinned elsewhere (`project`): keeping `stale/docs` would copy bytes
+    // outside the shell cleanup is scoped to — fall back to the ordinary basename rule.
+    expect(chooseDirectoryPathPrefix(owner, new Set(['project', 'stale']), 'project')).toBe('docs')
+  })
+
   it('dedupes after the whole basename, not before a fake extension', () => {
     // A folder literally named `report.v2`: the trailing `.v2` is part of the name,
     // not a file extension, so the suffix must land after it (`report.v2_1`).
@@ -176,11 +200,11 @@ describe('expandDirectoryOwnerToTree', () => {
     expect(children).toEqual([
       {
         type: 'directory',
-        data: { source: path.join(rootDir, 'agents') },
+        data: { source: path.join(rootDir, 'agents'), relativePath: 'anna/agents' },
         children: [
           {
             type: 'directory',
-            data: { source: nestedDir },
+            data: { source: nestedDir, relativePath: 'anna/agents/skills' },
             children: [
               {
                 type: 'file',

@@ -9,6 +9,7 @@ const {
   knowledgeItemUpdateStatusMock,
   knowledgeItemUpdateDirectoryRelativePathMock,
   knowledgeItemGetItemsByBaseIdMock,
+  knowledgeItemGetByIdMock,
   loggerWarnMock
 } = vi.hoisted(() => ({
   chooseDirectoryPathPrefixMock: vi.fn(),
@@ -16,6 +17,7 @@ const {
   knowledgeItemUpdateStatusMock: vi.fn(),
   knowledgeItemUpdateDirectoryRelativePathMock: vi.fn(),
   knowledgeItemGetItemsByBaseIdMock: vi.fn(),
+  knowledgeItemGetByIdMock: vi.fn(),
   loggerWarnMock: vi.fn()
 }))
 
@@ -24,7 +26,8 @@ vi.mock('@data/services/KnowledgeItemService', () => ({
     createActive: knowledgeItemCreateActiveMock,
     updateStatus: knowledgeItemUpdateStatusMock,
     updateDirectoryRelativePath: knowledgeItemUpdateDirectoryRelativePathMock,
-    getItemsByBaseId: knowledgeItemGetItemsByBaseIdMock
+    getItemsByBaseId: knowledgeItemGetItemsByBaseIdMock,
+    getById: knowledgeItemGetByIdMock
   }
 }))
 
@@ -150,6 +153,40 @@ describe('prepareItem', () => {
     pinDirectoryPathPrefix(baseId, createDirectoryItem('dir-new'))
 
     expect(loggerWarnMock).not.toHaveBeenCalled()
+  })
+
+  // Regression (PR #31408 f8, I1): the chooser may reuse a nested container's ancestor-
+  // relative namespace only when it still sits inside the current parent prefix — so the
+  // parent's pinned namespace must be handed to it at pin time for scan-created subfolders.
+  it('hands the parent container\u2019s pinned namespace to the chooser for a scanned subfolder', () => {
+    const nested = createDirectoryItem('dir-nested', 'dir-parent')
+    nested.data = { source: '/abs/project/docs', relativePath: 'project/docs' as PosixRelativeFilePath }
+    knowledgeItemGetByIdMock.mockReturnValueOnce({
+      ...createDirectoryItem('dir-parent'),
+      data: { source: '/abs/project', relativePath: 'project' as PosixRelativeFilePath }
+    })
+    chooseDirectoryPathPrefixMock.mockReturnValueOnce('project/docs')
+
+    expect(pinDirectoryPathPrefix(baseId, nested)).toBe('project/docs')
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][2]).toBe('project')
+    expect(knowledgeItemUpdateDirectoryRelativePathMock).toHaveBeenCalledWith(nested.id, 'project/docs')
+  })
+
+  it('passes no parent namespace for a top-level container', () => {
+    pinDirectoryPathPrefix(baseId, createDirectoryItem('dir-root'))
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][2]).toBeUndefined()
+    expect(knowledgeItemGetByIdMock).not.toHaveBeenCalled()
+  })
+
+  it('passes no parent namespace when the parent is not a pinned directory', () => {
+    const nested = createDirectoryItem('dir-nested', 'file-parent')
+    knowledgeItemGetByIdMock.mockReturnValueOnce(createFileItem('file-parent', null))
+
+    pinDirectoryPathPrefix(baseId, nested)
+
+    expect(chooseDirectoryPathPrefixMock.mock.calls[0][2]).toBeUndefined()
   })
 
   it('excludes the container itself from the reserved names so a reindex keeps its own prefix', () => {
