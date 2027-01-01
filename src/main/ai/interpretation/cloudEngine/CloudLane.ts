@@ -130,6 +130,11 @@ export class CloudLane {
     return this.ended.promise
   }
 
+  /** Ends at once with what has arrived. */
+  giveUp(): void {
+    this.end(this.link ? 'not-recognized' : 'connection-lost')
+  }
+
   private async connect(): Promise<void> {
     const index = ++this.index
     let failedEarly: LinkFailure | undefined
@@ -227,7 +232,7 @@ export class CloudLane {
 
   private advance(linkMs: number): void {
     this.answeredMs = this.sessionTime(linkMs, true)
-    this.held.dropBefore(this.service.translates ? this.answeredMs - LOOKBACK_MS : this.repeatFromMs())
+    this.held.dropBefore(this.service.translator ? this.repeatFromMs() : this.answeredMs - LOOKBACK_MS)
     this.listener.progress()
   }
 
@@ -238,12 +243,12 @@ export class CloudLane {
     if (performance.now() - this.openedAt >= STABLE_MS) this.beginTrouble()
     if (this.open.size) this.goDown()
     else this.noticeSoon()
-    if (this.service.translates) {
+    if (this.service.translator) {
+      this.rewind()
+    } else {
       const missed = this.settle(true)
       if (missed) this.lost = span(this.lost, missed)
       this.held.dropBefore(Math.max((this.answeredMs ?? 0) - LOOKBACK_MS, this.reportedMs, missed?.toMs ?? 0))
-    } else {
-      this.rewind()
     }
     this.retry(failure ?? 'connection_lost')
   }

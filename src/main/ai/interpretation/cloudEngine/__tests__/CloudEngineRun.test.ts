@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 
 import { EN_ZH, ZH_EN } from '../../__tests__/interpretationHarness'
-import { KEY, LiveSession, settleNetwork, soundRange, until, useEngineTime } from './cloudEngineHarness'
+import { KEY, liveTranslate, LiveSession, settleNetwork, soundRange, until, useEngineTime } from './cloudEngineHarness'
 import { QwenStandIn, type Refusal } from './qwenStandIn'
 
 const EN_FR = { source: 'en', target: 'fr' }
@@ -16,7 +16,7 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
   let live: LiveSession
 
   const begin = async (directions: readonly InterpretationDirection[] = [ZH_EN]) => {
-    live = new LiveSession(service, directions)
+    live = new LiveSession(() => liveTranslate(service), directions)
     await live.run.start()
   }
 
@@ -530,7 +530,7 @@ describe('CloudEngineRun with Qwen LiveTranslate', () => {
     })
 
     it('takes a key that cannot be sent for a wrong one', async () => {
-      live = new LiveSession(service, [ZH_EN], '密钥\n')
+      live = new LiveSession(() => liveTranslate(service, '密钥\n'), [ZH_EN])
       await expect(live.run.start()).rejects.toMatchObject({ failure: 'key_invalid' })
       expect(service.connections).toHaveLength(0)
     })

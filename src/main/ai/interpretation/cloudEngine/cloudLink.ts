@@ -1,6 +1,8 @@
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
+import type { ClauseTranslator } from '../captions/TranslationQueue'
+
 /** Why a service does not work for us. Only the first two can pass without somebody doing something. */
 export type LinkFailure = Extract<
   InterpretationErrorReason,
@@ -74,12 +76,12 @@ export type OpenLink = (
 ) => Promise<CloudLink>
 
 export interface CloudService {
-  /**
-   * Whether a link also translates. It then serves a single direction. Otherwise one link hears everybody, and its
-   * utterances have `words`.
-   */
-  readonly translates: boolean
   readonly open: OpenLink
+  /**
+   * Translates what the service only recognises. One link then hears everybody, and its utterances have `words` and
+   * follow one after another. Without it, the service translates too, and each link serves a single direction.
+   */
+  readonly translator?: ClauseTranslator
 }
 
 export const textOf = (words: readonly UtteranceWord[]): string =>

@@ -55,7 +55,8 @@ describe('a lane whose service only recognises', () => {
       'lane',
       [ZH_EN, EN_ZH],
       {
-        translates: false,
+        // Lanes only ask whether there is one.
+        translator: { translate: async () => '', afterFailure: () => 'skip' },
         open: (directions, ...rest) =>
           openQwenAsrLink(
             { url: service.url, key: KEY },

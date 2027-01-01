@@ -303,8 +303,8 @@ export class InterpretationSessionService extends BaseService {
     if (!supported) throw new InterpretationRuntimeError('language_unsupported')
     const { name } = info
     if (info.kind === 'local') return { id: engine.id, name, kind: info.kind }
-    const { kind, service, providerId } = info
-    return { id: engine.id, name, kind, service, ...(providerId && { providerId }) }
+    const { kind, service, providerId, translator } = info
+    return { id: engine.id, name, kind, service, ...(providerId && { providerId }), ...(translator && { translator }) }
   }
 
   private async launch(session: Session): Promise<void> {

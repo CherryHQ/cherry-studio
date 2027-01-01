@@ -1,5 +1,6 @@
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
+import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import type { InterpretationEngineRequest, InterpretationEngineRun } from '../engineTypes'
 import type { CloudService } from './cloudLink'
@@ -21,6 +22,7 @@ export class CloudEngineRun implements InterpretationEngineRun {
   private readonly finishing = new Set<CloudStretch>()
   private stretches = 0
   private connected = true
+  private stopping = false
 
   constructor(
     private readonly request: InterpretationEngineRequest,
@@ -56,8 +58,15 @@ export class CloudEngineRun implements InterpretationEngineRun {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true
     this.finishCurrent()
-    await Promise.all([...this.finishing].map((stretch) => stretch.finish(STOP_LIMIT_MS)))
+    await Promise.all([...this.finishing].map((stretch) => stretch.stop(STOP_LIMIT_MS)))
+  }
+
+  /** The session ends with this, so what is missing comes first. During a stop, the service may still finish. */
+  private fail(reason: InterpretationErrorReason): void {
+    if (!this.stopping) for (const stretch of [...this.finishing, this.current]) stretch?.giveUp()
+    this.request.emit({ type: 'failed', reason })
   }
 
   private finishCurrent(): void {
@@ -80,7 +89,7 @@ export class CloudEngineRun implements InterpretationEngineRun {
         this.connected = connected
         emit({ type: 'connection', connected })
       },
-      onFailed: (reason) => emit({ type: 'failed', reason }),
+      onFailed: (reason) => this.fail(reason),
       signal
     })
     if (connectNow) stretch.startUnnoticed()

@@ -5,6 +5,7 @@ import type { InterpretationDirection, InterpretationGap } from '@shared/ai/inte
 import { CaptionTranscript } from '../../CaptionTranscript'
 import type { InterpretationEngineEvent } from '../../engineTypes'
 import { CloudEngineRun } from '../CloudEngineRun'
+import type { CloudService } from '../cloudLink'
 import { openQwenLink } from '../qwen/qwenLink'
 import type { QwenStandIn } from './qwenStandIn'
 
@@ -31,7 +32,12 @@ export async function until(isTrue: () => boolean | undefined): Promise<void> {
   }
 }
 
-/** One session against the stand-in service, whose sound is numbered so that every part can be recognised. */
+export const liveTranslate = (service: QwenStandIn, key = KEY): CloudService => ({
+  open: ([{ target }], ...rest) =>
+    openQwenLink({ url: `${service.url}/api-ws/v1/realtime?model=test`, key }, target, ...rest)
+})
+
+/** One session against a stand-in service, whose sound is numbered so that every part can be recognised. */
 export class LiveSession {
   readonly events: InterpretationEngineEvent[] = []
   readonly transcript = new CaptionTranscript()
@@ -41,26 +47,19 @@ export class LiveSession {
   readonly run: CloudEngineRun
   private frame = 0
 
-  constructor(
-    readonly service: QwenStandIn,
-    directions: readonly InterpretationDirection[],
-    key = KEY
-  ) {
+  constructor(connectTo: (signal: AbortSignal) => CloudService, directions: readonly InterpretationDirection[]) {
+    const { signal } = this.controller
     this.run = new CloudEngineRun(
       {
         directions,
         startMs: 0,
-        signal: this.controller.signal,
+        signal,
         emit: (event) => {
           this.events.push(event)
           if (event.type === 'segment' && !this.transcript.apply(event.segment)) this.dropped++
         }
       },
-      {
-        translates: true,
-        open: ([{ target }], ...rest) =>
-          openQwenLink({ url: `${service.url}/api-ws/v1/realtime?model=test`, key }, target, ...rest)
-      }
+      connectTo(signal)
     )
   }
 
