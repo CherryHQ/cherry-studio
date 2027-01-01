@@ -9,6 +9,7 @@ import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import lxmoneLogo from '@renderer/assets/images/mcp/lxmone.svg'
 import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
@@ -111,7 +112,8 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
     BuiltinMcpServerNames.didiMcp,
     BuiltinMcpServerNames.markdownregistry,
     BuiltinMcpServerNames.automatio,
-    BuiltinMcpServerNames.brewser
+    BuiltinMcpServerNames.brewser,
+    BuiltinMcpServerNames.lxmone
   ])
   const brandedPresets = PRESET_MCP_SERVERS.filter((preset) => targetNames.has(preset.name))
   render(<Catalog presets={brandedPresets} moreSources={false} />)
@@ -132,6 +134,7 @@ it('renders brand favicons and bundled brand icons for third-party built-in MCP 
     [BuiltinMcpServerNames.markdownregistry, markdownregistryLogo],
     [BuiltinMcpServerNames.automatio, automatioLogo],
     [BuiltinMcpServerNames.brewser, brewserLogo],
+    [BuiltinMcpServerNames.lxmone, lxmoneLogo],
     [BuiltinMcpServerNames.didiMcp, didiLogo]
   ] as const) {
     const img = findCard(name)?.querySelector('img')

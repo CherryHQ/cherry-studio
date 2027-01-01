@@ -6512,6 +6512,7 @@
   "settings.mcp.builtinServersDescriptions.hypepaper": "尋找研究論文及其基準測試結果與程式碼。需要 HypePaper 帳號（可免費登入）。呼叫工具會消耗點數。",
   "settings.mcp.builtinServersDescriptions.kling": "登入可靈 AI 國際版帳號，生成圖片和影片。生成內容會消耗點數。",
   "settings.mcp.builtinServersDescriptions.kling_cn": "登入可靈 AI 中國大陸版帳號，生成圖片和影片。生成內容會消耗點數。",
+  "settings.mcp.builtinServersDescriptions.lxmone": "透過 lxmone.xyz 生成 AI 影片、圖片和音訊，並查詢即時模型目錄與價格。目錄與定價查詢免費且無需 API 金鑰；生成呼叫需要設定 lxmone.xyz API 金鑰並按量消耗額度。",
   "settings.mcp.builtinServersDescriptions.markdownregistry": "尋找智能體技能，查看每個技能的發布者與變更，免費且無需帳號。",
   "settings.mcp.builtinServersDescriptions.mcp_auto_install": "自動安裝 MCP 服務（測試版）",
   "settings.mcp.builtinServersDescriptions.memory": "以本機知識圖譜實作持久記憶，讓模型能在不同對話間記住使用者的相關資訊。需要設定 MEMORY_FILE_PATH 環境變數。",

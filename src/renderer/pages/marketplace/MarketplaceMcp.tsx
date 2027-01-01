@@ -29,6 +29,7 @@ import automatioLogo from '@renderer/assets/images/mcp/automatio.svg'
 import braveLogo from '@renderer/assets/images/mcp/brave.svg'
 import brewserLogo from '@renderer/assets/images/mcp/brewser.svg'
 import didiLogo from '@renderer/assets/images/mcp/didi.svg'
+import lxmoneLogo from '@renderer/assets/images/mcp/lxmone.svg'
 import markdownregistryLogo from '@renderer/assets/images/mcp/markdownregistry.svg'
 import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
 import supabirdLogo from '@renderer/assets/images/mcp/supabird.svg'
@@ -90,7 +91,8 @@ const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = 
   [BuiltinMcpServerNames.supabird]: supabirdLogo,
   [BuiltinMcpServerNames.markdownregistry]: markdownregistryLogo,
   [BuiltinMcpServerNames.automatio]: automatioLogo,
-  [BuiltinMcpServerNames.brewser]: brewserLogo
+  [BuiltinMcpServerNames.brewser]: brewserLogo,
+  [BuiltinMcpServerNames.lxmone]: lxmoneLogo
 }
 
 const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {

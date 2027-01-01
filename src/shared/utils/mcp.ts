@@ -24,6 +24,7 @@ export const BuiltinMcpServerNames = {
   markdownregistry: '@cherry/markdownregistry',
   automatio: '@cherry/automatio',
   brewser: '@cherry/brewser',
+  lxmone: '@cherry/lxmone',
   mcpAutoInstall: '@cherry/mcp-auto-install',
   memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
@@ -57,7 +58,8 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
     name !== BuiltinMcpServerNames.supabird &&
     name !== BuiltinMcpServerNames.markdownregistry &&
     name !== BuiltinMcpServerNames.automatio &&
-    name !== BuiltinMcpServerNames.brewser
+    name !== BuiltinMcpServerNames.brewser &&
+    name !== BuiltinMcpServerNames.lxmone
   )
 }
 
