@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "Yüklü",
   "interpretation.settings.model_recognition": "Tanıma",
   "interpretation.settings.model_translation": "Çeviri",
+  "interpretation.settings.model_version": "Sürüm {{version}}",
   "interpretation.settings.move_captions": "Altyazıları taşı",
   "interpretation.settings.needs_connection": "Bağlantı gerekir",
   "interpretation.settings.network": "İnternet",

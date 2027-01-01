@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "Installato",
   "interpretation.settings.model_recognition": "Riconoscimento",
   "interpretation.settings.model_translation": "Traduzione",
+  "interpretation.settings.model_version": "Versione {{version}}",
   "interpretation.settings.move_captions": "Sposta i sottotitoli",
   "interpretation.settings.needs_connection": "Richiede una connessione",
   "interpretation.settings.network": "Internet",

@@ -2778,6 +2778,7 @@
   "interpretation.settings.model_installed": "Instalat",
   "interpretation.settings.model_recognition": "Recunoaștere",
   "interpretation.settings.model_translation": "Traducere",
+  "interpretation.settings.model_version": "Versiunea {{version}}",
   "interpretation.settings.move_captions": "Mută subtitrările",
   "interpretation.settings.needs_connection": "Necesită conexiune",
   "interpretation.settings.network": "Internet",

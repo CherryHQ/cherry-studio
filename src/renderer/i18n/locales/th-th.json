@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "ติดตั้งแล้ว",
   "interpretation.settings.model_recognition": "การรู้จำเสียง",
   "interpretation.settings.model_translation": "การแปล",
+  "interpretation.settings.model_version": "เวอร์ชัน {{version}}",
   "interpretation.settings.move_captions": "ย้ายคำบรรยาย",
   "interpretation.settings.needs_connection": "ต้องเชื่อมต่ออินเทอร์เน็ต",
   "interpretation.settings.network": "อินเทอร์เน็ต",

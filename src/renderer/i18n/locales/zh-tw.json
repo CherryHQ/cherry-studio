@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "已安裝",
   "interpretation.settings.model_recognition": "辨識",
   "interpretation.settings.model_translation": "翻譯",
+  "interpretation.settings.model_version": "版本 {{version}}",
   "interpretation.settings.move_captions": "移動字幕",
   "interpretation.settings.needs_connection": "需要連網",
   "interpretation.settings.network": "網路",

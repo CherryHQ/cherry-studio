@@ -211,8 +211,8 @@ beforeEach(async () => {
   captionIpc.answer('local_model.list', () => ({
     host: { diskFreeBytes },
     models: [
-      { id: 'hears-files', weightBytes: 200 * MB },
-      { id: 'translates-files', weightBytes: 1000 * MB }
+      { id: 'hears-files', weightBytes: 200 * MB, display: { revision: '689ff18c584d29910da37b6fe904db0c1489c9d1' } },
+      { id: 'translates-files', weightBytes: 1000 * MB, display: { revision: 'main' } }
     ]
   }))
   captionIpc.answer('ai.interpretation.session.get_snapshot', () => ({
@@ -414,6 +414,17 @@ describe('the local models', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The local model has not been downloaded yet.')
     await userEvent.click(await button('Install (700 MB)'))
     await waitFor(() => expect(downloads()).toEqual([{ id: 'translates-files' }]))
+  })
+
+  it.each([
+    ['before', MISSING],
+    ['after', READY]
+  ])('tells the size and the version of a model %s the installation', async (_when, status) => {
+    await modelStatus(status, status)
+    openAt(RECOGNITION)
+    expect(await screen.findByText(/ · 200 MB · Version 689ff18$/)).toBeVisible()
+    // A branch name is no version.
+    expect(row('Translation').getByText(/ · 1000 MB$/)).toBeVisible()
   })
 
   it('leaves out what an earlier download has kept', async () => {

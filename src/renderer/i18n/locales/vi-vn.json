@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "Đã cài đặt",
   "interpretation.settings.model_recognition": "Nhận dạng",
   "interpretation.settings.model_translation": "Dịch",
+  "interpretation.settings.model_version": "Phiên bản {{version}}",
   "interpretation.settings.move_captions": "Di chuyển phụ đề",
   "interpretation.settings.needs_connection": "Cần có kết nối",
   "interpretation.settings.network": "Internet",

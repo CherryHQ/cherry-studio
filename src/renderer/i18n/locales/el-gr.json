@@ -2775,6 +2775,7 @@
   "interpretation.settings.model_installed": "Εγκατεστημένο",
   "interpretation.settings.model_recognition": "Αναγνώριση",
   "interpretation.settings.model_translation": "Μετάφραση",
+  "interpretation.settings.model_version": "Έκδοση {{version}}",
   "interpretation.settings.move_captions": "Μετακίνηση υποτίτλων",
   "interpretation.settings.needs_connection": "Χρειάζεται σύνδεση",
   "interpretation.settings.network": "Διαδίκτυο",

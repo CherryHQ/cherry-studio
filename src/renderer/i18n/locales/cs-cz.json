@@ -2778,6 +2778,7 @@
   "interpretation.settings.model_installed": "Nainstalováno",
   "interpretation.settings.model_recognition": "Rozpoznávání",
   "interpretation.settings.model_translation": "Překlad",
+  "interpretation.settings.model_version": "Verze {{version}}",
   "interpretation.settings.move_captions": "Přesunout titulky",
   "interpretation.settings.needs_connection": "Vyžaduje připojení",
   "interpretation.settings.network": "Internet",
