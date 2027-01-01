@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, open, readdir, readFile, rm, rmdir } from 'node:fs/promises'
 import path from 'node:path'
 
 import { orderBy } from 'es-toolkit'
@@ -56,6 +56,8 @@ function problemOf(error: unknown): InterpretationTranscriptResult['problem'] {
 @DependsOn(['InterpretationSessionService', 'InterpretationMicrophoneService'])
 export class InterpretationTranscriptService extends BaseService {
   private current?: Current
+  /** Sessions whose text must not stay, until it is removed. Tried again with every interval and when quitting. */
+  private readonly withdrawn = new Set<string>()
   /** Everything that touches the files, one at a time: a late write must not bring back what was deleted. */
   private operations: Promise<unknown> = Promise.resolve()
   private readonly _onDeleted = new Emitter<readonly string[]>()
@@ -78,15 +80,20 @@ export class InterpretationTranscriptService extends BaseService {
     this.registerDisposable(sessions.onTextDropped((sessionId) => this.leaveMemory(sessionId)))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(KEEP, (keep) => {
-        if (keep === 'on') this.save()
+        if (keep === 'on') this.agree()
         else this.withdraw()
       })
     )
-    this.registerInterval(() => this.saveChanges(), SAVE_INTERVAL_MS)
+    this.registerInterval(() => {
+      this.removeWithdrawn()
+      this.saveChanges()
+    }, SAVE_INTERVAL_MS)
   }
 
+  /** Waits for no translation: the engine may take as long for it as this service has to stop. */
   protected override async onStop(): Promise<void> {
-    this.saveChanges()
+    this.removeWithdrawn()
+    this.saveChanges(true)
     await this.operations
   }
 
@@ -112,7 +119,7 @@ export class InterpretationTranscriptService extends BaseService {
         throw new TranscriptReadError('transcript_not_found')
       }
       try {
-        return readTranscript(await readFile(this.fileOf(sessionId), 'utf8'))
+        return readTranscript(await readFile(this.fileOf(sessionId), 'utf8'), sessionId)
       } catch (error) {
         this.warnUnreadable(sessionId, error)
         throw new TranscriptReadError('transcript_unreadable')
@@ -172,17 +179,17 @@ export class InterpretationTranscriptService extends BaseService {
     application.get('InterpretationSessionService').clearTranscript(sessionId)
   }
 
-  private saveChanges(): void {
+  private saveChanges(last = false): void {
     const { sequence } = application.get('InterpretationSessionService').getSnapshot()
-    if (this.current && this.current.savedSequence !== sequence) this.save()
+    if (this.current && this.current.savedSequence !== sequence) this.save(last)
   }
 
   /** Takes the text at once, because the next session may replace it before the disk is ready. */
-  private save(): void {
+  private save(last = false): void {
     const { current } = this
     if (!current) return
     const snapshot = application.get('InterpretationSessionService').getSnapshot()
-    const content = writeTranscript(snapshot)
+    const content = writeTranscript(snapshot, last)
     if (!content) return
     current.savedSequence = snapshot.sequence
     const { sessionId } = current
@@ -195,6 +202,8 @@ export class InterpretationTranscriptService extends BaseService {
       } catch (error) {
         current.savedSequence = undefined
         logger.error('Failed to keep an interpretation transcript', error as Error, { sessionId })
+        // A folder means that the transcript is kept. This leaves one that holds an earlier save.
+        await rmdir(this.directoryOf(sessionId)).catch(() => undefined)
         this.report({ sessionId, problem: problemOf(error) })
       }
       if (!this.isActive(sessionId)) this.announceChange()
@@ -212,7 +221,7 @@ export class InterpretationTranscriptService extends BaseService {
       const file = this.fileOf(sessionId)
       let content: string
       try {
-        content = addGap(await readFile(file, 'utf8'), gap)
+        content = addGap(await readFile(file, 'utf8'), sessionId, gap)
       } catch (error) {
         this.warnUnreadable(sessionId, error)
         return
@@ -222,15 +231,31 @@ export class InterpretationTranscriptService extends BaseService {
     })
   }
 
+  private agree(): void {
+    if (this.current) this.withdrawn.delete(this.current.sessionId)
+    this.save()
+  }
+
   /** Takes back what was stored of a session that is still active. Transcripts from before stay. */
   private withdraw(): void {
     if (!this.current?.active) return
-    const { current } = this
-    this.run(async () => {
-      await this.removeDirectory(current.sessionId)
-      current.savedSequence = undefined
-      this.report(null)
-    })
+    this.current.savedSequence = undefined
+    this.withdrawn.add(this.current.sessionId)
+    this.removeWithdrawn()
+  }
+
+  private removeWithdrawn(): void {
+    for (const sessionId of this.withdrawn) {
+      // Asked now: a text that leaves the memory while this waits for the disk is announced by `leaveMemory`.
+      const inMemory = this.current?.sessionId === sessionId
+      this.run(async () => {
+        if (!this.withdrawn.has(sessionId)) return
+        await this.removeDirectory(sessionId)
+        if (inMemory) this.report(null)
+        else this._onDeleted.fire([sessionId])
+        if (!this.isActive(sessionId)) this.announceChange()
+      })
+    }
   }
 
   private async remove(choose: () => Promise<string[]>): Promise<void> {
@@ -248,8 +273,9 @@ export class InterpretationTranscriptService extends BaseService {
     })
   }
 
-  private removeDirectory(sessionId: string): Promise<void> {
-    return rm(this.directoryOf(sessionId), { recursive: true, force: true, maxRetries: 3 })
+  private async removeDirectory(sessionId: string): Promise<void> {
+    await rm(this.directoryOf(sessionId), { recursive: true, force: true, maxRetries: 3 })
+    this.withdrawn.delete(sessionId)
   }
 
   private async findKept(): Promise<string[]> {
@@ -272,7 +298,7 @@ export class InterpretationTranscriptService extends BaseService {
       try {
         const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(HEAD_BYTES) })
         const [firstLine] = buffer.toString('utf8', 0, bytesRead).split('\n', 1)
-        return readTranscriptHead(firstLine)
+        return readTranscriptHead(firstLine, sessionId)
       } finally {
         await file.close()
       }

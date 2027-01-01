@@ -90,7 +90,7 @@ export function TranscriptView({
             </p>
           )}
         </div>
-        <div className="ml-auto flex shrink-0 gap-2 empty:hidden">
+        <div className="ml-auto flex flex-wrap justify-end gap-2 empty:hidden">
           {entries.length > 0 && <CopyTranscript entries={entries} speakers={speakers} />}
           {entries.length > 0 && !live && (
             <ExportTranscript startedAt={startedAt} entries={entries} speakers={speakers} />
