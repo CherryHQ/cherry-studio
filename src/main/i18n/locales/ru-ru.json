@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Остановка",
   "tray.computer_use.title": "Управление рабочим столом",
   "tray.computer_use.unconfirmed": "Освобождение ресурсов не подтверждено",
+  "tray.interpretation.pause": "Приостановить перевод",
+  "tray.interpretation.resume": "Продолжить перевод",
+  "tray.interpretation.start": "Начать перевод",
+  "tray.interpretation.stop": "Остановить перевод",
   "tray.quit": "Выйти",
   "tray.show_quick_assistant": "Быстрый помощник",
   "tray.show_window": "Показать окно"

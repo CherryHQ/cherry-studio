@@ -471,6 +471,10 @@
   "tray.computer_use.stopping": "Διακοπή σε εξέλιξη",
   "tray.computer_use.title": "Έλεγχος επιφάνειας εργασίας",
   "tray.computer_use.unconfirmed": "Ο καθαρισμός δεν επιβεβαιώθηκε",
+  "tray.interpretation.pause": "Παύση διερμηνείας",
+  "tray.interpretation.resume": "Συνέχιση διερμηνείας",
+  "tray.interpretation.start": "Έναρξη διερμηνείας",
+  "tray.interpretation.stop": "Διακοπή διερμηνείας",
   "tray.quit": "Έξοδος",
   "tray.show_quick_assistant": "Σύντομη βοήθεια",
   "tray.show_window": "Εμφάνιση παραθύρου"

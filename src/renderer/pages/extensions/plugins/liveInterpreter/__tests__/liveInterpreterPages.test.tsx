@@ -258,6 +258,21 @@ describe('while the plugin is off', () => {
 })
 
 describe('the first page', () => {
+  it('offers to set the shortcut beside Start', async () => {
+    openAt(PAGE)
+    await userEvent.click(await button('Start or stop interpretation: Set shortcut'))
+    expect(requestsTo('navigation.open_route_in_main')).toEqual([
+      { path: '/settings/shortcut?command=interpretation.toggle' }
+    ])
+  })
+
+  it('shows the shortcut beside Start once it is set', async () => {
+    storedPreferences.values = { 'shortcut.interpretation.toggle': { binding: ['Alt', 'L'], enabled: true } }
+    openAt(PAGE)
+    expect(await screen.findByRole('img', { name: /^Start or stop interpretation: .*L$/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Start or stop interpretation: Set shortcut' })).toBeNull()
+  })
+
   it('shows what is set and has no page for permissions that nobody asks for', async () => {
     openAt(PAGE)
     expect(await screen.findByRole('img', { name: 'Caption preview' })).toBeVisible()

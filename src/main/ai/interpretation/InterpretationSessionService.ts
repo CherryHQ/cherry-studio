@@ -292,12 +292,14 @@ export class InterpretationSessionService extends BaseService {
     return session.stopping
   }
 
-  /** For shortcuts: ends the session, or starts one with the saved engine and languages. */
+  /** For shortcuts: ends the session, or starts one. */
   async toggle(): Promise<void> {
-    if (this.session) {
-      await this.stop(this.session.id)
-      return
-    }
+    if (this.session) await this.stop(this.session.id)
+    else await this.startSaved()
+  }
+
+  /** For shortcuts and the tray: starts with the saved engine and languages, or opens the page that says why not. */
+  async startSaved(): Promise<void> {
     const preferences = application.get('PreferenceService')
     try {
       const engine = chosenEngine(await this.listEngines(), preferences.get('feature.interpretation.engine'))
@@ -305,7 +307,7 @@ export class InterpretationSessionService extends BaseService {
       const directions = directionsOf(preferences.get('feature.interpretation.languages'))
       await this.start({ engineId: engine.id, directions })
     } catch (error) {
-      logger.warn('A shortcut could not start a session', error as Error)
+      logger.warn('A session could not start outside the plugin page', error as Error)
       // The page says what is missing.
       openRouteInMainWindow(`/app/marketplace/plugins/${LIVE_INTERPRETER_PLUGIN_ID}`)
     }

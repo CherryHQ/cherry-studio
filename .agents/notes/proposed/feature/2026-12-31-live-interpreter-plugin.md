@@ -31,7 +31,7 @@ The session service and the caption window of live interpretation exist, but not
 
 | Owner | Decides |
 | --- | --- |
-| Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services and the shortcuts read this one value. |
+| Preference `feature.interpretation.enabled` | Whether the plugin is on. The plugin list, both services, the shortcuts and the tray menu read this one value. |
 | `InterpretationSessionService` | Whether a session may start, and the end of a session and of its text when the plugin is switched off |
 | `InterpretationCaptionWindowService` | The window, including closing it when the plugin is switched off |
 | Preferences | Chosen engine, language pair, caption look and caption width |
@@ -42,7 +42,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 
 ## Invariants
 
-1. While the plugin is off there is no session, no caption window and no shortcut, whichever window or shortcut asks.
+1. While the plugin is off there is no session, no caption window, no shortcut and no entry in the tray menu, whichever window or shortcut asks.
 2. Switching the plugin off ends a running session, closes its window and deletes the text of the last session. Switching it on starts nothing.
 3. The plugin is off until a person switches it on. That choice survives an update and a restart.
 4. Only code that ships with Cherry Studio can put a component on a settings page. A package, signed or not, still sends data.
@@ -57,7 +57,7 @@ The settings pages stay a consumer. The session does not know them, and every wa
 | Start while the plugin is off | The main process refuses with its own reason. |
 | Plugin is switched off while an engine starts | The engine's signal aborts, no caption appears and the window closes. |
 | Plugin is switched off during a session | The session ends at once and its text is deleted. The window closes instead of showing the end of the session. |
-| A shortcut cannot start a session | The plugin's page opens and shows the reason. |
+| A shortcut or the tray menu cannot start a session | The plugin's page opens and shows the reason. |
 | Chosen engine is missing or not ready | The choice stays. The first page and the topic name the engine and the reason, and Start is not available. |
 | No engine at all | The first page says that no engine is installed. |
 | A model is missing | The first page and the topic say so and offer the installation. Start becomes available by itself afterwards. |
@@ -104,11 +104,11 @@ The loader for packages builds a contribution field by field from validated data
 
 ### Pages
 
-- **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. The topic rows follow with their current values.
+- **First page.** A panel with moving captions in the current look, then the language pair and the engine beside each other, the notice of where the sound goes, and Start. During a session the button stops it. Beside it are the keys that do the same from any application, or a button that leads to where they are set. The topic rows follow with their current values.
 - **Recognition and translation.** Two language cards with a swap button between them and the choice of one or both directions. Engine cards compare where the sound is processed, whether a connection is needed and which languages are possible. A demonstration engine is named as a demo. Below them are the models that the engine can use on this computer, for recognition and for translation. One button installs whatever is missing. It names the size, and it downloads nothing while the disk has too little room. Each model shows its progress, and the installation goes on when the page is closed. A link leads to Cherry's page for local models, the only place that deletes them.
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
 - **Transcript.** The text of the last session with its speakers and pauses, a button to copy it, and one to clear it once the session has ended. Clearing cannot be undone, so the page asks first. The text stays in memory only, until someone clears it, the next session starts, the plugin is switched off or the application quits.
-- **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
+- **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A shortcut that works everywhere takes its keys from every other application, and no combination is free on all three systems and keyboard layouts. Ctrl+Alt, for example, types characters on many European keyboards. A locked screen and sleep always pause, so neither is a choice.
 - **Sound.** The microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. When the system refuses the microphone, the topic says so and opens the system's settings.
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
@@ -146,6 +146,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC11 — One button installs only the missing models, shows the progress of each, and downloads nothing when the disk is too full. Start becomes available without opening the page again. (verification: renderer and Electron)
 - AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
 - AC13 — The transcript page copies the text, and clears it only after a confirmation and only once the session has ended. (verification: renderer)
+- AC14 — The tray menu starts, pauses, resumes and stops a session, offers only what is possible at that moment, and has no such entry while the plugin is off. (verification: unit)
 
 ## Risks
 
