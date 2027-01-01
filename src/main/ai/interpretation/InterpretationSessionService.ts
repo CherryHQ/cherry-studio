@@ -47,6 +47,8 @@ import { SessionClock } from './SessionClock'
 const logger = loggerService.withContext('InterpretationSessionService')
 
 const SETTLE_TIMEOUT_MS = 5_000
+/** How long after its end a session may still report a gap once the next one has started. */
+const LATE_GAP_MS = 5_000
 const FRAMES_PER_MS = 16
 const WORKING_PHASES: readonly InterpretationPhase[] = ['starting', 'running', 'switching', 'reconnecting', 'stopping']
 const NOT_READY_REASONS: Record<Exclude<InterpretationEngineStatus, 'ready'>, InterpretationErrorReason> = {
@@ -69,6 +71,7 @@ type Run = {
 }
 type Session = {
   readonly id: string
+  readonly startedAt: number
   readonly engine: InterpretationEngine
   readonly identity: InterpretationEngineIdentity
   readonly audio: Disposable
@@ -81,6 +84,7 @@ type Session = {
   lost?: { readonly fromFrame: number; readonly toFrame: number }
   stopping?: Promise<InterpretationSessionState>
 }
+export type LateGap = { readonly sessionId: string; readonly gap: InterpretationGap }
 type SessionOutcome = { phase: 'stopped' } | { phase: 'failed'; reason: InterpretationErrorReason }
 type EventBody = InterpretationSessionEvent extends infer Event
   ? Event extends InterpretationSessionEvent
@@ -132,6 +136,13 @@ export class InterpretationSessionService extends BaseService {
   private readonly _onStateChanged = new Emitter<InterpretationSessionState>()
   /** For the main process. Windows receive the same states in `ai.interpretation.session_event`. */
   readonly onStateChanged: Event<InterpretationSessionState> = this._onStateChanged.event
+  private readonly _onTextDropped = new Emitter<string>()
+  /** For the main process, once per session: its text is gone, cleared or replaced by the next session. */
+  readonly onTextDropped: Event<string> = this._onTextDropped.event
+  private readonly _onLateGap = new Emitter<LateGap>()
+  /** For the main process: a gap became known only after its session had ended, or even been replaced. */
+  readonly onLateGap: Event<LateGap> = this._onLateGap.event
+  private lastEnd?: { readonly sessionId: string; readonly at: number }
 
   protected override async onInit(): Promise<void> {
     const power = application.get('PowerService')
@@ -159,6 +170,8 @@ export class InterpretationSessionService extends BaseService {
 
   protected override onDestroy(): void {
     this._onStateChanged.dispose()
+    this._onTextDropped.dispose()
+    this._onLateGap.dispose()
   }
 
   registerEngine(engine: InterpretationEngine): Disposable {
@@ -229,6 +242,7 @@ export class InterpretationSessionService extends BaseService {
       }
       const session: Session = {
         id: randomUUID(),
+        startedAt: Date.now(),
         engine,
         identity,
         audio,
@@ -237,10 +251,13 @@ export class InterpretationSessionService extends BaseService {
         connected: true,
         commands: Promise.resolve()
       }
+      const replaced =
+        this.sessionState.phase !== 'idle' && this.transcript.segments.length ? this.sessionState.sessionId : undefined
       this.session = session
       this.transcript = new CaptionTranscript()
       this.clock = new SessionClock()
       const state = this.transition(session, { phase: 'starting' })
+      if (replaced) this._onTextDropped.fire(replaced)
       void this.launch(session)
       return state
     } finally {
@@ -334,8 +351,10 @@ export class InterpretationSessionService extends BaseService {
     if (this.session || state.phase === 'idle' || state.sessionId !== sessionId) {
       throw new InterpretationRuntimeError('invalid_request')
     }
+    const hadText = this.transcript.segments.length > 0
     this.transcript = new CaptionTranscript()
     this.publish(sessionId, { type: 'cleared' })
+    if (hadText) this._onTextDropped.fire(sessionId)
   }
 
   /**
@@ -372,11 +391,14 @@ export class InterpretationSessionService extends BaseService {
 
   /**
    * Records a span of session time where audio could not be delivered. Also accepts the session that ended last:
-   * its transcript is still shown, and only its end tells how long the span was.
+   * its transcript is still shown, and only its end tells how long the span was. When the next session has replaced
+   * it, only `onLateGap` learns of the gap, and only for a few seconds.
    */
   reportGap(sessionId: string, gap: InterpretationGap): boolean {
-    if (!this.isLatest(sessionId) || gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
-    this.addGap({ id: sessionId }, gap)
+    if (gap.fromMs < 0 || gap.toMs <= gap.fromMs) return false
+    if (this.isLatest(sessionId)) this.addGap({ id: sessionId }, gap)
+    else if (this.lastEnd?.sessionId !== sessionId || performance.now() - this.lastEnd.at > LATE_GAP_MS) return false
+    if (this.session?.id !== sessionId) this._onLateGap.fire({ sessionId, gap })
     return true
   }
 
@@ -583,6 +605,7 @@ export class InterpretationSessionService extends BaseService {
     if (this.session !== session) return this.sessionState
     this.reportLostAudio(session)
     this.session = undefined
+    this.lastEnd = { sessionId: session.id, at: performance.now() }
     this.listening = undefined
     session.run.controller.abort()
     session.audio.dispose()
@@ -596,8 +619,8 @@ export class InterpretationSessionService extends BaseService {
       | { phase: 'paused'; reason: InterpretationPauseReason }
       | { phase: Exclude<InterpretationPhase, 'idle' | 'paused' | SessionOutcome['phase']> }
   ): InterpretationSessionState {
-    const { id: sessionId, identity: engine, directions } = session
-    const state: InterpretationSessionState = { sessionId, engine, directions, ...next }
+    const { id: sessionId, startedAt, identity: engine, directions } = session
+    const state: InterpretationSessionState = { sessionId, startedAt, engine, directions, ...next }
     this.sessionState = state
     if (this.isListening() || (state.phase === 'switching' && !this.pauseWhenReady)) this.clock.start()
     else this.clock.stop()

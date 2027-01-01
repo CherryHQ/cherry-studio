@@ -17,6 +17,13 @@ export function useLanguageName() {
   }, [i18n.language])
 }
 
+/** Both languages and in which direction. */
+export function usePairName() {
+  const nameOf = useLanguageName()
+  return ({ first, second, twoWay }: InterpretationLanguagePair) =>
+    `${nameOf(first)} ${twoWay ? '⇄' : '→'} ${nameOf(second)}`
+}
+
 const SHOWN_LANGUAGES = 3
 
 /** Names a few languages and counts many. */
