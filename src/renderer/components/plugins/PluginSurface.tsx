@@ -40,9 +40,15 @@ export function useSurfaceScope(scope: AgentSessionScope, pluginId: string) {
     [sessionId, workspaceId, workspacePath, environmentId, locale, provisionerId, name]
   )
 }
-function useReading({ views, scope }: Props, slot: WorkerSlot | 'badge') {
+function useSurfaceSubscription({ views, scope }: Props, slot: WorkerSlot | 'badge') {
   const source = useSurfaceScope(scope, views.pluginId)
   const subscribe = useCallback((notify: () => void) => views.subscribe(source, slot, notify), [views, source, slot])
+  return { source, subscribe }
+}
+
+function useReading(props: Props, slot: WorkerSlot) {
+  const { views } = props
+  const { source, subscribe } = useSurfaceSubscription(props, slot)
   const current = () => views.current(source)
   const reading = useSyncExternalStore(subscribe, current)
   return { reading, current, source }
@@ -99,15 +105,18 @@ export function SurfaceBadge({
   onActivate,
   ...props
 }: Props & { onActivate?: (gesture: SurfaceGesture) => Promise<void> }) {
-  const { reading, current, source } = useReading(props, 'badge')
-  const badge = reading?.badge
+  const { views } = props
+  const { source, subscribe } = useSurfaceSubscription(props, 'badge')
+  const snapshot = useSyncExternalStore(subscribe, () => views.currentBadge(source))
+  const badge = snapshot?.badge
   if (!badge) return null
-  const ref = badge.actionRef ?? (badge.opensSummary ? badgeSummaryActionRef : undefined)
+  const reading = 'owner' in snapshot ? snapshot : undefined
+  const ref = reading?.badge?.actionRef ?? (reading?.badge?.opensSummary ? badgeSummaryActionRef : undefined)
   const activate =
-    !reading.failed && ref && onActivate
+    reading && !reading.failed && ref && onActivate
       ? () => {
           void onActivate({ ...reading.owner, revision: reading.revision, slot: 'badge', ref }).catch(() =>
-            props.views.retry(source, reading)
+            views.retry(source, reading)
           )
         }
       : undefined
@@ -147,7 +156,7 @@ export function SurfaceBadge({
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey) return
             event.stopPropagation()
-            if (current() === reading) activate()
+            if (views.current(source) === reading) activate()
           }}>
           {content}
         </button>

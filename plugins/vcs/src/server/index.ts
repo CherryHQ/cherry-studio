@@ -152,6 +152,7 @@ export default defineServerPlugin({
       // Native controls consume mutation events. Mounted summaries observe the same queries directly.
       shouldRefresh: () => false,
       async read(scope, signal, reader) {
+        reader?.setBadgeCacheKey?.(ctx.pluginId)
         const snapshot = readGitSurface(scope)
         const path = scope.workspacePath
         if (!path || !reader?.demand.includes('summary')) return snapshot

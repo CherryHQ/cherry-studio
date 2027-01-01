@@ -75,13 +75,14 @@ export function bindingKey(slot: SurfaceSlot, ref: string) {
 /** Validate the whole snapshot before publishing any controls. Executable bindings never enter the reading. */
 export function bindSurface(declaration: PublishedDeclaration, source: unknown, demand: readonly SurfaceSlot[]) {
   const snapshot = surfaceSnapshot.parse(source)
-  const { header, summary, summaryCount, summaryInline, badge, actions } = snapshot
+  const { header, summary, summaryCount, summaryInline, badge, badgeUnavailable, actions } = snapshot
   if (
     (header && (!declaration.header || declaration.header.route)) ||
     (summary && !declaration.summary) ||
     ((summaryCount !== undefined || summaryInline) && !summary) ||
     (summaryInline && summaryCount !== undefined) ||
-    (badge && !declaration.badge)
+    ((badge || badgeUnavailable) && !declaration.badge) ||
+    (badge && badgeUnavailable)
   )
     throw new Error('Undeclared contribution')
 
@@ -170,6 +171,7 @@ export function bindSurface(declaration: PublishedDeclaration, source: unknown, 
     reading: {
       bindings,
       ...(demand.includes('badge') && badge && { badge }),
+      ...(demand.includes('badge') && badgeUnavailable && { badgeUnavailable }),
       ...(demand.includes('summary') && summary && { summary, summaryCount, summaryInline }),
       ...(demand.includes('header') && header && { header })
     }

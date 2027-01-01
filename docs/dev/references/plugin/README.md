@@ -104,6 +104,8 @@ Each [activation](../../../../packages/plugin-sdk/README.md#share-reads-and-save
 
 Use `ctx.cache` for disposable snapshots. Clear Cache removes them and refreshes live queries. It preserves drafts, selections and the account and PR links in `ctx.storage` that authorize [review sessions](../../../../plugins/github/src/server/pageAgent.ts). Clear Data resets plugin state.
 
+[Sidebar badge snapshots](../../../../src/main/services/plugins/SurfacePublication.ts) can survive a restart. A provider opts in through `reader.setBadgeCacheKey` after verifying a restart-stable identity for the current read. The host keeps at most 256 presentations per plugin for up to 24 hours, scoped to the session, workspace, environment, locale and verified identity. Cached badges are read-only. A transient badge lookup failure can keep the verified preview visible while other slots continue to update. Clear Cache and Clear Data also remove these snapshots.
+
 Both channels reject `native.ui`, renderer stylesheets and `contributes.mcpServers`.
 
 ### Mount a plugin's MCP tools

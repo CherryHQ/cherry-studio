@@ -100,6 +100,72 @@ function fixture(branchState: 'OPEN' | 'CLOSED' | null = 'OPEN') {
   }
 }
 
+it('uses the workspace host credential for the cached badge before the PR lookup completes', async () => {
+  const { adapter, auth, getAuthStatus, getPrArtifactCredential, surfaces, workspace } = fixture()
+  const enterprise = 'github.example.com'
+  getAuthStatus.mockImplementation(async (_signal, _force, host) =>
+    host === enterprise ? { ...auth, host, username: 'bob' } : auth
+  )
+  getPrArtifactCredential.mockImplementation(async (host) => host ?? 'default')
+  adapter.getBadgeCacheCredential = vi.fn((host) => `${host}-fingerprint`)
+  await surfaces.identity(signal)
+  const result = await workspace()
+  const lookup = Promise.withResolvers<typeof result>()
+  const checked = Promise.withResolvers<void>()
+  workspace.mockImplementationOnce(async (_path, opts) => {
+    await opts?.authForHost?.(enterprise)
+    checked.resolve()
+    return lookup.promise
+  })
+  const setBadgeCacheKey = vi.fn()
+  const pending = surfaces.read(scope, signal, { signal, changed: vi.fn(), demand: ['badge'], setBadgeCacheKey })
+  await checked.promise
+  expect(adapter.getBadgeCacheCredential).toHaveBeenCalledExactlyOnceWith(enterprise, enterprise)
+  expect(setBadgeCacheKey).toHaveBeenCalledExactlyOnceWith(
+    JSON.stringify([`${enterprise}::bob`, `${enterprise}-fingerprint`])
+  )
+  lookup.resolve({ ...result, host: enterprise, pr: null, prError: 'GitHub unavailable' } as typeof result)
+  await expect(pending).resolves.toMatchObject({ badgeUnavailable: true })
+})
+
+it('keeps the verified Create PR entry when only the PR lookup fails', async () => {
+  const { surfaces, workspace } = fixture(null)
+  workspace.mockResolvedValue({ ...(await workspace()), prError: 'GitHub unavailable' } as Awaited<
+    ReturnType<typeof workspace>
+  >)
+  const result = await surfaces.read(scope, signal, { signal, changed: vi.fn(), demand: ['header'] })
+  const create = result.header?.elements.find((node) => node.type === 'Button')
+  expect(create?.props.label).toBe(en['header.quick.create_pr'])
+  expect(result.actions.find((action) => action.ref === create?.props.actionRef)?.route).toBe('create')
+  expect(result.badgeUnavailable).toBeUndefined()
+})
+
+it('replaces the provisional cache key with the verified host selected for a linked worktree PR', async () => {
+  const { adapter, auth, getAuthStatus, getPrArtifactCredential, surfaces, workspace } = fixture()
+  const enterprise = 'github.example.com'
+  getAuthStatus.mockImplementation(async (_signal, _force, host) =>
+    host === enterprise ? { ...auth, host, username: 'bob' } : auth
+  )
+  getPrArtifactCredential.mockImplementation(async (host) => host ?? 'default')
+  adapter.getBadgeCacheCredential = vi.fn((host) => `${host}-fingerprint`)
+  await surfaces.identity(signal)
+  const result = await workspace()
+  workspace.mockImplementationOnce(async (_path, opts) => {
+    await opts?.authForHost?.(enterprise)
+    return { ...result, host: enterprise }
+  })
+  await surfaces.read(scope, signal)
+  workspace.mockImplementationOnce(async (_path, opts) => {
+    await opts?.authForHost?.(repo.host)
+    return { ...result, host: enterprise }
+  })
+  const setBadgeCacheKey = vi.fn()
+  const snapshot = await surfaces.read(scope, signal, { signal, changed: vi.fn(), demand: ['badge'], setBadgeCacheKey })
+  expect(snapshot.badge?.label).toContain('#42')
+  expect(setBadgeCacheKey).toHaveBeenNthCalledWith(1, JSON.stringify(['github.com::alice', 'github.com-fingerprint']))
+  expect(setBadgeCacheKey).toHaveBeenLastCalledWith(JSON.stringify([`${enterprise}::bob`, `${enterprise}-fingerprint`]))
+})
+
 it('projects one workspace read into a badge and a GenUI action tied to the exact repository and pull request', async () => {
   const { workspace, surfaces, pass } = fixture()
   const summary = await surfaces.read(scope, signal)

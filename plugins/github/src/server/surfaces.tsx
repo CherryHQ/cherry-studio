@@ -244,13 +244,22 @@ export function createReviewSurfaces(
     sessionId: string,
     signal: AbortSignal,
     configured: GhAuthStatus,
-    reader?: SurfaceReader
+    reader?: SurfaceReader,
+    onAuth?: (status: GhAuthStatus) => void
   ) => {
+    let initialHost = true
     const status = await adapter.getWorkspaceStatus(path, {
       sessionId,
       signal,
       reader,
-      authForHost: async (host) => (host === configured.host ? configured : observe(signal, host))
+      authForHost: async (host) => {
+        const auth = host === configured.host ? configured : await observe(signal, host)
+        if (initialHost) {
+          initialHost = false
+          onAuth?.(auth)
+        }
+        return auth
+      }
     })
     const account =
       status.host && status.host !== configured.host
@@ -371,19 +380,36 @@ export function createReviewSurfaces(
       let account = getGitHubIdentityKey(configured)
       const rows: Row[] = []
       let repository: ExpectedGitHubRepo | undefined
+      let unavailable: unknown
+      let workspacePrUnavailable = false
       const { workspacePath, sessionId } = scope
+      let badgeCacheIdentity: string | undefined
+      const restoreBadge = (host: string, account: string | null | undefined) => {
+        if (!reader?.setBadgeCacheKey) return
+        const login = logins.get(host)
+        const credential =
+          login && login.account === account ? adapter.getBadgeCacheCredential?.(host, login.credential) : undefined
+        const identity = credential ? JSON.stringify([account, credential]) : undefined
+        if (identity !== badgeCacheIdentity) {
+          badgeCacheIdentity = identity
+          reader.setBadgeCacheKey(identity)
+        }
+      }
       if (workspacePath) {
-        const current = await workspace(workspacePath, sessionId, signal, configured, reader)
-        const { isGitHubRepo, ghAuthenticated, pr, host, owner, repo } = current.status
+        const current = await workspace(workspacePath, sessionId, signal, configured, reader, (auth) =>
+          restoreBadge(auth.host, getGitHubIdentityKey(auth))
+        )
+        const { isGitHubRepo, ghAuthenticated, pr, prError, host, owner, repo } = current.status
         account = current.account ?? null
+        workspacePrUnavailable = !!prError
+        restoreBadge(host ?? configured.host, account)
         if (account && isGitHubRepo && ghAuthenticated && owner && repo && host) {
           repository = { host, owner, repo }
           if (pr) rows.push({ ...pr, host, owner, repo, current: true })
         }
-      }
+      } else restoreBadge(configured.host, account)
       if (!account) return { actions: [] }
       const seen = new Set(rows.map((row) => sessionOverviewPrKey(row).toLowerCase()))
-      let unavailable: unknown
       for (const target of await bindings(sessionId, account)) {
         const key = sessionOverviewPrKey(target).toLowerCase()
         if (!account.startsWith(target.host + '::') || seen.has(key)) continue
@@ -405,8 +431,8 @@ export function createReviewSurfaces(
           unavailable = error
         }
       }
-      if (!rows.length && unavailable) throw unavailable
-      return snapshot(
+      if (!rows.length && unavailable && !workspacePrUnavailable) throw unavailable
+      const result = snapshot(
         rows,
         language(scope.locale),
         account,
@@ -414,6 +440,9 @@ export function createReviewSurfaces(
         reader?.supportsBadgeAction,
         reader?.supportsBadgeSummary
       )
+      return !rows.length && workspacePrUnavailable && reader?.setBadgeCacheKey
+        ? { ...result, badgeUnavailable: true }
+        : result
     },
     async readPage({ route, scope, target, locale }, signal, reader) {
       const configured = await adapter.getAuthStatus(signal, true)

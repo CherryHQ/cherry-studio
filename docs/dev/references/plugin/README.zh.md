@@ -104,6 +104,8 @@ Git 和 GitHub 可从[签名目录](publishing.md)分别安装，需要宿主 SD
 
 用 `ctx.cache` 保存可丢弃的快照。清除缓存会删除快照并刷新活跃查询，保留草稿、选择和 `ctx.storage` 中用于校验[评审会话](../../../../plugins/github/src/server/pageAgent.ts)访问权限的账号与 PR 关联。清除数据会重置插件状态。
 
+[侧栏徽标快照](../../../../src/main/services/plugins/SurfacePublication.ts)可以跨重启复用。服务端为当前读取验证可跨重启识别的身份后，通过 `reader.setBadgeCacheKey` 启用。宿主为每个插件最多保留 256 条展示数据，有效期最长为 24 小时，按会话、工作区、环境、语言和已验证身份隔离。缓存徽标只读。徽标查询暂时失败时，已验证的预览可以继续显示，其他插槽仍能更新。清除缓存和清除数据也会删除这些快照。
+
 官方包和社区包均拒绝 `native.ui`、渲染进程样式表和 `contributes.mcpServers`。
 
 ### 为 Agent 挂载插件的 MCP 工具

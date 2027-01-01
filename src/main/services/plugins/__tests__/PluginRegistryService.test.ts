@@ -398,6 +398,95 @@ describe('PluginRegistryService', () => {
     await replacement.dispose()
   })
 
+  it('restores only the verified disk badge after a cold host restart and fences a cache clear', async () => {
+    mockSurfaceWindows()
+    const pluginId = 'fixture.badge'
+    let identity = 'alice'
+    const provider: SurfaceProvider = {
+      declaration: { badge: { id: 'pr', labelKey: 'PR' } },
+      identity: async () => identity,
+      read: vi.fn<SurfaceProvider['read']>(async (_scope, _signal, reader) => {
+        reader?.setBadgeCacheKey?.(identity)
+        return { badge: { label: '#42', tone: 'neutral' }, actions: [] }
+      })
+    }
+    const mod = defineServerPlugin({
+      id: pluginId,
+      setup: (ctx) => {
+        ctx.registerSurfaces(provider)
+      }
+    })
+    const signal = new AbortController().signal
+    const activate = async () => {
+      const stage = await service.preparePlugin(mod, 1, signal)
+      stage.publish(new Map())
+      return stage
+    }
+    const scope = { sessionId: 's', workspaceId: 'work', environmentId: null, workspacePath: null, locale: 'en-us' }
+    const load = (instance = crypto.randomUUID(), requestId?: string) =>
+      pluginHandlers['plugin.surface.read'](
+        { pluginId, generation: 1, instance, demand: ['badge'], scope, requestId },
+        { senderId: 'primary' }
+      )
+    const original = await activate()
+    await load()
+    await original.dispose()
+    BaseService.resetInstances()
+    service = new PluginRegistryService()
+    const reopened = await activate()
+
+    vi.mocked(provider.read).mockImplementationOnce(async (_scope, _signal, reader) => {
+      reader?.setBadgeCacheKey?.(identity)
+      return { badgeUnavailable: true, actions: [] }
+    })
+    await expect(load()).resolves.toMatchObject({ badgeUnavailable: true })
+
+    const fresh = Promise.withResolvers<Awaited<ReturnType<SurfaceProvider['read']>>>()
+    const verified = Promise.withResolvers<void>()
+    vi.mocked(provider.read).mockImplementationOnce(async (_scope, _signal, reader) => {
+      reader?.setBadgeCacheKey?.(identity)
+      verified.resolve()
+      return fresh.promise
+    })
+    const instance = crypto.randomUUID()
+    const requestId = crypto.randomUUID()
+    const restored = load(instance, requestId)
+    await verified.promise
+    expect(send).toHaveBeenLastCalledWith('primary', 'plugin.surface.badge_cached', {
+      pluginId,
+      generation: 1,
+      instance,
+      requestId,
+      snapshot: { badge: { label: '#42', tone: 'neutral' }, expiresAt: expect.any(Number) }
+    })
+    service.clearPluginCacheStorage(pluginId)
+    fresh.resolve({ badge: { label: '#43', tone: 'neutral' }, actions: [] })
+    await restored
+    const afterClear = crypto.randomUUID()
+    await load(afterClear)
+    expect(send).toHaveBeenLastCalledWith('primary', 'plugin.surface.badge_cached', {
+      pluginId,
+      generation: 1,
+      instance: afterClear,
+      snapshot: null
+    })
+
+    await reopened.dispose()
+    BaseService.resetInstances()
+    service = new PluginRegistryService()
+    identity = 'bob'
+    const changedAccount = await activate()
+    const otherAccount = crypto.randomUUID()
+    await load(otherAccount)
+    expect(send).toHaveBeenLastCalledWith('primary', 'plugin.surface.badge_cached', {
+      pluginId,
+      generation: 1,
+      instance: otherAccount,
+      snapshot: null
+    })
+    await changedAccount.dispose()
+  })
+
   it('keeps trial hooks, providers and writes private and fences a retired registration', async () => {
     const id = 'cherry.sample'
     let context!: ServerPluginContext

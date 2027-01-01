@@ -5,6 +5,7 @@ import type { PageWindowAction } from '@cherrystudio/protocol/plugin/surfaces'
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
 import { officialPackageDigestSchema } from '@shared/utils/officialPluginModule'
 import {
+  type SurfaceBadgePresentation,
   pageActionPreviewLimit,
   pageRoute,
   surfaceDemand,
@@ -331,7 +332,8 @@ export const pluginRequestSchemas = {
   'plugin.surface.read': defineRoute({
     input: surfaceOwner.extend({
       scope: surfaceScope,
-      demand: surfaceDemand
+      demand: surfaceDemand,
+      requestId: z.uuid().optional()
     }),
     output: surfaceReading
   }),
@@ -526,6 +528,13 @@ export type PluginEventSchemas = {
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.invalidate': { pluginId: string; generation: number; instance: string }
+  'plugin.surface.badge_cached': {
+    pluginId: string
+    generation: number
+    instance: string
+    requestId?: string
+    snapshot: { badge: SurfaceBadgePresentation; expiresAt: number } | null
+  }
   'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }
