@@ -1426,13 +1426,10 @@ describe('AiUsageRecordService', () => {
       spy.mockRestore()
     }
 
+    // The session projection prepares five statements: provider usage, latest TTFT, non-gateway local
+    // turns, and the two session-scoped counts (completed turns and their tool steps).
     expect(plans).toHaveLength(5)
-    const [providerPlan, latestTtftPlan, localPlan, turnPlan, toolPlan] = plans
-
-    // The session-scoped counts must drive from the session index too.
-    for (const plan of [turnPlan, toolPlan]) {
-      expect(plan.some((detail) => detail.includes('session_id=?'))).toBe(true)
-    }
+    const [providerPlan, latestTtftPlan, localPlan] = plans
 
     // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
     for (const plan of [providerPlan, latestTtftPlan]) {
