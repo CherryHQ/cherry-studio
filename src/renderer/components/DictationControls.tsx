@@ -1,4 +1,4 @@
-import { Copy, CornerDownLeft, LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react'
+import { Copy, CornerDownLeft, RotateCcw, Trash2, X } from 'lucide-react'
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -54,8 +54,7 @@ export function DictationControls({
   const target = useSyncExternalStore(voiceTargetManager.subscribe, voiceTargetManager.getSnapshot)
   const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase)
   const isBusy = useDictationBusy(snapshot)
-  const isActive = snapshot.phase === 'starting' || snapshot.phase === 'recording'
-  const showVoiceButton = snapshot.phase === 'idle' || isActive
+  const showVoiceButton = snapshot.phase === 'idle' || capturing
   const run = (action: () => Promise<unknown>) => {
     void action()
       .catch(() => undefined)
@@ -84,9 +83,6 @@ export function DictationControls({
           </span>
         </span>
       )}
-      {isBusy && !isActive && (
-        <LoaderCircle aria-hidden className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
-      )}
       {snapshot.phase !== 'idle' && (
         <span role="status" className="text-xs text-muted-foreground">
           {t(
@@ -112,15 +108,15 @@ export function DictationControls({
             variant="ghost"
             size="icon-sm"
             className={cn(
-              isActive
+              capturing
                 ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary disabled:opacity-100'
                 : 'text-muted-foreground'
             )}
             aria-label={t(
               snapshot.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
             )}
-            data-active={isActive || undefined}
-            disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase === 'starting'}
+            data-active={capturing || undefined}
+            disabled={snapshot.phase === 'idle' ? disabled : snapshot.phase !== 'recording'}
             onClick={snapshot.phase === 'recording' ? () => run(() => dictationService.stop()) : start}>
             <VoiceInputIcon
               busy={isBusy}
@@ -131,7 +127,7 @@ export function DictationControls({
           </Button>
         </NormalTooltip>
       )}
-      {['starting', 'recording', 'stopping', 'transcribing'].includes(snapshot.phase) && (
+      {capturing && (
         <Button
           type="button"
           variant="ghost"

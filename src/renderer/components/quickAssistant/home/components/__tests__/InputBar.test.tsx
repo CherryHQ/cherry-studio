@@ -327,7 +327,7 @@ describe('InputBar', () => {
     expect(voice.discard).toHaveBeenCalledOnce()
   })
 
-  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', () => {
+  it('keeps the same VoiceInputIcon mounted from idle through recording and processing back to idle', () => {
     render(
       <InputBar
         text=""
@@ -349,6 +349,15 @@ describe('InputBar', () => {
     act(() => emitSnapshot({ phase: 'recording', elapsedMs: 1_000, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
     expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    for (const phase of ['stopping', 'transcribing'] as const) {
+      act(() => emitSnapshot({ phase, elapsedMs: 1_000, recoveryAvailable: false }))
+      expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+      expect(idleIcon).toHaveAttribute('data-state', 'busy')
+      expect(document.querySelectorAll('[class*="animate-spin"]')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Dictate' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
+    }
 
     act(() => emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false }))
     expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)

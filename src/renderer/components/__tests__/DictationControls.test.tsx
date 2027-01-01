@@ -74,7 +74,7 @@ describe('DictationControls', () => {
     mocks.startScoped.mockReturnValue({ result: Promise.resolve(), cancel: mocks.cancel })
   })
 
-  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', async () => {
+  it('keeps the same VoiceInputIcon mounted from idle through recording and processing back to idle', async () => {
     const user = userEvent.setup()
     const focusInput = vi.fn()
     render(<DictationControls targetId="notes:test" disabled={false} focusInput={focusInput} />)
@@ -105,15 +105,19 @@ describe('DictationControls', () => {
     await user.click(screen.getByRole('button', { name: 'settings.voice.action.stop_recording' }))
     expect(mocks.stop).toHaveBeenCalledOnce()
 
-    emitSnapshot({ phase: 'transcribing', elapsedMs: 2_000, recoveryAvailable: false })
-    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBeNull()
-    expect(document.querySelector('.lucide-loader-circle')).not.toBeNull()
+    for (const phase of ['stopping', 'transcribing'] as const) {
+      emitSnapshot({ phase, elapsedMs: 2_000, recoveryAvailable: false })
+      expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+      expect(idleIcon).toHaveAttribute('data-state', 'busy')
+      expect(document.querySelectorAll('[class*="animate-spin"]')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'chat.input.dictation.title' })).toBeDisabled()
+    }
     await user.click(screen.getByRole('button', { name: 'chat.input.dictation.action.cancel' }))
     expect(mocks.cancel).toHaveBeenCalledOnce()
 
     emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false })
-    const returnedIcon = document.querySelector('[data-slot="voice-input-icon"]')
-    expect(returnedIcon).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
   })
 

@@ -1,4 +1,4 @@
-import { Copy, CornerDownLeft, LoaderCircle, RotateCcw, Trash2, X } from 'lucide-react'
+import { Copy, CornerDownLeft, RotateCcw, Trash2, X } from 'lucide-react'
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -115,8 +115,8 @@ const InputBar = ({
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
-  const isActive = dictation.phase === 'starting' || dictation.phase === 'recording'
-  const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || isActive)
+  const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase)
+  const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || capturing)
 
   return (
     <div ref={ref} className="mt-2.5 flex items-center gap-2 [-webkit-app-region:no-drag]">
@@ -145,15 +145,15 @@ const InputBar = ({
           variant="ghost"
           size="icon-sm"
           className={cn(
-            isActive
+            capturing
               ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary disabled:opacity-100'
               : 'text-muted-foreground'
           )}
           aria-label={t(
             dictation.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
           )}
-          data-active={isActive || undefined}
-          disabled={dictation.phase === 'idle' ? loading : dictation.phase === 'starting'}
+          data-active={capturing || undefined}
+          disabled={dictation.phase === 'idle' ? loading : dictation.phase !== 'recording'}
           onClick={dictation.phase === 'recording' ? () => void dictationService.stop() : startDictation}>
           <VoiceInputIcon
             busy={isBusy}
@@ -163,10 +163,7 @@ const InputBar = ({
           />
         </Button>
       )}
-      {enabled && isBusy && !isActive && (
-        <LoaderCircle aria-hidden className="size-4 text-muted-foreground motion-safe:animate-spin" />
-      )}
-      {enabled && ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase) && (
+      {enabled && capturing && (
         <Button
           type="button"
           variant="ghost"
