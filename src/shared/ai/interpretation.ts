@@ -9,13 +9,27 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
+/** Who receives the recognised text of an engine that does not translate by itself. */
+export interface InterpretationTranslator {
+  readonly model: string
+  readonly provider: string
+  readonly providerId: string
+  /** The text stays on this computer. */
+  readonly local: boolean
+}
+
 /**
  * Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it, and
- * `providerId` the provider whose settings hold its address and key.
+ * `providerId` the provider whose settings hold its address and key. With a `translator`, text goes there as well.
  */
 export type InterpretationEngineLocation =
   | { readonly kind: 'local' }
-  | { readonly kind: 'cloud'; readonly service: string; readonly providerId?: string }
+  | {
+      readonly kind: 'cloud'
+      readonly service: string
+      readonly providerId?: string
+      readonly translator?: InterpretationTranslator
+    }
 
 export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string
