@@ -226,6 +226,61 @@ describe('InterpretationSessionService', () => {
     expect(captions()).toEqual(['Goodbye.'])
   })
 
+  describe('clearing the transcript', () => {
+    const GAP = { fromMs: 100, toMs: 9_000, reason: 'connection-lost' } as const
+    const say = (text: string) => {
+      engine.emit({ type: 'segment', segment: segment('a', 1, [text]) })
+      engine.emit({ type: 'gap', gap: GAP })
+    }
+
+    it('removes what was said in the session that ended last, and keeps how it ended', async () => {
+      const id = await running()
+      say('Secret')
+      engine.emit({ type: 'failed', reason: 'engine_failed' })
+      const { sequence, ...ended } = service.getSnapshot()
+      expect(ended).toMatchObject({ state: { phase: 'failed', reason: 'engine_failed' }, gaps: [GAP] })
+      expect(captions()).toEqual(['Secret'])
+
+      service.clearTranscript(id)
+
+      expect(service.getSnapshot()).toEqual({ ...ended, segments: [], gaps: [], sequence: sequence + 1 })
+      expect(runtime.events.at(-1)).toEqual({ type: 'cleared', sessionId: id, sequence: sequence + 1 })
+    })
+
+    it('is refused until the session has ended', async () => {
+      const refused = (sessionId: string) => {
+        const before = [service.getSnapshot(), runtime.events.length]
+        expect(() => service.clearTranscript(sessionId)).toThrow(new InterpretationRuntimeError('invalid_request'))
+        expect([service.getSnapshot(), runtime.events.length]).toEqual(before)
+      }
+      const settled = Promise.withResolvers<void>()
+      engine.run.stop.mockReturnValue(settled.promise)
+      const id = await running()
+      say('Still needed')
+      refused(id)
+      service.pause(id)
+      refused(id)
+      const stopped = service.stop(id)
+      expect(phase()).toBe('stopping')
+      refused(id)
+
+      settled.resolve()
+      await stopped
+      expect(captions()).toEqual(['Still needed'])
+    })
+
+    it('never touches a session that began in the meantime', async () => {
+      const first = await running()
+      await service.stop(first)
+      const second = await running()
+      say('New')
+      expect(() => service.clearTranscript(first)).toThrow(InterpretationRuntimeError)
+      await service.stop(second)
+      expect(() => service.clearTranscript(first)).toThrow(InterpretationRuntimeError)
+      expect(captions()).toEqual(['New'])
+    })
+  })
+
   it('aborts an engine that never finishes, and ignores it from then on', async () => {
     vi.useFakeTimers()
     const id = await running()

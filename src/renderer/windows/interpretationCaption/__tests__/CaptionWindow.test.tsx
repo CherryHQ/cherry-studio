@@ -533,6 +533,19 @@ describe('CaptionWindow', () => {
       expect(opener()).toHaveFocus()
     })
 
+    it('disappears from the closing card when it is cleared elsewhere', async () => {
+      await open(snapshot('stopped', { ...conversation, clock: { elapsedMs: 80_000, running: false } }))
+      await userEvent.click(opener())
+      expect(entries()).toHaveLength(4)
+
+      await send({ type: 'cleared' })
+      expect(within(panel()!).queryByRole('listitem')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()
+      // The number of sentences would not be true any more.
+      expect(screen.getByText('01:20')).toBeVisible()
+      expect(screen.queryByText(/Sentences/)).not.toBeInTheDocument()
+    })
+
     it('is not offered after a session in which nothing was said', async () => {
       await open(snapshot('stopped'))
       expect(screen.queryByRole('button', { name: 'Transcript' })).not.toBeInTheDocument()

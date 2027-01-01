@@ -19,6 +19,8 @@ export interface CaptionSession extends InterpretationSnapshot {
   readonly lastGap?: { readonly gap: InterpretationGap; readonly at: number }
 }
 
+const NOTHING_SAID = { segments: [], gaps: [], lastGap: undefined }
+
 export const isToldGap = ({ fromMs, toMs }: InterpretationGap) => toMs - fromMs >= MIN_TOLD_GAP_MS
 
 export function openCaptionSession(snapshot: InterpretationSnapshot, now: number): CaptionSession {
@@ -51,7 +53,7 @@ export function applyCaptionEvent(
         clockAt: now,
         listening: listens ? session.listening : undefined,
         quietSince: listens ? session.quietSince : undefined,
-        ...(state.phase === 'starting' && { segments: [], gaps: [], lastGap: undefined })
+        ...(state.phase === 'starting' && NOTHING_SAID)
       }
     }
     case 'segment': {
@@ -72,6 +74,8 @@ export function applyCaptionEvent(
         gaps: [...session.gaps, event.gap],
         ...(isToldGap(event.gap) && { lastGap: { gap: event.gap, at: now } })
       }
+    case 'cleared':
+      return { ...next, ...NOTHING_SAID }
   }
 }
 

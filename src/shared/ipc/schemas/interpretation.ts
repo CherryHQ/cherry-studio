@@ -48,6 +48,8 @@ export const interpretationRequestSchemas = {
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
   }),
+  /** Deletes the text of the session that ended last. Every window receives `cleared`. Refused while it is active. */
+  'ai.interpretation.session.clear_transcript': defineRoute({ input: session, output: z.void() }),
   // The routes below act on the calling window and do nothing for any other window than the caption window.
   /** Sizes the window around what it shows. The captions stay where they are on the screen. */
   'ai.interpretation.caption_window.set_layout': defineRoute({
