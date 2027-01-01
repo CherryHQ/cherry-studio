@@ -138,12 +138,11 @@ describe('useProviderModelPullReconcile', () => {
 
     const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
 
+    // The compression model is a default, so it is never offered for removal; the ordinary model is.
     await waitFor(() => {
-      expect(result.current.allModels).toHaveLength(3)
+      expect(result.current.removableModelIds).toEqual([catalogModel.id])
     })
     expect(result.current.defaultModelIds).not.toContain(localModel.id)
-    expect(result.current.staleModelIds).not.toContain(localModel.id)
-    expect(result.current.staleModelIds).toContain(catalogModel.id)
   })
 
   it('sends an Ollama vision discovery without writing back a stale capability list', async () => {
