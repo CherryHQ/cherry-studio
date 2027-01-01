@@ -217,10 +217,14 @@ const nativeActions = (items: readonly RenderedItem[]): Map<string, () => void> 
 
 function ContextItemView({
   item,
-  onSelectItem
+  onSelectItem,
+  closing,
+  canSelect
 }: {
   item: RenderedItem
   onSelectItem?: (action: () => void) => void
+  closing?: boolean
+  canSelect?: () => boolean
 }): React.ReactNode {
   if (item.type === 'separator') {
     return <ContextMenuSeparator />
@@ -238,7 +242,13 @@ function ContextItemView({
             viewportProps={{ className: 'overflow-x-hidden' }}
             className="-mr-1 max-h-72">
             {item.children.map((child, index) => (
-              <ContextItemView key={`${child.type}-${index}`} item={child} onSelectItem={onSelectItem} />
+              <ContextItemView
+                key={`${child.type}-${index}`}
+                item={child}
+                onSelectItem={onSelectItem}
+                closing={closing}
+                canSelect={canSelect}
+              />
             ))}
           </ScrollArea>
         </ContextMenuSubContent>
@@ -248,13 +258,21 @@ function ContextItemView({
     return <MenuItemTooltip content={item.description}>{submenu}</MenuItemTooltip>
   }
 
+  const select = (event?: Event) => {
+    if (closing || canSelect?.() === false) {
+      event?.preventDefault()
+      return
+    }
+    item.run(onSelectItem)
+  }
+
   if (item.checked !== undefined) {
     return (
       <MenuItemTooltip content={item.description}>
         <ContextMenuCheckboxItem
           checked={item.checked}
           disabled={item.enabled === false}
-          onCheckedChange={() => item.run(onSelectItem)}>
+          onCheckedChange={() => select()}>
           <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
             {item.label}
           </ContextMenuItemContent>
@@ -266,7 +284,7 @@ function ContextItemView({
     <ContextMenuItem
       disabled={item.enabled === false}
       variant={item.destructive ? 'destructive' : 'default'}
-      onSelect={() => item.run(onSelectItem)}>
+      onSelect={select}>
       <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
         {item.label}
       </ContextMenuItemContent>
@@ -527,6 +545,7 @@ function FullCommandContextMenu({
   const requestIdRef = useRef(0)
   const suppressNextOpenRef = useRef(false)
   const cherryOpenRef = useRef(false)
+  const canSelect = useCallback(() => cherryOpenRef.current, [])
   const beginNativeRequest = useNativeMenuRequest()
   const projected = useMenuContributions(
     {
@@ -785,6 +804,8 @@ function FullCommandContextMenu({
               key={item.type === 'separator' ? index : item.id}
               item={item}
               onSelectItem={handleCherrySelectItem}
+              closing={!cherryOpen}
+              canSelect={canSelect}
             />
           ))}
         </ContextMenuContent>
@@ -796,11 +817,15 @@ function FullCommandContextMenu({
 function DropdownItemView({
   item,
   onSelectImmediate,
-  onSelectItem
+  onSelectItem,
+  closing,
+  canSelect
 }: {
   item: RenderedItem
   onSelectImmediate?: (action: () => void) => void
   onSelectItem?: (action: () => void) => void
+  closing?: boolean
+  canSelect?: () => boolean
 }): React.ReactNode {
   if (item.type === 'separator') {
     return <DropdownMenuSeparator />
@@ -823,6 +848,8 @@ function DropdownItemView({
                 item={child}
                 onSelectItem={onSelectItem}
                 onSelectImmediate={onSelectImmediate}
+                closing={closing}
+                canSelect={canSelect}
               />
             ))}
           </ScrollArea>
@@ -833,11 +860,20 @@ function DropdownItemView({
     return <MenuItemTooltip content={item.description}>{submenu}</MenuItemTooltip>
   }
 
-  const select = () => item.run(item.executeImmediately ? onSelectImmediate : onSelectItem)
+  const select = (event?: Event) => {
+    if (closing || canSelect?.() === false) {
+      event?.preventDefault()
+      return
+    }
+    item.run(item.executeImmediately ? onSelectImmediate : onSelectItem)
+  }
   if (item.checked !== undefined) {
     return (
       <MenuItemTooltip content={item.description}>
-        <DropdownMenuCheckboxItem checked={item.checked} disabled={item.enabled === false} onCheckedChange={select}>
+        <DropdownMenuCheckboxItem
+          checked={item.checked}
+          disabled={item.enabled === false}
+          onCheckedChange={() => select()}>
           <ContextMenuItemContent icon={item.icon} badge={item.badge} shortcut={item.shortcutLabel || undefined}>
             {item.label}
           </ContextMenuItemContent>
@@ -911,6 +947,11 @@ function FullCommandPopupMenu({
   const beginNativeRequest = useNativeMenuRequest()
   const [internalOpen, setInternalOpen] = useState(defaultOpen ?? false)
   const currentOpen = open ?? internalOpen
+  const currentOpenRef = useRef(currentOpen)
+  useLayoutEffect(() => {
+    currentOpenRef.current = currentOpen
+  }, [currentOpen])
+  const canSelect = useCallback(() => currentOpenRef.current, [])
   const actions = mode === 'cherry' && currentOpen && resolveContributions ? resolveContributions() : contributions
   const projected = useMenuContributions(
     { location, target, overlay, subscribeContributions, getContributionsSnapshot, renderIcon },
@@ -980,12 +1021,14 @@ function FullCommandPopupMenu({
       if (nextOpen && resolveContributions) {
         const nextItems = resolveContributions()
         if (projected.read(nextItems).length === 0) {
+          currentOpenRef.current = false
           if (open === undefined) {
             setInternalOpen(false)
           }
           return
         }
       }
+      currentOpenRef.current = nextOpen
       if (open === undefined) {
         setInternalOpen(nextOpen)
       }
@@ -1058,6 +1101,8 @@ function FullCommandPopupMenu({
               item={item}
               onSelectItem={handleCherrySelectItem}
               onSelectImmediate={handleCherrySelectImmediate}
+              closing={!currentOpen}
+              canSelect={canSelect}
             />
           ))}
         </DropdownMenuContent>

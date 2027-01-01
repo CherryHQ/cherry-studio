@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 
+import { translationMarkerMismatch } from './translationMarkers.mjs'
+
 const acpAdapters = [
   'amp',
   'antigravity',
@@ -66,6 +68,17 @@ export const checkTasks = {
   knowledge: { group: 'repository', args: ['build:builtin-knowledge:check'] },
   migrations: { group: 'repository', args: ['db:migrations:check'] },
   theme: { group: 'repository', args: ['--filter', '@cherrystudio/ui', 'theme:check'] },
+  'css-compositor': {
+    group: 'repository',
+    args: [
+      'exec',
+      'vitest',
+      'run',
+      '--project',
+      'renderer',
+      'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+    ]
+  },
   lint: { group: 'lint', args: ['lint'] },
   'types-sandbox': { group: 'types', args: ['--filter', '@cherrystudio/sandbox', 'typecheck'] },
   'types-node': { group: 'types', args: ['typecheck:node'] },
@@ -245,6 +258,12 @@ export function createPlan(files, fullReason) {
     }
     add('knowledge', file)
     if (file.startsWith('src/renderer/') && /\.(?:tsx?|css)$/.test(file)) add('theme', file)
+    if (
+      ((file.startsWith('src/renderer/') || file.startsWith('packages/ui/src/')) && file.endsWith('.css')) ||
+      file === 'src/renderer/assets/styles/__tests__/cssCompositorContract.test.ts'
+    ) {
+      add('css-compositor', file)
+    }
     const affected = scope === 'preload' ? ['main', 'preload', 'renderer'] : consumers[scope]
     if (affected.includes('main') && !/^packages\/(?:aiCore|ai-sdk-provider|web-search)\/src\/.*\.tsx?$/.test(file))
       platform = true
@@ -332,6 +351,7 @@ export function isRendererTranslationValueOnly(cwd, base, head) {
       const keys = Object.keys(before)
       if (keys.length !== Object.keys(after).length || keys.some((key) => !Object.hasOwn(after, key))) return false
       if (!keys.some((key) => before[key] !== after[key])) return false
+      if (keys.some((key) => translationMarkerMismatch(before[key], after[key]))) return false
     }
     return true
   } catch {

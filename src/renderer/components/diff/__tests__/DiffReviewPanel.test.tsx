@@ -4,19 +4,15 @@ import i18n from 'i18next'
 import { type ReactNode, useSyncExternalStore } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
-import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import {
-  agentDiffSourcePoint,
-  type AgentDiffSourceContribution,
-  type AgentSessionScope,
-  type DiffFileSummary,
-  type DiffScopeDescriptor
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type { DiffFileSummary, DiffScopeDescriptor } from '@cherrystudio/protocol/ui/diff'
 import type * as CherryUi from '@cherrystudio/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@renderer/hooks/plugins/pluginScope'
 import en from '@renderer/i18n/locales/en-us.json'
 import { DiffFileCache } from '@renderer/services/agentDiff'
 import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { agentDiffSourcePoint, type AgentDiffSourceContribution } from '@renderer/utils/agentPluginSlots'
+import { defineUiPlugin } from '@renderer/utils/pluginUi'
 import { DefaultRendererPersistCache } from '@shared/data/cache/cacheSchemas'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
@@ -1255,18 +1251,17 @@ describe('DiffReviewPanel', () => {
       }
       return []
     })
+    let emit: ((scope: Record<string, string>) => void) | undefined
     const bridge: PluginUiHostBridge = {
       invokeRpc,
-      subscribeEvent: () => () => {},
+      subscribeEvent: (pluginId, event, handler) => {
+        if (pluginId === 'plugin.scoped' && event === 'saved') emit = (scope) => handler(null as never, scope)
+        return () => {
+          emit = undefined
+        }
+      },
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
       useSharedCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
-      useQuery: () => ({
-        data: undefined,
-        error: undefined,
-        isLoading: false,
-        isFetching: false,
-        refresh: vi.fn(async () => undefined)
-      }),
       useContextKey: () => {},
       useTranslation: () => ({ t: (key) => key })
     }
@@ -1315,6 +1310,7 @@ describe('DiffReviewPanel', () => {
           setup(ctx) {
             ctx.contribute(agentDiffSourcePoint, {
               id: 'plugin.scoped.source',
+              subscribe: (sourceCtx, refresh) => sourceCtx.subscribeEvent!('saved', refresh),
               order: 200,
               listScopes: (sourceCtx) => [
                 {
@@ -1363,6 +1359,15 @@ describe('DiffReviewPanel', () => {
         { filePath: 'src/target.ts' },
         expect.any(AbortSignal)
       )
+      expect(emit).toBeDefined()
+      invokeRpc.mockClear()
+      await act(async () => {
+        emit!({ workspacePath: '/repo', sessionId: 'different' })
+        emit!({ workspacePath: '/other', sessionId: 'session-1' })
+      })
+      expect(invokeRpc).not.toHaveBeenCalled()
+      await act(async () => emit!({ workspacePath: '/repo', sessionId: 'session-1' }))
+      await waitFor(() => expect(invokeRpc.mock.calls.some(([, path]) => path.join('.') === 'diff.files')).toBe(true))
     } finally {
       i18nBridge.dispose()
     }
@@ -2161,5 +2166,246 @@ describe('DiffReviewPanel', () => {
     }
     expect(getCachedSessionFiles(cache, 'sess:0', 'vcs:working')).toBeUndefined()
     expect(getCachedSessionFiles(cache, 'sess:11', 'vcs:working')).toBeDefined()
+  })
+
+  it('calls onTargetRequestConsumed for tool-call targets and honors preferSaved requests over stale tool-call views', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.pref',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: async () => [
+              {
+                id: 'vcs:target:main',
+                kind: 'comparison',
+                group: 'workspace',
+                triggerLabel: 'Compare branch',
+                label: 'Compare main'
+              },
+              {
+                id: 'vcs:working',
+                kind: 'workspace',
+                group: 'workspace',
+                label: 'Working tree'
+              }
+            ],
+            listFiles: async (_ctx, scopeId) => [
+              {
+                path: scopeId === 'vcs:working' ? 'src/working.ts' : 'src/branch.ts',
+                previousPath: null,
+                kind: 'modified',
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                contentDigest: `${scopeId}-1`
+              }
+            ],
+            loadFileDiff: async (_ctx, scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: `@@ -1 +1 @@\n-old\n+${scopeId}`,
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+    const onConsumed = vi.fn()
+    const view = render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'vcs:working', preferSaved: true } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+
+    // With no saved preference yet, preferSaved falls back to the overview-supplied scopeId.
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(onConsumed).toHaveBeenCalledWith(1)
+
+    // Manually pick "Working tree" to persist the preference, then open an explicit tool-call target.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Working tree/ }))
+
+    view.rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 2, target: { kind: 'tool-call', toolCallId: 'tc-1', filePath: 'src/a.ts' } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('agent.diff.tool_call_scope_label')
+    )
+    expect(onConsumed).toHaveBeenCalledWith(2)
+
+    // Clicking the Overview changes row (preferSaved with comparison fallback) exits tool-call and restores saved "Working tree".
+    view.rerender(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 3, target: { kind: 'scope', scopeId: 'vcs:target:main', preferSaved: true } }}
+        onTargetRequestConsumed={onConsumed}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(onConsumed).toHaveBeenCalledWith(3)
+
+    // Selecting an individual turn in the Turns submenu must not clobber the global last_scope_preference.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByTestId('diff-scope-latest-turn'))
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)'))
+
+    view.unmount()
+
+    // In a new session, global preference still resolves to Working tree rather than recorded session edits.
+    render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-new-pref' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+  })
+
+  it('preserves explicit plugin comparison scope over saved Working tree, avoids unrelated commit fallback, and falls back to session:all from host summary when no preference is saved', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    const listFilesMock = vi.fn(async (_ctx: unknown, scopeId: string) => {
+      if (scopeId === 'vcs:target:main') {
+        return [
+          { path: 'a.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false },
+          { path: 'b.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false }
+        ]
+      }
+      return [
+        { path: 'b.txt', previousPath: null, kind: 'modified' as const, additions: 1, deletions: 0, binary: false }
+      ]
+    })
+    let historyCommits: DiffScopeDescriptor[] = [
+      { id: 'vcs:commit:aaa1111', kind: 'snapshot', group: 'history', label: 'Git · aaa1111 First' },
+      { id: 'vcs:commit:bbb2222', kind: 'snapshot', group: 'history', label: 'Git · bbb2222 Second' }
+    ]
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.vcs.explicit',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'vcs.git',
+            order: 10,
+            listScopes: async () => [
+              {
+                id: 'vcs:target:main',
+                kind: 'comparison',
+                group: 'workspace',
+                triggerLabel: 'Compare branch',
+                label: 'Compare main'
+              },
+              {
+                id: 'vcs:working',
+                kind: 'workspace',
+                group: 'workspace',
+                label: 'Working tree'
+              }
+            ],
+            listHistoryScopes: async () => historyCommits,
+            listFiles: listFilesMock,
+            loadFileDiff: async (_ctx, scopeId, file) => ({
+              format: 'patch',
+              path: file.path,
+              previousPath: null,
+              kind: file.kind,
+              binary: false,
+              patch: `@@ -1 +1 @@\n-old\n+${scopeId}`,
+              truncated: false
+            })
+          })
+        }
+      })
+    )
+
+    const builtIn = makeTurnBuiltInSource()
+
+    // 1. With no saved preference, host fallback { scopeId: 'session:all', preferSaved: true } opens session:all even when Git advertises Compare main.
+    const hostFallbackView = render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-clean-branch' }}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'session:all', preferSaved: true } }}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes'))
+    hostFallbackView.unmount()
+
+    // 2. Save Working tree preference, then activate an explicit plugin comparison scope (no preferSaved) -> must load vcs:target:main including a.txt & b.txt.
+    const explicitView = render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch'))
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Working tree/ }))
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+
+    listFilesMock.mockClear()
+    explicitView.rerender(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+        targetRequest={{ seq: 2, target: { kind: 'scope', scopeId: 'vcs:target:main' } }}
+      />
+    )
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Compare branch'))
+    await waitFor(() => expect(listFilesMock).toHaveBeenCalledWith(expect.anything(), 'vcs:target:main'))
+    expect(sectionFor('a.txt')).toBeDefined()
+    expect(sectionFor('b.txt')).toBeDefined()
+
+    // 3. Remember a historical commit, then remove that commit from history -> reopening must not jump to an unrelated replacement commit.
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await screen.findByTestId('diff-scope-commits-trigger')
+    await selectSubmenuRadioItem(user, 'diff-scope-commits-trigger', 'Git · aaa1111 First')
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('aaa1111'))
+    explicitView.unmount()
+
+    historyCommits = [{ id: 'vcs:commit:bbb2222', kind: 'snapshot', group: 'history', label: 'Git · bbb2222 Second' }]
+    render(
+      <DiffReviewPanel
+        active
+        scope={{ ...baseSessionScope, sessionId: 'session-explicit-plugin' }}
+        builtInSource={builtIn}
+        registry={registry}
+      />
+    )
+    // Falls back to global non-history preference (Working tree), never to unrelated commit bbb2222.
+    await waitFor(() => expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree'))
+    expect(screen.getByTestId('diff-scope-picker')).not.toHaveTextContent('bbb2222')
   })
 })

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { McpServerInstructions } from '@cherrystudio/protocol/domain/mcp'
 import { Alert, Button, Spinner } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
-import type { McpServerInstructions } from '@shared/types/mcp'
 
 const logger = loggerService.withContext('McpInstructions')
 
@@ -66,7 +66,7 @@ export default function McpInstructions({
             {t('settings.mcp.instructions.source', { name: instructions.serverName })}
           </p>
           {instructions.truncated ? <Alert type="warning" message={t('settings.mcp.instructions.truncated')} /> : null}
-          <pre className="m-0 whitespace-pre-wrap break-words rounded-md border border-border bg-card p-3 text-sm">
+          <pre className="m-0 rounded-md border border-border bg-card p-3 text-sm break-words whitespace-pre-wrap">
             {instructions.text}
           </pre>
         </>

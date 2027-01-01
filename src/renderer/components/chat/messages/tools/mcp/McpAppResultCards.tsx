@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { hasMcpAppResult } from '@shared/ai/mcpApp'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { OutputFor } from '@shared/ipc/types'
-import { hasMcpAppResult } from '@shared/types/mcpApp'
 
 import { useOptionalMessageMountLease } from '../../list/MessageMountLeaseContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
@@ -103,7 +103,7 @@ function McpAppResultView({ open, messageId, toolCallId }: ResultCardProps) {
       )}
       {state.kind === 'review' && (
         <>
-          <p className="mb-2 break-all text-sm text-muted-foreground">
+          <p className="mb-2 text-sm break-all text-muted-foreground">
             {t('message.tools.mcp_app.origins', { origins: state.view.origins.join(', ') })}
           </p>
           <Button

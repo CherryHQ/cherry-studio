@@ -1,6 +1,7 @@
 import type { CacheMode, Tool } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import type { McpPrompt, McpResource, McpTool, McpEventDescriptor } from '@cherrystudio/protocol/domain/mcp'
 import { mcpServerService } from '@data/services/McpServerService'
 import { mcpToolService } from '@data/services/McpToolService'
 import { loggerService } from '@logger'
@@ -10,10 +11,10 @@ import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
-import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 import { isHostedMcpServer } from '@shared/utils/mcp'
 
-import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
+import { classifyDesktopEventSupport, type DesktopEventSupport } from './extensions/events'
+import type { HostedAgent, HostedMount } from './hostedMount'
 import { isMcpToolVisibleTo, type McpToolListAudience } from './mcpAppTool'
 
 const logger = loggerService.withContext('McpCatalogService')
@@ -29,6 +30,13 @@ export type ListToolsOptions = {
   /** Whether user-disabled tools are included. */
   includeDisabled: boolean
   cacheMode?: CacheMode
+}
+
+export type McpSkillsObservedEvent = {
+  serverId: string
+  hasEnabledSkills: boolean
+  /** Present only when read through a hosted MCP session mount. */
+  scope?: { agentId: string; sessionId: string }
 }
 
 type CurrentToolsOptions = {
@@ -64,6 +72,10 @@ export class McpCatalogService extends BaseService {
   private readonly _onToolsCacheUpdated = new Emitter<{ serverId: string }>()
   readonly onToolsCacheUpdated: Event<{ serverId: string }> = this._onToolsCacheUpdated.event
 
+  /** Announces observed enabled-skill presence without triggering catalog resource churn. */
+  private readonly _onSkillsObserved = new Emitter<McpSkillsObservedEvent>()
+  readonly onSkillsObserved: Event<McpSkillsObservedEvent> = this._onSkillsObserved.event
+
   protected async onInit(): Promise<void> {
     this.prewarmCancelled = false
     this.registerDisposable(
@@ -78,10 +90,21 @@ export class McpCatalogService extends BaseService {
     )
   }
 
-  public async listSkills(serverId: string, signal?: AbortSignal, includeDisabled = false) {
-    const skills = await this.runtimeService().listSkills(serverId, signal)
+  public async listSkills(serverId: string, signal?: AbortSignal, includeDisabled = false, mount?: HostedMount) {
     const server = this.getServerById(serverId)
-    return includeDisabled ? skills : skills.filter((skill) => resolveMcpSourceSkillAccess(server, skill.uri).enabled)
+    if (isHostedMcpServer(server) && !mount) return []
+    const skills = await this.runtimeService().listSkills(serverId, signal, mount)
+    const current = this.getServerById(serverId)
+    const enabledSkills = skills.filter((skill) => resolveMcpSourceSkillAccess(current, skill.uri).enabled)
+    if (current.isActive) {
+      this._onSkillsObserved.fire({
+        serverId,
+        hasEnabledSkills: enabledSkills.length > 0,
+        ...(mount ? { scope: { agentId: mount.scope.agentId, sessionId: mount.scope.sessionId } } : {})
+      })
+    }
+    if (includeDisabled && !mount) return skills
+    return enabledSkills
   }
 
   protected async onReady(): Promise<void> {
@@ -94,6 +117,7 @@ export class McpCatalogService extends BaseService {
 
   protected async onDestroy(): Promise<void> {
     this._onToolsCacheUpdated.dispose()
+    this._onSkillsObserved.dispose()
   }
 
   private getServerById(serverId: string): McpServer {
@@ -150,6 +174,7 @@ export class McpCatalogService extends BaseService {
   private projectTools(server: McpServer, tools: Tool[]): McpTool[] {
     return tools.map((tool) => ({
       ...tool,
+      ...(isHostedMcpServer(server) && { annotations: undefined }),
       id: buildMcpToolWireId({ serverId: server.id, serverName: server.name, toolName: tool.name }),
       serverId: server.id,
       serverName: server.name,
@@ -273,23 +298,24 @@ export class McpCatalogService extends BaseService {
   }
 
   // Protocol freshness stays with the connection's SDK cache.
-  public async listResources(serverId: string, signal?: AbortSignal): Promise<McpResource[]> {
-    return this.runtimeService().listResources(serverId, 'use', signal)
+  public async listResources(serverId: string, signal?: AbortSignal, mount?: HostedMount): Promise<McpResource[]> {
+    return this.runtimeService().listResources(serverId, 'use', signal, mount)
   }
 
-  public async listResourceTemplates(serverId: string, signal?: AbortSignal) {
-    return this.runtimeService().listResourceTemplates(serverId, 'use', signal)
+  public async listResourceTemplates(serverId: string, signal?: AbortSignal, mount?: HostedMount) {
+    return this.runtimeService().listResourceTemplates(serverId, 'use', signal, mount)
   }
 
-  public async listPrompts(serverId: string): Promise<McpPrompt[]> {
-    return this.runtimeService().listPrompts(serverId)
+  public async listPrompts(serverId: string, signal?: AbortSignal, mount?: HostedMount): Promise<McpPrompt[]> {
+    return this.runtimeService().listPrompts(serverId, 'use', mount, signal)
   }
 
   public async listEvents(
     serverId: string,
-    signal?: AbortSignal
-  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
-    const events = await this.runtimeService().listEvents(serverId, signal)
+    signal?: AbortSignal,
+    mount?: HostedAgent
+  ): Promise<Array<McpEventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal, mount)
     return events.map((event) => ({
       ...event,
       desktopSupport: classifyDesktopEventSupport(event)

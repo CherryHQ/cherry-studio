@@ -675,7 +675,9 @@ describe('AppShellTabBar', () => {
           screenY: 100
         })
         Object.defineProperty(pointerMove, 'pointerId', { value: 1 })
-        fireEvent(document, pointerMove)
+        await act(async () => {
+          fireEvent(document, pointerMove)
+        })
 
         expect(mocks.ipcRequest).toHaveBeenCalledWith(
           'tab.detach',

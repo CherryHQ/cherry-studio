@@ -977,7 +977,7 @@ describe('KnowledgeService', () => {
     })
 
     // The source base never received the bytes, so the original is what gets probed and copied.
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original)
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original, 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual([['restored-kb', original, 'report.pdf']])
   })
@@ -2526,14 +2526,16 @@ describe('KnowledgeService', () => {
         expect(result.matches).toHaveLength(2)
       })
 
-      it('binds anchors to each line', async () => {
+      it('binds anchors to both CRLF and LF lines without shifting document offsets', async () => {
         const service = new KnowledgeService()
-        arrangeReadable('alpha\nbeta\ngamma')
+        const text = 'alpha\r\nbeta\r\nbeta\ngamma'
+        arrangeReadable(text)
 
         const result = await service.grepConcept('kb-1', CONCEPT_ID, { pattern: '^beta$' })
 
-        expect(result.totalMatches).toBe(1)
-        expect(result.matches[0].line).toBe(2)
+        expect(result.totalMatches).toBe(2)
+        expect(result.matches.map((match) => match.line)).toEqual([2, 3])
+        expect(result.matches.map((match) => text.slice(match.charStart, match.charEnd))).toEqual(['beta', 'beta'])
       })
 
       it('drops matches past the per-line length cap', async () => {

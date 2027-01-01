@@ -22,13 +22,14 @@ import { EmbeddingInferenceService } from '@main/ai/localModel'
 import { LlmInferenceService } from '@main/ai/localModel'
 import { LocalModelService } from '@main/ai/localModel'
 import { OcrInferenceService } from '@main/ai/localModel'
+import { RedactionInferenceService } from '@main/ai/localModel'
 import { McpEventSubscriptionService } from '@main/ai/mcp/events/McpEventSubscriptionService'
-import { LocalAgentMcpBridgeService } from '@main/ai/mcp/LocalAgentMcpBridgeService'
 import { McpAppViewService } from '@main/ai/mcp/McpAppViewService'
 import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { McpRuntimeService } from '@main/ai/mcp/McpRuntimeService'
 import { McpTaskService } from '@main/ai/mcp/tasks/McpTaskService'
 import { ClaudeCodeTraceBridgeService, NodeTraceService, TraceStorageService } from '@main/ai/observability'
+import { RedactionRetentionService } from '@main/ai/redaction/RedactionRetentionService'
 import {
   ClaudeCodeBinaryService,
   ClaudeCodeProcessManager,
@@ -179,7 +180,6 @@ export const services = {
   LocalAgentInstallService,
   LocalAgentOverlayService,
   LocalAgentAuthService,
-  LocalAgentMcpBridgeService,
   FileManager,
   FileEditService,
   FileSaveStreamService,
@@ -210,6 +210,7 @@ export const services = {
   DoctorService,
   DoctorAgentService,
   LogRetentionService,
+  RedactionRetentionService,
   PythonService,
   SandboxService,
   TrayService,
@@ -255,6 +256,7 @@ export const services = {
   TtsInferenceService,
   EmbeddingInferenceService,
   OcrInferenceService,
+  RedactionInferenceService,
   LlmInferenceService,
   LocalModelService,
   KnowledgeService,

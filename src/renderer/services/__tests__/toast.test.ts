@@ -1,3 +1,4 @@
+import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createElement } from 'react'
@@ -8,6 +9,7 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import esES from '@renderer/i18n/locales/es-es.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import i18n from '@renderer/i18n/resolver'
+import { LocalizedToastError } from '@renderer/utils/errorToast'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -19,6 +21,8 @@ vi.mock('@renderer/i18n/resolver', async () => ({ default: (await import('i18nex
 
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 
+import { appErrorContextService } from '../AppErrorContextService'
+import { presentedRouteService } from '../PresentedRouteService'
 import { toast } from '../toast'
 
 beforeAll(async () => {
@@ -27,6 +31,10 @@ beforeAll(async () => {
     resources: { en: { translation: enUS }, es: { translation: esES }, zh: { translation: zhCN } },
     keySeparator: false
   })
+})
+
+beforeEach(() => {
+  MockCacheUtils.resetMocks()
 })
 
 afterEach(async () => {
@@ -56,37 +64,98 @@ required service tier.`
     })
   })
 
-  it('shows a Cherry AI plan quota rejection in the plan wording without provider settings', () => {
+  it('titles a Cherry AI plan quota rejection and shows the plan wording on the second line', () => {
     const planText = '套餐「Cherry Plus」额度已耗尽或不足以完成本次请求，建议 30天8小时后重试。'
-    const key = toast.errorFromException(
-      {
-        name: 'Error',
-        message: `429: ${JSON.stringify({ message: planText, type: 'rate_limit_error' })}`,
-        statusCode: 429,
-        providerErrorCategory: 'quota'
-      },
-      { provider: { id: 'cherryai-subscription', name: 'CherryAI' }, modelName: 'DeepSeek V4.1 Flash' }
+    const failure = {
+      name: 'Error',
+      message: `429: ${JSON.stringify({ message: planText, type: 'rate_limit_error' })}`,
+      statusCode: 429,
+      providerErrorCategory: 'quota'
+    }
+    const key = toast.errorFromException(failure, {
+      provider: { id: 'cherryai-subscription', name: 'CherryAI' },
+      modelName: 'DeepSeek V4.1 Flash'
+    })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)
+    expect(shown).toMatchObject({
+      title: enUS['models.detail.quota_insufficient_for_request'],
+      description: planText,
+      action: undefined,
+      cause: failure
+    })
+  })
+
+  it('titles an unclassified error generically and keeps its raw text only in the detail', () => {
+    const raw = "ENOENT: no such file or directory, open '/Users/alice/notes.md'"
+    const failure = new Error(raw)
+    const key = toast.errorFromException(failure, { provider: { id: 'acme', name: 'Acme' } })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['toast.error.unexpected'])
+    expect(shown.description).toBe(`Acme · ${enUS['toast.error.interrupted']}`)
+    expect(shown.cause).toBe(failure)
+  })
+
+  it('titles a failure with the caller operation and moves a classified diagnosis to the description', () => {
+    const failure = new Error('ipc handler threw')
+    const summarized = toast.errorFromException(failure, { title: 'Failed to send message' })
+    const classified = toast.errorFromException(
+      { name: 'Error', message: 'fetch failed' },
+      { key: 'classified', title: 'Failed to send message' }
     )
 
+    const { toasts } = toast.getToastQueue()
+    expect(toasts.find((item) => item.key === summarized)).toMatchObject({
+      title: 'Failed to send message',
+      cause: failure
+    })
+    expect(toasts.find((item) => item.key === classified)).toMatchObject({
+      title: 'Failed to send message',
+      description: enUS['error.diagnosis.network']
+    })
+  })
+
+  it('titles a recovery failure with its own localized summary and keeps the raw cause', async () => {
+    const raw = new Error('Enablement unavailable')
+    const key = toast.errorFromException(
+      { name: 'Error', message: 'fetch failed' },
+      {
+        title: 'Original summary',
+        actions: {
+          retry: () => Promise.reject(new LocalizedToastError('Connected, but enabling failed', { cause: raw }))
+        }
+      }
+    )
+
+    await toast
+      .getToastQueue()
+      .toasts.find((item) => item.key === key)!
+      .action!.onClick()
+
     expect(toast.getToastQueue().toasts.find((item) => item.key === key)).toMatchObject({
-      title: enUS['models.detail.quota_insufficient_for_request'],
-      details: planText,
-      action: undefined
+      type: 'error',
+      title: 'Connected, but enabling failed',
+      cause: raw
     })
   })
 })
 
-it('warns only for tagged output limits and keeps the runtime message in details', () => {
+it('warns only for tagged output limits and keeps the runtime message in the cause', () => {
   const message = 'Incomplete response returned, reason: max_output_tokens'
-  const tagged = toast.errorFromException({ name: 'Error', message, i18nKey: 'output_token_limit_reached' })
+  const taggedError = { name: 'Error', message, i18nKey: 'output_token_limit_reached' }
+  const tagged = toast.errorFromException(taggedError)
   const ordinary = toast.errorFromException({ name: 'Error', message })
   const { toasts } = toast.getToastQueue()
   expect(toasts.find((item) => item.key === tagged)).toMatchObject({
     type: 'warning',
     title: enUS['error.output_token_limit_reached'],
-    details: message
+    cause: taggedError
   })
-  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({ type: 'error', title: message })
+  expect(toasts.find((item) => item.key === ordinary)).toMatchObject({
+    type: 'error',
+    title: enUS['toast.error.unexpected']
+  })
 })
 
 it('keeps Cloud rate limits retryable even when their text mentions quota', async () => {
@@ -102,6 +171,22 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(retry).toHaveBeenCalledOnce()
 })
 
+describe('error toast origin', () => {
+  const contextOf = (key: string) => {
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    return appErrorContextService.contextForHostError(String(shown.occurrence), shown)
+  }
+
+  it('attributes a generic exception to the route it was shown on, and a provider failure to the provider', () => {
+    presentedRouteService.recordPresentedRoute('/files')
+
+    expect(contextOf(toast.errorFromException(new Error('disk full'))).source).toBe('/files')
+    expect(
+      contextOf(toast.errorFromException(new Error('upstream down'), { provider: { id: 'acme', name: 'Acme' } })).source
+    ).toBe('provider')
+  })
+})
+
 // Observed in 2.2.10: "对话命名失败: Cherry Cloud model is unavailable" mixed languages in one toast.
 describe('operation-titled error toasts', () => {
   const providerFailure = (message: string) =>
@@ -110,16 +195,21 @@ describe('operation-titled error toasts', () => {
   it.each([
     ['Cherry Cloud model is unavailable', 'error.diagnosis.model'],
     ['Cherry Cloud model availability could not be refreshed', 'error.diagnosis.unknown']
-  ] as const)('shows "%s" as the operation and a localized cause, raw text only in details', async (message, cause) => {
-    await i18n.changeLanguage('zh')
-    const title = zhCN['message.error.fetchTopicName']
-    const key = toast.errorFromException(providerFailure(message), { title })
+  ] as const)(
+    'shows "%s" as the operation and a localized cause, raw text only in the cause',
+    async (message, cause) => {
+      await i18n.changeLanguage('zh')
+      const title = zhCN['message.error.fetchTopicName']
+      const failure = providerFailure(message)
+      const key = toast.errorFromException(failure, { title })
 
-    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
-    expect(shown.title).toBe(title)
-    expect(shown.description).toBe(zhCN[cause])
-    expect(shown.details).toBe(message)
-  })
+      const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+      expect(shown.title).toBe(title)
+      expect(shown.description).toBe(zhCN[cause])
+      expect(`${shown.title} ${shown.description}`).not.toContain(message)
+      expect(shown.cause).toBe(failure)
+    }
+  )
 })
 
 describe('DSH runtime startup toasts', () => {
@@ -164,11 +254,10 @@ describe('provider sign-in toasts', () => {
     async (id) => {
       const user = userEvent.setup()
       toast.errorFromException(signInRefusal(id), { provider: { id, name: 'CherryAI' }, modelName: 'Qwen' })
-      const detailsLabel = enUS['error.diagnosis.view_details']
-      render(createElement(ToastViewport, { labels: { details: detailsLabel } }))
+      render(createElement(ToastViewport))
 
       const shown = within(screen.getByRole('alert'))
-      expect(shown.queryByText(detailsLabel)).not.toBeInTheDocument()
+      expect(shown.getAllByText(enUS['chat.input.quota_notice.sign_in_required'])).toHaveLength(1)
       expect(shown.getByText(enUS['chat.input.quota_notice.sign_in_required'])).toBeVisible()
       await user.click(shown.getByRole('button', { name: 'Open Account settings' }))
       expect(openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/profile')

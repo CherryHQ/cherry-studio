@@ -6,14 +6,12 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { appLaunchpadPageSlot } from '@cherrystudio/plugin-sdk/ui'
 import {
   Button,
   ScrollArea,
@@ -45,6 +43,7 @@ import {
 import { toast } from '@renderer/services/toast'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { matchesSearchText } from '@renderer/utils/pinyin'
+import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import { createSidebarShortcutTarget, SIDEBAR_SHORTCUT_PROVIDER_IDS } from '@renderer/utils/sidebar'
 import { cn } from '@renderer/utils/style'
@@ -56,6 +55,7 @@ const LAUNCHPAD_ITEM_CLASS = 'mx-auto w-[92px]'
 const LAUNCHPAD_SECTION_GRID_CLASS =
   'grid grid-cols-[repeat(auto-fill,minmax(max(92px,calc((100%_-_40px)/6)),1fr))] gap-2 px-2 [&_[aria-roledescription=draggable]]:rounded-2xl'
 const LAUNCHPAD_SECTION_HEADING_CLASS = 'm-0 px-9 py-0 text-sm font-medium text-muted-foreground'
+const LAUNCHPAD_SECTION_SEPARATOR_CLASS = 'mx-9 bg-border-subtle data-[orientation=horizontal]:w-auto'
 const LAUNCHPAD_SECTION_LINK_CLASS =
   'inline min-h-0 rounded-sm p-0 align-baseline text-inherit [font:inherit] hover:bg-transparent hover:text-foreground focus-visible:bg-transparent focus-visible:text-foreground'
 const LAUNCHPAD_ROW_HEIGHT = 120
@@ -72,7 +72,7 @@ function useLabelOverflow(text: string) {
     if (element) setIsOverflowing(element.scrollWidth > element.clientWidth + 1)
   }, [element])
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     remeasure()
     if (!element || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(remeasure)
@@ -562,7 +562,7 @@ export function LaunchpadContent({
   const renderMiniAppItem = (app: MiniAppType) => (
     <div
       key={app.appId}
-      className={`${itemClassName} flex justify-center rounded-[8px] px-0 py-2 transition-transform duration-200 motion-reduce:transition-none hover:scale-105 active:scale-95`}>
+      className={`${itemClassName} flex justify-center rounded-[8px] px-0 py-2 transition-transform duration-200 hover:scale-105 active:scale-95 motion-reduce:transition-none`}>
       <App
         app={app}
         size={56}
@@ -658,45 +658,53 @@ export function LaunchpadContent({
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-180 flex-col gap-6 py-6 lg:py-9">
           <div className="mx-auto w-full max-w-72">{searchInput}</div>
-          {filteredApps.length > 0 && (
-            <section aria-label={t('launchpad.apps')} className="flex flex-col gap-2">
-              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>{t('launchpad.apps')}</h2>
-              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{appTiles}</div>
-            </section>
-          )}
-          {filteredPlugins.length > 0 && (
-            <section aria-label={t('settings.plugins.title')} className="flex flex-col gap-2">
-              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className={LAUNCHPAD_SECTION_LINK_CLASS}
-                  onClick={() => onOpen('/app/marketplace/plugins')}>
-                  {t('settings.plugins.title')}
-                </Button>
-              </h2>
-              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{filteredPlugins.map(renderPluginPageItem)}</div>
-            </section>
-          )}
-          {filteredMiniApps.length > 0 && (
-            <section aria-label={t('launchpad.miniApps')} className="flex flex-col gap-2">
-              <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className={LAUNCHPAD_SECTION_LINK_CLASS}
-                  onClick={() => onOpen('/app/mini-app')}>
-                  {t('launchpad.miniApps')}
-                </Button>
-              </h2>
-              <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{miniAppTiles}</div>
-            </section>
-          )}
-          {filteredApps.length + filteredPlugins.length + filteredMiniApps.length === 0 && (
-            <p role="status" className="self-center text-muted-foreground">
-              {t('common.no_results')}
-            </p>
-          )}
+          <div className="flex flex-col gap-3">
+            {filteredApps.length > 0 && (
+              <section aria-label={t('launchpad.apps')} className="flex flex-col gap-2">
+                <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>{t('launchpad.apps')}</h2>
+                <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{appTiles}</div>
+              </section>
+            )}
+            {filteredApps.length > 0 && filteredPlugins.length > 0 && (
+              <Separator className={LAUNCHPAD_SECTION_SEPARATOR_CLASS} />
+            )}
+            {filteredPlugins.length > 0 && (
+              <section aria-label={t('settings.plugins.title')} className="flex flex-col gap-2">
+                <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className={LAUNCHPAD_SECTION_LINK_CLASS}
+                    onClick={() => onOpen('/app/marketplace/plugins')}>
+                    {t('settings.plugins.title')}
+                  </Button>
+                </h2>
+                <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{filteredPlugins.map(renderPluginPageItem)}</div>
+              </section>
+            )}
+            {filteredMiniApps.length > 0 && (filteredApps.length > 0 || filteredPlugins.length > 0) && (
+              <Separator className={LAUNCHPAD_SECTION_SEPARATOR_CLASS} />
+            )}
+            {filteredMiniApps.length > 0 && (
+              <section aria-label={t('launchpad.miniApps')} className="flex flex-col gap-2">
+                <h2 className={LAUNCHPAD_SECTION_HEADING_CLASS}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className={LAUNCHPAD_SECTION_LINK_CLASS}
+                    onClick={() => onOpen('/app/mini-app')}>
+                    {t('launchpad.miniApps')}
+                  </Button>
+                </h2>
+                <div className={LAUNCHPAD_SECTION_GRID_CLASS}>{miniAppTiles}</div>
+              </section>
+            )}
+            {filteredApps.length + filteredPlugins.length + filteredMiniApps.length === 0 && (
+              <p role="status" className="self-center text-muted-foreground">
+                {t('common.no_results')}
+              </p>
+            )}
+          </div>
         </div>
       </ScrollArea>
     )

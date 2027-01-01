@@ -16,9 +16,9 @@ import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import { hashContent } from '@main/utils/file'
+import { hasMcpAppResult } from '@shared/ai/mcpApp'
 import type { PersistedToolOutputEntitiesRef, PersistedToolOutputSingleRef } from '@shared/ai/transport'
 import type { FileEntry } from '@shared/data/types/file'
-import { hasMcpAppResult } from '@shared/types/mcpApp'
 
 export interface PersistedBlob {
   entry: FileEntry

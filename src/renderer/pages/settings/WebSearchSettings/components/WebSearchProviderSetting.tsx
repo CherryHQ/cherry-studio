@@ -395,7 +395,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
               href={officialWebsite}
               target="_blank"
               rel="noreferrer"
-              className="text-muted-foreground text-xs hover:text-foreground">
+              className="text-xs text-muted-foreground hover:text-foreground">
               {t('settings.provider.oauth.official_website')}
             </SettingHelpLink>
           )}

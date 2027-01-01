@@ -27,6 +27,11 @@ export function isMarkdownNote(filename: string): boolean {
   return markdownNoteExtensions.some((extension) => lowerName.endsWith(extension))
 }
 
+/** Notes hides a whole subtree if any imported path component starts with a dot. */
+export function visibleNoteImportName(name: string): string {
+  return name.startsWith('.') ? `_${name}` : name
+}
+
 export function isMarkdownNoteLegacyEncoding(encoding: string): encoding is MarkdownNoteLegacyEncoding {
   return (markdownNoteLegacyEncodings as readonly string[]).includes(encoding)
 }

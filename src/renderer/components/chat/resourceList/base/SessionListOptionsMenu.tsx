@@ -1,8 +1,7 @@
-import { FolderPlus, History, Funnel, RotateCcw } from 'lucide-react'
+import { Bot, FolderPlus, History, Funnel, RotateCcw } from 'lucide-react'
 import { Fragment, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
@@ -22,6 +21,7 @@ import {
   isSessionShowSlotEnabled,
   normalizeAgentSessionShowConfig
 } from '@renderer/utils/chat/sessionShowHelpers'
+import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import type {
   AgentSessionDisplayMode,
   AgentSessionFilter,
@@ -77,7 +77,7 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
       <DropdownMenuSubTrigger>
         <Funnel size={16} />
         <span className="flex-1">{t('agent.session.filter.title')}</span>
-        {customized && <span className="text-muted-foreground text-xs">{t('agent.session.filter.custom')}</span>}
+        {customized && <span className="text-xs text-muted-foreground">{t('agent.session.filter.custom')}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuPortal>
         <DropdownMenuSubContent
@@ -90,7 +90,7 @@ function SessionFilterMenu({ panel }: { panel: boolean }) {
           {FILTER_SECTIONS.map(([label, ids], index) => (
             <Fragment key={label}>
               {index > 0 && <DropdownMenuSeparator />}
-              <div className="px-2 py-1 text-muted-foreground text-xs">{t(label)}</div>
+              <div className="px-2 py-1 text-xs text-muted-foreground">{t(label)}</div>
               {ids.map((id) => (
                 <DropdownMenuCheckboxItem
                   key={id}
@@ -125,10 +125,12 @@ type SessionListOptionsMenuProps = {
   placement?: 'sidebar' | 'agent-rail' | 'right-panel'
   hasAgentFilter?: boolean
   historyRecordsActive?: boolean
+  manageAgentsActive?: boolean
   mode: AgentSessionDisplayMode
   onChange?: (mode: AgentSessionDisplayMode) => void
   onCreateGroup?: () => void
   onOpenHistoryRecords?: () => void
+  onManageAgents?: () => void
   sectionIds?: readonly string[]
 }
 
@@ -136,10 +138,12 @@ export function SessionListOptionsMenu({
   placement = 'sidebar',
   hasAgentFilter = false,
   historyRecordsActive,
+  manageAgentsActive,
   mode,
   onChange,
   onCreateGroup,
   onOpenHistoryRecords,
+  onManageAgents,
   sectionIds
 }: SessionListOptionsMenuProps) {
   const { i18n, t } = useTranslation()
@@ -305,6 +309,16 @@ export function SessionListOptionsMenu({
               icon: <History size={16} />,
               label: t('history.records.shortTitle'),
               onSelect: onOpenHistoryRecords
+            }
+          : undefined
+      }
+      manageAction={
+        onManageAgents
+          ? {
+              active: manageAgentsActive,
+              icon: <Bot size={16} />,
+              label: t('agent.manage.title'),
+              onSelect: onManageAgents
             }
           : undefined
       }

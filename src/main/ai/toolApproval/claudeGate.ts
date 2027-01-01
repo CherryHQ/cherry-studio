@@ -99,13 +99,16 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
   let liveInteraction: (() => ToolGuardInteractionState) | undefined
   const pending = new Map<string, { binding: string; result: Promise<PermissionResult> }>()
   const grants = new Map<string, Grant>()
-  const issueGrant = (id: string, grant: Grant) => {
-    if (grants.size >= 256 && !grants.has(id)) {
-      const oldest = grants.keys().next().value
-      if (oldest !== undefined) grants.delete(oldest)
+  // The permission callback gets no directory, so it reuses the one its hook reported.
+  const shellCwds = new Map<string, string>()
+  const setBounded = <T>(entries: Map<string, T>, id: string, value: T) => {
+    if (entries.size >= 256 && !entries.has(id)) {
+      const oldest = entries.keys().next().value
+      if (oldest !== undefined) entries.delete(oldest)
     }
-    grants.set(id, grant)
+    entries.set(id, value)
   }
+  const issueGrant = (id: string, grant: Grant) => setBounded(grants, id, grant)
   function review(
     name: string,
     input: ToolGuardContext['input'],
@@ -150,7 +153,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       const args = normalizeArgs(input)
       const original = JSON.stringify(args)
       const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
-      const mount = hostedApproval(snapshot()?.mcpIdentity?.(name), sessionId)
+      const mount = hostedApproval(snapshot()?.mcpIdentity?.(name), sessionId, name, input)
       const binding = JSON.stringify([name, original, opts.agentID, opts.matchedAskRule, mount?.key])
       const readReviewed = (
         checkSignal: boolean
@@ -262,6 +265,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       }
       const agentId = typeof opts.agentID === 'string' && opts.agentID.length > 0 ? opts.agentID : undefined
       const subagent = agentId !== undefined
+      const shellCwd = shellCwds.get(opts.toolUseID) ?? config.cwd
       config.onBeforeCall?.(toolName, input, opts.toolUseID)
 
       // acceptEdits edits inside SDK working directories never hit this callback; arriving here means escalation.
@@ -367,7 +371,9 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
           checkCommand({
             command,
             dialect: dialect ?? 'bash',
-            cwd: config.cwd,
+            cwd: shellCwd,
+            workspacePath: config.cwd,
+            agentDataPath: config.agentDataPath,
             builtinRole: config.builtinRole,
             permissionMode: mode
           })
@@ -380,6 +386,7 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
             builtinRole: config.builtinRole,
             pluginDirectories: config.pluginDirectories,
             cwd: config.cwd,
+            shellCwd,
             agentDataPath: config.agentDataPath,
             skillRoots: config.skillRoots,
             interaction: interactionState,
@@ -395,8 +402,9 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
               runtime: 'claude-code',
               toolName,
               args: input,
-              cwd: config.cwd,
+              cwd: shellCwd,
               workspacePath: config.cwd,
+              agentDataPath: config.agentDataPath,
               builtinRole: config.builtinRole,
               permissionMode,
               checkReadOnly: permissionMode === 'plan',
@@ -421,7 +429,8 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       const evaluated = initial instanceof Promise ? await initial : initial
       if (evaluated.kind !== 'ask') return evaluated.result
 
-      const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
+      let { snapshot, permissionMode, commandPolicy, checkShell } = evaluated
+      const { guard, presentation } = evaluated
       const originalInput = JSON.stringify(input)
       const approvalId = randomUUID()
       const emit = config.emitter()
@@ -470,6 +479,10 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
                   if (next.kind === 'deny') {
                     return { approved: false, reevaluated: true, reason: next.result.message }
                   }
+                  snapshot = next.snapshot
+                  permissionMode = next.permissionMode
+                  commandPolicy = next.commandPolicy
+                  checkShell = next.checkShell
                   return undefined
                 }
               }),
@@ -492,19 +505,22 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
               return
             }
             const updated = decision.updatedInput ?? input
+            const expectedCommandContext = commandPolicy.context
             void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
               .then((checked) => {
+                const afterCheckSnapshot = config.snapshot() ?? liveSnapshot
                 if (checked.effect === 'deny')
                   resolve(deny(checked.reason ?? t('command_approval.configuration_error')))
                 else if (
                   opts.signal.aborted ||
-                  liveSnapshot.permissionModePending ||
-                  liveSnapshot.getPermissionMode() !== currentMode ||
-                  (!decision.reevaluated && checked.context !== commandPolicy.context) ||
-                  snapshot.isDisabled(toolName) ||
+                  afterCheckSnapshot.permissionModePending ||
+                  afterCheckSnapshot.getPermissionMode() !== currentMode ||
+                  (!decision.reevaluated && checked.context !== expectedCommandContext) ||
                   JSON.stringify(input) !== originalInput
                 )
                   resolve(deny(commandContextChangedReason()))
+                else if (afterCheckSnapshot.isDisabled(toolName))
+                  resolve(deny(`The ${toolName} tool is disabled for this agent.`))
                 else resolve(config.decisionToPermissionResult(decision, input))
               })
               .catch(() => resolve(deny(t('command_approval.configuration_error'))))
@@ -574,8 +590,9 @@ export function createClaudeGate(mounted: ReadonlySet<string>, session?: string)
       id?: string
     ) {
       if (id) grants.delete(id)
+      if (id && ctx.shellCwd) setBounded(shellCwds, id, ctx.shellCwd)
       const target = identity?.(ctx.toolName)
-      const mount = hostedApproval(target, session)
+      const mount = hostedApproval(target, session, ctx.toolName, ctx.input)
       const native = await evaluateToolGuards(rules, ctx)
       // Discovery can finish while guards wait. A newly bound name has not passed the caller's mount check.
       if (!isDeepStrictEqual(target, identity?.(ctx.toolName)) || (mount && !mount.valid()))

@@ -8,7 +8,7 @@ import type { SerializedError } from '@shared/types/error'
 
 import type { ISseFormatter, IStreamAdapter } from './adapters'
 import { StreamAdapterFactory } from './adapters'
-import { buildStreamErrorFrame, internalGatewayError } from './errors'
+import { buildStreamErrorFrame, internalGatewayError, publicGatewayError } from './errors'
 import type { GatewayIncoming, MessageConfig } from './gatewayRequest'
 import { gatewayPromptOptions, prepareGatewayMessage } from './prepareGatewayMessage'
 import { AttemptSwitchError, runRoutedAttempts } from './routedGateway'
@@ -217,7 +217,7 @@ async function startMessage(
           onError: (result, originalError) => {
             if (closed) return
             logger.warn('Gateway stream failed', { ...logContext, streamId, error: result.error })
-            const upstream = internal ? internalGatewayError(originalError, result.error) : result.error
+            const upstream = (internal ? internalGatewayError : publicGatewayError)(originalError, result.error)
             if (startupState !== 'pending') {
               callbackError = result.error
               try {
@@ -345,7 +345,7 @@ async function startMessage(
         return
       }
       callbackError = result.error
-      rejectDone(internal ? internalGatewayError(originalError, result.error) : result.error)
+      rejectDone((internal ? internalGatewayError : publicGatewayError)(originalError, result.error))
     },
     isAlive: () => !aborted && !adapterFailed
   }

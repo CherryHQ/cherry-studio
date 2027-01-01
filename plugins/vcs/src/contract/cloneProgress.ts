@@ -1,14 +1,12 @@
+import type { WorkspaceProgress } from '@cherrystudio/plugin-sdk'
+
 // oxlint-disable-next-line no-control-regex
 const ANSI_ESCAPE_RE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))/g
 const URL_CREDENTIALS_RE = /([a-z][a-z0-9+.-]*:\/\/)([^@\s/]+)@/gi
 const TOKEN_RE = /\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g
 const PROGRESS_PERCENT_RE = /\b(\d{1,3})%/
 
-export interface CloneProgressUpdate {
-  readonly statusLine?: string
-  readonly percent?: number
-  readonly logLines?: readonly string[]
-}
+export type CloneProgressUpdate = WorkspaceProgress
 
 /** Strips ANSI control sequences and redacts URL credentials or tokens from Git/CLI output. */
 export function sanitizeCloneLogLine(raw: string): string {

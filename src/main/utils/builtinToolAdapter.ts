@@ -21,10 +21,14 @@ import {
 } from '@shared/ai/builtinTools'
 import { PI_NATIVE_BUILTIN_TOOLS } from '@shared/ai/piBuiltinTools'
 import {
+  buildRawMcpToolName,
   CHERRY_CUSTOM_TOOL_TYPE,
+  extractCherryGatewayWireToolName,
   getAutomationReplToolKind,
+  isCherryMcpServer,
   isMetaToolName,
-  stripCherryBuiltinPrefixes
+  stripCherryBuiltinPrefixes,
+  unwrapCherryGatewayToolName
 } from '@shared/ai/tools/cherryToolIdentity'
 import { asStringArray, isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
@@ -57,11 +61,39 @@ export function isBuiltinApplicationToolName(toolName: string): boolean {
   return projectBuiltinToolCall(toolName, {}) !== undefined
 }
 
+export interface GatewayToolDisplayInfoResolver {
+  readonly resolveGatewayToolDisplayInfo?: (
+    wireName: string
+  ) => { readonly serverName?: string; readonly toolName?: string; readonly displayName?: string } | undefined
+}
+
 export function projectBuiltinToolCall(
-  toolName: string,
+  rawToolName: string,
+  input: unknown,
+  output?: unknown,
+  options?: GatewayToolDisplayInfoResolver
+): CanonicalToolCall | undefined {
+  const projected = projectBuiltinToolCallInner(rawToolName, input, output)
+  if (projected) return projected
+  if (!options?.resolveGatewayToolDisplayInfo) return undefined
+  const wireName = extractCherryGatewayWireToolName(rawToolName)
+  const info = wireName ? options.resolveGatewayToolDisplayInfo(wireName) : undefined
+  if (!info) return undefined
+  if (info.serverName && info.toolName && isCherryMcpServer(info.serverName)) {
+    const canonical = projectBuiltinToolCallInner(buildRawMcpToolName(info.serverName, info.toolName), input, output)
+    if (canonical) return canonical
+  }
+  const resolvedName =
+    info.serverName && info.toolName ? buildRawMcpToolName(info.serverName, info.toolName) : rawToolName
+  return genericFallback(resolvedName, info.displayName ?? info.toolName ?? rawToolName, 'other', input, output)
+}
+
+function projectBuiltinToolCallInner(
+  rawToolName: string,
   input: unknown,
   output?: unknown
 ): CanonicalToolCall | undefined {
+  const toolName = unwrapCherryGatewayToolName(rawToolName)
   const args = isPlainRecord(input) ? input : {}
 
   if (getAutomationReplToolKind(toolName)) {
@@ -81,6 +113,16 @@ export function projectBuiltinToolCall(
       payload: { toolName, input },
       ...(output !== undefined && { output }),
       fallback: genericFallback(toolName, toolName, 'other', input, output)
+    }
+  }
+  const gatewayMeta = extractCherryGatewayWireToolName(rawToolName)
+  if (gatewayMeta && isMetaToolName(gatewayMeta)) {
+    return {
+      kind: 'custom',
+      customType: CHERRY_CUSTOM_TOOL_TYPE.META,
+      payload: { toolName: gatewayMeta, input },
+      ...(output !== undefined && { output }),
+      fallback: genericFallback(gatewayMeta, gatewayMeta, 'other', input, output)
     }
   }
 
