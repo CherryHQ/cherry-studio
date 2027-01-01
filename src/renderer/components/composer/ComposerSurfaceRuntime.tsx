@@ -368,6 +368,7 @@ export interface ComposerSurfaceProps {
   onPause: () => void | Promise<void>
   onShiftTab?: () => void
   supportedExts: string[]
+  isClipboardFileSupported?: (file: ComposerAttachment) => boolean
   setFiles: React.Dispatch<React.SetStateAction<ComposerAttachment[]>>
   previewInputFile?: ComposerInputFilePreviewAction
   onLocateFileRange?: (path: string, location: FileLocation) => void
@@ -720,6 +721,7 @@ export default function ComposerSurfaceRuntime({
   onPause,
   onShiftTab,
   supportedExts,
+  isClipboardFileSupported,
   setFiles,
   previewInputFile,
   onLocateFileRange,
@@ -2059,7 +2061,8 @@ export default function ComposerSurfaceRuntime({
         insertionState: editor?.state,
         promptVariableStartIndex: editor ? getNextPromptVariableIndex(editor) : 0,
         resolveSkillMarker,
-        resolveKnowledgeBaseMarker
+        resolveKnowledgeBaseMarker,
+        isClipboardFileSupported
       }
 
       if (
@@ -2078,12 +2081,19 @@ export default function ComposerSurfaceRuntime({
         if (
           clipboardPasteOverride &&
           (!shouldDelegateLongTextPaste ||
-            clipboardPasteOverride.content.some((node) => node.type === COMPOSER_TOKEN_NODE_NAME))
+            clipboardPasteOverride.content.some((node) => node.type === COMPOSER_TOKEN_NODE_NAME) ||
+            (clipboardPasteOverride.rejectedFileCount ?? 0) > 0)
         ) {
+          const rejectedFileCount = clipboardPasteOverride.rejectedFileCount ?? 0
           event.preventDefault()
-          insertComposerPastedContent(editor, clipboardPasteOverride.content)
+          if (clipboardPasteOverride.content.length > 0) {
+            insertComposerPastedContent(editor, clipboardPasteOverride.content)
+          }
           if (clipboardPasteOverride.files.length > 0) {
             setFilesRef.current((prev) => mergeComposerClipboardFiles(prev, clipboardPasteOverride.files))
+          }
+          if (rejectedFileCount > 0) {
+            toast.info(t('chat.input.file_not_supported_count', { count: rejectedFileCount }))
           }
           return true
         }
@@ -2120,11 +2130,13 @@ export default function ComposerSurfaceRuntime({
     [
       fitContentHeight,
       handlePaste,
+      isClipboardFileSupported,
       pasteLongTextAsFile,
       pasteLongTextThreshold,
       resolveSkillMarker,
       resolveKnowledgeBaseMarker,
-      supportedExts
+      supportedExts,
+      t
     ]
   )
 

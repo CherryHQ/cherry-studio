@@ -71,6 +71,7 @@ const PAINTING_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = ['fi
 const PAINTING_NO_MANAGED_TOKEN_KINDS: readonly ComposerDraftToken['kind'][] = []
 const EMPTY_TOKENS: readonly ComposerDraftToken[] = []
 const PAINTING_SCOPE = 'painting' as const
+const isPaintingClipboardFileSupported = (file: { ext: string }) => isPaintingImageExt(file.ext)
 
 /** The composer's own mode switch: text/reference generation vs direct upscaling. */
 type ComposerMode = 'generate' | 'upscale'
@@ -465,6 +466,7 @@ const PaintingComposerInner: FC<PaintingComposerInnerProps> = ({
         onSendDraft={handleSendDraft}
         onPause={onCancel}
         supportedExts={PAINTING_IMAGE_EXTS}
+        isClipboardFileSupported={isPaintingClipboardFileSupported}
         setFiles={setFiles}
         filesCount={files.length}
         isExpanded={isExpanded}

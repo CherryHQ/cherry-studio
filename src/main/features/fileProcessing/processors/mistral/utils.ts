@@ -151,9 +151,9 @@ async function createImageDataUrl(file: FileInfo): Promise<string> {
     return `data:${mime};base64,${buffer.toString('base64')}`
   }
 
-  // Transcode locally decodable formats outside Mistral's MIME map (e.g. APNG) to PNG.
+  // Transcode locally decodable formats outside Mistral's MIME map (e.g. APNG) to static PNG.
   try {
-    return `data:image/png;base64,${Buffer.from(await transcodeToPng(buffer)).toString('base64')}`
+    return `data:image/png;base64,${Buffer.from(await transcodeToPng(buffer, { forceStaticPng: true })).toString('base64')}`
   } catch (error) {
     throw new Error(`Unsupported image type for Mistral OCR: ${extension || file.ext}`, { cause: error })
   }

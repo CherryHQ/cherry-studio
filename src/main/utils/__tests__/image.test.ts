@@ -1,3 +1,5 @@
+import { crc32 } from 'node:zlib'
+
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
@@ -66,6 +68,56 @@ describe('transcodeToPng', () => {
       expect(red > blue ? 'red' : 'blue').toBe(topLeft)
     }
   )
+
+  it('re-encodes APNG to static PNG when forceStaticPng is enabled', async () => {
+    const chunk = (name: string, data: Buffer) => {
+      const type = Buffer.from(name, 'ascii')
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(data.length, 0)
+      const crc = Buffer.alloc(4)
+      crc.writeUInt32BE(crc32(Buffer.concat([type, data])) >>> 0, 0)
+      return Buffer.concat([len, type, data, crc])
+    }
+    const png1 = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ff0000' } })
+      .png()
+      .toBuffer()
+    const png2 = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    let idat2 = Buffer.alloc(0)
+    for (let off = 8; off < png2.length;) {
+      const l = png2.readUInt32BE(off)
+      if (png2.subarray(off + 4, off + 8).toString('ascii') === 'IDAT') idat2 = png2.subarray(off + 8, off + 8 + l)
+      off += 12 + l
+    }
+    const actl = Buffer.alloc(8)
+    actl.writeUInt32BE(2, 0)
+    const fctl0 = Buffer.alloc(26)
+    fctl0.writeUInt32BE(0, 0)
+    fctl0.writeUInt32BE(8, 4)
+    fctl0.writeUInt32BE(8, 8)
+    fctl0.writeUInt16BE(1, 20)
+    fctl0.writeUInt16BE(10, 22)
+    const fctl1 = Buffer.from(fctl0)
+    fctl1.writeUInt32BE(1, 0)
+    const fdat = Buffer.alloc(4 + idat2.length)
+    fdat.writeUInt32BE(2, 0)
+    idat2.copy(fdat, 4)
+    const apng = Buffer.concat([
+      png1.subarray(0, 33),
+      chunk('acTL', actl),
+      chunk('fcTL', fctl0),
+      png1.subarray(33, png1.length - 12),
+      chunk('fcTL', fctl1),
+      chunk('fdAT', fdat),
+      png1.subarray(png1.length - 12)
+    ])
+
+    const output = await transcodeToPng(apng, { forceStaticPng: true })
+    expect(Buffer.from(output).includes(Buffer.from('acTL', 'ascii'))).toBe(false)
+    expect(Buffer.from(output).includes(Buffer.from('fdAT', 'ascii'))).toBe(false)
+    expect(await sharp(output).metadata()).toMatchObject({ format: 'png', width: 8, height: 8 })
+  })
 })
 
 describe('clampImageForModel', () => {

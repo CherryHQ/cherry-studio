@@ -2,7 +2,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { crc32 } from 'node:zlib'
 
+import { fileTypeFromBuffer } from 'file-type'
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -667,22 +669,63 @@ describe('materializeNativeFilePart MIME compatibility', () => {
   )
 
   it('normalizes image/apng to image/png when standard MIMEs are enforced', async () => {
-    const png = await sharp({
-      create: { width: 32, height: 32, channels: 3, background: { r: 10, g: 200, b: 50 } }
-    })
+    const chunk = (name: string, data: Buffer) => {
+      const type = Buffer.from(name, 'ascii')
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(data.length, 0)
+      const crc = Buffer.alloc(4)
+      crc.writeUInt32BE(crc32(Buffer.concat([type, data])) >>> 0, 0)
+      return Buffer.concat([len, type, data, crc])
+    }
+    const png1 = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 10, g: 200, b: 50 } } })
       .png()
       .toBuffer()
+    const png2 = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 50, g: 10, b: 200 } } })
+      .png()
+      .toBuffer()
+    let idat2 = Buffer.alloc(0)
+    for (let off = 8; off < png2.length;) {
+      const l = png2.readUInt32BE(off)
+      if (png2.subarray(off + 4, off + 8).toString('ascii') === 'IDAT') idat2 = png2.subarray(off + 8, off + 8 + l)
+      off += 12 + l
+    }
+    const actl = Buffer.alloc(8)
+    actl.writeUInt32BE(2, 0)
+    const fctl0 = Buffer.alloc(26)
+    fctl0.writeUInt32BE(0, 0)
+    fctl0.writeUInt32BE(32, 4)
+    fctl0.writeUInt32BE(32, 8)
+    fctl0.writeUInt16BE(1, 20)
+    fctl0.writeUInt16BE(10, 22)
+    const fctl1 = Buffer.from(fctl0)
+    fctl1.writeUInt32BE(1, 0)
+    const fdat = Buffer.alloc(4 + idat2.length)
+    fdat.writeUInt32BE(2, 0)
+    idat2.copy(fdat, 4)
+    const apng = Buffer.concat([
+      png1.subarray(0, 33),
+      chunk('acTL', actl),
+      chunk('fcTL', fctl0),
+      png1.subarray(33, png1.length - 12),
+      chunk('fcTL', fctl1),
+      chunk('fdAT', fdat),
+      png1.subarray(png1.length - 12)
+    ])
     const part: FileUIPart = {
       type: 'file',
       filename: 'anim.apng',
       mediaType: 'image/apng',
-      url: `data:image/apng;base64,${png.toString('base64')}`
+      url: `data:image/apng;base64,${apng.toString('base64')}`
     }
 
     const out = await materializeNativeFilePart(part, { supportedImageMimeTypes: STANDARD })
     expect(out).not.toBeNull()
     expect(out!.mediaType).toBe('image/png')
     expect(out!.url.startsWith('data:image/png;base64,')).toBe(true)
+    const outputBytes = Buffer.from(out!.url.slice('data:image/png;base64,'.length), 'base64')
+    expect(outputBytes.includes(Buffer.from('acTL', 'ascii'))).toBe(false)
+    expect(outputBytes.includes(Buffer.from('fdAT', 'ascii'))).toBe(false)
+    await expect(fileTypeFromBuffer(outputBytes)).resolves.toMatchObject({ mime: 'image/png' })
   })
 
   it.each([
