@@ -49,6 +49,8 @@ export function useInterpreterSetup() {
     engine,
     /** The models that the engine can use on this computer, installed or not. */
     models: models?.filter(({ engineId: owner, unusable }) => owner === engine?.id && !unusable) ?? [],
+    /** Every model of an engine, also those that it cannot use on this computer. */
+    modelsOf: (id: string | undefined) => models?.filter(({ engineId: owner }) => owner === id) ?? [],
     pair,
     problem: engines && setupProblem(engines, engineId, pair),
     chooseEngine: (id: string) => save(saveEngineId(id)),
