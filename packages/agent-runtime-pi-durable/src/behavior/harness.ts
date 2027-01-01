@@ -925,13 +925,24 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: false }, ports))
     },
     /** Reconcile threads whose product host is back (resume excluded them) before any of their native work runs. */
-    async reopen(threads: readonly ThreadId[]) {
+    async reopen(threads: readonly ThreadId[], bestEffort: readonly ThreadId[] = []) {
       recovering = true
       try {
         // Every thread is configured before any reopened lifecycle runs: `onOpen` may seed a job, and such a job must
         // not run while a later thread's configuration can still fail.
         for (const thread of threads) await configureThread(thread)
-        for (const thread of threads) await openThread(thread)
+        // A finished child that only an undrained product archive still lists may name a model that no longer
+        // resolves: configure it best effort so one stale binding cannot strand the rest of the admission.
+        const ready = [...threads]
+        for (const thread of bestEffort) {
+          try {
+            await configureThread(thread)
+            ready.push(thread)
+          } catch (error) {
+            options.onError?.(error)
+          }
+        }
+        for (const thread of ready) await openThread(thread)
       } finally {
         recovering = false
       }

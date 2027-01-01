@@ -89,6 +89,7 @@ import { DurableProjection, type DurableObservation } from './projection'
 import {
   nonterminalTaskStates,
   readDurableWork,
+  readPendingArchives,
   registerFollowupProjection,
   type DurableRecoveryWork
 } from './recovery'
@@ -1820,9 +1821,10 @@ export async function createPiDurableRuntime(
         const preexisting = new Set<DurableTaskRecord['id']>()
         for (const record of liveRecords) preexisting.add(record.id)
         if (behavior) {
-          // Reconcile only the recovery inventory: conversations of the admitted closure with unfinished work
-          // (nonterminal tasks or submissions) and the owners on their way to the root. An archived child's stale
-          // model binding must not strand otherwise recoverable work.
+          // Reconcile the recovery inventory: conversations of the admitted closure with unfinished work (nonterminal
+          // tasks or submissions) and the owners on their way to the root. A finished child whose product archive has
+          // not drained is part of that inventory as well — cold recovery configures every `archives` id — but its
+          // stale model binding must not strand otherwise recoverable work.
           const withWork = new Set<ConversationId>()
           for (const record of liveRecords) withWork.add(record.conversationId)
           for (const status of ['queued', 'placed'] as const) {
@@ -1835,17 +1837,29 @@ export async function createPiDurableRuntime(
             } while (cursor)
           }
           for (const root of roots) withWork.add(Number(root) as ConversationId)
-          const reconcile = new Set<ConversationId>()
-          for (const id of withWork)
-            for (
-              let at: ConversationId | undefined = id;
-              at !== undefined && admitted.has(at) && !reconcile.has(at);
-              at = parentOf.get(at)
-            )
-              reconcile.add(at)
+          const ancestorsOf = (ids: Iterable<ConversationId>) => {
+            const set = new Set<ConversationId>()
+            for (const id of ids)
+              for (
+                let at: ConversationId | undefined = id;
+                at !== undefined && admitted.has(at) && !set.has(at);
+                at = parentOf.get(at)
+              )
+                set.add(at)
+            return set
+          }
+          const required = ancestorsOf(withWork)
+          const archived = ancestorsOf(
+            [...(await readPendingArchives(committedStorage))].filter((id) => admitted.has(id))
+          )
+          const optional = new Set([...archived].filter((id) => !required.has(id)))
+          const toThread = (id: ConversationId) => runtimeId<'thread'>(String(id))
           // Reconcile the admitted roots the way recovery does before any of their native work runs: configure and
           // `lifecycle.onOpen(thread, { reopened: true })`, parent first so a child's owner is registered before it.
-          await behavior.reopen(order.filter((id) => reconcile.has(id)).map((id) => runtimeId<'thread'>(String(id))))
+          await behavior.reopen(
+            order.filter((id) => required.has(id)).map(toThread),
+            order.filter((id) => optional.has(id)).map(toThread)
+          )
         }
         // The scheduler scanned the store at open while these records were hidden from its view. Open the records that
         // survived the restart boundary with the semantics `Scheduler.open` gives a live record: a surviving `running`

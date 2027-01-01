@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import { copyJson, type JsonRepresentation } from '@earendil-works/chord/json'
 import { createModels, fauxProvider } from '@earendil-works/pi-ai'
 import { createRegistry, createSession, defineExtension, defineTask } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
@@ -10,7 +11,8 @@ import { expect, it, onTestFinished } from 'vitest'
 
 import { runtimeId, type OperationResult, type ThreadId } from '@cherrystudio/agent-runtime'
 
-import { createPiDurableRuntime, type DurableRecoveryWork } from '../src'
+import { createPiDurableRuntime, recoveryIndex, type DurableRecoveryWork } from '../src'
+import { encodeEntry } from '../src/behavior/core/entryCodec'
 import { readDurableWork } from '../src/recovery'
 import { createScriptedHost } from './fake/scriptedHost'
 
@@ -433,5 +435,97 @@ it('does not run an abandonOnRestart task when its root is admitted again', asyn
     expect(record?.state.status === 'terminal' ? record.state.outcome.status : undefined).toBe('aborted')
   } finally {
     await reopened.close(BACKGROUND_CONTEXT)
+  }
+})
+
+it('configures an archived child when its root is admitted again', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'durable-unhosted-archive-'))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'store.sqlite')
+  const storage = await openNodeSqliteStorage(file)
+  const probe = defineTask<null, { phase: 'run' }, null>({
+    name: 'unhosted-archive-probe',
+    version: 1,
+    initial: () => ({ phase: 'run' }),
+    phases: {
+      async run(_task, api, context) {
+        await api.commit(async () => ({ status: 'terminal', outcome: { status: 'completed', result: null } }), context)
+      }
+    },
+    async abort(_task, api, context) {
+      await api.commit(async () => ({ status: 'terminal', outcome: { status: 'aborted' } }), context)
+    }
+  })
+  const session = createSession(storage)
+  const seeded = await session.commit(async (tx) => {
+    const root = await tx.createConversation({ ownership: { kind: 'ownerless' } })
+    const taskId = await tx.createTask(probe, null, { conversationId: root.id, ownership: { kind: 'conversation' } })
+    const child = await tx.createConversation({ ownership: { kind: 'task', taskId } })
+    const origin = { parentToolCallId: 'spawn', fork: false, description: 'Child', modelKey: 'faux/faux-1' }
+    await tx.appendEntry(
+      child.id,
+      copyJson(encodeEntry({ type: 'subagent-origin', value: origin }, 'origin')) as JsonRepresentation<
+        ReturnType<typeof encodeEntry>
+      >
+    )
+    // A finished child stays in the recovery inventory while its product archive has not drained.
+    const index = await tx.doc(recoveryIndex)
+    index.initialized = true
+    index.archives[String(child.id)] = true
+    return { root: String(root.id), child: String(child.id) }
+  }, BACKGROUND_CONTEXT)
+  await session.close(BACKGROUND_CONTEXT)
+  const runtimeStorage = await openNodeSqliteStorage(file)
+
+  const models = createModels()
+  models.setProvider(fauxProvider().provider)
+  const registry = createRegistry()
+  registry.install(defineExtension({ name: 'unhosted-archive-probe', tasks: [probe] }))
+  const work: DurableRecoveryWork = {
+    needsInventory: false,
+    legacyBehavior: [],
+    roots: new Map(),
+    executingRoots: new Set(),
+    abandoned: new Set(),
+    modelRefs: new Map(),
+    unhostedRoots: new Set([seeded.root as ThreadId])
+  }
+  const configured: string[] = []
+  const host = createScriptedHost({
+    settings: {
+      goalDefaults: { maxGoalRounds: 5, maxGoalRoundsCeiling: 10, blockedAfter: 2 },
+      autonomy: 'auto',
+      permissionMode: 'default',
+      maxBackground: 2,
+      offloadThreshold: 4000
+    }
+  })
+  const runtime = confirmed(
+    await createPiDurableRuntime({
+      backendId: runtimeId('unhosted-archive-probe'),
+      openStorage: async () => runtimeStorage,
+      harness: {
+        models,
+        registry,
+        settings: { retry: { enabled: false }, compaction: { enabled: false, keepRecentTokens: 1 } }
+      },
+      behavior: {
+        host,
+        configureChild: (child) => {
+          configured.push(String(child.thread.id))
+          return { model: { provider: 'faux', modelId: 'faux-1' } }
+        },
+        recovery: work
+      }
+    })
+  )
+  try {
+    confirmed(await runtime.resume())
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(configured).toEqual([])
+    confirmed(await runtime.admitRoots!([seeded.root as ThreadId]))
+    await expect.poll(() => configured).toContain(seeded.child)
+  } finally {
+    await runtime.shutdown()
   }
 })

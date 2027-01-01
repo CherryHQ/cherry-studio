@@ -68,6 +68,25 @@ export async function readFollowupProjections(storage: Storage): Promise<Followu
   )
 }
 
+/**
+ * Conversations whose product archive has not drained yet. Cold recovery configures every one of them
+ * (`readDurableWork` resolves `archives` into the roots), so a live admission has to configure them too.
+ */
+export async function readPendingArchives(storage: Storage): Promise<Set<ConversationId>> {
+  const address = await storage.findDocument(
+    { scope: { kind: 'session' }, kind: recoveryIndex.definition.kind },
+    'current',
+    ctx
+  )
+  const doc = address && (await storage.document(address.id, 'current', ctx))
+  const pending = new Set<ConversationId>()
+  const archives = doc?.value.archives
+  if (archives && typeof archives === 'object') {
+    for (const key of Object.keys(archives)) pending.add(Number(key) as ConversationId)
+  }
+  return pending
+}
+
 export async function acknowledgeFollowupProjections(tx: Tx, projected: readonly FollowupProjection[]) {
   const { followupProjections } = await tx.doc(recoveryIndex)
   if (!followupProjections) return
