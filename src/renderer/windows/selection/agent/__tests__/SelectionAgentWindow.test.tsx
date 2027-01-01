@@ -8,12 +8,14 @@ import type { ComposerSerializedDraft } from '@renderer/components/composer/toke
 import { useQuickPanel } from '@renderer/components/QuickPanel'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { SelectionActionItem } from '@shared/data/preference/preferenceTypes'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { SelectionActionSession } from '@shared/types/selection'
 
 const mocks = vi.hoisted(() => ({
   action: null as SelectionActionSession | null,
   ipcRequest: vi.fn(),
-  composeSend: null as ((draft: ComposerSerializedDraft) => void) | null,
+  composeSend: null as ((draft: ComposerSerializedDraft, options?: { addAssistant: boolean }) => void) | null,
   composeType: null as ((text: string) => void) | null
 }))
 
@@ -30,13 +32,18 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mocks.ipcRequest } }))
 vi.mock('../components/SelectionAgentComposeBar', () => ({
   SelectionAgentComposeBar: (props: {
     error: string | null
-    onSend: (draft: ComposerSerializedDraft) => void
+    assistantMissing: boolean
+    onSend: (draft: ComposerSerializedDraft, options: { addAssistant: boolean }) => void
     onTextChange: (text: string) => void
   }) => {
     useQuickPanel()
-    mocks.composeSend = props.onSend
+    mocks.composeSend = (draft, options = { addAssistant: false }) => props.onSend(draft, options)
     mocks.composeType = props.onTextChange
-    return <div data-testid="compose-bar">{props.error}</div>
+    return (
+      <div data-testid="compose-bar" data-assistant-missing={props.assistantMissing}>
+        {props.error}
+      </div>
+    )
   }
 }))
 vi.mock('../components/SelectionAgentConversation', () => ({
@@ -213,6 +220,132 @@ describe('SelectionAgentWindow', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: /common.retry/ })))
 
     expect(conversationProps().sessionId).toBe('retried-session')
+  })
+
+  describe('while Cherry Assistant is missing', () => {
+    const UNBOUND_IN_WORKSPACE: SelectionActionSession = { ...ASK_AGENT, agentWorkspace: BOUND_WORKSPACE }
+    const UNBOUND_CUSTOM_ACTION: SelectionActionSession = {
+      id: 'user-1',
+      name: 'Vocabulary',
+      enabled: true,
+      isBuiltIn: false,
+      runner: 'agent',
+      agentWorkspace: BOUND_WORKSPACE,
+      prompt: 'Explain {{text}}',
+      selectedText: 'ubiquity',
+      sessionId: 'open-5'
+    }
+    let assistantAdded: boolean
+    let addBack: () => Promise<unknown>
+
+    beforeEach(() => {
+      assistantAdded = false
+      addBack = async () => {
+        assistantAdded = true
+        return { agentId: 'assistant', outcome: 'restored' }
+      }
+      mocks.ipcRequest.mockImplementation(async (route: string) => {
+        if (route === 'ai.agent.assistant.add_back') return addBack()
+        if (route !== 'ai.agent.assistant_session.create') return undefined
+        if (!assistantAdded) throw new IpcError(aiErrorCodes.AI_AGENT_ASSISTANT_MISSING, 'missing')
+        return { sessionId: 'assistant-session' }
+      })
+    })
+
+    it('offers to add it back without changing anything, then sends to the same workspace', async () => {
+      mocks.action = UNBOUND_IN_WORKSPACE
+      render(<SelectionAgentWindow />)
+
+      await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
+      expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'true')
+      expect(screen.getByTestId('compose-bar')).toBeEmptyDOMElement()
+      expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+
+      await act(async () => mocks.composeSend?.(QUOTE_DRAFT, { addAssistant: true }))
+      expect(requestsTo('ai.agent.assistant.add_back')).toEqual([
+        ['ai.agent.assistant.add_back', { createSession: false }]
+      ])
+      expect(requestsTo('ai.agent.assistant_session.create').at(-1)).toEqual([
+        'ai.agent.assistant_session.create',
+        { workspace: BOUND_WORKSPACE }
+      ])
+      expect(conversationProps()).toMatchObject({ sessionId: 'assistant-session', firstMessage: QUOTE_DRAFT })
+    })
+
+    it('keeps the offer and names the cause when adding it back fails', async () => {
+      addBack = async () => {
+        throw new Error('restore failed')
+      }
+      mocks.action = UNBOUND_IN_WORKSPACE
+      render(<SelectionAgentWindow />)
+
+      await act(async () => mocks.composeSend?.(QUOTE_DRAFT, { addAssistant: true }))
+
+      expect(screen.getByTestId('compose-bar')).toHaveTextContent('restore failed')
+      expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'true')
+      expect(requestsTo('ai.agent.assistant_session.create')).toHaveLength(0)
+    })
+
+    it('offers it for a custom action that uses the default Agent and then runs its prompt', async () => {
+      mocks.action = UNBOUND_CUSTOM_ACTION
+      await act(async () => {
+        render(<SelectionAgentWindow />)
+      })
+      expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+      expect(screen.getByRole('status')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.title')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'agent.builtin.cherry_assistant.add_back.send' }))
+      )
+
+      expect(requestsTo('ai.agent.assistant_session.create').at(-1)?.[1]).toEqual({ workspace: BOUND_WORKSPACE })
+      expect(conversationProps()).toMatchObject({
+        sessionId: 'assistant-session',
+        firstMessage: { text: 'Explain ubiquity', tokens: [] }
+      })
+    })
+
+    describe('and the action is then bound to another Agent in the settings', () => {
+      const bindTo = (action: SelectionActionSession) =>
+        MockUsePreferenceUtils.setPreferenceValue('feature.selection.action_items', [
+          { ...action, agentId: 'agent-1' }
+        ] satisfies SelectionActionItem[])
+
+      beforeEach(() => MockDataApiUtils.setCustomResponse('/agent-sessions', 'POST', { id: 'rebound-session' }))
+
+      it('withdraws the offer in the compose bar and sends to that Agent', async () => {
+        mocks.action = UNBOUND_IN_WORKSPACE
+        const { rerender } = render(<SelectionAgentWindow />)
+        await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
+        expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'true')
+
+        bindTo(UNBOUND_IN_WORKSPACE)
+        rerender(<SelectionAgentWindow />)
+        expect(screen.getByTestId('compose-bar')).toHaveAttribute('data-assistant-missing', 'false')
+
+        await act(async () => mocks.composeSend?.(QUOTE_DRAFT))
+        expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+        expect(dataApiService.post).toHaveBeenCalledWith('/agent-sessions', {
+          body: { agentId: 'agent-1', name: '', workspace: BOUND_WORKSPACE }
+        })
+        expect(conversationProps().sessionId).toBe('rebound-session')
+      })
+
+      it('turns the offer of a custom action into a plain retry with that Agent', async () => {
+        mocks.action = UNBOUND_CUSTOM_ACTION
+        const view = await act(async () => render(<SelectionAgentWindow />))
+        expect(screen.getByRole('status')).toHaveTextContent('agent.builtin.cherry_assistant.add_back.title')
+
+        bindTo(UNBOUND_CUSTOM_ACTION)
+        view.rerender(<SelectionAgentWindow />)
+        expect(screen.getByRole('status')).not.toHaveTextContent('agent.builtin.cherry_assistant.add_back')
+
+        await act(async () => fireEvent.click(screen.getByRole('button', { name: /common.retry/ })))
+        expect(requestsTo('ai.agent.assistant.add_back')).toHaveLength(0)
+        expect(conversationProps().sessionId).toBe('rebound-session')
+      })
+    })
   })
 
   it('ignores a draft that is blank once trimmed', async () => {

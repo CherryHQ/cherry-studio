@@ -1,9 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import pictures from '@cherrystudio/gen-ui-protocol/fixtures/pictures.json'
 import { preferenceService } from '@data/PreferenceService'
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import { toast } from '@renderer/services/toast'
 import type { MessageExportView } from '@renderer/types/messageExport'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 import {
   exportMessageAsMarkdown,
@@ -33,7 +34,7 @@ beforeAll(() => {
   }
 })
 
-vi.mock('@renderer/hooks/useTopic', () => ({
+vi.mock('@renderer/utils/message/getTopicMessages', () => ({
   getTopicMessages: vi.fn()
 }))
 
@@ -177,9 +178,12 @@ describe('collectExportableImages', () => {
     expect(refs).toEqual([])
   })
 
-  it('resolves generate_image output ids to file urls', async () => {
+  it.each([
+    { id: 'gen-1', name: 'painting.png' },
+    { id: 'gen-1', name: 'painting.png', metadata: { format: 'png', frameCount: 1 }, warning: 'GIF request not met' }
+  ])('exports historical and inspected generate_image outputs: %j', async (file) => {
     mockPhysicalPaths({ 'gen-1': '/data/Files/gen-1.png' })
-    const message = view([generateImagePart([{ id: 'gen-1', name: 'painting.png' }])], 'assistant')
+    const message = view([generateImagePart([file])], 'assistant')
 
     const { refs } = await collectExportableImages([message])
     expect(ipcApiRequest).toHaveBeenCalledWith('file.batch_get_physical_paths', { ids: ['gen-1'] })
@@ -328,7 +332,11 @@ describe('hydrateDeferredImageOutputs', () => {
   it('resolves a deferred generate_image ref into the stored output', async () => {
     ipcApiRequest.mockResolvedValueOnce({
       ok: true,
-      data: { found: true, output: { content: [{ type: 'image', data: PNG_1PX_RAW, mimeType: 'image/png' }] } }
+      data: {
+        status: 'ready',
+        purpose: 'full',
+        output: { content: [{ type: 'image', data: PNG_1PX_RAW, mimeType: 'image/png' }] }
+      }
     })
     const message = view([generateImageDeferredPart()], 'assistant')
 
@@ -336,6 +344,7 @@ describe('hydrateDeferredImageOutputs', () => {
 
     expect(unresolvedCount).toBe(0)
     expect(ipcApiRequest).toHaveBeenCalledWith('ai.tool.get_result', {
+      purpose: 'full',
       topicId: 'agent-session:s1',
       messageId: 'm1',
       toolCallId: 'call-1'
@@ -346,7 +355,7 @@ describe('hydrateDeferredImageOutputs', () => {
   })
 
   it('counts an unresolvable ref, keeps the marker part, and leaves other messages untouched', async () => {
-    ipcApiRequest.mockResolvedValueOnce({ ok: true, data: { found: false } })
+    ipcApiRequest.mockResolvedValueOnce({ ok: true, data: { status: 'unavailable' } })
     const deferred = view([generateImageDeferredPart()], 'assistant')
     const plain = view([{ type: 'text', text: 'no tools here' }])
 
@@ -780,7 +789,11 @@ describe('exportMessageAsMarkdown image pipeline', () => {
     fileApi.save.mockResolvedValue('/tmp/x/a.md')
     ipcApiRequest.mockResolvedValueOnce({
       ok: true,
-      data: { found: true, output: { content: [{ type: 'image', data: PNG_1PX_RAW, mimeType: 'image/png' }] } }
+      data: {
+        status: 'ready',
+        purpose: 'full',
+        output: { content: [{ type: 'image', data: PNG_1PX_RAW, mimeType: 'image/png' }] }
+      }
     })
     chooseImageMode.mockResolvedValue('embed')
     const message = view([{ type: 'text', text: 'generated this' }, generateImageDeferredPart()], 'assistant')
@@ -793,7 +806,7 @@ describe('exportMessageAsMarkdown image pipeline', () => {
 
   it('exports text-only with a warning when a deferred output can no longer be resolved', async () => {
     fileApi.save.mockResolvedValue('/tmp/x/a.md')
-    ipcApiRequest.mockResolvedValueOnce({ ok: true, data: { found: false } })
+    ipcApiRequest.mockResolvedValueOnce({ ok: true, data: { status: 'unavailable' } })
     const message = view([generateImageDeferredPart()], 'assistant')
 
     await exportMessageAsMarkdown(message, false, undefined, chooseImageMode)
@@ -1180,6 +1193,34 @@ describe('exportTopicAsMarkdown image pipeline', () => {
     const markdown = fileApi.save.mock.calls[0][1] as string
     expect(markdown).toContain(`data:image/png;base64,${PNG_1PX_RAW}`)
     expect(markdown).toContain('assistant answers')
+  })
+
+  it('keeps GenUI captions but omits remote images when another message prompts for export without images', async () => {
+    const answer = view(
+      [{ type: 'tool-render_ui', toolCallId: 'ui', input: pictures, state: 'output-available', output: {} }],
+      'assistant'
+    )
+    vi.mocked(getTopicMessages).mockResolvedValue([
+      view([{ type: 'text', text: 'Where to go?' }, imageFilePart(PNG_1PX, 'entry-a')]),
+      answer
+    ])
+    chooseImageMode.mockResolvedValue('none')
+    fileApi.save.mockResolvedValue('/tmp/x/t.md')
+
+    await exportTopicAsMarkdown(topic, false, undefined, chooseImageMode)
+
+    expect(chooseImageMode).toHaveBeenCalledWith(1)
+    const markdown = fileApi.save.mock.calls[0][1] as string
+    expect(markdown).toContain('Where to go?')
+    expect(markdown).toContain('**Moss garden**')
+    expect(markdown).toContain('A stone path through a moss garden')
+    expect(markdown).toContain('Quiet before 9 am.')
+    expect(markdown).not.toContain('moss-garden.jpg')
+    expect(markdown).not.toContain('![')
+    expect(fileApi.write).not.toHaveBeenCalled()
+    expect(await messageToMarkdown(answer)).toContain(
+      '![A stone path through a moss garden](https://example.com/photos/moss-garden.jpg)'
+    )
   })
 
   it('renders from the collected snapshot even if the topic changes while the dialog is open', async () => {

@@ -18,8 +18,10 @@ import {
 import { loggerService } from '@logger'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { ipcApi } from '@renderer/ipc'
+import { captureDiagnosticAiDiagnosis } from '@renderer/services/diagnosticAiSnapshot'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
-import { toast } from '@renderer/services/toast'
+import { runWithCherryAssistant } from '@renderer/services/runWithCherryAssistant'
+import { toastInlineError } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 
 export const FEEDBACK_GITHUB_URL = 'https://github.com/CherryHQ/cherry-studio/issues/new/choose'
@@ -34,6 +36,7 @@ export function getFeedbackAgentRoute(sessionId: string): string {
 interface FeedbackDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  settingsLayout?: boolean
 }
 
 interface FeedbackOptionProps {
@@ -64,7 +67,7 @@ function FeedbackOption({ description, icon, title, onSelect }: FeedbackOptionPr
   )
 }
 
-export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
+export function FeedbackDialog({ open, onOpenChange, settingsLayout }: FeedbackDialogProps) {
   const { t } = useTranslation()
 
   const selectOption = (action: () => void | Promise<void>) => {
@@ -78,11 +81,13 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
 
   const openAgentFeedback = async () => {
     try {
-      const { sessionId } = await ipcApi.request('ai.agent.support_session.create')
-      openRoute(getFeedbackAgentRoute(sessionId))
+      await runWithCherryAssistant(async () => {
+        const { sessionId } = await ipcApi.request('ai.agent.feedback_session.create')
+        openRoute(getFeedbackAgentRoute(sessionId))
+      })
     } catch (error) {
-      logger.error('Failed to create Cherry Support feedback session', error as Error)
-      toast.error(t('settings.about.feedback.agent_error'))
+      logger.error('Failed to create the feedback session', error as Error)
+      toastInlineError(t('settings.about.feedback.agent_error'))
     }
   }
 
@@ -91,7 +96,7 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
       await openExternalWebsite(FEEDBACK_GITHUB_URL)
     } catch (error) {
       logger.error('Failed to open GitHub issue chooser', error as Error)
-      toast.error(t('settings.about.feedback.github.error'))
+      toastInlineError(t('settings.about.feedback.github.error'))
     }
   }
 
@@ -119,7 +124,12 @@ export function FeedbackDialog({ open, onOpenChange }: FeedbackDialogProps) {
             description={t('settings.about.feedback.diagnostics.description')}
             onSelect={() =>
               selectOption(async () => {
-                await DoctorPopup.show({ initialPanel: 'report' })
+                const aiDiagnosis = captureDiagnosticAiDiagnosis({ scope: 'global' })
+                await DoctorPopup.show({
+                  initialPanel: 'report',
+                  ...(aiDiagnosis ? { aiDiagnosis } : {}),
+                  ...(settingsLayout && { settingsLayout })
+                })
               })
             }
           />

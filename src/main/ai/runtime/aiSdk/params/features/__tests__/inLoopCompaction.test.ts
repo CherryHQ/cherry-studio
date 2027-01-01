@@ -10,7 +10,7 @@ vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
   compactModelMessages: (...args: unknown[]) => compactModelMessages(...args)
 }))
-vi.mock('@main/ai/agentSession/topic', () => ({
+vi.mock('@shared/ai/agentSessionTopic', () => ({
   isAgentSessionTopic: (id: string) => id.startsWith('agent-session:')
 }))
 vi.mock('@main/data/services/TemporaryChatService', () => ({
@@ -34,6 +34,7 @@ vi.mock('@main/ai/tokens/textTokenizer', async (importOriginal) => {
 })
 
 import { computeKeepRecentTurns, inLoopCompactionFeature } from '../inLoopCompaction'
+import { providerErrorBoundaryMiddleware } from '../providerErrorBoundary'
 
 const CONTEXT_WINDOW = 100_000
 const COMPRESSION_LANGUAGE_MODEL = { id: 'compression-model' } as any
@@ -163,7 +164,7 @@ describe('inLoopCompactionFeature', () => {
     ).toBe(false)
   })
 
-  it('compacts older provider history after an unexpected overflow and retains the current request', async () => {
+  it.each(['long', 'short', 'image/png', 'audio/mpeg', 'video/mp4'])('retry if %s history shrinks', async (kind) => {
     const prompts: unknown[] = []
     const usage = {
       inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -220,20 +221,44 @@ describe('inLoopCompactionFeature', () => {
     const context: any = { middlewares: [] }
     const plugin = inLoopCompactionFeature.contributeModelAdapters!(featureScope)[0]
     await plugin.configureContext!(context)
-    const model = wrapLanguageModel({ model: providerModel, middleware: context.middlewares })
-    await model.doStream({
+    const model = wrapLanguageModel({
+      model: providerModel,
+      middleware: [...context.middlewares, providerErrorBoundaryMiddleware]
+    })
+    const request = model.doStream({
       prompt: [
         { role: 'system', content: 'system' },
-        { role: 'user', content: [{ type: 'text', text: 'old '.repeat(1000) }] },
+        {
+          role: 'user',
+          content:
+            kind === 'long' || kind === 'short'
+              ? [{ type: 'text', text: kind === 'short' ? 'Hi' : 'old '.repeat(1000) }]
+              : [{ type: 'file', mediaType: kind, data: new URL('https://example.com/old-media') }]
+        },
         { role: 'assistant', content: [{ type: 'text', text: 'old response' }] },
-        { role: 'user', content: [{ type: 'text', text: 'current question' }] }
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'current question' },
+            { type: 'file', mediaType: 'image/png', data: new URL('https://example.com/current.png') }
+          ]
+        }
       ]
     })
+    if (kind === 'short') {
+      await expect(request).rejects.toThrow('context_length_exceeded')
+      expect(prompts).toHaveLength(1)
+      return
+    }
+    await request
     expect(prompts).toHaveLength(2)
-    expect(JSON.stringify(prompts[1])).toContain('prior context')
-    expect(JSON.stringify(prompts[1])).toContain('current question')
-    expect(JSON.stringify(prompts[1])).toContain('system')
-    expect(JSON.stringify(prompts[1])).not.toContain('old old old')
+    const retry = JSON.stringify(prompts[1])
+    expect(retry).toContain('prior context')
+    expect(retry).toContain('current question')
+    expect(retry).toContain('current.png')
+    expect(retry).toContain('system')
+    expect(retry).not.toContain('old old old')
+    expect(retry).not.toContain('old-media')
   })
 
   // --- contributeHooks: prepareStep ---
@@ -385,13 +410,23 @@ describe('inLoopCompactionFeature', () => {
       expect(events.every((e) => e.phase === 'in-loop')).toBe(true)
     })
 
-    it('settles even when the compressor fails (no stuck spinner, no false marker)', async () => {
-      compactModelMessages.mockClear()
-      compactModelMessages.mockRejectedValue(new Error('429 rate limited'))
+    it.each([
+      [429, 'Too Many Requests', 'rate-limited'],
+      [429, 'Request refused', 'rate-limited'],
+      [404, 'Not Found', 'model-unavailable'],
+      [undefined, 'Too many requests', 'rate-limited'],
+      [undefined, '429 rate limited', 'rate-limited']
+    ] as const)('settles a failed fold with a safe reason for %s %s', async (statusCode, message, reason) => {
+      const error = statusCode
+        ? new APICallError({ statusCode, message, url: 'test', requestBodyValues: {} })
+        : new Error(message)
+      compactModelMessages.mockRejectedValueOnce(error)
       const { events, prepareStep } = withSink()
-      await prepareStep({ messages: [userMessage(90_000)] } as any)
-      // Nothing was folded, so the spinner clears as `skipped` rather than claiming a compaction.
-      expect(events.map((e) => e.status)).toEqual(['compacting', 'skipped'])
+      const messages = [userMessage(45000), assistantMessage(45000), userMessage(20)]
+      await prepareStep({ messages } as any)
+      expect(events.map((e) => e.status)).toEqual(['compacting', 'failed'])
+      expect(events[1]).toMatchObject({ reason })
+      expect(JSON.stringify(events)).not.toContain(message)
     })
 
     // #17837's second half: the `done` anchor was emitted BEFORE the `compacted === candidate`
@@ -653,6 +688,63 @@ describe('computeKeepRecentTurns', () => {
         msg('assistant', 'ok')
       ]
       expect(computeKeepRecentTurns(messages, 1, 'anthropic')).toBe(1)
+    })
+  })
+
+  describe('Anthropic thinking compaction policy', () => {
+    it('preserves DeepSeek Anthropic thinking blocks after in-loop compaction while stripping Claude ones', async () => {
+      const compactedWithThinking: ModelMessage[] = [
+        { role: 'user', content: 'Summary of earlier context' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'reasoning', text: 'kept thought', providerOptions: { anthropic: { signature: '' } } },
+            { type: 'text', text: 'kept reply' }
+          ]
+        }
+      ]
+      compactModelMessages.mockResolvedValue(compactedWithThinking)
+
+      const dsScope = {
+        ...scope({ chatId: 'topic-ds', contextWindow: CONTEXT_WINDOW }),
+        aiSdkProviderId: 'anthropic',
+        endpointType: 'anthropic-messages',
+        sdkConfig: { modelId: 'deepseek-flash' },
+        provider: { id: 'deepseek', presetProviderId: 'deepseek', defaultChatEndpoint: 'anthropic-messages' },
+        model: {
+          id: 'deepseek::deepseek-flash',
+          providerId: 'deepseek',
+          apiModelId: 'deepseek-flash',
+          name: 'DeepSeek Flash',
+          contextWindow: CONTEXT_WINDOW
+        }
+      }
+      const claudeScope = {
+        ...scope({ chatId: 'topic-claude', contextWindow: CONTEXT_WINDOW }),
+        aiSdkProviderId: 'anthropic',
+        endpointType: 'anthropic-messages',
+        sdkConfig: { modelId: 'claude-sonnet-4-6' },
+        provider: { id: 'anthropic', presetProviderId: 'anthropic', defaultChatEndpoint: 'anthropic-messages' },
+        model: {
+          id: 'anthropic::claude-sonnet-4-6',
+          providerId: 'anthropic',
+          apiModelId: 'claude-sonnet-4-6',
+          name: 'Claude Sonnet',
+          contextWindow: CONTEXT_WINDOW
+        }
+      }
+
+      const bigMessages: ModelMessage[] = [userMessage(90_000), assistantMessage(500)]
+      const dsHooks = inLoopCompactionFeature.contributeHooks!(dsScope)
+      const dsResult = await dsHooks.prepareStep!({ messages: bigMessages, steps: [] } as any)
+      expect(dsResult?.messages).toEqual(compactedWithThinking)
+
+      const claudeHooks = inLoopCompactionFeature.contributeHooks!(claudeScope)
+      const claudeResult = await claudeHooks.prepareStep!({ messages: bigMessages, steps: [] } as any)
+      expect(claudeResult?.messages?.[1]).toEqual({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'kept reply' }]
+      })
     })
   })
 })

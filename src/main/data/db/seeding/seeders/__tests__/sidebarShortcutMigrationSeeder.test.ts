@@ -116,6 +116,18 @@ describe('SidebarShortcutMigrationSeeder', () => {
     ])
   })
 
+  it('preserves future item types whose names exist on Object.prototype', () => {
+    const future = [
+      { type: 'toString', id: 'future-1' },
+      { type: 'constructor', id: 'future-2' }
+    ]
+    dbh.db.insert(preferenceTable).values({ key: 'ui.sidebar.favorites', value: future }).run()
+
+    new SidebarShortcutMigrationSeeder().run(dbh.db)
+
+    expect(readPreference()).toEqual(future)
+  })
+
   it('preserves an intentionally empty legacy sidebar instead of seeding shortcut defaults', () => {
     dbh.db.insert(preferenceTable).values({ key: 'ui.sidebar.favorites', value: [] }).run()
 

@@ -38,9 +38,9 @@ export class SeedRunner {
         continue
       }
 
-      seeder.run(this.db)
+      seeder.run(this.db, journal?.version)
 
-      // eslint-disable-next-line no-restricted-syntax -- the onConflictDoUpdate here upserts the internal journal key (`seed:<name>`), not user state
+      // oxlint-disable-next-line syntax/no-restricted-syntax -- the onConflictDoUpdate here upserts the internal journal key (`seed:<name>`), not user state
       this.db
         .insert(appStateTable)
         .values({

@@ -29,6 +29,7 @@ function response(value: unknown): string {
   return `process.stdin.resume(); process.stdin.on('end', () => process.stdout.write(${JSON.stringify(JSON.stringify(value))}))`
 }
 
+// oxlint-disable-next-line native-platform/explicit-tags -- These tests launch POSIX executable fixtures.
 describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POSIX executable fixtures', () => {
   it('runs a writable scenario without executing its writable inode', async () => {
     const value = { operation: 'resolve_voice', result: { voice: null } }
@@ -129,6 +130,19 @@ describe.skipIf(process.platform === 'win32')('SystemSpeechNativeClient with POS
         locale: 'en-US'
       })
     ).rejects.toMatchObject({ code: 'native_helper_failed' })
+  })
+
+  it('reports the locale limit as its own failure instead of a broken helper', async () => {
+    const setup = await helper(
+      response({ ok: false, error: { code: 'locale_limit_reached', message: 'locale_limit_reached' } })
+    )
+    await expect(
+      new SystemSpeechNativeClient(setup).request({
+        operation: 'install_asr_assets',
+        locale: 'en-GB',
+        confirmDownload: true
+      })
+    ).rejects.toMatchObject({ code: 'locale_limit_reached' })
   })
 
   it('does not attach sensitive stderr or provider messages as error causes', async () => {

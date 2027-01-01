@@ -23,6 +23,7 @@ export function useComputerUseApproval(topicId?: string): ComposerOverride | und
   return {
     id: `computer-use:${request.approvalId}`,
     priority: 95,
+    composerWidth: true,
     render: ({ className }) => (
       <ComputerUseApprovalComposer
         key={request.approvalId}
@@ -65,27 +66,35 @@ export function ComputerUseApprovalComposer({
     <div
       data-composer-viewport-inset-target=""
       className={cn(
-        'pointer-events-auto rounded-xl border border-border bg-background p-3 text-foreground',
+        'pointer-events-auto min-w-0 overflow-hidden rounded-xl border border-border bg-background p-3 text-foreground',
         className
       )}>
-      <div className="flex items-center gap-2 font-medium text-sm">
+      <div className="flex items-center gap-2 text-sm font-medium">
         <ComputerUseAppIcon app={request.app} />
         {t('settings.computerUse.approval.prompt', { app: request.app.name })}
       </div>
-      <p className="mt-1 break-all text-xs text-muted-foreground">{request.app.identity}</p>
+      <p className="mt-1 text-xs break-all text-muted-foreground">{request.app.identity}</p>
       {failed && (
         <p role="alert" className="mt-2 text-sm text-error">
           {t('agent.toolPermission.error.sendFailed')}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <Button variant="outline" disabled={submitting} onClick={() => void respond('reject')}>
+      <div className="mt-3 flex min-w-0 flex-wrap justify-end gap-2">
+        <Button
+          variant="outline"
+          className="max-w-full min-w-0"
+          disabled={submitting}
+          onClick={() => void respond('reject')}>
           {t('settings.computerUse.approval.reject')}
         </Button>
-        <Button variant="secondary" disabled={submitting} onClick={() => void respond('session')}>
+        <Button
+          variant="secondary"
+          className="max-w-full min-w-0"
+          disabled={submitting}
+          onClick={() => void respond('session')}>
           {t('settings.computerUse.approval.session')}
         </Button>
-        <Button disabled={submitting} onClick={() => void respond('always')}>
+        <Button className="max-w-full min-w-0" disabled={submitting} onClick={() => void respond('always')}>
           {t('settings.computerUse.approval.always')}
         </Button>
       </div>

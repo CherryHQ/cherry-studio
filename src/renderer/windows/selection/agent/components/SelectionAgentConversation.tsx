@@ -1,18 +1,24 @@
 import type { FC } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useCache } from '@data/hooks/useCache'
 import { loggerService } from '@logger'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { createComposerUserMessageParts } from '@renderer/components/composer/composerDraft'
 import type { ComposerSerializedDraft } from '@renderer/components/composer/tokens'
 import {
+  AgentComposerStateProvider,
+  EMPTY_AGENT_COMPOSER_DELIVERIES
+} from '@renderer/components/composer/variants/agent/AgentComposerStateContext'
+import {
+  type AgentComposerDraftCache,
   getAgentDraftCacheKey,
   toConversationDraft
 } from '@renderer/components/composer/variants/agent/agentDraftCache'
+import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
+import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { useModelById } from '@renderer/hooks/useModel'
@@ -22,9 +28,9 @@ import AgentComposerSlot from '@renderer/pages/agents/AgentComposerSlot'
 import AgentSessionMessages from '@renderer/pages/agents/components/AgentSessionMessages'
 import { useAgentChatRuntimeState } from '@renderer/pages/agents/useAgentChatRuntimeState'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { toast } from '@renderer/services/toast'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { classifyTurn } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
@@ -40,6 +46,11 @@ import { SelectionAgentHeader } from './SelectionAgentHeader'
 const logger = loggerService.withContext('SelectionAgentConversation')
 
 const NO_RESERVED_MESSAGES: CherryUIMessage[] = []
+
+function hasDraftContent(draft: AgentComposerDraftCache | undefined) {
+  return Boolean(draft && (draft.text.trim() || draft.tokens.length || draft.files.length))
+}
+
 // Even with the composer's bottom margin, so the small window has one inset on every edge.
 const SIDE_PADDING_PX = 12
 // Ends message text at the composer's send button, balancing the avatar column on the left.
@@ -64,7 +75,8 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { session } = useSession(sessionId)
   const { agent, isLoading: agentLoading } = useAgent(session?.agentId ?? null)
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
-  const workspacePath = session?.workspace?.type === 'user' ? session.workspace.path : undefined
+  const workspacePath =
+    session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
   const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
   const runtime = useAgentChatRuntimeState({
     sessionId,
@@ -79,6 +91,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const missingModel = Boolean(agent && !agentLoading && !modelLoading && !model)
   const firstMessageSentRef = useRef(false)
   const { sendMessage } = runtime
+  const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   useEffect(() => {
     if (firstMessageSentRef.current || !session || !agent || !model) return
     firstMessageSentRef.current = true
@@ -90,7 +103,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   }, [agent, firstMessage, model, sendMessage, session, sessionId])
 
   // Until the first turn shows up the window is still starting, even though nothing streams yet.
-  const topicId = buildAgentSessionTopicId(sessionId)
+  const topicId = useAgentSessionStreamTopic(sessionId)
   const { status, awaitingApprovalAnchors } = useTopicStreamStatus(topicId)
   const [turnSeen, setTurnSeen] = useState(false)
   if (status && !turnSeen) setTurnSeen(true)
@@ -99,22 +112,26 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const awaitingApproval = turn.isAwaitingApproval || awaitingApprovalAnchors.length > 0
   const needsInput = usePendingMcpInteraction(topicId)
   const waitsOnUser = awaitingApproval || needsInput
-  const [draft] = useCache(getAgentDraftCacheKey(sessionId))
-  const hasDraft = Boolean(draft.text.trim() || draft.tokens.length || draft.files.length)
+  const key = getAgentDraftCacheKey(sessionId)
+  const hasDraft = useSyncExternalStore(
+    useCallback((notify) => composerDraftService.subscribe(key, notify), [key]),
+    () => hasDraftContent(composerDraftService.read(key))
+  )
   const [handingOff, setHandingOff] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   useSelectionAgentWindowRules({
     // An edit of a sent message is unsaved work too, though it never reaches the draft cache.
-    idle: turnSeen && !turn.isTurnActive && !waitsOnUser && !hasDraft && !runtime.editing,
+    idle: turnSeen && !turn.isTurnActive && !waitsOnUser && !hasDraft && !runtime.editing && !confirmDiscard,
     collapsible: !turnSeen || turn.isTurnActive || waitsOnUser,
     // The main window takes focus during a hand-off; collapsing on that blur would strand a capsule.
-    pinned: headerProps.isPinned || handingOff,
-    onEscape: turn.isStreamLive ? () => void runtime.stop() : undefined
+    pinned: headerProps.isPinned || handingOff || confirmDiscard,
+    onEscape: turn.isStreamLive && !confirmDiscard ? () => void runtime.stop() : undefined
   })
   useSelectionAgentSummary(
     agent
       ? {
           agentName: agent.name,
-          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration),
+          agentAvatar: getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id),
           sessionTitle: session?.name || undefined,
           status: getSelectionAgentTurnStatus({ turnSeen, status, awaitingApproval, needsInput }),
           steps: countTurnSteps(runtime.uiMessages, runtime.partsByMessageId)
@@ -124,12 +141,14 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
 
   // The main window composer receives the unsent draft; this window closes only once it has landed.
   const openInMainWindow = async () => {
+    setConfirmDiscard(false)
     setHandingOff(true)
     try {
+      const draft = composerDraftService.read(key)
       await ipcApi.request('navigation.focus_or_open_conversation', {
         target: { conversationType: 'agent', conversationId: sessionId },
         title: session?.name || agent?.name || '',
-        ...(hasDraft && { draft: await toConversationDraft(draft) })
+        ...(draft && hasDraftContent(draft) && { draft: await toConversationDraft(draft) })
       })
       void ipcApi.request('window.close')
     } catch (error) {
@@ -150,15 +169,21 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
                 alt=""
                 size={22}
                 className="rounded-sm object-cover"
-                fallback={getAgentAvatarFromConfiguration(agent.configuration)}
+                fallback={getAgentAvatarFromConfiguration(agent.configuration, undefined, agent.id)}
               />
             ) : undefined
           }
           title={agent?.name ?? ''}
           subtitle={session?.name || undefined}
-          onOpenInMainWindow={() => void openInMainWindow()}
+          onOpenInMainWindow={() => {
+            if (runtime.editing || composerDraftService.hasEdit(key)) setConfirmDiscard(true)
+            else void openInMainWindow()
+          }}
           {...headerProps}
         />
+        {confirmDiscard && (
+          <DiscardChangesDialog onCancel={() => setConfirmDiscard(false)} onDiscard={() => void openInMainWindow()} />
+        )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {session && (
             <AgentSessionMessages
@@ -177,34 +202,44 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
               startEditing={runtime.startEditing}
               editBusy={runtime.editBusy}
               respondToolApproval={runtime.respondToolApproval}
+              sendMessage={sendText}
             />
           )}
         </div>
         {missingModel && agent && (
-          <div className="px-3 pb-2 text-warning text-xs">
+          <div className="px-3 pb-2 text-xs text-warning">
             {t('selection.agent.no_model_notice', { name: agent.name })}
           </div>
         )}
         {session && (
-          <AgentComposerSlot
-            agentId={agent?.id}
-            activeAgent={agent}
-            activeModel={model}
-            workspaceWarning={workspaceWarning}
-            isMultiSelectMode={false}
-            session={session}
-            sessionId={runtime.sessionId}
-            sendMessage={runtime.sendMessage}
-            stop={runtime.stop}
-            isStreaming={runtime.isPending}
-            sendDisabled={!agent}
-            composerContext={runtime.composerContext}
-            editing={runtime.editing}
-            editBusy={runtime.editBusy}
-            cancelEditing={runtime.cancelEditing}
-            resendEditedMessage={runtime.resendEditedMessage}
-            steerWhileBusy
-          />
+          <AgentComposerStateProvider
+            value={{
+              session,
+              activeAgent: agent,
+              activeModel: model,
+              workspaceWarning: workspaceWarning ?? null,
+              suggestSubscriptionModel: false,
+              providerQuotaExhausted: Boolean(runtime.providerQuotaExhausted),
+              queuedSessionDeliveries: EMPTY_AGENT_COMPOSER_DELIVERIES,
+              promptSuggestionMessages: undefined
+            }}>
+            <AgentComposerSlot
+              agentId={agent?.id}
+              agentType={agent?.type}
+              isMultiSelectMode={false}
+              sessionId={runtime.sessionId}
+              sendMessage={runtime.sendMessage}
+              stop={runtime.stop}
+              isStreaming={runtime.isPending}
+              sendDisabled={!agent}
+              composerContext={runtime.composerContext}
+              editing={runtime.editing}
+              editBusy={runtime.editBusy}
+              cancelEditing={runtime.cancelEditing}
+              resendEditedMessage={runtime.resendEditedMessage}
+              steerWhileBusy
+            />
+          </AgentComposerStateProvider>
         )}
       </div>
     </ChatSidePaddingProvider>

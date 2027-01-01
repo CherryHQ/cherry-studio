@@ -1,97 +1,140 @@
 import type { ClaudeControl, ClaudeResultFailure, ClaudeTaskFact } from '@cherrystudio/agent-runtime-claude-code'
+import { PROXY_413_ERROR_MESSAGE, stripClaudeCodeRejectionPrefix } from '@shared/ai/providerError'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
+import type { ErrorCategory } from '@shared/utils/errorCategory'
 
 import type { AgentRuntimeEvent } from '../types'
-import { convertClaudeCodeUsage, v3UsageToStats } from './usage'
+import { type ClaudeRefusalAttribution, formatClaudeRefusalMessage } from './refusalPresentation'
+import { claudeMessageStats } from './usage'
+
+export interface ClaudeCodeResultErrorOptions {
+  readonly refusalAttribution?: ClaudeRefusalAttribution
+  readonly refusalOriginalModel?: string
+}
+
+function normalizeGatewayProxy413Failure(failure: ClaudeResultFailure): ClaudeResultFailure {
+  if (failure.statusCode !== 400) return failure
+  const message = stripClaudeCodeRejectionPrefix(failure.message)
+  const errors = failure.errors.map(stripClaudeCodeRejectionPrefix)
+  if (message === PROXY_413_ERROR_MESSAGE || errors.includes(PROXY_413_ERROR_MESSAGE)) {
+    return { ...failure, message, errors, statusCode: undefined }
+  }
+  return failure
+}
 
 export class ClaudeCodeResultError extends Error {
   readonly exitCode = 1
+  readonly startupReason: ClaudeResultFailure['startupReason']
+  readonly unchecked: ClaudeResultFailure['unchecked']
   readonly subtype: ClaudeResultFailure['subtype']
   readonly errors: readonly string[]
   readonly terminalReason: ClaudeResultFailure['terminalReason']
   readonly statusCode: ClaudeResultFailure['statusCode']
+  readonly finishReason?: string
+  readonly providerErrorCategory?: ErrorCategory
 
-  constructor(failure: ClaudeResultFailure) {
-    super(failure.message)
+  constructor(failure: ClaudeResultFailure, options?: ClaudeCodeResultErrorOptions) {
+    const normalized = normalizeGatewayProxy413Failure(failure)
+    const confirmedRefusal = normalized.stopReason === 'refusal' || options?.refusalOriginalModel !== undefined
+    const formatted =
+      !confirmedRefusal && normalized.statusCode != null
+        ? { text: normalized.message, isRefusal: false, rewritten: false }
+        : formatClaudeRefusalMessage({
+            text: normalized.message,
+            attribution: options?.refusalAttribution,
+            originalModel: options?.refusalOriginalModel,
+            confirmedRefusal
+          })
+    super(formatted.text)
     this.name = 'ClaudeCodeResultError'
+    this.startupReason = failure.startupReason
+    this.unchecked = failure.unchecked
     this.subtype = failure.subtype
-    this.errors = failure.errors
+    this.errors = formatted.isRefusal
+      ? normalized.errors.map(
+          (entry) =>
+            formatClaudeRefusalMessage({
+              text: entry,
+              attribution: options?.refusalAttribution,
+              originalModel: options?.refusalOriginalModel,
+              confirmedRefusal: true
+            }).text
+        )
+      : normalized.errors
     this.terminalReason = failure.terminalReason
-    this.statusCode = failure.statusCode
+    this.statusCode = normalized.statusCode
+    if (formatted.isRefusal) {
+      this.finishReason = 'refusal'
+      this.providerErrorCategory = 'content'
+    }
   }
 }
 
-export function claudeControlEvents(control: ClaudeControl): AgentRuntimeEvent[] {
+export function toAgentRuntimeEvent(control: ClaudeControl): AgentRuntimeEvent | undefined {
   switch (control.type) {
-    case 'result': {
-      const usage = convertClaudeCodeUsage(control.usage)
-      usage.outputTokens.reasoning = control.reasoningTokens
-      return [{ type: 'chunk', chunk: { type: 'message-metadata', messageMetadata: { stats: v3UsageToStats(usage) } } }]
-    }
+    case 'result':
+      if (!control.usage) return undefined
+      return {
+        type: 'message-metadata',
+        messageMetadata: { stats: claudeMessageStats(control.usage, control.reasoningTokens) }
+      }
     case 'autonomous-turn-state':
-      return [
-        control.state === 'started'
-          ? { ...control, origin: { kind: 'background-work' } }
-          : { type: 'autonomous-turn-state', state: 'finished' }
-      ]
+      return control.state === 'started'
+        ? { ...control, origin: { kind: 'background-work' } }
+        : { type: 'autonomous-turn-state', state: 'finished' }
     case 'compaction-complete':
-      return [
-        {
-          type: 'compaction-complete',
-          ...(control.anchor && {
-            anchor: {
-              status: 'done',
-              phase: 'agent-session',
-              trigger: control.anchor.trigger,
-              completedAt: control.anchor.completedAt,
-              preTokens: control.anchor.pre_tokens,
-              postTokens: control.anchor.post_tokens,
-              durationMs: control.anchor.duration_ms
-            }
-          })
-        }
-      ]
-    case 'background-tasks':
-      return [
-        {
-          type: 'background-tasks',
-          tasks: control.tasks.map((task) => ({
-            id: task.task_id,
-            type: task.task_type,
-            description: task.description,
-            ...(task.toolCallId && { toolCallId: task.toolCallId })
-          }))
-        }
-      ]
-    case 'background-task-event':
-      return [{ type: 'background-task-event', data: taskEventData(control.data) }]
-    case 'api-retry':
-      return [
-        {
-          type: 'api-retry',
-          retry: {
-            attempt: control.retry.attempt,
-            maxRetries: control.retry.max_retries,
-            retryDelayMs: control.retry.retry_delay_ms,
-            errorStatus: control.retry.error_status,
-            errorCategory: 'error' in control.retry ? control.retry.error : control.retry.error_category,
-            ...(control.subagentType && { subagentType: control.subagentType })
+      return {
+        type: 'compaction-complete',
+        ...(control.anchor && {
+          anchor: {
+            status: 'done',
+            phase: 'agent-session',
+            trigger: control.anchor.trigger,
+            completedAt: control.anchor.completedAt,
+            preTokens: control.anchor.pre_tokens,
+            postTokens: control.anchor.post_tokens,
+            durationMs: control.anchor.duration_ms,
+            ...(control.anchor.summary && { summary: control.anchor.summary })
           }
+        })
+      }
+    case 'background-tasks':
+      return {
+        type: 'background-tasks',
+        tasks: control.tasks.map((task) => ({
+          id: task.task_id,
+          type: task.task_type,
+          description: task.description,
+          ...(task.toolCallId && { toolCallId: task.toolCallId })
+        }))
+      }
+    case 'background-task-event':
+      return { type: 'background-task-event', data: taskEventData(control.data) }
+    case 'api-retry':
+      return {
+        type: 'api-retry',
+        retry: {
+          attempt: control.retry.attempt,
+          maxRetries: control.retry.max_retries,
+          retryDelayMs: control.retry.retry_delay_ms,
+          errorStatus: control.retry.error_status,
+          errorCategory: 'error' in control.retry ? control.retry.error : control.retry.error_category,
+          ...(control.subagentType && { subagentType: control.subagentType })
         }
-      ]
+      }
     case 'supported-commands':
     case 'background-work-state':
     case 'background-results':
     case 'compaction-start':
     case 'compaction-error':
     case 'response-start':
-      return [control]
+      return control
     case 'input-boundary':
     case 'session':
     case 'diagnostic':
-    case 'archive-changed':
-      return []
+      return undefined
   }
+  control satisfies never
 }
 
 function taskEventData({ message, status }: ClaudeTaskFact): AgentTaskEventPartData {

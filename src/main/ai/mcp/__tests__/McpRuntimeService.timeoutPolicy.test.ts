@@ -22,7 +22,7 @@ vi.mock('@application', async () => {
 
 const getByIdMock = vi.fn<(id: string) => McpServerEntity>()
 vi.mock('@data/services/McpServerService', () => ({
-  mcpServerService: { getById: (id: string) => getByIdMock(id) }
+  mcpServerService: { getById: (id: string) => getByIdMock(id), getByIdWithSecrets: (id: string) => getByIdMock(id) }
 }))
 
 const { McpRuntimeService } = await import('../McpRuntimeService')
@@ -58,11 +58,18 @@ describe('McpRuntimeService.callTool timeout policy', () => {
   })
 
   /** Real SDK client wired to an in-memory server whose tool handler is `handler`. */
-  async function connectRealClient(handler: CallHandler): Promise<ClientMcpConnection> {
+  async function connectRealClient(handler: CallHandler, visibility?: 'app' | 'model'): Promise<ClientMcpConnection> {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     const server = new Server({ name: 'slow', version: '1.0.0' }, { capabilities: { tools: {} } })
     server.setRequestHandler('tools/list', async () => ({
-      tools: [{ name: 'slow-tool', description: 'slow', inputSchema: { type: 'object' } }]
+      tools: [
+        {
+          name: 'slow-tool',
+          description: 'slow',
+          inputSchema: { type: 'object' },
+          ...(visibility ? { _meta: { ui: { visibility: [visibility] } } } : {})
+        }
+      ]
     }))
     server.setRequestHandler('tools/call', async (request, context) =>
       handler(request as Parameters<CallHandler>[0], {
@@ -83,6 +90,29 @@ describe('McpRuntimeService.callTool timeout policy', () => {
   function serverWith(policy: { timeout?: number; longRunning?: boolean }): McpServerEntity {
     return { id: 'srv', name: 'srv', isActive: true, ...policy }
   }
+
+  it('blocks a direct model call to an App-only tool before it reaches the server', async () => {
+    getByIdMock.mockReturnValue(serverWith({ timeout: 30 }))
+    let callCount = 0
+    const client = await connectRealClient(async () => {
+      callCount++
+      return { content: [{ type: 'text', text: 'app result' }] }
+    }, 'app')
+    const service = new McpRuntimeService()
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue(client)
+    const args = { serverId: 'srv', name: 'slow-tool', args: {} }
+
+    try {
+      await expect(service.callTool({ ...args, audience: 'model' })).rejects.toThrow(/unavailable to the model/)
+      expect(callCount).toBe(0)
+      await expect(service.callTool({ ...args, audience: 'app' })).resolves.toMatchObject({
+        content: [{ type: 'text', text: 'app result' }]
+      })
+      expect(callCount).toBe(1)
+    } finally {
+      await client.close()
+    }
+  })
 
   it('terminates a call at the per-server timeout', async () => {
     getByIdMock.mockReturnValue(serverWith({ timeout: 1 }))
@@ -172,6 +202,60 @@ describe('McpRuntimeService.callTool timeout policy', () => {
     const call = service.callTool({ serverId: 'srv', name: 'slow-tool', args: {} })
     const rejection = expect(call).rejects.toThrow(/maximum total timeout exceeded/i)
     await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 60_000)
+    await rejection
+    await client.close()
+  })
+
+  it('honors explicit timeoutOverride instead of the per-server timeout policy', async () => {
+    getByIdMock.mockReturnValue(serverWith({ timeout: 1, longRunning: false }))
+    const client = await connectRealClient(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 2_000))
+      return { content: [{ type: 'text', text: 'completed with override' }] }
+    })
+    const service = new McpRuntimeService()
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue(client)
+
+    const call = service.callTool({
+      serverId: 'srv',
+      name: 'slow-tool',
+      args: {},
+      timeoutOverride: { timeoutMs: 5_000, resetTimeoutOnProgress: true, maxTotalTimeoutMs: 5_000 }
+    })
+    const completion = expect(call).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'completed with override' }]
+    })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await completion
+    await client.close()
+  })
+
+  it('does not extend the per-server timeout on progress notifications when longRunning is false (#31471)', async () => {
+    getByIdMock.mockReturnValue(serverWith({ timeout: 1, longRunning: false }))
+    const client = await connectRealClient(async (request, extra) => {
+      const token = request.params._meta?.progressToken
+      await new Promise<void>((resolve) => {
+        for (let step = 1; step <= 4; step++) {
+          setTimeout(() => {
+            if (token !== undefined) {
+              extra
+                .sendNotification({
+                  method: 'notifications/progress',
+                  params: { progressToken: token, progress: step, total: 4 }
+                })
+                .catch(() => undefined)
+            }
+          }, step * 330)
+        }
+        setTimeout(resolve, 1_400)
+      })
+      return { content: [{ type: 'text', text: 'Report complete' }] }
+    })
+    const service = new McpRuntimeService()
+    vi.spyOn(service as any, 'getOrCreateConnection').mockResolvedValue(client)
+
+    const call = service.callTool({ serverId: 'srv', name: 'slow-tool', args: {} })
+    const rejection = expect(call).rejects.toThrow(/timed out/i)
+    await vi.advanceTimersByTimeAsync(1_400)
     await rejection
     await client.close()
   })

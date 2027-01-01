@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-10-26-message-code-block-surfaces.md
+2026-10-26-message-code-block-surfaces.md: 7e1e0b6e25cc82557dff892bd1fefc632d52a907
+2026-10-26-message-code-block-surfaces.zh.md: 2c7463edb968970855cc457a4cee8ec0e77c2d4e

@@ -2,12 +2,24 @@ import { net } from 'electron'
 import { fileTypeFromBuffer } from 'file-type'
 import WebSocket from 'ws'
 
-import { type FileAttachment, type ImageAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
+import { t } from '@main/i18n'
+import {
+  type FileAttachment,
+  type ImageAttachment,
+  MAX_FILE_SIZE_BYTES,
+  readResponseBytes
+} from '@main/utils/downloadAsBase64'
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 
-import { ChannelAdapter, type ChannelAdapterConfig, type SendMessageOptions } from '../../ChannelAdapter'
+import {
+  ChannelAdapter,
+  type ChannelAdapterConfig,
+  ChannelAuthError,
+  channelFailureRecovery,
+  type SendMessageOptions
+} from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
-import { splitMessage } from '../../utils'
+import { formatChannelError, splitMessage } from '../../utils'
 
 const QQ_MAX_LENGTH = 2000
 const QQ_API_BASE = 'https://api.sgroup.qq.com'
@@ -52,6 +64,12 @@ const INTENTS = {
 type QqTokenCache = {
   accessToken: string
   expiresAt: number
+}
+
+type GatewayHandshake = {
+  url: string
+  signal: AbortSignal
+  resuming: boolean
 }
 
 type QqAttachment = {
@@ -100,15 +118,13 @@ class QqAdapter extends ChannelAdapter {
   private sessionId: string | null = null
   private lastSeq: number | null = null
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null
-  private reconnectAttempts = 0
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  // Bumped on disconnect and each connection attempt so unsettled fetches cannot hijack a newer session.
+  private connectAttemptId = 0
   private rapidDisconnects = 0
   private connectedAt = 0
   private isConnecting = false
   private shouldStop = false
 
-  private readonly reconnectDelays = [1000, 2000, 5000, 10000, 30000, 60000]
-  private readonly maxReconnectAttempts = 100
   /** Minimum connection duration (ms) to consider stable */
   private readonly stableConnectionThreshold = 30_000
   /** Number of rapid disconnects before invalidating session */
@@ -142,13 +158,18 @@ class QqAdapter extends ChannelAdapter {
     }
 
     this.shouldStop = false
-    await this.startGateway(signal)
+    this.rapidDisconnects = 0
+    this.connectedAt = 0
+    await this.performReconnect(signal)
 
     this.log.info('QQ bot started')
   }
 
   protected override async performDisconnect(): Promise<void> {
     this.shouldStop = true
+    this.connectAttemptId++
+    this.isConnecting = false
+    this.connectedAt = 0
     this.cleanup()
     this.log.info('QQ bot stopped')
   }
@@ -170,7 +191,9 @@ class QqAdapter extends ChannelAdapter {
     })
 
     if (!response.ok) {
-      throw new Error(`Failed to get access token: HTTP ${response.status}`)
+      const message = `Failed to get access token: HTTP ${response.status}`
+      if (response.status === 401) throw new ChannelAuthError(message)
+      throw new Error(message)
     }
 
     const data = (await response.json()) as { access_token?: string; expires_in?: number }
@@ -218,59 +241,78 @@ class QqAdapter extends ChannelAdapter {
     return data.url
   }
 
-  private async startGateway(signal?: AbortSignal): Promise<void> {
-    if (this.isConnecting || this.shouldStop) return
+  protected override async performReconnect(signal: AbortSignal): Promise<void> {
+    if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
+    const attemptId = ++this.connectAttemptId
+    const handshake = this.watchHandshake(signal, () => {
+      if (this.connectAttemptId !== attemptId) return
+      this.closeActiveSocket()
+      this.handleConnectionLoss(t('common.channel_handshake_timeout'))
+    })
 
     try {
       this.cleanup()
 
-      const gatewayUrl = await this.getGatewayUrl(signal)
-      if (signal?.aborted || this.shouldStop) return
+      const gatewayUrl = await this.getGatewayUrl(handshake)
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       this.log.info('Connecting to QQ gateway', { url: gatewayUrl })
 
-      const ws = new WebSocket(gatewayUrl)
-      this.ws = ws
-
-      ws.on('open', () => {
-        this.log.info('QQ WebSocket connected')
-      })
-
-      ws.on('message', (data: Buffer) => {
-        this.handleWsMessage(data).catch((err) => {
-          this.log.error('Error handling WS message', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      })
-
-      ws.on('close', (code, reason) => {
-        this.markDisconnected(`WebSocket closed: ${code}`)
-        this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
-        this.log.info('QQ WebSocket closed', {
-          code,
-          reason: reason.toString()
-        })
-        this.scheduleReconnect()
-      })
-
-      ws.on('error', (err) => {
-        this.log.error('QQ WebSocket error', {
-          error: err.message
-        })
-      })
+      this.openGateway(gatewayUrl, handshake)
     } catch (error) {
-      if (signal?.aborted) return
-      this.log.error('Failed to start QQ gateway', {
-        error: error instanceof Error ? error.message : String(error)
-      })
-      this.scheduleReconnect()
+      if (handshake.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      const details = formatChannelError(error)
+      this.log.error('Failed to start QQ gateway', { ...details })
+      this.markDisconnected(details.error, channelFailureRecovery(error, 'resume'))
     } finally {
-      this.isConnecting = false
+      if (this.connectAttemptId === attemptId) {
+        this.isConnecting = false
+      }
     }
   }
 
-  private async handleWsMessage(data: Buffer): Promise<void> {
+  private openGateway(url: string, signal: AbortSignal): void {
+    const ws = new WebSocket(url)
+    const handshake = { url, signal, resuming: false }
+    this.ws = ws
+
+    ws.on('open', () => {
+      if (this.ws !== ws) return
+      this.log.info('QQ WebSocket connected')
+    })
+
+    ws.on('message', (data: Buffer) => {
+      if (this.ws !== ws || signal.aborted) return
+      this.handleWsMessage(data, handshake).catch((err) => {
+        this.log.error('Error handling WS message', {
+          error: err instanceof Error ? err.message : String(err)
+        })
+      })
+    })
+
+    ws.on('close', (code, reason) => {
+      if (this.ws !== ws) return
+      this.ws = null
+      this.clearHeartbeat()
+      this.log.warn(`WebSocket closed (code=${code}, reason=${reason.toString()})`)
+      this.log.info('QQ WebSocket closed', {
+        code,
+        reason: reason.toString()
+      })
+      // The gateway can reject the session ID or sequence without sending INVALID_SESSION.
+      if (code === 4006 || code === 4007) return this.handleInvalidSession(handshake)
+      this.handleConnectionLoss(`WebSocket closed: ${code}`)
+    })
+
+    ws.on('error', (err) => {
+      if (this.ws !== ws) return
+      this.log.error('QQ WebSocket error', {
+        error: err.message
+      })
+    })
+  }
+
+  private async handleWsMessage(data: Buffer, handshake: GatewayHandshake): Promise<void> {
     let payload: { op: number; d?: unknown; s?: number; t?: string }
     try {
       payload = JSON.parse(data.toString())
@@ -285,7 +327,7 @@ class QqAdapter extends ChannelAdapter {
 
     switch (payload.op) {
       case OP_HELLO:
-        await this.handleHello(payload.d as { heartbeat_interval: number })
+        await this.handleHello(payload.d as { heartbeat_interval: number }, handshake)
         break
       case OP_DISPATCH:
         if (payload.t) {
@@ -297,33 +339,47 @@ class QqAdapter extends ChannelAdapter {
         break
       case OP_RECONNECT:
         this.log.info('QQ gateway requested reconnect')
-        this.scheduleReconnect()
+        this.closeActiveSocket()
+        this.handleConnectionLoss('Gateway requested reconnect')
         break
       case OP_INVALID_SESSION:
-        this.log.warn('QQ invalid session')
-        this.sessionId = null
-        this.lastSeq = null
-        this.scheduleReconnect()
+        this.closeActiveSocket()
+        this.handleInvalidSession(handshake)
         break
     }
   }
 
-  private async handleHello(data: { heartbeat_interval: number }): Promise<void> {
+  private handleInvalidSession(handshake: GatewayHandshake): void {
+    this.log.warn('QQ invalid session')
+    this.sessionId = null
+    this.lastSeq = null
+    // Only a rejected RESUME gets a fresh IDENTIFY within the original handshake deadline.
+    if (handshake.resuming && !this.connected && !handshake.signal.aborted) {
+      this.openGateway(handshake.url, handshake.signal)
+    } else {
+      this.handleConnectionLoss('Invalid session')
+    }
+  }
+
+  private async handleHello(data: { heartbeat_interval: number }, handshake: GatewayHandshake): Promise<void> {
     // Start heartbeat
+    this.clearHeartbeat()
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat()
     }, data.heartbeat_interval)
 
-    // Identify or resume
+    const ws = this.ws
+    const token = await this.getAccessToken(handshake.signal)
+    if (handshake.signal.aborted || this.ws !== ws || ws?.readyState !== WebSocket.OPEN) return
     if (this.sessionId && this.lastSeq !== null) {
-      await this.sendResume()
+      handshake.resuming = true
+      this.sendResume(token)
     } else {
-      await this.sendIdentify()
+      this.sendIdentify(token)
     }
   }
 
-  private async sendIdentify(): Promise<void> {
-    const token = await this.getAccessToken()
+  private sendIdentify(token: string): void {
     const intents = INTENTS.PUBLIC_GUILD_MESSAGES | INTENTS.DIRECT_MESSAGE | INTENTS.GROUP_AND_C2C
 
     this.send({
@@ -336,9 +392,7 @@ class QqAdapter extends ChannelAdapter {
     })
   }
 
-  private async sendResume(): Promise<void> {
-    const token = await this.getAccessToken()
-
+  private sendResume(token: string): void {
     this.send({
       op: OP_RESUME,
       d: {
@@ -367,7 +421,6 @@ class QqAdapter extends ChannelAdapter {
       case 'READY': {
         const readyData = data as { session_id: string; user: { id: string; username: string } }
         this.sessionId = readyData.session_id
-        this.reconnectAttempts = 0
         this.rapidDisconnects = 0
         this.connectedAt = Date.now()
         this.markConnected()
@@ -497,6 +550,7 @@ class QqAdapter extends ChannelAdapter {
     // Passive reply is the default path and needs no group-owner opt-in; active group push works
     // only when the owner enables it (reopened 2026-06-22, rate-limited).
     this.recordInbound(chatId, msg.id)
+    using delivery = this.reserveInbound(chatId)
 
     const text = this.parseContent(msg.content)
 
@@ -505,12 +559,25 @@ class QqAdapter extends ChannelAdapter {
         await this.sendWhoami(chatId, msg.id)
         return
       }
+      if (delivery.previous) await delivery.previous
+      if (this.shouldStop) return
       this.emitCommand(chatId, userId, userName, text, msg.id)
       return
     }
 
-    const { images, files } = await this.downloadAttachments(msg.attachments)
-    if (!text && !images && !files) return
+    const { images, files, hasDroppedAttachments } = await this.downloadAttachments(msg.attachments)
+    if (delivery.previous) await delivery.previous
+    if (this.shouldStop) return
+    const hasContent = !!(text || images || files)
+    if (hasDroppedAttachments) {
+      const notice = hasContent ? t('common.channel_attachment_dropped') : t('common.channel_message_dropped')
+      try {
+        await this.sendMessage(chatId, notice, { replyToMessageId: msg.id })
+      } catch (error) {
+        this.log.warn('Failed to send QQ attachment notice', { chatId, messageId: msg.id, error: String(error) })
+      }
+    }
+    if (!hasContent) return
 
     this.emit('message', {
       chatId,
@@ -539,14 +606,12 @@ class QqAdapter extends ChannelAdapter {
    */
   private async downloadAttachments(
     attachments?: QqAttachment[]
-  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[] }> {
+  ): Promise<{ images?: ImageAttachment[]; files?: FileAttachment[]; hasDroppedAttachments?: boolean }> {
     if (!attachments || attachments.length === 0) return {}
 
-    const images: ImageAttachment[] = []
-    const files: FileAttachment[] = []
     const token = await this.getAccessToken()
 
-    await Promise.all(
+    const downloaded: (ImageAttachment | FileAttachment | undefined)[] = await Promise.all(
       attachments
         .filter((att) => !att.size || att.size <= MAX_FILE_SIZE_BYTES)
         .map(async (att) => {
@@ -558,48 +623,47 @@ class QqAdapter extends ChannelAdapter {
             const response = await net.fetch(safeUrl, {
               headers: { Authorization: `QQBot ${token}`, 'X-Union-Appid': this.appId }
             })
-            if (!response.ok) {
-              // Retry without auth header (some CDN URLs are public)
-              const retry = await net.fetch(safeUrl)
-              if (!retry.ok) return
-              const buffer = Buffer.from(await retry.arrayBuffer())
-              // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              await this.pushAttachment(att, buffer, images, files)
-            } else {
-              const buffer = Buffer.from(await response.arrayBuffer())
-              if (buffer.length > MAX_FILE_SIZE_BYTES) return
-              await this.pushAttachment(att, buffer, images, files)
-            }
+            // Retry without auth header (some CDN URLs are public)
+            const download = response.ok ? response : await net.fetch(safeUrl)
+            if (!download.ok) return undefined
+            // `att.size` is attacker-supplied metadata; cap on the real downloaded bytes.
+            const buffer = await readResponseBytes(download, MAX_FILE_SIZE_BYTES)
+            if (!buffer) return undefined
+            return await this.toAttachment(att, buffer)
           } catch {
             this.log.warn('Failed to download QQ attachment', { filename: att.filename, url: att.url })
+            return undefined
           }
         })
     )
 
+    // Promise.all preserves the sender's order even when a download needs a retry.
+    const images: ImageAttachment[] = []
+    const files: FileAttachment[] = []
+    for (const attachment of downloaded) {
+      if (!attachment) continue
+      if ('filename' in attachment) files.push(attachment)
+      else images.push(attachment)
+    }
+
     return {
       ...(images.length > 0 ? { images } : {}),
-      ...(files.length > 0 ? { files } : {})
+      ...(files.length > 0 ? { files } : {}),
+      hasDroppedAttachments: images.length + files.length < attachments.length
     }
   }
 
-  private async pushAttachment(
-    att: QqAttachment,
-    buffer: Buffer,
-    images: ImageAttachment[],
-    files: FileAttachment[]
-  ): Promise<void> {
+  private async toAttachment(att: QqAttachment, buffer: Buffer): Promise<ImageAttachment | FileAttachment> {
     // `att.content_type` is attacker-supplied metadata; route on the sniffed bytes instead.
     const sniffedType = (await fileTypeFromBuffer(buffer))?.mime
     if (sniffedType?.startsWith('image/')) {
-      images.push({ data: buffer.toString('base64'), media_type: sniffedType })
-    } else {
-      files.push({
-        filename: att.filename || 'file',
-        data: buffer.toString('base64'),
-        media_type: sniffedType || att.content_type || 'application/octet-stream',
-        size: buffer.length
-      })
+      return { data: buffer.toString('base64'), media_type: sniffedType }
+    }
+    return {
+      filename: att.filename || 'file',
+      data: buffer.toString('base64'),
+      media_type: sniffedType || att.content_type || 'application/octet-stream',
+      size: buffer.length
     }
   }
 
@@ -733,30 +797,34 @@ class QqAdapter extends ChannelAdapter {
     // This is a no-op
   }
 
-  private cleanup(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
+  private clearHeartbeat(): void {
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval)
       this.heartbeatInterval = null
     }
-    if (this.ws) {
-      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
-        this.ws.close()
-      }
-      this.ws = null
+  }
+
+  private closeActiveSocket(): void {
+    this.clearHeartbeat()
+    const ws = this.ws
+    this.ws = null
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close()
     }
+  }
+
+  private cleanup(): void {
+    this.closeActiveSocket()
     this.tokenCache = null
   }
 
-  private scheduleReconnect(): void {
-    if (this.shouldStop) return
-
+  private handleConnectionLoss(reason: string): void {
+    // Consume connectedAt once per connection drop so failed HTTP retries do not re-evaluate a stale timestamp.
+    const connectedAt = this.connectedAt
+    this.connectedAt = 0
     // Detect rapid disconnects: if the connection lasted less than the threshold, it's unstable
-    const connectionDuration = this.connectedAt > 0 ? Date.now() - this.connectedAt : 0
-    if (this.connectedAt > 0 && connectionDuration < this.stableConnectionThreshold) {
+    const connectionDuration = connectedAt > 0 ? Date.now() - connectedAt : 0
+    if (connectedAt > 0 && connectionDuration < this.stableConnectionThreshold) {
       this.rapidDisconnects++
       // After repeated rapid disconnects, the session is likely stale — force fresh IDENTIFY
       if (this.rapidDisconnects >= this.maxRapidDisconnects && this.sessionId) {
@@ -768,36 +836,10 @@ class QqAdapter extends ChannelAdapter {
         this.rapidDisconnects = 0
       }
     } else if (connectionDuration >= this.stableConnectionThreshold) {
-      // Connection was stable — reset counters
-      this.reconnectAttempts = 0
       this.rapidDisconnects = 0
     }
 
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      this.markDisconnected('Max reconnect attempts reached')
-      this.log.error('Max reconnect attempts reached, giving up')
-      return
-    }
-
-    const delay = this.reconnectDelays[Math.min(this.reconnectAttempts, this.reconnectDelays.length - 1)]
-    this.reconnectAttempts++
-
-    this.log.info(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`)
-    this.log.info('Scheduling QQ reconnect', {
-      attempt: this.reconnectAttempts,
-      delay
-    })
-
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (!this.shouldStop) {
-        this.startGateway().catch((err) => {
-          this.log.error('Reconnect failed', {
-            error: err instanceof Error ? err.message : String(err)
-          })
-        })
-      }
-    }, delay)
+    this.markDisconnected(reason, 'resume')
   }
 }
 

@@ -1,4 +1,4 @@
-import { Check, Download, ExternalLink, Loader2, Star } from 'lucide-react'
+import { ArrowUpRight, Check, Download, ExternalLink, Loader2, type LucideIcon, Star } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,6 +29,7 @@ import { ResourceCatalogSearchInput } from '../../ResourceCatalogSearchInput'
 type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  settingsLayout?: boolean
 }
 
 const SOURCE_LABELS: Record<SkillSearchSource, string> = {
@@ -45,7 +46,7 @@ const DEFAULT_SEARCH_SOURCE: SkillSearchSource = 'skills.sh'
 const SEARCH_DEBOUNCE_MS = 300
 const SKILL_SEARCH_RESULT_ROW_ESTIMATE_PX = 64
 
-export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
+export function SkillMarketplaceDialog({ open, onOpenChange, settingsLayout }: Props) {
   const { t } = useTranslation()
   const { results, searching, error, search, clear } = useSkillSearch()
   const { install, isInstalling } = useSkillInstall()
@@ -184,7 +185,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
         size="xl"
         className="flex h-[min(640px,82vh)] flex-col gap-0 overflow-hidden p-0"
         data-testid="skill-marketplace-dialog">
-        <div className="shrink-0 border-b border-border-subtle px-6 pt-5 pb-4">
+        <div className="shrink-0 border-b border-border-subtle px-5 pt-5 pb-4">
           <DialogHeader className="text-left">
             <DialogTitle>{t('library.skill_marketplace.title')}</DialogTitle>
           </DialogHeader>
@@ -239,6 +240,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
 
         <div className="flex min-h-0 flex-1 flex-col">
           <SkillSearchBody
+            linkIcon={settingsLayout ? ArrowUpRight : ExternalLink}
             query={isGithubSource ? (githubResult ? submittedUrl : '') : query}
             emptyTitle={t(
               isGithubSource ? 'library.skill_marketplace.github_empty_title' : 'library.skill_marketplace.empty_title'
@@ -262,6 +264,7 @@ export function SkillMarketplaceDialog({ open, onOpenChange }: Props) {
 }
 
 function SkillSearchBody({
+  linkIcon,
   query,
   emptyTitle,
   emptyDescription,
@@ -272,6 +275,7 @@ function SkillSearchBody({
   isInstalling,
   onInstall
 }: {
+  linkIcon: LucideIcon
   query: string
   emptyTitle: string
   emptyDescription: string
@@ -331,9 +335,10 @@ function SkillSearchBody({
       overscan={6}
       getItemKey={getResultKey}
       role="list"
-      contentProps={{ className: 'px-6 pt-1 pb-1' }}>
+      contentProps={{ className: 'px-5 pt-1 pb-1' }}>
       {(result, index) => (
         <SkillSearchResultRow
+          linkIcon={linkIcon}
           result={result}
           last={index === results.length - 1}
           installed={installedSources.has(result.installSource)}
@@ -346,12 +351,14 @@ function SkillSearchBody({
 }
 
 function SkillSearchResultRow({
+  linkIcon: LinkIcon,
   result,
   last,
   installed,
   installing,
   onInstall
 }: {
+  linkIcon: LucideIcon
   result: SkillSearchResult
   last: boolean
   installed: boolean
@@ -372,14 +379,14 @@ function SkillSearchResultRow({
             <span className="shrink-0 text-[11px] font-normal text-foreground-tertiary">{SOURCE_LABELS.gitea}</span>
           ) : null}
           {result.sourceUrl ? (
-            <Tooltip content={t('settings.skills.viewSource')} delay={300}>
+            <Tooltip asChild content={t('settings.skills.viewSource')} delay={300}>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label={t('settings.skills.viewSource')}
                 onClick={() => window.open(result.sourceUrl!)}
                 className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm p-0 text-muted-foreground shadow-none hover:bg-accent hover:text-foreground">
-                <ExternalLink className="size-3" />
+                <LinkIcon className="size-3" />
               </Button>
             </Tooltip>
           ) : null}

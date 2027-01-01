@@ -10,6 +10,8 @@ import { PcmCapture } from './PcmCapture'
 import {
   voiceService,
   type CreateRecordingInput,
+  type InstallableTranscriptionAsset,
+  type InstallTranscriptionAssetInput,
   type ResolvedTranscriptionPreferences,
   type StartRecordingInput,
   type TranscriptionInput,
@@ -17,7 +19,13 @@ import {
   type VoiceOperation,
   type StreamingTranscription
 } from './VoiceService'
-import { voiceTargetManager, type CapturedVoiceTarget, type VoiceTargetInsertResult } from './VoiceTargetManager'
+import {
+  voiceTargetManager,
+  type CapturedVoiceTarget,
+  type VoiceTargetInsertResult,
+  type VoiceTargetPreviewResult,
+  type VoiceTranscriptPreview
+} from './VoiceTargetManager'
 
 const RECORDING_MIME_TYPE = 'audio/webm;codecs=opus'
 const MAX_RECORDING_DURATION_MS = 300_000
@@ -33,16 +41,31 @@ export type DictationPhase =
   | 'failed'
   | 'recovery'
 
-export type DictationErrorCategory = VoiceErrorReason | 'transcription_failed' | 'clipboard_failed'
+export type DictationErrorCategory =
+  | VoiceErrorReason
+  | 'transcription_failed'
+  | 'clipboard_failed'
+  | 'preparation_failed'
+
+/** Failures before anything was recorded that starting again can clear. */
+export const DICTATION_RESTART_ERRORS: ReadonlySet<DictationErrorCategory> = new Set([
+  'asset_required',
+  'locale_limit_reached',
+  'preparation_failed'
+])
 
 export interface DictationSnapshot {
   readonly phase: DictationPhase
   readonly elapsedMs: number
   readonly recoveryAvailable: boolean
+  /** Speech resources for the recognition language are being installed before the microphone opens. */
+  readonly preparing?: true
   readonly retryAvailable?: true
   readonly error?: DictationErrorCategory
   readonly analyser?: AnalyserNode
   readonly transcript?: TranscriptRevision
+  /** The dictation target is displaying `transcript` itself, so other surfaces need not repeat it. */
+  readonly transcriptInTarget?: true
 }
 
 export interface DictationRun {
@@ -65,6 +88,10 @@ interface DictationVoiceService {
   resolveTranscriptionPreferences(
     captured?: ResolvedTranscriptionPreferences | null
   ): Promise<ResolvedTranscriptionPreferences | null>
+  findInstallableTranscriptionAsset(
+    input: ResolvedTranscriptionPreferences
+  ): Promise<InstallableTranscriptionAsset | 'ready' | null>
+  installTranscriptionAsset(input: InstallTranscriptionAssetInput): VoiceOperation<unknown>
   subscribeCommands(listener: (event: VoiceCommandEvent) => void): () => void
   subscribeInterruptions(listener: () => void): () => void
   startRecording(input: StartRecordingInput): VoiceOperation<unknown>
@@ -82,6 +109,7 @@ interface DictationVoiceService {
 interface DictationTargetManager {
   captureCurrent(): CapturedVoiceTarget | null
   insert(binding: CapturedVoiceTarget, text: string): VoiceTargetInsertResult
+  preview(binding: CapturedVoiceTarget, preview: VoiceTranscriptPreview | null): VoiceTargetPreviewResult
   insertIntoCurrent(text: string, intent: 'user_recovery'): VoiceTargetInsertResult
 }
 
@@ -126,6 +154,8 @@ interface ActiveDictation {
   pcm?: Pick<PcmCapture, 'start' | 'stop' | 'cancel'> & { readonly analyser?: AnalyserNode }
   streaming?: StreamingTranscription
   transcript?: TranscriptRevision
+  previewShown?: boolean
+  previewUsed?: true
   capture?: Promise<MediaStream>
   stream?: MediaStream
   spectrum?: AudioSpectrum
@@ -166,6 +196,7 @@ export class DictationService {
   private readonly listeners = new Set<() => void>()
   private snapshot: DictationSnapshot = { phase: 'idle', elapsedMs: 0, recoveryAvailable: false }
   private active?: ActiveDictation
+  private preparation?: { readonly runToken: symbol; readonly sessionId: string }
   private recovery?: DictationRecovery
   private elapsedTimer?: ReturnType<typeof setInterval>
   private maximumTimer?: ReturnType<typeof setTimeout>
@@ -281,54 +312,9 @@ export class DictationService {
     }
     if (!this.isRunCurrent(runToken, generation)) return
 
-    let deviceId: string | null = null
-    let active: ActiveDictation | undefined
-    try {
-      deviceId = await this.readMicrophoneDeviceId()
-      if (!this.isRunCurrent(runToken, generation)) return
-      const admission = this.voice.startRecording({
-        source: 'dictation',
-        ...(target?.sourceEntityId && { sourceEntityId: target.sourceEntityId })
-      })
-      active = {
-        generation,
-        runToken,
-        sessionId: admission.sessionId,
-        target,
-        preferences,
-        chunks: []
-      }
-      this.active = active
-      await admission.result
-    } catch (error) {
-      if (active && this.active === active) await this.failUnready(active, error)
-      else if (this.isRunCurrent(runToken, generation)) {
-        this.publish('failed', 0, false, errorCategory(error, 'operation_failed'))
-      }
-      return
-    }
-    if (!active) return
-    if (this.active !== active || !this.isCurrent(active)) {
-      if (this.active === active) await this.cleanupSession(active)
-      return
-    }
-
-    try {
-      const resolved = await this.voice.resolveTranscriptionPreferences(active.preferences)
-      if (!this.isCurrent(active)) return
-      if (resolved === null) {
-        await this.cancelRun(runToken)
-        return
-      }
-      active.preferences = resolved
-    } catch (error) {
-      await this.failUnready(active, error)
-      return
-    }
-    if (this.active !== active || !this.isCurrent(active)) {
-      if (this.active === active) await this.cleanupSession(active)
-      return
-    }
+    const admitted = await this.admit(runToken, generation, target, preferences)
+    if (!admitted) return
+    const { active, deviceId } = admitted
 
     if (active.preferences.streaming) {
       await this.startStreaming(active, deviceId)
@@ -389,6 +375,101 @@ export class DictationService {
         this.publish('failed', 0, false, errorCategory(error, 'recording_failed'))
       }
     }
+  }
+
+  private async admit(
+    runToken: symbol,
+    generation: number,
+    target: CapturedVoiceTarget | null,
+    preferences: ResolvedTranscriptionPreferences,
+    installMissingAsset = true
+  ): Promise<{ active: ActiveDictation; deviceId: string | null } | undefined> {
+    let deviceId: string | null = null
+    let active: ActiveDictation | undefined
+    try {
+      deviceId = await this.readMicrophoneDeviceId()
+      if (!this.isRunCurrent(runToken, generation)) return undefined
+      const admission = this.voice.startRecording({
+        source: 'dictation',
+        ...(target?.sourceEntityId && { sourceEntityId: target.sourceEntityId })
+      })
+      active = {
+        generation,
+        runToken,
+        sessionId: admission.sessionId,
+        target,
+        preferences,
+        chunks: []
+      }
+      this.active = active
+      await admission.result
+    } catch (error) {
+      if (active && this.active === active) await this.failUnready(active, error)
+      else if (this.isRunCurrent(runToken, generation)) {
+        this.publish('failed', 0, false, errorCategory(error, 'operation_failed'))
+      }
+      return undefined
+    }
+    if (!active) return undefined
+    if (this.active !== active || !this.isCurrent(active)) {
+      if (this.active === active) await this.cleanupSession(active)
+      return undefined
+    }
+
+    try {
+      const resolved = await this.voice.resolveTranscriptionPreferences(active.preferences)
+      if (!this.isCurrent(active)) return undefined
+      if (resolved === null) {
+        await this.cancelRun(runToken)
+        return undefined
+      }
+      active.preferences = resolved
+    } catch (error) {
+      if (installMissingAsset && errorCategory(error, 'operation_failed') === 'asset_required') {
+        if (!(await this.installMissingAsset(active))) return undefined
+        return this.admit(runToken, generation, target, preferences, false)
+      }
+      await this.failUnready(active, error)
+      return undefined
+    }
+    if (this.active !== active || !this.isCurrent(active)) {
+      if (this.active === active) await this.cleanupSession(active)
+      return undefined
+    }
+    return { active, deviceId }
+  }
+
+  /** Installs the locale resources the selection lacks; false once the run has failed or ended. */
+  private async installMissingAsset(active: ActiveDictation): Promise<boolean> {
+    const { runToken, generation, preferences } = active
+    // Main refuses an install while the recording session still holds the voice lease.
+    if ((await this.cleanupSession(active)) || !this.isRunCurrent(runToken, generation)) return false
+    let failure: DictationErrorCategory = 'asset_required'
+    try {
+      const asset = await this.voice.findInstallableTranscriptionAsset(preferences)
+      if (!this.isRunCurrent(runToken, generation)) return false
+      // An install that was already running may have finished since the run first resolved.
+      if (asset === 'ready') return true
+      if (asset) {
+        failure = 'preparation_failed'
+        const install = this.voice.installTranscriptionAsset({ ...asset, source: 'dictation' })
+        this.preparation = { runToken, sessionId: install.sessionId }
+        this.publish('starting')
+        await install.result
+        if (!this.isRunCurrent(runToken, generation)) return false
+        this.preparation = undefined
+        this.publish('starting')
+        return true
+      }
+    } catch (error) {
+      // A cancelled run is no longer current. The locale limit keeps its own reason:
+      // a retry cannot lift it, so the controls point to the language choice instead.
+      if (errorCategory(error, failure) === 'locale_limit_reached') failure = 'locale_limit_reached'
+    } finally {
+      if (this.preparation?.runToken === runToken) this.preparation = undefined
+    }
+    if (this.isRunCurrent(runToken, generation)) this.publish('failed', 0, false, failure)
+    return false
   }
 
   stop(): Promise<void> {
@@ -470,6 +551,7 @@ export class DictationService {
         (update) => {
           if (!this.isCurrent(active) || update.revision <= (active.transcript?.revision ?? -1)) return
           active.transcript = update
+          this.showPreview(active, update)
           this.publish(this.snapshot.phase, this.elapsed(active))
         }
       )
@@ -592,6 +674,7 @@ export class DictationService {
 
   private async complete(active: ActiveDictation, text: string): Promise<void> {
     let inserted: VoiceTargetInsertResult = 'unavailable'
+    this.clearPreview(active)
     try {
       if (active.target) inserted = this.targets.insert(active.target, text)
     } catch {
@@ -648,6 +731,11 @@ export class DictationService {
   }
 
   private async cleanupActive(): Promise<DictationErrorCategory | undefined> {
+    const preparation = this.preparation
+    if (preparation) {
+      this.preparation = undefined
+      await this.voice.discardSession(preparation.sessionId).catch(() => undefined)
+    }
     const active = this.active
     if (!active) {
       this.clearTimers()
@@ -662,6 +750,7 @@ export class DictationService {
     { abandonPendingCapture = false }: { abandonPendingCapture?: boolean } = {}
   ): Promise<DictationErrorCategory | undefined> {
     this.clearTimers(active)
+    this.clearPreview(active)
     this.stopRecorder(active)
     this.stopActiveTracks(active)
     const pcmCleanup = active.pcm?.cancel()
@@ -701,6 +790,30 @@ export class DictationService {
       return await this.voice.createRecording({ sessionId: active.sessionId, audio, durationMs })
     } finally {
       this.clearRecordingData(active)
+    }
+  }
+
+  private showPreview(active: ActiveDictation, update: TranscriptRevision): void {
+    active.previewShown = false
+    if (!active.target) return
+    try {
+      const { text, provisionalStart } = update
+      active.previewShown = this.targets.preview(active.target, { text, provisionalStart }) === 'shown'
+    } catch {
+      active.previewShown = false
+    }
+    if (active.previewShown) active.previewUsed = true
+  }
+
+  /** A preview is never a result: completion, cancellation and failure all remove it. */
+  private clearPreview(active: ActiveDictation): void {
+    active.previewShown = false
+    if (!active.previewUsed || !active.target) return
+    active.previewUsed = undefined
+    try {
+      this.targets.preview(active.target, null)
+    } catch {
+      // The target is gone, and its preview with it.
     }
   }
 
@@ -846,7 +959,12 @@ export class DictationService {
           analyser: this.active.pcm?.analyser ?? this.active.spectrum?.analyser
         }),
       ...(['recording', 'stopping', 'transcribing'].includes(phase) &&
-        this.active?.transcript && { transcript: this.active.transcript }),
+        // An empty revision withdraws words the recogniser no longer stands by.
+        this.active?.transcript?.text && {
+          transcript: this.active.transcript,
+          ...(this.active.previewShown && { transcriptInTarget: true as const })
+        }),
+      ...(phase === 'starting' && this.preparation && { preparing: true as const }),
       ...(retryAvailable && { retryAvailable }),
       ...(error && { error })
     })

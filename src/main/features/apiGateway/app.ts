@@ -5,11 +5,12 @@ import { Elysia } from 'elysia'
 import { v4 as uuidv4 } from 'uuid'
 
 import { loggerService } from '@logger'
+import type { InternalMcpGatewayRegistry } from '@main/ai/mcp/gateway/InternalMcpGatewayRegistry'
 import { DataApiError } from '@shared/data/api/errors'
 import { gatewayClientOrigin } from '@shared/utils/apiGateway'
 
 import { gatewayErrorHandler } from './errors'
-import { screenLanRequest } from './lanGuard'
+import { allowsKeylessModelRequest, screenLanRequest } from './lanGuard'
 import { McpSessionStore } from './McpSessionStore'
 import { authorizeApiRequest, authorizeCredentialScope, type GatewaySurface } from './middleware/auth'
 import {
@@ -22,6 +23,8 @@ import {
 } from './openapiDocs'
 import { chatRoutes } from './routes/chat'
 import { createGeminiRoutes } from './routes/gemini'
+import { grokBuildRoutes } from './routes/grokBuild'
+import { createInternalMcpGatewayRoutes } from './routes/internalMcp'
 import { knowledgeRoutes } from './routes/knowledge'
 import { createMcpRoutes } from './routes/mcp'
 import { messagesRoutes } from './routes/messages'
@@ -37,13 +40,18 @@ const logger = loggerService.withContext('ApiGateway')
  * shaped by the single root `gatewayErrorHandler` (see `buildApp`), which selects
  * the dialect by path.
  */
-const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
-  new Elysia({ prefix: '/v1' })
+const buildV1Routes = (
+  mcpSessions: McpSessionStore,
+  surface: GatewaySurface,
+  internalMcpGateway?: InternalMcpGatewayRegistry
+) => {
+  const routes = new Elysia({ prefix: '/v1' })
     // `@elysia/bearer` derives `bearer` from `Authorization: Bearer …` / `?access_token`.
     .use(bearer())
     .guard({
       as: 'scoped',
       beforeHandle: ({ bearer, headers, set, request, body }) => {
+        if (surface === 'public' && allowsKeylessModelRequest(request)) return undefined
         const failure =
           authorizeApiRequest(headers['x-api-key'], bearer, undefined, request.headers, surface) ??
           authorizeCredentialScope(request, body, surface)
@@ -54,10 +62,16 @@ const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
     })
     .use(messagesRoutes)
     .use(chatRoutes)
+    .use(grokBuildRoutes)
     .use(responsesRoutes)
     .use(modelsRoutes)
     .use(knowledgeRoutes)
     .use(createMcpRoutes(mcpSessions))
+
+  return surface === 'internal' && internalMcpGateway
+    ? routes.use(createInternalMcpGatewayRoutes(internalMcpGateway))
+    : routes
+}
 
 /** Where the gateway listens; used to render an absolute OpenAPI server URL. */
 interface BuildAppOptions {
@@ -70,6 +84,8 @@ interface BuildAppOptions {
   mcpSessions?: McpSessionStore
   /** `internal` serves Cherry-launched consumers and accepts only their in-memory keys. */
   surface?: GatewaySurface
+  /** Internal Session MCP Gateway registry, mounted only when `surface === 'internal'`. */
+  internalMcpGateway?: InternalMcpGatewayRegistry
 }
 
 /**
@@ -89,12 +105,11 @@ export function buildApp({
   host = '127.0.0.1',
   port = 23333,
   mcpSessions = new McpSessionStore(),
-  surface = 'public'
+  surface = 'public',
+  internalMcpGateway
 }: BuildAppOptions = {}) {
   const app = new Elysia({ adapter: node() })
-    // HTTP is loopback-only; remote devices use the encrypted WebSocket upgrade instead.
-    // Loopback and in-process callers are unrestricted. Runs before request-id
-    // stamping so a rejected LAN request short-circuits cheaply.
+    // Screen the peer and route before applying protocol-specific authentication.
     .onRequest(({ request, set }) => {
       const failure = screenLanRequest(request, new URL(request.url).pathname)
       if (failure) {
@@ -202,7 +217,7 @@ export function buildApp({
     // `/v1` bearer guard because a device authenticates inside the channel, not with a key.
     .use(remoteRoutes)
     .use(createGeminiRoutes(surface))
-    .use(buildV1Routes(mcpSessions, surface))
+    .use(buildV1Routes(mcpSessions, surface, internalMcpGateway))
 
   return app
 }

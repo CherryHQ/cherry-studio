@@ -1,13 +1,12 @@
 import { useNavigate } from '@tanstack/react-router'
 import { isEmpty } from 'es-toolkit/compat'
-import { Activity, ArrowRight, ExternalLink, List, Loader2, RefreshCw } from 'lucide-react'
-import type { FC, ReactNode } from 'react'
+import { ArrowRight, List, Loader2, RefreshCw } from 'lucide-react'
+import type { FC, MouseEvent } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  InfoTooltip,
   Input,
   Label,
   Select,
@@ -21,17 +20,23 @@ import {
 import { useQuery } from '@data/hooks/useDataApi'
 import {
   SettingDivider,
-  SettingGroup,
   SettingHelpLink,
+  SettingRow,
   SettingRowTitle,
-  SettingSubtitle,
-  SettingTitle,
-  SettingTitleExternalLink
+  SettingSubtitle
 } from '@renderer/components/SettingsPrimitives'
-import { useTheme } from '@renderer/hooks/useTheme'
+import { VaultSecretActions } from '@renderer/components/vault/VaultSecretInput'
 import type { WebSearchBasicAuthPatch } from '@renderer/hooks/useWebSearch'
+import { ipcApi } from '@renderer/ipc'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsSelectContentClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
-import { formatApiKeys, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
+import { formatApiKeys, joinApiKeyString, splitApiKeyString, withoutTrailingSlash } from '@renderer/utils/api'
+import { cn } from '@renderer/utils/style'
+import { preferenceAddress, isCredentialPlaceholder } from '@renderer/utils/vaultCredentials'
 import {
   getWebSearchProviderApiKeyWebsite,
   getWebSearchProviderDescriptionKey,
@@ -51,8 +56,8 @@ import { useWebSearchProviderCheck } from '../hooks/useWebSearchProviderCheck'
 import { WebSearchApiKeyListDialog } from './WebSearchApiKeyList'
 import { WebSearchProviderOption } from './WebSearchProviderOption'
 
-const providerFormClassName = 'flex w-full flex-col gap-3 border-border-subtle border-t pt-4'
-const providerSelectClassName = 'h-8 w-56 text-sm'
+const fieldGroupClassName = cn(settingsControlClasses.inlineText, 'ml-auto flex items-center gap-2')
+const fieldClassName = cn(settingsControlClasses.inlineText, 'ml-auto h-8 text-left')
 
 type SetCapabilityApiHost = (
   providerId: WebSearchProviderId,
@@ -61,12 +66,10 @@ type SetCapabilityApiHost = (
 ) => Promise<void>
 
 interface Props {
-  children?: ReactNode
   entry: WebSearchProviderMenuEntry
   entries: WebSearchProviderMenuEntry[]
   providerOverrides: WebSearchProviderOverrides
   sectionTitle: string
-  sectionTitleId: string
   onSetApiKeys: (providerId: WebSearchProviderId, apiKeys: string[]) => Promise<void>
   onSetBasicAuth: (providerId: WebSearchProviderId, patch: WebSearchBasicAuthPatch) => Promise<void>
   onSetCapabilityApiHost: SetCapabilityApiHost
@@ -75,7 +78,7 @@ interface Props {
 }
 
 function apiKeysToInput(apiKeys: readonly string[]): string {
-  return apiKeys.join(', ')
+  return joinApiKeyString(apiKeys)
 }
 
 function apiKeysToSignature(apiKeys: readonly string[]): string {
@@ -91,7 +94,6 @@ function normalizeApiHostInput(value: string): string {
 }
 
 export const WebSearchProviderSetting: FC<Props> = ({
-  children,
   entry,
   entries,
   onSetApiKeys,
@@ -100,11 +102,9 @@ export const WebSearchProviderSetting: FC<Props> = ({
   onSetDefaultProvider,
   onUpdateProvider,
   providerOverrides,
-  sectionTitle,
-  sectionTitleId
+  sectionTitle
 }) => {
   const { capability, provider } = entry
-  const { theme } = useTheme()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const persist = useWebSearchPersist()
@@ -115,7 +115,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const [apiKeyListOpen, setApiKeyListOpen] = useState(false)
   const apiKeysDraft = useMemo(() => normalizeApiKeysInput(apiKeysInput), [apiKeysInput])
   const apiKeysDraftSignature = useMemo(() => apiKeysToSignature(apiKeysDraft), [apiKeysDraft])
-  const apiKeysDirty = apiKeysDraftSignature !== apiKeysBaseline
+  const apiKeysDirty = !!apiKeysDraftSignature && apiKeysDraftSignature !== apiKeysBaseline
 
   const savedApiHost = entry.providerCapability.apiHost ?? ''
   const [apiHostInput, setApiHostInput] = useState(savedApiHost)
@@ -123,7 +123,14 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedApiHostInput = useMemo(() => normalizeApiHostInput(apiHostInput), [apiHostInput])
   const apiHostDirty = normalizedApiHostInput !== apiHostBaseline
 
+  const savedSerpApiEngine = provider.id === 'serpapi' ? (provider.engines[0] ?? '') : ''
+  const [serpApiEngineDraft, setSerpApiEngineDraft] = useState<string>()
+  const serpApiEngineInput = serpApiEngineDraft ?? savedSerpApiEngine
+  const normalizedSerpApiEngineInput = serpApiEngineInput.trim()
+  const serpApiEngineDirty = provider.id === 'serpapi' && normalizedSerpApiEngineInput !== savedSerpApiEngine
+
   const savedBasicAuthUsername = provider.basicAuthUsername || ''
+  const [passwordVersion, setPasswordVersion] = useState(0)
   const savedBasicAuthPassword = provider.basicAuthPassword || ''
   const [basicAuthUsernameInput, setBasicAuthUsernameInput] = useState(savedBasicAuthUsername)
   const [basicAuthPasswordInput, setBasicAuthPasswordInput] = useState(savedBasicAuthPassword)
@@ -132,7 +139,8 @@ export const WebSearchProviderSetting: FC<Props> = ({
   const normalizedBasicAuthUsernameInput = basicAuthUsernameInput.trim()
   const normalizedBasicAuthPasswordInput = normalizedBasicAuthUsernameInput ? basicAuthPasswordInput.trim() : ''
   const basicAuthUsernameDirty = normalizedBasicAuthUsernameInput !== basicAuthUsernameBaseline
-  const basicAuthPasswordDirty = normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
+  const basicAuthPasswordDirty =
+    Boolean(normalizedBasicAuthPasswordInput) && normalizedBasicAuthPasswordInput !== basicAuthPasswordBaseline
 
   useEffect(() => {
     if (!apiKeysDirty) {
@@ -147,6 +155,12 @@ export const WebSearchProviderSetting: FC<Props> = ({
     }
     setApiHostBaseline(savedApiHost)
   }, [apiHostDirty, savedApiHost])
+
+  useEffect(() => {
+    if (serpApiEngineDraft === savedSerpApiEngine) {
+      setSerpApiEngineDraft(undefined)
+    }
+  }, [savedSerpApiEngine, serpApiEngineDraft])
 
   useEffect(() => {
     if (!basicAuthUsernameDirty) {
@@ -176,7 +190,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
     enabled: syncsLlmProviderApiKey
   })
   const llmProviderApiKeys = useMemo(
-    () => llmProviderApiKeyEntries?.keys.map(({ key }) => key) ?? [],
+    () => llmProviderApiKeyEntries?.keys.filter((item) => item.hasKey && item.isEnabled) ?? [],
     [llmProviderApiKeyEntries]
   )
   const showApiKeySettings =
@@ -216,12 +230,13 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     await onSetBasicAuth(provider.id, {
       username: normalizedBasicAuthUsernameInput,
-      password: normalizedBasicAuthPasswordInput
+      password: normalizedBasicAuthPasswordInput || null
     })
     setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+    setPasswordVersion((v) => v + 1)
+    setBasicAuthPasswordInput('')
     setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-    setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+    setBasicAuthPasswordBaseline('')
   }, [
     basicAuthPasswordDirty,
     basicAuthUsernameDirty,
@@ -250,7 +265,11 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       patch.basicAuthUsername = normalizedBasicAuthUsernameInput
-      patch.basicAuthPassword = normalizedBasicAuthPasswordInput
+      patch.basicAuthPassword = normalizedBasicAuthPasswordInput || null
+    }
+
+    if (serpApiEngineDirty) {
+      patch.engines = normalizedSerpApiEngineInput ? [normalizedSerpApiEngineInput] : []
     }
 
     if (isEmpty(patch)) {
@@ -267,11 +286,17 @@ export const WebSearchProviderSetting: FC<Props> = ({
       setApiHostInput(normalizedApiHostInput)
       setApiHostBaseline(normalizedApiHostInput)
     }
+    if (serpApiEngineDirty) {
+      setSerpApiEngineDraft((current) =>
+        current?.trim() === normalizedSerpApiEngineInput ? normalizedSerpApiEngineInput : current
+      )
+    }
     if (basicAuthUsernameDirty || basicAuthPasswordDirty) {
       setBasicAuthUsernameInput(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordInput(normalizedBasicAuthPasswordInput)
+      setPasswordVersion((v) => v + 1)
+      setBasicAuthPasswordInput('')
       setBasicAuthUsernameBaseline(normalizedBasicAuthUsernameInput)
-      setBasicAuthPasswordBaseline(normalizedBasicAuthPasswordInput)
+      setBasicAuthPasswordBaseline('')
     }
   }, [
     apiHostDirty,
@@ -284,15 +309,18 @@ export const WebSearchProviderSetting: FC<Props> = ({
     normalizedApiHostInput,
     normalizedBasicAuthPasswordInput,
     normalizedBasicAuthUsernameInput,
+    normalizedSerpApiEngineInput,
     onUpdateProvider,
     provider.id,
     providerOverrides,
+    serpApiEngineDirty,
     showApiHostSetting
   ])
 
-  const openApiKeyList = async () => {
+  const openApiKeyList = async (event: MouseEvent<HTMLButtonElement>) => {
+    const trigger = event.currentTarget
     const saved = await persist(commitApiKeysDraft, 'Failed to save web search API keys before opening list')
-    if (!saved.ok) {
+    if (!saved.ok || !trigger.isConnected || trigger.closest('[hidden]')) {
       return
     }
 
@@ -301,15 +329,15 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const syncApiKeysFromLlmProvider = async () => {
     const saved = await persist(
-      () => onSetApiKeys(provider.id, llmProviderApiKeys),
+      () => ipcApi.request('web_search.sync_deepseek_keys'),
       'Failed to sync web search API keys from model provider'
     )
     if (!saved.ok) {
       return
     }
 
-    setApiKeysInput(apiKeysToInput(llmProviderApiKeys))
-    setApiKeysBaseline(apiKeysToSignature(llmProviderApiKeys))
+    setApiKeysInput('')
+    setApiKeysBaseline('')
     toast.success(t('settings.tool.websearch.sync_provider_api_keys_success'))
   }
 
@@ -326,7 +354,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
 
   const setBasicAuthUsernameDraft = (value: string) => {
     setBasicAuthUsernameInput(value)
-    if (!value.trim()) {
+    if (value.trim() !== basicAuthUsernameBaseline) {
       setBasicAuthPasswordInput('')
     }
   }
@@ -341,25 +369,42 @@ export const WebSearchProviderSetting: FC<Props> = ({
     void persist(() => onSetDefaultProvider(selectedProvider), 'Failed to set default web search provider')
   }
 
+  const checkButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="relative h-8"
+      disabled={providerCheck.checking}
+      aria-busy={providerCheck.checking || undefined}
+      aria-label={t('settings.tool.websearch.check')}
+      onClick={() => void checkProvider()}>
+      <span className={cn(providerCheck.checking && 'invisible')}>{t('settings.tool.websearch.check')}</span>
+      {providerCheck.checking && <Loader2 aria-hidden className="absolute size-3.5 animate-spin" />}
+    </Button>
+  )
+
   return (
-    <SettingGroup theme={theme} className="flex w-full flex-col gap-2">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <SettingTitle className="justify-start flex items-center gap-1.5 whitespace-nowrap">
-            <span id={sectionTitleId}>{sectionTitle}</span>
-            <HelpTooltip content={t(descriptionKey)} />
-            {officialWebsite && (
-              <SettingTitleExternalLink href={officialWebsite} className="shrink-0">
-                <ExternalLink size={13} />
-              </SettingTitleExternalLink>
-            )}
-          </SettingTitle>
-        </div>
+    <>
+      <SettingRow>
+        <SettingRowTitle>
+          {t('models.detail.provider')}
+          <HelpTooltip content={t(descriptionKey)} />
+          {officialWebsite && (
+            <SettingHelpLink
+              href={officialWebsite}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-muted-foreground hover:text-foreground">
+              {t('settings.provider.oauth.official_website')}
+            </SettingHelpLink>
+          )}
+        </SettingRowTitle>
         <Select value={provider.id} onValueChange={selectProvider}>
-          <SelectTrigger size="sm" className={providerSelectClassName} aria-label={sectionTitle}>
+          <SelectTrigger size="sm" className={fieldClassName} aria-label={sectionTitle}>
             <SelectValue placeholder={t('settings.tool.websearch.search_provider_placeholder')} />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent align="end" className={settingsSelectContentClassName}>
             {entries.map((item) => (
               <SelectItem key={item.key} value={item.provider.id}>
                 <WebSearchProviderOption provider={item.provider} />
@@ -367,38 +412,46 @@ export const WebSearchProviderSetting: FC<Props> = ({
             ))}
           </SelectContent>
         </Select>
-      </div>
-      <div className={providerFormClassName}>
-        {usesLlmProviderApiKey && (
-          <div className="flex flex-col gap-2">
-            <SettingRowTitle className="font-medium">{t('settings.provider.api_key.label')}</SettingRowTitle>
-            <Button variant="outline" size="sm" className="w-fit" onClick={openLlmProviderSettings}>
-              <ArrowRight size={13} />
+      </SettingRow>
+      <SettingDivider className={settingsFlatDividerClassName} />
+      {usesLlmProviderApiKey && (
+        <>
+          <SettingRow>
+            <SettingRowTitle>{t('settings.provider.api_key.label')}</SettingRowTitle>
+            <Button variant="outline" size="sm" className="ml-auto h-8" onClick={openLlmProviderSettings}>
+              <ArrowRight className="size-3.5" />
               {t('navigate.provider_settings')}
             </Button>
-          </div>
-        )}
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
 
-        {showInlineApiKeySettings && (
-          <div className="flex flex-col gap-2">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <SettingRowTitle className="font-medium">{t('settings.provider.api_key.label')}</SettingRowTitle>
+      {showInlineApiKeySettings && (
+        <>
+          <SettingRow>
+            <SettingRowTitle>
+              {t('settings.provider.api_key.label')}
               {apiKeyWebsite && (
                 <SettingHelpLink className="text-xs leading-5" target="_blank" href={apiKeyWebsite}>
                   {t('settings.provider.get_api_key')}
                 </SettingHelpLink>
               )}
-            </div>
-            <div className="flex min-w-0 items-center gap-2">
+            </SettingRowTitle>
+            <div className={fieldGroupClassName}>
               <Input
                 type="password"
-                value={apiKeysInput}
-                placeholder={t('settings.provider.api_key.label')}
+                aria-label={t('settings.provider.api_key.label')}
+                value={isCredentialPlaceholder(apiKeysInput) ? '' : apiKeysInput}
+                placeholder={
+                  isCredentialPlaceholder(savedApiKeysInput) ? savedApiKeysInput : t('settings.provider.api_key.label')
+                }
                 onChange={(e) => setApiKeysInput(e.target.value)}
                 onBlur={() => void persist(commitApiKeysDraft, 'Failed to save web search API keys')}
                 spellCheck={false}
-                className="min-w-0 flex-1"
+                className="h-8 flex-1 text-left"
               />
+              {showApiKeyCheckButton && checkButton}
               {showApiKeySyncButton && (
                 <Tooltip content={t('settings.tool.websearch.sync_provider_api_keys')} delay={500}>
                   <Button
@@ -408,7 +461,7 @@ export const WebSearchProviderSetting: FC<Props> = ({
                     className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
                     aria-label={t('settings.tool.websearch.sync_provider_api_keys')}
                     onClick={() => void syncApiKeysFromLlmProvider()}>
-                    <RefreshCw size={14} />
+                    <RefreshCw className="size-3.5" />
                   </Button>
                 </Tooltip>
               )}
@@ -420,120 +473,127 @@ export const WebSearchProviderSetting: FC<Props> = ({
                   className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
                   aria-label={t('settings.provider.api.key.list.open')}
                   onClick={openApiKeyList}>
-                  <List size={14} />
+                  <List className="size-3.5" />
                 </Button>
               </Tooltip>
-              {showApiKeyCheckButton && (
-                <Tooltip content={t('settings.tool.websearch.check')} delay={500}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
-                    disabled={providerCheck.checking}
-                    aria-label={t('settings.tool.websearch.check')}
-                    onClick={() => void checkProvider()}>
-                    {providerCheck.checking ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
-                  </Button>
-                </Tooltip>
-              )}
             </div>
-          </div>
-        )}
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
 
-        {showApiHostSetting && (
-          <div
-            className={`flex flex-col gap-2 ${
-              usesLlmProviderApiKey || showInlineApiKeySettings ? 'border-t border-border-subtle pt-3' : ''
-            }`}>
-            <SettingRowTitle className="font-medium">{t('settings.provider.api_host')}</SettingRowTitle>
-            <div className="flex min-w-0 items-center gap-2">
+      {showApiHostSetting && (
+        <>
+          <SettingRow>
+            <SettingRowTitle>{t('settings.provider.api_host')}</SettingRowTitle>
+            <div className={fieldGroupClassName}>
               <Input
+                aria-label={t('settings.provider.api_host')}
                 value={apiHostInput}
                 placeholder={t('settings.provider.api_host')}
                 onChange={(e) => setApiHostInput(e.target.value)}
                 onBlur={() => void persist(commitApiHostDraft, 'Failed to save web search API host')}
-                className="min-w-0 flex-1"
+                className="h-8 flex-1 text-left"
               />
-              {showApiHostCheckButton && (
-                <Tooltip content={t('settings.tool.websearch.check')} delay={500}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    className="size-8 shrink-0 text-muted-foreground shadow-none hover:text-foreground"
-                    disabled={providerCheck.checking}
-                    aria-label={t('settings.tool.websearch.check')}
-                    onClick={() => void checkProvider()}>
-                    {providerCheck.checking ? <Loader2 size={14} className="animate-spin" /> : <Activity size={14} />}
-                  </Button>
-                </Tooltip>
-              )}
+              {showApiHostCheckButton && checkButton}
             </div>
-          </div>
-        )}
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
 
-        {supportsBasicAuth && (
-          <>
-            <SettingDivider style={{ marginTop: 0, marginBottom: 0 }} />
-            <SettingSubtitle
-              style={{
-                marginTop: 5,
-                marginBottom: 10,
-                display: 'flex',
-                flexDirection: 'row',
-                alignItems: 'center'
-              }}>
-              {t('settings.provider.basic_auth.label')}
-              <InfoTooltip
-                placement="right"
-                content={t('settings.provider.basic_auth.tip')}
-                iconProps={{
-                  size: 16,
-                  color: 'var(--muted-foreground)',
-                  className: 'ml-1 cursor-pointer'
-                }}
+      {provider.id === 'serpapi' && (
+        <>
+          <SettingRow>
+            <Label htmlFor="websearch-serpapi-engine" className="font-normal">
+              {t('settings.tool.websearch.engine')}
+            </Label>
+            <Input
+              id="websearch-serpapi-engine"
+              className={fieldClassName}
+              value={serpApiEngineInput}
+              placeholder="google"
+              spellCheck={false}
+              onChange={(e) => setSerpApiEngineDraft(e.target.value)}
+              onBlur={() => void persist(commitDirtyDrafts, 'Failed to save SerpApi search engine')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
+
+      {supportsBasicAuth && (
+        <>
+          <SettingSubtitle className="flex min-h-8 flex-wrap items-center gap-1.5">
+            {t('settings.provider.basic_auth.label')}
+            <HelpTooltip content={t('settings.provider.basic_auth.tip')} />
+          </SettingSubtitle>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow>
+            <Label htmlFor="websearch-basic-auth-username" className="font-normal">
+              {t('settings.provider.basic_auth.user_name.label')}
+            </Label>
+            <Input
+              id="websearch-basic-auth-username"
+              className={fieldClassName}
+              value={basicAuthUsernameInput}
+              placeholder={t('settings.provider.basic_auth.user_name.tip')}
+              onChange={(e) => setBasicAuthUsernameDraft(e.target.value)}
+              onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth username')}
+            />
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+          <SettingRow>
+            <Label
+              htmlFor="websearch-basic-auth-password"
+              className={cn('font-normal', !normalizedBasicAuthUsernameInput && 'text-foreground-tertiary')}>
+              {t('settings.provider.basic_auth.password.label')}
+            </Label>
+            <Input
+              id="websearch-basic-auth-password"
+              type="password"
+              className={fieldClassName}
+              disabled={!normalizedBasicAuthUsernameInput}
+              value={isCredentialPlaceholder(basicAuthPasswordInput) ? '' : basicAuthPasswordInput}
+              placeholder={
+                isCredentialPlaceholder(savedBasicAuthPassword)
+                  ? savedBasicAuthPassword
+                  : t('settings.provider.basic_auth.password.tip')
+              }
+              onChange={(e) => setBasicAuthPasswordInput(e.target.value)}
+              onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth password')}
+            />
+            <Button
+              className="h-8"
+              variant="outline"
+              disabled={!savedBasicAuthPassword && !basicAuthPasswordInput}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                void persist(async () => {
+                  await onSetBasicAuth(provider.id, { username: normalizedBasicAuthUsernameInput, password: null })
+                  setPasswordVersion((v) => v + 1)
+                  setBasicAuthPasswordInput('')
+                  setBasicAuthPasswordBaseline('')
+                }, 'Failed to clear basic auth password')
+              }>
+              {t('settings.vault.clear')}
+            </Button>
+            {savedBasicAuthPassword && (
+              <VaultSecretActions
+                key={passwordVersion}
+                address={preferenceAddress('chat.web_search.provider_overrides', provider.id, 'basicAuthPassword')}
               />
-            </SettingSubtitle>
-            <div className="flex w-full flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="websearch-basic-auth-username">
-                  {t('settings.provider.basic_auth.user_name.label')}
-                </Label>
-                <Input
-                  id="websearch-basic-auth-username"
-                  value={basicAuthUsernameInput}
-                  placeholder={t('settings.provider.basic_auth.user_name.tip')}
-                  onChange={(e) => setBasicAuthUsernameDraft(e.target.value)}
-                  onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth username')}
-                />
-              </div>
-              {basicAuthUsernameInput && (
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="websearch-basic-auth-password">
-                    {t('settings.provider.basic_auth.password.label')}
-                  </Label>
-                  <Input
-                    id="websearch-basic-auth-password"
-                    type="password"
-                    value={basicAuthPasswordInput}
-                    placeholder={t('settings.provider.basic_auth.password.tip')}
-                    onChange={(e) => setBasicAuthPasswordInput(e.target.value)}
-                    onBlur={() => void persist(commitBasicAuthDraft, 'Failed to save web search basic auth password')}
-                  />
-                </div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
-      {children}
+            )}
+          </SettingRow>
+          <SettingDivider className={settingsFlatDividerClassName} />
+        </>
+      )}
       <WebSearchApiKeyListDialog
         providerId={provider.id}
         title={`${provider.name} ${t('settings.provider.api.key.list.title')}`}
         open={apiKeyListOpen}
         onOpenChange={setApiKeyListOpen}
       />
-    </SettingGroup>
+    </>
   )
 }

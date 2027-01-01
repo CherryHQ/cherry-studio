@@ -9,13 +9,17 @@ import MessageContent from '@renderer/components/chat/messages/frame/MessageCont
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import {
+  getScheduledRunReport,
+  scheduledRunReportTaskName
+} from '@renderer/components/chat/messages/utils/scheduledRunReport'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
 import { type Topic, TopicType } from '@renderer/types/topic'
-import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { sharedMessageToUIMessage, uiMessagesToPartsMap } from '@renderer/utils/message/messageProjection'
 import { cn } from '@renderer/utils/style'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import { buildKeywordRegexes, splitKeywordsToTerms } from '@shared/utils/keywordSearch'
 
@@ -39,6 +43,7 @@ export type GlobalSearchMessagePreviewTarget =
     }
 
 interface GlobalSearchMessagePreviewPanelProps {
+  minimal?: boolean
   className?: string
   searchQuery: string
   target: GlobalSearchMessagePreviewTarget
@@ -79,12 +84,6 @@ function getPreviewTopic(target: GlobalSearchMessagePreviewTarget): Topic {
     updatedAt: target.createdAt ?? '',
     messages: []
   }
-}
-
-function getTargetMessageType(target: GlobalSearchMessagePreviewTarget) {
-  return target.sourceType === 'topic'
-    ? 'globalSearch.messageSearch.sources.topic'
-    : 'globalSearch.messageSearch.sources.session'
 }
 
 function getMessageRoleLabelKey(role: string) {
@@ -184,10 +183,19 @@ interface PreviewMessageRowProps {
   highlightRegex?: RegExp
   isActive: boolean
   roleLabel: string
+  /** Set on a task report, which previews as its marker instead of its text. */
+  reportLabel?: string
   onOpen: (messageId: string) => void
 }
 
-function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpen }: PreviewMessageRowProps) {
+function PreviewMessageRow({
+  message,
+  highlightRegex,
+  isActive,
+  roleLabel,
+  reportLabel,
+  onOpen
+}: PreviewMessageRowProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -212,13 +220,21 @@ function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpe
           onOpen(message.id)
         }}
         className={cn(
-          '-mx-3 w-[calc(100%+1.5rem)] cursor-pointer rounded-xl border border-transparent px-3 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:bg-muted/35 focus-visible:outline-none',
+          '-mx-3 w-[calc(100%+1.5rem)] cursor-pointer rounded-xl border border-transparent px-3 py-2 text-left transition-[color] hover:bg-muted/35 focus-visible:bg-muted/35',
           isActive && 'border-border-selected bg-accent/55'
         )}>
-        <div className="mb-1 font-medium text-muted-foreground text-xs">{roleLabel}</div>
-        <div ref={bodyRef} data-global-search-preview-message-body="true">
-          <MessageContent message={message} />
-        </div>
+        {reportLabel ? (
+          <div data-testid="global-search-preview-report" className="truncate text-xs text-muted-foreground">
+            {reportLabel}
+          </div>
+        ) : (
+          <>
+            <div className="mb-1 text-xs font-medium text-muted-foreground">{roleLabel}</div>
+            <div ref={bodyRef} data-global-search-preview-message-body="true">
+              <MessageContent message={message} />
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
@@ -229,6 +245,7 @@ function estimatePreviewMessageSize() {
 }
 
 export function GlobalSearchMessagePreviewPanel({
+  minimal = false,
   className,
   searchQuery,
   target,
@@ -339,6 +356,7 @@ export function GlobalSearchMessagePreviewPanel({
     const previousDistanceFromBottom = pendingOlderAnchorRef.current
     if (!container || previousDistanceFromBottom === null) return
 
+    // oxlint-disable-next-line renderer-perf/no-sync-layout-read-in-layout-effect -- Pre-paint scroll anchor prevents 1-frame jump when prepending older messages.
     container.scrollTop = container.scrollHeight - previousDistanceFromBottom
     if (!isLoadingMore) {
       pendingOlderAnchorRef.current = null
@@ -378,19 +396,20 @@ export function GlobalSearchMessagePreviewPanel({
     return () => window.cancelAnimationFrame(frame)
   }, [activeMessageId, activeMessageIndex])
 
+  const conversation = minimal || target.sourceType === 'topic'
   return (
     <aside className={cn('relative flex min-h-0 flex-col bg-background', className)}>
-      <div className="flex h-14 shrink-0 items-center gap-3 border-border-subtle border-b px-5">
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border-subtle px-5">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted/50 text-muted-foreground">
-          {target.sourceType === 'topic' ? (
-            <MessageSquare className="size-4" />
-          ) : (
-            <MousePointerClick className="size-4" />
-          )}
+          {conversation ? <MessageSquare className="size-4" /> : <MousePointerClick className="size-4" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-medium text-foreground text-sm">{target.title || t('common.unnamed')}</div>
-          <div className="text-muted-foreground text-xs">{t(getTargetMessageType(target))}</div>
+          <div className="truncate text-sm font-medium text-foreground">{target.title || t('common.unnamed')}</div>
+          <div className="text-xs text-muted-foreground">
+            {t(
+              conversation ? 'globalSearch.messageSearch.sources.topic' : 'globalSearch.messageSearch.sources.session'
+            )}
+          </div>
         </div>
         <button
           type="button"
@@ -403,19 +422,19 @@ export function GlobalSearchMessagePreviewPanel({
 
       {isLoading && messages.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('common.loading')}
           </div>
         </div>
       ) : error && messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('globalSearch.error')}
           </div>
         </div>
       ) : messageItems.length === 0 ? (
         <div className="min-h-0 flex-1 px-6 pt-5 pb-20">
-          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
+          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
             {t('common.no_results')}
           </div>
         </div>
@@ -441,24 +460,31 @@ export function GlobalSearchMessagePreviewPanel({
                 {error && (
                   <div
                     role="alert"
-                    className="mb-4 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-error-subtle-foreground text-xs leading-4">
+                    className="mb-4 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs leading-4 text-error-subtle-foreground">
                     {t('globalSearch.error')}
                   </div>
                 )}
                 {isLoadingMore && (
-                  <div className="py-2 text-center text-muted-foreground text-xs">{t('common.loading')}</div>
+                  <div className="py-2 text-center text-xs text-muted-foreground">{t('common.loading')}</div>
                 )}
               </>
             }>
-            {(message) => (
-              <PreviewMessageRow
-                message={message}
-                highlightRegex={highlightRegex}
-                isActive={message.id === activeMessageId}
-                roleLabel={t(getMessageRoleLabelKey(message.role))}
-                onOpen={openPreviewMessage}
-              />
-            )}
+            {(message) => {
+              const report = getScheduledRunReport(message)
+              return (
+                <PreviewMessageRow
+                  message={message}
+                  highlightRegex={highlightRegex}
+                  isActive={message.id === activeMessageId}
+                  roleLabel={t(getMessageRoleLabelKey(message.role))}
+                  reportLabel={
+                    report &&
+                    `${t('agent.session_delivery.scheduled_run.label')} ${scheduledRunReportTaskName(report, message.delivery?.senderSnapshot?.sessionName)}`
+                  }
+                  onOpen={openPreviewMessage}
+                />
+              )
+            }}
           </DynamicVirtualList>
         </MessageContentProvider>
       )}
@@ -467,7 +493,7 @@ export function GlobalSearchMessagePreviewPanel({
         <Button
           type="button"
           variant="ghost"
-          className="pointer-events-auto h-8 gap-1.5 rounded-full border border-border-subtle bg-background/95 px-3 font-medium text-xs shadow-sm hover:bg-muted/70"
+          className="pointer-events-auto h-8 gap-1.5 rounded-full border border-border-subtle bg-background/95 px-3 text-xs font-medium shadow-sm hover:bg-muted/70"
           onClick={() => openPreviewMessage(activeMessageId)}>
           <ExternalLink className="size-3.5" />
           {t('common.open')}

@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/feature/2026-11-28-agent-sandbox-platform-availability.md
+2026-11-28-agent-sandbox-platform-availability.md: 7b61a0b424dff8b6db048f951f8a2584c39d4f3e
+2026-11-28-agent-sandbox-platform-availability.zh.md: 6d1684e2f7b8e8101e9e061d2ab2315633704339

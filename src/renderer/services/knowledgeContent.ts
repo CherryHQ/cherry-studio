@@ -1,6 +1,4 @@
-import { getTopicMessages } from '@renderer/hooks/useTopic'
 import i18n from '@renderer/i18n/resolver'
-import type { FileMetadata } from '@renderer/types/file'
 import type { ExportableMessage } from '@renderer/types/messageExport'
 import type { Topic } from '@renderer/types/topic'
 import {
@@ -11,6 +9,7 @@ import {
   type TopicContentStats,
   type TopicPreprocessResult
 } from '@renderer/utils/knowledge'
+import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
 
 /**
  * 分析话题内容，统计各类型内容数量
@@ -56,19 +55,19 @@ export function analyzeMessagesContent(messages: ExportableMessage[]): TopicCont
   return stats
 }
 
-export function processMessagesContent(
+export async function processMessagesContent(
   title: string,
   messages: ExportableMessage[],
   selectedTypes: ContentType[]
-): TopicPreprocessResult {
+): Promise<TopicPreprocessResult> {
   const textParts: string[] = []
-  const files: FileMetadata[] = []
+  const files: TopicPreprocessResult['files'] = []
 
   const selectedTypeSet = new Set(selectedTypes)
 
   // 处理每个消息
   for (const message of messages) {
-    const messageResult = processMessageContent(message, selectedTypes)
+    const messageResult = await processMessageContent(message, selectedTypes)
 
     // 合并文本内容
     if (messageResult.text.trim()) {

@@ -24,14 +24,18 @@ import { WebviewSurface } from './WebviewSurface'
 const logger = loggerService.withContext('AgentBrowserRuntimeHost')
 
 function clearMessageSelection(): void {
-  const messages = document.getElementById('messages')
   const selection = window.getSelection()
-  if (!messages || !selection || selection.isCollapsed) return
+  if (!selection || selection.isCollapsed) return
+  const containers = document.querySelectorAll<HTMLElement>('#messages, .messages-container')
+  if (!containers.length) return
 
   for (let index = 0; index < selection.rangeCount; index += 1) {
-    if (!selection.getRangeAt(index).intersectsNode(messages)) continue
-    selection.removeAllRanges()
-    return
+    const range = selection.getRangeAt(index)
+    for (const container of containers) {
+      if (!range.intersectsNode(container)) continue
+      selection.removeAllRanges()
+      return
+    }
   }
 }
 
@@ -177,10 +181,13 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
           onDidStopLoading={() => runtime.update(sessionId, { loading: false }, pageId)}
           onDidStartNavigation={(event) => {
             if (event.isMainFrame && !event.isInPlace)
-              runtime.update(sessionId, { title: '', favicon: undefined }, pageId)
+              runtime.update(sessionId, { title: '', favicon: undefined }, pageId, {
+                startedNavigationUrl: event.url
+              })
           }}
           onDidNavigate={(event) => {
-            if (!('isMainFrame' in event) || event.isMainFrame) runtime.update(sessionId, { url: event.url }, pageId)
+            if (!('isMainFrame' in event) || event.isMainFrame)
+              runtime.update(sessionId, { url: event.url }, pageId, { inPage: 'isMainFrame' in event })
           }}
           onPageTitleUpdated={(event) => runtime.update(sessionId, { title: event.title }, pageId)}
           onPageFaviconUpdated={(event) =>
@@ -194,6 +201,7 @@ const AgentBrowserGuest = memo(function AgentBrowserGuest({
             if (event.isMainFrame && event.errorCode !== -3)
               runtime.update(sessionId, { failed: true, ready: true, loading: false }, pageId)
           }}
+          onClose={() => runtime.closePage(sessionId, pageId)}
         />
       }
       overlay={

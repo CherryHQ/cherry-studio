@@ -3,8 +3,10 @@ import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageListItem, MessageListSelectAllPagination } from '@renderer/components/chat/messages/types'
+import { invalidateCachedMessageUiStates, updateCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { toast } from '@renderer/services/toast'
 import { COMPOSER_CLIPBOARD_FRAGMENT_MIME } from '@renderer/utils/message/composerClipboard'
+import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageSelectionController } from '../useMessageSelectionController'
@@ -283,115 +285,6 @@ describe('useMessageSelectionController', () => {
     expect(cacheValues['chat.selected_message_ids']).toEqual(['a'])
   })
 
-  describe('delete messages before', () => {
-    it.each(['before', 'during'] as const)(
-      'keeps main delete policy when it rejects an above-target row %s confirmation',
-      async (timing) => {
-        let allowed = timing !== 'before'
-        const deleteMessage = vi.fn()
-        const { result } = renderHook(() =>
-          useMessageSelectionController({
-            topicId: 'topic-1',
-            messages: [message('older'), message('target')],
-            partsByMessageId: {},
-            deleteMessage,
-            canDeleteMessage: () => allowed
-          })
-        )
-        if (timing === 'during') {
-          popupConfirm.mockImplementationOnce(async () => {
-            allowed = false
-            return true
-          })
-        }
-        await act(async () => {
-          await result.current.actions.deleteMessagesBefore?.('target')
-        })
-        expect(deleteMessage).not.toHaveBeenCalled()
-        expect(popupConfirm).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1)
-      }
-    )
-
-    it('deletes only selectable messages older than the target after confirmation', async () => {
-      const deleteMessage = vi.fn()
-      const messages: MessageListItem[] = [
-        message('u1'),
-        { ...message('divider'), isContextBoundary: true },
-        message('u2'),
-        message('u3')
-      ]
-      const { result } = renderHook(() =>
-        useMessageSelectionController({ topicId: 'topic-1', messages, partsByMessageId: {}, deleteMessage })
-      )
-      popupConfirm.mockResolvedValueOnce(true)
-
-      await act(async () => {
-        await result.current.actions.deleteMessagesBefore?.('u3')
-      })
-
-      expect(popupConfirm).toHaveBeenCalledWith(
-        expect.objectContaining({ content: 'message.delete.confirm.content:2' })
-      )
-      expect(deleteMessage.mock.calls.map(([id]) => id)).toEqual(['u1', 'u2'])
-    })
-
-    it('deletes only the loaded snapshot and does not fetch older history', async () => {
-      const deleteMessage = vi.fn()
-      const start = vi.fn()
-      const { result } = renderHook(() =>
-        useMessageSelectionController({
-          topicId: 'topic-1',
-          messages: [message('loaded-older'), message('target')],
-          partsByMessageId: {},
-          deleteMessage,
-          selectAllPagination: { hasOlder: true, isLoading: false, start, stop: vi.fn() }
-        })
-      )
-      popupConfirm.mockResolvedValueOnce(true)
-      await act(async () => {
-        await result.current.actions.deleteMessagesBefore?.('target')
-      })
-      expect(deleteMessage.mock.calls.map(([id]) => id)).toEqual(['loaded-older'])
-      expect(start).not.toHaveBeenCalled()
-    })
-
-    it('deletes nothing when the loaded-above confirmation is cancelled', async () => {
-      const deleteMessage = vi.fn()
-      const { result } = renderHook(() =>
-        useMessageSelectionController({
-          topicId: 'topic-1',
-          messages: [message('older'), message('target')],
-          partsByMessageId: {},
-          deleteMessage
-        })
-      )
-      popupConfirm.mockResolvedValueOnce(false)
-      await act(async () => {
-        await result.current.actions.deleteMessagesBefore?.('target')
-      })
-      expect(deleteMessage).not.toHaveBeenCalled()
-    })
-
-    it('warns and deletes nothing when no message precedes the target', async () => {
-      const deleteMessage = vi.fn()
-      const { result } = renderHook(() =>
-        useMessageSelectionController({
-          topicId: 'topic-1',
-          messages: [message('u1'), message('u2')],
-          partsByMessageId: {},
-          deleteMessage
-        })
-      )
-
-      await act(async () => {
-        await result.current.actions.deleteMessagesBefore?.('u1')
-      })
-
-      expect(popupConfirm).not.toHaveBeenCalled()
-      expect(deleteMessage).not.toHaveBeenCalled()
-    })
-  })
-
   describe('per-message delete policy', () => {
     const user = message('user')
     const otherUser = message('other-user')
@@ -564,6 +457,7 @@ describe('useMessageSelectionController', () => {
       const { result, rerender } = renderPolicyController()
       const pagination = { hasOlder: true, isLoading: false, start: vi.fn(), stop: vi.fn() }
       rerender({ messages: [user], selectAllPagination: pagination })
+      act(() => result.current.actions.toggleMultiSelectMode?.(true))
       act(() => result.current.actions.selectMessage?.('user', true))
       rerender({ messages: [user], selectAllPagination: pagination })
       expect(result.current.actions.deleteSelectedMessages).toBeDefined()
@@ -578,30 +472,83 @@ describe('useMessageSelectionController', () => {
   })
 
   describe('select all', () => {
-    const renderController = (messages: MessageListItem[]) => {
+    const renderController = (
+      messages: MessageListItem[],
+      multiModelMessageStyle: MultiModelMessageStyle = 'horizontal'
+    ) => {
       const utils = renderHook(
         ({ messages }: { messages: MessageListItem[] }) =>
-          useMessageSelectionController({ topicId: 'topic-1', messages, partsByMessageId: {} }),
+          useMessageSelectionController({
+            topicId: 'topic-1',
+            messages,
+            partsByMessageId: {},
+            multiModelMessageStyle
+          }),
         { initialProps: { messages } }
       )
+      act(() => utils.result.current.actions.toggleMultiSelectMode?.(true))
+      utils.rerender({ messages })
       return utils
     }
 
-    it('selects every selectable message in order, skipping context boundaries and hidden multi-model siblings', () => {
+    const replies = [
+      { ...message('a'), role: 'assistant' as const, parentId: 'u1', siblingsGroupId: 1, isActiveBranch: true },
+      { ...message('b'), role: 'assistant' as const, parentId: 'u1', siblingsGroupId: 1, isActiveBranch: false }
+    ]
+
+    it('selects every visible reply in order, skipping context boundaries and timeline markers', () => {
       const messages: MessageListItem[] = [
         message('u1'),
+        ...replies,
         { ...message('divider'), isContextBoundary: true },
-        { ...message('a-active'), role: 'assistant' as const, siblingsGroupId: 1, isActiveBranch: true },
-        { ...message('a-hidden'), role: 'assistant' as const, siblingsGroupId: 1, isActiveBranch: false },
+        { ...message('compact'), presentation: 'marker' },
+        { ...message('interrupted'), presentation: 'interrupted' },
         message('u2')
       ]
-      const { result } = renderController(messages)
+      const { result, rerender } = renderController(messages)
 
       act(() => {
         result.current.actions.toggleSelectAllMessages?.(true)
       })
+      rerender({ messages })
+      expect(result.current.selection.selectedMessageIds).toEqual(['u1', 'a', 'b', 'u2'])
+      expect(result.current.selection.selectAllState).toBe(true)
 
-      expect(cacheValues['chat.selected_message_ids']).toEqual(['u1', 'a-active', 'u2'])
+      act(() => result.current.actions.selectMessage?.('b', false))
+      rerender({ messages })
+      expect(result.current.selection.selectAllState).toBe('indeterminate')
+    })
+
+    it('follows fold navigation during selection without hiding other groups', ({ onTestFinished }) => {
+      const messages = [
+        ...replies,
+        ...replies.map((reply) => ({ ...reply, id: reply.id + '2', parentId: 'u2', siblingsGroupId: 2 }))
+      ]
+      onTestFinished(() => invalidateCachedMessageUiStates(['a', 'b', 'u2']))
+      updateCachedMessageUiState('b', { foldSelected: true, foldSelectedBranchId: 'a' })
+      updateCachedMessageUiState('u2', { multiModelMessageStyle: 'grid' })
+      const { result, rerender } = renderController(messages, 'fold')
+
+      act(() => result.current.actions.toggleSelectAllMessages?.(true))
+      rerender({ messages })
+      expect(result.current.selection.selectedMessageIds).toEqual(['b', 'a2', 'b2'])
+
+      // Locating the active reply changes only the UI cache, not the message list.
+      act(() => {
+        updateCachedMessageUiState('b', { foldSelected: false })
+        updateCachedMessageUiState('a', { foldSelected: true, foldSelectedBranchId: 'a' })
+      })
+      expect(result.current.selection.selectAllState).toBe('indeterminate')
+      act(() => result.current.actions.toggleSelectAllMessages?.(true))
+      rerender({ messages })
+      expect(result.current.selection.selectedMessageIds).toEqual(['a', 'a2', 'b2'])
+      expect(result.current.selection.selectAllState).toBe(true)
+
+      // Losing a group override restores the global fold layout without changing the message rows.
+      act(() => invalidateCachedMessageUiStates(['u2']))
+      act(() => result.current.actions.toggleSelectAllMessages?.(true))
+      rerender({ messages })
+      expect(result.current.selection.selectedMessageIds).toEqual(['a', 'a2'])
     })
 
     it('keeps single-model retry group representatives selectable despite carrying siblingsGroupId', () => {
@@ -689,6 +636,8 @@ describe('useMessageSelectionController', () => {
           }),
         { initialProps: { messages: initialMessages, pagination: handle } }
       )
+      act(() => utils.result.current.actions.toggleMultiSelectMode?.(true))
+      utils.rerender({ messages: initialMessages, pagination: handle })
       return { ...utils, handle }
     }
 

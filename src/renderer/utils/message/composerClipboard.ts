@@ -1,13 +1,17 @@
+import { chunk } from 'es-toolkit'
+
 import { loggerService } from '@logger'
-import { FILE_TYPE, type FileType } from '@renderer/types/file'
+import { ipcApi } from '@renderer/ipc'
 import {
   type ComposerClipboardTokenKind,
   isComposerClipboardPromptTokenKind,
-  isComposerClipboardTokenKind
+  isComposerClipboardTokenKind,
+  isComposerSkillCommandToken
 } from '@renderer/utils/composerTokenPolicy'
+import { FileEntryIdSchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { type CherryFileMeta, type ComposerMessageToken, readCherryMeta } from '@shared/data/types/uiParts'
-import { AbsoluteFilePathSchema, type FileUrlString } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FILE_TYPE, type FileType, type FileUrlString } from '@shared/types/file'
 import { fileUrlToPath, getFileTypeByExt } from '@shared/utils/file'
 
 import type { ComposerAttachment } from './composerAttachment'
@@ -22,6 +26,7 @@ const logger = loggerService.withContext('composerClipboard')
 
 export const COMPOSER_CLIPBOARD_FRAGMENT_MIME = 'web application/x-cherry-composer-fragment+json'
 
+const FILE_IPC_BATCH_SIZE = 500
 const COMPOSER_CLIPBOARD_FRAGMENT_VERSION = 1
 const COMPOSER_CLIPBOARD_FRAGMENT_MAX_LENGTH = 250_000
 const COMPOSER_CLIPBOARD_FILE_HANDLE_TTL_MS = 30 * 60 * 1000
@@ -31,6 +36,7 @@ export interface ComposerClipboardSourceToken {
   kind: string
   label: string
   description?: string
+  sourceMessageId?: string
   promptText?: string
   payload?: unknown
 }
@@ -40,6 +46,7 @@ export interface ComposerClipboardToken {
   kind: ComposerClipboardTokenKind
   label: string
   description?: string
+  sourceMessageId?: string
   promptText?: string
   payload?: {
     type?: string
@@ -93,7 +100,7 @@ interface ComposerClipboardProjection {
 }
 
 type FileClipboardPayload = NonNullable<ComposerClipboardToken['payload']> & {
-  id?: string
+  fileEntryId?: string
   path?: string
   fileTokenSourceId?: string
 }
@@ -166,6 +173,7 @@ function readFileDisplayPayload(
 interface FileRestorationRegistryEntry {
   sourceId: string
   file: ComposerAttachment
+  fileEntryId?: string
   expiresAt: number
 }
 
@@ -181,7 +189,7 @@ function pruneExpiredFileRestorationHandles(now = Date.now()) {
   }
 }
 
-function registerFileRestorationHandle(file: ComposerAttachment): string {
+function registerFileRestorationHandle(file: ComposerAttachment, fileEntryId?: string): string {
   pruneExpiredFileRestorationHandles()
 
   const handle = createFileRestorationHandle()
@@ -189,6 +197,7 @@ function registerFileRestorationHandle(file: ComposerAttachment): string {
   fileRestorationRegistry.set(handle, {
     sourceId: file.fileTokenSourceId,
     file,
+    fileEntryId,
     expiresAt: Date.now() + COMPOSER_CLIPBOARD_FILE_HANDLE_TTL_MS
   })
   // Release retained image bytes even if the user never pastes or copies again.
@@ -201,27 +210,47 @@ function resolveFileRestorationHandle(handle: string, sourceId: string): Compose
   pruneExpiredFileRestorationHandles()
 
   const entry = fileRestorationRegistry.get(handle)
-  if (!entry || entry.sourceId !== sourceId) return null
+  if (!entry || entry.sourceId !== sourceId || (!entry.file.path && !entry.file.blob)) return null
   return { ...entry.file }
 }
 
-function createAttachmentFromWritePayload(
+// Resolve stored attachments at copy time so paste stays synchronous after a data directory move.
+async function resolveMessageFilePaths(fragment: ComposerClipboardFragment) {
+  const files = fragment.segments.flatMap((segment) => {
+    if (segment.type !== 'token' || !segment.token.payload?.handle) return []
+    const entry = fileRestorationRegistry.get(segment.token.payload.handle)
+    if (!entry?.fileEntryId || !FileEntryIdSchema.safeParse(entry.fileEntryId).success) return []
+    return [{ id: entry.fileEntryId, file: entry.file }]
+  })
+
+  for (const batch of chunk(files, FILE_IPC_BATCH_SIZE)) {
+    try {
+      const paths = await ipcApi.request('file.batch_get_physical_paths', { ids: batch.map(({ id }) => id) })
+      for (const { id, file } of batch) file.path = paths[id] ?? undefined
+    } catch (error) {
+      logger.warn('Failed to resolve copied message attachments', error as Error)
+    }
+  }
+}
+
+function registerFileFromWritePayload(
   token: Pick<ComposerClipboardSourceToken, 'id' | 'label'>,
   payload: unknown
-): ComposerAttachment | null {
+): string | null {
   if (!isRecord(payload)) return null
 
   const sourceId = readComposerFileTokenSourceIdFromTokenId(token.id)
   const payloadSourceId = readString(payload.fileTokenSourceId)
-  const path = stripFileUrl(readString(payload.path))
+  const fileEntryId = readString(payload.fileEntryId)
+  const path = fileEntryId ? undefined : stripFileUrl(readString(payload.path))
   const blob = payload.blob instanceof Blob ? payload.blob : undefined
-  if (!sourceId || payloadSourceId !== sourceId || (!path && !blob)) return null
+  if (!sourceId || payloadSourceId !== sourceId || (!fileEntryId && !path && !blob)) return null
 
   const name = readString(payload.name) || readString(payload.origin_name) || token.label
   const ext = readString(payload.ext) || getFileExtensionFromName(name)
   const type = isFileType(payload.type) ? payload.type : getFileTypeByExt(ext)
 
-  return {
+  const file = {
     fileTokenSourceId: sourceId,
     name,
     origin_name: readString(payload.origin_name) || name,
@@ -231,12 +260,12 @@ function createAttachmentFromWritePayload(
     ext,
     type
   }
+  return registerFileRestorationHandle(file, fileEntryId)
 }
 
 function createFilePayloadForWrite(token: Pick<ComposerClipboardSourceToken, 'id' | 'label' | 'payload'>) {
   const payload = readFileDisplayPayload(token.payload)
-  const file = createAttachmentFromWritePayload(token, token.payload)
-  const handle = file ? registerFileRestorationHandle(file) : null
+  const handle = registerFileFromWritePayload(token, token.payload)
   if (!handle) return payload
 
   return {
@@ -304,7 +333,11 @@ function createComposerClipboardTextHtml(text: string): string {
   return `<p>${inlineHtml || '<br>'}</p>`
 }
 
-function sanitizeComposerClipboardToken(token: unknown, mode: 'read' | 'write'): ComposerClipboardToken | null {
+function sanitizeComposerClipboardToken(
+  token: unknown,
+  mode: 'read' | 'write',
+  trustedPromptText = false
+): ComposerClipboardToken | null {
   if (!isRecord(token)) return null
 
   const id = readString(token.id)
@@ -314,6 +347,10 @@ function sanitizeComposerClipboardToken(token: unknown, mode: 'read' | 'write'):
   if (hasUnsafeComposerClipboardFileTokenId({ id, kind })) return null
 
   const description = readString(token.description)
+  const sourceMessageId =
+    (kind === 'quote' || kind === 'reply') && (mode === 'write' || trustedPromptText)
+      ? readString(token.sourceMessageId)
+      : undefined
   const promptText = readString(token.promptText)
   const payload =
     kind === 'file'
@@ -327,6 +364,7 @@ function sanitizeComposerClipboardToken(token: unknown, mode: 'read' | 'write'):
     kind,
     label,
     ...(description && { description }),
+    ...(sourceMessageId && { sourceMessageId }),
     ...(promptText && { promptText }),
     ...(payload && { payload })
   }
@@ -348,7 +386,7 @@ function sanitizeComposerClipboardSegment(
   const fallbackText = readString(segment.fallbackText)
   if (!fallbackText) return null
 
-  const token = sanitizeComposerClipboardToken(segment.token, 'read')
+  const token = sanitizeComposerClipboardToken(segment.token, 'read', trustedPromptText)
   if (!token) {
     return isUnsafeComposerClipboardFileToken(segment.token) ? { type: 'text', text: fallbackText } : null
   }
@@ -374,7 +412,9 @@ export function createComposerClipboardFragment(segments: readonly ComposerClipb
 
   const requiresPromptNonce = safeSegments.some(
     (segment) =>
-      segment.type === 'token' && isComposerClipboardPromptTokenKind(segment.token.kind) && segment.token.promptText
+      segment.type === 'token' &&
+      (segment.token.sourceMessageId ||
+        (isComposerClipboardPromptTokenKind(segment.token.kind) && segment.token.promptText))
   )
 
   return JSON.stringify({
@@ -387,10 +427,11 @@ export function createComposerClipboardFragment(segments: readonly ComposerClipb
 function getTokenFallbackText(
   token: Pick<ComposerClipboardSourceToken, 'id' | 'kind' | 'label' | 'description' | 'promptText'>
 ): string {
-  if (token.kind === 'quote') return token.promptText ?? token.description ?? token.label
+  if (token.kind === 'quote' || token.kind === 'reply') return token.promptText ?? token.description ?? token.label
   if (token.kind === 'promptVariable') return token.promptText ?? token.description ?? token.label
   if (token.kind === 'skill') {
     const marker = token.id.startsWith('skill:') ? token.id.slice('skill:'.length) : token.label
+    if (isComposerSkillCommandToken(token)) return token.promptText ?? marker
     return `/${marker}/`
   }
   if (token.kind === 'knowledge') {
@@ -418,7 +459,7 @@ function readMessageFilePayload(part: CherryMessagePart): FileClipboardPayload |
   const name = filePart.filename || path.split(/[\\/]/).pop() || ''
   const ext = getFileExtensionFromName(name)
   return {
-    id: cherry.fileEntryId ?? fileTokenSourceId,
+    fileEntryId: cherry.fileEntryId,
     fileTokenSourceId,
     type: filePart.mediaType?.startsWith('image/') ? FILE_TYPE.IMAGE : getFileTypeByExt(ext),
     ...(ext && { ext }),
@@ -718,10 +759,11 @@ export async function writeComposerRichClipboardContent(content: ComposerRichCli
 
     if (Object.keys(customItems).length > 0) {
       try {
-        await navigator.clipboard.write([new clipboardItemConstructor({ ...baseItems, ...customItems })])
         const fragment = customItems[COMPOSER_CLIPBOARD_FRAGMENT_MIME]
           ? readComposerClipboardFragment(content.customFormats?.[COMPOSER_CLIPBOARD_FRAGMENT_MIME] ?? '')
           : null
+        if (fragment) await resolveMessageFilePaths(fragment)
+        await navigator.clipboard.write([new clipboardItemConstructor({ ...baseItems, ...customItems })])
         if (fragment) {
           sessionCachedRichClipboardWrite = { plainText: normalizeClipboardLineEndings(content.plainText), fragment }
         }

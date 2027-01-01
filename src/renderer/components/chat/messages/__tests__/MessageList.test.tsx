@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import type { HTMLAttributes, ReactNode, Ref } from 'react'
@@ -9,6 +9,7 @@ import { exportService } from '@renderer/services/ExportService'
 import type { MessageVirtualListHandle } from '../list/MessageVirtualList'
 import MessageList from '../MessageList'
 import { MessageListProvider } from '../MessageListProvider'
+import { ScheduledRunNavigationContext } from '../ScheduledRunNavigationContext'
 import {
   defaultMessageRenderConfig,
   type MessageListActions,
@@ -26,6 +27,7 @@ const messageVirtualListMocks = vi.hoisted(() => ({
   deferScrollContainerReady: false,
   renderItemLimit: undefined as number | undefined,
   renderVersion: 0,
+  bottomInset: 0,
   readyCallbacks: [] as ((element: HTMLDivElement) => void)[],
   scrollElement: null as HTMLDivElement | null
 }))
@@ -61,7 +63,7 @@ vi.mock('@renderer/components/chat/layout/ChatLayoutModeContext', () => ({
   useChatLayoutMode: () => chatLayoutModeMock
 }))
 
-vi.mock('@renderer/components/chat/HtmlArtifactView', async () => {
+vi.mock('@renderer/components/chat/HtmlArtifactPopupOutlet', async () => {
   const { useHtmlArtifactPopupContext } = await import('@renderer/components/chat/HtmlArtifactPopupContext')
 
   return {
@@ -88,13 +90,6 @@ vi.mock('@renderer/components/chat/messages/MultiSelectActionPopup', () => ({
 vi.mock('@renderer/components/SelectionContextMenu', () => ({
   __esModule: true,
   default: ({ children }: { children: ReactNode }) => <>{children}</>
-}))
-
-vi.mock('@renderer/hooks/useTimer', () => ({
-  useTimer: () => ({
-    clearTimeoutTimer: vi.fn(),
-    setTimeoutTimer: (_key: string, callback: () => void) => callback()
-  })
 }))
 
 vi.mock('@renderer/services/ExportService', () => ({
@@ -138,8 +133,6 @@ vi.mock('../layout/NarrowLayout', () => ({
     narrowMode?: boolean
     withSidePadding?: boolean
   } & HTMLAttributes<HTMLDivElement>) => {
-    void narrowMode
-    void withSidePadding
     return <div {...props}>{children}</div>
   }
 }))
@@ -158,13 +151,15 @@ vi.mock('../layout/MessageListLoading', () => ({
 
 vi.mock('../list/MessageAnchorLine', () => ({
   __esModule: true,
-  default: () => null
+  default: ({ activeMessageId }: { activeMessageId: string | null }) => (
+    <output data-testid="active-anchor">{activeMessageId}</output>
+  )
 }))
 
 vi.mock('../list/MessageGroup', async () => {
   const React = await import('react')
   const { useHtmlArtifactPopupContext } = await import('@renderer/components/chat/HtmlArtifactPopupContext')
-  const { useOptionalMessageCaptureLease } = await import('../list/MessageCaptureLeaseContext')
+  const { useOptionalMessageMountLease } = await import('../list/MessageMountLeaseContext')
   const { exportService } = await import('@renderer/services/ExportService')
   const ArtifactLifecycleControl = () => {
     const popupContext = useHtmlArtifactPopupContext()
@@ -182,6 +177,7 @@ vi.mock('../list/MessageGroup', async () => {
             title: 'Interactive artifact',
             editable: false,
             kind: 'document',
+            initialViewMode: 'preview',
             zoom: 100
           })
         }>
@@ -195,9 +191,11 @@ vi.mock('../list/MessageGroup', async () => {
   }
   const MockMessageGroup = ({
     messages,
+    aiDisclaimer,
     registerMessageElement
   }: {
     messages: MessageListItem[]
+    aiDisclaimer?: string
     registerMessageElement?: (id: string, element: HTMLElement | null) => void
   }) => {
     const groupId = messages.map((message) => message.id).join(',')
@@ -209,7 +207,7 @@ vi.mock('../list/MessageGroup', async () => {
     }, [])
 
     const MessageCaptureProbe = ({ messageId }: { messageId: string }) => {
-      const captureLease = useOptionalMessageCaptureLease()
+      const captureLease = useOptionalMessageMountLease()
       const captureRef = React.useMemo(
         () => ({
           get current() {
@@ -219,7 +217,7 @@ vi.mock('../list/MessageGroup', async () => {
         [captureLease, messageId]
       )
       const runCapture = React.useCallback(async () => {
-        const release = captureLease?.acquireMessageCaptureLease(messageId)
+        const release = captureLease?.acquireMessageMountLease(messageId)
         try {
           return await exportService.captureScrollableAsDataUrl(captureRef)
         } finally {
@@ -260,6 +258,7 @@ vi.mock('../list/MessageGroup', async () => {
         ))}
         {messages.some((message) => message.id === 'artifact-source') && <ArtifactLifecycleControl />}
         {groupId}
+        {aiDisclaimer && <span>{aiDisclaimer}</span>}
       </div>
     )
   }
@@ -286,7 +285,7 @@ vi.mock('../list/MessageVirtualList', async () => {
   const React = await import('react')
   return {
     MESSAGE_VIRTUAL_LIST_DEFAULT_BOTTOM_PADDING_PX: 12,
-    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 6,
+    MESSAGE_VIRTUAL_LIST_DEFAULT_TOP_PADDING_PX: 12,
     MessageVirtualList: ({
       handleRef,
       items,
@@ -309,7 +308,14 @@ vi.mock('../list/MessageVirtualList', async () => {
           scrollToRange,
           getNavigationBaseKey: () => null,
           isFollowing: () => false,
-          getScrollElement: () => messageVirtualListMocks.scrollElement
+          getScrollElement: () =>
+            messageVirtualListMocks.scrollElement ??
+            (messageVirtualListMocks.deferScrollContainerReady ? null : renderedScrollElementRef.current),
+          getDistanceToBottom: () => {
+            const element = messageVirtualListMocks.scrollElement ?? renderedScrollElementRef.current
+            if (!element) return Infinity
+            return element.scrollHeight - element.clientHeight - messageVirtualListMocks.bottomInset - element.scrollTop
+          }
         }),
         []
       )
@@ -426,6 +432,24 @@ describe('MessageList', () => {
     expect(messageListSearchMock.props?.messages.map((message) => message.id)).toEqual(['sent'])
   })
 
+  it('filters accepted cross-Session deliveries from the transcript but keeps delivering rows', () => {
+    const base = createMessage('delivery', 'user')
+    const accepted: MessageListItem = {
+      ...base,
+      id: 'queued-delivery',
+      delivery: { status: 'accepted' } as unknown as MessageListItem['delivery']
+    }
+    const delivering: MessageListItem = {
+      ...base,
+      id: 'running-delivery',
+      delivery: { status: 'delivering' } as unknown as MessageListItem['delivery']
+    }
+    renderMessageList([accepted, delivering])
+
+    expect(screen.queryByTestId('message-node-queued-delivery')).not.toBeInTheDocument()
+    expect(screen.getByTestId('message-node-running-delivery')).toBeInTheDocument()
+  })
+
   beforeEach(() => {
     scrollToBottom.mockClear()
     scrollToTop.mockClear()
@@ -436,6 +460,7 @@ describe('MessageList', () => {
     messageVirtualListMocks.deferScrollContainerReady = false
     messageVirtualListMocks.renderItemLimit = undefined
     messageVirtualListMocks.renderVersion = 0
+    messageVirtualListMocks.bottomInset = 0
     messageVirtualListMocks.readyCallbacks = []
     messageVirtualListMocks.scrollElement = document.createElement('div')
     messageGroupRenderCounts.clear()
@@ -454,6 +479,43 @@ describe('MessageList', () => {
     expect(messageOutlineModule.loaded).toBe(false)
   })
 
+  it('shows one CN disclaimer in the latest reply group, ignoring later input and timeline markers', ({
+    onTestFinished
+  }) => {
+    const notice = i18n.t('chat.input.ai_disclaimer')
+    const first = createMessage('first', 'assistant')
+    const input = createMessage('question', 'user')
+    const replies = ['model-a', 'model-b'].map((id) => ({ ...createMessage(id, 'assistant'), parentId: input.id }))
+    const conversation = (messages: MessageListItem[], showAiDisclaimer = true) => (
+      <MessageListProvider value={createValue(messages)}>
+        <MessageList showAiDisclaimer={showAiDisclaimer} />
+      </MessageListProvider>
+    )
+    const { rerender } = render(conversation([first]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    vi.stubGlobal('__APP_EDITION__', 'cn')
+    onTestFinished(() => {
+      vi.stubGlobal('__APP_EDITION__', 'global')
+    })
+    rerender(conversation([first], false))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    rerender(conversation([input]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    rerender(conversation([first, input]))
+    expect(screen.getByText('first')).toContainElement(screen.getByText(notice))
+
+    const streaming = { ...createMessage('streaming', 'assistant', 'pending'), isRunBoundary: false }
+    rerender(conversation([first, input, streaming]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    const marker = { ...createMessage('interrupted', 'assistant'), presentation: 'interrupted' as const }
+    const hidden = { ...createMessage('hidden', 'assistant'), isRunBoundary: false, showHeader: false }
+    rerender(conversation([first, input, ...replies, hidden, marker]))
+    expect(screen.getByText('model-a,model-b')).toContainElement(screen.getByText(notice))
+  })
+
   it('does not show the removed navigation buttons for a saved buttons preference', () => {
     render(
       <MessageListProvider value={createValue([createMessage('user-1', 'user')], { messageNavigation: 'buttons' })}>
@@ -463,6 +525,38 @@ describe('MessageList', () => {
 
     expect(screen.queryByRole('button', { name: /Previous Message|chat.navigation.prev/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Next Message|chat.navigation.next/ })).not.toBeInTheDocument()
+  })
+
+  it('highlights the last turn at the content bottom even with a temporary spacer', async () => {
+    messageVirtualListMocks.scrollElement = null
+    messageVirtualListMocks.bottomInset = 200
+    const messages = [createMessage('first-turn', 'user'), createMessage('last-turn', 'user')]
+    render(
+      <MessageListProvider value={createValue(messages, { messageNavigation: 'anchor' })}>
+        <MessageList />
+      </MessageListProvider>
+    )
+
+    const viewport = screen.getByTestId('virtual-list')
+    Object.defineProperties(viewport, {
+      scrollHeight: { value: 1500 },
+      clientHeight: { value: 500 }
+    })
+    viewport.scrollTop = 800
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 500))
+    vi.spyOn(screen.getByTestId('message-node-first-turn'), 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, -100, 700, 400)
+    )
+    vi.spyOn(screen.getByTestId('message-node-last-turn'), 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 300, 700, 200)
+    )
+    fireEvent.scroll(viewport)
+
+    await waitFor(() => expect(screen.getByTestId('active-anchor')).toHaveTextContent('last-turn'))
+
+    viewport.scrollTop = 700
+    fireEvent.scroll(viewport)
+    await waitFor(() => expect(screen.getByTestId('active-anchor')).toHaveTextContent('first-turn'))
   })
 
   it('keeps artifact popup and approval state when the source virtual row unmounts', async () => {
@@ -625,6 +719,109 @@ describe('MessageList', () => {
 
     expect(screen.getByTestId('message-list-loading')).toBeInTheDocument()
     expect(screen.queryByTestId('virtual-list')).toBeNull()
+  })
+
+  describe('scheduled report navigation', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      return () => {
+        vi.useRealTimers()
+      }
+    })
+
+    function renderReports(limit = 3) {
+      let runtime: MessageListRuntime | undefined
+      const report = createMessage('report', 'user')
+      report.scheduledRunReport = { taskId: 'task', runId: 'run', firedAt: report.createdAt }
+      const another = createMessage('another', 'user')
+      another.scheduledRunReport = { taskId: 'task', runId: 'another-run', firedAt: another.createdAt }
+      const value = createValue(
+        [report, createMessage('reply', 'assistant'), createMessage('next', 'user'), another],
+        undefined,
+        {
+          bindRuntime: (next) => {
+            runtime = next
+          }
+        }
+      )
+      const tree = () => (
+        <ScheduledRunNavigationContext value={vi.fn()}>
+          <MessageListProvider value={value}>
+            <MessageList />
+          </MessageListProvider>
+        </ScheduledRunNavigationContext>
+      )
+      messageVirtualListMocks.renderItemLimit = limit
+      const view = render(tree())
+      return {
+        locate: (id: string) => runtime?.locateMessage(id),
+        mount(count: number) {
+          messageVirtualListMocks.renderItemLimit = count
+          view.rerender(tree())
+        }
+      }
+    }
+
+    it('includes a late report and reply, including after a virtual row remount', () => {
+      const { locate, mount } = renderReports(0)
+      locate('report')
+      vi.advanceTimersByTime(650)
+      mount(1)
+      const first = screen.getByTestId('message-node-report')
+      expect(first).toHaveClass('animation-locate-highlight')
+      vi.advanceTimersByTime(100)
+      mount(3)
+      expect(screen.getByTestId('message-node-reply')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-next')).not.toHaveClass('animation-locate-highlight')
+      messageVirtualListMocks.renderVersion++
+      mount(3)
+      expect(first).not.toBeInTheDocument()
+      expect(screen.getByTestId('message-node-report')).toHaveClass('animation-locate-highlight')
+      vi.advanceTimersByTime(3000)
+      messageVirtualListMocks.renderVersion++
+      mount(3)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+    })
+
+    it.each([100, 600])('cancels the old report when switching to an ordinary message at %i ms', (ms) => {
+      const { locate } = renderReports()
+      locate('report')
+      vi.advanceTimersByTime(ms)
+      locate('next')
+      vi.advanceTimersByTime(600)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).not.toHaveClass('animation-locate-highlight')
+    })
+
+    it('only highlights the latest request when switching reports before the delay', () => {
+      const { locate } = renderReports(4)
+      locate('report')
+      vi.advanceTimersByTime(300)
+      locate('another')
+      vi.advanceTimersByTime(500)
+      expect(screen.getByTestId('message-node-report')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).not.toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-another')).toHaveClass('animation-locate-highlight')
+    })
+
+    it('jumps directly to reports in Scheduled tasks without changing ordinary message navigation', () => {
+      const { locate } = renderReports()
+      locate('report')
+      vi.advanceTimersByTime(500)
+      expect(scrollToKey).toHaveBeenLastCalledWith('userreport', 'start', 'instant')
+      expect(screen.getByTestId('message-node-report')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-reply')).toHaveClass('animation-locate-highlight')
+      expect(screen.getByTestId('message-node-next')).not.toHaveClass('animation-locate-highlight')
+      for (const id of ['report', 'reply']) {
+        const node = screen.getByTestId(`message-node-${id}`)
+        const end = new Event('animationend')
+        Object.defineProperty(end, 'animationName', { value: 'animation-locate-highlight' })
+        node.dispatchEvent(end)
+        expect(node).not.toHaveClass('animation-locate-highlight')
+      }
+      locate('reply')
+      expect(scrollToKey).toHaveBeenLastCalledWith('assistantreply', 'start')
+    })
   })
 
   it('keeps the list runtime bound while messages change', () => {

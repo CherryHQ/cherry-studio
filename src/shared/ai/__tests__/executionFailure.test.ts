@@ -5,6 +5,19 @@ import { executionFailureSchema } from '@cherrystudio/remote-protocol/failure'
 import { toExecutionFailure } from '../executionFailure'
 
 describe('execution failure projection', () => {
+  it('omits the primary model when only the fallback provider is known', () => {
+    const error = { name: 'Error', stack: null, message: 'Bad request', providerId: 'backup' }
+    expect(toExecutionFailure(error, 'primary::model').failure.context).toStrictEqual({ providerId: 'backup' })
+  })
+
+  it('uses the failed model even when the fallback shares the primary provider', () => {
+    const error = { name: 'Error', stack: null, message: 'Bad request', providerId: 'openai', modelId: 'mini' }
+    expect(toExecutionFailure(error, 'openai::large').failure.context).toMatchObject({
+      providerId: 'openai',
+      modelId: 'mini'
+    })
+  })
+
   it('keeps a fresh Groq entitlement failure non-retryable with its HTTP status', () => {
     expect(
       toExecutionFailure(
@@ -61,6 +74,14 @@ required service tier.`,
     })
   })
 
+  // Catches a stored provider error like `cherryin API error (401): …` losing its auth diagnosis.
+  it.each([
+    ['cherryin API error (401): {"error":{"message":"invalid token"}}', 'auth'],
+    ['Task timed out after 401 minute(s)', 'network']
+  ])('reads the status of a parenthesized API error, not of a duration: %s', (message, reasonCode) => {
+    expect(toExecutionFailure({ name: 'Error', message, stack: null }).failure.reasonCode).toBe(reasonCode)
+  })
+
   it('preserves an existing classification when provider payloads were already redacted', () => {
     expect(
       toExecutionFailure({
@@ -90,5 +111,17 @@ required service tier.`,
     })
     expect(executionFailureSchema.safeParse(large).success).toBe(true)
     expect(new TextEncoder().encode(JSON.stringify(large)).length).toBeLessThanOrEqual(4096)
+  })
+
+  it('preserves field-level diagnostics for compaction summarization 400 validation errors', () => {
+    const failure = toExecutionFailure({
+      name: 'Error',
+      message:
+        'Compaction failed: Summarization failed: 400: {"error":{"type":"invalid_request_error","message":"Bad Request","issues":[{"code":"custom","message":"String must not contain null bytes","path":["messages",1,"content"]}]}}',
+      stack: null
+    })
+    expect(failure.message).toContain('messages.1.content')
+    expect(failure.message).toContain('String must not contain null bytes')
+    expect(executionFailureSchema.safeParse(failure).success).toBe(true)
   })
 })

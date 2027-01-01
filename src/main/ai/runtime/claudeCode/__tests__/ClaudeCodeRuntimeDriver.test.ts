@@ -565,6 +565,21 @@ describe('Claude native forks', () => {
     expect(await readFile(file, 'utf8')).toBe(source)
   })
 
+  function expectForkedCheckpoint(output: string, result: RuntimeForkResult) {
+    const assistants = output
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((record) => record.type === 'assistant')
+    expect(assistants).toMatchObject([
+      {
+        uuid: result.checkpoints[0].messageUuid,
+        forkedFrom: { sessionId, messageUuid },
+        message: { content: '检查点' }
+      }
+    ])
+  }
+
   it.each(['\n', '\r\n'])('forks the exact UUID on demand and excludes later history (%j)', async (newline) => {
     await mkdir(path.dirname(file), { recursive: true })
     await writeFile(
@@ -578,7 +593,7 @@ describe('Claude native forks', () => {
     const result = await forkClaudeSession(forkInput())
     const output = await readFile(result.publish[0].source, 'utf8')
     expect(output).not.toContain('FUTURE_ONLY')
-    expect(JSON.parse(output.trim().split('\n')[0]).forkedFrom.messageUuid).toBe(messageUuid)
+    expectForkedCheckpoint(output, result)
     expect(result.resumeToken).not.toBe(sessionId)
     expect(await readFile(file)).toEqual(before)
   })
@@ -686,7 +701,7 @@ describe('Claude native forks', () => {
     const before = await readFile(file)
     const result = await forkClaudeSession(forkInput())
     const output = await readFile(result.publish[0].source, 'utf8')
-    expect(JSON.parse(output.trim().split('\n')[0]).forkedFrom.messageUuid).toBe(messageUuid)
+    expectForkedCheckpoint(output, result)
     expect(output).not.toContain('INCOMPLETE_TAIL')
     expect(await readFile(file)).toEqual(before)
   })

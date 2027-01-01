@@ -42,6 +42,8 @@ export type BackupResult<T> = {
   cleanupFailed: boolean
 }
 
+export const BACKUP_FILENAME_TIMESTAMP_FORMAT = 'YYYYMMDDHHmmssSSS'
+
 export const AUTO_BACKUP_TYPES = ['webdav', 's3', 'local', 'nutstore'] as const
 export type AutoBackupType = (typeof AUTO_BACKUP_TYPES)[number]
 

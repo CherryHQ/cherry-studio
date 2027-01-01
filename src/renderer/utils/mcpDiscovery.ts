@@ -50,6 +50,18 @@ export const MCP_MARKETS = [
     descriptionKey: 'settings.mcp.more.pulsemcp'
   },
   {
+    name: 'allmcps.com',
+    url: 'https://allmcps.com',
+    logo: 'https://allmcps.com/icon.png',
+    descriptionKey: 'settings.mcp.more.allmcps'
+  },
+  {
+    name: 'portnorth.ai',
+    url: 'https://portnorth.ai/pages/try',
+    logo: 'https://portnorth.ai/apple-touch-icon.png',
+    descriptionKey: 'settings.mcp.more.portnorth'
+  },
+  {
     name: 'mcp.composio.dev',
     url: 'https://mcp.composio.dev/',
     logo: 'icon:composio',

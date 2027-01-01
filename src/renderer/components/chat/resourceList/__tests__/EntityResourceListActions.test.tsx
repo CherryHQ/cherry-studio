@@ -5,7 +5,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import type { ResourceEntityRailItem } from '@renderer/components/chat/resourceList/ResourceEntityRail'
 import type { AgentSessionsSource, AssistantTopicsSource } from '@renderer/hooks/resourceViewSources'
 import { popup } from '@renderer/services/popup'
@@ -167,6 +167,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en-us', t: (key: string) => key },
     t: (key: string) => key
   })
 }))
@@ -489,6 +490,7 @@ vi.mock('@renderer/hooks/useTopic', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useWriteCache: () => vi.fn(),
   useInvalidateCache: () => agentDataMocks.invalidate,
   useMutation: () => ({ trigger: vi.fn() })
 }))
@@ -1577,7 +1579,7 @@ describe('classic layout entity resource list actions', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'chat.list.options' }))
     await user.click(screen.getByRole('menuitem', { name: /^chat.topics.display.title/ }))
-    await user.keyboard('{ArrowRight}{Enter}')
+    await user.keyboard('{ArrowRight}{ArrowDown}{Enter}')
 
     await waitFor(() => {
       expect(preferenceMocks.setPreference).toHaveBeenCalledWith('topic.tab.display_mode', 'time')
@@ -2009,18 +2011,7 @@ describe('classic layout entity resource list actions', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
-  it('excludes permanent delete for a protected builtin Agent and the unknown Agent row', () => {
-    agentDataMocks.agents = [
-      {
-        id: 'agent-1',
-        name: 'Cherry Assistant',
-        orderKey: 'a',
-        configuration: { builtin_role: 'assistant' },
-        model: 'anthropic::claude-sonnet-4',
-        modelName: 'Claude Sonnet 4'
-      }
-    ]
-
+  it('excludes permanent delete and context menu actions for the unknown Agent row', () => {
     render(
       <AgentResourceList
         activeAgentId="agent-1"
@@ -2037,12 +2028,64 @@ describe('classic layout entity resource list actions', () => {
     )
 
     const isEligible = resourceEntityRailMocks.permanentDelete?.isItemEligible
-    expect(screen.getByTestId('agent-1-context-menu')).toHaveTextContent('agent.session.archive.trigger')
-    expect(screen.getByTestId('agent-1-context-menu')).not.toHaveTextContent('common.delete_permanently')
     expect(screen.getByTestId('session:agent:unknown-context-menu')).toBeEmptyDOMElement()
-    expect(isEligible?.({ id: 'agent-1', name: 'Cherry Assistant' })).toBe(false)
     expect(isEligible?.({ id: 'session:agent:unknown', name: 'Unknown' })).toBe(false)
   })
+
+  it.each(['assistant', 'support'] as const)(
+    'archives and permanently deletes the built-in %s',
+    async (builtinRole) => {
+      agentDataMocks.agents = [
+        {
+          id: 'agent-1',
+          name: 'Built-in',
+          orderKey: 'a',
+          configuration: { builtin_role: builtinRole },
+          model: 'anthropic::claude-sonnet-4',
+          modelName: 'Claude Sonnet 4'
+        }
+      ]
+      const confirm = async ({ action }: { action: (deleteSessions: boolean) => Promise<void> }) => {
+        await action(true)
+        return true
+      }
+      conversationOwnerPopupMocks.show.mockImplementationOnce(confirm)
+      permanentDeletePopupMocks.show.mockImplementationOnce(confirm)
+
+      render(
+        <AgentResourceList
+          activeAgentId="agent-1"
+          agentSessionsSource={createAgentSessionsSource()}
+          onSelectSession={vi.fn()}
+          onCreateSession={vi.fn()}
+          onShowMissingAgentSelection={vi.fn()}
+        />
+      )
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'common.archive' })[0])
+      await waitFor(() =>
+        expect(agentDataMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.delete', {
+          agentId: 'agent-1',
+          deleteSessions: true
+        })
+      )
+      expect(conversationOwnerPopupMocks.show).toHaveBeenCalledWith(expect.objectContaining({ builtinRole }))
+      await waitFor(() =>
+        expect(resourceEntityRailMocks.permanentDelete?.isItemEligible?.({ id: 'agent-1', name: 'Built-in' })).toBe(
+          true
+        )
+      )
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'common.delete_permanently' })[0])
+      await waitFor(() =>
+        expect(agentDataMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.delete_permanently', {
+          agentId: 'agent-1',
+          deleteSessions: true
+        })
+      )
+      expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(expect.objectContaining({ builtinRole }))
+    }
+  )
 
   it('permanently deletes a pinned Agent owner', async () => {
     assistantDataMocks.pinnedIds = ['agent-1']
@@ -2219,7 +2262,7 @@ describe('classic layout entity resource list actions', () => {
     expect(agentDataMocks.getActiveResource).toHaveBeenCalledWith('/agents/agent-1')
   })
 
-  it('deletes only sessions for the built-in Cherry Assistant in the classic layout', async () => {
+  it('deletes only sessions when archiving sessions of the built-in Cherry Assistant in the classic layout', async () => {
     agentDataMocks.agents = [
       {
         id: 'agent-1',
@@ -2246,7 +2289,7 @@ describe('classic layout entity resource list actions', () => {
     )
 
     expect(screen.getByTestId('agent-1-context-menu')).toHaveTextContent('agent.session.archive.trigger')
-    expect(screen.getByTestId('agent-1-context-menu')).not.toHaveTextContent('common.archive')
+    expect(screen.getByTestId('agent-1-context-menu')).toHaveTextContent('common.archive')
 
     fireEvent.click(screen.getAllByRole('button', { name: 'agent.session.archive.trigger' })[0])
 
@@ -2274,7 +2317,7 @@ describe('classic layout entity resource list actions', () => {
     expect(agentDataMocks.restoreSession).toHaveBeenCalledWith({ sessionId: 'session-not-loaded' })
   })
 
-  it('counts active protected Sessions as restored after restore NOT_FOUND and missing Sessions as failed', async () => {
+  it('counts active Sessions as restored after restore NOT_FOUND and missing Sessions as failed', async () => {
     agentDataMocks.agents = [
       {
         id: 'agent-1',
@@ -2436,7 +2479,12 @@ describe('classic layout entity resource list actions', () => {
     expect(onCreateSession).toHaveBeenCalledWith('agent-1')
   })
 
-  it('lets the classic agent rail switch icon display mode from the context menu', () => {
+  it.each([false, true])('offers icon display settings only for non-local agents (local=%s)', (local) => {
+    if (local) {
+      Object.assign(agentDataMocks.agents[0], {
+        localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+      })
+    }
     render(
       <AgentResourceList
         activeAgentId="agent-1"
@@ -2447,7 +2495,13 @@ describe('classic layout entity resource list actions', () => {
       />
     )
 
-    expect(screen.getByTestId('agent-1-context-menu')).toHaveTextContent('agent.icon.type')
+    const menu = screen.getByTestId('agent-1-context-menu')
+    if (local) {
+      expect(menu).not.toHaveTextContent('agent.icon.type')
+      expect(within(menu).queryByRole('button', { name: 'settings.assistant.icon.type.none' })).not.toBeInTheDocument()
+      return
+    }
+    expect(menu).toHaveTextContent('agent.icon.type')
 
     fireEvent.click(screen.getAllByRole('button', { name: 'settings.assistant.icon.type.none' })[0])
 

@@ -234,6 +234,7 @@ describe('atomic run-state writes', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
   it.runIf(process.platform === 'win32')('publishes the new result after a temporary Windows file lock', () => {
     vi.mocked(renameSync).mockImplementationOnce(() => {
       throw Object.assign(new Error('File is temporarily in use'), { code: 'EPERM' })
@@ -244,6 +245,7 @@ describe('atomic run-state writes', () => {
     expect(readRun(filePath).metadata.commitSha).toBe('next')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- The E2E regression suite manages its own host selection.
   it.runIf(process.platform === 'win32')('preserves the old result when a Windows file lock never releases', () => {
     const error = Object.assign(new Error('File remains in use'), { code: 'EPERM' })
     vi.mocked(renameSync).mockImplementation(() => {

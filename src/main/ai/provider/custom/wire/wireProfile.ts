@@ -152,6 +152,22 @@ const imageResolutionImageConfigRule: WireRule = {
   contribute: (v): Record<string, JSONValue> => (typeof v === 'string' ? { imageConfig: { imageSize: v } } : {})
 }
 
+/** `background` → google `imageConfig.background` (Nano Banana 3). `'auto'` is the
+ *  server default, so it contributes nothing. */
+const backgroundImageConfigRule: WireRule = {
+  contribute: (v): Record<string, JSONValue> => {
+    if (v === 'transparent') return { imageConfig: { background: 'TRANSPARENT' } }
+    if (v === 'opaque') return { imageConfig: { background: 'OPAQUE' } }
+    return {}
+  }
+}
+
+/** `outputFormat: 'svg'` → google `imageConfig.task: 'SVG_LAYERING'` (Nano Banana 3
+ *  returns the layered SVG alongside a raster image). Other formats contribute nothing. */
+const outputFormatImageConfigRule: WireRule = {
+  contribute: (v): Record<string, JSONValue> => (v === 'svg' ? { imageConfig: { task: 'SVG_LAYERING' } } : {})
+}
+
 /**
  * Google native image family (`@ai-sdk/google` gemini-image / Imagen).
  * Reproduces the `google` emitter: a flat lowercased `personGeneration` (the
@@ -170,7 +186,9 @@ export const GOOGLE_WIRE_PROFILE: WireProfile = {
     // Gemini image models expose `imageResolution` (1K/2K/4K); Imagen/legacy expose
     // `size`. Both land in `imageConfig.imageSize`. (A model exposes one or the other.)
     imageResolution: imageResolutionImageConfigRule,
-    size: { contribute: (v) => ({ imageConfig: { imageSize: v as JSONValue } }) }
+    size: { contribute: (v) => ({ imageConfig: { imageSize: v as JSONValue } }) },
+    background: backgroundImageConfigRule,
+    outputFormat: outputFormatImageConfigRule
   }
 }
 
@@ -192,7 +210,9 @@ export const DMXAPI_WIRE_PROFILE: WireProfile = {
 export const DMXAPI_GOOGLE_PROFILE: WireProfile = {
   fields: {
     aspectRatio: aspectRatioImageConfigRule,
-    imageResolution: imageResolutionImageConfigRule
+    imageResolution: imageResolutionImageConfigRule,
+    background: backgroundImageConfigRule,
+    outputFormat: outputFormatImageConfigRule
   }
 }
 

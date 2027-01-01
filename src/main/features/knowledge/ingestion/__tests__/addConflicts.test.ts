@@ -145,6 +145,33 @@ describe('resolveKnowledgeAddConflicts', () => {
     expect(result.conflictingExistingRootIds).toEqual(['e1'])
   })
 
+  it.each(['Docs ', ' Docs', 'Docs\u3000', 'Work\\Docs'])('replaces only the exact directory %j', (name) => {
+    const incoming = { type: 'directory' as const, data: { source: '/new/' + name } }
+    const roots = ['Docs', name].map((relativePath) =>
+      existingItem(relativePath, {
+        type: 'directory',
+        data: { source: '/old/' + relativePath, relativePath: relativePath as PosixRelativeFilePath }
+      })
+    )
+
+    const result = resolveKnowledgeAddConflicts([incoming], roots)
+    expect(result.conflicts).toEqual([{ type: 'directory', title: name }])
+    expect(result.conflictingExistingRootIds).toEqual([name])
+  })
+
+  it('keeps distinct file names in the same batch and still matches an exact Windows basename', () => {
+    const inputs = [fileInput('C:\\in\\plan.md'), fileInput('C:\\in\\ plan.md')]
+    const existing = existingItem('plain', {
+      type: 'file',
+      data: { source: 'C:\\old\\plan.md', relativePath: 'plan.md' as PosixRelativeFilePath }
+    })
+
+    const result = resolveKnowledgeAddConflicts(inputs, [existing])
+    expect(result.keptInputs).toEqual(inputs)
+    expect(result.conflicts).toEqual([{ type: 'file', title: 'plan.md' }])
+    expect(result.conflictingExistingRootIds).toEqual(['plain'])
+  })
+
   it('matches an already-indexed note by the snapshot slug its title was stored under', () => {
     // The common re-add: the existing note has been captured, so it keys off `Q4_ plan.md` while the
     // incoming draft still only has the raw title.

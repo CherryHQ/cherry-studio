@@ -7,6 +7,8 @@ icon: table-columns
 
 V2 调整了数据结构和多项功能入口。升级前先看需要重新配置的项目；具体步骤见 [【V1 升级到 V2】](v1-to-v2-migration.md)。
 
+还在使用 V1？可以浏览 [V1 文档目录（归档）](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/SUMMARY.md)，或直接查看[对话界面指南](https://github.com/CherryHQ/cherry-studio-docs/blob/5bc06d153bc24cbd2af8d2b768da7821b6ebdffb/cherrystudio/preview/chat.md)，了解助手与话题的关系和【新话题】等按钮的用法。
+
 ## V2 迁移变化
 
 | 情况 | V2 的处理方式 | 注意事项 |
@@ -53,7 +55,7 @@ V2 调整了数据结构和多项功能入口。升级前先看需要重新配�
 
 <summary>API 与外部集成有哪些变化？</summary>
 
-* API Gateway 的模型标识由 `provider::model` 改为 `provider:model`。
+* 统一网关 的模型标识由 `provider::model` 改为 `provider:model`。
 * Knowledge API 返回条目使用 V2 字段。
 * MCP-over-HTTP 端点已移除，不影响应用内 MCP。
 * SSE 启动失败可能直接返回普通 HTTP 错误，客户端需同时兼容 HTTP 与 SSE 错误路径。

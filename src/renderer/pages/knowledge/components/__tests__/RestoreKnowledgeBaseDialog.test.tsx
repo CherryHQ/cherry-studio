@@ -25,7 +25,7 @@ vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: (...args: unknown[]) => mockUseProviders(...args)
 }))
 
-vi.mock('../KnowledgeEmbeddingModelSelect', () => ({
+vi.mock('@renderer/components/knowledge/KnowledgeEmbeddingModelSelect', () => ({
   KnowledgeEmbeddingModelSelect: ({
     value,
     placeholder,
@@ -81,7 +81,6 @@ vi.mock('@cherrystudio/ui', async () => {
       size?: string
       [key: string]: unknown
     }) => {
-      void closeOnOverlayClick
       return (
         <div role="dialog" data-size={size} {...props}>
           {children}

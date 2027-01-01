@@ -87,6 +87,52 @@ describe('CacheService subscription', () => {
     vi.restoreAllMocks()
   })
 
+  it('isolates private scopes without relaying values or changing ordinary TTL semantics', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+    const { BrowserWindow } = await import('electron')
+    const lifetime = new AbortController()
+    const first = service.createMemoryScope(lifetime.signal, 3)
+    const other = service.createMemoryScope(new AbortController().signal, 3)
+    service.set('x', 'host', 10)
+    service.set('forever', 'host', 0)
+    first.set('x', 'private', 10)
+    first.set('empty', 1, 0)
+    other.set('x', 'other')
+    expect(first.get('empty')).toBeUndefined()
+    expect(first.get('x')).toBe('private')
+    now.mockReturnValue(110)
+    expect(first.get('x')).toBeUndefined()
+    expect(service.get('x')).toBe('host')
+    first.set('x', 'private')
+    lifetime.abort()
+    expect(first.get('x')).toBeUndefined()
+    expect(other.get('x')).toBe('other')
+    now.mockReturnValue(111)
+    expect(service.get('x')).toBeUndefined()
+    expect(service.get('forever')).toBe('host')
+    expect(BrowserWindow.getAllWindows).not.toHaveBeenCalled()
+  })
+
+  it('evicts expired entries before counting namespace and scope capacity', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(100)
+    const scope = service.createMemoryScope(new AbortController().signal, 3)
+    const limit = { prefix: 'a:', maxEntries: 2 }
+    scope.set('a:1', 1, undefined, limit)
+    scope.set('b:1', 1)
+    scope.set('a:2', 2, 5, limit)
+    now.mockReturnValue(105)
+    scope.set('a:3', 3, undefined, limit)
+    expect(scope.get('a:1')).toBe(1)
+    scope.set('a:4', 4, undefined, limit)
+    expect(scope.get('a:1')).toBeUndefined()
+    expect(scope.get('b:1')).toBe(1)
+    scope.set('c:1', 1)
+    expect(scope.get('b:1')).toBeUndefined()
+    scope.clear('a:')
+    expect(scope.get('a:4')).toBeUndefined()
+    expect(scope.get('c:1')).toBe(1)
+  })
+
   // ---------------------------------------------------------------------------
   // Internal cache (subscribeChange)
   // ---------------------------------------------------------------------------
@@ -263,6 +309,81 @@ describe('CacheService subscription', () => {
       service.setShared(SHARED_EXACT, 'fresh')
 
       expect(cb).toHaveBeenCalledWith('fresh', undefined, SHARED_EXACT)
+      nowSpy.mockRestore()
+    })
+
+    it('reconciles a rejected shared-cache write back to only the sending renderer with Main authoritative state', async () => {
+      const { BrowserWindow } = (await import('electron')) as any
+      const otherWindow = { isDestroyed: () => false, id: 2, webContents: { send: vi.fn() } }
+      const senderSend = vi.fn()
+      const senderEvent = {
+        sender: {
+          getType: () => 'window',
+          isDestroyed: () => false,
+          send: senderSend
+        },
+        senderFrame: trustedEvent.senderFrame
+      } as unknown as IpcMainEvent
+      BrowserWindow.getAllWindows.mockReturnValue([
+        { isDestroyed: () => false, id: 1, webContents: senderEvent.sender },
+        otherWindow
+      ])
+      BrowserWindow.fromWebContents.mockReturnValue({ id: 1 })
+
+      const cb = vi.fn()
+      service.subscribeSharedChange(SHARED_EXACT, cb)
+      service.setSharedWriteValidator((_key: string, value: unknown) => {
+        return typeof value === 'object' && value !== null && (value as { epoch?: number }).epoch === 1
+      })
+
+      const listener = ipcListeners.get(IpcChannel.Cache_Sync)!
+
+      // 1. Key is absent in Main -> rejected write must NOT mutate Main or broadcast to other windows,
+      //    and must unicast deletion (`value: undefined`) back to the sending renderer to roll back its optimistic write.
+      listener(senderEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale-absent' } })
+      expect(service.getShared(SHARED_EXACT)).toBeUndefined()
+      expect(cb).not.toHaveBeenCalled()
+      expect(otherWindow.webContents.send).not.toHaveBeenCalled()
+      expect(senderSend).toHaveBeenCalledWith(IpcChannel.Cache_Sync, {
+        type: 'shared',
+        key: SHARED_EXACT,
+        value: undefined
+      })
+
+      // 2. Main holds an authoritative epoch-1 entry with TTL -> rejected stale write reconciles sender to Main's value + expireAt.
+      senderSend.mockClear()
+      otherWindow.webContents.send.mockClear()
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+      service.setShared(SHARED_EXACT, { epoch: 1, text: 'authoritative' } as any, 5_000)
+      senderSend.mockClear()
+      otherWindow.webContents.send.mockClear()
+      cb.mockClear()
+
+      listener(senderEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale-overwrite' } })
+      expect(service.getShared(SHARED_EXACT)).toEqual({ epoch: 1, text: 'authoritative' })
+      expect(cb).not.toHaveBeenCalled()
+      expect(otherWindow.webContents.send).not.toHaveBeenCalled()
+      expect(senderSend).toHaveBeenCalledWith(IpcChannel.Cache_Sync, {
+        type: 'shared',
+        key: SHARED_EXACT,
+        value: { epoch: 1, text: 'authoritative' },
+        expireAt: 6_000
+      })
+
+      // 3. Destroyed sender does not throw when a write is rejected.
+      const destroyedSend = vi.fn()
+      const destroyedEvent = {
+        sender: {
+          getType: () => 'window',
+          isDestroyed: () => true,
+          send: destroyedSend
+        },
+        senderFrame: trustedEvent.senderFrame
+      } as unknown as IpcMainEvent
+      expect(() =>
+        listener(destroyedEvent, { type: 'shared', key: SHARED_EXACT, value: { epoch: 0, text: 'stale' } })
+      ).not.toThrow()
+      expect(destroyedSend).not.toHaveBeenCalled()
       nowSpy.mockRestore()
     })
   })
