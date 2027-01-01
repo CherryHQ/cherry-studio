@@ -82,6 +82,8 @@ cancellation, HTTP, provider failure, invalid response, and unknown failure. `co
 `providerCode`, `retryAfter`, and `requestId` support application policy. `toJSON()` omits causes,
 raw responses, headers, and credentials. Cancellations retain the `AbortError` name; timeouts
 retain `TimeoutError`. Application-facing messages and retry decisions remain host-owned.
+Exa MCP reports a content-policy refusal as a provider failure with code `content_rejected`;
+repeating the same request cannot succeed.
 
 The MCP module supports finite JSON/SSE responses and existing Exa search Text/Highlights and
 page text formats. Successful `result.content: []` or the upstream message

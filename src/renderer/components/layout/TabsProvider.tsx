@@ -19,10 +19,12 @@ import {
 } from '@renderer/hooks/tab'
 import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { paintingDraftTransferService } from '@renderer/services/PaintingDraftTransferService'
 import { TabLruManager } from '@renderer/services/TabLruManager'
 import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { getDefaultRouteTitle, isPageTitledRoute, isTopLevelRoute } from '@renderer/utils/routeTitle'
 import type { Tab, TabSavedState } from '@shared/data/cache/cacheValueTypes'
+import type { TabTransfer } from '@shared/types/tabTransfer'
 
 import { getSidebarLayout } from '../Sidebar'
 import { type PinnedTabFeedbackEpisode, pinnedTabFeedbackService } from './PinnedTabFeedbackService'
@@ -724,8 +726,9 @@ export function TabsProvider({
       const tab = tabs.find((t) => t.id === tabId)
       if (!tab) return
 
-      void ipcApi
-        .request('tab.detach', tab)
+      void paintingDraftTransferService
+        .snapshot(tab)
+        .then((transfer) => ipcApi.request('tab.detach', transfer))
         .then(() => closeTabs([tabId], activateId))
         .catch((error) => logger.error('Tab detach failed', error))
     },
@@ -736,7 +739,8 @@ export function TabsProvider({
    * Attach a tab from detached window
    */
   const attachTab = useCallback(
-    (tab: Tab) => {
+    (transfer: TabTransfer) => {
+      const tab = paintingDraftTransferService.restore(transfer)
       if (projectedTabsRef.current.some((existing) => existing.id === tab.id)) {
         setActiveTab(tab.id)
       } else {

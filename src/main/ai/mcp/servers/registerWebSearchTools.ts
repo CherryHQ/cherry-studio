@@ -21,8 +21,8 @@ import {
 
 function webLookupMcpResult(output: WebLookupResult): CallToolResult {
   const result = modelOutputToMcpResult(webLookupModelOutput(output))
-  // Mark terminal failures so the agent search card flags them; transient errors keep the retry note unflagged.
-  return isWebLookupError(output) && output.terminal === true ? { ...result, isError: true } : result
+  // Mark permanent failures so the agent search card flags them; transient errors keep the retry note unflagged.
+  return isWebLookupError(output) && output.retryable === false ? { ...result, isError: true } : result
 }
 
 export function registerWebTools(server: McpServer): void {

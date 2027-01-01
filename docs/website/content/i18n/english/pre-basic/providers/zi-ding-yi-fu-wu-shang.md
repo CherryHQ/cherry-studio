@@ -178,6 +178,18 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → OpenAI:** `https://api.hubris.pro/v1`
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `openai/gpt-6.2-sol`, `anthropic/claude-sonnet-5.6`, or `deepseek/deepseek-v4.1-flash`. IDs always include the vendor prefix. See [all models and prices](https://hubris.pro/models) and the [setup guide with screenshots](https://hubris.pro/docs/integrations/cherry-studio) (both in Russian).
 
+## Using QuickSilver Pro as a Custom AI Service Provider
+
+[QuickSilver Pro](https://quicksilverpro.io/) is an independent, prepaid gateway that serves models from several makers through OpenAI-compatible and Anthropic-compatible endpoints. Requests are run by compute partners; see the [privacy policy](https://quicksilverpro.io/privacy/).
+
+1.  **Get an API Key:** Sign in to the [QuickSilver Pro dashboard](https://quicksilverpro.io/dashboard/), add credit, and create an API key. The key is shown only once.
+2.  **Add QuickSilver Pro in Cherry Studio:**
+    *   **Provider Name:** `QuickSilver Pro`
+    *   **API Key:** Paste your QuickSilver Pro API key.
+    *   **Endpoint settings → OpenAI:** `https://api.quicksilverpro.io/v1`
+    *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
+3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
+
 ## Using ModelPop AI as a Custom AI Service Provider
 
 [ModelPop AI](https://modelpop.dev/) is a unified multimodal AI API gateway providing OpenAI-compatible (`/v1/chat/completions`, `/v1/images/generations`, `/v1/videos`) and native Anthropic (`/v1/messages`) endpoints under a single pay-as-you-go USD API key, with no gateway media archiving or model training (optional Enterprise ZDR routing & DPA via [ModelPop Enterprise](https://modelpop.dev/enterprise)) and automatic `$0` refunds on failed media tasks (see [live pricing](https://modelpop.dev/pricing)).
@@ -187,8 +199,8 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Provider Name:** `ModelPop AI`
     *   **API Key:** Paste your ModelPop AI API key (`sk-...`).
     *   **Endpoint settings → OpenAI:** `https://modelpop.dev/v1` (Cherry Studio appends `/chat/completions` automatically).
-    *   **Endpoint settings → Anthropic:** `https://modelpop.dev/v1` (optional, for native Claude `/v1/messages`; Cherry Studio appends `/messages` automatically — do not include `/messages`).
-3.  **Sync Models:** Click **Sync models** on the provider's model toolbar to discover active models via `GET /v1/models`, or add canonical IDs manually such as `claude-opus-5`, `claude-sonnet-5`, `gpt-6.1-terra`, `deepseek-v4.1-flash`, `gemini-4-argon`, `gpt-image-2.6-flare`, and `nano-banana-pro`. Live model catalog & pricing JSON is published at `https://modelpop.dev/api/pricing`.
+    *   **Endpoint settings → Anthropic:** `https://modelpop.dev/v1` (optional, for native Claude `/v1/messages`; Cherry Studio appends `/messages` automatically — do not include `/messages`). To send Claude requests through native `/v1/messages` instead of the default OpenAI endpoint, select **Anthropic** under the model's **Chat protocol**, or choose **Set as default** beside the Anthropic endpoint when appropriate.
+3.  **Sync Models:** Click **Sync models** on the provider's model toolbar to discover active models via `GET /v1/models`, or add canonical IDs manually such as `claude-opus-5-6`, `claude-sonnet-5-6`, `gpt-6.3-astra`, `deepseek-v4-pro`, `gemini-4-argon`, `gpt-image-2.6-flare`, and `nano-banana-3` (the list also includes image and video models, so add text models for chat). Live model catalog & pricing JSON is published at `https://modelpop.dev/api/pricing`.
 
 ## Tips and Tricks
 

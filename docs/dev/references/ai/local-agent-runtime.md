@@ -84,8 +84,9 @@ Agents and saved records without a recognized preset. Soft-deleting a Base Local
 active sibling Custom Local Profile turns (`target-agent-deleted`) and emits `_onAgentUpdated` so
 live CLI connections close; restoring re-emits `_onAgentUpdated`. Manual permanent deletion of a
 Base Local Agent is rejected with `invalidOperation` while active Custom Local Profiles exist;
-retention `purgeExpiredTx` cascades orphan cleanup for non-recreatable custom ACP Bases while
-preserving preset Base reconnect-on-recreate behavior. Restore archived items
+custom ACP Bases also remain protected while archived profiles reference them. Scheduled retention
+and Empty Archive purge profiles only after their own archive cutoff, retaining a protected Base
+and its profiles' independent data until those references are removed. Restore archived items
 from Settings → Archive.
 Disabling requires confirmation and archives the Agent and its active conversations
 after running tasks stop. It also stops the managed WebUI. Re-enabling restores

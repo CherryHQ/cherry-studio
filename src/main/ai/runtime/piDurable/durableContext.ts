@@ -79,7 +79,12 @@ export function reserveClearedDurableContextTx(
   })
 }
 
-export function prepareDurableBranch(sessionId: string, messageId?: string, missingContextId?: string) {
+export function prepareDurableBranch(
+  sessionId: string,
+  messageId?: string,
+  missingContextId?: string,
+  excludeContextId?: string
+) {
   agentSessionService.assertIndependentSession(sessionId)
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
@@ -89,7 +94,7 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
       sessionId,
       { kind: 'pi-durable' },
       messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
-      { replaceContextId: missingContextId }
+      { replaceContextId: missingContextId, excludeContextId }
     )
     detached = allocation.detached
     if (allocation.kind === 'reuse') {
