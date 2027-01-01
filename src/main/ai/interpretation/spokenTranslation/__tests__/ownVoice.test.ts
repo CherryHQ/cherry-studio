@@ -175,8 +175,8 @@ describe('the own voice', () => {
     await finishReading()
     await listen(1_500)
 
-    const { fromMs, toMs } = spoken.getState().reading!
-    expect([fromMs, toMs]).toEqual([2_000, 4_500])
+    const { fromMs, toMs, microphoneSilent } = spoken.getState().reading!
+    expect([fromMs, toMs, microphoneSilent]).toEqual([2_000, 4_500, true])
     expect(heardByEngine()).toEqual([
       [0, 2_000],
       [4_500, 5_500]
@@ -193,6 +193,7 @@ describe('the own voice', () => {
     expect(playing()).toBeTruthy()
     await listen(1_000)
     expect(heardByEngine()).toEqual([[0, 1_500]])
+    expect(spoken.getState().reading?.microphoneSilent).toBe(false)
   })
 
   it('is taken out of sound that the window delivers long after it was captured', async () => {

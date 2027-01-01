@@ -4,10 +4,11 @@ import { usePreference } from '@data/hooks/usePreference'
 import { CONTENT_LABELS, PRESET_LABELS } from '@renderer/components/interpretation/captionLabels'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
 import { engineName } from '@renderer/components/interpretation/engineName'
+import { SPOKEN_PROBLEMS, useSpokenState } from '@renderer/components/interpretation/spoken/useSpokenState'
 import { useCaptionLook } from '@renderer/components/interpretation/useCaptionLook'
 import { isMac } from '@renderer/utils/platform'
 import type { PluginTopicValuesProps } from '@renderer/utils/pluginUi'
-import type { InterpretationEngineInfo, SpokenTranslationProblem } from '@shared/ai/interpretation'
+import type { InterpretationEngineInfo } from '@shared/ai/interpretation'
 import type { InterpretationLanguagePair } from '@shared/data/preference/preferenceTypes'
 import { formatShortcutDisplay } from '@shared/utils/shortcut'
 
@@ -16,15 +17,6 @@ import { useProblemText } from './problemText'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { isActive, useInterpreterSetup } from './useInterpreterSetup'
 import { useMicrophones, useMicrophoneState } from './useMicrophone'
-import { useSpokenState } from './useSpokenState'
-
-const SPOKEN_PROBLEMS = {
-  'voice-unavailable': 'interpretation.settings.spoken.attention_voice',
-  'voice-failed': 'interpretation.settings.spoken.attention_voice',
-  'output-unavailable': 'interpretation.settings.spoken.output_missing',
-  'not-played': 'interpretation.settings.spoken.attention_silent',
-  'hears-own-sound': 'interpretation.settings.spoken.attention_silent'
-} as const satisfies Record<SpokenTranslationProblem['reason'], string>
 
 /** What each topic is currently set to, for its row on the first page. */
 export function InterpreterTopicValues({ children }: PluginTopicValuesProps) {

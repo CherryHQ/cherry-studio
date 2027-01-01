@@ -1,11 +1,13 @@
-import { LoaderCircle, type LucideIcon, Mic, MicOff, Pause, TriangleAlert } from 'lucide-react'
+import { LoaderCircle, type LucideIcon, Mic, MicOff, Pause, TriangleAlert, Volume2 } from 'lucide-react'
 import { type FC, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
 import { gapText } from '@renderer/components/interpretation/captionLabels'
 import type { CaptionSession } from '@renderer/components/interpretation/captionSession'
+import { useSpokenState } from '@renderer/components/interpretation/spoken/useSpokenState'
 import { cn } from '@renderer/utils/style'
+import type { SpokenReading } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import { type CaptionNotice, captionNotice } from './captionNotice'
@@ -13,6 +15,8 @@ import { type CaptionNotice, captionNotice } from './captionNotice'
 export interface CaptionMessage {
   readonly icon: LucideIcon
   readonly text: string
+  /** Comes with every sentence, so a screen reader would talk over the voice that the message is about. */
+  readonly unannounced?: boolean
 }
 
 const PHASE_KEYS = {
@@ -40,7 +44,7 @@ export function useCaptionMessage(
   refusal: InterpretationErrorReason | undefined
 ): CaptionMessage | undefined {
   const { t } = useTranslation()
-  const notice = useCaptionNotice(session, hasCaptions)
+  const notice = useCaptionNotice(session, hasCaptions, useSpokenState()?.reading)
   if (refusal) return { icon: TriangleAlert, text: t(ERROR_KEYS[refusal]) }
   if (!notice) return undefined
   switch (notice.type) {
@@ -50,6 +54,8 @@ export function useCaptionMessage(
       return { icon: notice.heard === 'no-signal' ? MicOff : Mic, text: t(QUIET_KEYS[notice.heard]) }
     case 'paused':
       return { icon: Pause, text: t(PAUSED_KEYS[notice.reason]) }
+    case 'reading':
+      return { icon: Volume2, text: t('interpretation.caption.notice.reading'), unannounced: true }
     case 'gap':
       return { icon: TriangleAlert, text: gapText(t, notice.gap) }
     default:
@@ -75,9 +81,13 @@ export const CaptionNoticeBar: FC<{ message: CaptionMessage }> = ({ message }) =
   </div>
 )
 
-function useCaptionNotice(session: CaptionSession, hasCaptions: boolean): CaptionNotice | undefined {
+function useCaptionNotice(
+  session: CaptionSession,
+  hasCaptions: boolean,
+  reading: SpokenReading | undefined
+): CaptionNotice | undefined {
   const [now, setNow] = useState(() => performance.now())
-  const { notice, changesAt } = captionNotice(session, hasCaptions, now)
+  const { notice, changesAt } = captionNotice(session, hasCaptions, now, reading)
 
   useEffect(() => {
     if (changesAt === undefined) return

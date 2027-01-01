@@ -198,7 +198,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
       )}
       {/* Stays mounted, so that screen readers announce what changes in it. */}
       <p role="status" className="sr-only">
-        {!ended && message?.text}
+        {!ended && !message?.unannounced && message?.text}
       </p>
       <CompletedTranslation segments={session.segments} />
     </div>

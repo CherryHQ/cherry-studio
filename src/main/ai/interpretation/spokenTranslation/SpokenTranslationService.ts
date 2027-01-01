@@ -348,12 +348,13 @@ export class SpokenTranslationService extends BaseService {
     const timer = setTimeout(() => this.loseAnswer(), durationMs + ANSWER_TIMEOUT_MS)
     this.playback = { readingId, language, timer, ended }
     const fromMs = this.elapsed(sessionId)
-    if (this.rule() === 'silence-microphone') this.silentSpans.begin(fromMs)
+    const microphoneSilent = this.rule() === 'silence-microphone'
+    if (microphoneSilent) this.silentSpans.begin(fromMs)
     // Before the sound, so that whoever captures can be ready for it.
     const { problem } = this.spokenState
     const unsolved = problem && 'language' in problem && problem.language !== language
     this.publish({
-      reading: { sessionId, segmentId, fromMs },
+      reading: { sessionId, segmentId, fromMs, microphoneSilent },
       ...(unsolved && { problem })
     })
     application.get('IpcApiService').send(this.windowId, 'ai.interpretation.spoken.requested', { readingId, audio })

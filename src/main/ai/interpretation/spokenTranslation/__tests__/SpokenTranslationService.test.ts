@@ -251,10 +251,10 @@ describe('SpokenTranslationService', () => {
     it('starts with the sound and ends half a second after it, in session time', async () => {
       await pass(3_000)
       await say('one')
-      expect(reading()).toEqual({ sessionId, segmentId: 'one', fromMs: 3_000 })
+      expect(reading()).toEqual({ sessionId, segmentId: 'one', fromMs: 3_000, microphoneSilent: false })
       await pass(2_000)
       await finishReading()
-      expect(reading()).toEqual({ sessionId, segmentId: 'one', fromMs: 3_000, toMs: 5_500 })
+      expect(reading()).toEqual({ sessionId, segmentId: 'one', fromMs: 3_000, toMs: 5_500, microphoneSilent: false })
       expect(windows.states.at(-1)?.reading).toEqual(reading())
     })
 

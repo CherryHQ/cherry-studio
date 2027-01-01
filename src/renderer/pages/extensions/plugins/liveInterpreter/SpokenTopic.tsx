@@ -6,6 +6,7 @@ import { Switch } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { useCaptionSession } from '@renderer/components/interpretation/captionSession'
+import { useSpokenState } from '@renderer/components/interpretation/spoken/useSpokenState'
 import { UNKNOWN_DEFAULT_OUTPUT } from '@renderer/services/voice'
 import { directionsOf } from '@shared/utils/interpretationSetup'
 
@@ -16,7 +17,6 @@ import { SpokenVoice } from './SpokenVoice'
 import { useInterpreterSession, useInterpreterSetup } from './useInterpreterSetup'
 import { type SpokenOutputs, useSpokenOutputs } from './useSpokenOutput'
 import { useSpokenSample } from './useSpokenSample'
-import { useSpokenState } from './useSpokenState'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
 

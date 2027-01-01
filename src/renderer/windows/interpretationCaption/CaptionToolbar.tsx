@@ -38,6 +38,7 @@ import { CaptionMessageIcon, type CaptionMessage } from './CaptionNoticeBar'
 import { CaptionStylePanel } from './CaptionStylePanel'
 import { STILL, TOOLTIP_DELAY_MS } from './toolbarStyle'
 import { useCaptionLanguages } from './useCaptionLanguages'
+import { useVoiceSwitch } from './useVoiceSwitch'
 
 export type CaptionPanel = 'language' | 'content' | 'style'
 type ActiveState = Exclude<InterpretationSessionState, { phase: 'idle' }>
@@ -72,6 +73,7 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
   const { session, state, message, look, openPanel, onPanelChange, panelSide } = props
   const { t } = useTranslation()
   const languages = useCaptionLanguages(state.engine.id, state.directions)
+  const voice = useVoiceSwitch()
   const paused = state.phase === 'paused'
   // The language button stays usable then: it has the focus of whoever just chose a language.
   const switching = state.phase === 'switching'
@@ -168,6 +170,15 @@ export const CaptionToolbar: FC<CaptionToolbarProps> = (props) => {
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Hint label={voice.status} {...hint}>
+        <ToolButton
+          icon={voice.icon}
+          label={t('interpretation.settings.spoken.enabled')}
+          className={cn(voice.enabled && 'bg-accent')}
+          aria-pressed={voice.enabled}
+          onClick={voice.toggle}
+        />
+      </Hint>
       <Popover {...panel('style')}>
         <Hint label={t('interpretation.caption.action.style')} {...hint}>
           <PopoverTrigger asChild>
