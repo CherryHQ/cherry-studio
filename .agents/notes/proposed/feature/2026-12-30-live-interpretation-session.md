@@ -23,7 +23,7 @@ A caption window, microphone capture, settings and real engines are separate pie
 - **Engine** — turns audio into captions. It is `local` or `cloud`, and states its language directions, capabilities and readiness. A local engine may be recognition followed by translation; a cloud engine may do both at once. Consumers cannot tell the difference.
 - **Direction** — one source language and one target language. Two-way interpretation is two directions in the same session.
 - **Session** — one continuous run of one engine, from start to stop or failure. It has an ID made by the main process.
-- **Segment** — one sentence or clause by one speaker. Its original and its translation share one ID.
+- **Segment** — one sentence or clause by one speaker. Its original and its translation share one ID. The [speakers note](2026-12-31-interpretation-speakers.md) decides how a segment gets its speaker after it was published, without a new revision.
 - **Settled and tentative text** — each side of a segment is split in two. Settled text no longer changes while the person speaks; tentative text may be replaced by any later revision.
 - **Transcript** — the latest revision of every segment, in the order the segments first appeared, plus the gaps.
 - **Gap** — a stretch of session time without captions, for example while a connection was down.
