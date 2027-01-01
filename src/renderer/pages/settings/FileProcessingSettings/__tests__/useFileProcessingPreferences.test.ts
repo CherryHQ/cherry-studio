@@ -89,6 +89,29 @@ describe('useFileProcessingPreferences', () => {
     })
   })
 
+  it('runs a reset behind an option write that is still in flight', async () => {
+    const { preferenceService } = await import('@data/PreferenceService')
+    const reset = vi.spyOn(preferenceService, 'resetFileProcessorOptions').mockResolvedValue(undefined)
+    let releaseWrite: () => void = () => {}
+    setOverridesMock.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        releaseWrite = () => resolve()
+      })
+    )
+    const { result } = renderHook(() => useFileProcessingPreferences())
+
+    const write = result.current.setCapabilityField('minicpm', 'image_to_text', 'modelId', 'custom')
+    const resetPromise = result.current.resetProcessorOptions('minicpm')
+    await Promise.resolve()
+    // The reset waits for the queued write instead of racing it.
+    expect(reset).not.toHaveBeenCalled()
+
+    releaseWrite()
+    await Promise.all([write, resetPromise])
+    expect(reset).toHaveBeenCalledWith('minicpm')
+    reset.mockRestore()
+  })
+
   it('writes language options from the current overrides', async () => {
     overridesMock.value = {
       tesseract: {

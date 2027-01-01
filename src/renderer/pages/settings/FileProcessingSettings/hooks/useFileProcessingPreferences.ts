@@ -130,7 +130,11 @@ export function useFileProcessingPreferences() {
    * API destinations stay together until the user explicitly edits them.
    */
   const resetProcessorOptions = useCallback(async (processorId: FileProcessorId) => {
-    await preferenceService.resetFileProcessorOptions(processorId)
+    // Queue behind pending whole-map writes: an edit that lands after the reset would put the
+    // cleared override back, so the reset runs in the same order the user made the changes.
+    await overrideWrites.queue(async () => {
+      await preferenceService.resetFileProcessorOptions(processorId)
+    })
   }, [])
 
   return {
