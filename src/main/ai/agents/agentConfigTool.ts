@@ -656,7 +656,8 @@ function planAssistantCreate(input: z.infer<typeof CreateAssistantToolInputSchem
   // Omission inherits the configured default; an explicit (possibly empty) selection is intentional.
   const mcpServerIds = input.mcpServerIds === undefined ? undefined : unique(input.mcpServerIds)
   assertKnownIds('knowledge base', knowledgeBaseIds, listKnowledgeBaseCatalog())
-  assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
+  // Omitted ids inherit the configured default, so there is nothing to validate in that case.
+  if (mcpServerIds) assertKnownIds('MCP server', mcpServerIds, listMcpServerCatalog('assistant'))
   const replyLanguage = input.language === undefined ? undefined : parseLanguage(input.language)
   const modelId = input.model ? resolveModel(input.model, 'assistant') : resolveDefaultModel(fallbackModel, 'assistant')
   const emoji = (input.emoji && toAvatarEmoji(input.emoji)) || DEFAULT_ASSISTANT_CREATE_AVATAR
