@@ -8,7 +8,7 @@ English | [中文](2026-12-31-spoken-translation.zh.md)
 
 Live interpretation shows its translations only as captions. Someone who looks at a speaker, a slide or the person across the table cannot read at the same time, and two people who share one computer both have to look at the screen.
 
-Reading the translations aloud solves that and brings two dangers. The voice can fall behind people who keep talking. And it can hear itself: what it says comes back through the microphone, or through the sound of the computer, and is interpreted again.
+Reading the translations aloud solves that and brings two dangers. The voice can fall behind people who keep talking. And it can hear itself: what it says comes back through the microphone, or through the system sound of the computer, and is interpreted again.
 
 ## Current behavior and evidence
 
@@ -17,14 +17,14 @@ Reading the translations aloud solves that and brings two dangers. The voice can
 - The layer below that service, `startSpeech` in `src/main/ai/voice/execution.ts`, turns text into sound with the voices of macOS and Windows, Kokoro and Qwen3-TTS. All four run on this computer. There is no cloud voice yet.
 - The local engine shows speech that is already in the wanted language as its own translation. Read aloud, it would repeat the speaker.
 - The [microphone decision](2026-12-30-interpretation-microphone.md) keeps the browser's echo cancellation off, because recognition was measured without it. The caption window captures the microphone, and the main process places each chunk in session time.
-- Capturing the sound of the computer as a second source is being built separately. Chromium can leave an application's own sound out of it (`restrictOwnAudio`). That is known only from its source and has not been tried in Cherry Studio.
+- System sound becomes a second source in a [separate Spec](https://github.com/CherryHQ/cherry-studio/pull/31599). On macOS 14.2 and later and on Windows 11, Chromium should be able to leave Cherry Studio's own sound out of it (`restrictOwnAudio`). That is known only from its source and has not been tried. On Windows 10 it is not possible. The state of that source says whether it is left out.
 
 ## Bounded context and domain model
 
 - **Reading** — one finished translation that is spoken once. It belongs to one segment.
 - **Waiting sentence** — a finished translation that has not been read yet. Its age counts from the moment it was finished.
 - **Span of a reading** — the session time in which it may be heard. It begins just before the sound and ends half a second after it.
-- **Source** — where the session's sound comes from: the microphone or the computer.
+- **Source** — where the session's sound comes from: the microphone or system sound. A session can use both.
 - **Own voice** — a reading that a source hears.
 - **Headphones** — an output device that a person has marked as such.
 
@@ -38,6 +38,7 @@ For example, someone finishes a sentence at 10:00 of session time. Its translati
 | Turning text into sound | The existing voice adapters, through `startSpeech` | The same adapters that read messages aloud; no second system |
 | Playing the sound, its volume and its output device | The caption window, which is open during every session | Plays what it is given and reports the end; decides nothing |
 | Whether a source can hear the voice | One rule in the main process | Each source says what it is; none decides for itself |
+| Refusing to read in a session that hears system sound with Cherry Studio in it | `SpokenTranslationService` | The session starts and shows its captions; system sound is not refused |
 | Replacing sound with silence | Whoever captures the source, before the sound reaches the engine | Engines need no rule of their own |
 | Voices, speed, volume, device, headphones | Preference | The plugin's Sound page edits them; a running session follows |
 
@@ -49,6 +50,7 @@ For example, someone finishes a sentence at 10:00 of session time. Its translati
 - Two readings never overlap, and a reading is not cut short to catch up.
 - Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window end the reading at once and empty the queue. Nothing of it is read later.
 - No source that can hear a reading passes it on. Where that is not known, the source counts as one that can.
+- Nothing is read while a session hears system sound that contains Cherry Studio's own sound.
 - The engine gets continuous sound in the meantime, as silence.
 - Silence never outlasts its reading, also when the window does not answer.
 - The sound is played inside Cherry Studio, never by another program.
@@ -61,12 +63,18 @@ For example, someone finishes a sentence at 10:00 of session time. Its translati
 | --- | --- | --- |
 | Microphone, output not marked as headphones, or unknown | Yes | Silence |
 | Microphone, output marked as headphones | No | It keeps listening |
-| Computer, its capture is proven to leave out Cherry Studio | No | It keeps listening |
-| Computer, otherwise | Yes, also with headphones | Silence |
+| System sound, and its state says that Cherry Studio is left out | No | It keeps listening |
+| System sound, otherwise | Yes, also with headphones | Nothing is read |
 
-A source that is silent loses what people say in that time. So if any source in use can hear a reading, the voice also waits until nobody has spoken for a second. It then behaves like an interpreter who speaks in the pauses. Someone who begins to speak during a reading is not heard until it ends, and the Sound page says so while loudspeakers are used.
+With both sources, each one follows its own row. Through loudspeakers the microphone is silent, and system sound goes on.
+
+A silent microphone loses what people say in that time. So if it can hear a reading, the voice also waits until nobody has spoken for a second. It then behaves like an interpreter who speaks in the pauses. Someone who begins to speak during a reading is not heard until it ends, and the Sound page says so while loudspeakers are used.
 
 That silence is not reported as a gap. A gap says that something went wrong, and one for every sentence would bury the real ones.
+
+Spoken translation and system sound do not run together where the last row applies, as on Windows 10. Silence would stop the loop there too, but it would cut the other side of a call out of the captions, also for people with headphones. `SpokenTranslationService` refuses to read, and the session goes on with its captions. The switch stays on, and the next session with only the microphone is read aloud. The Sound page shows this text next to the switch, also before a session starts, as soon as reading is on and system sound is chosen:
+
+> Translations can't be read aloud together with system sound on this computer. The voice would be captured and translated again. To hear translations, choose only the microphone.
 
 The mark belongs to the device, not to the session. When headphones are unplugged, the system moves to its loudspeakers, which are not marked. The reading that was going on stops, and the rule applies to the new device.
 
@@ -89,6 +97,7 @@ The same rule holds while the voice waits for a pause. During a long speech with
 | A translation is finished | It waits, is turned into sound, and is read when the one before it has ended | None needed |
 | The voice for a language is missing, or fails | That sentence is left out and the Sound page names the problem; captions go on | Choose another voice; the next sentence tries again |
 | The chosen output device is missing | Nothing is read, and the Sound page says so | Connect it or choose another |
+| A session hears system sound that contains Cherry Studio's own sound | Nothing is read, and the Sound page shows the text above; captions go on | Choose only the microphone, then start again |
 | The output changes during a reading | The reading stops; the next sentence uses the new device and its mark | None needed |
 | The window does not report the end | Three seconds after the sound should have ended, the reading counts as failed and its silence ends. Nothing more is read until the window connects again or a setting of the output changes | Start again, or change the output |
 | The window closes or its page reloads | The reading ends | The page connects again after a reload |
@@ -103,11 +112,13 @@ The same rule holds while the voice waits for a pause. During a long speech with
 - **1.25 times and 8 seconds suit a conversation.** They come from the product design and have not been measured.
 - **A sentence can be turned into sound quickly enough as a whole.** Revisit if a local model often needs more than a second before it speaks. Its sound could then be played while it is made.
 - **A change of the output device is announced.** Some computers use one device for a built-in loudspeaker and its headphone socket and announce nothing. Revisit if people mark such a device as headphones and then unplug them.
-- **The sound of the computer can leave out Cherry Studio.** Until that has been tried on a system, its source counts as one that can hear.
+- **The state of system sound is right when it says that Cherry Studio is left out.** Its own Spec tries this in packaged builds. Without that statement nothing is read.
 
 ## Alternatives considered
 
 - **Only warn about loudspeakers.** One person without headphones would start a loop that fills the transcript.
+- **Replace system sound with silence during a reading.** Both could then run together on Windows 10, but every reading would cut a part of the call out of the captions.
+- **Refuse system sound instead of the voice.** A session without the other side of a call is worth less than one without a voice.
 - **Refuse loudspeakers.** Safe, but two people at one computer could not use it, and they need it most.
 - **Remove the echo with the browser's echo cancellation.** Listening could go on while the voice speaks. It changes the sound that recognition gets, and has to be measured with a real microphone first. It is the next step for loudspeakers.
 - **Recognise the own voice by its text.** A recogniser rarely writes back exactly what was read, and a person who repeats the sentence would be dropped.
@@ -122,7 +133,7 @@ The same rule holds while the voice waits for a pause. During a long speech with
 
 1. Add `SpokenTranslationService`. It follows the state and the finished segments of `InterpretationSessionService`, keeps the queue, and asks the voice adapters for the sound of one sentence at a time.
 2. Publish one state for the main process and every window: the latest reading with its session, segment, start and, once it has ended, its end, all in session time, and the current problem. A capture or an engine can use it to ignore that time.
-3. Apply the rule for the own voice where the microphone's chunks are placed in session time, before gain and speech detection. Let a second source join by naming itself and saying whether its capture leaves out Cherry Studio.
+3. Apply the rule for the own voice where the microphone's chunks are placed in session time, before gain and speech detection. With a second source, apply it to the microphone alone before both are mixed. Refuse to read when the state of system sound does not say that Cherry Studio is left out.
 4. Play in the caption window with Web Audio, which sets the volume during a sentence and accepts an output device. The page reports the device that is really in use, also when it follows the system.
 5. Add a panel to the plugin's Sound page: on or off, a voice for each language of the session, a sample of it, speed, volume, output device, and whether that device is a pair of headphones. A language can also be left unread, for example the one that the person wearing the headphones speaks.
 
@@ -151,7 +162,7 @@ Six preferences are added with defaults. No stored data changes. Sessions withou
 - AC2 — The voice speeds up with the age of the oldest waiting sentence to at most 1.25 times the chosen speed, goes on with the newest sentence after 8 seconds, and never cuts a sentence short to catch up. (verification: unit)
 - AC3 — Pausing, stopping, a failure, a change of language, turning off reading or the plugin, and closing the window silence the voice at once, and nothing that waited is read later. (verification: unit, renderer)
 - AC4 — With loudspeakers or an unknown output, nothing that the microphone hears during a span reaches the engine, and what it heard before or after does. With marked headphones the microphone keeps listening. (verification: unit)
-- AC5 — The sound of the computer is silenced during a span, also with headphones, unless its capture leaves out Cherry Studio. (verification: unit)
+- AC5 — In a session that hears system sound, translations are read only if its state says that Cherry Studio is left out. Otherwise nothing is read, also with headphones, captions go on, and the Sound page gives the reason. (verification: unit, renderer)
 - AC6 — While a source can hear the voice, a reading begins only in a pause, and silence ends even if the window never answers. (verification: unit)
 - AC7 — The main process and every window can see which segment is being read, and its start and end in session time. (verification: unit)
 - AC8 — A change of the output during a reading stops it and applies the mark of the new device. A missing voice or device is shown and never replaced. (verification: unit, renderer)
@@ -161,4 +172,4 @@ Six preferences are added with defaults. No stored data changes. Sessions withou
 
 ## Risks
 
-Through loudspeakers, people who talk over the voice are not heard, and the page can only say so. A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. A capture of the computer's sound that wrongly claims to leave out Cherry Studio would be interpreted again.
+Through loudspeakers, people who talk over the voice are not heard, and the page can only say so. A device that is wrongly marked as headphones can start a loop, which the order of readings cannot stop. The voice, recognition and translation share one processor, so a slow computer reads later or skips more. If the state of system sound wrongly says that Cherry Studio is left out, the voice is interpreted again.
