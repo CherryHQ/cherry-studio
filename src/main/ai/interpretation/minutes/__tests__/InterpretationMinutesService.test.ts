@@ -676,6 +676,15 @@ describe('InterpretationMinutesService', () => {
       expect(requests).toHaveLength(1)
     })
 
+    it('sends nothing when the plugin is switched off while it is read', async () => {
+      const sessionId = await hold(sample)
+      await restart()
+      const started = start(sessionId)
+      switchPlugin(false)
+      await expect(started).rejects.toThrow(refusal('plugin_disabled'))
+      expect(transport).not.toHaveBeenCalled()
+    })
+
     it('tells a transcript that is gone from one that cannot be read', async () => {
       const sessionId = await hold(sample)
       await restart()

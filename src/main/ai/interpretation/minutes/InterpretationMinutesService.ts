@@ -57,6 +57,8 @@ type Run = {
 @DependsOn(['InterpretationSessionService', 'InterpretationTranscriptService', 'AiService'])
 export class InterpretationMinutesService extends BaseService {
   private run?: Run
+  /** Between the request for a run and its beginning. */
+  private preparing = false
   private runState: MinutesRunState = { phase: 'idle' }
   private readonly _onStateChanged = new Emitter<MinutesRunState>()
   readonly onStateChanged: Event<MinutesRunState> = this._onStateChanged.event
@@ -118,8 +120,9 @@ export class InterpretationMinutesService extends BaseService {
   /** Rejects with a `MinutesRefusedError` if the run does not begin. Afterwards every outcome is a state. */
   async start({ sessionId, options, allowShort, ...agreement }: StartMinutes): Promise<MinutesRunState> {
     this.assertFree()
-    const transcript = await this.readTranscript(sessionId)
-    // Another run may have begun while the file was read.
+    this.preparing = true
+    const transcript = await this.readTranscript(sessionId).finally(() => (this.preparing = false))
+    // The plugin may have been switched off in the meantime.
     this.assertFree()
     const { length } = prepareMeeting(transcript).sentences
     if (!length) throw new MinutesRefusedError('transcript_empty')
@@ -152,7 +155,7 @@ export class InterpretationMinutesService extends BaseService {
   private assertFree(): void {
     if (!application.get('PreferenceService').get('feature.interpretation.enabled'))
       throw new MinutesRefusedError('plugin_disabled')
-    if (this.isActive()) throw new MinutesRefusedError('busy')
+    if (this.preparing || this.isActive()) throw new MinutesRefusedError('busy')
   }
 
   private agreedReceiver({ receiverId, confirm }: ReceiverAgreement): ResolvedReceiver {
