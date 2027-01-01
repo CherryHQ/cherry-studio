@@ -110,7 +110,7 @@ The settings contribution of a built-in module gains three optional parts:
 | `topicValues` | A component that computes the values of the topic rows in the renderer and passes them to its child. Without it the host reads them from the package as before. |
 | `permissionsPage` | `false` leaves out the Permissions page and its row. |
 
-The loader for packages builds a contribution field by field from validated data, so none of the parts can come from a package. Live interpretation has no Permissions page. The microphone is all that it needs, and the sound topic shows whether the system allows it.
+The loader for packages builds a contribution field by field from validated data, so none of the parts can come from a package. Live interpretation has no Permissions page. It needs the microphone, the computer's sound, or both. The system decides about each of them, and the sound topic shows what it allows.
 
 ### Pages
 
@@ -119,7 +119,7 @@ The loader for packages builds a contribution field by field from validated data
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
 - **Transcript.** The text of the last session with its speakers and pauses, a button to copy it, and one to clear it once the session has ended. Clearing cannot be undone, so the page asks first. The text stays in memory only, until someone clears it, the next session starts, the plugin is switched off or the application quits.
 - **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A shortcut that works everywhere takes its keys from every other application, and no combination is free on all three systems and keyboard layouts. Ctrl+Alt, for example, types characters on many European keyboards. A locked screen and sleep always pause, so neither is a choice.
-- **Sound.** The microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. When the system refuses the microphone, the topic says so and opens the system's settings.
+- **Sound.** What a session listens to: the microphone, the computer's sound, or both. The choice applies from the next session, and its explanation recommends a headset for both. Adding the computer's sound checks its permission once, because macOS only tells after an attempt. What this computer cannot do is greyed out, with the reason. Below are the microphone, automatic gain and how easily a sound counts as speech, next to a picture of the last seconds that tells speech from other sounds. A test shows the level without a session. Without the microphone as a source, only the gain and the picture stay. When the system refuses a chosen source, the topic says so and opens the system's settings. The [Spec for system sound](https://github.com/CherryHQ/cherry-studio/pull/31599) describes how a session hears the computer.
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
 
@@ -154,7 +154,7 @@ No table or column changes, and other built-in plugins keep their state. The int
 - AC9 — In the running application, Start opens the caption window, width and place agree between the page and the window, and switching the plugin off closes the window. (verification: Electron)
 - AC10 — The shortcuts start, stop and pause a session, and do nothing while the plugin is off. (verification: unit)
 - AC11 — One button installs only the missing models, shows the progress of each, and downloads nothing when the disk is too full. Start becomes available without opening the page again. (verification: renderer and Electron)
-- AC12 — The sound topic changes the microphone, the gain and the sensitivity, shows the level of a session or a test, and leads to the system's settings when the permission is missing. (verification: renderer)
+- AC12 — The sound topic changes the source, the microphone, the gain and the sensitivity, shows the level of each source in a session and of a test, leads to the system's settings when a permission is missing, and names what this computer cannot do. (verification: renderer)
 - AC13 — The transcript page copies the text, and clears it only after a confirmation and only once the session has ended. (verification: renderer)
 - AC14 — The tray menu starts, pauses, resumes and stops a session, offers only what is possible at that moment, and has no such entry while the plugin is off. (verification: unit)
 - AC15 — When the local models cannot run, the first page and the topic name the reason. They offer another model only where one can be used. (verification: renderer)
