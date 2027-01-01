@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   MODEL_CHECK_EVIDENCE_LIMIT,
+  canRecordEvidence,
   MODEL_CHECK_PROBE_CONTRACT_VERSION,
   composeConfigurationIdentity,
   evidenceTupleKey,
@@ -36,6 +37,21 @@ describe('sanitizeEndpointUrl', () => {
     expect(sanitized).toContain('region=eu')
   })
 
+  it('blanks credential-shaped parameters the shared classifier knows, not just my own list', () => {
+    const sanitized = sanitizeEndpointUrl(
+      'https://api.example.com/v1?api-key=marker-a&X-Api-Key=marker-b&client_secret=marker-c&access-token=marker-d&region=eu'
+    )
+    expect(sanitized).not.toContain('marker-a')
+    expect(sanitized).not.toContain('marker-b')
+    expect(sanitized).not.toContain('marker-c')
+    expect(sanitized).not.toContain('marker-d')
+    expect(sanitized).toContain('region=eu')
+  })
+
+  it('rejects a URL it cannot parse instead of storing it raw', () => {
+    expect(sanitizeEndpointUrl('not a url?token=sk-secret')).toBeUndefined()
+  })
+
   it('leaves a URL with no secrets untouched', () => {
     expect(sanitizeEndpointUrl('https://api.example.com/v1')).toBe('https://api.example.com/v1')
   })
@@ -60,6 +76,7 @@ describe('composeConfigurationIdentity', () => {
         'modelId',
         'probeContractVersion',
         'providerId',
+        'revisionsComplete',
         'supportsStreaming',
         'wireModelId'
       ].sort()
@@ -80,6 +97,38 @@ describe('evidenceTupleKey', () => {
     const a = composeConfigurationIdentity({ ...baseInput, credentialRevision: 'cred-a' })
     const b = composeConfigurationIdentity({ ...baseInput, credentialRevision: 'cred-b' })
     expect(evidenceTupleKey(a)).not.toBe(evidenceTupleKey(b))
+  })
+})
+
+describe('completeness', () => {
+  it('refuses evidence when a needed revision is missing', () => {
+    const unknownCredential = composeConfigurationIdentity({ ...baseInput, credentialRevision: undefined })
+    expect(unknownCredential.revisionsComplete).toBe(false)
+    expect(canRecordEvidence(unknownCredential)).toBe(false)
+
+    const unknownEndpoint = composeConfigurationIdentity({ ...baseInput, endpointRevision: undefined })
+    expect(canRecordEvidence(unknownEndpoint)).toBe(false)
+
+    // A credential-free provider is not the same thing as an unknown credential.
+    const credentialFree = composeConfigurationIdentity({
+      ...baseInput,
+      credentialRevision: undefined,
+      credentialReference: undefined,
+      credentialRequired: false
+    })
+    expect(credentialFree.revisionsComplete).toBe(true)
+    expect(canRecordEvidence(credentialFree)).toBe(true)
+  })
+
+  it('treats a record with an incomplete identity as stale even when the tuple matches', () => {
+    const incomplete = composeConfigurationIdentity({ ...baseInput, endpointRevision: undefined })
+    const record = {
+      tuple: evidenceTupleKey(incomplete),
+      identity: incomplete,
+      outcome: 'passed' as const,
+      checkedAt: 1
+    }
+    expect(isEvidenceStale(record, incomplete)).toBe(true)
   })
 })
 

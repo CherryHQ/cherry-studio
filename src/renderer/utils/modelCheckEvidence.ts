@@ -33,6 +33,12 @@ export interface ModelCheckConfigurationInput {
   credentialRevision?: string
   endpointRevision?: string
   supportsStreaming?: boolean
+  /**
+   * Whether this provider needs a credential at all. A local model needs none, and that is
+   * different from a credential whose revision is unknown - the first can still be current, the
+   * second cannot.
+   */
+  credentialRequired?: boolean
 }
 
 export interface ModelCheckConfigurationIdentity {
@@ -47,6 +53,8 @@ export interface ModelCheckConfigurationIdentity {
   credentialRevision: string | null
   endpointRevision: string | null
   supportsStreaming: boolean
+  /** False when a revision the identity needs is missing: such evidence can never be current. */
+  revisionsComplete: boolean
 }
 
 export interface ModelCheckEvidenceRecord {
@@ -62,13 +70,14 @@ export interface ModelCheckEvidenceRecord {
   failureCategory?: string
 }
 
-const SECRET_QUERY_KEY = /^(token|access_?token|api_?key|key|secret|password|passwd|sig|signature|auth|credential)$/i
-
 /**
  * Strip everything secret from an endpoint URL before it can reach evidence: embedded userinfo and
- * any query value whose name looks like a credential. The parameter itself is kept with an empty
- * value so two URLs that differ only in a secret stay distinguishable in shape, while the durable
- * endpoint revision - not this string - decides identity.
+ * any query value whose name the repository's own classifier treats as a credential (so `api-key`,
+ * `X-Api-Key`, `client_secret` and `access-token` are covered by the same rule that redacts logs,
+ * rather than by a second list that can drift). The parameter is kept with an empty value so the
+ * URL keeps its shape, while the durable endpoint revision - not this string - decides identity.
+ * An unparseable URL is rejected rather than passed through: it cannot be sanitized, so it cannot
+ * be stored.
  */
 export function sanitizeEndpointUrl(raw: string | undefined): string | undefined {
   if (!raw) return undefined
@@ -76,12 +85,12 @@ export function sanitizeEndpointUrl(raw: string | undefined): string | undefined
   try {
     parsed = new URL(raw)
   } catch {
-    return raw.replace(/\/\/[^@/]*@/, '//')
+    return undefined
   }
   parsed.username = ''
   parsed.password = ''
   for (const name of [...parsed.searchParams.keys()]) {
-    if (SECRET_QUERY_KEY.test(name)) parsed.searchParams.set(name, '')
+    if (isSensitiveKey(name)) parsed.searchParams.set(name, '')
   }
   return parsed.toString()
 }
@@ -98,8 +107,19 @@ export function composeConfigurationIdentity(input: ModelCheckConfigurationInput
     credentialReference: input.credentialReference ?? null,
     credentialRevision: input.credentialRevision ?? null,
     endpointRevision: input.endpointRevision ?? null,
-    supportsStreaming: input.supportsStreaming ?? false
+    supportsStreaming: input.supportsStreaming ?? false,
+    // Evidence can only be current when the identity is complete: a real URL, and the durable
+    // revisions that make a change a sanitized URL cannot see observable. A credential-free
+    // provider needs no credential revision; one that needs a credential and has none is unknown,
+    // not current.
+    revisionsComplete:
+      input.endpointRevision != null && (input.credentialRequired === false || input.credentialRevision != null)
   }
+}
+
+/** Whether evidence gathered against this identity may be stored and treated as current at all. */
+export function canRecordEvidence(identity: ModelCheckConfigurationIdentity): boolean {
+  return identity.endpointUrl !== null && identity.revisionsComplete
 }
 
 /** Stable tuple key. Field order is fixed here so a record written by an older build still matches. */
@@ -124,6 +144,8 @@ export function evidenceTupleKey(identity: ModelCheckConfigurationIdentity): str
  * against. Computed at read time, so no settings write can slip past it.
  */
 export function isEvidenceStale(record: ModelCheckEvidenceRecord, live: ModelCheckConfigurationIdentity): boolean {
+  // An incomplete identity can never be current, on either side of the comparison.
+  if (!record.identity.revisionsComplete || !live.revisionsComplete) return true
   return record.tuple !== evidenceTupleKey(live)
 }
 
