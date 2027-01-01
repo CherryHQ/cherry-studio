@@ -4264,6 +4264,125 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     expect(calls[0]).toContain(`repos/CherryHQ/cherry-studio/compare/${baseOid}...${headOid}`)
   })
 
+  it('loads a pinned comparison on a non-default enterprise pinnedHost and normalizes cache keys', async () => {
+    const { provider } = createMockVcs()
+    const baseOid = '1'.repeat(40)
+    const headOid = '2'.repeat(40)
+    let compareCalls = 0
+    const { runner } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === `repos/CherryHQ/cherry-studio/compare/${baseOid}...${headOid}`) {
+        compareCalls += 1
+        return { stdout: 'diff --git a/a.ts b/a.ts\n+enterprise' }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    const result = await adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 12, undefined, undefined, false, {
+      baseRefOid: baseOid,
+      headRefOid: headOid,
+      pinnedHost: 'tenant.ghe.com'
+    })
+    expect(result).toEqual({
+      diff: 'diff --git a/a.ts b/a.ts\n+enterprise',
+      truncated: false,
+      commitOid: headOid
+    })
+    expect(vi.mocked(runner.runGh).mock.calls).toContainEqual([
+      [
+        'api',
+        `repos/CherryHQ/cherry-studio/compare/${baseOid}...${headOid}`,
+        '-H',
+        'Accept: application/vnd.github.diff'
+      ],
+      expect.objectContaining({ host: 'tenant.ghe.com' })
+    ])
+
+    // Equivalent unnormalized pinnedHost must hit the same normalized cache entry
+    const cached = await adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 12, undefined, undefined, false, {
+      baseRefOid: baseOid,
+      headRefOid: headOid,
+      pinnedHost: 'https://Tenant.GHE.COM/'
+    })
+    expect(cached).toEqual(result)
+    expect(compareCalls).toBe(1)
+  })
+
+  it('rejects invalid pinnedHost or incomplete fixed comparison arguments without calling gh', async () => {
+    const { provider } = createMockVcs()
+    const baseOid = '1'.repeat(40)
+    const headOid = '2'.repeat(40)
+    const commitOid = '3'.repeat(40)
+    const { runner } = createMockGh(() => ({ stdout: '' }))
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+
+    const invalidCases: Array<{
+      commitOid?: string
+      revision: { baseRefOid?: string; headRefOid?: string; pinnedHost?: string }
+    }> = [
+      { revision: { headRefOid: headOid, pinnedHost: 'tenant.ghe.com' } },
+      { revision: { baseRefOid: baseOid, pinnedHost: 'tenant.ghe.com' } },
+      { commitOid, revision: { baseRefOid: baseOid, headRefOid: headOid, pinnedHost: 'tenant.ghe.com' } },
+      { revision: { baseRefOid: baseOid, headRefOid: headOid, pinnedHost: '' } },
+      { revision: { baseRefOid: baseOid, headRefOid: headOid, pinnedHost: '   ' } },
+      { revision: { baseRefOid: baseOid, headRefOid: headOid, pinnedHost: 'https://' } }
+    ]
+
+    for (const testCase of invalidCases) {
+      await expect(
+        adapter.getRepoPullRequestDiff(
+          'CherryHQ',
+          'cherry-studio',
+          13,
+          testCase.commitOid,
+          undefined,
+          false,
+          testCase.revision
+        )
+      ).rejects.toMatchObject({
+        code: PluginErrorCode.INVALID_ARGUMENT,
+        message: expect.stringMatching(/Expected a fixed comparison/)
+      })
+    }
+    expect(runner.runGh).not.toHaveBeenCalled()
+  })
+
+  it('does not fall back to live pr diff when compare fails on a non-default enterprise pinnedHost', async () => {
+    const { provider } = createMockVcs()
+    const baseOid = '1'.repeat(40)
+    const headOid = '2'.repeat(40)
+    let fallbackDiffCalls = 0
+    const { runner } = createMockGh((args) => {
+      if (args[0] === 'api' && args[1] === `repos/CherryHQ/cherry-studio/compare/${baseOid}...${headOid}`) {
+        return new CliCommandError('gh', args, 1, '', 'gh: Not Found (HTTP 404)')
+      }
+      if (args[0] === 'pr' && args[1] === 'diff') {
+        fallbackDiffCalls += 1
+        return { stdout: 'diff --git a/a.ts b/a.ts\n+live' }
+      }
+      return { stdout: '' }
+    })
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider })
+    await expect(
+      adapter.getRepoPullRequestDiff('CherryHQ', 'cherry-studio', 14, undefined, undefined, false, {
+        baseRefOid: baseOid,
+        headRefOid: headOid,
+        pinnedHost: 'tenant.ghe.com'
+      })
+    ).rejects.toThrow()
+    expect(vi.mocked(runner.runGh).mock.calls).toContainEqual([
+      [
+        'api',
+        `repos/CherryHQ/cherry-studio/compare/${baseOid}...${headOid}`,
+        '-H',
+        'Accept: application/vnd.github.diff'
+      ],
+      expect.objectContaining({ host: 'tenant.ghe.com' })
+    ])
+    expect(fallbackDiffCalls).toBe(0)
+  })
+
   it('submits summary-only review via GraphQL ADD_REVIEW_MUTATION with commitOID when commitId is provided', async () => {
     const { provider } = createMockVcs()
     const headOid = 'e'.repeat(40)
