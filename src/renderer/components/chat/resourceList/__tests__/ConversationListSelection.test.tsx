@@ -15,7 +15,7 @@ it('selects only eligible filtered items and keeps archive/cancel actions reacha
     onArchive = vi.fn(),
     onCancel = vi.fn()
   render(
-    <ResourceList.Provider items={items}>
+    <ResourceList items={items}>
       <ConversationListSelectionToolbar<(typeof items)[number]>
         canSelectAll
         canSelectItem={(item) => !item.pinned}
@@ -24,7 +24,7 @@ it('selects only eligible filtered items and keeps archive/cancel actions reacha
         onSelectAll={onSelectAll}
         selectedCount={1}
       />
-    </ResourceList.Provider>
+    </ResourceList>
   )
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'common.select_all_filtered' }))

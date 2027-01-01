@@ -168,6 +168,7 @@ export function useSessionSelection(deps: SessionSelectionDeps) {
       await performArchive()
     }
   }, [
+    activeSessionIdRef,
     deleteSessions,
     handleCancelSessionSelection,
     readSessionListItems,

@@ -126,6 +126,7 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
       setIsBulkArchivingTopics(false)
     }
   }, [
+    activeTopicIdRef,
     clearActiveTopic,
     deleteTopicsByIds,
     handleCancelTopicSelection,
@@ -133,7 +134,8 @@ export function useTopicSelection(deps: TopicSelectionDeps) {
     restoreTopic,
     selectedTopicIds,
     setActiveTopic,
-    t
+    t,
+    topicsRef
   ])
   return {
     isTopicSelectionMode,
