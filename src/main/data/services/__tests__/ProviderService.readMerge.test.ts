@@ -570,11 +570,14 @@ describe('ProviderService read-time registry merge (#17096)', () => {
     })
 
     const [row] = await dbh.db.select().from(userProviderTable).where(eq(userProviderTable.providerId, 'cherryin'))
+    // The registry-default endpoint keeps no URL in the row but now carries its durable revision,
+    // because a pristine registry endpoint is an authoritative configuration too.
     expect(row.endpointConfigs).toEqual({
       [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: {
         baseUrl: 'https://proxy.corp.example',
         revision: expect.any(String)
-      }
+      },
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { revision: expect.any(String) }
     })
     // The runtime still sees both endpoints — the dropped one from the registry.
     const runtime = providerService.getByProviderId('cherryin')
