@@ -2212,6 +2212,27 @@
       "description": "How easily a sound counts as speech during live interpretation"
     },
     {
+      "targetKey": "feature.interpretation.minutes.auto",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Write the minutes of an interpretation session when it ends, if its receiver was confirmed before"
+    },
+    {
+      "targetKey": "feature.interpretation.minutes.confirmed_receivers",
+      "type": "string[]",
+      "defaultValue": [],
+      "status": "classified",
+      "description": "Services that the person agreed to send the text of interpretation sessions to, as provider@address"
+    },
+    {
+      "targetKey": "feature.interpretation.minutes.model_id",
+      "type": "string",
+      "defaultValue": null,
+      "status": "classified",
+      "description": "UniqueModelId of the model that writes the minutes of interpretation sessions. Null for the default model"
+    },
+    {
       "targetKey": "feature.interpretation.transcript.keep",
       "type": "PreferenceTypes.InterpretationTranscriptKeeping",
       "defaultValue": "ask",
