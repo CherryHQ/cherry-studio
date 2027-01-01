@@ -276,7 +276,9 @@ describe.skipIf(process.platform !== 'linux')(
         fetchRemoteSkill('gitea', `${base}/owner/repo/src/branch/feature/demo/skills/writer/SKILL.md`)
       ).rejects.toThrow()
       expect(requests.length).toBeGreaterThan(0)
-      expect(requests.every((request) => !request.privateHeader && !request.url.includes('/redirected'))).toBe(true)
+      // git follows the initial redirect by default (http.followRedirects=initial), so the request
+      // may land on /redirected. What must never ride along is the enclosing checkout's extraHeader.
+      expect(requests.every((request) => !request.privateHeader)).toBe(true)
     }, 30_000)
 
     it('does not mistake a same-name tag or commit ID for a branch', async () => {
