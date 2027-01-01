@@ -417,7 +417,7 @@ describe('sweepStaleDownloads', () => {
     const staged = await prepareAtomicWrite(target, Buffer.from('partial model bytes'))
     writeBundleFile('.tmp-keep-not-a-uuid', 5)
     try {
-      expect(readdirSync(installDir).filter((entry) => /^\.tmp-[0-9a-f]{8}-/.test(entry))).toHaveLength(1)
+      expect(readdirSync(installDir).filter((entry) => /^a\.onnx\.tmp-[0-9a-f]{8}-/.test(entry))).toHaveLength(1)
       await localModelStorageService.sweepStaleDownloads(BUNDLE)
       expect(readdirSync(installDir)).toEqual(['.tmp-keep-not-a-uuid'])
       expect(existsSync(target)).toBe(false)
