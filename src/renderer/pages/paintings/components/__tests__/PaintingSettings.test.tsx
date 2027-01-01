@@ -141,7 +141,6 @@ describe('PaintingSettings output format note', () => {
     )
     expect(screen.getByTestId('painting-output-format-note')).not.toHaveTextContent('Supported output formats:')
   })
-})
 
   it('does not list the auto selection mode as an output format', () => {
     const support = ModelListSchema.parse(catalog).models.find(
