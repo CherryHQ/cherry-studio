@@ -5,6 +5,7 @@ import type * as ReactI18next from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { loggerService } from '@logger'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { setInlineFilePathHomePath } from '@renderer/utils/filePath'
@@ -62,10 +63,10 @@ function artifactView(
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 
 const { externalOpenTargets, mockOpenTarget, mockUseExternalOpenTargets } = vi.hoisted(() => {
-  const targets = [
+  const targets: ExternalOpenTarget[] = [
     { id: 'system_default', kind: 'system_default' },
     { id: 'file_manager', kind: 'file_manager' }
-  ] satisfies ExternalOpenTarget[]
+  ]
   const openTarget = vi.fn().mockResolvedValue(undefined)
   return {
     externalOpenTargets: targets,
@@ -91,7 +92,12 @@ vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
 
 vi.mock('@renderer/components/OpenTarget', () => ({
   getOpenTargetBadge: () => undefined,
-  getOpenTargetLabel: (target: ExternalOpenTarget) => (target.kind === 'system_default' ? 'Open File' : 'Finder'),
+  getOpenTargetLabel: (target: ExternalOpenTarget) =>
+    target.kind === 'system_default'
+      ? 'Open File'
+      : target.kind === 'file_manager'
+        ? 'Finder'
+        : (target.name ?? target.id),
   OpenTargetIcon: ({ target }: { target: ExternalOpenTarget }) => <span data-testid={`${target.id}-icon`} />
 }))
 
@@ -664,6 +670,207 @@ describe('MessageReportArtifacts', () => {
     expect(screen.queryByText('agent.diff.turn_bar.files_changed')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'agent.diff.turn_bar.review' }))
     expect(openDiffReview).toHaveBeenCalledWith({ kind: 'turn', turnId: 'turn-all-merged' })
+  })
+
+  describe('exit animation click guards (#31509)', () => {
+    // Radix Presence caches getComputedStyle(node) on mount and reads animationName again on close.
+    // A Proxy keeps animationName live so the menu stays mounted through the simulated exit window.
+    function mockMenuExitAnimation() {
+      const original = window.getComputedStyle.bind(window)
+      return vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudoElement) => {
+        const styles = original(element, pseudoElement)
+        if (
+          element instanceof HTMLElement &&
+          (element.dataset.slot === 'dropdown-menu-content' || element.dataset.slot === 'context-menu-content')
+        ) {
+          return new Proxy(styles, {
+            get(target, prop, receiver) {
+              if (prop === 'animationName') {
+                return element.dataset.state === 'closed' ? 'menu-exit' : 'menu-enter'
+              }
+              const value = Reflect.get(target, prop, receiver)
+              return typeof value === 'function' ? value.bind(target) : value
+            }
+          })
+        }
+        return styles
+      })
+    }
+
+    async function flushFrameAndMicrotasks() {
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+      await Promise.resolve()
+    }
+
+    it('ignores a click on the retained default-app item after Escape during the exit animation', async () => {
+      const user = userEvent.setup()
+      const loggerErrorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+      const computedStyleSpy = mockMenuExitAnimation()
+
+      try {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              artifactView({
+                input: { artifacts: [{ path: '/workspace/report.pdf' }] }
+              })
+            ]}
+          />
+        )
+
+        await user.click(screen.getByRole('button', { name: 'Open with report.pdf' }))
+        const defaultItem = await screen.findByRole('menuitem', { name: 'Open File' })
+        const content = defaultItem.closest('[data-slot="dropdown-menu-content"]')
+        expect(content).toHaveAttribute('data-state', 'open')
+
+        await user.keyboard('{Escape}')
+        expect(content).toHaveAttribute('data-state', 'closed')
+        expect(defaultItem).toBeInTheDocument()
+
+        fireEvent.click(defaultItem)
+        await flushFrameAndMicrotasks()
+
+        expect(loggerErrorSpy).not.toHaveBeenCalled()
+        expect(mockOpenTarget).not.toHaveBeenCalled()
+        expect(content).toHaveClass('data-[state=closed]:pointer-events-none')
+      } finally {
+        computedStyleSpy.mockRestore()
+        loggerErrorSpy.mockRestore()
+      }
+    })
+
+    it('dispatches external open once when the default-app item is double-clicked during the exit animation', async () => {
+      const user = userEvent.setup()
+      const loggerErrorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+      const computedStyleSpy = mockMenuExitAnimation()
+
+      try {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              artifactView({
+                input: { artifacts: [{ path: '/workspace/report.pdf' }] }
+              })
+            ]}
+          />
+        )
+
+        await user.click(screen.getByRole('button', { name: 'Open with report.pdf' }))
+        const defaultItem = await screen.findByRole('menuitem', { name: 'Open File' })
+        const content = defaultItem.closest('[data-slot="dropdown-menu-content"]')
+
+        fireEvent.click(defaultItem)
+        expect(content).toHaveAttribute('data-state', 'closed')
+        fireEvent.click(defaultItem)
+        await flushFrameAndMicrotasks()
+
+        expect(loggerErrorSpy).not.toHaveBeenCalled()
+        expect(mockOpenTarget).toHaveBeenCalledTimes(1)
+        expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/report.pdf', externalOpenTargets[0])
+      } finally {
+        computedStyleSpy.mockRestore()
+        loggerErrorSpy.mockRestore()
+      }
+    })
+
+    it('ignores retained default-app clicks after outside dismissal and in the context menu exit animation', async () => {
+      const user = userEvent.setup()
+      const loggerErrorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+      const computedStyleSpy = mockMenuExitAnimation()
+
+      try {
+        renderWithProvider(
+          <MessageReportArtifacts
+            toolResponses={[
+              artifactView({
+                input: { artifacts: [{ path: '/workspace/report.pdf' }] }
+              })
+            ]}
+          />
+        )
+
+        // Outside pointer dismissal of the Open with popup menu.
+        await user.click(screen.getByRole('button', { name: 'Open with report.pdf' }))
+        const popupItem = await screen.findByRole('menuitem', { name: 'Open File' })
+        const popupContent = popupItem.closest('[data-slot="dropdown-menu-content"]')
+        fireEvent.pointerDown(document.body)
+        expect(popupContent).toHaveAttribute('data-state', 'closed')
+
+        fireEvent.click(popupItem)
+        await flushFrameAndMicrotasks()
+
+        expect(loggerErrorSpy).not.toHaveBeenCalled()
+        expect(mockOpenTarget).not.toHaveBeenCalled()
+
+        // Escape dismissal of the right-click context menu.
+        fireEvent.contextMenu(screen.getByText('report.pdf'))
+        const contextItems = await screen.findAllByRole('menuitem', { name: 'Open File' })
+        const contextItem = contextItems.find((el) => el.closest('[data-slot="context-menu-content"]'))
+        expect(contextItem).toBeDefined()
+        const contextContent = contextItem!.closest('[data-slot="context-menu-content"]')
+        expect(contextContent).toHaveAttribute('data-state', 'open')
+
+        await user.keyboard('{Escape}')
+        expect(contextContent).toHaveAttribute('data-state', 'closed')
+        fireEvent.click(contextItem!)
+        await flushFrameAndMicrotasks()
+
+        expect(loggerErrorSpy).not.toHaveBeenCalled()
+        expect(mockOpenTarget).not.toHaveBeenCalled()
+        expect(contextContent).toHaveClass('data-[state=closed]:pointer-events-none')
+      } finally {
+        computedStyleSpy.mockRestore()
+        loggerErrorSpy.mockRestore()
+      }
+    })
+
+    it('keeps multi-app open working while ignoring retained secondary-app clicks during close', async () => {
+      const user = userEvent.setup()
+      const loggerErrorSpy = vi.spyOn(loggerService, 'error').mockImplementation(() => {})
+      const computedStyleSpy = mockMenuExitAnimation()
+      const vscodeTarget: ExternalOpenTarget = { id: 'vscode', kind: 'application', name: 'VS Code' }
+      const multiTargets: ExternalOpenTarget[] = [externalOpenTargets[0], vscodeTarget, externalOpenTargets[1]]
+
+      try {
+        await mockUseExternalOpenTargets.withImplementation(
+          (targetPath: string, _pathKind: 'file' | 'directory', options?: { enabled?: boolean }) => ({
+            data: options?.enabled
+              ? { pathKind: 'file' as const, recommendedTargetId: 'system_default', targets: multiTargets }
+              : undefined,
+            error: undefined,
+            targets: options?.enabled ? multiTargets : [],
+            openTarget: (target: ExternalOpenTarget) => mockOpenTarget(targetPath, target)
+          }),
+          async () => {
+            renderWithProvider(
+              <MessageReportArtifacts
+                toolResponses={[
+                  artifactView({
+                    input: { artifacts: [{ path: '/workspace/report.pdf' }] }
+                  })
+                ]}
+              />
+            )
+
+            await user.click(screen.getByRole('button', { name: 'Open with report.pdf' }))
+            const vscodeItem = await screen.findByRole('menuitem', { name: 'VS Code' })
+            const content = vscodeItem.closest('[data-slot="dropdown-menu-content"]')
+
+            fireEvent.click(vscodeItem)
+            expect(content).toHaveAttribute('data-state', 'closed')
+            fireEvent.click(vscodeItem)
+            await flushFrameAndMicrotasks()
+
+            expect(loggerErrorSpy).not.toHaveBeenCalled()
+            expect(mockOpenTarget).toHaveBeenCalledTimes(1)
+            expect(mockOpenTarget).toHaveBeenCalledWith('/workspace/report.pdf', vscodeTarget)
+          }
+        )
+      } finally {
+        computedStyleSpy.mockRestore()
+        loggerErrorSpy.mockRestore()
+      }
+    })
   })
 })
 

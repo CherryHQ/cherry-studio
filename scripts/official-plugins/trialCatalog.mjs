@@ -41,7 +41,14 @@ function append(path, file) {
     JSON.stringify({ name, version, cherrySource: sha, repository: { directory }, dist: { integrity } })
   )
   documents['https://registry.npmjs.org/' + name.replace('/', '%2f') + '/' + version] = metadata
-  for (const file of ['README.md', 'README.zh.md', 'src/assets/icon.svg', 'plugin.json']) {
+  for (const file of [
+    'README.md',
+    'README.zh.md',
+    'CHANGELOG.md',
+    'CHANGELOG.zh.md',
+    'src/assets/icon.svg',
+    'plugin.json'
+  ]) {
     const dest = join(pluginId, file)
     cpSync(!path && file === 'plugin.json' ? githubManifest : join(directory, file), join(folder, dest))
     documents['https://raw.githubusercontent.com/CherryHQ/cherry-studio/' + sha + '/' + directory + '/' + file] = dest

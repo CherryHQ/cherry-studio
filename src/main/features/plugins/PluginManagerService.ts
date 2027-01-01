@@ -778,12 +778,17 @@ export class PluginManagerService extends BaseService {
     if (row) this.broadcastStateChanged(this.installedSummary(row))
   }
 
-  async refreshOfficialCatalog() {
+  private async refreshOfficialCatalogReleases(includeIncompatible: boolean) {
     try {
-      return await this.officialClient().refresh()
+      const client = this.officialClient()
+      return includeIncompatible ? await client.refreshAvailable() : await client.refresh()
     } finally {
       await this.revalidateOfficialPlugins()
     }
+  }
+
+  async refreshOfficialCatalog() {
+    return this.refreshOfficialCatalogReleases(false)
   }
 
   private async revalidateOfficialPlugins() {
@@ -806,11 +811,13 @@ export class PluginManagerService extends BaseService {
   }
 
   async listOfficialPlugins(browse?: OfficialPluginBrowse, signal?: AbortSignal) {
-    const releases = await this.refreshOfficialCatalog()
+    const client = this.officialClient()
+    const releases = await this.refreshOfficialCatalogReleases(Boolean(browse))
     return officialOffers(
       releases,
       new Set(availableBuiltins().map((mod) => mod.id)),
-      browse && { ...browse, client: this.officialClient(), signal }
+      browse && { ...browse, client, signal },
+      (release) => client.isCompatible(release)
     )
   }
 

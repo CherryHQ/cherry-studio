@@ -53,12 +53,25 @@ describe('settings topics', () => {
     expect(surfaceDeclaration.parse({ settings }).settings).toEqual(settings)
   })
 
+  it('accepts a slider with a single step between decimal fractions', () => {
+    const control = { kind: 'slider', min: 0.1, max: 0.3, step: 0.2 }
+    const settings = { titleKey: 'Reader', schema: [{ ...field, defaultValue: 0.1, control }] }
+    expect(surfaceDeclaration.parse({ settings }).settings).toEqual(settings)
+  })
+
   it.each([
     ['a slider for text', { ...field, type: 'string', control: slider }],
     ['a slider that cannot show its default', { ...field, defaultValue: 80, control: slider }],
     ['a slider without a range', { ...field, defaultValue: 16, control: { ...slider, max: 16 } }],
+    ['a slider without room for one step', { ...field, defaultValue: 16, control: { ...slider, max: 17, step: 2 } }],
     ['segments for a number', { ...field, control: { kind: 'segmented' } }],
     ['segments without options', { ...select, options: undefined, control: { kind: 'segmented' } }],
+    [
+      'segments with a repeated value',
+      { ...select, options: [...select.options, { value: 'dark', labelKey: 'Night' }], control: { kind: 'segmented' } }
+    ],
+    ['segments without the default value', { ...select, defaultValue: 'light', control: { kind: 'segmented' } }],
+    ['segments with a number as default', { ...select, defaultValue: 1, control: { kind: 'segmented' } }],
     ['a control the host does not have', { ...field, control: { kind: 'dial' } }],
     ['a link with a key', { ...link, key: 'models' }],
     ['a link outside the listed pages', { ...link, control: { kind: 'settings-link', page: '/settings/data' } }],
